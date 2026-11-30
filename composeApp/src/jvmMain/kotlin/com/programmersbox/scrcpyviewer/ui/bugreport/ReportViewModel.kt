@@ -233,7 +233,11 @@ class ReportViewModel(
             ReportSection.Network -> readNetwork(f)
             ReportSection.Storage -> readStorage(f)
             ReportSection.Heat -> readHeat(f)
-            ReportSection.KernelLog -> readKernelLog(f)
+            // Its lines, read once as a stream (never the whole section as one string); dumpstate's own
+            // "------ … ------" markers are left out.
+            ReportSection.KernelLog -> readKernelLog(f)?.let { k ->
+                f.useLines(k) { lines -> lines.filterNot { it.startsWith("------ ") && it.endsWith(" ------") }.toList() }
+            }
         }
         return if (data == null) SectionState.Missing else SectionState.Ready(data)
     }

@@ -78,12 +78,26 @@ import com.programmersbox.scrcpyviewer.bugreport.ReportLog
 import com.programmersbox.scrcpyviewer.bugreport.ReportSection
 import com.programmersbox.scrcpyviewer.bugreport.ReportSource
 import com.programmersbox.scrcpyviewer.bugreport.sections.CrashSource
+import com.programmersbox.scrcpyviewer.bugreport.sections.AppInfo
+import com.programmersbox.scrcpyviewer.bugreport.sections.BatteryData
+import com.programmersbox.scrcpyviewer.bugreport.sections.HeatData
+import com.programmersbox.scrcpyviewer.bugreport.sections.KeptAwakeData
 import com.programmersbox.scrcpyviewer.bugreport.sections.MemoryData
+import com.programmersbox.scrcpyviewer.bugreport.sections.NetworkData
 import com.programmersbox.scrcpyviewer.bugreport.sections.Overview
+import com.programmersbox.scrcpyviewer.bugreport.sections.StorageData
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.AppsScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.BatteryScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.CrashesScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.FilesScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.HeatScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.KeptAwakeScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.KernelLogScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.MemoryScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.NetworkScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.OverviewScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PropertiesScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.StorageScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.crashCopyText
 import kotlinx.coroutines.CancellationException
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedAccelerate
@@ -329,16 +343,40 @@ private fun ReadySection(
                 })
             }
         }
-        else -> {
+        ReportSection.Properties -> {
             val sectionState by remember(section) { vm.section(section) }.collectAsState()
             val props = (sectionState as? SectionState.Ready<*>)?.data as? Map<*, *>
-            if (section == ReportSection.Properties && props != null) {
+            if (props != null) {
                 @Suppress("UNCHECKED_CAST")
                 PropertiesScreen(props as Map<String, String>, vm.search)
             } else {
                 SectionPlaceholder(section, sectionState)
             }
         }
+        ReportSection.Battery, ReportSection.Memory, ReportSection.KeptAwake, ReportSection.Apps,
+        ReportSection.Network, ReportSection.Storage, ReportSection.Heat, ReportSection.KernelLog,
+        -> SystemSection(section, vm)
+    }
+}
+
+/** One of the system sections: a spinner while it first parses, then its screen ("Not in this report" without data). */
+@Suppress("UNCHECKED_CAST")
+@Composable
+private fun SystemSection(section: ReportSection, vm: ReportViewModel) {
+    val sectionState by remember(section) { vm.section(section) }.collectAsState()
+    val state = sectionState
+    if (state is SectionState.Loading) return SectionPlaceholder(section, state)
+    val data = (state as? SectionState.Ready<*>)?.data
+    when (section) {
+        ReportSection.Battery -> BatteryScreen(data as? BatteryData)
+        ReportSection.Memory -> MemoryScreen(data as? MemoryData)
+        ReportSection.KeptAwake -> KeptAwakeScreen(data as? KeptAwakeData)
+        ReportSection.Apps -> AppsScreen(data as? List<AppInfo>, vm.search)
+        ReportSection.Network -> NetworkScreen(data as? NetworkData)
+        ReportSection.Storage -> StorageScreen(data as? StorageData)
+        ReportSection.Heat -> HeatScreen(data as? HeatData)
+        ReportSection.KernelLog -> KernelLogScreen(data as? List<String>, vm.search)
+        else -> SectionPlaceholder(section, state)
     }
 }
 

@@ -1,0 +1,305 @@
+package com.programmersbox.scrcpyviewer.ui.bugreport
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toSize
+import com.programmersbox.scrcpyviewer.bugreport.ReportSection
+import com.programmersbox.scrcpyviewer.bugreport.ReportSource
+import com.programmersbox.scrcpyviewer.bugreport.sections.AlarmWakeups
+import com.programmersbox.scrcpyviewer.bugreport.sections.AppInfo
+import com.programmersbox.scrcpyviewer.bugreport.sections.BatteryData
+import com.programmersbox.scrcpyviewer.bugreport.sections.BatteryLevelPoint
+import com.programmersbox.scrcpyviewer.bugreport.sections.BatteryUse
+import com.programmersbox.scrcpyviewer.bugreport.sections.HeatData
+import com.programmersbox.scrcpyviewer.bugreport.sections.KeptAwakeData
+import com.programmersbox.scrcpyviewer.bugreport.sections.MemoryData
+import com.programmersbox.scrcpyviewer.bugreport.sections.MemoryKill
+import com.programmersbox.scrcpyviewer.bugreport.sections.NetworkData
+import com.programmersbox.scrcpyviewer.bugreport.sections.ProcessMemory
+import com.programmersbox.scrcpyviewer.bugreport.sections.StorageData
+import com.programmersbox.scrcpyviewer.bugreport.sections.ThermalSensor
+import com.programmersbox.scrcpyviewer.bugreport.sections.WakeLock
+import com.programmersbox.scrcpyviewer.ui.SceneDriver
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.AppsScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.BatteryChartTag
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.BatteryScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.HeatScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.KeptAwakeScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.KernelLogScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.MemoryScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.NetworkScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.StorageScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.recentEvents
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.rememberBarGrowth
+import androidx.compose.runtime.State
+import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
+import com.programmersbox.scrcpyviewer.ui.onEdt
+import com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme
+import com.programmersbox.scrcpyviewer.ui.theme.ThemeMode
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * The Battery, Memory, Kept awake, Apps, Network, Storage, Heat and Kernel log screens inside a report window at
+ * 360, 520, 700 and 1000 dp, one scene per width, read off the semantics tree. Motion is off: CI runners report
+ * reduce motion on.
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+class ReportSystemSectionsSceneTest {
+    private val widths = listOf(360, 520, 700, 1000)
+    private val hour = 3_600_000L
+    private val start = 1_764_489_600_000L
+
+    private val longLock = WakeLock(
+        "com.example.shop",
+        "*job*/com.example.shop/androidx.work.impl.background.systemjob.SystemJobService/sync-cart-items",
+        41 * 60_000L,
+    )
+
+    private val battery = BatteryData(
+        history = listOf(
+            BatteryLevelPoint(start, 80, charging = true),
+            BatteryLevelPoint(start + hour, 100, charging = true),
+            BatteryLevelPoint(start + 2 * hour, 93, charging = false),
+            BatteryLevelPoint(start + 4 * hour, 70, charging = false),
+            BatteryLevelPoint(start + 5 * hour, 62, charging = false),
+        ),
+        unpluggedAtMillis = start + hour,
+        use = listOf(BatteryUse("u0a231", 42.5), BatteryUse("1000", 30.0), BatteryUse("u0a12", 27.5)),
+    )
+    private val memory = MemoryData(
+        totalKb = 3_800_000, freeKb = 1_200_000,
+        top = listOf(
+            ProcessMemory("system_server", 312_000),
+            ProcessMemory("com.google.android.apps.nexuslauncher", 142_000),
+            ProcessMemory("com.example.shop", 120_000),
+        ),
+        kills = listOf(MemoryKill(start + hour, "com.sec.android.app.sbrowser", 182 * 1024)),
+    )
+    private val keptAwake = KeptAwakeData(
+        sinceUnplugMillis = 4 * hour + 42 * 60_000L,
+        wakeLocks = listOf(longLock, WakeLock("com.spotify.music", "PlaybackService:wakelock:playback", 9 * 60_000L)),
+        alarms = listOf(AlarmWakeups("com.example.shop", 96), AlarmWakeups("com.google.android.gms", 54)),
+    )
+    private val apps = listOf(
+        AppInfo("com.example.shop", "4.12.0", 4120, "2026-11-30 09:02:11", 34, debuggable = true, system = false),
+        AppInfo("com.google.android.gms", "24.46.33", 244633, "2026-11-26 10:00:00", 35, debuggable = false, system = true),
+    )
+    private val network = NetworkData(
+        current = "Wi-Fi Home-5G", privateDns = "opportunistic",
+        events = (0 until 80).map { "11-30 11:%02d:00".format(it % 60) to "event number $it" },
+        dataUse = listOf("uid 10231" to 84_000_000L, "uid 10155" to 612_000_000L),
+    )
+    private val storage = StorageData(
+        usedBytes = 98_200_000_000, totalBytes = 128_000_000_000,
+        categories = listOf("App" to 41_600_000_000, "Photos" to 33_000_000_000, "System" to 14_100_000_000),
+        largestApps = listOf("com.google.android.youtube" to 3_800_000_000, "com.example.shop" to 412_000_000),
+    )
+    private val heat = HeatData(
+        "none",
+        listOf(ThermalSensor("CPU", 41.2, 75.0), ThermalSensor("battery", 31.0, null)),
+        listOf("CoolingDevice{mValue=0, mType=0, mName=thermal-cpufreq-0}"),
+    )
+    private val kernel = listOf(
+        "<6>[ 9910.03] healthd: battery l=63 v=3912 t=30.9 h=2 st=3",
+        "<3>[ 9840.77] wlan: [E] hdd_tx_timeout: TX timeout, resetting queue",
+    )
+
+    private fun scene(width: Int, body: @Composable () -> Unit, block: SceneDriver.() -> Unit) = onEdt {
+        val d = SceneDriver(ImageComposeScene(width, 700, Density(1f)) {
+            ScrcpyViewerTheme(ThemeMode.Light) {
+                CompositionLocalProvider(LocalReduceMotion provides true) {
+                    Surface {
+                        Box(Modifier.width(width.dp).height(700.dp)) {
+                            ReportWindowContent(
+                                source = ReportSource.FromDevice,
+                                fileName = "bugreport.zip",
+                                selected = ReportSection.Battery,
+                                onSelect = {},
+                                crashBadge = 0,
+                                counts = emptyMap(),
+                                search = "",
+                                onSearch = {},
+                                onEnter = {},
+                                menu = emptyList(),
+                            ) { body() }
+                        }
+                    }
+                }
+            }
+        })
+        try {
+            d.frames(120)
+            d.block()
+        } finally {
+            d.scene.close()
+        }
+    }
+
+    private fun SceneDriver.nodes(): List<SemanticsNode> {
+        val out = mutableListOf<SemanticsNode>()
+        fun walk(node: SemanticsNode) {
+            out += node
+            node.children.forEach(::walk)
+        }
+        scene.semanticsOwners.forEach { walk(it.unmergedRootSemanticsNode) }
+        return out.filter { it.layoutInfo.isPlaced }
+    }
+
+    private fun SemanticsNode.texts() = config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text }
+    private fun SemanticsNode.bounds() = Rect(positionInRoot, size.toSize())
+    private fun SceneDriver.text(label: String) = nodes().filter { n -> n.texts().any { it == label } }
+    private fun SemanticsNode.layout(): TextLayoutResult {
+        val out = mutableListOf<TextLayoutResult>()
+        config[SemanticsActions.GetTextLayoutResult].action?.invoke(out)
+        return out.single()
+    }
+
+    /** Every visible text of six or more characters is inside the window and at least 40 px wide. */
+    private fun SceneDriver.assertTextsFit(w: Int, what: String) {
+        for (n in nodes()) {
+            val t = n.texts().firstOrNull() ?: continue
+            val b = n.bounds()
+            if (t.length < 6 || b.top > 700 || b.bottom < 0) continue
+            assertTrue(b.left >= -0.5f && b.right <= w + 0.5f, "$w $what: \"$t\" inside the window ($b)")
+            assertTrue(b.width >= 40f, "$w $what: \"$t\" not squeezed (${b.width})")
+        }
+    }
+
+    @Test
+    fun aLongWakeLockNameShowsInFullOnItsOwnLines() {
+        val label = "${longLock.app} · ${longLock.name}"
+        assertTrue(longLock.name.length > 80)
+        for (w in widths) scene(w, { KeptAwakeScreen(keptAwake) }) {
+            val node = text(label).singleOrNull()
+            assertTrue(node != null, "$w: the full wake lock name is one text")
+            val layout = node.layout()
+            assertTrue(!layout.hasVisualOverflow, "$w: never cut off")
+            if (w == 360) assertTrue(layout.lineCount > 1, "360: the name wraps (${layout.lineCount} lines)")
+            val value = text("41 min").single()
+            assertTrue(value.bounds().top >= node.bounds().bottom - 0.5f, "$w: the name sits above its bar")
+            assertTrue(text("Alarms that woke the phone").isNotEmpty(), "$w: the alarms")
+            assertTextsFit(w, "kept awake")
+        }
+    }
+
+    @Test
+    fun theBatteryChartDrawsWithChargingShaded() {
+        for (w in widths) scene(w, { BatteryScreen(battery) }) {
+            val chart = nodes().singleOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == BatteryChartTag }
+            assertTrue(chart != null && chart.size.width > 0 && chart.size.height > 0, "$w: the chart draws")
+            assertTrue(chart.bounds().right <= w + 0.5f, "$w: the chart inside the window")
+            assertTrue(text("Charging").isNotEmpty(), "$w: the charging legend")
+            assertTrue(text("Share of app battery use since unplugged").isNotEmpty(), "$w: the use caption")
+            assertTrue(text("u0a231").isNotEmpty(), "$w: the top app's bar")
+            assertTextsFit(w, "battery")
+        }
+    }
+
+    @Test
+    fun barsStackTheirLabelOnlyWhenNarrow() {
+        for (w in widths) scene(w, { MemoryScreen(memory) }) {
+            val label = text("system_server").single().bounds()
+            val value = text("305 MB").single().bounds()
+            if (w == 360) {
+                assertTrue(value.top >= label.bottom - 0.5f, "360: the label above the bar")
+            } else if (w == 1000) {
+                assertTrue(value.top < label.bottom && value.bottom > label.top, "1000: the label beside the bar")
+            }
+            assertTrue(text("Apps closed for memory").isNotEmpty(), "$w: the kills")
+            assertTextsFit(w, "memory")
+        }
+    }
+
+    @Test
+    fun appsShowTheirBadges() {
+        for (w in widths) scene(w, { AppsScreen(apps, search = "") }) {
+            assertTrue(text("DEBUG").isNotEmpty(), "$w: DEBUG badge")
+            assertTrue(text("SYSTEM").isNotEmpty(), "$w: SYSTEM badge")
+            assertTrue(text("com.example.shop").isNotEmpty(), "$w: the package")
+            assertTextsFit(w, "apps")
+        }
+    }
+
+    @Test
+    fun networkShowsOnlyTheNewestFiftyEvents() {
+        val shown = recentEvents(network).map { it.second }
+        assertEquals((79 downTo 30).map { "event number $it" }, shown, "the newest 50, newest first")
+        scene(1000, { NetworkScreen(network) }) {
+            assertTrue(text("event number 79").isNotEmpty(), "the newest event first")
+            assertTrue(text("Recent events (newest 50)").isNotEmpty(), "says only the newest are shown")
+        }
+        for (w in widths) scene(w, { NetworkScreen(network) }) { assertTextsFit(w, "network") }
+    }
+
+    @Test
+    fun storageHeatAndKernelLogFitEveryWidth() {
+        for (w in widths) {
+            scene(w, { StorageScreen(storage) }) {
+                assertTrue(text("Largest apps").isNotEmpty(), "$w: largest apps")
+                assertTextsFit(w, "storage")
+            }
+            scene(w, { HeatScreen(heat) }) {
+                assertTrue(text("Throttling starts at").isNotEmpty(), "$w: the throttling column")
+                assertTrue(text("Cooling devices").isNotEmpty(), "$w: the cooling devices")
+                assertTextsFit(w, "heat")
+            }
+            scene(w, { KernelLogScreen(kernel, search = "") }) {
+                assertTrue(text(kernel[1]).isNotEmpty(), "$w: a kernel line")
+            }
+        }
+    }
+
+    @Test
+    fun barsGrowInOnceOrSnapUnderReducedMotion() {
+        for (reduce in listOf(false, true)) onEdt {
+            var grow: State<Float>? = null
+            val d = SceneDriver(ImageComposeScene(400, 200, Density(1f)) {
+                CompositionLocalProvider(LocalReduceMotion provides reduce) { grow = rememberBarGrowth() }
+            })
+            try {
+                d.frames(4)
+                val mid = grow!!.value
+                if (reduce) assertEquals(1f, mid, "reduced motion: full at once")
+                else assertTrue(mid > 0f && mid < 1f, "growing: $mid")
+                d.frames(120)
+                assertEquals(1f, grow!!.value, "settled")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
+    @Test
+    fun eachScreenSaysNotInThisReportWithoutData() {
+        val screens: List<Pair<String, @Composable () -> Unit>> = listOf(
+            "Battery" to { BatteryScreen(null) },
+            "Memory" to { MemoryScreen(null) },
+            "Kept awake" to { KeptAwakeScreen(null) },
+            "Apps" to { AppsScreen(null, search = "") },
+            "Network" to { NetworkScreen(null) },
+            "Storage" to { StorageScreen(null) },
+            "Heat" to { HeatScreen(null) },
+            "Kernel log" to { KernelLogScreen(null, search = "") },
+        )
+        for ((name, body) in screens) scene(520, body) {
+            assertEquals(1, text("Not in this report").size, "$name: Not in this report")
+        }
+    }
+}
