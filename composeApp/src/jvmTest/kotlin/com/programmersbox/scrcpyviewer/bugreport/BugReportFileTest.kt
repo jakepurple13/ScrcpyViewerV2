@@ -86,6 +86,32 @@ class BugReportFileTest {
         }
     }
 
+    // Android 11+ splits DUMPSYS by priority and names the priority in the service line (real Samsung, Android 16).
+    @Test
+    fun dumpsysSplitByPriority() = runTest {
+        val dashes = "-".repeat(79)
+        val main = "== dumpstate: 2026-11-30 14:02:49\n\n" +
+            "------ DUMPSYS CRITICAL (/system/bin/dumpsys) ------\n" +
+            "$dashes\nDUMP OF SERVICE CRITICAL activity:\nshort activity\n" +
+            "--------- 0.1s was the duration of dumpsys activity, ending at: 2026-11-30 14:02:50\n" +
+            "------ 2.2s was the duration of 'DUMPSYS CRITICAL' ------\n" +
+            "------ DUMPSYS HIGH (/system/bin/dumpsys) ------\n" +
+            "$dashes\nDUMP OF SERVICE HIGH meminfo:\nTotal PSS by process:\n" +
+            "------ 24.8s was the duration of 'DUMPSYS HIGH' ------\n" +
+            "------ DUMPSYS NORMAL (/system/bin/dumpsys) ------\n" +
+            "$dashes\nDUMP OF SERVICE activity:\nfull activity\n" + "activity line\n".repeat(20) +
+            "--------- 1.2s was the duration of dumpsys activity, ending at: 2026-11-30 14:03:40\n" +
+            "$dashes\nDUMP OF SERVICE batterystats:\nbattery body\n" +
+            "------ 100.6s was the duration of 'DUMPSYS NORMAL' ------\n"
+        BugReportFile.open(zipOf(main), cache).use { f ->
+            assertEquals(listOf("Total PSS by process:"), f.lines(f.dumpsys("meminfo")!!).toList())
+            assertEquals(listOf("battery body"), f.lines(f.dumpsys("batterystats")!!).toList())
+            // A service in two priorities: the longer (full) dump wins.
+            assertEquals("full activity", f.lines(f.dumpsys("activity")!!).first())
+            assertNotNull(f.section("DUMPSYS NORMAL"))
+        }
+    }
+
     @Test
     fun linesMatchTextLines() = runTest {
         BugReportFile.open(validZip(), cache).use { f ->

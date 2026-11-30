@@ -38,10 +38,11 @@ internal fun parseDurationMillis(text: String): Long? {
 }
 
 /**
- * Wake locks and time on battery from `dumpsys batterystats`, alarm wakeups from `dumpsys alarm`.
+ * Wake locks (their uids named by [names]) and time on battery from `dumpsys batterystats`, alarm wakeups from
+ * `dumpsys alarm`.
  * Null when the report has neither section.
  */
-fun readKeptAwake(file: BugReportFile): KeptAwakeData? {
+fun readKeptAwake(file: BugReportFile, names: UidNames = UidNames.Empty): KeptAwakeData? {
     val stats = file.dumpsys("batterystats")
     val alarm = file.dumpsys("alarm")
     if (stats == null && alarm == null) return null
@@ -58,7 +59,7 @@ fun readKeptAwake(file: BugReportFile): KeptAwakeData? {
                 line.isBlank() -> inLocks = false
                 else -> wakeLockLine.find(line)?.let {
                     val held = parseDurationMillis(it.groupValues[3]) ?: return@let
-                    locks += WakeLock(it.groupValues[1], it.groupValues[2], held)
+                    locks += WakeLock(names.name(it.groupValues[1]), it.groupValues[2], held)
                 }
             }
         }

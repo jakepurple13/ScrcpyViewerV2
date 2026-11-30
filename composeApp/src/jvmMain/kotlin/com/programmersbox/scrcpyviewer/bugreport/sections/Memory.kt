@@ -19,10 +19,17 @@ private val totalRam = Regex("^\\s*Total RAM:\\s*([\\d,]+)K")
 private val freeRam = Regex("^\\s*Free RAM:\\s*([\\d,]+)K")
 private val killFreed = Regex("to free (\\d+)\\s*(MB|kB)")
 private val killName = Regex("Kill '(.+?)' \\(\\d+\\)")
+// Samsung's memory manager (Chimera) and the cached/empty process limit kill through ActivityManager:
+// `Killing 12345:com.example.app/u0a150 (adj 905): Chimera #12`. Other reasons (stop, install) are not memory.
+private val amKill = Regex("^Killing \\d+:(\\S+?)/\\S+ \\(adj -?\\d+\\): (.*)$")
+private val memoryReason = Regex("^(?:empty #|cached #|Chimera\\b|lmk\\b|low ?mem)", RegexOption.IGNORE_CASE)
 
 private fun String.kb(): Long? = replace(",", "").toLongOrNull()
 
-/** Memory use from `dumpsys meminfo` and lmkd kills from [log]. Null when the report has no meminfo. */
+/**
+ * Memory use from `dumpsys meminfo`, and memory kills from [log]: lmkd's, and ActivityManager's for low memory or the
+ * cached-process limit. Null when the report has no meminfo.
+ */
 fun readMemory(file: BugReportFile, log: ReportLog): MemoryData? {
     val section = file.dumpsys("meminfo") ?: return null
     var total: Long? = null
@@ -48,6 +55,11 @@ fun readMemory(file: BugReportFile, log: ReportLog): MemoryData? {
     val kills = mutableListOf<MemoryKill>()
     for (i in 0 until log.size) {
         val tag = log.tag(i)
+        if (tag == "ActivityManager") {
+            val m = amKill.find(log.line(i).message) ?: continue
+            if (memoryReason.containsMatchIn(m.groupValues[2])) kills += MemoryKill(log.timeMillis(i), m.groupValues[1], null)
+            continue
+        }
         if (tag != "lowmemorykiller" && tag != "lmkd") continue
         val message = log.line(i).message
         val name = killName.find(message)?.groupValues?.get(1) ?: continue

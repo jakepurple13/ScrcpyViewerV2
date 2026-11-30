@@ -69,8 +69,9 @@ private fun sourcesOf(file: BugReportFile, s: ReportSection): List<Section> = wh
     ReportSection.Battery -> listOfNotNull(file.dumpsys("batterystats"))
     ReportSection.Memory -> listOfNotNull(file.dumpsys("meminfo"))
     ReportSection.KeptAwake -> listOf("batterystats", "alarm").mapNotNull(file::dumpsys)
-    ReportSection.Apps -> listOfNotNull(file.dumpsys("package"))
-    ReportSection.Network -> listOf("connectivity", "wifi", "netstats").mapNotNull(file::dumpsys)
+    ReportSection.Apps -> listOfNotNull(file.dumpsys("package") ?: file.section("CHECKIN PACKAGE"))
+    ReportSection.Network -> listOf("connectivity", "wifi", "netstats").mapNotNull(file::dumpsys) +
+        listOfNotNull(file.section("CHECKIN NETSTATS"))
     ReportSection.Storage -> listOfNotNull(file.dumpsys("diskstats"))
     ReportSection.Heat -> listOfNotNull(file.dumpsys("thermalservice"))
     ReportSection.KernelLog -> listOfNotNull(file.section("KERNEL LOG"))

@@ -10,6 +10,7 @@ import com.programmersbox.scrcpyviewer.bugreport.ReportSection
 import com.programmersbox.scrcpyviewer.bugreport.searchCounts
 import com.programmersbox.scrcpyviewer.bugreport.sections.CrashEvent
 import com.programmersbox.scrcpyviewer.bugreport.sections.Overview
+import com.programmersbox.scrcpyviewer.bugreport.sections.UidNames
 import com.programmersbox.scrcpyviewer.bugreport.sections.readApps
 import com.programmersbox.scrcpyviewer.bugreport.sections.readBattery
 import com.programmersbox.scrcpyviewer.bugreport.sections.readCrashes
@@ -21,6 +22,7 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.readNetwork
 import com.programmersbox.scrcpyviewer.bugreport.sections.readOverview
 import com.programmersbox.scrcpyviewer.bugreport.sections.readProperties
 import com.programmersbox.scrcpyviewer.bugreport.sections.readStorage
+import com.programmersbox.scrcpyviewer.bugreport.sections.readUidNames
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -85,6 +87,7 @@ class ReportViewModel(
     private var logcatState: ReportLogcatState? = null
     private var log: Deferred<ReportLog>? = null
     private val sections = HashMap<ReportSection, MutableStateFlow<SectionState<*>>>()
+    private var uidNames: UidNames? = null
 
     private val _state = MutableStateFlow<ReportState>(ReportState.Loading)
     val state: StateFlow<ReportState> = _state.asStateFlow()
@@ -224,13 +227,13 @@ class ReportViewModel(
             ReportSection.Overview -> r.overview
             ReportSection.Crashes -> r.crashes
             ReportSection.Logcat -> log()
-            ReportSection.Battery -> readBattery(f)
+            ReportSection.Battery -> readBattery(f, uidNames(f))
             ReportSection.Memory -> readMemory(f, log())
             ReportSection.Properties -> readProperties(f).takeIf { it.isNotEmpty() }
             ReportSection.Files -> f.items
             ReportSection.Apps -> readApps(f)
-            ReportSection.KeptAwake -> readKeptAwake(f)
-            ReportSection.Network -> readNetwork(f)
+            ReportSection.KeptAwake -> readKeptAwake(f, uidNames(f))
+            ReportSection.Network -> readNetwork(f, uidNames(f))
             ReportSection.Storage -> readStorage(f)
             ReportSection.Heat -> readHeat(f)
             // Its lines, read once as a stream (never the whole section as one string); dumpstate's own
@@ -241,6 +244,10 @@ class ReportViewModel(
         }
         return if (data == null) SectionState.Missing else SectionState.Ready(data)
     }
+
+    /** App names for the report's uids, read once for Battery, Kept awake and Network (a second reader may race it). */
+    private fun uidNames(f: BugReportFile): UidNames =
+        synchronized(lock) { uidNames } ?: readUidNames(f).also { synchronized(lock) { uidNames = it } }
 
     /** The report's log index, built once for Logcat and Memory. */
     private suspend fun log(): ReportLog {

@@ -51,6 +51,7 @@ Shared users:
 Active default network: 100
 NetworkAgentInfo{network{100}  handle{1} ni{[type: WIFI[], state: CONNECTED/CONNECTED, extra: "HomeNet", roaming: false]}}
 Private DNS mode: opportunistic
+Events:
   11-30 09:15:02.123 - CONNECTED wifi validated
 garbage line
 """.trim())

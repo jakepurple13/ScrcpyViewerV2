@@ -1,6 +1,9 @@
 package com.programmersbox.scrcpyviewer.bugreport.sections
 
 import com.programmersbox.scrcpyviewer.bugreport.BugReportFile
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 data class AppInfo(
     val pkg: String,
@@ -29,9 +32,12 @@ private class AppBuilder(val pkg: String) {
     fun build() = AppInfo(pkg, versionName, versionCode, lastUpdate, targetSdk, debuggable, system)
 }
 
-/** Installed apps from `dumpsys package`, user apps first then system, each by package. Null without the section. */
+/**
+ * Installed apps from `dumpsys package`, user apps first then system, each by package. Without that section (a
+ * report whose dumpsys ran out of time), the shorter `CHECKIN PACKAGE` list; null when neither is there.
+ */
 fun readApps(file: BugReportFile): List<AppInfo>? {
-    val section = file.dumpsys("package") ?: return null
+    val section = file.dumpsys("package") ?: return readCheckinApps(file)
     val apps = mutableListOf<AppInfo>()
     file.useLines(section) { lines ->
         var inPackages = false
@@ -67,4 +73,65 @@ fun readApps(file: BugReportFile): List<AppInfo>? {
         cur?.let { apps += it.build() }
     }
     return apps.sortedWith(compareBy<AppInfo>({ it.system }, { it.pkg }))
+}
+
+/** One `pkg,` line of `dumpsys package --checkin`: `pkg,<name>,<appId>,<versionCode>,<lastUpdateMs>,…`. */
+internal data class CheckinPackage(val pkg: String, val appId: Int, val versionCode: Long?, val lastUpdateMillis: Long?)
+
+private class CheckinList(val packages: List<CheckinPackage>, val updatedSystem: Set<String>, val dataPackages: Set<String>?)
+
+// Samsung lists the APKs under /data/app: `path: /data/app/~~<rand>==/<package>-<rand>==/base.apk`.
+private val dataAppPath = Regex("^\\s*path: /data/app/[^/]+/([^/]+)/")
+
+private fun readCheckinList(file: BugReportFile): CheckinList? {
+    val section = file.section("CHECKIN PACKAGE") ?: return null
+    val packages = mutableListOf<CheckinPackage>()
+    val updated = HashSet<String>()
+    val data = HashSet<String>()
+    file.useLines(section) { lines ->
+        for (line in lines) {
+            dataAppPath.find(line)?.let { data += it.groupValues[1].substringBefore('-') }
+            val fields = line.split(',')
+            when (fields[0]) {
+                "pkg" -> fields.getOrNull(2)?.toIntOrNull()?.let { appId ->
+                    packages += CheckinPackage(
+                        fields[1],
+                        appId,
+                        fields.getOrNull(3)?.toLongOrNull(),
+                        fields.getOrNull(4)?.toLongOrNull()?.takeIf { it > 0 },
+                    )
+                }
+                // The system copy of an app updated since: the app is the system's.
+                "dis" -> fields.getOrNull(1)?.let { updated += it }
+            }
+        }
+    }
+    return CheckinList(packages, updated, data.takeIf { it.isNotEmpty() })
+}
+
+internal fun readCheckinPackages(file: BugReportFile): List<CheckinPackage>? = readCheckinList(file)?.packages
+
+private val updateFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+
+/**
+ * Apps from `CHECKIN PACKAGE`: package, version code and last update only. It has no flags, so an app counts as the
+ * system's when its uid is below 10000, it updates a system app, or (where the report lists /data/app) it is not
+ * installed there.
+ */
+private fun readCheckinApps(file: BugReportFile): List<AppInfo>? {
+    val list = readCheckinList(file)?.takeIf { it.packages.isNotEmpty() } ?: return null
+    val zone = ZoneId.systemDefault()
+    return list.packages.map { p ->
+        val system = p.appId < 10_000 || p.pkg in list.updatedSystem ||
+            (list.dataPackages != null && p.pkg !in list.dataPackages)
+        AppInfo(
+            pkg = p.pkg,
+            versionName = null,
+            versionCode = p.versionCode,
+            lastUpdate = p.lastUpdateMillis?.let { Instant.ofEpochMilli(it).atZone(zone).format(updateFormat) },
+            targetSdk = null,
+            debuggable = false,
+            system = system,
+        )
+    }.sortedWith(compareBy<AppInfo>({ it.system }, { it.pkg }))
 }

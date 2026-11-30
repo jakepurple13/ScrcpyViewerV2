@@ -39,8 +39,12 @@ class BugReportFile private constructor(
         sections.firstOrNull { it.title.equals(title, ignoreCase = true) }
             ?: sections.firstOrNull { it.title.startsWith(title, ignoreCase = true) }
 
-    /** The `DUMP OF SERVICE` block for [service], or null if the report has none. */
-    fun dumpsys(service: String): Section? = sections.firstOrNull { it.title.equals("DUMPSYS $service", ignoreCase = true) }
+    /**
+     * The `DUMP OF SERVICE` block for [service], or null if the report has none. A service dumped at two priorities
+     * (a short CRITICAL part and the full NORMAL one) gives its longest block.
+     */
+    fun dumpsys(service: String): Section? =
+        sections.filter { it.title.equals("DUMPSYS $service", ignoreCase = true) }.maxByOrNull { it.end - it.start }
 
     /**
      * Lazily reads the lines of [s] from the extracted file, without loading the range into memory.

@@ -25,17 +25,22 @@ data class ZipItem(val name: String, val size: Long)
 
 private val sectionOpen = Regex("^------ (.+?) \\((.*)\\) ------$")
 private val sectionClose = Regex("^------ .* was the duration of '.*' ------$")
-private val serviceOpen = Regex("^DUMP OF SERVICE (\\S+?):$")
+// Android 11+ names the priority in the line: `DUMP OF SERVICE HIGH meminfo:`.
+private val serviceOpen = Regex("^DUMP OF SERVICE (?:(?:CRITICAL|HIGH|NORMAL) )?(\\S.*?):$")
 private val dashLine = Regex("^-{20,}$")
 private val dumpstateTime = Regex("^== dumpstate: (\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d)")
 private val dumpstateFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
 
 private const val DUMPSYS = "DUMPSYS"
 
+/** `DUMPSYS`, or one of the priority parts Android 11+ splits it into (`DUMPSYS CRITICAL`, `HIGH`, `NORMAL`). */
+private fun isDumpsys(title: String?): Boolean =
+    title == DUMPSYS || title == "$DUMPSYS CRITICAL" || title == "$DUMPSYS HIGH" || title == "$DUMPSYS NORMAL"
+
 /**
  * Reads the main report text once and returns its header and sections.
- * Splits on `\n` itself so byte offsets stay exact. DUMPSYS also gets one child section per
- * `DUMP OF SERVICE`, titled `DUMPSYS <name>`.
+ * Splits on `\n` itself so byte offsets stay exact. DUMPSYS (and each of its priority parts) also gets one child
+ * section per `DUMP OF SERVICE`, titled `DUMPSYS <name>`.
  */
 fun buildSectionIndex(input: InputStream): Pair<ReportHeader, List<Section>> {
     val sections = mutableListOf<Section>()
@@ -86,7 +91,7 @@ fun buildSectionIndex(input: InputStream): Pair<ReportHeader, List<Section>> {
                 line.removePrefixOrNull("Build fingerprint: ")?.let { fingerprint = it.trim('\'') }
                 line.removePrefixOrNull("Uptime: ")?.let { uptime = it }
             }
-            openTitle == DUMPSYS -> {
+            isDumpsys(openTitle) -> {
                 val svc = serviceOpen.matchEntire(line)
                 if (svc != null) {
                     closeChild(if (dashStart >= 0) dashStart else lineStart)

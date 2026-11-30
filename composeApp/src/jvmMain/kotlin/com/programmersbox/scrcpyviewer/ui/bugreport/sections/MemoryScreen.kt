@@ -17,8 +17,8 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.MemoryData
 private const val TopShown = 15
 
 /**
- * The report's memory: free and total RAM, the largest processes by PSS as bars, and the apps the low memory killer
- * closed with their time and the memory freed. [data] null: "Not in this report".
+ * The report's memory: free and total RAM, the largest processes by PSS as bars, and the apps closed for memory (by
+ * lmkd or ActivityManager) with their time and, when known, the memory freed. [data] null: "Not in this report".
  */
 @Composable
 fun MemoryScreen(data: MemoryData?, modifier: Modifier = Modifier) {

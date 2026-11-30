@@ -58,7 +58,7 @@ class BatteryMemoryAwakeTest {
     fun batteryUseIsPercentOfTotalSortedDescending() = runTest {
         BugReportFile.open(zip(wrap(bs)), cache).use { f ->
             val use = assertNotNull(readBattery(f)).use
-            assertEquals(listOf("u0a216", "u0a99", "1000"), use.map { it.name })
+            assertEquals(listOf("u0a216", "u0a99", "Android system"), use.map { it.name })
             assertEquals(50.0, use[0].percent, 0.001)
             assertEquals(33.333, use[1].percent, 0.001)
             assertEquals(100.0, use.sumOf { it.percent }, 0.001)
