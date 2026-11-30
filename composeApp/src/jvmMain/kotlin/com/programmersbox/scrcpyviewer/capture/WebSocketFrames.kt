@@ -221,6 +221,12 @@ class WsTap(
         }
     }
 
+    /** Frees the inflater. Later [feed] calls are ignored. */
+    fun close() {
+        inert = true
+        inflater.end()
+    }
+
     private fun emit(m: WsMessage) {
         try {
             onMessage(m)
