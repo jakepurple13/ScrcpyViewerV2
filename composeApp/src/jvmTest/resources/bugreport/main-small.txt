@@ -6,6 +6,8 @@ Uptime: up 0 weeks, 1 day, 2 hours, 3 minutes
 ------ SYSTEM PROPERTIES (getprop) ------
 [ro.product.model]: [SM-A156U1]
 [ro.build.version.sdk]: [36]
+[ro.build.version.release]: [14]
+[ro.build.version.oneui]: [60100]
 ------ 0.012s was the duration of 'SYSTEM PROPERTIES' ------
 
 ------ SYSTEM LOG (logcat -v threadtime -v printable -v uid -d *:v) ------
@@ -25,6 +27,13 @@ Uptime: up 0 weeks, 1 day, 2 hours, 3 minutes
 ------ 0.003s was the duration of 'KERNEL LOG' ------
 
 ------ DUMPSYS (/system/bin/dumpsys) ------
+-------------------------------------------------------------------------------
+DUMP OF SERVICE battery:
+Current Battery Service state:
+  AC powered: false
+  level: 62
+  scale: 100
+  temperature: 310
 -------------------------------------------------------------------------------
 DUMP OF SERVICE batterystats:
 Battery stats line

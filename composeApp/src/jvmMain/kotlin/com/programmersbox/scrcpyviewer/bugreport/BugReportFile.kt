@@ -41,16 +41,25 @@ class BugReportFile private constructor(
 
     /**
      * Lazily reads the lines of [s] from the extracted file, without loading the range into memory.
-     * Each iteration opens its own stream and closes it when the sequence ends; stop early with `use`-style
-     * terminal operators such as `first()` or `take`, which also close it.
+     * Each iteration opens its own stream. The stream closes only after the sequence is fully consumed:
+     * stopping early with `first()` or `take()` leaves it open until garbage collection.
+     * For partial reads use [useLines], which always closes the stream.
      */
     fun lines(s: Section): Sequence<String> = sequence {
-        mainPath.inputStream().use { input ->
-            input.skipNBytes(s.start)
-            val bounded = BoundedInputStream(input, (s.end - s.start).coerceAtLeast(0))
-            val reader = bounded.bufferedReader(Charsets.UTF_8)
-            while (true) yield(reader.readLine() ?: break)
-        }
+        mainPath.inputStream().use { input -> yieldAll(rangeLines(input, s)) }
+    }
+
+    /**
+     * Opens a stream over [s], passes its lines to [block] and closes the stream in `finally`,
+     * whatever [block] consumed. The sequence is valid only inside [block] and can be read once.
+     */
+    fun <T> useLines(s: Section, block: (Sequence<String>) -> T): T =
+        mainPath.inputStream().use { input -> block(rangeLines(input, s)) }
+
+    private fun rangeLines(input: InputStream, s: Section): Sequence<String> {
+        input.skipNBytes(s.start)
+        val reader = BoundedInputStream(input, (s.end - s.start).coerceAtLeast(0)).bufferedReader(Charsets.UTF_8)
+        return generateSequence { reader.readLine() }.constrainOnce()
     }
 
     /** All of [s] as one string. */

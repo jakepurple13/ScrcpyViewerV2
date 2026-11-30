@@ -1,6 +1,8 @@
 package com.programmersbox.scrcpyviewer.bugreport
 
+import com.sun.management.UnixOperatingSystemMXBean
 import kotlinx.coroutines.test.runTest
+import java.lang.management.ManagementFactory
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import java.time.LocalDateTime
@@ -17,6 +19,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 
 class BugReportFileTest {
     private val dir: Path = createTempDirectory("bugreport-test")
@@ -109,6 +112,22 @@ class BugReportFileTest {
             val last = f.section("LAST")!!
             assertEquals(main.toByteArray().size.toLong(), last.end)
             assertEquals(listOf("last line"), f.lines(last).toList())
+        }
+    }
+
+    @Test
+    fun useLinesClosesStreamOnEarlyExit() = runTest {
+        BugReportFile.open(validZip(), cache).use { f ->
+            val props = f.section("SYSTEM PROPERTIES")!!
+            assertEquals("[ro.product.model]: [SM-A156U1]", f.useLines(props) { it.first() })
+            assertEquals(2, f.useLines(props) { it.take(2).toList() }.size)
+            assertEquals(f.text(props).lines(), f.useLines(props) { it.toList() })
+            val os = ManagementFactory.getOperatingSystemMXBean() as? UnixOperatingSystemMXBean
+            if (os != null) {
+                val before = os.openFileDescriptorCount
+                repeat(300) { f.useLines(props) { it.first() } }
+                assertTrue(os.openFileDescriptorCount - before < 100, "useLines leaked file handles")
+            }
         }
     }
 
