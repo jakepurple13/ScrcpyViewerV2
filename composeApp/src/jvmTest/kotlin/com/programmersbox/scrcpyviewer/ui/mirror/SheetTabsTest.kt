@@ -251,9 +251,12 @@ class SheetTabsTest {
     }
 
     @Test
-    fun `at 700 dp the popped Logcat segment shows its label with the window icon and live dot`() = onEdt {
+    fun `at 800 dp the popped Logcat segment shows its label with the window icon and live dot`() = onEdt {
+        // 800 dp, not 700: with eight segments a 700 dp sheet gives each about 83 dp, and Linux's wider DejaVu Sans
+        // needs 54 px for the selected "Logcat" plus 32 for the dot, the icon and their gaps, so it rightly falls back
+        // to the window icon there. At 800 dp (about 95 dp a segment) the label fits on every CI font.
         val state = busy(SheetTab.Logcat, logcatPopped = true)
-        assertSegmentsFit(700, state.copy(widths = state.widths.with(SheetTab.Logcat, 700.dp)))
+        assertSegmentsFit(800, state.copy(widths = state.widths.with(SheetTab.Logcat, 800.dp)))
     }
 
     private fun assertSegmentsFit(
@@ -545,10 +548,17 @@ class SheetTabsTest {
             state = state.copy(tab = selected)
             driver.frames(80)
             val bitmap = driver.scene.render(100_000_000_000L + selected.ordinal * 1_000_000_000L).use { Bitmap.makeFromImage(it) }
-            // A point inside each segment, left of its label (or icon, at the Actions width), at the label's height.
+            // A point inside each segment, at its center and above its label (or icon, at the Actions width): a name
+            // may fill its segment nearly edge to edge (Linux's DejaVu Sans sets the selected "Network" 68 px wide in a
+            // 70 px segment), so there is no room to probe beside it.
+            val tabs = driver.nodes().filter { it.config.getOrNull(SemanticsProperties.Role) == Role.Tab }
+            assertEquals(SheetTab.entries.size, tabs.size)
             for (segment in SheetTab.entries) {
+                val tab = tabs[segment.ordinal].boundsInRoot
                 val label = checkNotNull(driver.texts()[segment.label()] ?: driver.described(segment.label())).boundsInRoot
-                val pixel = bitmap.getColor((label.left - 6f).toInt(), label.center.y.toInt())
+                val y = tab.top + 3f
+                assertTrue(y < label.top, "$segment's label starts at ${label.top}, above the probe at $y")
+                val pixel = bitmap.getColor(tab.center.x.toInt(), y.toInt())
                 val expected = if (segment == selected) colors.surface else colors.surfaceContainerHighest
                 assertEquals(expected.toArgb(), pixel, "$segment segment while $selected is selected")
             }

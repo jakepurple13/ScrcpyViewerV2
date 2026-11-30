@@ -169,12 +169,15 @@ class ExportsTest {
 
     @Test
     fun bashSyntaxWithUnreachableUrl() {
+        // Like bashOutputRunsAndSendsExactBytes: only where a real /bin/bash runs. On Windows `bash` on the PATH is the
+        // WSL launcher or Git Bash, which can't take the Windows temp path (and WSL may have no distro at all).
+        if (!File("/bin/bash").exists()) return
         val e = ex(method = "POST", url = "http://127.0.0.1:1/", req = tap("it's".toByteArray()))
         val script = File.createTempFile("curl", ".sh").apply { deleteOnExit() }
         script.writeText(curlBash(e) + " --max-time 1\n")
-        val p = ProcessBuilder("bash", "-n", script.path).start()
+        val p = ProcessBuilder("bash", "-n", script.path).redirectErrorStream(true).start()
         assertTrue(p.waitFor(10, TimeUnit.SECONDS))
-        assertEquals(0, p.exitValue())
+        assertEquals(0, p.exitValue(), p.inputStream.readBytes().decodeToString())
     }
 
     @Test
