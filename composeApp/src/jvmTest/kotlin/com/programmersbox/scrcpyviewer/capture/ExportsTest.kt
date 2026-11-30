@@ -48,7 +48,7 @@ class ExportsTest {
             curlBash(e),
         )
         assertEquals(
-            "curl.exe \"https://api.example.com/v1/items?x=1&y=two\" ^\n  -H \"Accept: application/json\" ^\n  --compressed",
+            "curl.exe ^\"https://api.example.com/v1/items?x=1^&y=two^\" ^\n  -H ^\"Accept: application/json^\" ^\n  --compressed",
             curlCmd(e),
         )
     }
@@ -69,12 +69,41 @@ class ExportsTest {
             curlBash(e),
         )
         assertEquals(
-            "curl.exe -X POST \"https://api.example.com/v1/items?x=1&y=two\" ^\n" +
-                "  -H \"Content-Type: application/json\" ^\n" +
-                "  -H \"X-Q: it's\" ^\n" +
-                "  --data-raw \"{\\\"t\\\":\\\"it's \\\\\\\"ok\\\\\\\" 100%% ^^x\\nnext\\\"}\"",
+            "curl.exe -X POST ^\"https://api.example.com/v1/items?x=1^&y=two^\" ^\n" +
+                "  -H ^\"Content-Type: application/json^\" ^\n" +
+                "  -H ^\"X-Q: it's^\" ^\n" +
+                "  --data-raw ^\"^{\\^\"t\\^\":\\^\"it's ^\\^\\\\^\"ok^\\^\\\\^\" 100^% ^^x^\\nnext\\^\"^}^\"",
             curlCmd(e),
         )
+    }
+
+    @Test
+    fun cmdAmpersandBodyStaysInsideEscapes() {
+        val e = ex(method = "POST", req = tap("{\"a\":\"x&y\"}".toByteArray()))
+        val out = curlCmd(e)
+        assertTrue(out.endsWith("--data-raw ^\"^{\\^\"a\\^\":\\^\"x^&y\\^\"^}^\""), out)
+        assertNoBareMetachars(out)
+    }
+
+    @Test
+    fun cmdMetacharactersAreCaretEscaped() {
+        val e = ex(method = "POST", req = tap("^x %PATH% <b> a|b !x!".toByteArray()))
+        val out = curlCmd(e)
+        assertTrue(out.endsWith("--data-raw ^\"^^x %^PATH^% ^<b^> a^|b ^!x^!^\""), out)
+        assertNoBareMetachars(out)
+    }
+
+    private fun assertNoBareMetachars(out: String) {
+        for (line in out.lines()) {
+            val body = line.removeSuffix(" ^")
+            var i = 0
+            while (i < body.length) {
+                val c = body[i]
+                if (c == '^') { i += 2; continue }
+                assertTrue(c !in "&|<>", "bare $c in: $line")
+                i++
+            }
+        }
     }
 
     @Test

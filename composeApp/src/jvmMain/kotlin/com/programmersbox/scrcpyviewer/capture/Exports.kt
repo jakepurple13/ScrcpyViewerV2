@@ -74,46 +74,48 @@ private fun curlBody(e: Exchange): CurlBody {
 
 private fun bashQuote(s: String) = "'" + s.replace("'", "'\\''") + "'"
 
+private fun isCmdSafe(c: Char) =
+    c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == ' ' || c == '\t' || c in "_-:=+~'/.,?;()*`"
+
 /**
- * cmd.exe quoting for one double-quoted argument: backslashes before a quote are doubled, `"` becomes `\"`, `%`
- * becomes `%%` and `^` becomes `^^`. cmd has no way to carry a line break inside an argument, so callers send
- * such bodies through a file instead. Characters like `&` and `|` are only special to cmd outside quotes, which
- * a `\"` can reopen; the ones that occur in practice (in URLs) sit inside the quoted argument.
+ * cmd.exe quoting for one argument, for the interactive prompt (where people paste), not for a .bat file.
+ * This is the scheme of Chrome DevTools' "Copy as cURL (cmd)": the argument is wrapped as `^"..^"` so cmd
+ * never enters its quote state, a `"` inside becomes `\^"` (curl sees `\"`), and every character outside
+ * `[A-Za-z0-9 \t_\-:=+~'/.,?;()*`]` gets a `^` in front, so `& | < > ^ ! %` and `{ }` are literal. A `%` before an
+ * identifier character becomes `%^c` so `%VAR%` cannot expand. Backslashes before a quote (or the closing
+ * quote) are doubled for curl's argument parser. CR and LF cannot be carried in an argument and become a space;
+ * [curlCmd] sends bodies containing them through a file instead.
  */
 private fun cmdQuote(s: String): String {
-    val sb = StringBuilder("\"")
-    var backslashes = 0
-    for (c in s) {
-        when (c) {
-            '\\' -> {
-                backslashes++
+    val sb = StringBuilder("^\"")
+    var i = 0
+    while (i < s.length) {
+        val c = s[i]
+        when {
+            c == '\\' -> {
+                var n = 0
+                while (i < s.length && s[i] == '\\') { n++; i++ }
+                val beforeQuote = i == s.length || s[i] == '"'
+                repeat(if (beforeQuote) n * 2 else n) { sb.append("^\\") }
                 continue
             }
-            '"' -> {
-                repeat(backslashes) { sb.append("\\\\") }
-                sb.append("\\\"")
+            c == '"' -> sb.append("\\^\"")
+            c == '\r' || c == '\n' -> sb.append(' ')
+            c == '%' -> {
+                val next = s.getOrNull(i + 1)
+                if (next != null && ((next in 'a'..'z') || (next in 'A'..'Z') || (next in '0'..'9') || next == '_')) {
+                    sb.append("%^").append(next)
+                    i++
+                } else {
+                    sb.append("^%")
+                }
             }
-            '%' -> {
-                repeat(backslashes) { sb.append('\\') }
-                sb.append("%%")
-            }
-            '^' -> {
-                repeat(backslashes) { sb.append('\\') }
-                sb.append("^^")
-            }
-            '\r', '\n' -> {
-                repeat(backslashes) { sb.append('\\') }
-                sb.append(' ')
-            }
-            else -> {
-                repeat(backslashes) { sb.append('\\') }
-                sb.append(c)
-            }
+            isCmdSafe(c) -> sb.append(c)
+            else -> sb.append('^').append(c)
         }
-        backslashes = 0
+        i++
     }
-    repeat(backslashes) { sb.append("\\\\") }
-    return sb.append('"').toString()
+    return sb.append("^\"").toString()
 }
 
 /** The URL curl should fetch. An encrypted tunnel only has "host:port", so it becomes `https://host/`. */
@@ -131,7 +133,8 @@ fun curlBash(e: Exchange): String = curlBuild(
 )
 
 /**
- * Like [curlBash] for cmd.exe: `curl.exe`, double quotes, `^` line continuation, `REM` comments. A body with a
+ * Like [curlBash] for the interactive cmd.exe prompt (see [cmdQuote]; not valid in a .bat file because of `%`):
+ * `curl.exe`, `^`-escaped arguments, `^` line continuation, `REM` comments. A body with a
  * line break goes through `--data-binary @body.bin` because cmd cannot hold one in an argument.
  */
 fun curlCmd(e: Exchange): String = curlBuild(
