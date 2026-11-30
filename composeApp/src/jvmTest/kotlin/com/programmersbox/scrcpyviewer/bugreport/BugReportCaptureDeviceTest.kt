@@ -48,7 +48,8 @@ class BugReportCaptureDeviceTest {
             }
             (System.getProperty("scrcpyviewer.keepBugReport") ?: System.getenv("SCRCPYVWR_KEEP_BUGREPORT"))
                 ?.let { Files.copy(done.zip, Path.of(it), java.nio.file.StandardCopyOption.REPLACE_EXISTING) }
-            assertTrue(jobs.jobs.value.isEmpty())
+            // The job leaves `jobs` just after `finished` emits.
+            withTimeout(5_000) { jobs.jobs.first { it.isEmpty() } }
         } finally {
             scope.cancel()
             dir.toFile().deleteRecursively()

@@ -184,6 +184,74 @@ class BugReportJobsTest {
     }
 
     @Test
+    fun unwritableSaveDirFails() = runBlocking<Unit> {
+        // A regular file where the folder should be.
+        val file = Files.createTempFile("not-a-folder", ".txt")
+        val blocked = BugReportJobs(adb, scope, BugReportSaveDir(file))
+        blocked.start(galaxy)
+        val done = async { blocked.finished.first() }
+        yield()
+        val stream = adb.stream("R5CX12GDWPZ")
+        stream.send("OK:/bugreports/x.zip\n")
+        stream.close()
+        val state = withTimeout(5_000) { done.await() }.state
+        assertIs<JobState.Failed>(state)
+        assertTrue(state.message.startsWith("Couldn't copy the bug report to this computer: "), state.message)
+        withTimeout(5_000) { blocked.jobs.first { it.isEmpty() } }
+        assertTrue(adb.pulls.isEmpty())
+    }
+
+    @Test
+    fun deviceNamesStayInsideTheSaveDir() = runBlocking<Unit> {
+        adb.pullGate.complete(Unit)
+        for (path in listOf("/x/..\\..\\evil.zip", "C:\\evil.zip")) {
+            adb.resetStream("R5CX12GDWPZ")
+            jobs.start(galaxy)
+            val done = async { jobs.finished.first() }
+            yield()
+            val stream = adb.stream("R5CX12GDWPZ")
+            stream.send("OK:$path\n")
+            stream.close()
+            val zip = assertIs<JobState.Done>(withTimeout(5_000) { done.await() }.state).zip
+            assertEquals(saveDir.normalize(), zip.normalize().parent, path)
+            assertEquals(saveDir.normalize(), Path.of(adb.pulls.last().last()).normalize().parent, path)
+            awaitJobs { it.isEmpty() }
+        }
+    }
+
+    @Test
+    fun safeZipNames() {
+        val now = java.time.LocalDateTime.of(2026, 11, 30, 13, 5, 9)
+        assertEquals("evil.zip", safeZipName("/x/..\\..\\evil.zip", "s", now))
+        assertEquals("evil.zip", safeZipName("C:\\evil.zip", "s", now))
+        assertEquals("bugreport-a15-2026.zip", safeZipName("/b/bugreport-a15-2026.zip", "s", now))
+        assertEquals("bugreport-192.168.1.25555-2026-11-30-13-05-09.zip", safeZipName("/b/..", "192.168.1.2:5555", now))
+        assertEquals("bugreport-R5CX12GDWPZ-2026-11-30-13-05-09.zip", safeZipName("/b/", "R5CX12GDWPZ", now))
+        assertEquals("bugreport-R5CX12GDWPZ-2026-11-30-13-05-09.zip", safeZipName("/b/:*?", "R5CX12GDWPZ", now))
+    }
+
+    @Test
+    fun cancelAfterMoveDeletesTheZip() = runBlocking<Unit> {
+        val rm = CompletableDeferred<Unit>()
+        adb.holdRm = rm
+        jobs.start(galaxy)
+        val done = async { jobs.finished.first() }
+        yield()
+        val stream = adb.stream("R5CX12GDWPZ")
+        stream.send("OK:/bugreports/x.zip\n")
+        stream.close()
+        adb.pullGate.complete(Unit)
+        awaitState("R5CX12GDWPZ") { it == JobState.Opening }
+        assertTrue(saveDir.resolve("x.zip").exists())
+        jobs.cancel("R5CX12GDWPZ")
+        rm.complete(Unit)
+        withTimeout(5_000) { while (saveDir.listDirectoryEntries().isNotEmpty()) kotlinx.coroutines.delay(10) }
+        kotlinx.coroutines.delay(300)
+        assertFalse(done.isCompleted, "a cancelled job is not reported")
+        done.cancel()
+    }
+
+    @Test
     fun openingBeforeDone() = runBlocking<Unit> {
         val rm = CompletableDeferred<Unit>()
         adb.holdRm = rm
@@ -279,7 +347,7 @@ class BugReportJobsTest {
 
 /** `bugreportz -p` lines come from [stream]; `adb pull` waits for [pullGate] and writes the zip into its `.part` file. */
 private class FakeBugreportAdb : AdbClient(adbPath = { error("no real adb in tests") }) {
-    private val streams = Collections.synchronizedMap(mutableMapOf<String, Channel<String>>())
+    private val streams = java.util.concurrent.ConcurrentHashMap<String, Channel<String>>()
     val streamCommands: MutableList<String> = Collections.synchronizedList(mutableListOf())
     val streamCancelled = CompletableDeferred<Unit>()
     val pulls: MutableList<List<String>> = Collections.synchronizedList(mutableListOf())
@@ -289,7 +357,12 @@ private class FakeBugreportAdb : AdbClient(adbPath = { error("no real adb in tes
     var pullExit = 0
     var pullOutput = ""
 
-    fun stream(serial: String): Channel<String> = streams.getOrPut(serial) { Channel(Channel.UNLIMITED) }
+    fun stream(serial: String): Channel<String> = streams.computeIfAbsent(serial) { Channel(Channel.UNLIMITED) }
+
+    /** A fresh stream for the next job on [serial]. */
+    fun resetStream(serial: String) {
+        streams.remove(serial)
+    }
 
     override fun shellStream(serial: String, cmd: String): Flow<String> {
         streamCommands += cmd

@@ -25,10 +25,14 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 sealed interface JobState {
     /** `bugreportz` is running on the phone; [fraction] is null until it reports progress. */
@@ -105,16 +109,24 @@ class BugReportJobs(
     }
 
     private suspend fun run(serial: String, name: String) {
-        val end = capture(serial, name)
-        val job = BugReportJob(serial, name, end)
-        // A Done job shows Opening in [jobs] until it leaves; Done itself only goes to [finished].
-        if (end !is JobState.Done) setState(serial, end)
-        // A cancel that lands as the job ends must not report it.
-        currentCoroutineContext().ensureActive()
-        _finished.emit(job)
+        // The zip once it is (being) moved into the save folder. A cancel from then on deletes it: no Done, no file.
+        // Any resume after a cancel can throw (even out of a NonCancellable withContext), so this is caught here.
+        val moved = AtomicReference<Path?>(null)
+        val end = try {
+            capture(serial, name, moved).also {
+                // A Done job shows Opening in [jobs] until it leaves; Done itself only goes to [finished].
+                if (it !is JobState.Done) setState(serial, it)
+                // A cancel that lands as the job ends must not report it.
+                currentCoroutineContext().ensureActive()
+            }
+        } catch (e: CancellationException) {
+            moved.get()?.let { zip -> withContext(NonCancellable + Dispatchers.IO) { runCatching { Files.deleteIfExists(zip) } } }
+            throw e
+        }
+        _finished.emit(BugReportJob(serial, name, end))
     }
 
-    private suspend fun capture(serial: String, name: String): JobState {
+    private suspend fun capture(serial: String, name: String, moved: AtomicReference<Path?>): JobState {
         val last = try {
             adb.shellStream(serial, "bugreportz -p")
                 .bugreportzLines()
@@ -131,7 +143,7 @@ class BugReportJobs(
         }
         return when (last) {
             is BugreportzLine.Ok -> try {
-                pull(serial, name, last.path)
+                pull(serial, name, last.path, moved)
             } finally {
                 // The phone's copy is not needed once the pull ends (or is cancelled); a lost phone just fails the rm.
                 withContext(NonCancellable) {
@@ -151,26 +163,29 @@ class BugReportJobs(
             .getOrNull()?.let { it.exitCode == 0 && it.stdout.trim() == "device" }
     } ?: false
 
-    private suspend fun pull(serial: String, name: String, devicePath: String): JobState {
+    private suspend fun pull(serial: String, name: String, devicePath: String, moved: AtomicReference<Path?>): JobState {
         setState(serial, JobState.Copying(null))
         val dir = saveDir.path
+        var dest: Path? = null
+        var output: Path? = null
+        var started: Process? = null
         // NonCancellable: a cancel landing as the process starts must not lose it; the finally below kills it.
-        val (dest, output, started) = withContext(NonCancellable + Dispatchers.IO) {
-            val output = Files.createTempFile("adb-pull", ".txt")
-            val dest = runCatching {
+        val setupFailure = withContext(NonCancellable + Dispatchers.IO) {
+            runCatching {
                 Files.createDirectories(dir)
-                freeName(dir, devicePath.substringAfterLast('/').ifBlank { "bugreport.zip" })
-            }
-            Triple(dest, output, dest.mapCatching { adb.startProcess(output, "-s", serial, "pull", devicePath, partOf(it).toString()) })
+                val zip = freeName(dir, safeZipName(devicePath, serial, LocalDateTime.now()))
+                check(zip.normalize().startsWith(dir.normalize())) { "Unsafe file name: ${zip.fileName}" }
+                dest = zip
+                val out = Files.createTempFile("adb-pull", ".txt")
+                output = out
+                started = adb.startProcess(out, "-s", serial, "pull", devicePath, partOf(zip).toString())
+            }.exceptionOrNull()
         }
-        val process = started.getOrNull()
+        val process = started
         try {
             currentCoroutineContext().ensureActive()
-            if (process == null) {
-                val e = started.exceptionOrNull()
-                return JobState.Failed("Couldn't copy the bug report to this computer: ${e?.message ?: e?.javaClass?.simpleName}")
-            }
-            val zip = dest.getOrThrow()
+            if (setupFailure != null || process == null) return copyFailed(setupFailure)
+            val zip = dest!!
             val part = partOf(zip)
             while (process.isAlive) {
                 setState(serial, JobState.Copying(withContext(Dispatchers.IO) { runCatching { Files.size(part) }.getOrNull() }))
@@ -179,11 +194,17 @@ class BugReportJobs(
             val exit = process.exitValue()
             if (exit != 0) {
                 if (!stillConnected(serial)) return disconnected(name)
-                val reason = withContext(Dispatchers.IO) { runCatching { Files.readString(output) }.getOrDefault("") }
+                val reason = withContext(Dispatchers.IO) { runCatching { Files.readString(output!!) }.getOrDefault("") }
                     .lines().lastOrNull { it.isNotBlank() }?.trim() ?: "adb exited with code $exit"
                 return JobState.Failed("Couldn't copy the bug report to this computer: $reason")
             }
-            withContext(Dispatchers.IO) { Files.move(part, zip, StandardCopyOption.ATOMIC_MOVE) }
+            try {
+                // Set first: the move can finish and its resume still throw for a cancel. freeName made [zip] new.
+                moved.set(zip)
+                withContext(Dispatchers.IO) { Files.move(part, zip, StandardCopyOption.ATOMIC_MOVE) }
+            } catch (e: IOException) {
+                return copyFailed(e)
+            }
             setState(serial, JobState.Opening)
             return JobState.Done(zip)
         } finally {
@@ -193,11 +214,14 @@ class BugReportJobs(
                     // Windows can't delete a file still open by the dying process.
                     runCatching { process.waitFor(2, TimeUnit.SECONDS) }
                 }
-                dest.getOrNull()?.let { runCatching { Files.deleteIfExists(partOf(it)) } }
-                runCatching { Files.deleteIfExists(output) }
+                dest?.let { runCatching { Files.deleteIfExists(partOf(it)) } }
+                output?.let { runCatching { Files.deleteIfExists(it) } }
             }
         }
     }
+
+    private fun copyFailed(e: Throwable?) =
+        JobState.Failed("Couldn't copy the bug report to this computer: ${e?.message ?: e?.javaClass?.simpleName ?: "unknown error"}")
 
     private fun partOf(zip: Path): Path = zip.resolveSibling(zip.fileName.toString() + ".part")
 
@@ -216,6 +240,20 @@ class BugReportJobs(
         const val RM_TIMEOUT_MS = 10_000L
         const val GET_STATE_TIMEOUT_MS = 5_000L
     }
+}
+
+private val SAFE_NAME_CHAR = Regex("[A-Za-z0-9._ -]")
+private val FALLBACK_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd-HH-mm-ss")
+
+/**
+ * A file name for the zip from the phone's [devicePath], safe on every OS: the last segment after `/` or `\`, only
+ * `[A-Za-z0-9._ -]` kept. Empty, `.` or `..` falls back to `bugreport-<serial>-<time>.zip`.
+ */
+internal fun safeZipName(devicePath: String, serial: String, now: LocalDateTime): String {
+    fun clean(s: String) = s.filter { SAFE_NAME_CHAR.matches(it.toString()) }.trim()
+    val name = clean(devicePath.substringAfterLast('/').substringAfterLast('\\'))
+    if (name.isNotEmpty() && name != "." && name != "..") return name
+    return "bugreport-${clean(serial).ifEmpty { "device" }}-${now.format(FALLBACK_TIME)}.zip"
 }
 
 /** [name] in [dir], or `name (2).zip`, `name (3).zip`... when taken. */
