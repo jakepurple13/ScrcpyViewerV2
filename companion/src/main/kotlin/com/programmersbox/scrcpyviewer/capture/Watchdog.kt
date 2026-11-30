@@ -21,3 +21,21 @@ class Watchdog(private val timeoutMs: Long, private val now: () -> Long, private
         onExpire()
     }
 }
+
+/**
+ * One timer tick: [check] (the watchdog) and then [rest], each guarded. A tick scheduled with
+ * scheduleWithFixedDelay must never throw: one uncaught exception cancels every later run, which would leave the VPN
+ * up on a dead proxy forever.
+ */
+fun runTick(check: () -> Unit, onError: (Throwable) -> Unit, rest: () -> Unit) {
+    try {
+        check()
+    } catch (t: Throwable) {
+        onError(t)
+    }
+    try {
+        rest()
+    } catch (t: Throwable) {
+        onError(t)
+    }
+}

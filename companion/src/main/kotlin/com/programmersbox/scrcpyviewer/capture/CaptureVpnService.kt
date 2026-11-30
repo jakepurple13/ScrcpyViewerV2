@@ -150,8 +150,10 @@ class CaptureVpnService : VpnService() {
         }
     }
 
-    private fun tick() {
-        watchdog?.check()
+    private fun tick() = runTick(
+        check = { watchdog?.check() },
+        onError = { Log.e(TAG, "tick failed", it) },
+    ) {
         control?.send(ControlMessage.Heartbeat(System.currentTimeMillis()))
         sendStatusIfChanged()
         val state = CaptureStateHolder.state.value
