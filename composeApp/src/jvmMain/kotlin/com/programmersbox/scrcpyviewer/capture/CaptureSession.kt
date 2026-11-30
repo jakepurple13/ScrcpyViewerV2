@@ -108,6 +108,9 @@ class CaptureSession(
 
     private val lock = Mutex()
 
+    /** One counter for every run, so an exchange id is never reused on this phone (the views key rows by it). */
+    private val exchangeIds = java.util.concurrent.atomic.AtomicLong()
+
     @Volatile
     private var run: Run? = null
 
@@ -164,7 +167,7 @@ class CaptureSession(
             // Without it capture still works: HTTPS is decrypted only for apps that trust user CAs.
             _rootCaInstalled.value = attempt { setup.installRootCa(ca.caPem(), ca.caHashName(), su) } != null
         }
-        val proxy = CaptureProxy(ca, r.scope, onExchange).also { r.proxy = it }
+        val proxy = CaptureProxy(ca, r.scope, onExchange, ids = exchangeIds).also { r.proxy = it }
         val relay = withContext(Dispatchers.IO) { ServerSocket(0, 50, LOOPBACK) }.also { r.relay = it }
         thread(isDaemon = true, name = "capture-relay-$serial") { acceptLoop(r, relay, proxy) }
         adbOk("reverse", "tcp:$RELAY_UPSTREAM_PORT", "tcp:${relay.localPort}")

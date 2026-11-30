@@ -29,7 +29,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -61,8 +63,11 @@ sealed interface NetConfirm {
     }
 }
 
-/** Why a capture ended, for `network_capture_stopped` (sent snake_case). */
-enum class StopReason { User, WindowClosed, AppQuit, Disconnected, Phone, Error }
+/**
+ * Why a capture ended, for `network_capture_stopped` (sent snake_case). [Autostart]: the auto-start switch stopped it
+ * because no tab or window was watching.
+ */
+enum class StopReason { User, WindowClosed, AppQuit, Disconnected, Phone, Error, Autostart }
 
 /**
  * The Network tab of one mirror window: the companion's lifecycle, one capture, the exchanges it saw and the views
@@ -70,7 +75,8 @@ enum class StopReason { User, WindowClosed, AppQuit, Disconnected, Phone, Error 
  *
  * Capture runs from [start] until [stop], [close] (the mirror window closing), the phone going away, or (with
  * [autoStart] on) no view watching any more. The watched set is the union of the views' apps. Only exchanges of a
- * watched app are stored (up to [capacity], oldest dropped first); the rest are counted in [unattributed].
+ * watched app are stored (up to [capacity], oldest dropped first); the rest are counted in [unattributed]. Their
+ * bodies share [bodyBudget] bytes: past it, the oldest exchanges lose their bodies (listed in [droppedBodies]) but stay.
  *
  * Snapshot state changes only on [parentScope]'s dispatcher; exchanges arrive on proxy threads and are applied in
  * batches at most every [flushMs].
@@ -95,6 +101,7 @@ class NetworkController(
     private val clock: () -> Long = System::currentTimeMillis,
     private val flushMs: Long = FLUSH_MS,
     private val capacity: Int = CAPACITY,
+    private val bodyBudget: Long = BODY_BUDGET,
 ) {
     private val scope = CoroutineScope(
         parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job]) +
@@ -119,6 +126,14 @@ class NetworkController(
     var root by mutableStateOf(RootState.Unknown)
         private set
     var rootCaInstalled by mutableStateOf(false)
+        private set
+
+    /** True from [start] until capture is up or the start gave up: the checks, the su prompt, the phone setup. */
+    var starting by mutableStateOf(false)
+        private set
+
+    /** Stored exchanges whose bodies were let go to stay under the memory budget ("Body dropped to save memory"). */
+    var droppedBodies by mutableStateOf<Set<Long>>(emptySet())
         private set
 
     /** Exchanges not stored because the phone couldn't tell their app, or the app isn't watched. */
@@ -149,14 +164,22 @@ class NetworkController(
     var onDock: () -> Unit = {}
 
     private var tabVisible = false
-    private var starting = false
+    @Volatile
+    private var startJob: Job? = null
     private var closed = false
     private var su: SuStyle? = null
     private var rootAsked = false
     private var watchedNow: Set<String> = emptySet()
     private var uids: Map<Int, String> = emptyMap()
 
-    private class Stored(val pkg: String, var exchange: Exchange)
+    private class Stored(val pkg: String, var exchange: Exchange) {
+        /** Bytes [exchange]'s body taps hold; 0 once dropped. */
+        var bodyBytes = 0L
+        var bodyDropped = false
+    }
+
+    /** Sum of [Stored.bodyBytes]. */
+    private var bodyTotal = 0L
 
     /** By [Exchange.id], oldest first. Touched only on [scope]. */
     private val store = LinkedHashMap<Long, Stored>()
@@ -249,16 +272,34 @@ class NetworkController(
      * tab offers Install or Update. Another app's VPN asks first ([NetConfirm.OtherVpn]).
      */
     fun start() {
-        scope.launch { startNow(checkVpn = true) }
+        launchStart(checkVpn = true)
     }
 
     fun confirmOtherVpn() {
         confirm = null
-        scope.launch { startNow(checkVpn = false) }
+        launchStart(checkVpn = false)
     }
 
     fun stop() {
-        scope.launch { stopFor(StopReason.User) }
+        stopNow(StopReason.User)
+    }
+
+    private fun launchStart(checkVpn: Boolean) {
+        if (running()) return
+        starting = true
+        startJob = scope.launch {
+            try {
+                startNow(checkVpn)
+            } finally {
+                starting = false
+            }
+        }
+    }
+
+    /** Cancels a start still in its checks at once (so it can't start after this), then stops capture. */
+    private fun stopNow(reason: StopReason) {
+        startJob?.cancel()
+        scope.launch { stopFor(reason) }
     }
 
     /**
@@ -298,7 +339,7 @@ class NetworkController(
     /** Removes the stored exchanges of [view]'s app (every exchange when it has none) and shows the result. */
     fun clear(view: NetworkView) {
         val pkg = view.app?.packageName
-        if (pkg == null) store.clear() else store.values.removeAll { it.pkg == pkg }
+        store.entries.filter { pkg == null || it.value.pkg == pkg }.map { it.key }.forEach(::forget)
         view.selected = null
         view.appRows = rowsFor(view.app)
         refreshViews()
@@ -324,8 +365,9 @@ class NetworkController(
         scope.cancel()
     }
 
-    /** Stops capture for [reason]; safe from any thread, touches no snapshot state. */
+    /** Stops capture for [reason], cancelling a start in progress; safe from any thread, touches no snapshot state. */
     internal suspend fun stopFor(reason: StopReason) {
+        startJob?.cancel()
         stopReason = reason
         try {
             capture.stop()
@@ -340,7 +382,7 @@ class NetworkController(
     private fun running() = starting || session is SessionState.Starting || session is SessionState.Watching
 
     private fun stopIfUnwatched() {
-        if (autoStart && !tabVisible && windows.isEmpty() && running()) stop()
+        if (autoStart && !tabVisible && windows.isEmpty() && running()) stopNow(StopReason.Autostart)
     }
 
     private fun hook(view: NetworkView) {
@@ -404,26 +446,22 @@ class NetworkController(
     }
 
     private suspend fun startNow(checkVpn: Boolean) {
-        if (running()) return
-        starting = true
-        try {
-            if (checkCompanion() != CompanionStatus.Current) return
-            if (checkVpn) {
-                val other = withContext(io) { setup.otherVpn() }
-                if (other != null) {
-                    confirm = NetConfirm.OtherVpn(other)
-                    return
-                }
+        if (checkCompanion() != CompanionStatus.Current) return
+        if (checkVpn) {
+            val other = withContext(io) { setup.otherVpn() }
+            if (other != null) {
+                confirm = NetConfirm.OtherVpn(other)
+                return
             }
-            val access = rootAccess(ask = true)
-            rootUsed = access != RootAccess.None
-            fetchUids()
-            val packages = watched().also { watchedNow = it }
-            val name = withContext(io) { computerName() }
-            withContext(io) { capture.start(packages, name, access) }
-        } finally {
-            starting = false
         }
+        val access = rootAccess(ask = true)
+        rootUsed = access != RootAccess.None
+        fetchUids()
+        val packages = watched().also { watchedNow = it }
+        val name = withContext(io) { computerName() }
+        // A stop during the checks cancelled this job: never start after it.
+        currentCoroutineContext().ensureActive()
+        withContext(io) { capture.start(packages, name, access) }
     }
 
     /** Detects root once, silently; with [ask], runs `su` once (the phone may prompt). */
@@ -486,7 +524,7 @@ class NetworkController(
         for (e in batch) {
             val stored = store[e.id]
             if (stored != null) {
-                stored.exchange = e
+                setExchange(stored, e)
                 continue
             }
             if (e.id in dropped) continue
@@ -497,12 +535,48 @@ class NetworkController(
                 lost++
                 continue
             }
-            store[e.id] = Stored(pkg, e)
-            if (store.size > capacity) store.remove(store.keys.first())
+            store[e.id] = Stored(pkg, e).also { setExchange(it, e) }
+            if (store.size > capacity) forget(store.keys.first())
         }
         if (lost > 0) unattributed += lost
+        dropBodiesOverBudget()
         refreshViews()
     }
+
+    /** Stores [e] in [s], keeping its bodies out once they were dropped, and keeps [bodyTotal] up to date. */
+    private fun setExchange(s: Stored, e: Exchange) {
+        if (s.bodyDropped) {
+            s.exchange = e.withoutBodies()
+            return
+        }
+        s.exchange = e
+        val held = (e.requestBody?.heldBytes ?: 0L) + (e.responseBody?.heldBytes ?: 0L)
+        bodyTotal += held - s.bodyBytes
+        s.bodyBytes = held
+    }
+
+    private fun forget(id: Long) {
+        val s = store.remove(id) ?: return
+        bodyTotal -= s.bodyBytes
+        if (s.bodyDropped) droppedBodies = droppedBodies - id
+    }
+
+    private fun dropBodiesOverBudget() {
+        if (bodyTotal <= bodyBudget) return
+        val dropped = mutableSetOf<Long>()
+        for ((id, s) in store) {
+            if (bodyTotal <= bodyBudget) break
+            if (s.bodyBytes == 0L) continue
+            bodyTotal -= s.bodyBytes
+            s.bodyBytes = 0
+            s.bodyDropped = true
+            s.exchange = s.exchange.withoutBodies()
+            dropped += id
+        }
+        droppedBodies = droppedBodies + dropped
+    }
+
+    private fun Exchange.withoutBodies() = copy(requestBody = null, responseBody = null)
 
     private fun refreshViews() {
         (listOf(sheet) + windows).forEach { v -> if (!v.paused) v.appRows = rowsFor(v.app) }
@@ -516,6 +590,9 @@ class NetworkController(
     companion object {
         /** Exchanges kept per device. */
         const val CAPACITY = 5_000
+
+        /** Memory all stored request and response bodies of one device may hold. */
+        const val BODY_BUDGET = 256L * 1024 * 1024
 
         /** The longest exchanges wait before the views show them. */
         const val FLUSH_MS = 100L

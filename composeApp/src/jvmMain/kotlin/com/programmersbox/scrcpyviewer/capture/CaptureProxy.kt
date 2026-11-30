@@ -75,8 +75,9 @@ class CaptureProxy(
     private val onExchange: (Exchange) -> Unit,
     upstreamTrust: X509TrustManager = defaultTrust(),
     internal val timeouts: ProxyTimeouts = ProxyTimeouts(),
+    /** Numbers [Exchange.id]; a session passes one counter to every run's proxy, so ids never repeat on a device. */
+    private val ids: AtomicLong = AtomicLong(),
 ) {
-    private val ids = AtomicLong()
     internal val executor: ExecutorService = Executors.newVirtualThreadPerTaskExecutor()
     private val open = ConcurrentHashMap.newKeySet<Socket>()
 

@@ -11,6 +11,7 @@ import com.programmersbox.scrcpyviewer.database.RootState
 import com.programmersbox.scrcpyviewer.database.SuStyle
 import com.programmersbox.scrcpyviewer.telemetry.FakeTelemetry
 import com.programmersbox.scrcpyviewer.telemetry.TelemetryEvent
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -60,6 +61,7 @@ class NetworkControllerTest {
         probe: FakeProbe = FakeProbe(),
         autoStart: Boolean = false,
         capacity: Int = NetworkController.CAPACITY,
+        bodyBudget: Long = NetworkController.BODY_BUDGET,
     ): Rig {
         lateinit var capture: FakeCapture
         val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler)).also { scopes += it }
@@ -83,6 +85,7 @@ class NetworkControllerTest {
             io = EmptyCoroutineContext,
             computerName = { "Studio" },
             capacity = capacity,
+            bodyBudget = bodyBudget,
         )
         runCurrent()
         return Rig(controller, capture, installer, setup, probe, registry, telemetry, notes, saved)
@@ -183,6 +186,82 @@ class NetworkControllerTest {
         advanceUntilIdle()
         assertEquals(1, r.capture.stops)
         assertTrue(r.controller.session is SessionState.Off)
+        val stopped = r.telemetry.events.filterIsInstance<TelemetryEvent.NetworkCaptureStopped>().single()
+        assertEquals("autostart", stopped.props()["reason"])
+    }
+
+    @Test
+    fun aStopDuringPreStartChecksCancelsTheStart() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val r = rig(setup = FakeSetup().apply { vpnGate = gate }, autoStart = true)
+        r.controller.onTabVisible(true)
+        advanceUntilIdle()
+        assertTrue(r.controller.starting, "Starting... while the checks run")
+        r.controller.onTabVisible(false)
+        advanceUntilIdle()
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertTrue(r.capture.starts.isEmpty())
+        assertFalse(r.controller.starting)
+    }
+
+    @Test
+    fun userStopDuringPreStartChecksCancelsTheStart() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val r = rig(setup = FakeSetup().apply { vpnGate = gate })
+        r.controller.start()
+        advanceUntilIdle()
+        r.controller.stop()
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertTrue(r.capture.starts.isEmpty())
+    }
+
+    @Test
+    fun exchangesOfEachRunKeepTheirApps() = runTest {
+        val r = rig()
+        r.controller.sheet.app = app("com.a")
+        r.controller.start()
+        advanceUntilIdle()
+        r.emit(exchange(1, 10_001))
+        flush()
+        r.controller.stop()
+        advanceUntilIdle()
+        r.controller.sheet.app = app("com.b")
+        r.controller.start()
+        advanceUntilIdle()
+        // The session numbers exchanges per device, not per run: the next run carries on from 1.
+        r.emit(exchange(2, 10_002))
+        flush()
+        assertEquals(listOf(2L), r.controller.sheet.rows.map { it.id })
+        r.controller.sheet.app = app("com.a")
+        assertEquals(listOf(1L), r.controller.sheet.rows.map { it.id })
+    }
+
+    @Test
+    fun bodiesPastTheBudgetAreDroppedOldestFirstButRowsStay() = runTest {
+        val r = rig(bodyBudget = 20_000)
+        r.controller.sheet.app = app("com.a")
+        r.controller.start()
+        advanceUntilIdle()
+        fun withBody(id: Long) = exchange(id, 10_001).copy(responseBody = BodyTap().apply { append(ByteArray(8_000), 0, 8_000) })
+        val first = withBody(1)
+        r.emit(first)
+        r.emit(withBody(2))
+        flush()
+        assertTrue(r.controller.droppedBodies.isEmpty())
+        r.emit(withBody(3))
+        flush()
+        assertEquals(listOf(1L, 2L, 3L), r.controller.sheet.rows.map { it.id })
+        assertEquals(setOf(1L), r.controller.droppedBodies)
+        assertNull(r.controller.exchange(1)!!.responseBody)
+        assertTrue(r.controller.exchange(3)!!.responseBody != null)
+        r.emit(first.copy(status = 201)) // a later report of a dropped body stays stripped
+        flush()
+        assertEquals(201, r.controller.exchange(1)!!.status)
+        assertNull(r.controller.exchange(1)!!.responseBody)
+        r.controller.clear(r.controller.sheet)
+        assertTrue(r.controller.droppedBodies.isEmpty())
     }
 
     @Test

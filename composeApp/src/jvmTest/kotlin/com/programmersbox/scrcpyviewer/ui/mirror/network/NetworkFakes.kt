@@ -18,6 +18,7 @@ import com.programmersbox.scrcpyviewer.capture.Timing
 import com.programmersbox.scrcpyviewer.database.RootProbe
 import com.programmersbox.scrcpyviewer.database.RootState
 import com.programmersbox.scrcpyviewer.database.SuStyle
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.net.URI
@@ -90,7 +91,13 @@ internal class FakeSetup(
 ) : PhoneSetup(FakeShell(), "serial") {
     @Volatile var uidFetches = 0
 
-    override suspend fun otherVpn(): String? = vpn
+    /** When set, [otherVpn] waits for it: a slow pre-start check. */
+    @Volatile var vpnGate: CompletableDeferred<Unit>? = null
+
+    override suspend fun otherVpn(): String? {
+        vpnGate?.await()
+        return vpn
+    }
 
     override suspend fun packageUids(): Map<Int, String> {
         uidFetches++

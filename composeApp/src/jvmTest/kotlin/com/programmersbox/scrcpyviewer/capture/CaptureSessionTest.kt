@@ -259,6 +259,33 @@ class CaptureSessionTest {
     }
 
     @Test
+    fun exchangeIdsStayUniqueAcrossRuns() {
+        val origin = ServerSocket(0, 5, loopback).also { closers += it }
+        thread(isDaemon = true) {
+            while (!origin.isClosed) {
+                val s = runCatching { origin.accept() }.getOrNull() ?: break
+                closers += s
+                thread(isDaemon = true) {
+                    val input = s.getInputStream().bufferedReader()
+                    while (input.readLine().isNotEmpty()) Unit
+                    s.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi".toByteArray())
+                }
+            }
+        }
+        val session = session(FakeCompanion())
+        repeat(2) { run ->
+            runBlocking { session.start(setOf("com.android.chrome"), "Mac") }
+            session.awaitState { it is SessionState.Watching }
+            val app = Socket(loopback, session.relayPort!!).also { closers += it }
+            RelayHeader(uid = 10243, connId = run.toLong(), localPort = 40000).write(app.getOutputStream())
+            app.getOutputStream().write("GET http://127.0.0.1:${origin.localPort}/r$run HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".toByteArray())
+            waitFor("exchange of run $run") { exchanges.values.any { it.url.endsWith("/r$run") && it.status == 200 } }
+            runBlocking { session.stop() }
+        }
+        assertEquals(2, exchanges.size, "one id per exchange: ${exchanges.values.map { it.id to it.url }}")
+    }
+
+    @Test
     fun lostControlConnectionInterruptsOpenExchanges() {
         val origin = ServerSocket(0, 5, loopback).also { closers += it }
         thread(isDaemon = true) { origin.accept().also { closers += it }.getInputStream().read() } // never answers

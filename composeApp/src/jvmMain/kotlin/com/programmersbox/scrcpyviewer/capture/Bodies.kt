@@ -22,6 +22,9 @@ class BodyTap(private val cap: Int = 2 * 1024 * 1024) {
 
     val truncated: Boolean get() = synchronized(lock) { seen > size }
 
+    /** Memory this tap holds now: its buffer, which grows ahead of the bytes in it. */
+    val heldBytes: Long get() = synchronized(lock) { buf.size.toLong() }
+
     fun append(src: ByteArray, off: Int, len: Int) {
         synchronized(lock) {
             seen += len
