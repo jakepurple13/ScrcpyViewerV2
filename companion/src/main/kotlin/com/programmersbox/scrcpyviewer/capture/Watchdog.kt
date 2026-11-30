@@ -2,7 +2,8 @@ package com.programmersbox.scrcpyviewer.capture
 
 /**
  * Calls [onExpire] once when more than [timeoutMs] passes without a [beat]. It never re-arms: make a new one per
- * session. [check] is called on a timer.
+ * session. [check] is called on a timer. An [onExpire] that throws has not happened: the next [check] calls it again,
+ * so a failed teardown can't leave the VPN up for good.
  */
 class Watchdog(private val timeoutMs: Long, private val now: () -> Long, private val onExpire: () -> Unit) {
     private var last = now()
@@ -18,7 +19,12 @@ class Watchdog(private val timeoutMs: Long, private val now: () -> Long, private
             if (expired || now() - last <= timeoutMs) return
             expired = true
         }
-        onExpire()
+        try {
+            onExpire()
+        } catch (t: Throwable) {
+            synchronized(this) { expired = false }
+            throw t
+        }
     }
 }
 

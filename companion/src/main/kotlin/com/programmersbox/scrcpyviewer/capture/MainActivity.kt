@@ -103,7 +103,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         // The user may have just installed the certificate in Settings.
-        certState = readCertState()
+        certState = readCertState(File(getExternalFilesDir(null), CA_FILE))
     }
 
     private fun versionName(): String =

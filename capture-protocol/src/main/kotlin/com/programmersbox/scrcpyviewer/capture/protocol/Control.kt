@@ -12,8 +12,12 @@ sealed interface ControlMessage {
     @Serializable @SerialName("Hello")
     data class Hello(val appVersion: String) : ControlMessage
 
+    /**
+     * Starts watching [packages]. [token] is the run's relay secret: the companion puts it in every [RelayHeader], and
+     * the desktop drops relayed connections without it, so other apps on the phone can't use the desktop's relay port.
+     */
     @Serializable @SerialName("Start")
-    data class Start(val packages: List<String>, val computerName: String) : ControlMessage
+    data class Start(val packages: List<String>, val computerName: String, val token: String = "") : ControlMessage
 
     @Serializable @SerialName("Update")
     data class Update(val packages: List<String>) : ControlMessage

@@ -35,4 +35,17 @@ class WatchdogTest {
         dog.check()
         assertEquals(1, expired)
     }
+
+    @Test fun aThrowingExpiryFiresAgainOnTheNextCheck() {
+        var calls = 0
+        val failing = Watchdog(timeoutMs = 5_000, now = { now }) {
+            calls++
+            if (calls == 1) throw IllegalStateException("teardown failed")
+        }
+        now = 6_000
+        runCatching { failing.check() }
+        failing.check()
+        failing.check()
+        assertEquals(2, calls)
+    }
 }

@@ -5,6 +5,7 @@ import java.net.Socket
 import java.net.SocketTimeoutException
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Future
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
@@ -136,8 +137,25 @@ internal class HttpSession(
             try {
                 proxy.connectUpstream(route.target).also(::connected)
             } catch (e: IOException) {
-                rec.finish(connectError(e))
-                writeStatus(clientOut, "502 Bad Gateway")
+                when {
+                    e is UpstreamBlockedException -> {
+                        rec.finish(BLOCKED_THIS_COMPUTER)
+                        writeStatus(clientOut, "403 Forbidden")
+                    }
+                    // The run ended while connecting: the app's connection is going away too.
+                    proxy.closed -> rec.finish("Interrupted")
+                    // This computer doesn't trust the origin (corporate TLS inspection, a dev server's private CA),
+                    // but the app may. Close without an answer, so the app retries; the retry is tunneled and the
+                    // app's own trust decides.
+                    fixed?.tls == true && isUntrustedCertificate(e) -> {
+                        proxy.passThrough(fixed)
+                        rec.finish(UNTRUSTED_ORIGIN) { it.copy(kind = Kind.Encrypted) }
+                    }
+                    else -> {
+                        rec.finish(connectError(e))
+                        writeStatus(clientOut, "502 Bad Gateway")
+                    }
+                }
                 return false
             }
         }
@@ -172,14 +190,19 @@ internal class HttpSession(
             }
             if (requestTap != null) {
                 val target = up
-                upload = proxy.executor.submit {
-                    try {
-                        copyBody(requestFraming, clientIn, target.output, requestTap)
-                    } catch (e: IOException) {
-                        // Unblocks the response read below, which then records the failure.
-                        target.close()
-                        throw e
+                upload = try {
+                    proxy.executor.submit {
+                        try {
+                            copyBody(requestFraming, clientIn, target.output, requestTap)
+                        } catch (e: IOException) {
+                            // Unblocks the response read below, which then records the failure.
+                            target.close()
+                            throw e
+                        }
                     }
+                } catch (_: RejectedExecutionException) {
+                    // The proxy is closing: the exchange ends "Interrupted" below instead of staying pending.
+                    throw IOException("The capture stopped")
                 }
             }
 

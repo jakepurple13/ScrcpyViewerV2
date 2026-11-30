@@ -51,7 +51,7 @@ class NetworkCaptureDeviceTest {
     private val savedCa: Path = caDir.resolve("phone-ca-before.crt")
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val exchanges = ConcurrentHashMap<Long, Exchange>()
-    private val session = CaptureSession(serial, adb, setup, ca, scope, onExchange = { exchanges[it.id] = it })
+    private val session = CaptureSession(serial, adb, setup, { ca }, scope, onExchange = { exchanges[it.id] = it })
 
     private val apk: Path = Paths.get(System.getProperty("scrcpyviewer.bundledDir") ?: "bundled", "common", "scrcpy-vwr-capture.apk")
     private val installer = CompanionInstaller(adb, runner, serial, apk, BuildInfo.COMPANION_VERSION_CODE.toInt(), setup)
@@ -63,16 +63,23 @@ class NetworkCaptureDeviceTest {
         assertEquals(CompanionStatus.Current, installer.status())
         shell("am force-stop $pkg")
         // Each start pushes this test's throwaway CA over the computer's real one; keep the real one to put back.
-        adb.exec("-s", serial, "pull", CaptureSession.CA_DEVICE_PATH, savedCa.toString())
+        phoneHadCa = shell("[ -f ${CaptureSession.CA_DEVICE_PATH} ] && echo yes").trim() == "yes"
+        if (phoneHadCa) adb.exec("-s", serial, "pull", CaptureSession.CA_DEVICE_PATH, savedCa.toString())
     }
+
+    /** Whether the phone had a CA file before the test; a failed pull must not turn into deleting it. */
+    private var phoneHadCa = false
 
     @AfterTest
     fun cleanUp() = runBlocking<Unit> {
         withTimeoutOrNull(30_000) { session.stop() }
         scope.cancel()
         shell("am force-stop $pkg")
-        if (Files.isRegularFile(savedCa)) adb.exec("-s", serial, "push", savedCa.toString(), CaptureSession.CA_DEVICE_PATH)
-        else shell("rm -f ${CaptureSession.CA_DEVICE_PATH}")
+        when {
+            Files.isRegularFile(savedCa) -> adb.exec("-s", serial, "push", savedCa.toString(), CaptureSession.CA_DEVICE_PATH)
+            // Only a file this test created goes; one the pull missed stays (the next start pushes the real one anyway).
+            !phoneHadCa -> shell("rm -f ${CaptureSession.CA_DEVICE_PATH}")
+        }
         caDir.toFile().deleteRecursively()
     }
 

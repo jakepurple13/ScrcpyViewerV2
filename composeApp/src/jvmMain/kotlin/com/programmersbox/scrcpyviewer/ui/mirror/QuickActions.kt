@@ -64,7 +64,9 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlin.math.roundToInt
+import org.koin.compose.getKoin
 import org.koin.compose.koinInject
+import org.koin.core.Koin
 
 /** Device settings the quick actions sheet switches on and off over `adb shell`. */
 enum class QuickToggle(val label: String, val readCommand: String) {
@@ -945,7 +947,8 @@ fun rememberQuickActions(
     dataDir: DataDir = koinInject(),
     linkStore: LinkStore = koinInject(),
     telemetry: Telemetry = koinInject(),
-    certAuthority: CertAuthority = koinInject(),
+    // Not the CA itself: building it (an RSA key, or reading ca.p12) waits until a capture starts, off the UI thread.
+    koin: Koin = getKoin(),
     captures: CaptureRegistry = koinInject(),
 ): QuickActions {
     val currentNotify by rememberUpdatedState(notify)
@@ -1023,7 +1026,7 @@ fun rememberQuickActions(
                         BuildInfo.COMPANION_VERSION_CODE.toInt(), setup,
                     ),
                     setup = setup,
-                    sessionFactory = { sink -> CaptureSession(serial, adb, setup, certAuthority, captures.scope, sink) },
+                    sessionFactory = { sink -> CaptureSession(serial, adb, setup, { koin.get<CertAuthority>() }, captures.scope, sink) },
                     probe = RootProbe(runner),
                     apps = { apps.listed },
                     parentScope = scope,

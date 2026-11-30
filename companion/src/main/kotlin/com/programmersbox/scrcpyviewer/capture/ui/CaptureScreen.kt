@@ -310,12 +310,14 @@ private fun CertRow(cert: CertState, onOpenHelp: () -> Unit) {
     val (detail, tag) = when (cert) {
         CertState.System -> "System certificate · every app decrypts" to "System"
         CertState.User -> "User certificate · apps that trust user certificates decrypt" to "User"
+        CertState.Different -> "A different computer's certificate · set up again for this one" to "Set up"
         CertState.Missing -> "Not installed · only plain HTTP is readable" to "Set up"
     }
+    val needsSetup = cert == CertState.Missing || cert == CertState.Different
     val (tagBg, tagFg) = if (cert == CertState.User) scheme.secondaryContainer to scheme.onSecondaryContainer
     else scheme.tertiaryContainer to scheme.onTertiaryContainer
     Row(
-        Modifier.fillMaxWidth().then(if (cert == CertState.Missing) Modifier.clickable(onClick = onOpenHelp) else Modifier)
+        Modifier.fillMaxWidth().then(if (needsSetup) Modifier.clickable(onClick = onOpenHelp) else Modifier)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -330,7 +332,7 @@ private fun CertRow(cert: CertState, onOpenHelp: () -> Unit) {
             Modifier.clip(RoundedCornerShape(8.dp)).background(tagBg).padding(horizontal = 8.dp, vertical = 3.dp),
             color = tagFg, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold,
         )
-        if (cert == CertState.Missing) Icon(rememberVectorPainter(ChevronIcon), null, Modifier.size(18.dp), tint = scheme.onSurfaceVariant)
+        if (needsSetup) Icon(rememberVectorPainter(ChevronIcon), null, Modifier.size(18.dp), tint = scheme.onSurfaceVariant)
     }
 }
 

@@ -1,5 +1,7 @@
 package com.programmersbox.scrcpyviewer.capture
 
+import com.programmersbox.scrcpyviewer.capture.protocol.relayTokenMatches
+import com.programmersbox.scrcpyviewer.capture.protocol.newRelayToken
 import com.programmersbox.scrcpyviewer.APP_VERSION
 import com.programmersbox.scrcpyviewer.adb.AdbClient
 import com.programmersbox.scrcpyviewer.adb.ProcessResult
@@ -70,6 +72,9 @@ interface CaptureControl {
     fun setPackages(packages: Set<String>)
 
     suspend fun stop()
+
+    /** Intercepts every host again that was being passed through (the user cleared the capture). */
+    fun forgetPassThrough() {}
 }
 
 /**
@@ -83,12 +88,17 @@ interface CaptureControl {
  * that never reports Watching within [startAckMs] of `Start` fails the run. Every relayed connection is handed to a
  * [CaptureProxy] made for this run, whose exchanges go to [onExchange] (uid -1 when the phone could not tell the app);
  * ending a run closes that proxy, so its open exchanges end with the error "Interrupted".
+ *
+ * The relay server listens behind `adb reverse`, which every app on the phone can reach. A relayed connection is
+ * served only when its header carries the run's token (sent to the companion in `Start` over the adb-only control
+ * socket) and its uid is a watched package's (or -1, unknown); others are closed before the proxy sees them.
  */
 class CaptureSession(
     private val serial: String,
     private val adb: AdbClient,
     private val setup: PhoneSetup,
-    private val ca: CertAuthority,
+    /** The capture CA, built (or read from disk) on first use, off the UI thread, when a run starts. */
+    private val caProvider: () -> CertAuthority,
     private val scope: CoroutineScope,
     private val onExchange: (Exchange) -> Unit,
     private val debounceMs: Long = 500,
@@ -96,7 +106,15 @@ class CaptureSession(
     private val heartbeatTimeoutMs: Long = HEARTBEAT_TIMEOUT_MS.toLong(),
     /** How long after `Start` the phone has to report Watching before the run fails. */
     private val startAckMs: Long = START_ACK_MS,
+    /** How long `adb reverse` and `adb forward` may take before the start fails (a half-dead adb hangs them). */
+    private val adbSetupMs: Long = ADB_SETUP_MS,
+    /** Which origin addresses the proxy refuses; by default anything on this computer. */
+    private val upstreamPolicy: UpstreamPolicy = UpstreamPolicy.ThisComputer,
 ) : CaptureControl {
+    @Volatile
+    private var caLoaded: CertAuthority? = null
+    private val ca: CertAuthority get() = caLoaded ?: caProvider().also { caLoaded = it }
+
     private val _state = MutableStateFlow<SessionState>(SessionState.Off())
     override val state: StateFlow<SessionState> = _state.asStateFlow()
 
@@ -125,6 +143,9 @@ class CaptureSession(
         val scope = CoroutineScope(this@CaptureSession.scope.coroutineContext + job)
         val ending = AtomicBoolean(false)
         val handoff: ExecutorService = Executors.newVirtualThreadPerTaskExecutor()
+
+        /** Proves a relayed connection came from the companion: it got this in Start. */
+        val token: String = newRelayToken()
         var proxy: CaptureProxy? = null
         var relay: ServerSocket? = null
         var reversed = false
@@ -165,6 +186,8 @@ class CaptureSession(
     }
 
     private suspend fun setUp(r: Run, computerName: String) {
+        // Built (or read) here, off the UI thread; a CA that can't load fails this start, not the mirror window.
+        withContext(Dispatchers.IO) { ca }
         attempt { setup.packageUids() }?.let { _packageUids.value = it }
         setup.grantVpn()
         pushCaFile()
@@ -174,7 +197,7 @@ class CaptureSession(
             // Without it capture still works: HTTPS is decrypted only for apps that trust user CAs.
             _rootCaInstalled.value = attempt { setup.installRootCa(ca.caPem(), ca.caHashName(), su) } != null
         }
-        val proxy = CaptureProxy(ca, r.scope, onExchange, ids = exchangeIds).also { r.proxy = it }
+        val proxy = CaptureProxy(ca, r.scope, onExchange, ids = exchangeIds, upstreamPolicy = upstreamPolicy).also { r.proxy = it }
         val relay = withContext(Dispatchers.IO) { ServerSocket(0, 50, LOOPBACK) }.also { r.relay = it }
         thread(isDaemon = true, name = "capture-relay-$serial") { acceptLoop(r, relay, proxy) }
         adbOk("reverse", "tcp:$RELAY_UPSTREAM_PORT", "tcp:${relay.localPort}")
@@ -185,7 +208,7 @@ class CaptureSession(
         setup.launchCompanion()
         r.control = connectControl(r.controlPort!!)
         // The latest set: a setPackages during setup is carried here rather than in an Update.
-        withContext(Dispatchers.IO) { r.send(ControlMessage.Start(r.packages.toList(), computerName)) }
+        withContext(Dispatchers.IO) { r.send(ControlMessage.Start(r.packages.toList(), computerName, r.token)) }
         r.lastHeard = System.currentTimeMillis()
         r.scope.launch(Dispatchers.IO) { readLoop(r) }
         r.scope.launch { heartbeats(r) }
@@ -199,6 +222,11 @@ class CaptureSession(
     override fun setPackages(packages: Set<String>) {
         val r = run ?: return
         r.packages = packages
+        // A package installed since the start has a uid the relay doesn't know yet: read them again.
+        val known = _packageUids.value.values.flatten().toSet()
+        if (known.isNotEmpty() && packages.any { it !in known }) {
+            r.scope.launch { attempt { setup.packageUids() }?.let { _packageUids.value = it } }
+        }
         synchronized(r) {
             r.debounce?.cancel()
             r.debounce = r.scope.launch {
@@ -213,6 +241,10 @@ class CaptureSession(
                 }
             }
         }
+    }
+
+    override fun forgetPassThrough() {
+        run?.proxy?.forgetPassThrough()
     }
 
     /** Sends `Stop`, removes the system CA and the adb tunnels, and goes [SessionState.Off]. */
@@ -234,7 +266,14 @@ class CaptureSession(
                 r.handoff.execute {
                     try {
                         socket.soTimeout = RELAY_HEADER_TIMEOUT_MS
-                        proxy.handle(readRelayHeader(socket.getInputStream()), socket)
+                        val header = readRelayHeader(socket.getInputStream())
+                        if (relayTokenMatches(r.token, header.token) &&
+                            relayUidAllowed(header.uid, r.packages, _packageUids.value)
+                        ) {
+                            proxy.handle(header, socket)
+                        } else {
+                            socket.close()
+                        }
                     } catch (_: Exception) {
                         runCatching { socket.close() }
                     }
@@ -267,6 +306,7 @@ class CaptureSession(
                     // once it watched means it stopped. Before that, the [startAckMs] timeout ends a stuck start.
                     "Idle" -> if (r.acked) end(r, SessionState.Off(PHONE_STOPPED), sendStop = false)
                     "NoConsent" -> end(r, SessionState.Failed(NO_CONSENT), sendStop = true)
+                    "NotInstalled" -> end(r, SessionState.Failed(NOT_INSTALLED), sendStop = true)
                     "Error" -> end(r, SessionState.Failed("The capture app could not start its VPN"), sendStop = true)
                     else -> Unit
                 }
@@ -363,7 +403,8 @@ class CaptureSession(
     }
 
     private suspend fun adbOk(vararg args: String): ProcessResult {
-        val r = adb.exec("-s", serial, *args)
+        val r = adb.execWithTimeout(adbSetupMs, "-s", serial, *args)
+            ?: throw IOException("adb ${args.first()} didn't finish in ${adbSetupMs / 1000} s")
         if (r.exitCode != 0) throw IOException("adb ${args.first()} failed: ${(r.stderr.ifBlank { r.stdout }).trim()}")
         return r
     }
@@ -396,6 +437,19 @@ class CaptureSession(
         private const val CLEANUP_ROOT_MS = 20_000L
         const val START_ACK_MS = 10_000L
         const val NO_ANSWER = "The capture app didn't respond"
+        const val NOT_INSTALLED = "The app to watch isn't installed on the phone any more"
+        const val ADB_SETUP_MS = 10_000L
         const val PHONE_STOPPED = "The phone stopped capture"
     }
+}
+
+/**
+ * Whether a relayed connection from [uid] may reach the proxy: one of [watched]'s uids in [byUid] (another user's uid
+ * matches by app id), or -1 (the phone couldn't tell; the Network tab keeps no capture of it). When the phone's
+ * packages couldn't be read ([byUid] empty), every uid is allowed: the companion's own uid filter still applies.
+ */
+internal fun relayUidAllowed(uid: Int, watched: Set<String>, byUid: Map<Int, List<String>>): Boolean {
+    if (uid < 0 || byUid.isEmpty()) return true
+    val packages = byUid[uid] ?: byUid.entries.firstOrNull { it.key % 100_000 == uid % 100_000 }?.value ?: return false
+    return packages.any { it in watched }
 }

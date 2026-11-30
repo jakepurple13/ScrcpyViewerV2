@@ -91,46 +91,75 @@ open class PhoneSetup(private val runner: ShellRunner, private val serial: Strin
      * Conscrypt reads `/apex/com.android.conscrypt/cacerts` instead, which is bound to the tmpfs in zygote's and
      * zygote64's mount namespaces and in each running app's (their children). Running it twice refreshes the
      * certificate without stacking mounts. The technique HTTP Toolkit documents.
+     *
+     * It fails, leaving nothing mounted, when it can't copy the system certificates (a full `/data`, an SELinux
+     * denial): a tmpfs holding only our CA would make every app on the phone reject every real server. On API 34+ it
+     * also fails, undoing the binds, when a zygote's namespace didn't get the folder.
      */
-    fun rootCaScript(pem: String, hashName: String, sdk: Int): String = buildString {
-        val source = if (sdk >= 34) APEX else SYSTEM
-        appendLine("mkdir -p -m 700 $STAGE")
-        appendLine("cat > $STAGE/$hashName <<'$PEM_END'")
+    fun rootCaScript(pem: String, hashName: String, sdk: Int, paths: CaPaths = CaPaths()): String = buildString {
+        val system = paths.system
+        val stage = paths.stage
+        val source = if (sdk >= 34) paths.apex else system
+        val undo = "{ umount $system; exit 1; }"
+        appendLine("mkdir -p -m 700 $stage")
+        appendLine("cat > $stage/$hashName <<'$PEM_END'")
         appendLine(pem.trim())
         appendLine(PEM_END)
-        appendLine("if ! $SYSTEM_MOUNTED; then")
-        appendLine("  rm -rf $STAGE/copy && mkdir -p -m 700 $STAGE/copy")
-        appendLine("  cp $source/* $STAGE/copy/")
-        appendLine("  mount -t tmpfs tmpfs $SYSTEM || exit 1")
-        appendLine("  cp $STAGE/copy/* $SYSTEM/")
-        appendLine("  rm -rf $STAGE/copy")
+        appendLine("if ! ${mountedCheck(system)}; then")
+        appendLine("  rm -rf $stage/copy && mkdir -p -m 700 $stage/copy")
+        appendLine("  cp $source/* $stage/copy/ || exit 1")
+        appendLine("  [ -n \"$(ls $stage/copy)\" ] || exit 1")
+        appendLine("  mount -t tmpfs tmpfs $system || exit 1")
+        appendLine("  cp $stage/copy/* $system/ || $undo")
+        appendLine("  rm -rf $stage/copy")
         appendLine("fi")
-        appendLine("cp $STAGE/$hashName $SYSTEM/$hashName")
-        appendLine("chown root:root $SYSTEM/*")
-        appendLine("chmod 644 $SYSTEM/*")
-        appendLine("chcon u:object_r:system_file:s0 $SYSTEM/*")
+        appendLine("cp $stage/$hashName $system/$hashName || $undo")
+        appendLine("chown root:root $system/*")
+        appendLine("chmod 644 $system/*")
+        appendLine("chcon u:object_r:system_file:s0 $system/*")
+        // Our CA and the system's: anything less would leave the phone trusting only ours.
+        appendLine("[ \"$(ls $system | wc -l)\" -gt 1 ] || $undo")
         if (sdk >= 34) {
             appendLine("bind_ca() {")
-            appendLine("  nsenter --mount=/proc/\$1/ns/mnt -- grep -q ' $APEX tmpfs ' /proc/self/mounts ||")
-            appendLine("    nsenter --mount=/proc/\$1/ns/mnt -- mount --bind $SYSTEM $APEX")
+            appendLine("  nsenter --mount=/proc/\$1/ns/mnt -- grep -q ' ${paths.apex} tmpfs ' /proc/self/mounts ||")
+            appendLine("    nsenter --mount=/proc/\$1/ns/mnt -- mount --bind $system ${paths.apex}")
             appendLine("}")
-            appendNamespaceLoop("bind_ca")
+            appendUnbind(paths.apex)
+            // Every zygote must get it (apps start from them); a running app that doesn't keeps the old store.
+            appendLine("BOUND=0")
+            appendLine("FAILED=0")
+            appendLine("ZYGOTES=\"$(pidof zygote) $(pidof zygote64)\"")
+            appendLine("for Z in \$ZYGOTES; do")
+            appendLine("  if bind_ca \$Z; then BOUND=$((BOUND + 1)); else FAILED=1; fi")
+            appendLine("  for P in $(ps -o PID -P \$Z | grep -v PID); do bind_ca \$P & done")
+            appendLine("done")
+            appendLine("wait")
+            appendLine("if [ \$FAILED = 1 ] || [ \$BOUND = 0 ]; then")
+            appendNamespaceLoop("unbind_ca")
+            appendLine("  umount $system")
+            appendLine("  exit 1")
+            appendLine("fi")
         }
-        append("[ -f $SYSTEM/$hashName ]")
+        append("[ -f $system/$hashName ]")
     }
 
     /** Unmounts what [rootCaScript] mounted, namespaces first, and deletes the staged copy. */
-    fun removeScript(sdk: Int): String = buildString {
+    fun removeScript(sdk: Int, paths: CaPaths = CaPaths()): String = buildString {
         if (sdk >= 34) {
-            appendLine("unbind_ca() {")
-            appendLine("  if nsenter --mount=/proc/\$1/ns/mnt -- grep -q ' $APEX tmpfs ' /proc/self/mounts; then")
-            appendLine("    nsenter --mount=/proc/\$1/ns/mnt -- umount $APEX")
-            appendLine("  fi")
-            appendLine("}")
+            appendUnbind(paths.apex)
             appendNamespaceLoop("unbind_ca")
         }
-        appendLine("if $SYSTEM_MOUNTED; then umount $SYSTEM || exit 1; fi")
-        append("rm -rf $STAGE")
+        appendLine("if ${mountedCheck(paths.system)}; then umount ${paths.system} || exit 1; fi")
+        append("rm -rf ${paths.stage}")
+    }
+
+    /** Defines `unbind_ca <pid>`: unmounts our bind over [apex] in that process's mount namespace, if there. */
+    private fun StringBuilder.appendUnbind(apex: String) {
+        appendLine("unbind_ca() {")
+        appendLine("  if nsenter --mount=/proc/\$1/ns/mnt -- grep -q ' $apex tmpfs ' /proc/self/mounts; then")
+        appendLine("    nsenter --mount=/proc/\$1/ns/mnt -- umount $apex")
+        appendLine("  fi")
+        appendLine("}")
     }
 
     /** Runs [fn] for zygote, zygote64 and every child of theirs (each app process), in parallel. */
@@ -149,12 +178,16 @@ open class PhoneSetup(private val runner: ShellRunner, private val serial: Strin
         SuStyle.Zero -> "su 0 sh -c ${shellQuote(script)}"
     }
 
+    /** Where the scripts work: the phone's folders, or a test's. */
+    data class CaPaths(val system: String = SYSTEM, val apex: String = APEX, val stage: String = STAGE)
+
     companion object {
         private const val SYSTEM = "/system/etc/security/cacerts"
         private const val APEX = "/apex/com.android.conscrypt/cacerts"
         private const val STAGE = "/data/local/tmp/scrcpyvwr-ca"
         private const val PEM_END = "SCRCPYVWR_PEM"
-        private const val SYSTEM_MOUNTED = "grep -q ' $SYSTEM tmpfs ' /proc/mounts"
+
+        private fun mountedCheck(system: String) = "grep -q ' $system tmpfs ' /proc/mounts"
         private const val ROOT_TIMEOUT_MS = 60_000L
         private const val DUMPSYS_TIMEOUT_MS = 30_000L
         private val OWNER_UID = Regex("""OwnerUid: (\d+)""")

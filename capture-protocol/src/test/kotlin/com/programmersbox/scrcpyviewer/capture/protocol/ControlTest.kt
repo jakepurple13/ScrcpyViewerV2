@@ -9,7 +9,7 @@ import kotlin.test.assertNull
 class ControlTest {
     private val all = listOf(
         ControlMessage.Hello("1.2.3"),
-        ControlMessage.Start(listOf("a.b", "c.d"), "My Mac"),
+        ControlMessage.Start(listOf("a.b", "c.d"), "My Mac", token = "abc123"),
         ControlMessage.Update(listOf("a.b")),
         ControlMessage.Stop,
         ControlMessage.Heartbeat(123456789012L),
@@ -38,6 +38,12 @@ class ControlTest {
         val line = String(encode(ControlMessage.Start(listOf("p"), "c")), Charsets.UTF_8)
         assertEquals(true, line.startsWith("{\"type\":\"Start\""), line)
         assertEquals(1, line.count { it == '\n' })
+    }
+
+    @Test
+    fun startCarriesTheRelayToken() {
+        val line = String(encode(ControlMessage.Start(listOf("p"), "c", token = "t0k")), Charsets.UTF_8)
+        assertEquals(true, "\"token\":\"t0k\"" in line, line)
     }
 
     @Test

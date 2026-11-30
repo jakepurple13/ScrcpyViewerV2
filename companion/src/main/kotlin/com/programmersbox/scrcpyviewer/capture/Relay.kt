@@ -25,10 +25,17 @@ private const val FIRST_LINE_SCAN_LIMIT = 8 * 1024
 /**
  * The VPN's HTTP proxy. Listens on 127.0.0.1:[RELAY_DEVICE_PORT] (explicitly IPv4: the proxy address is 127.0.0.1,
  * and getLoopbackAddress() is ::1 on Android). Per connection it finds the app's uid, connects to
- * 127.0.0.1:[RELAY_UPSTREAM_PORT] (the desktop's `adb reverse`), writes a [RelayHeader] and pipes both ways.
- * [onRequest] gets the uid when a connection's first request line arrives.
+ * 127.0.0.1:[RELAY_UPSTREAM_PORT] (the desktop's `adb reverse`), writes a [RelayHeader] with the run's [token] and pipes
+ * both ways. Connections from apps outside [watchedUids] are closed ([relayable]). [onRequest] gets the uid when a
+ * connection's first request line arrives.
  */
 class Relay(private val connectivity: ConnectivityManager, private val onRequest: (uid: Int) -> Unit) {
+    /** The run's relay token from the desktop's Start; the desktop drops connections without it. */
+    @Volatile var token: String = ""
+
+    /** Uids of the watched apps. */
+    @Volatile var watchedUids: Set<Int> = emptySet()
+
     private val loopback: InetAddress = Inet4Address.getByAddress(byteArrayOf(127, 0, 0, 1))
     private val server = ServerSocket().apply {
         reuseAddress = true
@@ -65,12 +72,18 @@ class Relay(private val connectivity: ConnectivityManager, private val onRequest
 
     private fun handle(app: Socket) {
         val uid = ownerUid(app)
+        if (!relayable(uid, watchedUids)) {
+            Log.w(TAG, "refused a connection from unwatched uid $uid")
+            sockets -= app
+            runCatching { app.close() }
+            return
+        }
         val upstream = Socket()
         if (!track(upstream)) return closeBoth(app, upstream)
         try {
             upstream.tcpNoDelay = true
             upstream.connect(InetSocketAddress(loopback, RELAY_UPSTREAM_PORT), UPSTREAM_CONNECT_TIMEOUT_MS)
-            RelayHeader(uid = uid, connId = nextConnId.getAndIncrement(), localPort = app.port).write(upstream.outputStream)
+            RelayHeader(uid = uid, connId = nextConnId.getAndIncrement(), localPort = app.port, token = token).write(upstream.outputStream)
         } catch (e: IOException) {
             Log.w(TAG, "upstream connect failed: $e")
             return closeBoth(app, upstream)
@@ -143,3 +156,10 @@ class Relay(private val connectivity: ConnectivityManager, private val onRequest
         sockets -= b
     }
 }
+
+/**
+ * Whether a connection from [uid] may be relayed: only the watched apps' (the VPN's allowed apps), since any app on
+ * the phone can connect to 127.0.0.1:8899 itself. -1 (the phone couldn't tell the app, which is rare) is relayed;
+ * the desktop keeps no capture of it.
+ */
+internal fun relayable(uid: Int, watched: Set<Int>): Boolean = uid == -1 || uid in watched

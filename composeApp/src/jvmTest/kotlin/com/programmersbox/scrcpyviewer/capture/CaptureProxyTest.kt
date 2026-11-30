@@ -1,5 +1,7 @@
 package com.programmersbox.scrcpyviewer.capture
 
+import java.nio.ByteBuffer
+import java.util.concurrent.atomic.AtomicInteger
 import com.programmersbox.scrcpyviewer.capture.protocol.RelayHeader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -49,6 +51,8 @@ class CaptureProxyTest {
         upstreamTrust = trustFor(originCa.caCert),
         // Short, so tests can show the proxy imposes no timeout mid-exchange.
         timeouts = ProxyTimeouts(connectMs = 2_000, handshakeMs = SHORT_HANDSHAKE_MS, keepAliveIdleMs = SHORT_IDLE_MS),
+        // The test origins listen on loopback; the blocking policy has its own tests below.
+        upstreamPolicy = UpstreamPolicy.AllowAll,
     )
     private val closers = CopyOnWriteArrayList<AutoCloseable>()
     private val relayPort = startRelay()
@@ -73,15 +77,15 @@ class CaptureProxyTest {
     private fun clientContext(trust: X509Certificate): SSLContext =
         SSLContext.getInstance("TLS").apply { init(null, arrayOf(trustFor(trust)), null) }
 
-    /** Stands in for the relay server: hands each accepted socket to the proxy (no relay header on the wire). */
-    private fun startRelay(): Int {
+    /** Stands in for the relay server: hands each accepted socket to [to] (no relay header on the wire). */
+    private fun startRelay(to: () -> CaptureProxy = { proxy }): Int {
         val server = ServerSocket(0, 50, loopback)
         closers += server
         val ids = AtomicLong()
         thread(isDaemon = true) {
             while (!server.isClosed) {
                 val s = runCatching { server.accept() }.getOrNull() ?: break
-                proxy.handle(RelayHeader(uid = 1234, connId = ids.incrementAndGet(), localPort = 0), s)
+                to().handle(RelayHeader(uid = 1234, connId = ids.incrementAndGet(), localPort = 0, token = "t"), s)
             }
         }
         return server.localPort
@@ -90,9 +94,13 @@ class CaptureProxyTest {
     private class Request(val head: HttpHead, val body: ByteArray)
 
     /** A small HTTP/1.1 origin. [handler] writes the response; returning false closes the connection. */
-    private fun startOrigin(tls: Boolean, handler: (Request, InputStream, OutputStream, Socket) -> Boolean): Int {
+    private fun startOrigin(
+        tls: Boolean,
+        ca: CertAuthority = originCa,
+        handler: (Request, InputStream, OutputStream, Socket) -> Boolean,
+    ): Int {
         val server = if (tls) {
-            originCa.serverContext("localhost").serverSocketFactory.createServerSocket(0, 50, loopback)
+            ca.serverContext("localhost").serverSocketFactory.createServerSocket(0, 50, loopback)
         } else {
             ServerSocket(0, 50, loopback)
         }
@@ -127,8 +135,8 @@ class CaptureProxyTest {
     }
 
     /** Opens a CONNECT tunnel through the proxy and returns the raw socket after the 200. */
-    private fun connect(port: Int): Socket {
-        val s = Socket(loopback, relayPort)
+    private fun connect(port: Int, relay: Int = relayPort): Socket {
+        val s = Socket(loopback, relay)
         closers += s
         s.soTimeout = 8_000
         s.getOutputStream().write("CONNECT localhost:$port HTTP/1.1\r\nHost: localhost:$port\r\n\r\n".toByteArray())
@@ -516,6 +524,192 @@ class CaptureProxyTest {
         readResponse(BufferedInputStream(again.inputStream))
         waitFor("two http exchanges") { latest.values.count { it.kind == Kind.Http && done(it) } == 2 }
         assertTrue(latest.values.none { it.kind == Kind.Encrypted })
+    }
+
+    // ---- this computer is off limits (review C1) ----
+
+    /** A loopback server that counts connections and never answers. */
+    private fun countingServer(): Pair<Int, AtomicInteger> {
+        val accepted = AtomicInteger()
+        val server = ServerSocket(0, 50, loopback)
+        closers += server
+        thread(isDaemon = true) {
+            while (!server.isClosed) {
+                val s = runCatching { server.accept() }.getOrNull() ?: break
+                closers += s
+                accepted.incrementAndGet()
+            }
+        }
+        return server.localPort to accepted
+    }
+
+    /** A proxy with the default upstream policy (this computer blocked). */
+    private fun guardedProxy() = CaptureProxy(
+        ca = proxyCa,
+        scope = scope,
+        onExchange = { events += it; latest[it.id] = it },
+        upstreamTrust = trustFor(originCa.caCert),
+        timeouts = ProxyTimeouts(connectMs = 2_000),
+    )
+
+    @Test
+    fun plainRequestToThisComputerIsBlocked() {
+        val (port, accepted) = countingServer()
+        val guarded = guardedProxy()
+        val relay = startRelay { guarded }
+        for (host in listOf("127.0.0.1", "localhost")) {
+            val s = Socket(loopback, relay)
+            closers += s
+            s.soTimeout = 8_000
+            s.getOutputStream().write("GET http://$host:$port/admin HTTP/1.1\r\nHost: $host:$port\r\n\r\n".toByteArray())
+            val head = assertNotNull(readHead(BufferedInputStream(s.getInputStream())))
+            assertTrue(head.startLine.startsWith("HTTP/1.1 403"), head.startLine)
+        }
+        waitFor("two blocked exchanges") { latest.values.count { it.error == BLOCKED_THIS_COMPUTER && done(it) } == 2 }
+        assertEquals(0, accepted.get(), "nothing reached the loopback server")
+    }
+
+    @Test
+    fun connectTunnelToThisComputerIsBlocked() {
+        // Like `CONNECT 127.0.0.1:5037` followed by adb's own protocol: not TLS, not HTTP, so it would be tunneled.
+        val (port, accepted) = countingServer()
+        val guarded = guardedProxy()
+        val s = Socket(loopback, startRelay { guarded })
+        closers += s
+        s.soTimeout = 8_000
+        s.getOutputStream().write("CONNECT 127.0.0.1:$port HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n".toByteArray())
+        val input = BufferedInputStream(s.getInputStream())
+        assertTrue(assertNotNull(readHead(input)).startLine.startsWith("HTTP/1.1 200"))
+        s.getOutputStream().write("000chost:version".toByteArray())
+        assertEquals(-1, runCatching { input.read() }.getOrDefault(-1), "the tunnel closes")
+        val e = waitForExchange("blocked tunnel") { it.kind == Kind.Encrypted && done(it) }
+        assertEquals(BLOCKED_THIS_COMPUTER, e.error)
+        assertEquals(0, accepted.get(), "nothing reached the loopback server")
+    }
+
+    // ---- a run ending mid-exchange (review C2, M5) ----
+
+    @Test
+    fun proxyClosingBeforeTheOriginConnectEndsTheExchangeInterrupted() {
+        val port = startOrigin(tls = false) { _, _, out, _ -> respond(out, "x".toByteArray()); true }
+        lateinit var closing: CaptureProxy
+        // The run ends between the exchange's first report and its connect to the origin.
+        closing = CaptureProxy(
+            ca = proxyCa, scope = scope, onExchange = { events += it; latest[it.id] = it },
+            upstreamPolicy = { closing.close(); false },
+        )
+        val s = Socket(loopback, startRelay { closing })
+        closers += s
+        s.getOutputStream().write("GET http://127.0.0.1:$port/ HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".toByteArray())
+        val e = waitForExchange("ended exchange") { done(it) }
+        assertEquals("Interrupted", e.error)
+    }
+
+    @Test
+    fun proxyShuttingDownBeforeTheUploadStartsEndsTheExchangeInterrupted() {
+        val port = startOrigin(tls = false) { _, _, out, _ -> respond(out, "x".toByteArray()); true }
+        lateinit var closing: CaptureProxy
+        // The executor stops taking work right before the request body's upload would be handed to it.
+        closing = CaptureProxy(
+            ca = proxyCa, scope = scope, onExchange = { events += it; latest[it.id] = it },
+            upstreamPolicy = { closing.executor.shutdown(); false },
+        )
+        val s = Socket(loopback, startRelay { closing })
+        closers += s
+        s.getOutputStream().write(
+            "POST http://127.0.0.1:$port/ HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 5\r\n\r\nhello".toByteArray(),
+        )
+        val e = waitForExchange("ended exchange") { done(it) }
+        assertEquals("Interrupted", e.error)
+    }
+
+    // ---- an origin this computer doesn't trust (review I2) ----
+
+    @Test
+    fun untrustedOriginCertificatePassesTheHostThroughOnRetry() {
+        // Like a dev server with a private CA, or corporate TLS inspection: this computer can't verify the origin.
+        val privateCa = CertAuthority(Files.createTempDirectory("private-ca"))
+        val port = startOrigin(tls = true, ca = privateCa) { _, _, out, _ -> respond(out, "private".toByteArray()); true }
+
+        val first = tls(connect(port), port, proxyCa.caCert)
+        first.outputStream.write("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n".toByteArray())
+        assertEquals(-1, runCatching { first.inputStream.read() }.getOrDefault(-1), "the app's connection closes, so it retries")
+        val failed = waitForExchange("untrusted origin") { done(it) }
+        assertEquals(Kind.Encrypted, failed.kind)
+        assertEquals("Server certificate not trusted by this computer", failed.error)
+        assertEquals("localhost", failed.host)
+
+        // The retry is tunneled: the app's own trust decides, and it trusts the private CA.
+        val s = tls(connect(port), port, privateCa.caCert)
+        s.outputStream.write("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n".toByteArray())
+        assertEquals("private", String(readResponse(BufferedInputStream(s.inputStream)).body))
+        s.close()
+        val tunneled = waitForExchange("tunneled retry") { it.id != failed.id && it.kind == Kind.Encrypted && done(it) }
+        assertNull(tunneled.error)
+    }
+
+    // ---- what counts as the app rejecting our certificate (review M6) ----
+
+    @Test
+    fun connectionLeftUnusedForAWhileIsNotMarkedRejected() {
+        // A browser's speculative preconnect: handshake, then closed unused much later.
+        val port = startOrigin(tls = true) { _, _, out, _ -> respond(out, "x".toByteArray()); true }
+        val slow = CaptureProxy(
+            ca = proxyCa, scope = scope, onExchange = { events += it; latest[it.id] = it },
+            upstreamTrust = trustFor(originCa.caCert),
+            timeouts = ProxyTimeouts(connectMs = 2_000, quickHangUpMs = 300),
+            upstreamPolicy = UpstreamPolicy.AllowAll,
+        )
+        val relay = startRelay { slow }
+        val pre = tls(connect(port, relay), port, proxyCa.caCert)
+        Thread.sleep(800)
+        pre.close()
+        Thread.sleep(200)
+        val s = tls(connect(port, relay), port, proxyCa.caCert)
+        s.outputStream.write("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n".toByteArray())
+        readResponse(BufferedInputStream(s.inputStream))
+        waitForExchange("intercepted request") { it.kind == Kind.Http && done(it) }
+        assertTrue(latest.values.none { it.kind == Kind.Encrypted }, latest.values.toString())
+    }
+
+    @Test
+    fun handshakeThatStallsIsNotARejection() {
+        val port = startOrigin(tls = true) { _, _, out, _ -> respond(out, "x".toByteArray()); true }
+        val quick = CaptureProxy(
+            ca = proxyCa, scope = scope, onExchange = { events += it; latest[it.id] = it },
+            upstreamTrust = trustFor(originCa.caCert),
+            timeouts = ProxyTimeouts(connectMs = 2_000, handshakeMs = 300),
+            upstreamPolicy = UpstreamPolicy.AllowAll,
+        )
+        val relay = startRelay { quick }
+        // A ClientHello, then nothing (the link went quiet): the handshake times out, which says nothing about trust.
+        val raw = connect(port, relay)
+        val engine = clientContext(proxyCa.caCert).createSSLEngine("localhost", port).apply { useClientMode = true }
+        val hello = ByteBuffer.allocate(engine.session.packetBufferSize)
+        engine.beginHandshake()
+        engine.wrap(ByteBuffer.allocate(0), hello)
+        raw.getOutputStream().write(hello.array(), 0, hello.position())
+        raw.getOutputStream().flush()
+        raw.soTimeout = 5_000
+        // The proxy answers, waits for our next flight, gives up and closes.
+        assertEquals(-1, runCatching { while (raw.getInputStream().read() >= 0) Unit; -1 }.getOrDefault(-1))
+        val s = tls(connect(port, relay), port, proxyCa.caCert)
+        s.outputStream.write("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n".toByteArray())
+        readResponse(BufferedInputStream(s.inputStream))
+        waitForExchange("intercepted request") { it.kind == Kind.Http && done(it) }
+        assertTrue(latest.values.none { it.kind == Kind.Encrypted }, latest.values.toString())
+    }
+
+    @Test
+    fun forgettingPassThroughInterceptsTheHostAgain() {
+        val port = startOrigin(tls = true) { _, _, out, _ -> respond(out, "x".toByteArray()); true }
+        assertFailsWith<SSLException> { tls(connect(port), port, originCa.caCert) }
+        waitForExchange("rejected attempt") { it.kind == Kind.Encrypted && done(it) }
+        proxy.forgetPassThrough()
+        val s = tls(connect(port), port, proxyCa.caCert)
+        s.outputStream.write("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n".toByteArray())
+        readResponse(BufferedInputStream(s.inputStream))
+        waitForExchange("intercepted request") { it.kind == Kind.Http && done(it) }
     }
 
     private companion object {

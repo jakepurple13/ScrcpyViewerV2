@@ -11,8 +11,11 @@ import java.io.FilterOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketTimeoutException
+import java.security.cert.CertificateException
 import java.security.KeyStore
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
@@ -32,13 +35,19 @@ import javax.net.ssl.X509TrustManager
  *
  * [connectMs] bounds the TCP connect to an origin. [handshakeMs] bounds the wait for a relayed connection's first
  * byte, for the ClientHello and the app's TLS handshake after `CONNECT`, and the TLS handshake toward the origin.
- * [keepAliveIdleMs] closes a kept-alive app connection that sends no next request for that long.
+ * [keepAliveIdleMs] closes a kept-alive app connection that sends no next request for that long. An app that hangs
+ * up within [quickHangUpMs] of our TLS handshake without sending a request rejected our certificate (pinning); one
+ * that hangs up later just didn't use the connection (a browser's speculative preconnect).
  */
 data class ProxyTimeouts(
     val connectMs: Int = 10_000,
     val handshakeMs: Int = 30_000,
     val keepAliveIdleMs: Int = 60_000,
+    val quickHangUpMs: Int = 1_000,
 )
+
+/** The error of an exchange whose origin's certificate this computer doesn't trust; the host is then passed through. */
+const val UNTRUSTED_ORIGIN = "Server certificate not trusted by this computer"
 
 /** Hosts remembered for blind tunneling after an app rejected our certificate. */
 internal const val PassThroughLimit = 1_000
@@ -62,7 +71,15 @@ internal const val PassThroughLimit = 1_000
  * that attempt as a [Kind.Encrypted] exchange with the error "App rejected the certificate" and remembers its
  * `host:port` (up to [PassThroughLimit] entries). Later `CONNECT`s to it are tunneled blindly to the origin and
  * recorded as [Kind.Encrypted] exchanges with byte counts and timing. Apps retry failed connections, so the request
- * completes on the retry.
+ * completes on the retry. A failed handshake counts unless it timed out; a hang-up without a request counts only
+ * right after the handshake ([ProxyTimeouts.quickHangUpMs]), not when a connection was left unused for a while (a
+ * browser's speculative preconnect). An origin whose certificate [upstreamTrust] rejects
+ * (corporate TLS inspection, a dev server's private CA) is passed through the same way, so the app's own trust
+ * decides ([UNTRUSTED_ORIGIN]). [forgetPassThrough] intercepts every host again.
+ *
+ * **This computer is off limits.** Origins are resolved once on this computer and refused when [upstreamPolicy]
+ * blocks an address (by default anything on this computer: see [UpstreamPolicy.ThisComputer]); the exchange ends
+ * with [BLOCKED_THIS_COMPUTER] and a plain request gets `403`.
  *
  * [onExchange] runs on the proxy's connection threads, possibly several at once; it must return quickly and must not
  * block. Each exchange is reported when it starts (status null) and again on every update with the same id; ids are
@@ -77,6 +94,7 @@ class CaptureProxy(
     internal val timeouts: ProxyTimeouts = ProxyTimeouts(),
     /** Numbers [Exchange.id]; a session passes one counter to every run's proxy, so ids never repeat on a device. */
     private val ids: AtomicLong = AtomicLong(),
+    private val upstreamPolicy: UpstreamPolicy = UpstreamPolicy.ThisComputer,
 ) {
     internal val executor: ExecutorService = Executors.newVirtualThreadPerTaskExecutor()
     private val open = ConcurrentHashMap.newKeySet<Socket>()
@@ -85,8 +103,10 @@ class CaptureProxy(
     // that read to time out, so the TCP socket is closed first.
     private val under = ConcurrentHashMap<Socket, Socket>()
 
+    /** True once [close] ran (or the scope ended): connections failing now failed because the run ended. */
     @Volatile
-    private var closed = false
+    internal var closed = false
+        private set
 
     private val upstreamContext = SSLContext.getInstance("TLS").apply { init(null, arrayOf(upstreamTrust), null) }
 
@@ -111,6 +131,9 @@ class CaptureProxy(
             release(socket)
         }
     }
+
+    /** Forgets every pass-through host, so the next connection to each is intercepted again. */
+    fun forgetPassThrough() = synchronized(passThrough) { passThrough.clear() }
 
     /** Closes every open connection and stops serving new ones. */
     fun close() {
@@ -178,10 +201,13 @@ class CaptureProxy(
             tlsSocket.sslParameters = tlsSocket.sslParameters.apply { applicationProtocols = arrayOf("http/1.1") }
             try {
                 tlsSocket.startHandshake()
-            } catch (_: IOException) {
-                rejected(header.uid, key, name, port, hello.raw.size)
+            } catch (e: IOException) {
+                // A rejecting app often closes before its alert reaches us (we then see a reset or a broken pipe),
+                // so any failure counts, except a stall (the app or the link went quiet) and the run ending.
+                if (!closed && e !is SocketTimeoutException) rejected(header.uid, key, name, port, hello.raw.size)
                 return
             }
+            val handshakeDone = System.nanoTime()
             tlsSocket.soTimeout = timeouts.keepAliveIdleMs
             val session = HttpSession(
                 this, header.uid, tlsSocket,
@@ -192,8 +218,10 @@ class CaptureProxy(
                 session.run(null)
             } finally {
                 // Certificate pinning (OkHttp's CertificatePinner) and some hostname checks run after the handshake:
-                // the app then hangs up without sending a request. Treat that like a rejected certificate.
-                if (session.hungUpBeforeRequest) rejected(header.uid, key, name, port, hello.raw.size)
+                // the app then hangs up at once without sending a request. Treat that like a rejected certificate.
+                // A connection closed unused later is a preconnect the app didn't need.
+                val quick = (System.nanoTime() - handshakeDone) / 1_000_000 <= timeouts.quickHangUpMs
+                if (session.hungUpBeforeRequest && quick && !closed) rejected(header.uid, key, name, port, hello.raw.size)
             }
         } finally {
             release(tlsSocket)
@@ -202,10 +230,15 @@ class CaptureProxy(
 
     /** Remembers [key] for blind tunneling and records the failed attempt. */
     private fun rejected(uid: Int, key: String, name: String, port: Int, helloBytes: Int) {
-        synchronized(passThrough) { passThrough[key] = Unit }
+        passThroughHost(key)
         newRecorder(uid, "CONNECT", "https://${authority(name, port, 443)}", name, Kind.Encrypted)
             .finish("App rejected the certificate") { it.copy(bytesUp = helloBytes.toLong()) }
     }
+
+    /** Later connections to [target] are tunneled blindly ([target] as `CONNECT` named it). */
+    internal fun passThrough(target: Target) = passThroughHost("${target.host.lowercase()}:${target.port}")
+
+    private fun passThroughHost(key: String) = synchronized(passThrough) { passThrough[key] = Unit }
 
     /** Blindly relays bytes between the app and [host]:[port], recording a [Kind.Encrypted] exchange. */
     private fun tunnel(
@@ -218,7 +251,7 @@ class CaptureProxy(
         val upstream = try {
             connectUpstream(Target(host, port, tls = false, sni = null))
         } catch (e: IOException) {
-            return rec.finish(connectError(e))
+            return rec.finish(connectFailure(e))
         }
         try {
             rec.update { it.copy(timing = it.timing.copy(connectMs = upstream.connectMs)) }
@@ -247,12 +280,26 @@ class CaptureProxy(
     internal fun newRecorder(uid: Int, method: String, url: String, host: String, kind: Kind) =
         ExchangeRecorder(ids.incrementAndGet(), uid, method, url, host, kind, onExchange)
 
+    /** The error for an exchange whose origin connect failed with [e]: why, or "Interrupted" when the run ended. */
+    internal fun connectFailure(e: IOException): String = when {
+        e is UpstreamBlockedException -> BLOCKED_THIS_COMPUTER
+        // The run ended while connecting; the socket failed because the proxy closed it.
+        closed -> "Interrupted"
+        else -> connectError(e)
+    }
+
+    /**
+     * Connects to [target]: resolves its name once, refuses it when [upstreamPolicy] blocks any of its addresses
+     * ([UpstreamBlockedException]), and connects to the first address, the one checked (no second lookup).
+     */
     internal fun connectUpstream(target: Target): Upstream {
         val start = System.nanoTime()
         val raw = Socket()
         track(raw)
         try {
-            raw.connect(InetSocketAddress(target.host, target.port), timeouts.connectMs)
+            val addresses = InetAddress.getAllByName(target.host)
+            if (addresses.any(upstreamPolicy::blocks)) throw UpstreamBlockedException()
+            raw.connect(InetSocketAddress(addresses.first(), target.port), timeouts.connectMs)
             runCatching { raw.tcpNoDelay = true }
             val connectMs = (System.nanoTime() - start) / 1_000_000
             if (!target.tls) return Upstream(this, raw, target, connectMs, null)
@@ -446,6 +493,12 @@ internal fun writeStatus(output: OutputStream, status: String) {
 }
 
 internal fun connectError(e: IOException) = "Couldn't connect: ${e.message ?: e.javaClass.simpleName}"
+
+/** True when a client-side handshake failed because the server's certificate isn't trusted (or doesn't match). */
+internal fun isUntrustedCertificate(e: IOException): Boolean {
+    if (e !is javax.net.ssl.SSLHandshakeException && e !is javax.net.ssl.SSLPeerUnverifiedException) return false
+    return generateSequence<Throwable>(e) { it.cause }.any { it is CertificateException }
+}
 
 private val IPV4_LITERAL = Regex("""\d{1,3}(\.\d{1,3}){3}""")
 

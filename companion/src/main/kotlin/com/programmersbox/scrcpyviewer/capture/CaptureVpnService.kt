@@ -30,7 +30,8 @@ private const val START_TIMEOUT_MS = 10_000L
 /**
  * Per-app VPN whose only job is its HTTP proxy (the [Relay]). Started by [StartActivity]; it then only listens on the
  * control socket and routes nothing until a trusted `Start` arrives. It stops itself if none comes within 10 s.
- * Status states sent to the desktop: Idle, Watching, Disconnected (see [statusName]) and NoConsent / Error.
+ * Status states sent to the desktop: Idle, Watching, Disconnected (see [statusName]) and NoConsent / NotInstalled /
+ * Error.
  */
 class CaptureVpnService : VpnService() {
     private val lock = Any()
@@ -40,6 +41,9 @@ class CaptureVpnService : VpnService() {
     private var vpn: ParcelFileDescriptor? = null
     private var watchdog: Watchdog? = null
     private var startTimeout: ScheduledFuture<*>? = null
+
+    /** The relay token of the desktop's latest Start; every relayed connection carries it. */
+    private var relayToken = ""
     @Volatile private var lastSent: CaptureState? = null
     @Volatile private var lastNotified: String? = null
 
@@ -88,6 +92,7 @@ class CaptureVpnService : VpnService() {
             is ControlMessage.Start, is ControlMessage.Update -> synchronized(lock) {
                 if (m is ControlMessage.Start) {
                     startTimeout?.cancel(false)
+                    relayToken = m.token
                     lateinit var dog: Watchdog
                     dog = Watchdog(HEARTBEAT_TIMEOUT_MS.toLong(), System::currentTimeMillis) { onWatchdogExpired(dog) }
                     watchdog = dog
@@ -194,19 +199,27 @@ class CaptureVpnService : VpnService() {
             .addAddress("10.111.222.1", 32)
             .addRoute("10.111.222.0", 30)
             .setHttpProxy(ProxyInfo.buildDirectProxy("127.0.0.1", RELAY_DEVICE_PORT))
-        var allowed = 0
+        val uids = HashSet<Int>()
         for (pkg in packages) {
             try {
                 builder.addAllowedApplication(pkg)
-                allowed++
+                uids += packageManager.getPackageUid(pkg, 0)
             } catch (_: PackageManager.NameNotFoundException) {
                 Log.w(TAG, "not installed: $pkg")
             }
         }
-        // With no allowed app a VPN covers every app; never establish that.
-        if (allowed == 0) return false
+        // With no allowed app a VPN covers every app; never establish that. Tell the desktop at once.
+        if (uids.isEmpty()) {
+            control?.send(ControlMessage.Status("NotInstalled", packages, emptyMap()))
+            return false
+        }
         try {
-            if (relay == null) relay = Relay(getSystemService(ConnectivityManager::class.java), ::onRequest).also { it.start() }
+            val r = relay ?: Relay(getSystemService(ConnectivityManager::class.java), ::onRequest).also {
+                relay = it
+                it.start()
+            }
+            r.token = relayToken
+            r.watchedUids = uids
             val next = builder.establish() ?: return false
             vpn?.let { runCatching { it.close() } }
             vpn = next
@@ -225,12 +238,15 @@ class CaptureVpnService : VpnService() {
         closeVpn()
     }
 
-    /** VPN and relay down, the watchdog kept: watching no app. Call under [lock]. */
+    /**
+     * VPN and relay down, the watchdog kept: watching no app. Call under [lock]. The VPN goes first: while it is up
+     * its proxy setting points apps at 127.0.0.1:8899, and with the relay closed first another app could bind it.
+     */
     private fun closeVpn() {
-        relay?.close()
-        relay = null
         vpn?.let { runCatching { it.close() } }
         vpn = null
+        relay?.close()
+        relay = null
     }
 
     private fun onRequest(uid: Int) {

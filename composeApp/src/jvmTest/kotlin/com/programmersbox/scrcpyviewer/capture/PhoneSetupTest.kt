@@ -258,6 +258,84 @@ class PhoneSetupTest {
         assertFalse("/apex" in setup.removeScript(33))
     }
 
+    // ---- the install script, run for real in sh with mount, nsenter and friends stubbed (review I1) ----
+
+    private class ScriptRun(val exit: Int, val log: List<String>, val system: java.io.File)
+
+    /**
+     * Runs [PhoneSetup.rootCaScript] in `sh` against folders under a temp dir. [sourceCerts] system certificates are in
+     * the source folder; `nsenter` fails when [nsenterWorks] is false; [systemWritable] false makes copying into the
+     * mounted folder fail.
+     */
+    private fun runInstall(sdk: Int, sourceCerts: Int, nsenterWorks: Boolean = true, systemWritable: Boolean = true): ScriptRun {
+        org.junit.Assume.assumeTrue("needs a POSIX sh", java.io.File("/bin/sh").canExecute())
+        val root = java.nio.file.Files.createTempDirectory("ca-script").toFile()
+        val bin = java.io.File(root, "bin").apply { mkdirs() }
+        val log = java.io.File(root, "log.txt")
+        fun stub(name: String, body: String) = java.io.File(bin, name).apply {
+            writeText("#!/bin/sh\necho \"$name \$*\" >> ${log.path}\n$body\n")
+            setExecutable(true)
+        }
+        stub("mount", "exit 0")
+        stub("umount", "exit 0")
+        stub("chown", "exit 0")
+        stub("chcon", "exit 0")
+        // Its "already bound?" grep finds nothing; the bind itself works or not.
+        stub("nsenter", "case \"\$*\" in *grep*) exit 1;; esac\n" + if (nsenterWorks) "exit 0" else "exit 1")
+        stub("pidof", "echo 100")
+        stub("ps", "echo PID")
+        val system = java.io.File(root, "system").apply { mkdirs() }
+        val apex = java.io.File(root, "apex").apply { mkdirs() }
+        val source = if (sdk >= 34) apex else system
+        repeat(sourceCerts) { java.io.File(source, "cert$it.0").writeText("cert $it") }
+        if (!systemWritable) system.setWritable(false)
+        val paths = PhoneSetup.CaPaths(system = system.path, apex = apex.path, stage = java.io.File(root, "stage").path)
+        val script = setup("").rootCaScript(pem, hash, sdk, paths)
+        val process = ProcessBuilder("/bin/sh", "-c", script).redirectErrorStream(true)
+            .also { it.environment()["PATH"] = bin.path + ":" + System.getenv("PATH") }.start()
+        process.inputStream.readAllBytes()
+        val exit = process.waitFor()
+        system.setWritable(true)
+        return ScriptRun(exit, if (log.exists()) log.readLines() else emptyList(), system)
+    }
+
+    @Test
+    fun installCopiesTheSystemCertsThenAddsOurs() {
+        val run = runInstall(sdk = 33, sourceCerts = 3)
+        assertEquals(0, run.exit, run.log.toString())
+        assertEquals(4, run.system.list()!!.size)
+        assertTrue(java.io.File(run.system, hash).isFile)
+    }
+
+    @Test
+    fun aFailedCopyOfTheSystemCertsMountsNothing() {
+        // With nothing to copy (full /data, an SELinux denial), mounting would leave the phone trusting only our CA.
+        val run = runInstall(sdk = 33, sourceCerts = 0)
+        assertTrue(run.exit != 0, "fails")
+        assertTrue(run.log.none { it.startsWith("mount ") }, run.log.toString())
+    }
+
+    @Test
+    fun aFailedCopyIntoTheMountUnmountsIt() {
+        val run = runInstall(sdk = 33, sourceCerts = 3, systemWritable = false)
+        assertTrue(run.exit != 0, "fails")
+        assertTrue(run.log.any { it.startsWith("umount ") && it.endsWith(run.system.path) }, run.log.toString())
+    }
+
+    @Test
+    fun api34FailsAndUndoesWhenZygoteDidNotGetTheCa() {
+        val run = runInstall(sdk = 34, sourceCerts = 3, nsenterWorks = false)
+        assertTrue(run.exit != 0, "fails: ${run.log}")
+        assertTrue(run.log.any { it.startsWith("umount ") && it.endsWith(run.system.path) }, run.log.toString())
+    }
+
+    @Test
+    fun api34SucceedsWhenTheBindsWork() {
+        val run = runInstall(sdk = 34, sourceCerts = 3)
+        assertEquals(0, run.exit, run.log.toString())
+        assertTrue(run.log.any { it.startsWith("nsenter ") && "mount --bind" in it }, run.log.toString())
+    }
+
     @Test
     fun installRootCaThroughSu() = runBlocking {
         val log = CommandLog()
