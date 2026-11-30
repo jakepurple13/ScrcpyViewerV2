@@ -154,6 +154,32 @@ class NetworkControllerTest {
     }
 
     @Test
+    fun startingNeverPicksASystemAppOrTheCompanion() = runTest {
+        val sys = com.programmersbox.scrcpyviewer.apps.DeviceApp("com.sys", "Sys", true, null, null)
+        val r = rig(apps = listOf(sys, app(com.programmersbox.scrcpyviewer.capture.COMPANION_PACKAGE)))
+        r.controller.start()
+        advanceUntilIdle()
+        assertNull(r.controller.sheet.app)
+        assertEquals(emptySet(), r.capture.starts.single().first)
+    }
+
+    @Test
+    fun startingPicksAUserAppOverTheCompanion() = runTest {
+        val r = rig(apps = listOf(app(com.programmersbox.scrcpyviewer.capture.COMPANION_PACKAGE), app("com.user")))
+        r.controller.start()
+        advanceUntilIdle()
+        assertEquals("com.user", r.controller.sheet.app?.packageName)
+    }
+
+    @Test
+    fun startingPrefersADebugBuildOverAUserApp() = runTest {
+        val r = rig(apps = listOf(app("com.user"), app("com.debug").copy(debuggable = true)))
+        r.controller.start()
+        advanceUntilIdle()
+        assertEquals("com.debug", r.controller.sheet.app?.packageName)
+    }
+
+    @Test
     fun startingWithNoAppAndNoListStartsWithNone() = runTest {
         val r = rig(apps = null)
         r.controller.start()

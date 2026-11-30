@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.programmersbox.scrcpyviewer.apps.DeviceApp
+import com.programmersbox.scrcpyviewer.capture.COMPANION_PACKAGE
 import com.programmersbox.scrcpyviewer.capture.CaptureControl
 import com.programmersbox.scrcpyviewer.capture.CompanionInstaller
 import com.programmersbox.scrcpyviewer.capture.CompanionStatus
@@ -318,7 +319,7 @@ class NetworkController(
 
     /**
      * Opens a window. The first moves the sheet's view into it; later ones ("Watch another app") start on an app no
-     * view watches yet (debug builds first, then user apps), or on Pick an app when every listed app is watched.
+     * view watches yet ([suggestedApp]: debug builds first, then user apps), or on Pick an app when none is left.
      */
     fun popOut(): NetworkView {
         val w = NetworkView(nextId++).also(::hook)
@@ -334,11 +335,15 @@ class NetworkController(
         return w
     }
 
-    /** An app no view watches yet: debug builds first, then user apps; null when none is listed (or not yet). */
+    /**
+     * A user app no view watches yet, debug builds first. Never a system app or the companion: capture covers only
+     * apps the user would pick. Null when none is left or the list isn't loaded (the picker then asks).
+     */
     private fun suggestedApp(): DeviceApp? {
         val taken = watched()
-        return apps().orEmpty().filter { it.packageName !in taken }
-            .sortedWith(compareBy({ !it.debuggable }, { it.system }))
+        return apps().orEmpty()
+            .filter { !it.system && it.packageName != COMPANION_PACKAGE && it.packageName !in taken }
+            .sortedBy { !it.debuggable }
             .firstOrNull()
     }
 

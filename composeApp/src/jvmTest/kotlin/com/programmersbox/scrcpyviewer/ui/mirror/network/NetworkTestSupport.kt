@@ -32,6 +32,7 @@ import kotlin.coroutines.EmptyCoroutineContext
 
 internal val NOTES = DeviceApp("com.example.notes", "Notes", false, "2.4.0", 24, debuggable = true)
 internal val CHROME = DeviceApp("com.android.chrome", "Chrome", true, "131", 677)
+internal val MAPS = DeviceApp("com.example.maps", "Maps", false, "1.0", 1)
 internal const val NOTES_UID = 10_001
 
 /** A [NetworkController] over the fakes, on a test scheduler that [advance] runs (it never runs on its own). */
@@ -40,6 +41,7 @@ internal class NetRig(
     vpn: String? = null,
     root: RootState = RootState.None,
     bodyBudget: Long = NetworkController.BODY_BUDGET,
+    apps: List<DeviceApp> = listOf(NOTES, CHROME),
 ) {
     val scheduler = TestCoroutineScheduler()
     val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(scheduler))
@@ -53,7 +55,7 @@ internal class NetRig(
         setup = setup,
         sessionFactory = { sink -> FakeCapture(sink).also { capture = it } },
         probe = FakeProbe(root),
-        apps = { listOf(NOTES, CHROME) },
+        apps = { apps },
         parentScope = scope,
         registry = CaptureRegistry(scope),
         notify = { notes += it },

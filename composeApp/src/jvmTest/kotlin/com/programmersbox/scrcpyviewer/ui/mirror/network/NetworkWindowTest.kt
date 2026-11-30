@@ -40,18 +40,18 @@ class NetworkWindowTest {
         nodes().filter { n -> n.config.getOrNull(SemanticsProperties.Text)?.any { it.text == text } == true && n.layoutInfo.isPlaced }
 
     @Test
-    fun `popping out twice opens two windows, the second on an app not yet watched`() = withRig(NetRig().watching()) { r ->
+    fun `popping out twice opens two windows, the second on an app not yet watched`() = withRig(NetRig(apps = listOf(NOTES, CHROME, MAPS)).watching()) { r ->
         val one = r.controller.popOut()
         val two = r.controller.popOut()
         r.advance()
         assertEquals(listOf(one.id, two.id), r.controller.windows.map { it.id })
         assertEquals(NOTES, one.app, "the first window takes the sheet's app")
         assertTrue(r.controller.sheetAway)
-        assertEquals(CHROME, two.app, "the second preselects an app no view watches")
-        assertEquals(setOf(NOTES.packageName, CHROME.packageName), r.controller.watched())
-        assertEquals(setOf(NOTES.packageName, CHROME.packageName), r.capture.packageSets.last())
+        assertEquals(MAPS, two.app, "the second preselects a user app no view watches, never a system app")
+        assertEquals(setOf(NOTES.packageName, MAPS.packageName), r.controller.watched())
+        assertEquals(setOf(NOTES.packageName, MAPS.packageName), r.capture.packageSets.last())
         val three = r.controller.popOut()
-        assertNull(three.app, "every app is watched: the third starts on Pick an app")
+        assertNull(three.app, "every user app is watched: the third starts on Pick an app")
     }
 
     @Test
@@ -76,37 +76,37 @@ class NetworkWindowTest {
     }
 
     @Test
-    fun `Put back moves that window's view into the sheet and closes the window`() = withRig(NetRig().watching()) { r ->
+    fun `Put back moves that window's view into the sheet and closes the window`() = withRig(NetRig(apps = listOf(NOTES, CHROME, MAPS)).watching()) { r ->
         val one = r.controller.popOut()
         val two = r.controller.popOut()
         one.filter = NetFilter.Errors
         r.controller.dock(two.id)
         r.advance()
         assertFalse(r.controller.sheetAway)
-        assertEquals(CHROME, r.controller.sheet.app)
+        assertEquals(MAPS, r.controller.sheet.app)
         assertEquals(listOf(one.id), r.controller.windows.map { it.id })
         assertEquals(NOTES, one.app, "the other window keeps its view")
         assertEquals(NetFilter.Errors, one.filter)
-        assertEquals(setOf(NOTES.packageName, CHROME.packageName), r.controller.watched())
+        assertEquals(setOf(NOTES.packageName, MAPS.packageName), r.controller.watched())
     }
 
     @Test
-    fun `putting back while the sheet shows another app never drops an app`() = withRig(NetRig().watching()) { r ->
+    fun `putting back while the sheet shows another app never drops an app`() = withRig(NetRig(apps = listOf(NOTES, CHROME, MAPS)).watching()) { r ->
         val one = r.controller.popOut()
         val two = r.controller.popOut()
         r.controller.dock(two.id)
-        assertFalse(r.controller.canDock(one.id), "the sheet already shows Chrome")
+        assertFalse(r.controller.canDock(one.id), "the sheet already shows Maps")
         r.controller.dock(one.id)
         r.advance()
-        assertEquals(CHROME, r.controller.sheet.app)
+        assertEquals(MAPS, r.controller.sheet.app)
         assertEquals(listOf(one.id), r.controller.windows.map { it.id })
-        assertEquals(setOf(NOTES.packageName, CHROME.packageName), r.controller.watched())
-        one.app = CHROME
+        assertEquals(setOf(NOTES.packageName, MAPS.packageName), r.controller.watched())
+        one.app = MAPS
         assertTrue(r.controller.canDock(one.id), "the same app as the sheet's loses nothing")
     }
 
     @Test
-    fun `closing a window drops its app from the watched set but keeps capture running`() = withRig(NetRig().watching()) { r ->
+    fun `closing a window drops its app from the watched set but keeps capture running`() = withRig(NetRig(apps = listOf(NOTES, CHROME, MAPS)).watching()) { r ->
         val one = r.controller.popOut()
         val two = r.controller.popOut()
         r.advance()
@@ -123,7 +123,7 @@ class NetworkWindowTest {
 
     @Test
     fun `the sheet's card lists the windows with Put back`() = onEdt {
-        withRig(NetRig().watching()) { r ->
+        withRig(NetRig(apps = listOf(NOTES, CHROME, MAPS)).watching()) { r ->
             r.controller.popOut()
             val d = netScene(r, 560)
             d.settle(r)
@@ -135,13 +135,13 @@ class NetworkWindowTest {
             assertEquals(2, r.controller.windows.size)
             assertNotNull(d.node("Network is open in 2 windows"))
             assertEquals(2, d.texts("Put back").size)
-            assertNotNull(d.node("Chrome"))
+            assertNotNull(d.node("Maps"))
             d.click(d.texts("Put back").last().boundsInRoot.center)
             d.settle(r)
-            assertEquals(CHROME, r.controller.sheet.app)
+            assertEquals(MAPS, r.controller.sheet.app)
             assertEquals(1, r.controller.windows.size)
             assertNull(d.node("Network is open in its own window"), "the sheet shows its panel again")
-            assertTrue(d.texts("Chrome").isNotEmpty(), "the picker names the put-back app")
+            assertTrue(d.texts("Maps").isNotEmpty(), "the picker names the put-back app")
             d.scene.close()
         }
     }
