@@ -31,8 +31,8 @@ fun readOverview(file: BugReportFile, props: Map<String, String>): Overview {
     file.dumpsys("battery")?.let { section ->
         file.useLines(section) { lines ->
             for (line in lines) {
-                if (level == null) levelRe.find(line)?.let { level = it.groupValues[1].toInt() }
-                if (temp == null) tempRe.find(line)?.let { temp = it.groupValues[1].toInt() / 10.0 }
+                if (level == null) levelRe.find(line)?.let { level = it.groupValues[1].toIntOrNull() }
+                if (temp == null) tempRe.find(line)?.let { temp = it.groupValues[1].toIntOrNull()?.div(10.0) }
                 if (level != null && temp != null) break
             }
         }

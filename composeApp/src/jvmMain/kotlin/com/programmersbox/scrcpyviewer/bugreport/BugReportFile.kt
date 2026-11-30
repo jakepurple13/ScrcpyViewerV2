@@ -31,6 +31,9 @@ class BugReportFile private constructor(
 ) : AutoCloseable {
     private val raf = RandomAccessFile(mainPath.toFile(), "r")
 
+    /** Opens the cached main file for a line read; tests replace it to observe closing. */
+    internal var openMain: () -> InputStream = { mainPath.inputStream() }
+
     /** Section titled exactly [title], else the first whose title starts with it; ignores case. */
     fun section(title: String): Section? =
         sections.firstOrNull { it.title.equals(title, ignoreCase = true) }
@@ -46,7 +49,7 @@ class BugReportFile private constructor(
      * For partial reads use [useLines], which always closes the stream.
      */
     fun lines(s: Section): Sequence<String> = sequence {
-        mainPath.inputStream().use { input -> yieldAll(rangeLines(input, s)) }
+        openMain().use { input -> yieldAll(rangeLines(input, s)) }
     }
 
     /**
@@ -54,7 +57,7 @@ class BugReportFile private constructor(
      * whatever [block] consumed. The sequence is valid only inside [block] and can be read once.
      */
     fun <T> useLines(s: Section, block: (Sequence<String>) -> T): T =
-        mainPath.inputStream().use { input -> block(rangeLines(input, s)) }
+        openMain().use { input -> block(rangeLines(input, s)) }
 
     private fun rangeLines(input: InputStream, s: Section): Sequence<String> {
         input.skipNBytes(s.start)

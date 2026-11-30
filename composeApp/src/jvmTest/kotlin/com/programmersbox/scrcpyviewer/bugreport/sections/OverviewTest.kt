@@ -73,6 +73,26 @@ class OverviewTest {
     }
 
     @Test
+    fun hugeBatteryNumbersGiveNull() = runTest {
+        val main = "------ DUMPSYS (/system/bin/dumpsys) ------\n" +
+            "DUMP OF SERVICE battery:\n  level: 99999999999\n  temperature: 99999999999\n" +
+            "------ 0s was the duration of 'DUMPSYS' ------\n"
+        BugReportFile.open(zipOf(main, "huge.zip"), cache).use { f ->
+            val o = readOverview(f, emptyMap())
+            assertNull(o.batteryLevel)
+            assertNull(o.batteryTempC)
+        }
+    }
+
+    @Test
+    fun nonNumericOneUiLeavesPlainAndroid() = runTest {
+        BugReportFile.open(zipOf("x\n", "ui.zip"), cache).use { f ->
+            val o = readOverview(f, mapOf("ro.build.version.release" to "14", "ro.build.version.oneui" to "abc"))
+            assertEquals("Android 14", o.software)
+        }
+    }
+
+    @Test
     fun deviceNameFallback() = runTest {
         BugReportFile.open(zipOf("x\n", "fb.zip"), cache).use { f ->
             assertEquals("Android device", readOverview(f, emptyMap()).deviceName)
