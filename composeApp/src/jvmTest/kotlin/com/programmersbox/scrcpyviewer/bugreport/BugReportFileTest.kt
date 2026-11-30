@@ -2,9 +2,13 @@ package com.programmersbox.scrcpyviewer.bugreport
 
 import kotlinx.coroutines.test.runTest
 import java.nio.file.Path
+import java.nio.file.attribute.FileTime
 import java.time.LocalDateTime
 import kotlin.io.path.createTempDirectory
+import kotlin.io.path.getLastModifiedTime
 import kotlin.io.path.readBytes
+import kotlin.io.path.readText
+import kotlin.io.path.setLastModifiedTime
 import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
 import kotlin.test.Test
@@ -63,5 +67,86 @@ class BugReportFileTest {
         val txt = dir.resolve("report.txt")
         txt.writeText("hello")
         assertFailsWith<NotABugReport> { BugReportFile.open(txt, cache) }
+    }
+
+    private fun zipOf(main: String, name: String = "odd.zip", vararg extra: Pair<String, String>): Path = writeFixtureZip(
+        dir.resolve(name),
+        "main_entry.txt" to "m.txt",
+        "m.txt" to main,
+        *extra,
+    )
+
+    @Test
+    fun parentDumpsysComesBeforeChildren() = runTest {
+        BugReportFile.open(validZip(), cache).use { f ->
+            assertEquals("DUMPSYS", f.section("DUMPSYS")!!.title)
+            assertEquals(f.sections.sortedBy { it.start }, f.sections)
+        }
+    }
+
+    @Test
+    fun linesMatchTextLines() = runTest {
+        BugReportFile.open(validZip(), cache).use { f ->
+            for (s in f.sections) assertEquals(f.text(s).lines(), f.lines(s).toList(), s.title)
+        }
+    }
+
+    @Test
+    fun multiByteCrlfAndUnclosedSection() = runTest {
+        val head = "== dumpstate: 2026-11-30 11:42:07\r\nBuild: B1\r\n\r\n"
+        val open = "------ FIRST (cmd) ------\r\n"
+        val body = "caf\u00e9 21\u00b0C \uD83D\uDE00\r\nsecond\r\n"
+        val close = "------ 0.1s was the duration of 'FIRST' ------\r\n"
+        val tail = "------ LAST (x) ------\r\nlast line\r\n"
+        val main = head + open + body + close + tail
+        BugReportFile.open(zipOf(main), cache).use { f ->
+            val first = f.section("FIRST")!!
+            assertEquals((head + open).toByteArray().size.toLong(), first.start)
+            assertEquals((head + open + body).toByteArray().size.toLong(), first.end)
+            assertEquals(listOf("caf\u00e9 21\u00b0C \uD83D\uDE00", "second"), f.lines(first).toList())
+            assertEquals("caf\u00e9 21\u00b0C \uD83D\uDE00\r\nsecond", f.text(first).removeSuffix("\r"))
+            assertEquals("B1", f.header.build)
+            val last = f.section("LAST")!!
+            assertEquals(main.toByteArray().size.toLong(), last.end)
+            assertEquals(listOf("last line"), f.lines(last).toList())
+        }
+    }
+
+    @Test
+    fun headerOnlyFileHasNoSections() = runTest {
+        BugReportFile.open(zipOf("== dumpstate: 2026-11-30 11:42:07\nBuild: B1\n"), cache).use { f ->
+            assertEquals(emptyList(), f.sections)
+            assertEquals("B1", f.header.build)
+            assertEquals(LocalDateTime.of(2026, 11, 30, 11, 42, 7), f.header.takenAt)
+        }
+    }
+
+    @Test
+    fun headerFieldsStopAfterFirstSection() = runTest {
+        val main = "Build: A\n------ S (c) ------\nx\n------ 0s was the duration of 'S' ------\nBuild: B\n"
+        BugReportFile.open(zipOf(main), cache).use { f -> assertEquals("A", f.header.build) }
+    }
+
+    @Test
+    fun itemsEntryTextAndExtract() = runTest {
+        val zip = zipOf("x\n", "items.zip", "anr/trace.txt" to "ANR body")
+        BugReportFile.open(zip, cache).use { f ->
+            assertEquals(setOf("main_entry.txt", "m.txt", "anr/trace.txt"), f.items.map { it.name }.toSet())
+            assertEquals(8L, f.items.first { it.name == "anr/trace.txt" }.size)
+            assertEquals("ANR body", f.entryText("anr/trace.txt"))
+            assertEquals(null, f.entryText("nope.txt"))
+            val out = f.extract("anr/trace.txt", dir.resolve("out"))
+            assertEquals("ANR body", out.readText())
+            assertEquals(dir.resolve("out").resolve("trace.txt"), out)
+        }
+    }
+
+    @Test
+    fun changedZipGetsFreshCache() = runTest {
+        val zip = zipOf("------ S (c) ------\none\n", "change.zip")
+        BugReportFile.open(zip, cache).use { f -> assertEquals(listOf("one"), f.lines(f.section("S")!!).toList()) }
+        zipOf("------ S (c) ------\ntwo\n", "change.zip")
+        zip.setLastModifiedTime(FileTime.fromMillis(zip.getLastModifiedTime().toMillis() + 10_000))
+        BugReportFile.open(zip, cache).use { f -> assertEquals(listOf("two"), f.lines(f.section("S")!!).toList()) }
     }
 }

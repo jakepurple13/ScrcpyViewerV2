@@ -44,6 +44,7 @@ fun buildSectionIndex(input: InputStream): Pair<ReportHeader, List<Section>> {
     var fingerprint: String? = null
     var uptime: String? = null
 
+    var seenSection = false
     var openTitle: String? = null
     var openCommand: String? = null
     var openStart = 0L
@@ -72,11 +73,12 @@ fun buildSectionIndex(input: InputStream): Pair<ReportHeader, List<Section>> {
             sectionClose.matches(line) -> closeSection(lineStart, if (dashStart >= 0) dashStart else lineStart)
             open != null -> {
                 closeSection(lineStart, lineStart)
+                seenSection = true
                 openTitle = open.groupValues[1]
                 openCommand = open.groupValues[2]
                 openStart = lineEnd
             }
-            openTitle == null -> {
+            !seenSection -> {
                 dumpstateTime.find(line)?.let {
                     takenAt = runCatching { LocalDateTime.parse(it.groupValues[1], dumpstateFormat) }.getOrNull()
                 }
@@ -113,7 +115,8 @@ fun buildSectionIndex(input: InputStream): Pair<ReportHeader, List<Section>> {
     }
     closeSection(offset, offset)
 
-    return ReportHeader(takenAt, build, fingerprint, uptime) to sections
+    // Children close before their parent; order by start so a parent comes first.
+    return ReportHeader(takenAt, build, fingerprint, uptime) to sections.sortedBy { it.start }
 }
 
 private fun String.removePrefixOrNull(prefix: String): String? =

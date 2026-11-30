@@ -3,6 +3,8 @@ package com.programmersbox.scrcpyviewer.bugreport
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.EOFException
+import java.io.FilterInputStream
+import java.io.InputStream
 import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.Path
@@ -29,14 +31,27 @@ class BugReportFile private constructor(
 ) : AutoCloseable {
     private val raf = RandomAccessFile(mainPath.toFile(), "r")
 
-    /** First section whose title starts with [title], ignoring case. */
-    fun section(title: String): Section? = sections.firstOrNull { it.title.startsWith(title, ignoreCase = true) }
+    /** Section titled exactly [title], else the first whose title starts with it; ignores case. */
+    fun section(title: String): Section? =
+        sections.firstOrNull { it.title.equals(title, ignoreCase = true) }
+            ?: sections.firstOrNull { it.title.startsWith(title, ignoreCase = true) }
 
     /** The `DUMP OF SERVICE` block for [service], or null if the report has none. */
     fun dumpsys(service: String): Section? = sections.firstOrNull { it.title.equals("DUMPSYS $service", ignoreCase = true) }
 
-    /** Lines of [s]. Reads the range up front, so the sequence stays valid after [close]. */
-    fun lines(s: Section): Sequence<String> = text(s).lineSequence()
+    /**
+     * Lazily reads the lines of [s] from the extracted file, without loading the range into memory.
+     * Each iteration opens its own stream and closes it when the sequence ends; stop early with `use`-style
+     * terminal operators such as `first()` or `take`, which also close it.
+     */
+    fun lines(s: Section): Sequence<String> = sequence {
+        mainPath.inputStream().use { input ->
+            input.skipNBytes(s.start)
+            val bounded = BoundedInputStream(input, (s.end - s.start).coerceAtLeast(0))
+            val reader = bounded.bufferedReader(Charsets.UTF_8)
+            while (true) yield(reader.readLine() ?: break)
+        }
+    }
 
     /** All of [s] as one string. */
     fun text(s: Section): String {
@@ -47,7 +62,7 @@ class BugReportFile private constructor(
             raf.seek(s.start)
             raf.readFully(bytes)
         }
-        return bytes.toString(Charsets.UTF_8).removeSuffix("\n")
+        return bytes.toString(Charsets.UTF_8).removeSuffix("\n").removeSuffix("\r")
     }
 
     /** Text of a small zip entry such as an ANR or tombstone; null if there is no such entry. */
@@ -100,5 +115,20 @@ class BugReportFile private constructor(
             val id = "${zip.toAbsolutePath().normalize()}|${zip.getLastModifiedTime().toMillis()}"
             return MessageDigest.getInstance("SHA-1").digest(id.toByteArray()).joinToString("") { "%02x".format(it) }
         }
+    }
+}
+
+/** Reads at most [limit] bytes of [source]. */
+private class BoundedInputStream(source: InputStream, private var limit: Long) : FilterInputStream(source) {
+    override fun read(): Int {
+        if (limit <= 0) return -1
+        return super.read().also { if (it >= 0) limit-- }
+    }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
+        if (limit <= 0) return -1
+        val n = super.read(b, off, minOf(len.toLong(), limit).toInt())
+        if (n > 0) limit -= n
+        return n
     }
 }
