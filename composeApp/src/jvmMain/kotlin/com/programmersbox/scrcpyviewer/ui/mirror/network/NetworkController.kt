@@ -12,6 +12,7 @@ import com.programmersbox.scrcpyviewer.capture.CompanionInstaller
 import com.programmersbox.scrcpyviewer.capture.CompanionStatus
 import com.programmersbox.scrcpyviewer.capture.Exchange
 import com.programmersbox.scrcpyviewer.capture.InstallResult
+import com.programmersbox.scrcpyviewer.capture.InstalledPackage
 import com.programmersbox.scrcpyviewer.capture.Kind
 import com.programmersbox.scrcpyviewer.capture.PhoneSetup
 import com.programmersbox.scrcpyviewer.capture.RootAccess
@@ -182,9 +183,20 @@ class NetworkController(
     private var su: SuStyle? = null
     private var rootAsked = false
     private var watchedNow: Set<String> = emptySet()
-    private var uids: Map<Int, String> = emptyMap()
 
-    private class Stored(val pkg: String, var exchange: Exchange) {
+    /** Installed packages by uid; a shared uid lists every package on it. */
+    private var uids by mutableStateOf<Map<Int, List<String>>>(emptyMap())
+
+    /** Every installed package, launchable or not, for the app picker; null until first read ([loadInstalled]). */
+    var installed by mutableStateOf<List<InstalledPackage>?>(null)
+        private set
+
+    /** True while [loadInstalled] reads the phone's packages. */
+    var loadingInstalled by mutableStateOf(false)
+        private set
+
+    /** [pkgs]: the watched packages on the exchange's uid (several when they share it); a view of any one shows it. */
+    private class Stored(val pkgs: Set<String>, var exchange: Exchange) {
         /** Bytes [exchange]'s body taps hold; 0 once dropped. */
         var bodyBytes = 0L
         var bodyDropped = false
@@ -348,6 +360,36 @@ class NetworkController(
     }
 
     /**
+     * Reads every installed package for the app picker, off the UI thread; each open of the picker reads them again
+     * (the cached list shows meanwhile). Does nothing while a read runs. A failed read keeps the Apps tab's list.
+     */
+    fun loadInstalled() {
+        if (loadingInstalled) return
+        loadingInstalled = true
+        scope.launch {
+            try {
+                val list = withContext(io) { setup.installedPackages() }
+                installed = list
+                uids = uidMap(list)
+            } catch (e: IOException) {
+                log.log(System.Logger.Level.WARNING, "Could not list the installed packages", e)
+            } finally {
+                loadingInstalled = false
+            }
+        }
+    }
+
+    /** The app picker's groups for [query]: the Apps tab's apps plus every other installed package. */
+    fun pickerSections(query: String): List<PickerSection> = pickerSections(apps(), installed, query)
+
+    /**
+     * How many other packages share [pkg]'s uid. The phone's VPN routes by uid, so watching [pkg] shows their traffic
+     * too. 0 when it has its uid to itself, or the packages haven't been read yet.
+     */
+    fun sharedUidCount(pkg: String): Int =
+        uids.values.filter { pkg in it }.flatMapTo(HashSet()) { it }.minus(pkg).size
+
+    /**
      * Whether Put back on window [id] loses nothing: the sheet shows the windows' card, no app, or the same app. Else
      * the sheet's own app would silently leave the watched set.
      */
@@ -387,7 +429,7 @@ class NetworkController(
     /** Removes the stored exchanges of [view]'s app (every exchange when it has none) and shows the result. */
     fun clear(view: NetworkView) {
         val pkg = view.app?.packageName
-        store.entries.filter { pkg == null || it.value.pkg == pkg }.map { it.key }.forEach(::forget)
+        store.entries.filter { pkg == null || pkg in it.value.pkgs }.map { it.key }.forEach(::forget)
         view.selected = null
         view.appRows = rowsFor(view.app)
         refreshViews()
@@ -462,8 +504,9 @@ class NetworkController(
         }
     }
 
-    private fun packageOf(uid: Int): String? =
-        if (uid < 0) null else uids[uid] ?: uids.entries.firstOrNull { it.key % 100_000 == uid % 100_000 }?.value
+    /** Every package on [uid]; another user's uid matches by app id. */
+    private fun packagesOf(uid: Int): List<String> =
+        if (uid < 0) emptyList() else uids[uid] ?: uids.entries.firstOrNull { it.key % 100_000 == uid % 100_000 }?.value.orEmpty()
 
     private suspend fun checkCompanion(): CompanionStatus {
         val status = withContext(io) { installer.status() }
@@ -579,14 +622,15 @@ class NetworkController(
                 continue
             }
             if (e.id in dropped) continue
-            val pkg = packageOf(e.uid)
-            if (pkg == null || pkg !in watchedNow) {
+            // A shared uid's traffic belongs to whichever of its packages the views watch.
+            val pkgs = packagesOf(e.uid).filterTo(LinkedHashSet()) { it in watchedNow }
+            if (pkgs.isEmpty()) {
                 dropped += e.id
                 if (dropped.size > capacity) dropped.remove(dropped.first())
                 lost++
                 continue
             }
-            store[e.id] = Stored(pkg, e).also { setExchange(it, e) }
+            store[e.id] = Stored(pkgs, e).also { setExchange(it, e) }
             if (store.size > capacity) forget(store.keys.first())
         }
         if (lost > 0) unattributed += lost
@@ -635,7 +679,7 @@ class NetworkController(
 
     private fun rowsFor(app: DeviceApp?): List<Exchange> {
         val pkg = app?.packageName ?: return emptyList()
-        return store.values.mapNotNull { if (it.pkg == pkg) it.exchange else null }
+        return store.values.mapNotNull { if (pkg in it.pkgs) it.exchange else null }
     }
 
     companion object {
@@ -651,6 +695,12 @@ class NetworkController(
         const val CA_MAY_REMAIN = "The certificate may stay trusted until the phone restarts."
 
         private val log: System.Logger = System.getLogger("scrcpyviewer.NetworkController")
+
+        private fun uidMap(packages: List<InstalledPackage>): Map<Int, List<String>> {
+            val byUid = LinkedHashMap<Int, MutableList<String>>()
+            for (p in packages) p.uids.forEach { byUid.getOrPut(it) { mutableListOf() } += p.name }
+            return byUid
+        }
     }
 }
 

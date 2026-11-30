@@ -8,6 +8,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.toSize
+import com.programmersbox.scrcpyviewer.apps.DeviceApp
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
 import com.programmersbox.scrcpyviewer.ui.onEdt
 import com.programmersbox.scrcpyviewer.ui.settings.click
@@ -20,6 +21,9 @@ import kotlin.test.assertTrue
  * window, no text is squeezed under 40 px, and a request opens over the list (with "Back to list") under 840 dp but
  * beside it at 1000. Motion is passed explicitly: CI runners report reduce motion on.
  */
+/** A package the Apps tab never lists, on the shared uid 1000. */
+private val SHARED = DeviceApp("com.android.keychain", "com.android.keychain", true, null, null)
+
 class NetworkNarrowTest {
     private val windows = listOf(360, 520, 700, 1000)
 
@@ -106,6 +110,28 @@ class NetworkNarrowTest {
                     assertTrue(!d.shown("Back to list", w), "two panes have no Back at $w")
                     d.assertShown("/v2/socket?device=a15", w, "list beside the detail at $w")
                 }
+                d.scene.close()
+            } finally {
+                r.close()
+            }
+        }
+    }
+
+    @Test
+    fun `the app picker's groups and the shared-uid note stay inside the window at every width`() {
+        for (w in windows) onEdt {
+            val r = pickerRig().watching(emptyList())
+            try {
+                r.controller.sheet.app = SHARED
+                val d = netScene(r, w)
+                d.settle(r)
+                d.assertShown("Shares its network ID with 2 other apps; their traffic shows too.", w, "note at $w")
+                d.click("com.android.keychain")
+                d.settle(r)
+                d.assertShown("Search apps", w, "picker at $w")
+                d.assertShown("DEBUG BUILDS", w, "picker at $w")
+                d.assertShown("SYSTEM APPS", w, "picker at $w")
+                d.assertNoShortTexts("picker at $w")
                 d.scene.close()
             } finally {
                 r.close()

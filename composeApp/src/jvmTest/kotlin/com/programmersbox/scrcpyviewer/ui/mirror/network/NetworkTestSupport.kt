@@ -12,6 +12,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.apps.DeviceApp
 import com.programmersbox.scrcpyviewer.capture.BodyTap
+import com.programmersbox.scrcpyviewer.capture.COMPANION_PACKAGE
+import com.programmersbox.scrcpyviewer.capture.InstalledPackage
 import com.programmersbox.scrcpyviewer.capture.CompanionStatus
 import com.programmersbox.scrcpyviewer.capture.Exchange
 import com.programmersbox.scrcpyviewer.capture.Kind
@@ -152,6 +154,24 @@ internal fun sampleExchanges(): List<Exchange> = listOf(
     ex(6, "GET", "https://api.example.com/v1/folders", 500, resBody = """{"error":"upstream timeout"}""", total = 812, down = 91),
     ex(7, "GET", "https://api.example.com/v1/notes/13", null, total = null, down = 0),
 )
+
+/**
+ * A rig whose phone lists the Galaxy A15's kinds of packages: Notes (a debug build), Maps, Chrome (a system app), and
+ * packages the Apps tab never lists, three of them on the shared uid 1000, plus the companion.
+ */
+internal fun pickerRig(): NetRig = NetRig(apps = listOf(NOTES, CHROME, MAPS)).also { r ->
+    r.setup.shared = mapOf(1000 to listOf("android", "com.android.keychain", "com.samsung.oda.service"))
+    r.setup.installed = listOf(
+        InstalledPackage(NOTES.packageName, listOf(NOTES_UID), system = false),
+        InstalledPackage(MAPS.packageName, listOf(10_003), system = false),
+        InstalledPackage(CHROME.packageName, listOf(10_002), system = true),
+        InstalledPackage("android", listOf(1000), system = true),
+        InstalledPackage("com.android.keychain", listOf(1000), system = true),
+        InstalledPackage("com.samsung.oda.service", listOf(1000), system = true),
+        InstalledPackage("com.google.android.gms", listOf(10_233), system = true),
+        InstalledPackage(COMPANION_PACKAGE, listOf(10_346), system = false),
+    )
+}
 
 /** The Network tab of [rig]'s controller in a window [width] wide (the panel takes all of it). */
 internal fun netScene(rig: NetRig, width: Int, height: Int = 700, motion: Boolean = false, content: (@Composable () -> Unit)? = null): SceneDriver =

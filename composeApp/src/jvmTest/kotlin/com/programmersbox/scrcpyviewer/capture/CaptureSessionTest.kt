@@ -156,7 +156,7 @@ class CaptureSessionTest {
         assertEquals(listOf("com.android.chrome"), start.packages)
         assertEquals("Studio Mac", start.computerName)
         assertEquals(SessionState.Watching(setOf("com.android.chrome")), session.state.value)
-        assertEquals("com.android.chrome", session.packageUids.value[10243])
+        assertEquals(listOf("com.android.chrome"), session.packageUids.value[10243])
     }
 
     @Test

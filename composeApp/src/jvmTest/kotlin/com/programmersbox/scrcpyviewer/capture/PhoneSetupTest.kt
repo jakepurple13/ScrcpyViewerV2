@@ -30,6 +30,7 @@ class PhoneSetupTest {
                 cmd == "cmd package list packages -U com.programmersbox.scrcpyviewer.capture" ->
                     ok(allPackages.lines().filter { "scrcpyviewer.capture" in it }.joinToString("\n"))
                 cmd == "cmd package list packages -U" -> ok(allPackages)
+                cmd == "cmd package list packages -s" -> ok("package:com.android.settings\npackage:com.android.chrome")
                 cmd == "getprop ro.build.version.sdk" -> ok("34")
                 else -> null
             }
@@ -79,10 +80,79 @@ class PhoneSetupTest {
     @Test
     fun packageUidsMapsEveryUid() = runBlocking {
         val uids = setup("").packageUids()
-        assertEquals("org.chromium.webview_shell", uids[10097])
-        assertEquals("com.android.chrome", uids[10243])
-        assertEquals("com.android.chrome", uids[1010243])
-        assertEquals("com.programmersbox.scrcpyviewer.capture", uids[10142])
+        assertEquals(listOf("org.chromium.webview_shell"), uids[10097])
+        assertEquals(listOf("com.android.chrome"), uids[10243])
+        assertEquals(listOf("com.android.chrome"), uids[1010243])
+        assertEquals(listOf("com.programmersbox.scrcpyviewer.capture"), uids[10142])
+    }
+
+    /** `cmd package list packages -U` lines from the Galaxy A15 (SM-A156U1): uid 1000 and 10056 are shared. */
+    private val samsungPackages = """
+        package:com.samsung.oda.service uid:1000
+        package:com.android.providers.blockednumber uid:10056
+        package:com.programmersbox.mangaworld.debug uid:10330
+        package:com.samsung.android.providers.contacts uid:10056
+        package:com.google.android.gms uid:10233
+        package:com.programmersbox.scrcpyviewer.capture uid:10346
+        package:android uid:1000
+        package:com.android.chrome uid:10243
+        package:com.android.calllogbackup uid:10056
+        package:com.android.keychain uid:1000
+    """.trimIndent()
+
+    /** `cmd package list packages -s` on the same phone, for the packages above. */
+    private val samsungSystem = """
+        package:com.samsung.oda.service
+        package:com.android.providers.blockednumber
+        package:com.samsung.android.providers.contacts
+        package:com.google.android.gms
+        package:android
+        package:com.android.chrome
+        package:com.android.calllogbackup
+        package:com.android.keychain
+    """.trimIndent()
+
+    private fun samsung(log: CommandLog = CommandLog()) = PhoneSetup(
+        FakeShell(log) { cmd ->
+            when (cmd) {
+                "cmd package list packages -U" -> ok(samsungPackages)
+                "cmd package list packages -s" -> ok(samsungSystem)
+                else -> null
+            }
+        },
+        "R5CX12GDWPZ",
+    )
+
+    @Test
+    fun packageUidsKeepsEveryPackageOfASharedUid() = runBlocking {
+        val uids = samsung().packageUids()
+        assertEquals(listOf("com.samsung.oda.service", "android", "com.android.keychain"), uids[1000])
+        assertEquals(
+            listOf("com.android.providers.blockednumber", "com.samsung.android.providers.contacts", "com.android.calllogbackup"),
+            uids[10056],
+        )
+        assertEquals(listOf("com.google.android.gms"), uids[10233])
+    }
+
+    @Test
+    fun installedPackagesListsEveryPackageWithItsUidsAndSystemFlag() = runBlocking {
+        val installed = samsung().installedPackages().associateBy { it.name }
+        assertEquals(10, installed.size)
+        assertEquals(InstalledPackage("com.google.android.gms", listOf(10233), system = true), installed["com.google.android.gms"])
+        assertEquals(InstalledPackage("com.programmersbox.mangaworld.debug", listOf(10330), system = false), installed["com.programmersbox.mangaworld.debug"])
+        assertEquals(InstalledPackage("android", listOf(1000), system = true), installed["android"])
+    }
+
+    @Test
+    fun installedPackagesKeepsEveryUserUid() = runBlocking {
+        val installed = setup("").installedPackages().associateBy { it.name }
+        assertEquals(listOf(10243, 1010243), installed.getValue("com.android.chrome").uids)
+    }
+
+    @Test
+    fun installedPackagesFailsWhenThePhoneListsNone() {
+        val setup = PhoneSetup(FakeShell { ShellResult("", 0, 0) }, "s")
+        assertFailsWith<java.io.IOException> { runBlocking { setup.installedPackages() } }
     }
 
     @Test

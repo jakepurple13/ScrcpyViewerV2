@@ -9,6 +9,7 @@ import com.programmersbox.scrcpyviewer.capture.FakeAdb
 import com.programmersbox.scrcpyviewer.capture.FakeShell
 import com.programmersbox.scrcpyviewer.capture.InstallResult
 import com.programmersbox.scrcpyviewer.capture.Kind
+import com.programmersbox.scrcpyviewer.capture.InstalledPackage
 import com.programmersbox.scrcpyviewer.capture.PhoneSetup
 import com.programmersbox.scrcpyviewer.capture.ReinstallResult
 import com.programmersbox.scrcpyviewer.capture.RootAccess
@@ -85,7 +86,7 @@ internal class FakeInstaller(
     }
 }
 
-internal class FakeSetup(
+internal open class FakeSetup(
     @Volatile var vpn: String? = null,
     @Volatile var uids: Map<Int, String> = mapOf(10_001 to "com.a", 10_002 to "com.b", 10_003 to "com.c"),
 ) : PhoneSetup(FakeShell(), "serial") {
@@ -99,9 +100,29 @@ internal class FakeSetup(
         return vpn
     }
 
-    override suspend fun packageUids(): Map<Int, String> {
+    /** Packages sharing a uid, on top of [uids]' one package each. */
+    @Volatile var shared: Map<Int, List<String>> = emptyMap()
+
+    /** [installedPackages]' answer; null derives it from the uid maps, every package a user one. */
+    @Volatile var installed: List<InstalledPackage>? = null
+    @Volatile var installedFetches = 0
+
+    /** When set, [installedPackages] waits for it: a slow listing. */
+    @Volatile var installedGate: CompletableDeferred<Unit>? = null
+
+    override suspend fun packageUids(): Map<Int, List<String>> {
         uidFetches++
-        return uids
+        return uids.mapValues { listOf(it.value) } + shared
+    }
+
+    override suspend fun installedPackages(): List<InstalledPackage> {
+        installedFetches++
+        installedGate?.await()
+        installed?.let { return it }
+        val byUid = uids.mapValues { listOf(it.value) } + shared
+        return byUid.flatMap { (uid, pkgs) -> pkgs.map { it to uid } }
+            .groupBy({ it.first }, { it.second })
+            .map { (pkg, ids) -> InstalledPackage(pkg, ids, system = false) }
     }
 }
 

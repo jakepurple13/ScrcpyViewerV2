@@ -409,6 +409,89 @@ class NetworkControllerTest {
     }
 
     @Test
+    fun aSharedUidExchangeGoesToThePickedPackage() = runTest {
+        val setup = FakeSetup(uids = emptyMap()).apply { shared = mapOf(1000 to listOf("android", "com.android.settings", "com.android.keychain")) }
+        val r = rig(setup = setup)
+        r.controller.sheet.app = app("com.android.settings")
+        r.controller.start()
+        advanceUntilIdle()
+        r.emit(exchange(1, 1000))
+        flush()
+        assertEquals(listOf(1L), r.controller.sheet.rows.map { it.id })
+        assertEquals(0, r.controller.unattributed)
+    }
+
+    @Test
+    fun aSharedUidExchangeShowsInEveryViewWatchingOneOfItsPackages() = runTest {
+        val setup = FakeSetup(uids = emptyMap()).apply { shared = mapOf(1000 to listOf("android", "com.android.settings")) }
+        val r = rig(setup = setup)
+        r.controller.sheet.app = app("android")
+        r.controller.start()
+        advanceUntilIdle()
+        r.controller.popOut()
+        val other = r.controller.popOut()
+        other.app = app("com.android.settings")
+        advanceUntilIdle()
+        r.emit(exchange(1, 1000))
+        flush()
+        assertEquals(listOf(1L), r.controller.windows.first().rows.map { it.id })
+        assertEquals(listOf(1L), other.rows.map { it.id })
+    }
+
+    @Test
+    fun sharedUidCountNamesTheOtherPackagesOnItsUid() = runTest {
+        val setup = FakeSetup(uids = mapOf(10_001 to "com.a")).apply { shared = mapOf(1000 to listOf("android", "com.android.settings", "com.android.keychain")) }
+        val r = rig(setup = setup)
+        assertEquals(0, r.controller.sharedUidCount("com.android.settings"), "unknown until the packages are read")
+        r.controller.loadInstalled()
+        advanceUntilIdle()
+        assertEquals(2, r.controller.sharedUidCount("com.android.settings"))
+        assertEquals(0, r.controller.sharedUidCount("com.a"))
+        assertEquals(0, r.controller.sharedUidCount("com.missing"))
+    }
+
+    @Test
+    fun theInstalledListLoadsOffTheUiOnceAtATimeAndRefreshesOnReopen() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val setup = FakeSetup().apply { installedGate = gate }
+        val r = rig(setup = setup, apps = listOf(app("com.a")))
+        assertNull(r.controller.installed)
+        r.controller.loadInstalled()
+        runCurrent()
+        assertTrue(r.controller.loadingInstalled)
+        r.controller.loadInstalled()
+        runCurrent()
+        assertEquals(1, setup.installedFetches, "a second open while loading reads nothing more")
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertFalse(r.controller.loadingInstalled)
+        assertEquals(setOf("com.a", "com.b", "com.c"), r.controller.installed!!.map { it.name }.toSet())
+        setup.installedGate = null
+        setup.installed = listOf(com.programmersbox.scrcpyviewer.capture.InstalledPackage("com.z", listOf(10_050), system = true))
+        r.controller.loadInstalled()
+        advanceUntilIdle()
+        assertEquals(2, setup.installedFetches)
+        assertEquals(listOf("com.z"), r.controller.installed!!.map { it.name })
+        assertEquals(
+            listOf(PickerGroup.Apps to listOf("com.a"), PickerGroup.Background to listOf("com.z")),
+            r.controller.pickerSections("").map { it.group to it.apps.map { a -> a.packageName } },
+        )
+    }
+
+    @Test
+    fun aFailedInstalledListingKeepsTheAppsTabList() = runTest {
+        val setup = object : FakeSetup() {
+            override suspend fun installedPackages(): List<com.programmersbox.scrcpyviewer.capture.InstalledPackage> =
+                throw java.io.IOException("adb went away")
+        }
+        val r = rig(setup = setup, apps = listOf(app("com.a")))
+        r.controller.loadInstalled()
+        advanceUntilIdle()
+        assertFalse(r.controller.loadingInstalled)
+        assertEquals(listOf(PickerGroup.Apps to listOf("com.a")), r.controller.pickerSections("").map { it.group to it.apps.map { a -> a.packageName } })
+    }
+
+    @Test
     fun watchedSetChangeRefetchesTheUidMap() = runTest {
         val setup = FakeSetup(uids = mapOf(10_001 to "com.a"))
         val r = rig(setup = setup)

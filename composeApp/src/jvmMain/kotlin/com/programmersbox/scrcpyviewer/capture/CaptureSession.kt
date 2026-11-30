@@ -100,10 +100,10 @@ class CaptureSession(
     private val _state = MutableStateFlow<SessionState>(SessionState.Off())
     override val state: StateFlow<SessionState> = _state.asStateFlow()
 
-    private val _packageUids = MutableStateFlow<Map<Int, String>>(emptyMap())
+    private val _packageUids = MutableStateFlow<Map<Int, List<String>>>(emptyMap())
 
     /** Installed packages by uid, read at each [start], for naming the app behind an exchange's uid. */
-    val packageUids: StateFlow<Map<Int, String>> = _packageUids.asStateFlow()
+    val packageUids: StateFlow<Map<Int, List<String>>> = _packageUids.asStateFlow()
 
     private val _rootCaInstalled = MutableStateFlow(false)
 

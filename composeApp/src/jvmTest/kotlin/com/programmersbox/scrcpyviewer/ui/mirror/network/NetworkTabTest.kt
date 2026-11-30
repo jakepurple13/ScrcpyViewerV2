@@ -9,6 +9,7 @@ import com.programmersbox.scrcpyviewer.ui.settings.click
 import com.programmersbox.scrcpyviewer.ui.settings.node
 import com.programmersbox.scrcpyviewer.ui.settings.nodeContaining
 import com.programmersbox.scrcpyviewer.ui.settings.nodes
+import com.programmersbox.scrcpyviewer.ui.settings.type
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import kotlinx.coroutines.CompletableDeferred
@@ -202,6 +203,50 @@ class NetworkTabTest {
             val d = netScene(r, 1000)
             d.settle(r)
             assertNotNull(d.node("Body dropped to save memory"))
+            d.scene.close()
+        }
+    }
+
+    @Test
+    fun `the picker lists every installed package in four groups, never the companion`() = onEdt {
+        withRig(pickerRig().watching(emptyList())) { r ->
+            val d = netScene(r, 1000)
+            d.settle(r)
+            d.click("Notes")
+            d.settle(r)
+            assertEquals(1, r.setup.installedFetches, "opening the picker reads the installed packages")
+            assertNotNull(d.node("DEBUG BUILDS"))
+            assertNotNull(d.node("APPS"))
+            assertNotNull(d.node("SYSTEM APPS"))
+            assertNotNull(d.node("BACKGROUND AND SYSTEM SERVICES"))
+            assertNull(d.nodeContaining(com.programmersbox.scrcpyviewer.capture.COMPANION_PACKAGE))
+            d.click(assertNotNull(d.node("Search apps")).boundsInRoot.center)
+            d.type("gms")
+            d.settle(r)
+            assertNotNull(d.node("com.google.android.gms"), "a background package is listed by its package name")
+            assertNull(d.node("DEBUG BUILDS"), "search filters across the groups")
+            d.scene.close()
+        }
+    }
+
+    @Test
+    fun `picking a package on a shared uid says whose traffic shows too`() = onEdt {
+        withRig(pickerRig().watching(emptyList())) { r ->
+            val d = netScene(r, 1000)
+            d.settle(r)
+            assertNull(d.nodeContaining("Shares its network ID"))
+            d.click("Notes")
+            d.settle(r)
+            d.click(assertNotNull(d.node("Search apps")).boundsInRoot.center)
+            d.type("keychain")
+            d.settle(r)
+            d.click("com.android.keychain")
+            d.settle(r)
+            assertEquals("com.android.keychain", r.controller.sheet.app?.packageName)
+            assertNotNull(d.node("Shares its network ID with 2 other apps; their traffic shows too."))
+            r.capture.onExchange(sampleExchanges().first().copy(id = 50, uid = 1000))
+            d.settle(r)
+            assertNotNull(d.node("/v1/notes?folder=all&limit=50"), "the shared uid's request shows under the picked package")
             d.scene.close()
         }
     }

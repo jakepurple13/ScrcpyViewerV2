@@ -5,6 +5,9 @@ import com.programmersbox.scrcpyviewer.database.SuStyle
 import com.programmersbox.scrcpyviewer.files.shellQuote
 import java.io.IOException
 
+/** One installed package: its uids (one per user it is installed for) and whether it came with the system image. */
+data class InstalledPackage(val name: String, val uids: List<Int>, val system: Boolean)
+
 /**
  * The phone-side setup steps of capture (design 5.2, 5.3), as shell commands on one device: VPN consent, other-VPN
  * detection, launching the companion, and the root-only system CA install and removal.
@@ -19,14 +22,29 @@ open class PhoneSetup(private val runner: ShellRunner, private val serial: Strin
         val owners = vpnOwnerUids(runner.run("dumpsys connectivity", DUMPSYS_TIMEOUT_MS).output)
         if (owners.isEmpty()) return null
         val ours = parsePackageUids(runner.run("cmd package list packages -U $COMPANION_PACKAGE").output)
-            .filterValues { it == COMPANION_PACKAGE }.keys.map(::appId).toSet()
+            .filterValues { COMPANION_PACKAGE in it }.keys.map(::appId).toSet()
         val other = owners.firstOrNull { appId(it) !in ours } ?: return null
         val packages = packageUids()
-        return packages[other] ?: packages.entries.firstOrNull { appId(it.key) == appId(other) }?.value ?: "uid $other"
+        return (packages[other] ?: packages.entries.firstOrNull { appId(it.key) == appId(other) }?.value)?.firstOrNull()
+            ?: "uid $other"
     }
 
-    /** Every installed package by uid (`cmd package list packages -U`), including other users' uids when listed. */
-    open suspend fun packageUids(): Map<Int, String> = parsePackageUids(runner.run("cmd package list packages -U").output)
+    /**
+     * Every installed package by uid (`cmd package list packages -U`), including other users' uids when listed. A
+     * shared uid (1000, a sharedUserId) maps to all of its packages, in the order the phone listed them.
+     */
+    open suspend fun packageUids(): Map<Int, List<String>> = parsePackageUids(runner.run("cmd package list packages -U").output)
+
+    /**
+     * Every installed package, launchable or not, with its uids; `system` from `cmd package list packages -s`. Throws
+     * when the phone lists none.
+     */
+    open suspend fun installedPackages(): List<InstalledPackage> {
+        val all = parseInstalled(runner.run("cmd package list packages -U").output)
+        if (all.isEmpty()) throw IOException("The phone listed no packages")
+        val system = parsePackageNames(runner.run("cmd package list packages -s").output)
+        return all.map { (name, uids) -> InstalledPackage(name, uids, name in system) }
+    }
 
     /** Grants the companion VPN consent through app ops, so the phone shows no consent dialog. */
     suspend fun grantVpn() {
@@ -131,6 +149,7 @@ open class PhoneSetup(private val runner: ShellRunner, private val serial: Strin
         private const val DUMPSYS_TIMEOUT_MS = 30_000L
         private val OWNER_UID = Regex("""OwnerUid: (\d+)""")
         private val PACKAGE_UID = Regex("""^package:(\S+)\s+uid:([\d,]+)""")
+        private val PACKAGE_NAME = Regex("""^package:(\S+)""")
 
         /** A uid without its user: user 10's 1010243 is app 10243. */
         private fun appId(uid: Int) = uid % 100_000
@@ -142,11 +161,20 @@ open class PhoneSetup(private val runner: ShellRunner, private val serial: Strin
                 .mapNotNull { OWNER_UID.find(it)?.groupValues?.get(1)?.toIntOrNull() }
                 .distinct()
 
-        internal fun parsePackageUids(text: String): Map<Int, String> = buildMap {
-            for (line in text.lines()) {
-                val m = PACKAGE_UID.find(line.trim()) ?: continue
-                m.groupValues[2].split(',').mapNotNull { it.toIntOrNull() }.forEach { put(it, m.groupValues[1]) }
-            }
+        internal fun parsePackageUids(text: String): Map<Int, List<String>> {
+            val byUid = LinkedHashMap<Int, MutableList<String>>()
+            for ((name, uids) in parseInstalled(text)) uids.forEach { byUid.getOrPut(it) { mutableListOf() } += name }
+            return byUid
         }
+
+        /** `package:<name> uid:<uid>[,<uid>…]` lines as name to uids, in order. */
+        private fun parseInstalled(text: String): List<Pair<String, List<Int>>> = text.lines().mapNotNull { line ->
+            val m = PACKAGE_UID.find(line.trim()) ?: return@mapNotNull null
+            m.groupValues[1] to m.groupValues[2].split(',').mapNotNull { it.toIntOrNull() }
+        }
+
+        /** The names in `package:<name>` lines. */
+        private fun parsePackageNames(text: String): Set<String> =
+            text.lines().mapNotNullTo(HashSet()) { PACKAGE_NAME.find(it.trim())?.groupValues?.get(1) }
     }
 }
