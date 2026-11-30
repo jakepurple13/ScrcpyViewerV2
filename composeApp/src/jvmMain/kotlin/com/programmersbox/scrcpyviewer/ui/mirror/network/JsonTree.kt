@@ -79,11 +79,16 @@ internal fun containerSummary(v: JsonElement): String = when (v) {
     else -> ""
 }
 
-/** The Preview tab's JSON: one line per key, objects and arrays fold by their arrow (it turns as they do). */
+/**
+ * The Preview tab's JSON: one line per key, objects and arrays fold by their arrow (it turns as they do).
+ * [initialLines] are [root]'s lines with nothing folded, when already worked out off the UI thread.
+ */
 @Composable
-internal fun JsonTree(root: JsonElement, motion: Boolean, modifier: Modifier = Modifier) {
+internal fun JsonTree(root: JsonElement, motion: Boolean, modifier: Modifier = Modifier, initialLines: List<JsonLine>? = null) {
     var collapsed by remember(root) { mutableStateOf(emptySet<String>()) }
-    val lines = remember(root, collapsed) { jsonLines(root, collapsed) }
+    val lines = remember(root, collapsed, initialLines) {
+        if (collapsed.isEmpty() && initialLines != null) initialLines else jsonLines(root, collapsed)
+    }
     val p = netPalette()
     val colors = MaterialTheme.colorScheme
     LazyColumn(modifier.fillMaxWidth()) {

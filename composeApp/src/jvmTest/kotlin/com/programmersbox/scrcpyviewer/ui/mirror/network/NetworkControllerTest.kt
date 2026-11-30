@@ -675,6 +675,24 @@ class NetworkControllerTest {
     }
 
     @Test
+    fun theCompanionIsCheckedOnTheFirstShowNotOnEverySwitch() = runTest {
+        val r = rig()
+        repeat(3) {
+            r.controller.onTabVisible(true)
+            advanceUntilIdle()
+            r.controller.onTabVisible(false)
+            advanceUntilIdle()
+        }
+        assertEquals(1, r.installer.statusChecks, "one check for three shows")
+        r.controller.loadInstalled()
+        advanceUntilIdle()
+        assertEquals(2, r.installer.statusChecks, "the app picker checks again")
+        r.controller.start()
+        advanceUntilIdle()
+        assertEquals(3, r.installer.statusChecks, "Start checks again")
+    }
+
+    @Test
     fun rootIsNotAskedBeforeStart() = runTest {
         val r = rig(probe = FakeProbe(RootState.Available))
         r.controller.onTabVisible(true)

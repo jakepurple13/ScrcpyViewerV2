@@ -19,15 +19,25 @@ class CompanionInstallerTest {
     private fun installer(
         bundled: Int,
         log: CommandLog = CommandLog(),
+        listed: String = "",
         dumpsys: String = "",
         install: (List<String>) -> ProcessResult? = { null },
     ) = CompanionInstaller(
         adb = FakeAdb(log, install),
-        runner = FakeShell(log) { if (it.startsWith("dumpsys package")) ok(dumpsys) else null },
+        runner = FakeShell(log) {
+            when {
+                it.startsWith("cmd package list packages --show-versioncode") -> ok(listed)
+                it.startsWith("dumpsys package") -> ok(dumpsys)
+                else -> null
+            }
+        },
         serial = "R5CX",
         apk = apk,
         bundledCode = bundled,
     )
+
+    /** `cmd package list packages --show-versioncode com.programmersbox.scrcpyviewer.capture` on R5CX12GDWPZ. */
+    private val listed = "package:com.programmersbox.scrcpyviewer.capture versionCode:1028000\n"
 
     private val installed = """
         Packages:
@@ -46,25 +56,41 @@ class CompanionInstallerTest {
 
     @Test
     fun olderInstalledIsOutdated() = runBlocking {
-        assertEquals(CompanionStatus.Outdated, installer(1_029_000, dumpsys = installed).status())
+        assertEquals(CompanionStatus.Outdated, installer(1_029_000, listed = listed).status())
     }
 
     @Test
     fun newerInstalledIsNewer() = runBlocking {
-        assertEquals(CompanionStatus.Newer, installer(1_027_000, dumpsys = installed).status())
+        assertEquals(CompanionStatus.Newer, installer(1_027_000, listed = listed).status())
     }
 
     @Test
     fun sameVersionIsCurrent() = runBlocking {
         val log = CommandLog()
-        assertEquals(CompanionStatus.Current, installer(1_028_000, log, dumpsys = installed).status())
-        assertEquals(listOf("shell: dumpsys package com.programmersbox.scrcpyviewer.capture"), log.lines)
+        assertEquals(CompanionStatus.Current, installer(1_028_000, log, listed = listed).status())
+        // One quick listing; never the slow dumpsys.
+        assertEquals(listOf("shell: cmd package list packages --show-versioncode com.programmersbox.scrcpyviewer.capture"), log.lines)
     }
 
     @Test
-    fun unknownPackageIsMissing() = runBlocking {
-        val dumpsys = "Unable to find package: com.programmersbox.scrcpyviewer.capture"
-        assertEquals(CompanionStatus.Missing, installer(1_029_000, dumpsys = dumpsys).status())
+    fun unlistedPackageIsMissing() = runBlocking {
+        // R5CX12GDWPZ lists nothing (exit 0) for a package that isn't installed.
+        assertEquals(CompanionStatus.Missing, installer(1_029_000, listed = "").status())
+    }
+
+    @Test
+    fun onlyTheCompanionsOwnLineCounts() = runBlocking {
+        // The listing filters by substring: a package whose name extends the companion's is not the companion.
+        val other = "package:com.programmersbox.scrcpyviewer.capture.debug versionCode:1028000\n"
+        assertEquals(CompanionStatus.Missing, installer(1_028_000, listed = other).status())
+    }
+
+    @Test
+    fun aListingWithoutVersionCodesFallsBackToDumpsys() = runBlocking {
+        val log = CommandLog()
+        val status = installer(1_029_000, log, listed = "package:com.programmersbox.scrcpyviewer.capture\n", dumpsys = installed).status()
+        assertEquals(CompanionStatus.Outdated, status)
+        assertEquals("shell: dumpsys package com.programmersbox.scrcpyviewer.capture", log.lines.last())
     }
 
     @Test
@@ -148,8 +174,8 @@ class CompanionInstallerTest {
     }
 
     @Test
-    fun emptyDumpsysIsMissing() = runBlocking {
-        // dumpsys on an old build prints nothing useful for an unknown package.
+    fun emptyOutputIsMissing() = runBlocking {
+        // A phone that prints nothing for an unknown package.
         val runner = FakeShell { ShellResult("", 0, 0) }
         val result = CompanionInstaller(FakeAdb(), runner, "R5CX", apk, 1).status()
         assertEquals(CompanionStatus.Missing, result)

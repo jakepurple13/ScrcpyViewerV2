@@ -48,11 +48,19 @@ open class CompanionInstaller(
     private val bundledCode: Int,
     private val setup: PhoneSetup = PhoneSetup(runner, serial),
 ) {
-    /** Compares the installed versionCode (from `dumpsys package`) with [bundledCode]. */
+    /**
+     * Compares the installed versionCode with [bundledCode]. It reads `cmd package list packages --show-versioncode`,
+     * about 0.1 s on a Galaxy A15, where `dumpsys package <pkg>` takes 0.7 s of the phone's system_server. The listing
+     * filters by substring, so only the companion's own line counts. A phone whose listing has no version code falls
+     * back to `dumpsys package`.
+     */
     open suspend fun status(): CompanionStatus {
-        val out = runner.run("dumpsys package $COMPANION_PACKAGE").output
-        if ("Unable to find package" in out) return CompanionStatus.Missing
-        val installed = VERSION_CODE.find(out)?.groupValues?.get(1)?.toLongOrNull() ?: return CompanionStatus.Missing
+        val listed = runner.run("cmd package list packages --show-versioncode $COMPANION_PACKAGE").output
+        val line = listed.lineSequence().map { it.trim() }
+            .firstOrNull { it == "package:$COMPANION_PACKAGE" || it.startsWith("package:$COMPANION_PACKAGE ") }
+            ?: return CompanionStatus.Missing
+        val installed = LISTED_VERSION_CODE.find(line)?.groupValues?.get(1)?.toLongOrNull() ?: dumpsysVersionCode()
+            ?: return CompanionStatus.Missing
         return when {
             installed < bundledCode -> CompanionStatus.Outdated
             installed > bundledCode -> CompanionStatus.Newer
@@ -101,11 +109,18 @@ open class CompanionInstaller(
         return rootCa
     }
 
+    private suspend fun dumpsysVersionCode(): Long? {
+        val out = runner.run("dumpsys package $COMPANION_PACKAGE").output
+        if ("Unable to find package" in out) return null
+        return VERSION_CODE.find(out)?.groupValues?.get(1)?.toLongOrNull()
+    }
+
     private fun failure(text: String): String =
         FAILURE.find(text)?.groupValues?.get(1) ?: text.lines().lastOrNull { it.isNotBlank() }?.trim() ?: "adb install failed"
 
     private companion object {
         val VERSION_CODE = Regex("""versionCode=(\d+)""")
+        val LISTED_VERSION_CODE = Regex("""versionCode:(\d+)""")
         const val ROOT_CLEANUP_MS = 30_000L
         val FAILURE = Regex("""Failure \[([^\]]+)]""")
     }

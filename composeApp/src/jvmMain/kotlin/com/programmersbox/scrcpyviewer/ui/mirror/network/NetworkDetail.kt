@@ -76,13 +76,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
@@ -99,7 +101,6 @@ import com.programmersbox.scrcpyviewer.capture.Kind
 import com.programmersbox.scrcpyviewer.capture.WsMessage
 import com.programmersbox.scrcpyviewer.capture.curlBash
 import com.programmersbox.scrcpyviewer.capture.curlCmd
-import com.programmersbox.scrcpyviewer.capture.decodeForDisplay
 import com.programmersbox.scrcpyviewer.capture.responseText
 import com.programmersbox.scrcpyviewer.ui.common.BackArrowRow
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
@@ -115,9 +116,6 @@ import java.time.format.DateTimeFormatter
 
 private val CLOCK = DateTimeFormatter.ofPattern("HH:mm:ss.SSS").withZone(ZoneId.systemDefault())
 private val WS_CLOCK = DateTimeFormatter.ofPattern("mm:ss.SSS").withZone(ZoneId.systemDefault())
-
-/** Text views show at most this much of a body; Copy response has all of it. */
-private const val SHOWN_CHARS = 256 * 1024
 
 /** What the copy actions put on the clipboard; the panel's toast says it. */
 internal class DetailActions(
@@ -187,9 +185,9 @@ internal fun NetworkDetail(
         ) { t ->
             when (t) {
                 DetailTab.Headers -> Scrolling { HeadersView(e, motion) }
-                DetailTab.Payload -> Scrolling { BodyView(e.requestBody, e.requestHeaders, bodyDropped, "Request body") }
+                DetailTab.Payload -> PayloadView(e, bodyDropped, motion)
                 DetailTab.Preview -> PreviewView(e, bodyDropped, motion)
-                DetailTab.Response -> Scrolling { ResponseView(e, bodyDropped) }
+                DetailTab.Response -> ResponseView(e, bodyDropped, motion)
                 DetailTab.Timing -> Scrolling { TimingView(e, motion) }
                 DetailTab.Messages -> MessagesView(e.wsMessages, motion)
                 DetailTab.Overview -> Scrolling { OverviewView(e, motion) }
@@ -404,21 +402,6 @@ private fun HeadersView(e: Exchange, motion: Boolean) {
 
 private fun List<Pair<String, String>>.header(name: String) = firstOrNull { it.first.equals(name, ignoreCase = true) }?.second
 
-/** A body as text: decoded (gzip, deflate), pretty when it is JSON. Null when it is binary. */
-private class ShownBody(val text: String?, val json: Boolean, val note: String?, val bytes: ByteArray, val type: String?)
-
-private fun shownBody(tap: BodyTap, headers: List<Pair<String, String>>): ShownBody {
-    val type = headers.header("Content-Type")
-    val decoded = decodeForDisplay(tap.bytes, headers.header("Content-Encoding"))
-    val notes = listOfNotNull(decoded.note, if (tap.truncated || decoded.truncated) "Truncated at 2 MB" else null)
-    val t = type?.substringBefore(';')?.trim()?.lowercase().orEmpty()
-    val binary = t.startsWith("image/") || t.startsWith("audio/") || t.startsWith("video/") || t == "application/octet-stream" ||
-        t.contains("protobuf") || decoded.note != null
-    val text = if (binary) null else String(decoded.bytes, Charsets.UTF_8)
-    val element = text?.let(::parseJsonOrNull)
-    return ShownBody(element?.let(::prettyJson) ?: text, element != null, notes.joinToString(" · ").ifEmpty { null }, decoded.bytes, type)
-}
-
 @Composable
 private fun DroppedNote() = Empty("Body dropped to save memory", "Older requests lose their bodies once the captured bodies pass 256 MB. Headers and timing stay.")
 
@@ -431,95 +414,159 @@ private fun Empty(title: String, body: String?) {
     }
 }
 
+/**
+ * A body tab's content: [header] (the title line, a note) over the rendered text, in a lazy list, so a 256 KB body lays
+ * out only the lines on screen. While a big body is still being worked out ([body] null) a short line says so; the
+ * text fades in when it is ready (it snaps without [motion]).
+ */
 @Composable
-private fun Code(text: String, json: Boolean) {
+private fun BodyList(body: RenderedBody?, motion: Boolean, header: (@Composable () -> Unit)? = null, empty: (@Composable (RenderedBody) -> Unit)? = null) {
+    AnimatedContent(
+        body,
+        Modifier.fillMaxSize(),
+        transitionSpec = { if (motion) fadeIn(tween(180)) togetherWith fadeOut(tween(90)) else EnterTransition.None togetherWith ExitTransition.None },
+        contentKey = { it != null },
+        contentAlignment = Alignment.TopStart,
+    ) { b ->
+        if (b == null) {
+            Scrolling {
+                header?.invoke()
+                BodyWorking()
+            }
+            return@AnimatedContent
+        }
+        val chunks = b.chunks
+        if (chunks == null || empty != null && chunks.isEmpty()) {
+            Scrolling {
+                header?.invoke()
+                empty?.invoke(b)
+            }
+            return@AnimatedContent
+        }
+        val colors = MaterialTheme.colorScheme
+        val fill = colors.surfaceContainerLow
+        val outline = colors.outlineVariant
+        SelectionContainer {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 16.dp)) {
+                if (header != null) item(key = "header", contentType = "header") { header() }
+                items(chunks.size, key = { it }, contentType = { "code" }) { i ->
+                    val first = i == 0
+                    val last = i == chunks.lastIndex
+                    Text(
+                        chunks[i],
+                        Modifier.fillMaxWidth().codeSegment(first, last, fill, outline)
+                            .padding(start = 12.dp, end = 12.dp, top = if (first) 10.dp else 0.dp, bottom = if (last) 10.dp else 0.dp),
+                        style = NetMono.copy(fontSize = 11.5.sp, lineHeight = 18.sp),
+                    )
+                }
+                if (b.cut) {
+                    item(key = "cut", contentType = "cut") {
+                        Text(
+                            "Showing the first 256 KB. Copy response has all of it.", Modifier.padding(top = 6.dp),
+                            style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** A big body is still being decoded and formatted (off the UI thread). */
+@Composable
+private fun BodyWorking() {
     val colors = MaterialTheme.colorScheme
-    val p = netPalette()
-    val shown = if (text.length > SHOWN_CHARS) text.substring(0, SHOWN_CHARS) else text
-    val annotated = remember(shown, json, p) {
-        if (json) highlightJson(shown, p, colors.primary) else androidx.compose.ui.text.AnnotatedString(shown)
+    Row(Modifier.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+        Text("Formatting the body…", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
     }
-    SelectionContainer {
-        Text(
-            annotated,
-            Modifier.fillMaxWidth().background(colors.surfaceContainerLow, RoundedCornerShape(10.dp))
-                .border(1.dp, colors.outlineVariant, RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 10.dp),
-            style = NetMono.copy(fontSize = 11.5.sp, lineHeight = 18.sp),
-        )
-    }
-    if (text.length > SHOWN_CHARS) {
-        Text(
-            "Showing the first 256 KB. Copy response has all of it.", Modifier.padding(top = 6.dp),
-            style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant,
+}
+
+/**
+ * One piece of a code block: the block's fill and outline, with rounded corners only at its [first] top and [last]
+ * bottom, so the pieces read as one box.
+ */
+private fun Modifier.codeSegment(first: Boolean, last: Boolean, fill: Color, outline: Color) = drawBehind {
+    val r = 10.dp.toPx()
+    val stroke = 1.dp.toPx()
+    val above = if (first) 0f else 2 * r
+    val below = if (last) 0f else 2 * r
+    clipRect {
+        drawRoundRect(fill, Offset(0f, -above), Size(size.width, size.height + above + below), CornerRadius(r))
+        drawRoundRect(
+            outline, Offset(stroke / 2, stroke / 2 - above), Size(size.width - stroke, size.height + above + below - stroke), CornerRadius(r),
+            style = Stroke(stroke),
         )
     }
 }
 
+/** The title line over a body: "REQUEST BODY · APPLICATION/JSON · TRUNCATED AT 2 MB". */
 @Composable
-private fun BodyView(tap: BodyTap?, headers: List<Pair<String, String>>, dropped: Boolean, title: String) {
-    val colors = MaterialTheme.colorScheme
-    if (dropped) return DroppedNote()
-    if (tap == null) return Empty("No body", null)
-    val body = remember(tap, tap.total) { shownBody(tap, headers) }
+private fun BodyTitle(title: String, type: String?, note: String?) {
     Text(
-        listOfNotNull(title, body.type?.substringBefore(';'), body.note).joinToString(" · ").uppercase(),
+        listOfNotNull(title, type?.substringBefore(';'), note).joinToString(" · ").uppercase(),
         Modifier.padding(bottom = 6.dp),
-        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp), color = colors.onSurfaceVariant,
+        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
-    if (body.text == null) Empty("Binary body", "${sizeText(body.bytes.size.toLong())} of ${body.type ?: "unknown type"}.") else Code(body.text, body.json)
+}
+
+@Composable
+private fun PayloadView(e: Exchange, dropped: Boolean, motion: Boolean) {
+    if (dropped) return Scrolling { DroppedNote() }
+    if (e.requestBody == null) return Scrolling { Empty("No body", null) }
+    val body = rememberRenderedBody(e, BodyMode.Payload)
+    BodyList(
+        body, motion,
+        header = { BodyTitle("Request body", body?.type ?: e.requestHeaders.header("Content-Type"), body?.note) },
+        empty = { b -> Empty("Binary body", "${sizeText(b.size.toLong())} of ${b.type ?: "unknown type"}.") },
+    )
 }
 
 @Composable
 private fun PreviewView(e: Exchange, dropped: Boolean, motion: Boolean) {
-    val tap = e.responseBody
     if (dropped) return Scrolling { DroppedNote() }
-    if (tap == null) {
+    if (e.responseBody == null) {
         return Scrolling {
             Empty("No body", e.status?.let { "${statusLine(it)} returned no content." })
         }
     }
-    val body = remember(tap, tap.total) { shownBody(tap, e.responseHeaders) }
-    val type = body.type?.substringBefore(';')?.trim()?.lowercase().orEmpty()
-    when {
-        type.startsWith("image/") -> Scrolling { ImagePreview(body.bytes, e) }
-        body.json -> {
-            val root = remember(body) { body.text?.let(::parseJsonOrNull) }
-            if (root != null) {
-                JsonTree(root, motion, Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp))
-            } else {
-                Scrolling { Code(body.text.orEmpty(), false) }
-            }
+    val body = rememberRenderedBody(e, BodyMode.Preview)
+    AnimatedContent(
+        body,
+        Modifier.fillMaxSize(),
+        transitionSpec = { if (motion) fadeIn(tween(180)) togetherWith fadeOut(tween(90)) else EnterTransition.None togetherWith ExitTransition.None },
+        contentKey = { it != null },
+        contentAlignment = Alignment.TopStart,
+    ) { b ->
+        when {
+            b == null -> Scrolling { BodyWorking() }
+            b.imageType -> Scrolling { ImagePreview(b, e) }
+            b.root != null -> JsonTree(b.root, motion, Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp), initialLines = b.treeLines)
+            b.chunks != null -> BodyList(b, motion)
+            else -> Scrolling { Empty("Binary body", "${sizeText(b.size.toLong())} of ${b.type ?: "unknown type"}.") }
         }
-        body.text != null -> Scrolling { Code(body.text, false) }
-        else -> Scrolling { Empty("Binary body", "${sizeText(body.bytes.size.toLong())} of ${body.type ?: "unknown type"}.") }
     }
 }
 
 @Composable
-private fun ImagePreview(bytes: ByteArray, e: Exchange) {
-    val image: ImageBitmap? = remember(bytes) {
-        try {
-            org.jetbrains.skia.Image.makeFromEncoded(bytes).toComposeImageBitmap()
-        } catch (_: Exception) {
-            null
-        }
-    }
-    if (image == null) return Empty("Can't show this image", "${sizeText(bytes.size.toLong())} that didn't decode.")
+private fun ImagePreview(b: RenderedBody, e: Exchange) {
+    val image = b.image ?: return Empty("Can't show this image", "${sizeText(b.size.toLong())} that didn't decode.")
     Image(image, contentDescription = pathOf(e), Modifier.widthIn(max = 320.dp).heightIn(max = 320.dp).background(Color.Transparent, RoundedCornerShape(10.dp)), contentScale = ContentScale.Fit)
-    Text("${image.width} × ${image.height} · ${sizeText(bytes.size.toLong())}", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text("${image.width} × ${image.height} · ${sizeText(b.size.toLong())}", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable
-private fun ResponseView(e: Exchange, dropped: Boolean) {
-    if (dropped) return DroppedNote()
-    val tap = e.responseBody ?: return Empty("No body", e.status?.let { "${statusLine(it)} returned no content." })
-    val text = remember(tap, tap.total) { responseText(e) }
-    if (text == null) {
-        val type = e.responseHeaders.header("Content-Type")
-        return Empty(if (type?.startsWith("image/") == true) "Binary image" else "Binary body", "${sizeText(tap.total)} of ${type ?: "unknown type"}. See Preview.")
-    }
-    val element = remember(text) { parseJsonOrNull(text) }
-    Code(element?.let(::prettyJson) ?: text, element != null)
+private fun ResponseView(e: Exchange, dropped: Boolean, motion: Boolean) {
+    if (dropped) return Scrolling { DroppedNote() }
+    val tap = e.responseBody ?: return Scrolling { Empty("No body", e.status?.let { "${statusLine(it)} returned no content." }) }
+    val body = rememberRenderedBody(e, BodyMode.Response)
+    BodyList(
+        body, motion,
+        empty = { b ->
+            Empty(if (b.imageType) "Binary image" else "Binary body", "${sizeText(tap.total)} of ${b.type ?: "unknown type"}. See Preview.")
+        },
+    )
 }
 
 /** One timing bar: its name, where it starts and how long it runs (ms), and its color. */

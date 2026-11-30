@@ -65,7 +65,12 @@ internal class FakeInstaller(
     val installs = CopyOnWriteArrayList<String>()
     val uninstallRoots = CopyOnWriteArrayList<RootAccess>()
 
-    override suspend fun status(): CompanionStatus = current
+    @Volatile var statusChecks = 0
+
+    override suspend fun status(): CompanionStatus {
+        statusChecks++
+        return current
+    }
 
     override suspend fun install(): InstallResult {
         installs += "install"

@@ -372,9 +372,12 @@ class NetworkController(
     /**
      * Reads every installed package for the app picker, off the UI thread; each open of the picker reads them again
      * (the cached list shows meanwhile). Does nothing while a read runs. A failed read keeps the Apps tab's list.
-     * The list is the window's ([InstalledApps]), shared with the Data tab.
+     * The list is the window's ([InstalledApps]), shared with the Data tab. The companion is checked again too.
      */
-    fun loadInstalled() = installedApps.load()
+    fun loadInstalled() {
+        installedApps.load()
+        refreshCompanion()
+    }
 
     /** The app picker's groups for [query]: the Apps tab's apps plus every other installed package. */
     fun pickerSections(query: String): List<PickerSection> = pickerSections(apps(), installed, query)
@@ -443,11 +446,14 @@ class NetworkController(
         refreshViews()
     }
 
-    /** The sheet's Network tab was shown or hidden. With [autoStart], showing it starts capture and hiding may stop it. */
+    /**
+     * The sheet's Network tab was shown or hidden. With [autoStart], showing it starts capture and hiding may stop it.
+     * The companion is checked on the first show only: Start, the app picker and the install buttons check it again.
+     */
     fun onTabVisible(visible: Boolean) {
         tabVisible = visible
         if (visible) {
-            refreshCompanion()
+            if (companion == null) refreshCompanion()
             if (autoStart && !running()) start()
         } else {
             stopIfUnwatched()
