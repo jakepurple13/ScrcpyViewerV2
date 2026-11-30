@@ -73,7 +73,7 @@ internal fun glyph(name: String, path: String): ImageVector =
         fill = androidx.compose.ui.graphics.SolidColor(Color.Black),
     ).build()
 
-internal val EyeIcon = glyph("eye", EYE)
+private val EyeIcon = glyph("eye", EYE)
 private val PauseIcon = glyph("pause", PAUSE)
 private val UsbOffIcon = glyph("usb_off", USB_OFF)
 internal val CertIcon = glyph("cert", CERT)

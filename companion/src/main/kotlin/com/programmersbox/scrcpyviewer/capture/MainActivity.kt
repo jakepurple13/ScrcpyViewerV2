@@ -12,6 +12,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -20,11 +21,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
@@ -36,14 +37,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.capture.ui.CaptureHome
 import com.programmersbox.scrcpyviewer.capture.ui.CaptureTheme
 import com.programmersbox.scrcpyviewer.capture.ui.CertHelpScreen
 import com.programmersbox.scrcpyviewer.capture.ui.CertState
-import com.programmersbox.scrcpyviewer.capture.ui.EyeIcon
 import com.programmersbox.scrcpyviewer.capture.ui.appLabel
 import com.programmersbox.scrcpyviewer.capture.ui.pageTransition
 import com.programmersbox.scrcpyviewer.capture.ui.readCertState
@@ -137,16 +137,17 @@ class MainActivity : ComponentActivity() {
 
 @androidx.compose.runtime.Composable
 private fun AppBar() {
-    val scheme = MaterialTheme.colorScheme
     Row(
         Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Box(
-            Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(scheme.primaryContainer),
-            contentAlignment = Alignment.Center,
-        ) { Icon(rememberVectorPainter(EyeIcon), null, Modifier.size(18.dp), tint = scheme.onPrimaryContainer) }
+        // The launcher icon's layers. A launcher shows about 72 of the layers' 108 dp, so the foreground is drawn at
+        // 108/72 of the tile and clipped, giving the phones the same share of the tile as on the home screen.
+        Box(Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)), contentAlignment = Alignment.Center) {
+            Image(painterResource(R.drawable.ic_launcher_background), null, Modifier.matchParentSize())
+            Image(painterResource(R.drawable.ic_launcher_foreground), null, Modifier.requiredSize(45.dp))
+        }
         Text("Scrcpy Vwr Capture", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
     }
 }
