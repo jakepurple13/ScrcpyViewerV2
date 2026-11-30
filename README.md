@@ -313,7 +313,8 @@ and crash reports.
 
 The capture companion APK inside every release is signed with one key, from these repository secrets:
 `COMPANION_KEYSTORE` (the `.jks` file, base64), `COMPANION_KEYSTORE_PASSWORD`, `COMPANION_KEY_ALIAS` and, only when the
-key has its own password, `COMPANION_KEY_PASSWORD` (default: the keystore password). A tag build without them fails.
+key has its own password, `COMPANION_KEY_PASSWORD` (default: the keystore password). The package job passes them on tags only, together with `COMPANION_SIGNING_REQUIRED=true`; with that flag a build
+without the secrets fails. Nothing else reads the secrets: PR and test builds (also on tags) sign with the debug key.
 Never change this key or lose it: Android refuses to update an app that a different key signed, so every installed
 companion would have to be uninstalled first. Back up the keystore outside the repository.
 

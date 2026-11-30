@@ -30,9 +30,20 @@ val decodeCompanionKeystore = tasks.register("decodeCompanionKeystore") {
     }
 }
 
+val checkCompanionSigning = tasks.register("checkCompanionSigning") {
+    description = "Fails a release-signed build (COMPANION_SIGNING_REQUIRED=true) that has no signing secrets."
+    val required = providers.environmentVariable("COMPANION_SIGNING_REQUIRED")
+    val keystore = keystoreBase64
+    doFirst {
+        if (required.orNull == "true" && keystore.orNull.isNullOrBlank()) {
+            throw GradleException("Companion signing secrets missing for a release build")
+        }
+    }
+}
+
 // AGP checks the keystore exists in validateSigningRelease, before it signs.
 tasks.configureEach {
-    if (name.startsWith("validateSigning")) dependsOn(decodeCompanionKeystore)
+    if (name.startsWith("validateSigning")) dependsOn(decodeCompanionKeystore, checkCompanionSigning)
 }
 
 android {
@@ -49,7 +60,9 @@ android {
 
     // Release signing comes from CI secrets: COMPANION_KEYSTORE (base64 of the .jks), COMPANION_KEYSTORE_PASSWORD,
     // COMPANION_KEY_ALIAS and, when the key has its own password, COMPANION_KEY_PASSWORD (default: the keystore
-    // password). Without them a local build uses the debug key; a tagged release fails. The keystore file is decoded
+    // password). Without them a build uses the debug key (PR and test builds always do). Only the tagged package job
+    // sets COMPANION_SIGNING_REQUIRED=true, and checkCompanionSigning then fails the build when the secrets are
+    // missing; that check runs at execution time, so Gradle configuration never fails. The keystore file is decoded
     // by decodeCompanionKeystore when the build runs, never while Gradle configures.
     val releaseSigning = if (!System.getenv("COMPANION_KEYSTORE").isNullOrBlank()) {
         signingConfigs.create("release") {
@@ -60,9 +73,6 @@ android {
                 ?: System.getenv("COMPANION_KEYSTORE_PASSWORD")
         }
     } else {
-        if (System.getenv("GITHUB_REF").orEmpty().startsWith("refs/tags/v")) {
-            throw GradleException("Companion signing secrets missing for a release build")
-        }
         null
     }
 
