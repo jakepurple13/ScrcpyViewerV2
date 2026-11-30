@@ -109,6 +109,9 @@ import com.programmersbox.scrcpyviewer.ui.tray.trayIconFiles
 import com.programmersbox.scrcpyviewer.ui.tray.popup.TrayPopup
 import com.programmersbox.scrcpyviewer.ui.tray.popup.TrayPopupController
 import com.programmersbox.scrcpyviewer.ui.mirror.follow.InputFollowing
+import com.programmersbox.scrcpyviewer.bugreport.BugReportCacheDir
+import com.programmersbox.scrcpyviewer.bugreport.BugReportWindows
+import com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindow
 
 fun main() {
     // First, so a crash anywhere is reported: Telemetry is set below, once Koin has built it.
@@ -130,6 +133,9 @@ fun main() {
     val mirrorWindows = koin.get<MirrorWindows>()
     val arranger = koin.get<WindowArranger>()
     val inputFollowing = koin.get<InputFollowing>()
+    // Now, before any bug report job can finish: it opens finished reports, and those are not replayed.
+    val bugReportWindows = koin.get<BugReportWindows>()
+    val bugReportCacheDir = koin.get<BugReportCacheDir>()
     val telemetry = koin.get<Telemetry>().also {
         crashTelemetry.set(it)
         it.start()
@@ -150,6 +156,7 @@ fun main() {
         remember { CrashCapture.markUiThread() }
         val settings by appSettings.settings.collectAsState()
         val mirrors by mirrorController.open.collectAsState()
+        val reports by bugReportWindows.open.collectAsState()
         // Launch: the settings saved by the last run pick the effect, once.
         // A fade launch stays hidden until its opacity is 0 (macOS), so it never shows one opaque frame first.
         val launch = remember { LaunchHandoff(launchEffectNow(settings, fullscreen = false), hideForFade = Os.isMac) }
@@ -348,6 +355,12 @@ fun main() {
         for ((serial, session) in mirrors) {
             key(serial) {
                 MirrorWindow(serial, session, mirrorController, settings.appTheme, settings.captureDir, afterScreenshot = settings.afterShot, animate = settings.animateMirrorWindows, adb = adbClient)
+            }
+        }
+        // One window per open bug report; they close with the app.
+        for ((i, r) in reports.withIndex()) {
+            key(r.zip) {
+                ReportWindow(r, i, settings.appTheme, windows = bugReportWindows, cacheDir = bugReportCacheDir) { bugReportWindows.close(r.zip) }
             }
         }
         if (shuttingDown?.finishingRecording == true && !quit.keepsWindow) FinishingRecordingWindow(settings.appTheme)

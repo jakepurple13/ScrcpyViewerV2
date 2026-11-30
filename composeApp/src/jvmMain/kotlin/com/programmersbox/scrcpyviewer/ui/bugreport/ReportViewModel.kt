@@ -1,0 +1,193 @@
+package com.programmersbox.scrcpyviewer.ui.bugreport
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.programmersbox.scrcpyviewer.bugreport.BugReportFile
+import com.programmersbox.scrcpyviewer.bugreport.NotABugReport
+import com.programmersbox.scrcpyviewer.bugreport.ReportLog
+import com.programmersbox.scrcpyviewer.bugreport.ReportSection
+import com.programmersbox.scrcpyviewer.bugreport.sections.CrashEvent
+import com.programmersbox.scrcpyviewer.bugreport.sections.Overview
+import com.programmersbox.scrcpyviewer.bugreport.sections.readApps
+import com.programmersbox.scrcpyviewer.bugreport.sections.readBattery
+import com.programmersbox.scrcpyviewer.bugreport.sections.readCrashes
+import com.programmersbox.scrcpyviewer.bugreport.sections.readHeat
+import com.programmersbox.scrcpyviewer.bugreport.sections.readKeptAwake
+import com.programmersbox.scrcpyviewer.bugreport.sections.readKernelLog
+import com.programmersbox.scrcpyviewer.bugreport.sections.readMemory
+import com.programmersbox.scrcpyviewer.bugreport.sections.readNetwork
+import com.programmersbox.scrcpyviewer.bugreport.sections.readOverview
+import com.programmersbox.scrcpyviewer.bugreport.sections.readProperties
+import com.programmersbox.scrcpyviewer.bugreport.sections.readStorage
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.nio.file.Path
+import java.time.LocalDate
+
+/** A report window's file: opening, open, or not openable. */
+sealed interface ReportState {
+    data object Loading : ReportState
+
+    data class Ready(val file: BugReportFile, val overview: Overview, val crashes: List<CrashEvent>) : ReportState
+
+    data class Failed(val message: String) : ReportState
+}
+
+/** One section's data: parsing, parsed, or not in this report. */
+sealed interface SectionState<out T> {
+    data object Loading : SectionState<Nothing>
+
+    data class Ready<T>(val data: T) : SectionState<T>
+
+    data object Missing : SectionState<Nothing>
+}
+
+/**
+ * One report window's state, for [zip]: opens the report under [cacheDir] (Overview and Crashes first), then parses
+ * each other section once, the first time it is asked for ([section]). Created and closed with its window: [close]
+ * stops the work and closes the report's files. Runs on a child of [parentScope].
+ */
+class ReportViewModel(
+    val zip: Path,
+    private val cacheDir: Path,
+    parentScope: CoroutineScope,
+    start: ReportSection = ReportSection.Overview,
+    logcatQuery: String? = null,
+) : AutoCloseable {
+    private val scope = CoroutineScope(parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job]))
+    private val lock = Any()
+    private var closed = false
+    private var file: BugReportFile? = null
+    private var log: Deferred<ReportLog>? = null
+    private val sections = HashMap<ReportSection, MutableStateFlow<SectionState<*>>>()
+
+    private val _state = MutableStateFlow<ReportState>(ReportState.Loading)
+    val state: StateFlow<ReportState> = _state.asStateFlow()
+
+    /** The section on screen. */
+    var selected by mutableStateOf(start)
+        private set
+
+    /** A query Logcat takes up when it next shows ("Show in Logcat"), then clears. */
+    var pendingLogcatQuery by mutableStateOf(logcatQuery)
+
+    /** "Search whole report". */
+    var search by mutableStateOf("")
+
+    private val _searchCounts = MutableStateFlow<Map<ReportSection, Int>>(emptyMap())
+
+    /** Matches per section for [search]. */
+    val searchCounts: StateFlow<Map<ReportSection, Int>> = _searchCounts.asStateFlow()
+
+    private val _parsing = MutableStateFlow<Set<ReportSection>>(emptySet())
+
+    /** Sections parsing for the first time (a spinner on their sidebar item). */
+    val parsing: StateFlow<Set<ReportSection>> = _parsing.asStateFlow()
+
+    init {
+        scope.launch {
+            _state.value = try {
+                val opened = BugReportFile.open(zip, cacheDir)
+                val keep = synchronized(lock) { if (closed) false else true.also { file = opened } }
+                if (!keep) {
+                    opened.close()
+                    return@launch
+                }
+                withContext(Dispatchers.IO) {
+                    val overview = readOverview(opened, readProperties(opened))
+                    val year = opened.header.takenAt?.year ?: LocalDate.now().year
+                    ReportState.Ready(opened, overview, readCrashes(opened, year))
+                }
+            } catch (e: NotABugReport) {
+                ReportState.Failed(e.message ?: "This file isn't a bug report Scrcpy Vwr can read.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ReportState.Failed("Couldn't open ${zip.fileName}: ${e.message}")
+            }
+        }
+    }
+
+    /** Shows [section]; with a [logcatQuery], Logcat opens filtered to it. */
+    fun go(section: ReportSection, logcatQuery: String? = null) {
+        if (logcatQuery != null) pendingLogcatQuery = logcatQuery
+        selected = section
+    }
+
+    /** [s]'s data, parsed in the background the first time it is asked for. */
+    fun section(s: ReportSection): StateFlow<SectionState<*>> = synchronized(lock) {
+        sections[s]?.let { return it }
+        val flow = MutableStateFlow<SectionState<*>>(SectionState.Loading)
+        sections[s] = flow
+        _parsing.update { it + s }
+        scope.launch {
+            try {
+                val ready = _state.first { it !is ReportState.Loading } as? ReportState.Ready
+                flow.value = if (ready == null) SectionState.Missing else withContext(Dispatchers.IO) { parse(s, ready) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // A format this parser doesn't know reads as "Not in this report", never an error.
+                flow.value = SectionState.Missing
+            } finally {
+                _parsing.update { it - s }
+            }
+        }
+        flow
+    }
+
+    private suspend fun parse(s: ReportSection, r: ReportState.Ready): SectionState<*> {
+        val f = r.file
+        val data: Any? = when (s) {
+            ReportSection.Overview -> r.overview
+            ReportSection.Crashes -> r.crashes
+            ReportSection.Logcat -> log()
+            ReportSection.Battery -> readBattery(f)
+            ReportSection.Memory -> readMemory(f, log())
+            ReportSection.Properties -> readProperties(f).takeIf { it.isNotEmpty() }
+            ReportSection.Files -> f.items
+            ReportSection.Apps -> readApps(f)
+            ReportSection.KeptAwake -> readKeptAwake(f)
+            ReportSection.Network -> readNetwork(f)
+            ReportSection.Storage -> readStorage(f)
+            ReportSection.Heat -> readHeat(f)
+            ReportSection.KernelLog -> readKernelLog(f)
+        }
+        return if (data == null) SectionState.Missing else SectionState.Ready(data)
+    }
+
+    /** The report's log index, built once for Logcat and Memory. */
+    private suspend fun log(): ReportLog {
+        val ready = _state.value as ReportState.Ready
+        val deferred = synchronized(lock) { log ?: scope.async(Dispatchers.IO) { ReportLog.build(ready.file) }.also { log = it } }
+        return deferred.await()
+    }
+
+    /** Stops parsing and closes the report and its log. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    override fun close() {
+        val (f, l) = synchronized(lock) {
+            closed = true
+            file to log
+        }
+        scope.cancel()
+        f?.close()
+        // A log still building closes once it is built.
+        l?.invokeOnCompletion { cause -> if (cause == null) runCatching { l.getCompleted().close() } }
+    }
+}

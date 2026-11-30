@@ -1,0 +1,212 @@
+package com.programmersbox.scrcpyviewer.bugreport
+
+import com.programmersbox.scrcpyviewer.di.AppScope
+import com.programmersbox.scrcpyviewer.state.AppSettings
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.zip.ZipException
+import java.util.zip.ZipFile
+
+/** A report window's sidebar sections, in order. */
+enum class ReportSection(val label: String) {
+    Overview("Overview"),
+    Crashes("Crashes & ANRs"),
+    Logcat("Logcat"),
+    Battery("Battery"),
+    Memory("Memory"),
+    Properties("Properties"),
+    Files("Files"),
+    Apps("Apps"),
+    KeptAwake("Kept awake"),
+    Network("Network"),
+    Storage("Storage"),
+    Heat("Heat"),
+    KernelLog("Kernel log"),
+}
+
+/** Where a report came from: taken from a connected phone, or a file the user opened. */
+enum class ReportSource { FromDevice, Imported }
+
+/** One open report window: [zip] shown from [source], opening on [start] (and Logcat's [logcatQuery], if any). */
+data class OpenReport(val zip: Path, val source: ReportSource, val start: ReportSection, val logcatQuery: String?)
+
+/** Where a raw text window opens in its file. */
+sealed interface RawTarget {
+    data object Top : RawTarget
+
+    data class Byte(val offset: Long) : RawTarget
+
+    data class Line(val n: Int) : RawTarget
+}
+
+/** A raw text window: zip [entry] of [zip], at [target]. */
+data class RawRequest(val zip: Path, val entry: String, val target: RawTarget)
+
+/** Where opened reports cache their extracted main text. */
+@JvmInline
+value class BugReportCacheDir(val path: Path)
+
+/** Recent keeps this many report files. */
+const val RECENT_BUG_REPORTS = 10
+
+/**
+ * The open report windows (hosted in `Main.kt`, one per zip), their raw text windows and Recent. A report opens only
+ * when the zip looks like a bug report; otherwise [errors] says why. Opening one already open asks its window to come
+ * forward ([focusRequests]). Reports taken from a phone ([BugReportJobs.finished] `Done`) open as
+ * [ReportSource.FromDevice]: it subscribes as it is created, so the app creates it at start.
+ */
+class BugReportWindows internal constructor(
+    private val settings: AppSettings,
+    finished: Flow<BugReportJob>,
+    private val scope: CoroutineScope,
+    private val validate: suspend (Path) -> Unit = ::checkBugReport,
+) {
+    constructor(settings: AppSettings, jobs: BugReportJobs, scope: AppScope) : this(settings, jobs.finished, scope)
+
+    // Opens run one at a time, in the order asked: two opens of one file never both add a window.
+    private val requests = Channel<OpenReport>(Channel.UNLIMITED)
+
+    private val _open = MutableStateFlow<List<OpenReport>>(emptyList())
+    val open: StateFlow<List<OpenReport>> = _open.asStateFlow()
+
+    private val _focusRequests = MutableSharedFlow<Path>(extraBufferCapacity = 16)
+
+    /** A report asked to open again: its window comes forward and flashes. */
+    val focusRequests: SharedFlow<Path> = _focusRequests.asSharedFlow()
+
+    private val _recent = MutableStateFlow(loadRecent())
+
+    /** The last [RECENT_BUG_REPORTS] opened report files, newest first. */
+    val recent: StateFlow<List<Path>> = _recent.asStateFlow()
+
+    private val _raw = MutableStateFlow<List<RawRequest>>(emptyList())
+    val raw: StateFlow<List<RawRequest>> = _raw.asStateFlow()
+
+    private val _rawFocusRequests = MutableSharedFlow<RawRequest>(extraBufferCapacity = 16)
+
+    /** A raw window asked to open again, at [RawRequest.target]: it comes forward and moves there. */
+    val rawFocusRequests: SharedFlow<RawRequest> = _rawFocusRequests.asSharedFlow()
+
+    private val _errors = MutableSharedFlow<String>(extraBufferCapacity = 16)
+
+    /** Why a report didn't open, for a toast. */
+    val errors: SharedFlow<String> = _errors.asSharedFlow()
+
+    init {
+        scope.launch { for (request in requests) handle(request) }
+        // Undispatched: subscribed before this returns, so a job that finishes right after is not missed.
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            finished.collect { job ->
+                val done = job.state as? JobState.Done ?: return@collect
+                open(done.zip, ReportSource.FromDevice)
+            }
+        }
+    }
+
+    /** Opens [zip] in its own window, or brings its window forward when it is already open. */
+    fun open(
+        zip: Path,
+        source: ReportSource = ReportSource.Imported,
+        start: ReportSection = ReportSection.Overview,
+        logcatQuery: String? = null,
+    ) {
+        requests.trySend(OpenReport(zip.toAbsolutePath().normalize(), source, start, logcatQuery))
+    }
+
+    private suspend fun handle(request: OpenReport) {
+        val key = request.zip
+        if (_open.value.any { it.zip == key }) {
+            _focusRequests.emit(key)
+            return
+        }
+        val problem = try {
+            validate(key)
+            null
+        } catch (e: NotABugReport) {
+            e.message
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Anything else too: one bad file must not stop later opens.
+            if (Files.notExists(key)) "${key.fileName} is no longer there." else "Couldn't open ${key.fileName}: ${e.message}"
+        }
+        if (problem != null) {
+            if (Files.notExists(key)) forget(key)
+            _errors.emit(problem)
+            return
+        }
+        // Recent first: whoever sees the window open sees it in Recent too.
+        remember(key)
+        _open.update { it + request }
+    }
+
+    /** Its window closed: the report and its raw windows leave the lists. */
+    fun close(zip: Path) {
+        val key = zip.toAbsolutePath().normalize()
+        _open.update { list -> list.filterNot { it.zip == key } }
+        _raw.update { list -> list.filterNot { it.zip == key } }
+    }
+
+    /** Opens zip [entry] of [zip] in a raw text window at [at]; one already open moves there and comes forward. */
+    fun openRaw(zip: Path, entry: String, at: RawTarget) {
+        val request = RawRequest(zip.toAbsolutePath().normalize(), entry, at)
+        var existed = false
+        _raw.update { list ->
+            existed = list.any { it.zip == request.zip && it.entry == entry }
+            if (existed) list.map { if (it.zip == request.zip && it.entry == entry) request else it } else list + request
+        }
+        if (existed) _rawFocusRequests.tryEmit(request)
+    }
+
+    fun closeRaw(zip: Path, entry: String) {
+        val key = zip.toAbsolutePath().normalize()
+        _raw.update { list -> list.filterNot { it.zip == key && it.entry == entry } }
+    }
+
+    private fun loadRecent(): List<Path> {
+        val saved = settings.settings.value.recentBugReports
+        val kept = saved.mapNotNull { runCatching { Path.of(it) }.getOrNull() }.filter(Files::exists)
+        if (kept.size != saved.size) settings.update { it.copy(recentBugReports = kept.map(Path::toString)) }
+        return kept
+    }
+
+    private fun remember(zip: Path) = saveRecent((listOf(zip) + _recent.value.filterNot { it == zip }).take(RECENT_BUG_REPORTS))
+
+    private fun forget(zip: Path) = saveRecent(_recent.value.filterNot { it == zip })
+
+    private fun saveRecent(list: List<Path>) {
+        _recent.value = list
+        settings.update { it.copy(recentBugReports = list.map(Path::toString)) }
+    }
+}
+
+/**
+ * Throws [NotABugReport] unless [zip] is a zip with `main_entry.txt` naming an entry it holds: the cheap part of
+ * [BugReportFile.open], so a wrong file is refused before a window opens. IO errors pass through.
+ */
+suspend fun checkBugReport(zip: Path) = withContext(Dispatchers.IO) {
+    try {
+        ZipFile(zip.toFile()).use { zf ->
+            val mainEntry = zf.getEntry("main_entry.txt") ?: throw NotABugReport()
+            val mainName = zf.getInputStream(mainEntry).readBytes().toString(Charsets.UTF_8).trim()
+            if (mainName.isEmpty() || zf.getEntry(mainName) == null) throw NotABugReport()
+        }
+    } catch (e: ZipException) {
+        throw NotABugReport()
+    }
+}

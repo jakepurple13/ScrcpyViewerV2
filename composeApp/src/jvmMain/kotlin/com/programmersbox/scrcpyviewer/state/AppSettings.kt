@@ -96,6 +96,8 @@ data class Settings(
     val crashReports: Boolean = true,
     /** False until the privacy page (onboarding or the standalone dialog) has been shown. */
     val privacyPromptSeen: Boolean = false,
+    /** Bug report files opened last (absolute paths), newest first, at most 10. */
+    val recentBugReports: List<String> = emptyList(),
 )
 
 /** One AVD's launcher options. [lastBootMillis] is how long its last successful boot took (the progress estimate). */

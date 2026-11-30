@@ -12,6 +12,8 @@ import com.programmersbox.scrcpyviewer.adb.WirelessAdb
 import com.programmersbox.scrcpyviewer.adb.optionsKey
 import com.programmersbox.scrcpyviewer.bugreport.BugReportJobs
 import com.programmersbox.scrcpyviewer.bugreport.BugReportSaveDir
+import com.programmersbox.scrcpyviewer.bugreport.BugReportCacheDir
+import com.programmersbox.scrcpyviewer.bugreport.BugReportWindows
 import com.programmersbox.scrcpyviewer.emulator.EmulatorEnvironment
 import com.programmersbox.scrcpyviewer.emulator.EmulatorLauncher
 import com.programmersbox.scrcpyviewer.info.DeviceInfoReader
@@ -132,6 +134,10 @@ class StorageModule {
     fun bugReportSaveDir(): BugReportSaveDir =
         BugReportSaveDir(Path.of(System.getProperty("user.home"), "Downloads", "Scrcpy Vwr", "Bug reports"))
 
+    /** Where opened reports keep their extracted main text. */
+    @Singleton
+    fun bugReportCacheDir(dataDir: DataDir): BugReportCacheDir = BugReportCacheDir(dataDir.path.resolve("bugreports-cache"))
+
     @Singleton
     fun bundledTools(dataDir: DataDir): BundledTools = BundledTools(dataDir = dataDir.path)
 
@@ -190,6 +196,11 @@ class AdbModule {
     @Singleton
     fun bugReportJobs(client: AdbClient, scope: AppScope, saveDir: BugReportSaveDir): BugReportJobs =
         BugReportJobs(client, scope, saveDir)
+
+    /** Open report windows and Recent. Created at start: it must hear every finished job, and those are not replayed. */
+    @Singleton(createdAtStart = true)
+    fun bugReportWindows(settings: AppSettings, jobs: BugReportJobs, scope: AppScope): BugReportWindows =
+        BugReportWindows(settings, jobs, scope)
 
     @Singleton
     fun wirelessAdb(client: AdbClient, mirrors: Lazy<MirrorController>): WirelessAdb = WirelessAdb(

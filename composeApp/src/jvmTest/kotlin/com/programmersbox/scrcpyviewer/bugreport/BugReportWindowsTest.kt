@@ -1,0 +1,155 @@
+package com.programmersbox.scrcpyviewer.bugreport
+
+import com.programmersbox.scrcpyviewer.state.AppSettings
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import java.nio.file.Path
+import java.util.Collections
+import kotlin.io.path.createTempDirectory
+import kotlin.io.path.writeText
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class BugReportWindowsTest {
+    private val dir: Path = createTempDirectory("bugreport-windows")
+    private val settingsFile = dir.resolve("settings.json")
+    private val settings = AppSettings(settingsFile)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val finished = MutableSharedFlow<BugReportJob>(extraBufferCapacity = 16)
+
+    @AfterTest
+    fun tearDown() = scope.cancel()
+
+    private fun windows(s: AppSettings = settings) = BugReportWindows(s, finished, scope)
+
+    private fun report(name: String): Path = writeFixtureZip(
+        dir.resolve(name),
+        "main_entry.txt" to "bugreport-x.txt",
+        "bugreport-x.txt" to "== dumpstate: 2026-11-30 11:42:07\n",
+    )
+
+    private suspend fun <T> StateFlow<T>.await(predicate: (T) -> Boolean): T = withTimeout(5_000) { first(predicate) }
+
+    @Test
+    fun openingTheSameReportTwiceFocusesItsWindow() = runBlocking<Unit> {
+        val w = windows()
+        val focus = Collections.synchronizedList(mutableListOf<Path>())
+        val collector = scope.launch(start = CoroutineStart.UNDISPATCHED) { w.focusRequests.collect { focus.add(it) } }
+        val a = report("a.zip")
+        w.open(a)
+        w.open(a)
+        // Opens run one at a time: once b is open, both opens of a are done.
+        w.open(report("b.zip"))
+        w.open.await { it.size == 2 }
+        assertEquals(listOf(a, dir.resolve("b.zip")), w.open.value.map { it.zip })
+        assertEquals(OpenReport(a, ReportSource.Imported, ReportSection.Overview, null), w.open.value.first())
+        assertEquals(listOf(a), focus.toList())
+        collector.cancel()
+    }
+
+    @Test
+    fun recentKeepsTheTenNewestFirstAcrossLaunches() = runBlocking<Unit> {
+        val w = windows()
+        val zips = (1..12).map { report("r$it.zip") }
+        zips.forEach { w.open(it) }
+        w.open.await { it.size == 12 }
+        val expected = zips.takeLast(10).reversed()
+        assertEquals(expected, w.recent.value)
+        assertEquals(expected.map { it.toString() }, settings.settings.value.recentBugReports)
+        // Opening an older one again moves it to the front.
+        w.close(zips[3])
+        w.open(zips[3])
+        w.open.await { list -> list.any { it.zip == zips[3] } }
+        assertEquals(zips[3], w.recent.value.first())
+        assertEquals(10, w.recent.value.size)
+        val relaunched = windows(AppSettings(settingsFile))
+        assertEquals(w.recent.value, relaunched.recent.value)
+    }
+
+    @Test
+    fun missingFilesDropOutOfRecentOnLoad() {
+        val kept = report("kept.zip")
+        settings.update { it.copy(recentBugReports = listOf(kept.toString(), dir.resolve("gone.zip").toString())) }
+        val w = windows()
+        assertEquals(listOf(kept), w.recent.value)
+        assertEquals(listOf(kept.toString()), settings.settings.value.recentBugReports)
+    }
+
+    @Test
+    fun aFileThatIsNotABugReportShowsAnErrorAndOpensNothing() = runBlocking<Unit> {
+        val w = windows()
+        val errors = scope.async(start = CoroutineStart.UNDISPATCHED) { w.errors.first() }
+        val notReport = writeFixtureZip(dir.resolve("photos.zip"), "IMG_1.jpg" to "jpeg")
+        w.open(notReport)
+        assertEquals("This file isn't a bug report Scrcpy Vwr can read.", withTimeout(5_000) { errors.await() })
+        val errors2 = scope.async(start = CoroutineStart.UNDISPATCHED) { w.errors.first() }
+        val text = dir.resolve("notes.zip").also { it.writeText("not a zip at all") }
+        w.open(text)
+        assertEquals("This file isn't a bug report Scrcpy Vwr can read.", withTimeout(5_000) { errors2.await() })
+        assertTrue(w.open.value.isEmpty())
+        assertTrue(w.recent.value.isEmpty())
+    }
+
+    @Test
+    fun aFinishedJobOpensItsReportAsFromDevice() = runBlocking<Unit> {
+        val w = windows()
+        val zip = report("taken.zip")
+        finished.emit(BugReportJob("R5CX12GDWPZ", "Galaxy A15 5G", JobState.Done(zip)))
+        finished.emit(BugReportJob("R5CX12GDWPZ", "Galaxy A15 5G", JobState.Failed("Phone disconnected")))
+        val open = w.open.await { it.isNotEmpty() }
+        assertEquals(listOf(OpenReport(zip, ReportSource.FromDevice, ReportSection.Overview, null)), open)
+    }
+
+    @Test
+    fun rawRequestsReplaceTheirTargetAndCloseWithTheReport() = runBlocking<Unit> {
+        val w = windows()
+        val zip = report("raw.zip")
+        w.open(zip)
+        w.open.await { it.isNotEmpty() }
+        val focus = scope.async(start = CoroutineStart.UNDISPATCHED) { w.rawFocusRequests.first() }
+        w.openRaw(zip, "bugreport-x.txt", RawTarget.Top)
+        w.openRaw(zip, "FS/data/anr/anr_1", RawTarget.Line(3))
+        w.openRaw(zip, "bugreport-x.txt", RawTarget.Byte(120))
+        assertEquals(
+            listOf(RawRequest(zip, "bugreport-x.txt", RawTarget.Byte(120)), RawRequest(zip, "FS/data/anr/anr_1", RawTarget.Line(3))),
+            w.raw.value,
+        )
+        assertEquals(RawRequest(zip, "bugreport-x.txt", RawTarget.Byte(120)), withTimeout(5_000) { focus.await() })
+        w.closeRaw(zip, "FS/data/anr/anr_1")
+        assertEquals(listOf("bugreport-x.txt"), w.raw.value.map { it.entry })
+        w.close(zip)
+        assertTrue(w.open.value.isEmpty())
+        assertTrue(w.raw.value.isEmpty())
+    }
+
+    @Test
+    fun koinCreatesWindowsAtStartAndProvidesTheCacheDir() {
+        val home = createTempDirectory("bugreport-windows-koin")
+        val koin = com.programmersbox.scrcpyviewer.di.startAppKoin(
+            home,
+            adbClientFactory = { com.programmersbox.scrcpyviewer.FakeAdbClient() },
+            updateBackend = com.programmersbox.scrcpyviewer.update.FakeUpdateBackend(),
+            emulatorEnvironment = com.programmersbox.scrcpyviewer.fakeEmulatorEnvironment(home),
+            telemetryConfig = com.programmersbox.scrcpyviewer.telemetry.TelemetryConfig.Disabled,
+        )
+        try {
+            assertEquals(home.resolve("bugreports-cache"), koin.get<BugReportCacheDir>().path)
+            assertTrue(koin.get<BugReportWindows>() === koin.get<BugReportWindows>())
+        } finally {
+            koin.get<com.programmersbox.scrcpyviewer.di.AppScope>().cancel()
+            org.koin.core.context.stopKoin()
+        }
+    }
+}
