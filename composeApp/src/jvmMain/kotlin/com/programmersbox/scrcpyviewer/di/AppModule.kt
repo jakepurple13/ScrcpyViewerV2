@@ -10,6 +10,7 @@ import com.programmersbox.scrcpyviewer.adb.DeviceTracker
 import com.programmersbox.scrcpyviewer.adb.DnsSdDiscovery
 import com.programmersbox.scrcpyviewer.adb.WirelessAdb
 import com.programmersbox.scrcpyviewer.adb.optionsKey
+import com.programmersbox.scrcpyviewer.capture.CertAuthority
 import com.programmersbox.scrcpyviewer.emulator.EmulatorEnvironment
 import com.programmersbox.scrcpyviewer.emulator.EmulatorLauncher
 import com.programmersbox.scrcpyviewer.info.DeviceInfoReader
@@ -124,6 +125,10 @@ class StorageModule {
     @Singleton
     fun deviceOptions(dataDir: DataDir, presets: PresetStore, scope: AppScope): DeviceOptionsStore =
         DeviceOptionsStore(dataDir.path.resolve("devices.json"), presets, scope)
+
+    /** The capture CA (network capture); its key never leaves `capture/` in the data dir. */
+    @Singleton
+    fun certAuthority(dataDir: DataDir): CertAuthority = CertAuthority(dataDir.path.resolve(CertAuthority.DIR_NAME))
 
     @Singleton
     fun bundledTools(dataDir: DataDir): BundledTools = BundledTools(dataDir = dataDir.path)

@@ -1,0 +1,10 @@
+NetworkProviders for:
+  WifiNetworkProvider
+Active default network: 150
+Current Networks:
+  NetworkAgentInfo{network{150}  handle{651819245582}  ni{WIFI CONNECTED extra: }  Score(70 ; KeepConnected : 0 ; Policies : IS_UNMETERED&IS_VALIDATED&EVER_VALIDATED&TRANSPORT_PRIMARY)  lp{{InterfaceName: wlan0 LinkAddresses: [ 10.0.24.47/22 ] DnsAddresses: [ /10.0.24.1 ] Domains: lan MTU: 0 Routes: [ 10.0.24.0/22 -> 0.0.0.0 wlan0 mtu 0,0.0.0.0/0 -> 10.0.24.1 wlan0 mtu 0 ]}}  nc{[ Transports: WIFI Capabilities: NOT_METERED&INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VPN&VALIDATED&NOT_ROAMING&FOREGROUND&NOT_CONGESTED&NOT_SUSPENDED&NOT_VCN_MANAGED LinkUpBandwidth>=12000Kbps LinkDnBandwidth>=30000Kbps SignalStrength: -52 OwnerUid: 1000 AdminUids: [1000] SSID: "home" UnderlyingNetworks: Null]}  factorySerialNumber=3}
+    Requests: REQUEST:4 BACKGROUND_REQUEST:1 total 5
+  NetworkAgentInfo{network{152}  handle{659871395850}  ni{VPN CONNECTED extra: VPN:com.programmersbox.scrcpyviewer.capture}  Score(101 ; KeepConnected : 0 ; Policies : IS_VALIDATED&EVER_VALIDATED&IS_VPN)  lp{{InterfaceName: tun0 LinkAddresses: [ 10.111.222.1/32 ] DnsAddresses: [ ] Domains: null MTU: 0 Routes: [ 10.111.222.0/30 -> 0.0.0.0 tun0 mtu 0,::/0 unreachable mtu 0,10.111.222.1/32 -> 0.0.0.0 tun0 mtu 0 ] HttpProxy: [127.0.0.1] 8899}}  nc{[ Transports: WIFI|VPN Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&VALIDATED&NOT_ROAMING&FOREGROUND&NOT_CONGESTED&NOT_SUSPENDED&NOT_VCN_MANAGED TransportInfo: <VpnTransportInfo{type=1, sessionId=CaptureSpike, bypassable=false longLivedTcpConnectionsExpensive=false}> Uids: <{10243-10243, 20243-20243}> OwnerUid: 10338 AdminUids: [10338] UnderlyingNetworks: [150]]}  factorySerialNumber=-1}
+    Requests: REQUEST:0 total 0
+Network Requests:
+  uid/pid:1000/1590 activeRequest: null callbackRequest: 1 [NetworkRequest [ TRACK_DEFAULT id=1, [ Capabilities: INTERNET&NOT_RESTRICTED&TRUSTED&NOT_VCN_MANAGED Uid: 1000 RequestorUid: 1000 RequestorPkg: android UnderlyingNetworks: Null] ]]

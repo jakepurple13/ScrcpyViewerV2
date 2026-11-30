@@ -1,0 +1,280 @@
+package com.programmersbox.scrcpyviewer.capture
+
+import com.programmersbox.scrcpyviewer.adb.ProcessResult
+import com.programmersbox.scrcpyviewer.capture.protocol.ControlMessage
+import com.programmersbox.scrcpyviewer.capture.protocol.RelayHeader
+import com.programmersbox.scrcpyviewer.capture.protocol.readControl
+import com.programmersbox.scrcpyviewer.capture.protocol.write
+import com.programmersbox.scrcpyviewer.capture.protocol.writeControl
+import com.programmersbox.scrcpyviewer.database.SuStyle
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.nio.file.Files
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+class CaptureSessionTest {
+    private val loopback = InetAddress.getByName("127.0.0.1")
+    private val scope = CoroutineScope(SupervisorJob())
+    private val log = CommandLog()
+    private val ca = CertAuthority(Files.createTempDirectory("session-ca"))
+    private val exchanges = ConcurrentHashMap<Long, Exchange>()
+    private val closers = CopyOnWriteArrayList<AutoCloseable>()
+
+    /** Stands in for the companion's control socket behind `adb forward`. */
+    private inner class FakeCompanion(
+        /** Connections closed at once before one is served, like `adb forward` with no listener yet. */
+        private val dropFirst: Int = 0,
+        private val onStart: (ControlMessage.Start) -> ControlMessage =
+            { ControlMessage.Status("Watching", it.packages, it.packages.associateWith { 0 }) },
+    ) {
+        val server = ServerSocket(0, 5, loopback).also { closers += it }
+        val received = CopyOnWriteArrayList<ControlMessage>()
+        val connections = AtomicInteger()
+
+        @Volatile
+        var client: Socket? = null
+
+        init {
+            thread(isDaemon = true) {
+                while (!server.isClosed) {
+                    val s = runCatching { server.accept() }.getOrNull() ?: break
+                    closers += s
+                    if (connections.incrementAndGet() <= dropFirst) {
+                        s.close()
+                        continue
+                    }
+                    client = s
+                    thread(isDaemon = true) { serve(s) }
+                }
+            }
+        }
+
+        private fun serve(s: Socket) {
+            val input = s.getInputStream()
+            while (true) {
+                val m = runCatching { readControl(input) }.getOrNull() ?: break
+                received += m
+                val reply = when (m) {
+                    is ControlMessage.Hello -> ControlMessage.Hello("1.0.0")
+                    is ControlMessage.Start -> onStart(m)
+                    is ControlMessage.Update -> ControlMessage.Status("Watching", m.packages, emptyMap())
+                    ControlMessage.Stop -> ControlMessage.Status("Idle", emptyList(), emptyMap())
+                    is ControlMessage.Heartbeat -> ControlMessage.Heartbeat(m.at)
+                    else -> null
+                }
+                if (reply != null) send(reply)
+            }
+        }
+
+        fun send(m: ControlMessage) = synchronized(this) { client?.getOutputStream()?.let { writeControl(it, m) } }
+    }
+
+    private fun session(companion: FakeCompanion): CaptureSession {
+        val adb = FakeAdb(log) { args ->
+            if (args.contains("forward") && args.last().startsWith("localabstract:")) {
+                ProcessResult(0, "${companion.server.localPort}\n", "")
+            } else {
+                null
+            }
+        }
+        val runner = FakeShell(log) { cmd ->
+            when {
+                cmd == "getprop ro.build.version.sdk" -> ok("34")
+                cmd.startsWith("cmd package list packages -U") -> ok("package:com.android.chrome uid:10243")
+                else -> null
+            }
+        }
+        return CaptureSession(
+            serial = "R5CX",
+            adb = adb,
+            setup = PhoneSetup(runner, "R5CX"),
+            ca = ca,
+            scope = scope,
+            onExchange = { exchanges[it.id] = it },
+        ).also { closers += AutoCloseable { runBlocking { it.stop() } } }
+    }
+
+    @AfterTest
+    fun tearDown() {
+        closers.reversed().forEach { runCatching { it.close() } }
+        scope.cancel()
+    }
+
+    private fun waitFor(what: String, timeoutMs: Long = 5_000, check: () -> Boolean) {
+        val end = System.currentTimeMillis() + timeoutMs
+        while (!check()) {
+            if (System.currentTimeMillis() > end) throw AssertionError("timed out waiting for $what\n$log")
+            Thread.sleep(20)
+        }
+    }
+
+    private fun CaptureSession.awaitState(match: (SessionState) -> Boolean): SessionState =
+        runBlocking { withTimeout(5_000) { state.first(match) } }
+
+    private fun indexOf(prefix: String): Int {
+        val i = log.lines.indexOfFirst { it.startsWith(prefix) }
+        assertTrue(i >= 0, "missing \"$prefix\" in\n$log")
+        return i
+    }
+
+    @Test
+    fun startRunsTheSetupInOrder() = runBlocking {
+        val companion = FakeCompanion()
+        val session = session(companion)
+        session.start(setOf("com.android.chrome"), "Studio Mac", RootAccess.Su(SuStyle.DashC))
+        session.awaitState { it is SessionState.Watching }
+
+        val grant = indexOf("shell: appops set com.programmersbox.scrcpyviewer.capture ACTIVATE_VPN allow")
+        val rootCa = indexOf("shell: su -c ")
+        val reverse = indexOf("adb -s R5CX reverse tcp:8898 tcp:")
+        val forward = indexOf("adb -s R5CX forward tcp:0 localabstract:scrcpyvwr_capture_control")
+        val launch = indexOf("shell: am start -n com.programmersbox.scrcpyviewer.capture/.StartActivity")
+        assertTrue(grant < rootCa && rootCa < reverse && reverse < forward && forward < launch, log.toString())
+        // The CA goes where the companion's "Save certificate" reads it.
+        indexOf("adb -s R5CX push ")
+        assertTrue(log.lines.any { it.endsWith(" /sdcard/Android/data/com.programmersbox.scrcpyviewer.capture/files/scrcpy-vwr-ca.crt") })
+
+        val start = companion.received.filterIsInstance<ControlMessage.Start>().single()
+        assertEquals(listOf("com.android.chrome"), start.packages)
+        assertEquals("Studio Mac", start.computerName)
+        assertEquals(SessionState.Watching(setOf("com.android.chrome")), session.state.value)
+        assertEquals("com.android.chrome", session.packageUids.value[10243])
+    }
+
+    @Test
+    fun noRootSkipsTheRootCa() = runBlocking {
+        val session = session(FakeCompanion())
+        session.start(setOf("com.android.chrome"), "Mac")
+        session.awaitState { it is SessionState.Watching }
+        assertTrue(log.lines.none { it.startsWith("shell: su ") || "cacerts" in it }, log.toString())
+    }
+
+    @Test
+    fun controlConnectRetriesUntilTheCompanionListens() = runBlocking {
+        val companion = FakeCompanion(dropFirst = 2)
+        val session = session(companion)
+        session.start(setOf("com.android.chrome"), "Mac")
+        session.awaitState { it is SessionState.Watching }
+        assertEquals(3, companion.connections.get())
+    }
+
+    @Test
+    fun heartbeatsFlowEverySecond() {
+        val companion = FakeCompanion()
+        val session = session(companion)
+        runBlocking { session.start(setOf("com.android.chrome"), "Mac") }
+        waitFor("two heartbeats", 3_500) { companion.received.count { it is ControlMessage.Heartbeat } >= 2 }
+    }
+
+    @Test
+    fun quickPackageChangesSendOneUpdate() {
+        val companion = FakeCompanion()
+        val session = session(companion)
+        runBlocking { session.start(setOf("a"), "Mac") }
+        session.awaitState { it is SessionState.Watching }
+        session.setPackages(setOf("a", "b"))
+        Thread.sleep(100)
+        session.setPackages(setOf("b"))
+        Thread.sleep(100)
+        session.setPackages(setOf("b", "c"))
+        waitFor("an update") { companion.received.any { it is ControlMessage.Update } }
+        Thread.sleep(800)
+        val updates = companion.received.filterIsInstance<ControlMessage.Update>()
+        assertEquals(listOf(ControlMessage.Update(listOf("b", "c"))), updates)
+        session.awaitState { it == SessionState.Watching(setOf("b", "c")) }
+    }
+
+    @Test
+    fun stopSendsStopAndUndoesTheSetup() {
+        val companion = FakeCompanion()
+        val session = session(companion)
+        runBlocking { session.start(setOf("com.android.chrome"), "Mac", RootAccess.AdbRoot) }
+        session.awaitState { it is SessionState.Watching }
+        val controlPort = companion.server.localPort
+        runBlocking { session.stop() }
+        waitFor("Stop") { ControlMessage.Stop in companion.received }
+        assertEquals(SessionState.Off(), session.state.value)
+        indexOf("adb -s R5CX reverse --remove tcp:8898")
+        assertTrue(log.lines.any { it.startsWith("adb -s R5CX forward --remove tcp:") }, log.toString())
+        assertTrue(log.lines.any { it.startsWith("shell: ") && "umount /system/etc/security/cacerts" in it }, log.toString())
+        assertTrue(controlPort > 0)
+    }
+
+    @Test
+    fun noConsentFails() {
+        val companion = FakeCompanion(onStart = { ControlMessage.Status("NoConsent", it.packages, emptyMap()) })
+        val session = session(companion)
+        runBlocking { session.start(setOf("com.android.chrome"), "Mac") }
+        val failed = session.awaitState { it is SessionState.Failed }
+        assertIs<SessionState.Failed>(failed)
+        assertTrue("VPN" in failed.message, failed.message)
+        waitFor("reverse removed") { log.lines.any { it.startsWith("adb -s R5CX reverse --remove tcp:8898") } }
+    }
+
+    @Test
+    fun stoppedOnPhoneEndsTheSession() {
+        val companion = FakeCompanion()
+        val session = session(companion)
+        runBlocking { session.start(setOf("com.android.chrome"), "Mac") }
+        session.awaitState { it is SessionState.Watching }
+        companion.send(ControlMessage.StoppedOnPhone)
+        session.awaitState { it == SessionState.StoppedOnPhone }
+        waitFor("reverse removed") { log.lines.any { it.startsWith("adb -s R5CX reverse --remove tcp:8898") } }
+    }
+
+    @Test
+    fun relayHandsConnectionsToTheProxy() {
+        val origin = ServerSocket(0, 5, loopback).also { closers += it }
+        thread(isDaemon = true) {
+            val s = origin.accept()
+            closers += s
+            val input = s.getInputStream().bufferedReader()
+            while (input.readLine().isNotEmpty()) Unit
+            s.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi".toByteArray())
+        }
+        val session = session(FakeCompanion())
+        runBlocking { session.start(setOf("com.android.chrome"), "Mac") }
+        val port = assertNotNull(session.relayPort)
+        val app = Socket(loopback, port).also { closers += it }
+        RelayHeader(uid = -1, connId = 7, localPort = 40000).write(app.getOutputStream())
+        app.getOutputStream().write("GET http://127.0.0.1:${origin.localPort}/x HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".toByteArray())
+        waitFor("finished exchange") { exchanges.values.any { it.status == 200 && it.timing.totalMs != null } }
+        assertEquals(-1, exchanges.values.single().uid)
+    }
+
+    @Test
+    fun lostControlConnectionInterruptsOpenExchanges() {
+        val origin = ServerSocket(0, 5, loopback).also { closers += it }
+        thread(isDaemon = true) { origin.accept().also { closers += it }.getInputStream().read() } // never answers
+        val companion = FakeCompanion()
+        val session = session(companion)
+        runBlocking { session.start(setOf("com.android.chrome"), "Mac") }
+        session.awaitState { it is SessionState.Watching }
+        val app = Socket(loopback, session.relayPort!!).also { closers += it }
+        RelayHeader(uid = 10243, connId = 1, localPort = 40000).write(app.getOutputStream())
+        app.getOutputStream().write("GET http://127.0.0.1:${origin.localPort}/slow HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".toByteArray())
+        waitFor("started exchange") { exchanges.isNotEmpty() }
+
+        companion.client!!.close() // the phone went away
+        val off = session.awaitState { it is SessionState.Off }
+        assertIs<SessionState.Off>(off)
+        assertNotNull(off.reason)
+        waitFor("interrupted exchange") { exchanges.values.any { it.error == "Interrupted" } }
+    }
+}

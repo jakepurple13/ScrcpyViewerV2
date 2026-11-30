@@ -114,8 +114,11 @@ class CertAuthority(dir: Path) {
         private val createLock = Any()
         private val random = SecureRandom()
 
+        /** The capture data directory's name under the app data dir. */
+        const val DIR_NAME = "capture"
+
         /** `AppDataDir.root()/capture`. */
-        fun defaultDir(): Path = AppDataDir.root().resolve("capture")
+        fun defaultDir(): Path = AppDataDir.root().resolve(DIR_NAME)
 
         /** OpenSSL `subject_hash_old` of [cert]: MD5 of the DER subject, first four bytes little-endian, plus `.0`. */
         fun hashName(cert: X509Certificate): String {
