@@ -134,12 +134,97 @@ class WebSocketFramesTest {
         assertTrue(got.none { it.text == "late" })
     }
 
+    private fun deflate(d: java.util.zip.Deflater, data: ByteArray): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        d.setInput(data)
+        val buf = ByteArray(8192)
+        do {
+            val n = d.deflate(buf, 0, buf.size, java.util.zip.Deflater.SYNC_FLUSH)
+            out.write(buf, 0, n)
+        } while (n == buf.size)
+        val all = out.toByteArray()
+        return all.copyOf(all.size - 4) // strip 00 00 FF FF per RFC 7692
+    }
+
+    private fun newDeflater() = java.util.zip.Deflater(java.util.zip.Deflater.DEFAULT_COMPRESSION, true)
+
     @Test
-    fun rsv1IsCompressedAndHasNoText() {
+    fun compressedTextIsInflated() {
         val got = mutableListOf<WsMessage>()
-        tap(false, got).feed(frame(1, byteArrayOf(1, 2, 3), rsv1 = true))
-        assertNull(got.single().text)
+        val payload = deflate(newDeflater(), "hello hello hello".toByteArray())
+        tap(false, got).feed(frame(1, payload, rsv1 = true))
+        assertEquals("hello hello hello", got.single().text)
         assertTrue(got.single().compressed)
-        assertEquals(3, got.single().size)
+        assertEquals(payload.size.toLong(), got.single().size)
+    }
+
+    @Test
+    fun contextTakeoverAcrossMessages() {
+        val got = mutableListOf<WsMessage>()
+        val t = tap(false, got)
+        val d = newDeflater()
+        t.feed(frame(1, deflate(d, "abcabcabc-one".toByteArray()), rsv1 = true))
+        t.feed(frame(1, deflate(d, "abcabcabc-two".toByteArray()), rsv1 = true))
+        assertEquals(listOf("abcabcabc-one", "abcabcabc-two"), got.map { it.text })
+    }
+
+    @Test
+    fun noContextTakeoverResetsPerMessage() {
+        val got = mutableListOf<WsMessage>()
+        val t = WsTap(false, { 42L }, noContextTakeover = true) { got += it }
+        t.feed(frame(1, deflate(newDeflater(), "first first".toByteArray()), rsv1 = true))
+        t.feed(frame(1, deflate(newDeflater(), "second second".toByteArray()), rsv1 = true))
+        assertEquals(listOf("first first", "second second"), got.map { it.text })
+    }
+
+    @Test
+    fun compressedFragmentsAndBinaryKeepDictionary() {
+        val got = mutableListOf<WsMessage>()
+        val t = tap(true, got)
+        val d = newDeflater()
+        val bin = deflate(d, ByteArray(50) { 7 })
+        t.feed(frame(2, bin, rsv1 = true, masked = true))
+        val text = deflate(d, "fragmented message".toByteArray())
+        t.feed(frame(1, text.copyOfRange(0, 5), fin = false, rsv1 = true, masked = true))
+        t.feed(frame(0, text.copyOfRange(5, text.size), masked = true))
+        assertNull(got[0].text)
+        assertEquals("fragmented message", got[1].text)
+    }
+
+    @Test
+    fun inflateBombIsCapped() {
+        val got = mutableListOf<WsMessage>()
+        val d = newDeflater()
+        val out = java.io.ByteArrayOutputStream()
+        val zeros = ByteArray(1024 * 1024)
+        repeat(200) {
+            d.setInput(zeros)
+            val buf = ByteArray(8192)
+            while (!d.needsInput()) out.write(buf, 0, d.deflate(buf, 0, buf.size, java.util.zip.Deflater.NO_FLUSH))
+        }
+        val buf = ByteArray(8192)
+        do {
+            val n = d.deflate(buf, 0, buf.size, java.util.zip.Deflater.SYNC_FLUSH)
+            out.write(buf, 0, n)
+        } while (n == buf.size)
+        val all = out.toByteArray()
+        val payload = all.copyOf(all.size - 4)
+        tap(false, got).feed(frame(1, payload, rsv1 = true))
+        assertEquals(64 * 1024, got.single().text!!.length)
+        assertEquals(payload.size.toLong(), got.single().size)
+    }
+
+    @Test
+    fun corruptCompressedPayloadHasNoTextAndDoesNotThrow() {
+        val got = mutableListOf<WsMessage>()
+        val t = tap(false, got)
+        t.feed(frame(1, byteArrayOf(0x07, 1, 2, 3), rsv1 = true))
+        t.feed(frame(1, deflate(newDeflater(), "later".toByteArray()), rsv1 = true))
+        t.feed(frame(1, "plain".toByteArray()))
+        assertEquals(3, got.size)
+        assertNull(got[0].text)
+        assertTrue(got[0].compressed)
+        assertNull(got[1].text)
+        assertEquals("plain", got[2].text)
     }
 }

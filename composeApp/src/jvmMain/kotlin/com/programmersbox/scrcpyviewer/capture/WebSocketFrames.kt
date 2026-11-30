@@ -1,17 +1,19 @@
 package com.programmersbox.scrcpyviewer.capture
 
 import java.io.ByteArrayOutputStream
+import java.util.zip.Inflater
 
 /**
  * One reassembled websocket message or control frame.
  *
  * [text] is the UTF-8 payload for text messages, cut to [WsTap.MaxTextBytes] bytes. It is null for binary
- * messages, for ping and pong, and when [compressed] is true. A close frame reports its status code as text
- * (for example "1000"), followed by the reason when one was sent. [size] is the full payload size in bytes,
- * even when the payload was not kept.
+ * messages, for ping and pong, and when inflating failed. A close frame reports its status code as text
+ * (for example "1000"), followed by the reason when one was sent. [size] is the payload size on the wire in
+ * bytes (compressed size for compressed messages), even when the payload was not kept.
  *
- * [compressed] is true when the message used permessage-deflate (RSV1 set on its first frame). The tap does not
- * inflate, because the deflate context carries across messages and the tap only sees one direction.
+ * [compressed] is true when the message used permessage-deflate (RSV1 set on its first frame). The tap inflates
+ * it (RFC 7692) so [text] holds the inflated text, capped at [WsTap.MaxTextBytes] bytes. If the deflate stream
+ * is corrupt or out of sync, [text] is null from then on for compressed messages of that tap.
  */
 data class WsMessage(
     val outgoing: Boolean,
@@ -25,11 +27,17 @@ data class WsMessage(
 /**
  * Observes one direction of a websocket after the 101 upgrade. Never throws from [feed]; on a protocol
  * violation it goes inert and ignores all later bytes. Memory is bounded: at most [MaxTextBytes] payload
- * bytes per message are kept, the rest are counted and dropped.
+ * bytes per message are kept, the rest are counted and dropped. Compressed messages are inflated incrementally;
+ * every compressed byte is fed to the inflater (to keep its dictionary in sync) but inflated output past the cap
+ * is discarded.
+ *
+ * Set [noContextTakeover] when the handshake negotiated `*_no_context_takeover` for this direction; the inflater
+ * is then reset after each message. Otherwise the inflater is kept across messages.
  */
 class WsTap(
     private val outgoing: Boolean,
     private val clock: () -> Long,
+    private val noContextTakeover: Boolean = false,
     private val onMessage: (WsMessage) -> Unit,
 ) {
     companion object {
@@ -59,6 +67,12 @@ class WsTap(
 
     // control frame payload (max 125 bytes)
     private val ctrlBytes = ByteArrayOutputStream()
+
+    // permessage-deflate
+    private val inflater = Inflater(true)
+    private var inflateBroken = false
+    private val scratch = ByteArray(8192)
+    private val inflated = ByteArray(8192)
 
     fun feed(bytes: ByteArray, off: Int, len: Int) {
         if (inert) return
@@ -144,7 +158,17 @@ class WsTap(
             return
         }
         msgSize += n
-        if (msgCompressed || msgOpcode == 2) return
+        if (msgCompressed) {
+            var k = 0
+            while (k < n) {
+                val c = minOf(scratch.size, n - k)
+                for (j in 0 until c) scratch[j] = unmask(bytes[off + k + j], framePos + k + j).toByte()
+                inflate(scratch, c)
+                k += c
+            }
+            return
+        }
+        if (msgOpcode == 2) return
         val room = MaxTextBytes - msgBytes.size()
         for (k in 0 until minOf(room, n)) msgBytes.write(unmask(bytes[off + k], framePos + k))
     }
@@ -164,10 +188,37 @@ class WsTap(
             return
         }
         if (!fin) return
-        val text = if (msgOpcode == 1 && !msgCompressed) String(msgBytes.toByteArray(), Charsets.UTF_8) else null
+        if (msgCompressed) {
+            inflate(byteArrayOf(0, 0, -1, -1), 4)
+            if (noContextTakeover) inflater.reset()
+        }
+        val text = if (msgOpcode == 1 && !(msgCompressed && inflateBroken)) {
+            String(msgBytes.toByteArray(), Charsets.UTF_8)
+        } else null
         emit(WsMessage(outgoing, msgOpcode, text, msgSize, clock(), msgCompressed))
         msgOpcode = -1
         msgBytes.reset()
+    }
+
+    /** Feeds [n] compressed bytes; keeps the first text bytes of output, discards the rest. */
+    private fun inflate(buf: ByteArray, n: Int) {
+        if (inflateBroken) return
+        try {
+            inflater.setInput(buf, 0, n)
+            while (!inflater.needsInput()) {
+                val got = inflater.inflate(inflated)
+                if (got == 0) {
+                    if (inflater.finished() || inflater.needsDictionary()) inflateBroken = true
+                    break
+                }
+                if (msgOpcode == 1) {
+                    val room = MaxTextBytes - msgBytes.size()
+                    if (room > 0) msgBytes.write(inflated, 0, minOf(room, got))
+                }
+            }
+        } catch (_: Exception) {
+            inflateBroken = true
+        }
     }
 
     private fun emit(m: WsMessage) {
