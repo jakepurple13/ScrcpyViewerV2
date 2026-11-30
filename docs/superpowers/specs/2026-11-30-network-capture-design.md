@@ -217,8 +217,13 @@ proxy request.
 
 ## 6. Privacy and safety
 
-- Captured traffic, including tokens in headers, stays in memory on the computer, cleared when the device disconnects
-  or the user clears it. HAR export writes only where the user saves it.
+- Captured traffic, including tokens in headers, stays in memory on the computer until the user clears it or the
+  mirror window closes. It survives a device disconnect on purpose: the mirror window stays open for Reconnect, and
+  the capture is what the user wants to look at after a cable pull (decided in the final review, M17). HAR export
+  writes only where the user saves it.
+- The proxy never connects to the computer itself: origins resolving to loopback, any-local, link-local or one of the
+  computer's own addresses are refused ("Blocked: points at this computer"). Relayed connections carry a per-run
+  token sent in `Start` over the adb-only control socket, and both ends drop connections from apps not watched.
 - Telemetry gets only feature usage events (for example "network capture started", count ranges), never packages,
   hosts, URLs, headers or bodies. README Privacy section lists network captures under "never sent".
 - The CA private key stays on the computer. Uninstall removes the companion and the root certificate mounts. The user

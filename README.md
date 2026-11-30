@@ -86,17 +86,29 @@ room, so the mirrored image keeps its size. Drag the sheet's edge to resize it. 
 - **Files.** A file browser for the device's shared storage. Pull, push, move, rename, delete and make folders.
   Drag files in from your computer, or drag rows out to Finder or Explorer. On macOS and Windows the copy starts after
   you drop, with no wait. A transfers tray shows progress, speed and Cancel.
-- **Data.** Browse the SQLite databases of a debuggable app on the device, with the Debuggable filter in the app
-  list. It uses `run-as`, or `su` on a rooted device. It can pop out into its own window.
+- **Data.** Browse the SQLite databases of an app on the device. The app list is the same one the Network tab uses:
+  every installed package, debug builds first. A debug build opens through `run-as`; any app opens on a rooted
+  device through `su`. It can pop out into its own window.
 - **Network.** See the HTTP and HTTPS requests an app makes, live, like a browser's network panel. Each request
-  shows its URL, status, timing, headers and body, and WebSocket messages show both ways. Pick **Start watching**
-  and Scrcpy Vwr installs a small companion app, **Scrcpy Vwr Capture**, on the device. It installs only from this
-  tab, never on its own. **Copy as cURL** repeats one request in a terminal. **Save all as HAR** exports the
-  list for other tools. **Open in new window** gives each watched app its own window.
+  shows its URL, status, timing, headers and body, and WebSocket messages show both ways.
+  - **Set up once:** the tab needs a small companion app, **Scrcpy Vwr Capture**, on the device. Press **Install**
+    to put it there. Nothing installs on its own: not when you open the tab, and not when you press **Start
+    watching**.
+  - **Watch an app:** pick it, then press **Start watching**. The list has every installed package, not only the
+    apps with an icon. Background and system services are in their own group. Apps that share one Android user ID
+    (system apps often do) show each other's traffic, and the list says so.
+  - **Work with the list:** search and the filters fade and slide the rows into place. **Copy as cURL** repeats one
+    request in a terminal. **Save all as HAR** exports the list for other tools. **Open in new window** gives each
+    watched app its own window. **Clear** empties only the window you press it in.
+  - **What the companion can reach:** only the apps you pick go through it, and it never connects to services on
+    your computer (requests to `localhost` or the computer's own addresses are blocked and say so).
   - **HTTPS on a rooted device:** Scrcpy Vwr reads the traffic of all apps, except apps that pin their certificates.
-  - **HTTPS on a device that is not rooted:** apps built as debug builds work if they trust user certificates. Add
-    this to the app's network security config (`res/xml/network_security_config.xml`, set as
-    `android:networkSecurityConfig` on `<application>`):
+    **Stop** and **Uninstall** take the certificate off the device again.
+  - **HTTPS on a device that is not rooted:** first add the certificate to the device. In the companion app, tap
+    **Save certificate**. Then open **Settings**, **Encryption & credentials**, **Install a certificate**, **CA
+    certificate**, and pick `scrcpy-vwr-ca.crt` from Downloads. Remove it there by hand when you are done. Apps built as
+    debug builds then work if they trust user certificates. Add this to the app's network security config
+    (`res/xml/network_security_config.xml`, set as `android:networkSecurityConfig` on `<application>`):
     ```xml
     <network-security-config>
       <debug-overrides>
@@ -107,7 +119,9 @@ room, so the mirrored image keeps its size. Drag the sheet's edge to resize it. 
     </network-security-config>
     ```
     Other apps show their host names only. The first connection to a host from an app that rejects the certificate
-    fails once, then passes through untouched, so the app keeps working.
+    fails once, then passes through untouched, so the app keeps working. The same happens for a server your computer
+    doesn't trust (a company network that inspects traffic, or a dev server with its own certificate): the row says
+    so, and the app's own trust decides. **Clear** gives those hosts another try.
 - **Logcat.** Live `adb logcat` with Android Studio's filter language (`tag:`, `package:`, `level:`, `is:crash`,
   regex and more), level colors, folded stack traces and autocomplete. **Show in Logcat** in the Apps tab filters to
   one app. **Open in new window** moves Logcat to its own window, with an always-on-top pin.
@@ -167,8 +181,9 @@ Scrcpy Vwr can send anonymous usage statistics and crash reports to PostHog (US 
 - Screenshots and recordings.
 - Network captures (URLs, headers, bodies).
 
-Network captures stay in memory on your computer. The app never writes them to disk unless you save a HAR file, and
-it never sends them anywhere.
+Network captures stay in memory on your computer until you press **Clear** or close the mirror window. They stay
+after a cable pull, so you can still look at what happened. The app never writes them to disk unless you save a HAR
+file, and it never sends them anywhere.
 
 **Defaults.** Crash reports are on from the first launch, before you are asked. Usage statistics are off. In builds
 with an analytics key, the first-run welcome guide asks about both; if you finished the guide before this was added,
