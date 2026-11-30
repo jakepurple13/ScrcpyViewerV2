@@ -10,6 +10,8 @@ import com.programmersbox.scrcpyviewer.adb.DeviceTracker
 import com.programmersbox.scrcpyviewer.adb.DnsSdDiscovery
 import com.programmersbox.scrcpyviewer.adb.WirelessAdb
 import com.programmersbox.scrcpyviewer.adb.optionsKey
+import com.programmersbox.scrcpyviewer.bugreport.BugReportJobs
+import com.programmersbox.scrcpyviewer.bugreport.BugReportSaveDir
 import com.programmersbox.scrcpyviewer.emulator.EmulatorEnvironment
 import com.programmersbox.scrcpyviewer.emulator.EmulatorLauncher
 import com.programmersbox.scrcpyviewer.info.DeviceInfoReader
@@ -125,6 +127,11 @@ class StorageModule {
     fun deviceOptions(dataDir: DataDir, presets: PresetStore, scope: AppScope): DeviceOptionsStore =
         DeviceOptionsStore(dataDir.path.resolve("devices.json"), presets, scope)
 
+    /** Where taken bug reports are saved. */
+    @Singleton
+    fun bugReportSaveDir(): BugReportSaveDir =
+        BugReportSaveDir(Path.of(System.getProperty("user.home"), "Downloads", "Scrcpy Vwr", "Bug reports"))
+
     @Singleton
     fun bundledTools(dataDir: DataDir): BundledTools = BundledTools(dataDir = dataDir.path)
 
@@ -178,6 +185,11 @@ class AdbModule {
         scope = scope,
         telemetry = telemetry,
     )
+
+    /** Bug reports being taken; app-wide so a report carries on whatever window or screen is shown. */
+    @Singleton
+    fun bugReportJobs(client: AdbClient, scope: AppScope, saveDir: BugReportSaveDir): BugReportJobs =
+        BugReportJobs(client, scope, saveDir)
 
     @Singleton
     fun wirelessAdb(client: AdbClient, mirrors: Lazy<MirrorController>): WirelessAdb = WirelessAdb(
