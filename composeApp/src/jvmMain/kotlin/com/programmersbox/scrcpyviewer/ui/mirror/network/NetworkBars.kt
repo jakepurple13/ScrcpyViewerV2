@@ -321,6 +321,31 @@ private fun FilterMenu(view: NetworkView, motion: Boolean) {
     }
 }
 
+/**
+ * "Update the companion": the phone's companion is of another release than this app. Reinstall asks first (the same
+ * confirm as the setup's Reinstall). Folds in and out with [layoutSpring].
+ */
+@Composable
+internal fun UpdateCompanionBanner(visible: Boolean, motion: Boolean, onReinstall: () -> Unit) {
+    val p = netPalette()
+    AnimatedVisibility(
+        visible,
+        enter = if (motion) expandVertically(layoutSpring()) + fadeIn(tween(200)) else EnterTransition.None,
+        exit = if (motion) shrinkVertically(layoutSpring()) + fadeOut(tween(120)) else ExitTransition.None,
+    ) {
+        Row(
+            Modifier.fillMaxWidth().background(p.warnContainer).padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Update the companion", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = p.onWarnContainer)
+                Text("The companion app on the phone is from another release of Scrcpy Vwr.", style = MaterialTheme.typography.bodySmall, color = p.onWarnContainer)
+            }
+            TextButton(onClick = onReinstall) { Text("Reinstall") }
+        }
+    }
+}
+
 /** "Stopped on the phone": the companion's Stop ended capture. Folds in and out with [layoutSpring]. */
 @Composable
 internal fun StoppedBanner(visible: Boolean, motion: Boolean, onStart: () -> Unit) {

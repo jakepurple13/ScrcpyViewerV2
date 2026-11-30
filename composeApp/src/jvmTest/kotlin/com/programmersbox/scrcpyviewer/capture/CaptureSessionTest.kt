@@ -1,6 +1,7 @@
 package com.programmersbox.scrcpyviewer.capture
 
 import kotlin.test.assertNotEquals
+import com.programmersbox.scrcpyviewer.APP_VERSION
 import kotlinx.coroutines.awaitCancellation
 import com.programmersbox.scrcpyviewer.adb.AdbClient
 import com.programmersbox.scrcpyviewer.adb.ProcessResult
@@ -46,6 +47,8 @@ class CaptureSessionTest {
         /** The reply to Start; null sends none. */
         private val onStart: (ControlMessage.Start) -> ControlMessage? =
             { ControlMessage.Status("Watching", it.packages, it.packages.associateWith { 0 }) },
+        /** The companion's version in its Hello; the desktop's own by default. */
+        private val version: String = APP_VERSION,
     ) {
         val server = ServerSocket(0, 5, loopback).also { closers += it }
         val received = CopyOnWriteArrayList<ControlMessage>()
@@ -78,7 +81,7 @@ class CaptureSessionTest {
                 val m = runCatching { readControl(input) }.getOrNull() ?: break
                 received += m
                 val reply = when (m) {
-                    is ControlMessage.Hello -> ControlMessage.Hello("1.0.0")
+                    is ControlMessage.Hello -> ControlMessage.Hello(version)
                     is ControlMessage.Start -> onStart(m)
                     is ControlMessage.Update -> ControlMessage.Status("Watching", m.packages, emptyMap())
                     ControlMessage.Stop -> ControlMessage.Status("Idle", emptyList(), emptyMap())
@@ -314,10 +317,11 @@ class CaptureSessionTest {
         session.awaitState { it is SessionState.Watching }
         val port = assertNotNull(session.relayPort)
         val app = Socket(loopback, port).also { closers += it }
-        RelayHeader(uid = -1, connId = 7, localPort = 40000, token = companion.token).write(app.getOutputStream())
+        RelayHeader(uid = 10243, connId = 7, localPort = 40000, token = companion.token).write(app.getOutputStream())
         app.getOutputStream().write("GET http://127.0.0.1:${origin.localPort}/x HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".toByteArray())
         waitFor("finished exchange") { exchanges.values.any { it.status == 200 && it.timing.totalMs != null } }
-        assertEquals(-1, exchanges.values.single().uid)
+        assertEquals(10243, exchanges.values.single().uid)
+        assertEquals(0, session.refused.value)
     }
 
     @Test
@@ -402,6 +406,7 @@ class CaptureSessionTest {
         assertTrue(relayDrops(port, RelayHeader(uid = 10243, connId = 2, localPort = 40000, token = "")))
         Thread.sleep(200)
         assertTrue(exchanges.isEmpty(), exchanges.values.toString())
+        waitFor("refused counted") { session.refused.value == 2 }
     }
 
     @Test
@@ -413,6 +418,60 @@ class CaptureSessionTest {
         assertTrue(relayDrops(session.relayPort!!, RelayHeader(uid = 10999, connId = 1, localPort = 40000, token = companion.token)))
         Thread.sleep(200)
         assertTrue(exchanges.isEmpty(), exchanges.values.toString())
+        waitFor("refused counted") { session.refused.value == 1 }
+    }
+
+    @Test
+    fun relayConnectionsOfAnUnknownAppAreDroppedEvenWithTheToken() {
+        // -1: the phone found no owner under its VPN, so the app isn't one the user picked.
+        val companion = FakeCompanion()
+        val session = session(companion)
+        runBlocking { session.start(setOf("com.android.chrome"), "Mac") }
+        session.awaitState { it is SessionState.Watching }
+        assertTrue(relayDrops(session.relayPort!!, RelayHeader(uid = -1, connId = 1, localPort = 40000, token = companion.token)))
+        Thread.sleep(200)
+        assertTrue(exchanges.isEmpty(), "never reaches the proxy: ${exchanges.values}")
+        waitFor("refused counted") { session.refused.value == 1 }
+        assertEquals(false, session.companionOutdated.value)
+    }
+
+    @Test
+    fun anOldRelayVersionAsksToUpdateTheCompanion() {
+        val companion = FakeCompanion()
+        val session = session(companion)
+        runBlocking { session.start(setOf("com.android.chrome"), "Mac") }
+        session.awaitState { it is SessionState.Watching }
+        assertEquals(false, session.companionOutdated.value)
+        val app = Socket(loopback, session.relayPort!!).also { closers += it }
+        app.soTimeout = 5_000
+        java.io.DataOutputStream(app.getOutputStream()).apply {
+            write("SVR1".toByteArray(Charsets.US_ASCII))
+            writeByte(1) // a companion from before the relay token
+            writeInt(10243)
+            writeLong(1)
+            writeInt(40000)
+            flush()
+        }
+        assertEquals(-1, runCatching { app.getInputStream().read() }.getOrDefault(-1), "closed")
+        waitFor("companion flagged outdated") { session.companionOutdated.value }
+        assertTrue(exchanges.isEmpty())
+        assertEquals(0, session.refused.value, "an old companion isn't another app")
+    }
+
+    @Test
+    fun aCompanionOfAnotherVersionAsksToUpdate() {
+        val session = session(FakeCompanion(version = "0.0.1"))
+        runBlocking { session.start(setOf("com.android.chrome"), "Mac") }
+        session.awaitState { it is SessionState.Watching }
+        assertTrue(session.companionOutdated.value)
+    }
+
+    @Test
+    fun aCompanionOfThisVersionDoesNot() {
+        val session = session(FakeCompanion())
+        runBlocking { session.start(setOf("com.android.chrome"), "Mac") }
+        session.awaitState { it is SessionState.Watching }
+        assertEquals(false, session.companionOutdated.value)
     }
 
     @Test

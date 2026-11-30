@@ -73,7 +73,7 @@ class Relay(private val connectivity: ConnectivityManager, private val onRequest
     private fun handle(app: Socket) {
         val uid = ownerUid(app)
         if (!relayable(uid, watchedUids)) {
-            Log.w(TAG, "refused a connection from unwatched uid $uid")
+            Log.w(TAG, if (uid < 0) "refused a connection from an app outside the VPN" else "refused a connection from unwatched uid $uid")
             sockets -= app
             runCatching { app.close() }
             return
@@ -159,7 +159,7 @@ class Relay(private val connectivity: ConnectivityManager, private val onRequest
 
 /**
  * Whether a connection from [uid] may be relayed: only the watched apps' (the VPN's allowed apps), since any app on
- * the phone can connect to 127.0.0.1:8899 itself. -1 (the phone couldn't tell the app, which is rare) is relayed;
- * the desktop keeps no capture of it.
+ * the phone can connect to 127.0.0.1:8899 itself. -1 never is: Android answers it for a connection whose owner isn't
+ * under our VPN, so a watched app always resolves (after the one retry) and -1 is another app.
  */
-internal fun relayable(uid: Int, watched: Set<Int>): Boolean = uid == -1 || uid in watched
+internal fun relayable(uid: Int, watched: Set<Int>): Boolean = uid >= 0 && uid in watched

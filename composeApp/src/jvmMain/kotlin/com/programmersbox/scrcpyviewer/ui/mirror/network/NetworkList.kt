@@ -245,7 +245,7 @@ internal fun NetworkList(
         if (unattributed > 0) {
             HorizontalDivider(color = colors.outlineVariant)
             Text(
-                if (unattributed == 1) "1 request from other apps hidden" else "%,d requests from other apps hidden".format(unattributed),
+                if (unattributed == 1) "1 connection from other apps refused" else "%,d connections from other apps refused".format(unattributed),
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp),
                 style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant, maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

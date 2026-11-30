@@ -474,6 +474,37 @@ class NetworkControllerTest {
     }
 
     @Test
+    fun connectionsTheSessionRefusedAreCountedToo() = runTest {
+        val r = rig()
+        r.controller.sheet.app = app("com.a")
+        r.controller.start()
+        advanceUntilIdle()
+        r.capture.refused.value = 3
+        advanceUntilIdle()
+        assertEquals(3, r.controller.unattributed)
+        r.emit(exchange(2, 10_002))
+        flush()
+        r.capture.refused.value = 4
+        advanceUntilIdle()
+        assertEquals(5, r.controller.unattributed)
+    }
+
+    @Test
+    fun anOutdatedCompanionIsShownUntilTheSessionSaysOtherwise() = runTest {
+        val r = rig()
+        r.controller.sheet.app = app("com.a")
+        r.controller.start()
+        advanceUntilIdle()
+        assertFalse(r.controller.companionOutdated)
+        r.capture.companionOutdated.value = true
+        advanceUntilIdle()
+        assertTrue(r.controller.companionOutdated)
+        r.capture.companionOutdated.value = false
+        advanceUntilIdle()
+        assertFalse(r.controller.companionOutdated)
+    }
+
+    @Test
     fun aSharedUidExchangeGoesToThePickedPackage() = runTest {
         val setup = FakeSetup(uids = emptyMap()).apply { shared = mapOf(1000 to listOf("android", "com.android.settings", "com.android.keychain")) }
         val r = rig(setup = setup)

@@ -223,7 +223,10 @@ proxy request.
   writes only where the user saves it.
 - The proxy never connects to the computer itself: origins resolving to loopback, any-local, link-local or one of the
   computer's own addresses are refused ("Blocked: points at this computer"). Relayed connections carry a per-run
-  token sent in `Start` over the adb-only control socket, and both ends drop connections from apps not watched.
+  token sent in `Start` over the adb-only control socket, and both ends drop connections from apps not watched,
+  including an unknown owner (uid -1: Android gives it only to apps outside the VPN). The desktop logs each refusal
+  (the reason only) and the list's footer counts them ("N connections from other apps refused"). An old relay header
+  version, or a companion whose Hello names another release, shows "Update the companion" with Reinstall.
 - Telemetry gets only feature usage events (for example "network capture started", count ranges), never packages,
   hosts, URLs, headers or bodies. README Privacy section lists network captures under "never sent".
 - The CA private key stays on the computer. Uninstall removes the companion and the root certificate mounts. The user

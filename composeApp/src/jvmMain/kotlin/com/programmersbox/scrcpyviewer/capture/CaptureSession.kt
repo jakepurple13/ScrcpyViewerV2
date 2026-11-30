@@ -10,6 +10,7 @@ import com.programmersbox.scrcpyviewer.capture.protocol.ControlMessage
 import com.programmersbox.scrcpyviewer.capture.protocol.HEARTBEAT_MS
 import com.programmersbox.scrcpyviewer.capture.protocol.HEARTBEAT_TIMEOUT_MS
 import com.programmersbox.scrcpyviewer.capture.protocol.RELAY_UPSTREAM_PORT
+import com.programmersbox.scrcpyviewer.capture.protocol.UnsupportedRelayVersionException
 import com.programmersbox.scrcpyviewer.capture.protocol.readControl
 import com.programmersbox.scrcpyviewer.capture.protocol.readRelayHeader
 import com.programmersbox.scrcpyviewer.capture.protocol.writeControl
@@ -24,6 +25,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -67,6 +69,15 @@ interface CaptureControl {
     /** True while our CA is a system certificate on the phone (rooted phones), so every app's HTTPS is readable. */
     val rootCaInstalled: StateFlow<Boolean>
 
+    /** Relayed connections closed before the proxy because they came from apps nobody watches; counts up for good. */
+    val refused: StateFlow<Int>
+
+    /**
+     * True when this run's companion is of another release than this app (its Hello, or an old relay header), so the
+     * Network tab asks to update it. Cleared at each start.
+     */
+    val companionOutdated: StateFlow<Boolean>
+
     suspend fun start(packages: Set<String>, computerName: String, root: RootAccess = RootAccess.None)
 
     fun setPackages(packages: Set<String>)
@@ -86,12 +97,13 @@ interface CaptureControl {
  * While watching, a heartbeat goes out every second; a phone silent for [heartbeatTimeoutMs], or a closed control
  * connection, ends the session as [SessionState.Off] with a reason, as does the phone going Idle on its own. A phone
  * that never reports Watching within [startAckMs] of `Start` fails the run. Every relayed connection is handed to a
- * [CaptureProxy] made for this run, whose exchanges go to [onExchange] (uid -1 when the phone could not tell the app);
- * ending a run closes that proxy, so its open exchanges end with the error "Interrupted".
+ * [CaptureProxy] made for this run, whose exchanges go to [onExchange]; ending a run closes that proxy, so its open
+ * exchanges end with the error "Interrupted".
  *
  * The relay server listens behind `adb reverse`, which every app on the phone can reach. A relayed connection is
  * served only when its header carries the run's token (sent to the companion in `Start` over the adb-only control
- * socket) and its uid is a watched package's (or -1, unknown); others are closed before the proxy sees them.
+ * socket) and its uid is a watched package's; others are closed before the proxy sees them, logged and counted in
+ * [refused]. A header of another relay version means an old companion and sets [companionOutdated].
  */
 class CaptureSession(
     private val serial: String,
@@ -126,6 +138,12 @@ class CaptureSession(
     private val _rootCaInstalled = MutableStateFlow(false)
 
     override val rootCaInstalled: StateFlow<Boolean> = _rootCaInstalled.asStateFlow()
+
+    private val _refused = MutableStateFlow(0)
+    override val refused: StateFlow<Int> = _refused.asStateFlow()
+
+    private val _companionOutdated = MutableStateFlow(false)
+    override val companionOutdated: StateFlow<Boolean> = _companionOutdated.asStateFlow()
 
     private val lock = Mutex()
 
@@ -172,6 +190,7 @@ class CaptureSession(
         lock.withLock {
             run?.let { teardown(it, SessionState.Off(), sendStop = true) }
             _state.value = SessionState.Starting
+            _companionOutdated.value = false
             val r = Run(root, packages)
             run = r
             try {
@@ -267,13 +286,25 @@ class CaptureSession(
                     try {
                         socket.soTimeout = RELAY_HEADER_TIMEOUT_MS
                         val header = readRelayHeader(socket.getInputStream())
-                        if (relayTokenMatches(r.token, header.token) &&
-                            relayUidAllowed(header.uid, r.packages, _packageUids.value)
-                        ) {
+                        val refusal = when {
+                            !relayTokenMatches(r.token, header.token) ->
+                                if (header.token.isEmpty()) "no relay token" else "a wrong relay token"
+                            !relayUidAllowed(header.uid, r.packages, _packageUids.value) ->
+                                if (header.uid < 0) "an unknown app" else "unwatched uid ${header.uid}"
+                            else -> null
+                        }
+                        if (refusal == null) {
                             proxy.handle(header, socket)
                         } else {
+                            // Only the reason: never traffic content.
+                            log.log(System.Logger.Level.INFO, "Refused a relayed connection: $refusal")
+                            _refused.update { it + 1 }
                             socket.close()
                         }
+                    } catch (e: UnsupportedRelayVersionException) {
+                        log.log(System.Logger.Level.WARNING, "Refused a relayed connection: relay version ${e.version}; the companion needs an update")
+                        _companionOutdated.value = true
+                        runCatching { socket.close() }
                     } catch (_: Exception) {
                         runCatching { socket.close() }
                     }
@@ -387,7 +418,12 @@ class CaptureSession(
                 writeControl(socket.getOutputStream(), ControlMessage.Hello(APP_VERSION))
                 while (true) {
                     val m = readControl(socket.getInputStream()) ?: throw IOException("closed before Hello")
-                    if (m is ControlMessage.Hello) break
+                    if (m !is ControlMessage.Hello) continue
+                    if (m.appVersion != APP_VERSION) {
+                        log.log(System.Logger.Level.WARNING, "Capture companion is version ${m.appVersion}, this app $APP_VERSION")
+                        _companionOutdated.value = true
+                    }
+                    break
                 }
                 socket.soTimeout = 0
                 return@withContext socket
@@ -430,6 +466,7 @@ class CaptureSession(
         const val CA_DEVICE_PATH = "/sdcard/Android/data/$COMPANION_PACKAGE/files/scrcpy-vwr-ca.crt"
         const val NO_CONSENT = "The phone did not allow the capture VPN. Open the capture app on the phone and allow it."
         private val LOOPBACK: InetAddress = InetAddress.getByName("127.0.0.1")
+        private val log: System.Logger = System.getLogger("scrcpyviewer.CaptureSession")
         private const val RELAY_HEADER_TIMEOUT_MS = 10_000
         private const val CONTROL_ATTEMPT_MS = 1_000
         private const val CONTROL_RETRY_MS = 200L
@@ -445,11 +482,13 @@ class CaptureSession(
 
 /**
  * Whether a relayed connection from [uid] may reach the proxy: one of [watched]'s uids in [byUid] (another user's uid
- * matches by app id), or -1 (the phone couldn't tell; the Network tab keeps no capture of it). When the phone's
- * packages couldn't be read ([byUid] empty), every uid is allowed: the companion's own uid filter still applies.
+ * matches by app id). Never -1: the phone gives it only to apps outside its VPN, which are not watched. When the
+ * phone's packages couldn't be read ([byUid] empty), every other uid is allowed: the companion's own uid filter still
+ * applies.
  */
 internal fun relayUidAllowed(uid: Int, watched: Set<String>, byUid: Map<Int, List<String>>): Boolean {
-    if (uid < 0 || byUid.isEmpty()) return true
+    if (uid < 0) return false
+    if (byUid.isEmpty()) return true
     val packages = byUid[uid] ?: byUid.entries.firstOrNull { it.key % 100_000 == uid % 100_000 }?.value ?: return false
     return packages.any { it in watched }
 }

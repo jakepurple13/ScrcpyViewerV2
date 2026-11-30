@@ -31,7 +31,8 @@ private const val RELAY_VERSION = 2
 
 /**
  * Per-connection header: magic "SVR1", version byte (2), then big-endian uid, connId, localPort, then the run's
- * [token] (one length byte, then ASCII). [uid] may be -1 (unknown). Version 1 had no token and is rejected: the
+ * [token] (one length byte, then ASCII). [uid] is a watched app's: the companion never relays an unknown (-1) one, and
+ * the desktop drops it. Version 1 had no token and is rejected: the
  * desktop's relay port is reachable by every app on the phone, and the token proves a connection came from the
  * companion, which got it in [ControlMessage.Start] over the adb-only control socket.
  */
@@ -51,13 +52,17 @@ fun RelayHeader.write(out: OutputStream) {
     d.flush()
 }
 
+/** A relay header of another [version]: the companion and the desktop are of different releases. */
+class UnsupportedRelayVersionException(val version: Int) : IOException("unsupported relay version $version")
+
+/** Reads a [RelayHeader]; throws [UnsupportedRelayVersionException] for another version, IOException when malformed. */
 fun readRelayHeader(input: InputStream): RelayHeader {
     val d = DataInputStream(input)
     val magic = ByteArray(4)
     d.readFully(magic)
     if (!magic.contentEquals(MAGIC)) throw IOException("bad relay magic")
     val version = d.readUnsignedByte()
-    if (version != RELAY_VERSION) throw IOException("unsupported relay version $version")
+    if (version != RELAY_VERSION) throw UnsupportedRelayVersionException(version)
     val uid = d.readInt()
     val connId = d.readLong()
     val localPort = d.readInt()

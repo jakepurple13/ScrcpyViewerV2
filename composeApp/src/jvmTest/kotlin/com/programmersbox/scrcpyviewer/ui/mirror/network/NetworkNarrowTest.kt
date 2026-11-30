@@ -86,6 +86,26 @@ class NetworkNarrowTest {
     }
 
     @Test
+    fun `the update-the-companion banner keeps Reinstall inside the window at every width`() {
+        for (w in windows) onEdt {
+            val r = NetRig().watching()
+            try {
+                r.capture.companionOutdated.value = true
+                r.capture.refused.value = 12
+                val d = netScene(r, w)
+                d.settle(r)
+                d.assertShown("Update the companion", w, "banner at $w")
+                d.assertShown("Reinstall", w, "banner at $w")
+                d.assertShown("12 connections from other apps refused", w, "footer at $w")
+                d.assertNoShortTexts("banner at $w")
+                d.scene.close()
+            } finally {
+                r.close()
+            }
+        }
+    }
+
+    @Test
     fun `a request pushes over the list under 840 dp and sits beside it at 1000`() {
         for (w in windows) onEdt {
             val r = NetRig().watching()

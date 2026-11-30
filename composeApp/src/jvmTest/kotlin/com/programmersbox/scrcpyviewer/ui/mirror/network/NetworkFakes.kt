@@ -30,6 +30,8 @@ import java.util.concurrent.CopyOnWriteArrayList
 internal class FakeCapture(val onExchange: (Exchange) -> Unit) : CaptureControl {
     override val state = MutableStateFlow<SessionState>(SessionState.Off())
     override val rootCaInstalled = MutableStateFlow(false)
+    override val refused = MutableStateFlow(0)
+    override val companionOutdated = MutableStateFlow(false)
     val starts = CopyOnWriteArrayList<Triple<Set<String>, String, RootAccess>>()
     val packageSets = CopyOnWriteArrayList<Set<String>>()
     val events = CopyOnWriteArrayList<String>()

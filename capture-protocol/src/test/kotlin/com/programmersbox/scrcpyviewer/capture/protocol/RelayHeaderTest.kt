@@ -56,8 +56,10 @@ class RelayHeaderTest {
                 writeInt(51234)
             }
         }.toByteArray()
-        val e = assertFailsWith<IOException> { readRelayHeader(ByteArrayInputStream(v1)) }
+        // Its own type, so the desktop can tell an old companion (asks to update it) from a broken header.
+        val e = assertFailsWith<UnsupportedRelayVersionException> { readRelayHeader(ByteArrayInputStream(v1)) }
         assertEquals("unsupported relay version 1", e.message)
+        assertEquals(1, e.version)
     }
 
     @Test

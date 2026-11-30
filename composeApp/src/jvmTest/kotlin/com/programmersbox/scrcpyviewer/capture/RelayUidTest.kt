@@ -22,8 +22,15 @@ class RelayUidTest {
     }
 
     @Test
-    fun unknownUidOrUnreadPackagesAreAllowed() {
-        assertTrue(relayUidAllowed(-1, setOf("com.android.chrome"), byUid))
+    fun anUnknownUidIsNot() {
+        // Only an app outside the phone's VPN gets -1, never one the user picked.
+        assertFalse(relayUidAllowed(-1, setOf("com.android.chrome"), byUid))
+        assertFalse(relayUidAllowed(-1, setOf("com.android.chrome"), emptyMap()))
+    }
+
+    @Test
+    fun unreadPackagesAllowAKnownUid() {
+        // The companion's own uid filter still applies.
         assertTrue(relayUidAllowed(10999, setOf("com.android.chrome"), emptyMap()))
     }
 }

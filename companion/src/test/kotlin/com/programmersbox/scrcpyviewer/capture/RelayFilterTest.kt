@@ -19,8 +19,10 @@ class RelayFilterTest {
         assertFalse(relayable(10243, emptySet()))
     }
 
-    @Test fun anUnknownUidIsRelayed() {
-        // The phone couldn't tell the app (rare); the desktop drops it from storage.
-        assertTrue(relayable(-1, watched))
+    @Test fun anUnknownUidIsNotRelayed() {
+        // Android answers -1 for any connection whose owner isn't under our VPN, so a watched app always resolves;
+        // -1 is an unwatched app connecting to 127.0.0.1:8899 itself.
+        assertFalse(relayable(-1, watched))
+        assertFalse(relayable(-1, emptySet()))
     }
 }

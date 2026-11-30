@@ -249,8 +249,8 @@ class CaptureVpnService : VpnService() {
         relay = null
     }
 
+    /** [uid] is a watched app's: the relay serves no other. */
     private fun onRequest(uid: Int) {
-        if (uid < 0) return
         val packages = packageManager.getPackagesForUid(uid) ?: return
         CaptureStateHolder.update { s -> packages.fold(s, ::countRequest) }
     }

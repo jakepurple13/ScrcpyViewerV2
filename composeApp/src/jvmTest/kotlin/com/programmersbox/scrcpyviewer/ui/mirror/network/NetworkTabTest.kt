@@ -256,11 +256,36 @@ class NetworkTabTest {
         withRig(NetRig().watching()) { r ->
             val d = netScene(r, 1000)
             d.settle(r)
-            assertNull(d.nodeContaining("from other apps hidden"))
+            assertNull(d.nodeContaining("from other apps refused"))
             r.capture.onExchange(sampleExchanges().first().copy(id = 99, uid = 10_002))
             r.capture.onExchange(sampleExchanges().first().copy(id = 98, uid = 10_002))
             d.settle(r)
-            assertNotNull(d.node("2 requests from other apps hidden"))
+            assertNotNull(d.node("2 connections from other apps refused"))
+            r.capture.refused.value = 1
+            d.settle(r)
+            assertNotNull(d.node("3 connections from other apps refused"), "the relay's refusals count too")
+            d.scene.close()
+        }
+    }
+
+    @Test
+    fun `an outdated companion asks for an update and Reinstall confirms first`() = onEdt {
+        withRig(NetRig().watching()) { r ->
+            val d = netScene(r, 1000)
+            d.settle(r)
+            assertNull(d.node("Update the companion"))
+            r.capture.companionOutdated.value = true
+            d.settle(r)
+            assertNotNull(d.node("Update the companion"))
+            assertNotNull(d.node("/v1/notes?folder=all&limit=50"), "the requests stay")
+            d.click("Reinstall")
+            d.settle(r)
+            assertNotNull(d.node("Reinstall the companion app?"), "the same confirm as the setup's Reinstall")
+            assertTrue(r.installer.installs.isEmpty(), "nothing installs before the confirm")
+            d.clickLast("Reinstall")
+            d.settle(r)
+            assertEquals(listOf("reinstall"), r.installer.installs, "confirmed: reinstalls")
+            assertFalse(r.controller.companionOutdated, "the reinstalled companion is this release's")
             d.scene.close()
         }
     }

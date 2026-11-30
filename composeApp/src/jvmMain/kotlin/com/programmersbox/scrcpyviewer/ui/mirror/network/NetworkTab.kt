@@ -517,6 +517,7 @@ fun NetworkPanel(
     Box(Modifier.fillMaxSize().background(colors.surfaceContainerLow)) {
         Column(Modifier.fillMaxSize()) {
             StoppedBanner(controller.session == SessionState.StoppedOnPhone, motion, onStart = { controller.start(view.id) })
+            UpdateCompanionBanner(controller.companionOutdated, motion, onReinstall = { controller.requestReinstall(view.id) })
             CaptureBar(controller, view, width, motion, onSaveHar = saveHar)
             FilterRow(view, width, motion)
             HorizontalDivider(color = colors.outlineVariant)

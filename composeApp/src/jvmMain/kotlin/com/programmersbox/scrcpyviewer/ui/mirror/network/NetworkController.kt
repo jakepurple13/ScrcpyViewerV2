@@ -164,8 +164,16 @@ class NetworkController(
     var droppedBodies by mutableStateOf<Set<Long>>(emptySet())
         private set
 
-    /** Exchanges not stored because the phone couldn't tell their app, or the app isn't watched. */
+    /**
+     * Connections from apps nobody watches: the ones the capture refused before the proxy ([CaptureControl.refused])
+     * plus exchanges of an app no longer watched when they arrived. Shown under the list as "N connections from other
+     * apps refused".
+     */
     var unattributed by mutableIntStateOf(0)
+        private set
+
+    /** The phone's companion is of another release than this app: the tab asks to update it (Reinstall). */
+    var companionOutdated by mutableStateOf(false)
         private set
 
     private var autoStartState by mutableStateOf(autoStart)
@@ -240,6 +248,14 @@ class NetworkController(
         this.installedApps.onLoaded { uids = uidMap(it) }
         scope.launch { capture.state.collect(::onState) }
         scope.launch { capture.rootCaInstalled.collect { rootCaInstalled = it } }
+        scope.launch { capture.companionOutdated.collect { companionOutdated = it } }
+        scope.launch {
+            var counted = capture.refused.value
+            capture.refused.collect { n ->
+                if (n > counted) unattributed += n - counted
+                counted = n
+            }
+        }
         scope.launch { flushLoop() }
     }
 
@@ -539,7 +555,7 @@ class NetworkController(
 
     /** Every package on [uid]; another user's uid matches by app id. */
     private fun packagesOf(uid: Int): List<String> =
-        if (uid < 0) emptyList() else uids[uid] ?: uids.entries.firstOrNull { it.key % 100_000 == uid % 100_000 }?.value.orEmpty()
+        uids[uid] ?: uids.entries.firstOrNull { it.key % 100_000 == uid % 100_000 }?.value.orEmpty()
 
     private suspend fun checkCompanion(): CompanionStatus {
         val status = withContext(io) { installer.status() }
@@ -553,7 +569,8 @@ class NetworkController(
 
     private suspend fun handleInstall(result: InstallResult) {
         when (result) {
-            InstallResult.Ok -> Unit
+            // The bundled companion is on the phone now; the next start checks again.
+            InstallResult.Ok -> companionOutdated = false
             InstallResult.SignatureMismatch -> confirm = NetConfirm.Reinstall
             is InstallResult.Failed -> notify("Couldn't install Scrcpy Vwr Capture: ${result.msg}")
         }
