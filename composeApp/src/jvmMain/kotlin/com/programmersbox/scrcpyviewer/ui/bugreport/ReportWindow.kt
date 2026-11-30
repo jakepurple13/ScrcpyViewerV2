@@ -72,6 +72,7 @@ import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.rememberWindowState
 import com.programmersbox.scrcpyviewer.bugreport.BugReportCacheDir
 import com.programmersbox.scrcpyviewer.bugreport.BugReportWindows
+import com.programmersbox.scrcpyviewer.bugreport.LoadedReport
 import com.programmersbox.scrcpyviewer.bugreport.OpenReport
 import com.programmersbox.scrcpyviewer.bugreport.RawTarget
 import com.programmersbox.scrcpyviewer.bugreport.ReportLog
@@ -174,6 +175,11 @@ fun ReportWindow(
     DisposableEffect(vm) { onDispose { vm.close() } }
     val state by vm.state.collectAsState()
     val ready = state as? ReportState.Ready
+    // Its raw text windows read the opened report: the device for their titles, the main text and its sections.
+    LaunchedEffect(ready) {
+        ready ?: return@LaunchedEffect
+        windows.reportLoaded(report.zip, LoadedReport(ready.overview.deviceName, ready.file.mainName, ready.file.mainPath, ready.file.sections))
+    }
     val title = reportTitle(ready?.overview?.deviceName, ready?.file?.header?.takenAt, report.zip.fileName.toString())
     val offset = ReportWindowOrigin + ReportWindowStep * (offsetIndex % ReportWindowCascadeSteps)
     // Fresh each time it opens: nothing about size or position is saved.
@@ -484,7 +490,7 @@ private fun Message(text: String) {
 
 /** The outline flashed on a window asked to open again, at [alpha]. */
 @Composable
-private fun FlashOutline(alpha: Float) {
+internal fun FlashOutline(alpha: Float) {
     val color = MaterialTheme.colorScheme.primary
     Box(
         Modifier.fillMaxSize().drawBehind {
@@ -499,7 +505,7 @@ private fun FlashOutline(alpha: Float) {
 
 /** The title bar slot: [title], and at the end the always-on-top pin. */
 @Composable
-private fun ReportTitleBar(title: String, pinned: Boolean, motion: Boolean, onTogglePin: () -> Unit) {
+internal fun ReportTitleBar(title: String, pinned: Boolean, motion: Boolean, onTogglePin: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(
             title, Modifier.weight(1f),

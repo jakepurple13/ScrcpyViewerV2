@@ -111,6 +111,7 @@ import com.programmersbox.scrcpyviewer.ui.tray.popup.TrayPopupController
 import com.programmersbox.scrcpyviewer.ui.mirror.follow.InputFollowing
 import com.programmersbox.scrcpyviewer.bugreport.BugReportCacheDir
 import com.programmersbox.scrcpyviewer.bugreport.BugReportWindows
+import com.programmersbox.scrcpyviewer.ui.bugreport.RawTextWindow
 import com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindow
 
 fun main() {
@@ -157,6 +158,8 @@ fun main() {
         val settings by appSettings.settings.collectAsState()
         val mirrors by mirrorController.open.collectAsState()
         val reports by bugReportWindows.open.collectAsState()
+        val rawWindows by bugReportWindows.raw.collectAsState()
+        val loadedReports by bugReportWindows.loaded.collectAsState()
         // Launch: the settings saved by the last run pick the effect, once.
         // A fade launch stays hidden until its opacity is 0 (macOS), so it never shows one opaque frame first.
         val launch = remember { LaunchHandoff(launchEffectNow(settings, fullscreen = false), hideForFade = Os.isMac) }
@@ -361,6 +364,13 @@ fun main() {
         for (r in reports) {
             key(r.zip) {
                 ReportWindow(r, r.cascade, settings.appTheme, windows = bugReportWindows, cacheDir = bugReportCacheDir) { bugReportWindows.close(r.zip) }
+            }
+        }
+        // One raw text window per file per report; they close with their report.
+        for (r in rawWindows) {
+            key(r.zip, r.entry) {
+                val device = loadedReports[r.zip]?.deviceName ?: r.zip.fileName.toString()
+                RawTextWindow(r, device, settings.appTheme, windows = bugReportWindows) { bugReportWindows.closeRaw(r.zip, r.entry) }
             }
         }
         if (shuttingDown?.finishingRecording == true && !quit.keepsWindow) FinishingRecordingWindow(settings.appTheme)

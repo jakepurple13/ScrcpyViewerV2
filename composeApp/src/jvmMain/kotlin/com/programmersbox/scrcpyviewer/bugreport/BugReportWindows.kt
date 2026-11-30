@@ -56,12 +56,21 @@ data class OpenReport(
 
 /** Where a raw text window opens in its file. */
 sealed interface RawTarget {
+    /** The first line. */
     data object Top : RawTarget
 
+    /** The line holding byte [offset] of the file (a crash's first trace line), highlighted briefly. */
     data class Byte(val offset: Long) : RawTarget
 
+    /** Line [n], counted from 1 as the window shows it, highlighted briefly. */
     data class Line(val n: Int) : RawTarget
 }
+
+/**
+ * What an opened report tells its raw text windows: the [deviceName] for their titles, and its main text file
+ * ([mainName] in the zip, extracted at [mainPath]) with its [sections] for the jump list.
+ */
+data class LoadedReport(val deviceName: String, val mainName: String, val mainPath: Path, val sections: List<Section>)
 
 /** A raw text window: zip [entry] of [zip], at [target]. */
 data class RawRequest(val zip: Path, val entry: String, val target: RawTarget)
@@ -115,6 +124,11 @@ class BugReportWindows internal constructor(
 
     /** A raw window asked to open again, at [RawRequest.target]: it comes forward and moves there. */
     val rawFocusRequests: SharedFlow<RawRequest> = _rawFocusRequests.asSharedFlow()
+
+    private val _loaded = MutableStateFlow<Map<Path, LoadedReport>>(emptyMap())
+
+    /** Each open report that has finished opening, by zip ([reportLoaded]); a report leaves it when it closes. */
+    val loaded: StateFlow<Map<Path, LoadedReport>> = _loaded.asStateFlow()
 
     private val _errors = MutableSharedFlow<String>(extraBufferCapacity = 16)
 
@@ -178,6 +192,14 @@ class BugReportWindows internal constructor(
         val key = zip.toAbsolutePath().normalize()
         _open.update { list -> list.filterNot { it.zip == key } }
         _raw.update { list -> list.filterNot { it.zip == key } }
+        // Not `it - key`: a Path is an Iterable of its parts, so that would remove the parts.
+        _loaded.update { map -> map.filterKeys { it != key } }
+    }
+
+    /** [zip]'s window has opened its report: its raw text windows read [report]. Ignored once the window has closed. */
+    fun reportLoaded(zip: Path, report: LoadedReport) {
+        val key = zip.toAbsolutePath().normalize()
+        _loaded.update { if (_open.value.any { o -> o.zip == key }) it + (key to report) else it }
     }
 
     /** Opens zip [entry] of [zip] in a raw text window at [at]; one already open moves there and comes forward. */

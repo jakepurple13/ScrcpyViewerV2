@@ -496,6 +496,51 @@ class NarrowWidthsTest {
         }
     }
 
+    // Bug report raw text window: its own window; Open in default app at every width, the jump list folding to a menu.
+
+    @Test
+    fun `Raw text window - Open in default app at every window width`() {
+        val dir = kotlin.io.path.createTempDirectory("raw-narrow")
+        val file = dir.resolve("bugreport.txt")
+        java.nio.file.Files.writeString(file, (1..2000).joinToString("\n") { "11-30 11:40:00.000  1000  1500  1500 I ActivityManager: line $it" })
+        val sections = listOf(com.programmersbox.scrcpyviewer.bugreport.Section("SYSTEM LOG", "logcat", 0, 100))
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob())
+        try {
+            for (window in windows) onEdt {
+                val state = com.programmersbox.scrcpyviewer.ui.bugreport.RawTextState("bugreport.txt", scope) {
+                    com.programmersbox.scrcpyviewer.ui.bugreport.RawSource(file, sections)
+                }
+                val d = SceneDriver(ImageComposeScene(window, 640, Density(1f)) {
+                    ScrcpyViewerTheme(ThemeMode.Light) {
+                        CompositionLocalProvider(LocalReduceMotion provides true) {
+                            Surface {
+                                Box(Modifier.width(window.dp).height(640.dp)) {
+                                    com.programmersbox.scrcpyviewer.ui.bugreport.RawTextContent(state, onOpenExternally = {})
+                                }
+                            }
+                        }
+                    }
+                })
+                try {
+                    var waited = 0
+                    while (state.index.value == null && waited++ < 400) {
+                        d.frames(2)
+                        Thread.sleep(5)
+                    }
+                    d.frames(60)
+                    check(d, "Open in default app", window, "Raw text at $window")
+                    d.assertPrimary("Find", window, "Raw text at $window")
+                } finally {
+                    d.scene.close()
+                    state.close()
+                }
+            }
+        } finally {
+            scope.cancel()
+            dir.toFile().deleteRecursively()
+        }
+    }
+
     // Settings › Privacy: the switches, the recent events (open) and the ID with its Reset ID button.
 
     @Test

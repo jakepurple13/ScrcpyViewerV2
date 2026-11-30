@@ -135,6 +135,23 @@ class BugReportFile private constructor(
             }
         }
 
+        /**
+         * Zip entry [name] of [zip] as a file in [dir] under its file name, copied out unless it is already there
+         * (through a `.part` file, so a copy cut short is never taken for a whole one). Throws if there is no such entry.
+         */
+        suspend fun extractOnce(zip: Path, name: String, dir: Path): Path = withContext(Dispatchers.IO) {
+            val target = dir.resolve(name.substringAfterLast('/'))
+            if (target.exists()) return@withContext target
+            dir.createDirectories()
+            ZipFile(zip.toFile()).use { zf ->
+                val entry = zf.getEntry(name) ?: throw NoSuchElementException("No entry $name in ${zip.fileName}")
+                val part = dir.resolve(target.fileName.toString() + ".part")
+                zf.getInputStream(entry).use { Files.copy(it, part, StandardCopyOption.REPLACE_EXISTING) }
+                Files.move(part, target, StandardCopyOption.REPLACE_EXISTING)
+            }
+            target
+        }
+
         /** The name of [zip]'s folder in the cache: its path and modified time, hashed. Throws if [zip] is gone. */
         internal fun cacheKey(zip: Path): String {
             val id = "${zip.toAbsolutePath().normalize()}|${zip.getLastModifiedTime().toMillis()}"

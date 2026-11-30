@@ -149,7 +149,23 @@ class BugReportWindowsTest {
     }
 
     @Test
-    fun eachNewWindowTakesTheNextCascadeStepEvenAfterOneCloses() = runBlocking<Unit> {
+    fun aLoadedReportIsKnownToItsRawWindowsUntilItCloses() = runBlocking<Unit> {
+        val w = windows()
+        val zip = report("loaded.zip")
+        val info = LoadedReport("Galaxy A15 5G", "bugreport-x.txt", dir.resolve("cache/bugreport-x.txt"), emptyList())
+        // Not open: nothing to remember it for.
+        w.reportLoaded(zip, info)
+        assertTrue(w.loaded.value.isEmpty())
+        w.open(zip)
+        w.open.await { it.isNotEmpty() }
+        w.reportLoaded(dir.resolve("./loaded.zip"), info)
+        assertEquals(mapOf(zip to info), w.loaded.value)
+        w.close(zip)
+        assertTrue(w.loaded.value.isEmpty())
+    }
+
+    @Test
+    fun eachNewWindowTakesTheNextCascadeStepEvenAfterOneCloses()= runBlocking<Unit> {
         val w = windows()
         val a = report("a.zip")
         val b = report("b.zip")
