@@ -230,8 +230,18 @@ class BugReportJobs(
         val me = currentCoroutineContext()[Job]
         synchronized(lock) {
             if (running[serial] !== me) return
-            _jobs.update { jobs -> jobs[serial]?.let { jobs + (serial to it.copy(state = state)) } ?: jobs }
+            _jobs.update { jobs -> jobs[serial]?.let { jobs + (serial to it.copy(state = state.notBehind(it.state))) } ?: jobs }
         }
+    }
+
+    /**
+     * Collecting never moves back: the phone can raise its PROGRESS total mid-run (a Samsung went 5000 -> 7184), which
+     * would drop the fraction. Each job keeps the most it has shown, so every bar, ring and tile only moves forward.
+     */
+    private fun JobState.notBehind(shown: JobState): JobState {
+        if (this !is JobState.Collecting || shown !is JobState.Collecting) return this
+        val before = shown.fraction ?: return this
+        return if (fraction == null || fraction < before) shown else this
     }
 
     private companion object {

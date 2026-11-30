@@ -24,6 +24,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalDensity
 import com.programmersbox.scrcpyviewer.ui.navigation.RailIndicator
 import androidx.compose.foundation.layout.Box
@@ -32,6 +37,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
@@ -123,12 +129,25 @@ import androidx.compose.material3.SnackbarResult
 import com.programmersbox.scrcpyviewer.emulator.EmulatorLauncher
 import com.programmersbox.scrcpyviewer.ui.common.openExternally
 import com.programmersbox.scrcpyviewer.ui.devices.emulators.EmulatorsViewModel
+import com.programmersbox.scrcpyviewer.bugreport.BugReportJobs
+import com.programmersbox.scrcpyviewer.bugreport.BugReportWindows
+import com.programmersbox.scrcpyviewer.bugreport.JobState
+import com.programmersbox.scrcpyviewer.ui.bugreport.CANCELLED_MESSAGE
+import com.programmersbox.scrcpyviewer.ui.bugreport.ReportsRailRing
+import com.programmersbox.scrcpyviewer.ui.bugreport.ReportsScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.TakeReportDialogHost
+import com.programmersbox.scrcpyviewer.ui.bugreport.TakeReportDialogState
+import com.programmersbox.scrcpyviewer.ui.bugreport.finishedMessage
+import com.programmersbox.scrcpyviewer.ui.bugreport.railProgress
+import com.programmersbox.scrcpyviewer.ui.common.onPickerThread
+import com.programmersbox.scrcpyviewer.ui.common.rememberPickerGuard
 
 private val TopLevelRoute.label: String
     get() = when (this) {
         TopLevelRoute.Devices -> "Devices"
         TopLevelRoute.Presets -> "Presets"
         TopLevelRoute.Actions -> "Actions"
+        TopLevelRoute.Reports -> "Reports"
         TopLevelRoute.Settings -> "Settings"
     }
 
@@ -137,6 +156,7 @@ private val TopLevelRoute.icon: ImageVector
         TopLevelRoute.Devices -> Icons.Filled.PhoneAndroid
         TopLevelRoute.Presets -> Icons.Filled.Tune
         TopLevelRoute.Actions -> Icons.Filled.Bolt
+        TopLevelRoute.Reports -> Icons.Filled.BugReport
         TopLevelRoute.Settings -> Icons.Filled.Settings
     }
 
@@ -172,8 +192,20 @@ private fun SettingsBadge(visible: Boolean, pulse: Boolean) {
 
 private const val BADGE_PULSE_MILLIS = 700
 
+/**
+ * [reportsRunning]: a bug report is being taken, so the Reports item shows a ring at [reportsProgress] (spinning when
+ * null). [onReportsBounds] gets the Reports icon's window bounds, for the take-report dialog to shrink into.
+ */
 @Composable
-internal fun Rail(navigator: TopLevelNavigator, settingsBadge: Boolean, windowWidth: Dp, settingsBadgePulse: Boolean = false) {
+internal fun Rail(
+    navigator: TopLevelNavigator,
+    settingsBadge: Boolean,
+    windowWidth: Dp,
+    settingsBadgePulse: Boolean = false,
+    reportsRunning: Boolean = false,
+    reportsProgress: Float? = null,
+    onReportsBounds: (Rect) -> Unit = {},
+) {
     val showLabels = railShowsLabels(windowWidth)
     val reduceMotion = LocalReduceMotion.current
     val railWidth by animateDpAsState(if (showLabels) 80.dp else 60.dp, if (reduceMotion) tween(120) else layoutSpring())
@@ -230,10 +262,26 @@ internal fun Rail(navigator: TopLevelNavigator, settingsBadge: Boolean, windowWi
                 NavigationRailItem(
                     selected = route == selected,
                     onClick = { navigator.select(route) },
+                    // The item clears its icon's semantics, so the ring's progress is told on the item itself.
+                    modifier = if (route == TopLevelRoute.Reports && reportsRunning) {
+                        Modifier.semantics {
+                            progressBarRangeInfo = reportsProgress?.let { ProgressBarRangeInfo(it, 0f..1f) } ?: ProgressBarRangeInfo.Indeterminate
+                        }
+                    } else {
+                        Modifier
+                    },
                     icon = {
                         if (route == TopLevelRoute.Settings) {
                             BadgedBox(badge = { SettingsBadge(settingsBadge, settingsBadgePulse) }) {
                                 Icon(route.icon, contentDescription = route.label, modifier = icon)
+                            }
+                        } else if (route == TopLevelRoute.Reports) {
+                            BadgedBox(badge = { ReportsRailRing(reportsRunning, reportsProgress) }) {
+                                Icon(
+                                    route.icon,
+                                    contentDescription = route.label,
+                                    modifier = icon.onGloballyPositioned { onReportsBounds(it.boundsInWindow()) },
+                                )
                             }
                         } else {
                             Icon(route.icon, contentDescription = route.label, modifier = icon)
@@ -281,6 +329,8 @@ fun App(
     actionsNavigation: ActionsNavigation = koinInject(),
     mainWindowRequests: MainWindowRequests = koinInject(),
     inbox: ActionInbox = koinInject(),
+    bugReportJobs: BugReportJobs = koinInject(),
+    bugReportWindows: BugReportWindows = koinInject(),
     snackbar: SnackbarHostState = remember { SnackbarHostState() },
 ) {
     val update by updateViewModel.state.collectAsStateWithLifecycle()
@@ -334,6 +384,28 @@ fun App(
     LaunchedEffect(mainWindowRequests, navigator) {
         mainWindowRequests.requests.collect { request -> request.route?.let(navigator::select) }
     }
+    // Bug reports: jobs from any entry point, the open windows and Recent, and the dialog for one started here.
+    val reportJobs by bugReportJobs.jobs.collectAsStateWithLifecycle()
+    val openReports by bugReportWindows.open.collectAsStateWithLifecycle()
+    val recentReports by bugReportWindows.recent.collectAsStateWithLifecycle()
+    val reportDialog = remember { TakeReportDialogState() }
+    val reportPicker = rememberPickerGuard()
+    LaunchedEffect(mainWindowRequests, reportDialog) { mainWindowRequests.bugReportDialogs.collect(reportDialog::show) }
+    // A file that isn't a report, or a job that ended: said in this window whichever screen is up.
+    LaunchedEffect(bugReportWindows) { bugReportWindows.errors.collect { snackbar.showSnackbar(it) } }
+    LaunchedEffect(bugReportJobs) {
+        bugReportJobs.finished.collect { job ->
+            val message = finishedMessage(job) ?: return@collect
+            // A failure carries its reason; give it time to be read.
+            snackbar.showSnackbar(message, duration = if (job.state is JobState.Failed) SnackbarDuration.Long else SnackbarDuration.Short)
+        }
+    }
+    val cancelReport: (String) -> Unit = { serial ->
+        bugReportJobs.cancel(serial)
+        scope.launch { snackbar.showSnackbar(CANCELLED_MESSAGE) }
+    }
+    // The ring leaves out the job whose dialog is up; "Keep working" hands it over and the ring scales in.
+    val railReportJobs = reportJobs.values.filter { it.serial != reportDialog.coveredSerial }
     // Downloading and Installing show it even after "Later", since the user started them.
     val inProgress = (update.state as? UpdateState.Downloading)?.background == false ||
         update.state is UpdateState.Installing
@@ -369,6 +441,9 @@ fun App(
                         windowWidth = windowWidth,
                         // A background download breathes the badge until it is Ready.
                         settingsBadgePulse = (update.state as? UpdateState.Downloading)?.background == true,
+                        reportsRunning = railReportJobs.isNotEmpty(),
+                        reportsProgress = railProgress(railReportJobs),
+                        onReportsBounds = { reportDialog.railBounds = it },
                     )
                     Box(Modifier.fillMaxSize()) {
                         TopLevelNavDisplay(navigator) { route ->
@@ -400,6 +475,21 @@ fun App(
                                     panes = actionsPanes
                                 )
 
+                                TopLevelRoute.Reports -> ReportsScreen(
+                                    jobs = reportJobs,
+                                    open = openReports,
+                                    recent = recentReports,
+                                    onOpenFile = {
+                                        reportPicker.launch(scope) {
+                                            onPickerThread { nativeDialogs.open("Open bug report", listOf("zip"), multiple = false) }
+                                                .firstOrNull()?.let { bugReportWindows.open(it) }
+                                        }
+                                    },
+                                    onOpen = { bugReportWindows.open(it) },
+                                    onFocus = { bugReportWindows.open(it) },
+                                    onCancel = cancelReport,
+                                )
+
                                 TopLevelRoute.Settings -> SettingsScreen(
                                     settingsViewModel,
                                     updateViewModel,
@@ -413,6 +503,7 @@ fun App(
                         )
                     }
                 }
+                TakeReportDialogHost(reportDialog, reportJobs, onCancel = cancelReport)
                 // Waits while the privacy prompt is open; the prompt opens only when this is not up.
                 if (updateDialogWanted && !privacyPromptOpen) {
                     UpdateDialog(

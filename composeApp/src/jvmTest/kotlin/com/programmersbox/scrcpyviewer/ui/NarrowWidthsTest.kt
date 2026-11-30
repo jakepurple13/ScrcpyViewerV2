@@ -464,6 +464,54 @@ class NarrowWidthsTest {
         }
     }
 
+    // Reports: a single list screen beside the rail; Open file… at every width, with a running job, open and recent rows.
+
+    @Test
+    fun `Reports - Open file at every window width`() {
+        val zip = Paths.get("/Users/me/Downloads/Scrcpy Vwr/Bug reports/dumpstate-2026-11-30-14-02-49.zip")
+        val jobs = mapOf(
+            "R5CX12GDWPZ" to com.programmersbox.scrcpyviewer.bugreport.BugReportJob(
+                "R5CX12GDWPZ", "Galaxy A15 5G", com.programmersbox.scrcpyviewer.bugreport.JobState.Collecting(0.42f),
+            ),
+        )
+        val open = listOf(
+            com.programmersbox.scrcpyviewer.bugreport.OpenReport(
+                zip, com.programmersbox.scrcpyviewer.bugreport.ReportSource.FromDevice,
+                com.programmersbox.scrcpyviewer.bugreport.ReportSection.Overview, null,
+            ),
+        )
+        val recent = listOf(zip, Paths.get("/Users/me/Desktop/bugreport-husky-AP4A.250205.002-2026-11-21-14-01-55.zip"))
+        for (window in windows) onEdt {
+            val content = window - RAIL
+            val info = object : WindowInfo {
+                override val isWindowFocused = true
+                override val containerSize get() = IntSize(window, 800)
+            }
+            val d = SceneDriver(ImageComposeScene(1280, 800, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                        Surface {
+                            Box(Modifier.width(content.dp).height(800.dp)) {
+                                com.programmersbox.scrcpyviewer.ui.bugreport.ReportsScreen(
+                                    jobs = jobs, open = open, recent = recent,
+                                    onOpenFile = {}, onOpen = {}, onFocus = {}, onCancel = {},
+                                )
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                check(d, "Open file…", content, "Reports at $window")
+                d.assertPrimary("Cancel", content, "Reports at $window")
+                d.assertPrimary("Collecting · 42%", content, "Reports at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
     // Bug report window: its own window (no rail), the sidebar at every width and Search whole report.
 
     @Test
@@ -602,7 +650,7 @@ class NarrowWidthsTest {
 
     @Test
     fun `the rail shows its text labels in a wide window and none in a narrow one`() {
-        val labels = listOf("Devices", "Presets", "Actions", "Settings")
+        val labels = listOf("Devices", "Presets", "Actions", "Reports", "Settings")
         val wide = railTexts(1000)
         assertTrue(labels.all { it in wide }, "wide: $labels in $wide")
         val narrow = railTexts(360)

@@ -7,6 +7,9 @@ import com.programmersbox.scrcpyviewer.adb.DeviceState
 import com.programmersbox.scrcpyviewer.adb.ProcessResult
 import com.programmersbox.scrcpyviewer.di.AppScope
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
@@ -285,6 +288,25 @@ class BugReportJobsTest {
         }
         assertTrue(process.destroyed)
         assertEquals(StartResult.Started, jobs.start(galaxy))
+    }
+
+    @Test
+    fun progressNeverMovesBackWhenThePhonesTotalGrows() = runBlocking<Unit> {
+        // A real Samsung raised its PROGRESS total mid-run (5000 -> 7184): the fraction keeps the most it has shown.
+        jobs.start(galaxy)
+        val stream = adb.stream("R5CX12GDWPZ")
+        stream.send("PROGRESS:4000/5000\n")
+        awaitState("R5CX12GDWPZ") { it == JobState.Collecting(0.8f) }
+        val seen = Collections.synchronizedList(mutableListOf<Float?>())
+        val watcher = launch(Dispatchers.Unconfined) {
+            jobs.jobs.collect { seen += (it["R5CX12GDWPZ"]?.state as? JobState.Collecting)?.fraction }
+        }
+        stream.send("PROGRESS:4100/7184\n")
+        delay(300)
+        stream.send("PROGRESS:7000/7184\n")
+        awaitState("R5CX12GDWPZ") { (it as? JobState.Collecting)?.fraction?.let { f -> f > 0.9f } == true }
+        watcher.cancel()
+        assertTrue(seen.filterNotNull().all { it >= 0.8f }, "never below 0.8: $seen")
     }
 
     @Test

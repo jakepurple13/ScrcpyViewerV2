@@ -18,4 +18,14 @@ class MainWindowRequests {
     fun show(route: TopLevelRoute? = null) {
         _requests.tryEmit(MainWindowRequest(route))
     }
+
+    private val _bugReportDialogs = MutableSharedFlow<String>(extraBufferCapacity = 8)
+
+    /** Serials of bug reports just started from the main window: App shows their take-report dialog. */
+    val bugReportDialogs: SharedFlow<String> = _bugReportDialogs.asSharedFlow()
+
+    /** Shows the take-report dialog for the job on [serial], started from the main window (device detail, ⋮ menu). */
+    fun showBugReportDialog(serial: String) {
+        _bugReportDialogs.tryEmit(serial)
+    }
 }
