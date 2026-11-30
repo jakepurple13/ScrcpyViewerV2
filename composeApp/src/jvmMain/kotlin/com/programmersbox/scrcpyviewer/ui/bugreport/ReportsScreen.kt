@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.bugreport.BugReportJob
 import com.programmersbox.scrcpyviewer.bugreport.JobState
 import com.programmersbox.scrcpyviewer.bugreport.OpenReport
+import com.programmersbox.scrcpyviewer.bugreport.ReportOrigin
 import com.programmersbox.scrcpyviewer.bugreport.ReportSource
 import com.programmersbox.scrcpyviewer.ui.common.AdaptiveRow
 import com.programmersbox.scrcpyviewer.ui.common.CLOSE_MILLIS
@@ -70,10 +71,14 @@ const val SAVED_MESSAGE = "Saved to Downloads › Scrcpy Vwr › Bug reports"
 /** The main window's toast when the user cancels a report. */
 const val CANCELLED_MESSAGE = "Bug report cancelled. Nothing was saved."
 
-/** The main window's toast for a finished job: where it was saved, or why it failed. Null for a job still running. */
+/**
+ * The main window's toast for a finished job: where it was saved, or why it failed. Null for a job still running, and
+ * for the failure of a job started from a mirror tile or the tray (said there).
+ */
 fun finishedMessage(job: BugReportJob): String? = when (val state = job.state) {
     is JobState.Done -> SAVED_MESSAGE
-    is JobState.Failed -> state.message
+    // A mirror tile's or the tray's job says its failure where it was started.
+    is JobState.Failed -> state.message.takeIf { job.origin == ReportOrigin.MainWindow }
     else -> null
 }
 

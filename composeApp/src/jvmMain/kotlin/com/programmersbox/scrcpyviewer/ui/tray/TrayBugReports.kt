@@ -3,6 +3,7 @@ package com.programmersbox.scrcpyviewer.ui.tray
 import com.programmersbox.scrcpyviewer.adb.Device
 import com.programmersbox.scrcpyviewer.bugreport.BugReportJob
 import com.programmersbox.scrcpyviewer.bugreport.JobState
+import com.programmersbox.scrcpyviewer.bugreport.ReportOrigin
 import com.programmersbox.scrcpyviewer.bugreport.StartResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -16,15 +17,15 @@ import kotlinx.coroutines.launch
 /**
  * Bug reports started from the tray popup, which can run with the main window closed (its snackbar would never say
  * why one failed). The popup row of a device shows [failures]: why its last tray-started report failed or was
- * refused, until the next one starts. [start] is `BugReportJobs.start`, [finished] its `finished`; the report window
- * opens on its own when one is done.
+ * refused, until the next one starts there. [start] is `BugReportJobs.start` (called with [ReportOrigin.Tray]),
+ * [finished] its `finished`: only jobs started here count, so a cancelled one (never emitted) leaves nothing behind
+ * and a later job started elsewhere never reports into the row. The report window opens on its own when one is done.
  */
 class TrayBugReports(
-    private val start: (Device) -> StartResult,
+    private val start: (Device, ReportOrigin) -> StartResult,
     finished: Flow<BugReportJob>,
     scope: CoroutineScope,
 ) {
-    private val started = MutableStateFlow<Set<String>>(emptySet())
     private val _failures = MutableStateFlow<Map<String, String>>(emptyMap())
     val failures: StateFlow<Map<String, String>> = _failures.asStateFlow()
 
@@ -32,8 +33,7 @@ class TrayBugReports(
         // Undispatched: subscribed before this returns, so a quick failure is not missed.
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             finished.collect { job ->
-                if (job.serial !in started.value) return@collect
-                started.update { it - job.serial }
+                if (job.origin != ReportOrigin.Tray) return@collect
                 val failed = job.state as? JobState.Failed ?: return@collect
                 _failures.update { it + (job.serial to failed.message) }
             }
@@ -42,11 +42,8 @@ class TrayBugReports(
 
     fun start(device: Device) {
         val serial = device.serial
-        when (val result = start.invoke(device)) {
-            StartResult.Started -> {
-                started.update { it + serial }
-                _failures.update { it - serial }
-            }
+        when (val result = start.invoke(device, ReportOrigin.Tray)) {
+            StartResult.Started -> _failures.update { it - serial }
             is StartResult.Refused -> _failures.update { it + (serial to result.message) }
         }
     }

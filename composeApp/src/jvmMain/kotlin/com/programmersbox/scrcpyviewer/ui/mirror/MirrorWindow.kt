@@ -591,7 +591,7 @@ fun MirrorWindow(
     // The Actions tab's Bug report tile: this device's job, "Opened" after it, a failure until the next one.
     val currentDevice by rememberUpdatedState(device)
     val reportTile = remember(serial) {
-        BugReportTileController(serial, bugReportJobs::start, bugReportJobs.finished, device = { currentDevice }, notify = ::notify)
+        BugReportTileController(serial, { d, origin -> bugReportJobs.start(d, origin) }, bugReportJobs.finished, device = { currentDevice }, notify = ::notify)
     }
     LaunchedEffect(reportTile) { reportTile.watch() }
     val reportJobs by bugReportJobs.jobs.collectAsState()

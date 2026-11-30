@@ -69,6 +69,7 @@ import com.programmersbox.scrcpyviewer.ui.mirror.DropOverlay
 import com.programmersbox.scrcpyviewer.ui.mirror.acceptAsCopy
 import com.programmersbox.scrcpyviewer.ui.mirror.dropPaths
 import com.programmersbox.scrcpyviewer.ui.mirror.readDragData
+import com.programmersbox.scrcpyviewer.ui.mirror.files.shortcutLabel
 import com.programmersbox.scrcpyviewer.ui.theme.OutlinedButton
 import java.nio.file.Path
 
@@ -101,9 +102,6 @@ internal fun shortJobStep(state: JobState, collecting: String): String = when (s
     is JobState.Failed -> "Failed"
     is JobState.Done -> "Opened"
 }
-
-/** The Open bug report shortcut as menus show it: "⌘⇧O" on macOS, "Ctrl+Shift+O" elsewhere. */
-fun openReportShortcutLabel(isMac: Boolean = Os.isMac): String = if (isMac) "⌘⇧O" else "Ctrl+Shift+O"
 
 /**
  * [event] is the Open bug report shortcut (⌘⇧O on macOS, Ctrl+Shift+O elsewhere), down or up: a window that opens the
@@ -174,7 +172,7 @@ fun MainMenuButton(
                 onClick = { open = false; onOpenReport() },
                 leadingIcon = { Icon(Icons.Outlined.FileOpen, contentDescription = null, Modifier.size(18.dp)) },
                 trailingIcon = {
-                    Text(openReportShortcutLabel(isMac), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(shortcutLabel("O", isMac, shift = true), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 },
             )
             Text(

@@ -112,16 +112,13 @@ import com.programmersbox.scrcpyviewer.ui.mirror.follow.InputFollowing
 import com.programmersbox.scrcpyviewer.bugreport.BugReportCacheDir
 import com.programmersbox.scrcpyviewer.bugreport.BugReportWindows
 import com.programmersbox.scrcpyviewer.bugreport.BugReportJobs
-import com.programmersbox.scrcpyviewer.adb.Device
 import com.programmersbox.scrcpyviewer.ui.bugreport.MainMenuButton
 import com.programmersbox.scrcpyviewer.ui.bugreport.isOpenReportKey
 import com.programmersbox.scrcpyviewer.ui.bugreport.takeBugReportInMainWindow
 import com.programmersbox.scrcpyviewer.ui.navigation.TopLevelRoute
 import com.programmersbox.scrcpyviewer.ui.tray.TrayBugReports
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.text.style.TextOverflow
 import com.programmersbox.scrcpyviewer.ui.bugreport.RawTextWindow
 import com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindow
 
@@ -150,7 +147,7 @@ fun main() {
     val bugReportCacheDir = koin.get<BugReportCacheDir>()
     val bugReportJobs = koin.get<BugReportJobs>()
     // Reports started from the tray popup; their failures show in its rows, since the main window may be closed.
-    val trayBugReports = TrayBugReports(bugReportJobs::start, bugReportJobs.finished, koin.get<AppScope>())
+    val trayBugReports = TrayBugReports({ d, origin -> bugReportJobs.start(d, origin) }, bugReportJobs.finished, koin.get<AppScope>())
     val telemetry = koin.get<Telemetry>().also {
         crashTelemetry.set(it)
         it.start()
@@ -279,13 +276,16 @@ fun main() {
             // Quitting with the overlay keeps the window up (dimmed while sessions close) until the overlay covers it;
             // the fade keeps it until it has faded; otherwise it goes at once, as it always has.
             visible = realVisible && (shuttingDown == null || (quit.keepsWindow && !quit.hidden) || !quit.faded),
-            titleBar = {
+            titleBar = { MainTitle() },
+            // The ⋮ menu: Open bug report…, Take bug report on each connected device, Settings….
+            titleBarEnd = {
                 val devices by mirrorController.devices.collectAsState()
-                MainTitle(
+                MainMenuButton(
                     devices,
                     onOpenReport = mainWindowRequests::openBugReportFile,
                     onTakeReport = { takeBugReportInMainWindow(bugReportJobs, it, mainWindowRequests) },
                     onSettings = { mainWindowRequests.show(TopLevelRoute.Settings) },
+                    modifier = Modifier.padding(horizontal = 6.dp),
                 )
             },
             minSize = MainWindowMinSize,
@@ -409,21 +409,18 @@ fun main() {
 }
 
 /**
- * The main window's custom title bar: app icon on Windows (macOS and Linux show none), then the name, and the ⋮ menu
- * (Open bug report…, Take bug report on each connected device, Settings…) at the end.
+ * The main window's custom title bar: app icon on Windows (macOS and Linux show none), then the name. As wide as its
+ * content, so the bar keeps it where it always was: at the start on macOS and Windows, centred on Linux. The ⋮ menu
+ * goes in the bar's end slot (AppWindow's `titleBarEnd`), outside this.
  */
 @Composable
-private fun MainTitle(devices: List<Device>, onOpenReport: () -> Unit, onTakeReport: (Device) -> Unit, onSettings: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+internal fun MainTitle() {
+    Row(verticalAlignment = Alignment.CenterVertically) {
         if (Os.isWindows) {
             Image(AppIcon.painter, contentDescription = null, Modifier.padding(start = 12.dp, end = 8.dp).size(16.dp))
         }
         // Neon themes light the app name up in the glow color.
-        Text(
-            appTitle(), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-            style = neonText(MaterialTheme.typography.titleSmall, MaterialTheme.colorScheme.primary),
-        )
-        MainMenuButton(devices, onOpenReport, onTakeReport, onSettings)
+        Text(appTitle(), style = neonText(MaterialTheme.typography.titleSmall, MaterialTheme.colorScheme.primary))
     }
 }
 

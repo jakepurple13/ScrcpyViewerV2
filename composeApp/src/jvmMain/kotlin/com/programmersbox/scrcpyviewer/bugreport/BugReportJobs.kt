@@ -48,7 +48,24 @@ sealed interface JobState {
     data class Done(val zip: Path) : JobState
 }
 
-data class BugReportJob(val serial: String, val deviceName: String, val state: JobState)
+/** Where a job was started: each place says a failure of its own jobs, so it is said once. */
+enum class ReportOrigin {
+    /** The main window (device detail, title bar menu, Reports screen): its snackbar. */
+    MainWindow,
+
+    /** A mirror window's Bug report tile: that window's toast and tile. */
+    MirrorTile,
+
+    /** The tray popup, which works with the main window closed: its device row. */
+    Tray,
+}
+
+data class BugReportJob(
+    val serial: String,
+    val deviceName: String,
+    val state: JobState,
+    val origin: ReportOrigin = ReportOrigin.MainWindow,
+)
 
 /** `bugreportz` arrived in Android 7 (SDK 24). */
 const val BUG_REPORT_MIN_SDK = 24
@@ -85,15 +102,15 @@ class BugReportJobs(
     private val _finished = MutableSharedFlow<BugReportJob>(replay = 0, extraBufferCapacity = 16)
     val finished: SharedFlow<BugReportJob> = _finished.asSharedFlow()
 
-    fun start(device: Device): StartResult {
+    fun start(device: Device, origin: ReportOrigin = ReportOrigin.MainWindow): StartResult {
         val name = deviceTitle(device)
         if (bugReportSdkTooOld(device.info?.sdk)) return StartResult.Refused(BUG_REPORT_SDK_REASON)
         val serial = device.serial
         synchronized(lock) {
             if (serial in running) return StartResult.Refused("A bug report is already running on $name")
-            val job = scope.launch(start = CoroutineStart.LAZY) { run(serial, name) }
+            val job = scope.launch(start = CoroutineStart.LAZY) { run(serial, name, origin) }
             running[serial] = job
-            _jobs.update { it + (serial to BugReportJob(serial, name, JobState.Collecting(null))) }
+            _jobs.update { it + (serial to BugReportJob(serial, name, JobState.Collecting(null), origin)) }
             job.invokeOnCompletion {
                 synchronized(lock) {
                     if (running[serial] === job) {
@@ -115,7 +132,7 @@ class BugReportJobs(
         }
     }
 
-    private suspend fun run(serial: String, name: String) {
+    private suspend fun run(serial: String, name: String, origin: ReportOrigin) {
         // The zip once it is (being) moved into the save folder. A cancel from then on deletes it: no Done, no file.
         // Any resume after a cancel can throw (even out of a NonCancellable withContext), so this is caught here.
         val moved = AtomicReference<Path?>(null)
@@ -130,7 +147,7 @@ class BugReportJobs(
             moved.get()?.let { zip -> withContext(NonCancellable + Dispatchers.IO) { runCatching { Files.deleteIfExists(zip) } } }
             throw e
         }
-        _finished.emit(BugReportJob(serial, name, end))
+        _finished.emit(BugReportJob(serial, name, end, origin))
     }
 
     private suspend fun capture(serial: String, name: String, moved: AtomicReference<Path?>): JobState {

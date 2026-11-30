@@ -113,6 +113,11 @@ fun NucleusApplicationScope.AppWindow(
     /** Whether the OS asks for less motion, read once as the window opens. */
     reduceMotion: Boolean = remember { systemReducesMotion() },
     titleBar: @Composable AppTitleBarScope.() -> Unit,
+    /**
+     * Laid out at the bar's end, inside any trailing window controls (Windows; Linux with its buttons on the right),
+     * and kept out of [titleBar]'s room, so [titleBar] keeps its place (start, or centred on Linux). Null: none.
+     */
+    titleBarEnd: (@Composable AppTitleBarScope.() -> Unit)? = null,
     content: @Composable NucleusDecoratedWindowScope.() -> Unit,
 ) {
     val reveal = rememberThemeRevealState(theme)
@@ -153,6 +158,16 @@ fun NucleusApplicationScope.AppWindow(
                                 if (desktopBlur) ClearWindowRoot else Modifier,
                                 style = titleBarStyle(bar, titleBarHeight),
                             ) {
+                                // Declared before the slot's end marker: Nucleus places End items from the edge in
+                                // declaration order (window controls first), so the marker lands inside this one and
+                                // the slot is narrowed by it too.
+                                if (titleBarEnd != null) {
+                                    Box(Modifier.align(Alignment.End)) {
+                                        CompositionLocalProvider(LocalContentColor provides bar.content) {
+                                            CustomTitleBarScope.titleBarEnd()
+                                        }
+                                    }
+                                }
                                 BoundedSlot {
                                     CompositionLocalProvider(LocalContentColor provides bar.content) {
                                         CustomTitleBarScope.titleBar()

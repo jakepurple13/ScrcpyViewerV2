@@ -364,8 +364,8 @@ private fun Details(device: PopupDevice, state: TrayPopupUiState, sendOpen: Bool
 
 /**
  * The row's bug button: takes a bug report on [device]. While one runs a ring around it fills with its progress (it
- * scales in and out; fades under reduce motion) and taps do nothing. Off, with the reason, on a phone older than
- * Android 7.
+ * scales in and out; fades under reduce motion) and taps do nothing. Off for a device adb doesn't list as ready, and,
+ * with the reason, for a phone older than Android 7.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -385,7 +385,7 @@ private fun BugReportButton(device: PopupDevice, report: PopupBugReport?, onClic
             ) {
                 JobRing(running?.progress ?: lastProgress[0], size = 32.dp, stroke = 2.dp, color = MaterialTheme.colorScheme.primary)
             }
-            IconButton(onClick = onClick, enabled = !tooOld && running == null, modifier = Modifier.size(32.dp)) {
+            IconButton(onClick = onClick, enabled = device.canTakeBugReport && running == null, modifier = Modifier.size(32.dp)) {
                 Icon(Icons.Outlined.BugReport, contentDescription = "Take bug report", Modifier.size(18.dp))
             }
         }

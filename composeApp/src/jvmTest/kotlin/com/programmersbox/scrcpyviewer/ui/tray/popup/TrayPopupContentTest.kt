@@ -383,6 +383,25 @@ class TrayPopupContentTest {
     }
 
     @Test
+    fun `the bug button needs a ready device, like the device detail`() {
+        fun bugButtonEnabled(device: PopupDevice): Boolean {
+            var enabled = false
+            scene(state(device)) {
+                val button = assertNotNull(
+                    nodes().lastOrNull { n -> SemanticsActions.OnClick in n.config && n.children.any { c -> c.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Take bug report") == true } },
+                    "no bug button",
+                )
+                enabled = SemanticsProperties.Disabled !in button.config
+            }
+            return enabled
+        }
+        assertTrue(bugButtonEnabled(tablet))
+        // A mirror whose phone adb no longer lists as ready (here: unauthorized).
+        assertTrue(!bugButtonEnabled(pixel.copy(rawState = "unauthorized", ready = false)))
+        assertTrue(!bugButtonEnabled(tablet.copy(sdk = 23)), "too old")
+    }
+
+    @Test
     fun `a running report rings the bug button and says its step`() =
         scene(state(pixel) { copy(bugReports = mapOf("PIX1" to PopupBugReport.Running("Bug report · 42%", 0.42f))) }) {
             assertTrue(has("Bug report · 42%"), "texts ${allTexts()}")

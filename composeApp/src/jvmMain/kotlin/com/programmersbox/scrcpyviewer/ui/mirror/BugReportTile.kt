@@ -8,6 +8,7 @@ import com.programmersbox.scrcpyviewer.adb.Device
 import com.programmersbox.scrcpyviewer.bugreport.BUG_REPORT_SDK_REASON
 import com.programmersbox.scrcpyviewer.bugreport.BugReportJob
 import com.programmersbox.scrcpyviewer.bugreport.JobState
+import com.programmersbox.scrcpyviewer.bugreport.ReportOrigin
 import com.programmersbox.scrcpyviewer.bugreport.StartResult
 import com.programmersbox.scrcpyviewer.bugreport.bugReportSdkTooOld
 import com.programmersbox.scrcpyviewer.ui.bugreport.jobProgress
@@ -49,14 +50,15 @@ fun bugReportTile(job: BugReportJob?, sdk: Int?, failure: String?, opened: Boole
 
 /**
  * The mirror window's Bug report tile for [serial]: [take] starts a job on [device] ([start] is
- * `BugReportJobs.start`; a refusal goes to [notify]); [watch] follows [finished] for this device. A report that
- * opened shows "Opened" for [TILE_OPENED_MILLIS]; a failure shows on the tile until the next job, and a job started
- * here also says it through [notify] (the window's toast). Snapshot state, written on the UI thread.
+ * `BugReportJobs.start`, called with [ReportOrigin.MirrorTile]; a refusal goes to [notify]); [watch] follows
+ * [finished] for this device. A report that opened shows "Opened" for [TILE_OPENED_MILLIS]; a failure shows on the
+ * tile until the next job, and a mirror tile's job also says it through [notify] (the window's toast). A cancelled
+ * job is never emitted, so it leaves nothing behind. Snapshot state, written on the UI thread.
  */
 @Stable
 class BugReportTileController(
     private val serial: String,
-    private val start: (Device) -> StartResult,
+    private val start: (Device, ReportOrigin) -> StartResult,
     private val finished: Flow<BugReportJob>,
     private val device: () -> Device?,
     private val notify: (String) -> Unit,
@@ -67,16 +69,12 @@ class BugReportTileController(
     var opened by mutableStateOf(false)
         private set
 
-    // A job this tile started is running: its failure is said in a toast too.
-    private var startedHere = false
-
     fun take() {
         val d = device() ?: return
-        when (val result = start(d)) {
+        when (val result = start(d, ReportOrigin.MirrorTile)) {
             StartResult.Started -> {
                 failure = null
                 opened = false
-                startedHere = true
             }
             is StartResult.Refused -> notify(result.message)
         }
@@ -98,11 +96,11 @@ class BugReportTileController(
                 }
                 is JobState.Failed -> {
                     failure = state.message
-                    if (startedHere) notify(state.message)
+                    // A job from this tile (one mirror window per device) is toasted here; the main window skips it.
+                    if (job.origin == ReportOrigin.MirrorTile) notify(state.message)
                 }
                 else -> Unit
             }
-            startedHere = false
         }
     }
 }

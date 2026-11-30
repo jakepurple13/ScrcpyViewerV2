@@ -3,6 +3,7 @@ package com.programmersbox.scrcpyviewer.ui.tray.popup
 import com.programmersbox.scrcpyviewer.adb.Device
 import com.programmersbox.scrcpyviewer.adb.DeviceState
 import com.programmersbox.scrcpyviewer.bugreport.BugReportJob
+import com.programmersbox.scrcpyviewer.bugreport.bugReportSdkTooOld
 import com.programmersbox.scrcpyviewer.ui.bugreport.jobProgress
 import com.programmersbox.scrcpyviewer.ui.bugreport.shortJobStep
 import com.programmersbox.scrcpyviewer.ui.mirror.follow.FollowState
@@ -10,8 +11,21 @@ import com.programmersbox.scrcpyviewer.ui.mirror.follow.FollowState
 /** What a device row in the menu bar popup shows. */
 enum class PopupStatus { Mirroring, Ready, Unauthorized, Offline, Other }
 
-/** [sdk] is the phone's Android SDK, when adb has told it (a phone older than Android 7 can't take a bug report). */
-data class PopupDevice(val serial: String, val title: String, val status: PopupStatus, val rawState: String, val sdk: Int? = null)
+/**
+ * [sdk] is the phone's Android SDK, when adb has told it (a phone older than Android 7 can't take a bug report).
+ * [ready]: adb lists it as `device` (a mirror can outlive that), so it can take a bug report.
+ */
+data class PopupDevice(
+    val serial: String,
+    val title: String,
+    val status: PopupStatus,
+    val rawState: String,
+    val sdk: Int? = null,
+    val ready: Boolean = status == PopupStatus.Ready || status == PopupStatus.Mirroring,
+) {
+    /** The same rule as the device detail and the ⋮ menu (`canTakeBugReport`). */
+    val canTakeBugReport: Boolean get() = ready && !bugReportSdkTooOld(sdk)
+}
 
 /** A device's bug report in the popup. */
 sealed interface PopupBugReport {
@@ -41,8 +55,8 @@ fun popupDevices(devices: List<Device>, mirroring: Set<String>, title: (Device) 
             device.state == DeviceState.Offline -> PopupStatus.Offline
             else -> PopupStatus.Other
         }
-        PopupDevice(device.serial, title(device), status, device.rawState, device.info?.sdk)
-    } + mirroring.filter { it !in listed }.map { PopupDevice(it, it, PopupStatus.Mirroring, "") }
+        PopupDevice(device.serial, title(device), status, device.rawState, device.info?.sdk, ready = device.state == DeviceState.Device)
+    } + mirroring.filter { it !in listed }.map { PopupDevice(it, it, PopupStatus.Mirroring, "", ready = false) }
 }
 
 /**

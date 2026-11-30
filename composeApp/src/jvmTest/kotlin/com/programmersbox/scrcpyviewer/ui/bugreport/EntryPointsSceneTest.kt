@@ -29,6 +29,7 @@ import com.programmersbox.scrcpyviewer.adb.DeviceState
 import com.programmersbox.scrcpyviewer.bugreport.BUG_REPORT_SDK_REASON
 import com.programmersbox.scrcpyviewer.bugreport.BugReportJob
 import com.programmersbox.scrcpyviewer.bugreport.JobState
+import com.programmersbox.scrcpyviewer.bugreport.ReportOrigin
 import com.programmersbox.scrcpyviewer.bugreport.StartResult
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
@@ -40,6 +41,7 @@ import com.programmersbox.scrcpyviewer.ui.mirror.BugReportTileState
 import com.programmersbox.scrcpyviewer.ui.mirror.QuickActionEvent
 import com.programmersbox.scrcpyviewer.ui.mirror.QuickActionsUiState
 import com.programmersbox.scrcpyviewer.ui.mirror.bugReportTile
+import com.programmersbox.scrcpyviewer.ui.mirror.files.shortcutLabel
 import com.programmersbox.scrcpyviewer.ui.onEdt
 import com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme
 import com.programmersbox.scrcpyviewer.ui.theme.ThemeMode
@@ -224,12 +226,25 @@ class EntryPointsSceneTest {
     }
 
     @Test
+    fun `the main window leaves the failures of tile and tray jobs to them`() {
+        val failed = BugReportJob("S", "Pixel", JobState.Failed("Pixel disconnected. The bug report stopped."))
+        assertEquals("Pixel disconnected. The bug report stopped.", finishedMessage(failed))
+        assertNull(finishedMessage(failed.copy(origin = ReportOrigin.MirrorTile)))
+        assertNull(finishedMessage(failed.copy(origin = ReportOrigin.Tray)))
+        // Where a report was saved is said whoever started it.
+        assertEquals(SAVED_MESSAGE, finishedMessage(failed.copy(state = JobState.Done(Paths.get("a.zip")), origin = ReportOrigin.Tray)))
+    }
+
+    @Test
     fun `the tile shows Opened for a second and a half, and a failure it started as a toast`() = runTest {
         val finished = MutableSharedFlow<BugReportJob>(extraBufferCapacity = 4)
         val toasts = mutableListOf<String>()
         val phone = device("S", 34)
         var result: StartResult = StartResult.Started
-        val tile = BugReportTileController("S", start = { result }, finished = finished, device = { phone }, notify = { toasts += it })
+        val origins = mutableListOf<ReportOrigin>()
+        val tile = BugReportTileController(
+            "S", start = { _, origin -> origins += origin; result }, finished = finished, device = { phone }, notify = { toasts += it },
+        )
         val watcher = launch { tile.watch() }
         runCurrent()
         finished.emit(BugReportJob("S", "Pixel", JobState.Done(Paths.get("a.zip"))))
@@ -247,10 +262,20 @@ class EntryPointsSceneTest {
         assertEquals(emptyList(), toasts)
 
         tile.take()
+        assertEquals(listOf(ReportOrigin.MirrorTile), origins)
         assertNull(tile.failure, "a new job clears the failure")
-        finished.emit(BugReportJob("S", "Pixel", JobState.Failed("Pixel disconnected. The bug report stopped.")))
+        finished.emit(BugReportJob("S", "Pixel", JobState.Failed("Pixel disconnected. The bug report stopped."), ReportOrigin.MirrorTile))
         runCurrent()
         assertEquals(listOf("Pixel disconnected. The bug report stopped."), toasts)
+
+        // A tile job that was cancelled is never emitted; a later job started in the main window fails: no toast.
+        tile.take()
+        finished.emit(BugReportJob("S", "Pixel", JobState.Failed("later"), ReportOrigin.MainWindow))
+        runCurrent()
+        assertEquals(listOf("Pixel disconnected. The bug report stopped."), toasts)
+        assertEquals("later", tile.failure)
+        finished.emit(BugReportJob("S", "Pixel", JobState.Failed("Pixel disconnected. The bug report stopped."), ReportOrigin.MirrorTile))
+        runCurrent()
 
         result = StartResult.Refused("A bug report is already running on Pixel")
         tile.take()
@@ -284,7 +309,7 @@ class EntryPointsSceneTest {
             more.config[SemanticsActions.OnClick].action?.invoke()
             frames(20)
             val t = texts()
-            assertTrue("Open bug report…" in t && "⌘⇧O" in t, "texts $t")
+            assertTrue("Open bug report…" in t && "⇧⌘O" in t, "texts $t")
             assertTrue("Take bug report on" in t)
             assertTrue("Galaxy A15 5G" in t && "Pixel 8" in t, "connected devices listed: $t")
             assertFalse("Locked" in t, "an unauthorized phone is not listed")
@@ -295,9 +320,47 @@ class EntryPointsSceneTest {
     }
 
     @Test
-    fun `the shortcut is Cmd Shift O on macOS and Ctrl Shift O elsewhere`() {
-        assertEquals("⌘⇧O", openReportShortcutLabel(isMac = true))
-        assertEquals("Ctrl+Shift+O", openReportShortcutLabel(isMac = false))
+    fun `the main title wraps its name, so a centring bar keeps it centred on Linux`() {
+        // Nucleus places the title slot centred on Linux only when it is narrower than the bar (TitleBarLayoutPolicy:
+        // a centre child wider than the room left by the window controls is not placed at all). The ⋮ is in the bar's
+        // end slot, so the title slot is just the name, as before.
+        scene(width = 800, content = {
+            Box(Modifier.width(800.dp), contentAlignment = androidx.compose.ui.Alignment.TopCenter) {
+                com.programmersbox.scrcpyviewer.MainTitle()
+            }
+        }) {
+            val name = assertNotNull(nodes().firstOrNull { it.texts().any { t -> t.startsWith("Scrcpy Vwr") } }, "texts ${texts()}")
+            val b = name.boundsInRoot
+            assertTrue(b.width < 400f, "the title is as wide as its name: $b")
+            assertEquals(400f, b.center.x, 1f, "the name's centre is the row's centre")
+            assertTrue(nodes().none { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Menu") == true })
+        }
+    }
+
+    @Test
+    fun `the shortcut is Shift Cmd O on macOS and Ctrl Shift O elsewhere`() {
+        // The app's menu label helper, as the Files menus use it.
+        assertEquals("⇧⌘O", shortcutLabel("O", isMac = true, shift = true))
+        assertEquals("Ctrl+Shift+O", shortcutLabel("O", isMac = false, shift = true))
+        var label = ""
+        onEdt {
+            val d = SceneDriver(ImageComposeScene(400, 400, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true) {
+                        MainMenuButton(emptyList(), {}, {}, {}, isMac = false)
+                    }
+                }
+            })
+            try {
+                d.frames(5)
+                d.nodes().first { SemanticsActions.OnClick in it.config }.config[SemanticsActions.OnClick].action?.invoke()
+                d.frames(20)
+                label = d.texts().first { it.startsWith("Ctrl") }
+            } finally {
+                d.scene.close()
+            }
+        }
+        assertEquals("Ctrl+Shift+O", label, "the menu shows the Windows / Linux label off macOS")
         fun key(meta: Boolean = false, ctrl: Boolean = false, shift: Boolean = true, k: Key = Key.O) =
             KeyEvent(k, KeyEventType.KeyDown, isMetaPressed = meta, isCtrlPressed = ctrl, isShiftPressed = shift)
         assertTrue(isOpenReportKey(key(meta = true), isMac = true))
