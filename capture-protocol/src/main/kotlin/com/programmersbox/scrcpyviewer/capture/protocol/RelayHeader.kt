@@ -18,6 +18,9 @@ const val CONTROL_SOCKET = "scrcpyvwr_capture_control"
 const val HEARTBEAT_MS = 1_000
 const val HEARTBEAT_TIMEOUT_MS = 5_000
 
+/** Longest control line [readControl] accepts, in bytes (the socket is reachable by any local app). */
+const val MAX_CONTROL_LINE = 64 * 1024
+
 private val MAGIC = byteArrayOf('S'.code.toByte(), 'V'.code.toByte(), 'R'.code.toByte(), '1'.code.toByte())
 private const val RELAY_VERSION = 1
 

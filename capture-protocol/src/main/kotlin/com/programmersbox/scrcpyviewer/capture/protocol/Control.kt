@@ -3,6 +3,7 @@ package com.programmersbox.scrcpyviewer.capture.protocol
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 
@@ -49,6 +50,7 @@ fun readControl(input: InputStream): ControlMessage? {
             break
         }
         if (b == '\n'.code) break
+        if (buf.size() >= MAX_CONTROL_LINE) throw IOException("control line too long")
         buf.write(b)
     }
     return json.decodeFromString(ControlMessage.serializer(), buf.toString("UTF-8"))

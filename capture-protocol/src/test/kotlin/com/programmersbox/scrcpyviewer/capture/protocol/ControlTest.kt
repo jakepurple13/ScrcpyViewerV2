@@ -41,6 +41,14 @@ class ControlTest {
     }
 
     @Test
+    fun overlongLineThrows() {
+        val e = kotlin.test.assertFailsWith<java.io.IOException> {
+            readControl(ByteArrayInputStream(ByteArray(MAX_CONTROL_LINE + 1) { 'a'.code.toByte() }))
+        }
+        assertEquals("control line too long", e.message)
+    }
+
+    @Test
     fun constants() {
         assertEquals(8899, RELAY_DEVICE_PORT)
         assertEquals(8898, RELAY_UPSTREAM_PORT)
