@@ -5,6 +5,7 @@ import com.programmersbox.scrcpyviewer.BuildInfo
 import com.programmersbox.scrcpyviewer.adb.ProcessResult
 import com.programmersbox.scrcpyviewer.adb.ShellResult
 import com.programmersbox.scrcpyviewer.capture.protocol.companionVersionCode
+import com.programmersbox.scrcpyviewer.database.SuStyle
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Path
 import kotlin.test.Test
@@ -96,17 +97,54 @@ class CompanionInstallerTest {
     }
 
     @Test
-    fun reinstallUninstallsFirst() = runBlocking {
+    fun reinstallRemovesTheCaThenUninstallsThenInstalls() = runBlocking {
         val log = CommandLog()
-        val result = installer(1, log) { if (it.contains("install")) ProcessResult(0, "Success\n", "") else null }.reinstall()
-        assertEquals(InstallResult.Ok, result)
-        assertEquals(
-            listOf(
-                "adb -s R5CX uninstall com.programmersbox.scrcpyviewer.capture",
-                "adb -s R5CX install -r $apk",
-            ),
-            log.lines,
+        val result = installer(1, log) { if (it.contains("install")) ProcessResult(0, "Success\n", "") else null }
+            .reinstall(RootAccess.Su(SuStyle.DashC))
+        assertEquals(ReinstallResult(InstallResult.Ok, RootCaCleanup.Removed), result)
+        val remove = log.lines.indexOfFirst { it.startsWith("shell: su -c ") && "umount /system/etc/security/cacerts" in it }
+        val uninstall = log.lines.indexOf("adb -s R5CX uninstall com.programmersbox.scrcpyviewer.capture")
+        val install = log.lines.indexOf("adb -s R5CX install -r $apk")
+        assertTrue(remove in 0 until uninstall && uninstall < install, log.toString())
+    }
+
+    @Test
+    fun uninstallOnRootedPhoneRemovesTheCaFirst() = runBlocking {
+        val log = CommandLog()
+        val cleanup = installer(1, log).uninstall(RootAccess.Su(SuStyle.Zero))
+        assertEquals(RootCaCleanup.Removed, cleanup)
+        val remove = log.lines.indexOfFirst { it.startsWith("shell: su 0 sh -c ") && "umount" in it }
+        val uninstall = log.lines.indexOf("adb -s R5CX uninstall com.programmersbox.scrcpyviewer.capture")
+        assertTrue(remove in 0 until uninstall, log.toString())
+    }
+
+    @Test
+    fun uninstallAsAdbRootRunsTheRemoveScriptDirectly() = runBlocking {
+        val log = CommandLog()
+        assertEquals(RootCaCleanup.Removed, installer(1, log).uninstall(RootAccess.AdbRoot))
+        assertTrue(log.lines.any { it.startsWith("shell: ") && "umount /system/etc/security/cacerts" in it && !it.startsWith("shell: su") }, log.toString())
+    }
+
+    @Test
+    fun uninstallOnUnrootedPhoneRunsNoSu() = runBlocking {
+        val log = CommandLog()
+        assertEquals(RootCaCleanup.NotNeeded, installer(1, log).uninstall())
+        assertTrue(log.lines.none { "su " in it || "cacerts" in it }, log.toString())
+        assertEquals(listOf("adb -s R5CX uninstall com.programmersbox.scrcpyviewer.capture"), log.lines)
+    }
+
+    @Test
+    fun deniedSuStillUninstallsAndFlagsTheCa() = runBlocking {
+        val log = CommandLog()
+        val installer = CompanionInstaller(
+            adb = FakeAdb(log),
+            runner = FakeShell(log) { if (it.startsWith("su ")) ShellResult("Permission denied", 1, 0) else null },
+            serial = "R5CX",
+            apk = apk,
+            bundledCode = 1,
         )
+        assertEquals(RootCaCleanup.MayRemain, installer.uninstall(RootAccess.Su(SuStyle.DashC)))
+        assertTrue("adb -s R5CX uninstall com.programmersbox.scrcpyviewer.capture" in log.lines, log.toString())
     }
 
     @Test

@@ -3,6 +3,8 @@ package com.programmersbox.scrcpyviewer.capture
 import com.programmersbox.scrcpyviewer.BuildInfo
 import com.programmersbox.scrcpyviewer.adb.AdbClient
 import com.programmersbox.scrcpyviewer.adb.ShellRunner
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 import java.nio.file.Path
 
 /** The capture companion's package on the phone. */
@@ -20,6 +22,20 @@ sealed interface InstallResult {
     data class Failed(val msg: String) : InstallResult
 }
 
+/** What happened to the system CA on an uninstall. */
+enum class RootCaCleanup {
+    /** Not rooted: the CA can only have been installed with root, so there is nothing to remove. */
+    NotNeeded,
+
+    /** The remove script ran (a no-op when nothing was mounted). */
+    Removed,
+
+    /** Root was there but the remove failed (su denied, timed out): the phone may trust our CA until it reboots. */
+    MayRemain,
+}
+
+data class ReinstallResult(val install: InstallResult, val rootCa: RootCaCleanup)
+
 /**
  * Installs, updates and removes the capture companion on one phone. The Network tab offers Install or Update from
  * [status]; nothing here runs without the user asking.
@@ -30,6 +46,7 @@ class CompanionInstaller(
     private val serial: String,
     private val apk: Path,
     private val bundledCode: Int,
+    private val setup: PhoneSetup = PhoneSetup(runner, serial),
 ) {
     /** Compares the installed versionCode (from `dumpsys package`) with [bundledCode]. */
     suspend fun status(): CompanionStatus {
@@ -54,15 +71,34 @@ class CompanionInstaller(
         }
     }
 
-    /** Removes the installed companion, then installs the bundled one (for [InstallResult.SignatureMismatch]). */
-    suspend fun reinstall(): InstallResult {
-        uninstall()
-        return install()
+    /** Removes the installed companion (and the system CA, see [uninstall]), then installs the bundled one. */
+    suspend fun reinstall(root: RootAccess = RootAccess.None): ReinstallResult {
+        val rootCa = uninstall(root)
+        return ReinstallResult(install(), rootCa)
     }
 
-    /** `adb uninstall`. Stop capture first: the session's root certificate mounts outlive the app. */
-    suspend fun uninstall() {
+    /**
+     * Removes our system CA mounts on a rooted phone, then `adb uninstall`. The mounts outlive the app (a crashed
+     * desktop or an uninstall without Stop leaves them), so this always runs the idempotent remove script when [root]
+     * allows. The uninstall goes ahead even when that fails; the result says the CA may remain until reboot.
+     */
+    suspend fun uninstall(root: RootAccess = RootAccess.None): RootCaCleanup {
+        val rootCa = when (root) {
+            RootAccess.None -> RootCaCleanup.NotNeeded
+            else -> {
+                val su = (root as? RootAccess.Su)?.style
+                val removed = try {
+                    withTimeoutOrNull(ROOT_CLEANUP_MS) { setup.removeRootCa(su) } != null
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    false
+                }
+                if (removed) RootCaCleanup.Removed else RootCaCleanup.MayRemain
+            }
+        }
         adb.exec("-s", serial, "uninstall", COMPANION_PACKAGE)
+        return rootCa
     }
 
     private fun failure(text: String): String =
@@ -70,6 +106,7 @@ class CompanionInstaller(
 
     private companion object {
         val VERSION_CODE = Regex("""versionCode=(\d+)""")
+        const val ROOT_CLEANUP_MS = 30_000L
         val FAILURE = Regex("""Failure \[([^\]]+)]""")
     }
 }
