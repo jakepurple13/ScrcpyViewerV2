@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -66,7 +66,8 @@ fun BatteryScreen(data: BatteryData?, modifier: Modifier = Modifier) {
             }
         }
         if (use.isEmpty()) item(key = "noUse") { EmptyLine("No app use in this report") }
-        items(use, key = { "use:" + it.name }) { u ->
+        // Index keys: older batterystats print a uid once per period, so names can repeat.
+        itemsIndexed(use, key = { i, _ -> "use:$i" }) { _, u ->
             LabeledBar(u.name, percent(u.percent), (u.percent / most).toFloat(), stacked, growth = grow)
         }
     }
@@ -86,7 +87,8 @@ private fun percent(p: Double): String = when {
 private fun BatteryChart(history: List<BatteryLevelPoint>) {
     val colors = MaterialTheme.colorScheme
     val line = colors.primary
-    val charging = colors.secondaryContainer
+    // The legend swatch and the chart's bands share one color and alpha.
+    val charging = colors.secondaryContainer.copy(alpha = ChargingAlpha)
     val grid = colors.outlineVariant
     val labelColor = colors.onSurfaceVariant
     val measurer = rememberTextMeasurer()
@@ -111,6 +113,7 @@ private fun Legend(color: Color, label: String) {
     }
 }
 
+private const val ChargingAlpha = 0.6f
 private const val HourMillis = 3_600_000L
 private val HourSteps = listOf(1, 2, 3, 4, 6, 12, 24, 48)
 
@@ -124,7 +127,8 @@ private fun DrawScope.drawChart(
 ) {
     val left = 36.dp.toPx()
     val right = 8.dp.toPx()
-    val top = 6.dp.toPx()
+    // Room for half the "100%" label above the top gridline, so every label stays inside the canvas.
+    val top = measurer.measure("100%", labelStyle).size.height / 2f + 2.dp.toPx()
     val bottom = 20.dp.toPx()
     val plotW = (size.width - left - right).coerceAtLeast(1f)
     val plotH = (size.height - top - bottom).coerceAtLeast(1f)
@@ -135,7 +139,7 @@ private fun DrawScope.drawChart(
 
     // Charging stretches: from each charging reading to the next.
     history.zipWithNext().forEach { (a, b) ->
-        if (a.charging) drawRect(charging.copy(alpha = 0.6f), Offset(x(a.atMillis), top), Size(x(b.atMillis) - x(a.atMillis), plotH))
+        if (a.charging) drawRect(charging,Offset(x(a.atMillis), top), Size(x(b.atMillis) - x(a.atMillis), plotH))
     }
 
     for (level in listOf(100, 75, 50, 25, 0)) {

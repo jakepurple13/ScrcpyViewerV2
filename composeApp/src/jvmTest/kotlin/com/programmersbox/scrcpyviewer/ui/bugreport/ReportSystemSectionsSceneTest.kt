@@ -267,6 +267,17 @@ class ReportSystemSectionsSceneTest {
     }
 
     @Test
+    fun repeatedUidsAndPackagesRenderWithoutCrashing() {
+        val twice = battery.copy(use = listOf(BatteryUse("u0a231", 40.0), BatteryUse("u0a231", 35.0), BatteryUse("1000", 25.0)))
+        scene(1000, { BatteryScreen(twice) }) {
+            assertEquals(2, text("u0a231").size, "both u0a231 rows")
+        }
+        scene(1000, { AppsScreen(apps + apps.first(), search = "") }) {
+            assertEquals(2, text("com.example.shop").size, "both com.example.shop rows")
+        }
+    }
+
+    @Test
     fun barsGrowInOnceOrSnapUnderReducedMotion() {
         for (reduce in listOf(false, true)) onEdt {
             var grow: State<Float>? = null

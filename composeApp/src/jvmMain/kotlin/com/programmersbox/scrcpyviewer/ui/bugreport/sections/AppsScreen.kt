@@ -5,7 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -42,7 +42,8 @@ fun AppsScreen(apps: List<AppInfo>?, search: String, modifier: Modifier = Modifi
     val match = matchBackground()
     SectionList("Apps", "${apps.size} packages · $yours you installed", modifier) {
         if (apps.isEmpty()) item(key = "none") { EmptyLine("No packages in this report") }
-        items(apps, key = { it.pkg }) { a ->
+        // Index keys: a package can be listed twice, and a repeated key crashes a lazy list.
+        itemsIndexed(apps, key = { i, _ -> "app:$i" }) { _, a ->
             Column {
                 Row(
                     Modifier.fillMaxWidth().padding(vertical = 4.dp),
