@@ -18,6 +18,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 
 class BugReportFileTest {
     private val dir: Path = createTempDirectory("bugreport-test")
@@ -189,8 +190,27 @@ class BugReportFileTest {
             assertEquals(null, f.entryText("nope.txt"))
             val out = f.extract("anr/trace.txt", dir.resolve("out"))
             assertEquals("ANR body", out.readText())
-            assertEquals(dir.resolve("out").resolve("trace.txt"), out)
+            assertEquals(dir.resolve("out").resolve("anr").resolve("trace.txt"), out)
         }
+    }
+
+    @Test
+    fun entriesWithTheSameNameExtractApart() = runTest {
+        val zip = zipOf("x\n", "same.zip", "FS/a/x.txt" to "from a", "FS/b/x.txt" to "from b", "../../evil.txt" to "kept inside")
+        val out = dir.resolve("extracted")
+        BugReportFile.open(zip, cache).use { f ->
+            assertEquals("from a", f.extract("FS/a/x.txt", out).readText())
+            assertEquals("from b", f.extract("FS/b/x.txt", out).readText())
+        }
+        val other = dir.resolve("extracted-once")
+        val a = BugReportFile.extractOnce(zip, "FS/a/x.txt", other)
+        val b = BugReportFile.extractOnce(zip, "FS/b/x.txt", other)
+        assertEquals("from a", a.readText())
+        assertEquals("from b", b.readText())
+        assertEquals("from a", BugReportFile.extractOnce(zip, "FS/a/x.txt", other).readText(), "a second open reuses its own file")
+        val evil = BugReportFile.extractOnce(zip, "../../evil.txt", other)
+        assertTrue(evil.normalize().startsWith(other.toAbsolutePath().normalize()), "stays inside: $evil")
+        assertEquals("kept inside", evil.readText())
     }
 
     @Test

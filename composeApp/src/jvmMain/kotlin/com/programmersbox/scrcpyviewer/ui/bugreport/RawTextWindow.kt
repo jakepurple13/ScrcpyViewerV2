@@ -685,11 +685,7 @@ private fun RawToolbar(
             }
         }
         FindField(state, Modifier.width(findWidth))
-        AnimatedVisibility(
-            !folded,
-            enter = if (reduceMotion) fadeIn(fade) else fadeIn(fade) + expandHorizontally(layoutSpring()),
-            exit = if (reduceMotion) fadeOut(fade) else fadeOut(fade) + shrinkHorizontally(layoutSpring()),
-        ) {
+        FoldingSlot(!folded, reduceMotion) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 ToolbarIcon(Icons.Filled.KeyboardArrowUp, "Previous match", Modifier.padding(start = 2.dp), small = true) { state.previous() }
                 ToolbarIcon(Icons.Filled.KeyboardArrowDown, "Next match", small = true) { state.next() }
@@ -704,16 +700,31 @@ private fun RawToolbar(
             }
         }
         if (sections.isNotEmpty()) {
-            AnimatedVisibility(
-                folded,
-                enter = if (reduceMotion) fadeIn(fade) else fadeIn(fade) + expandHorizontally(layoutSpring()),
-                exit = if (reduceMotion) fadeOut(fade) else fadeOut(fade) + shrinkHorizontally(layoutSpring()),
-            ) {
+            FoldingSlot(folded, reduceMotion) {
                 SectionsMenu(sections, current, state::goToSection, Modifier.padding(start = gap))
             }
         }
         ToolbarIcon(Icons.AutoMirrored.Outlined.OpenInNew, "Open in default app", Modifier.padding(start = gap), onClick = onOpenExternally)
     }
+}
+
+/**
+ * Toolbar items shown on one side of the 520 dp fold: they grow in and shrink out on the layout spring with Find's
+ * width. Under reduced motion Find's width snaps, so they come and go in the same frame too (not even an exit
+ * transition's one held frame): anything still holding space would push Open in default app out of the window.
+ */
+@Composable
+private fun FoldingSlot(visible: Boolean, reduceMotion: Boolean, content: @Composable () -> Unit) {
+    if (reduceMotion) {
+        if (visible) content()
+        return
+    }
+    val fade = tween<Float>(150)
+    AnimatedVisibility(
+        visible,
+        enter = fadeIn(fade) + expandHorizontally(layoutSpring()),
+        exit = fadeOut(fade) + shrinkHorizontally(layoutSpring()),
+    ) { content() }
 }
 
 private val ToolbarPadding = 10.dp

@@ -104,6 +104,35 @@ class TextLineIndexTest {
     }
 
     @Test
+    fun consecutiveLinesShareBlockReads() = runBlocking<Unit> {
+        val f = dir.resolve("blocks.txt")
+        f.bufferedWriter().use { w -> repeat(5_000) { w.write("11-30 11:40:00.000  1000  1500  1500 I ActivityManager: line $it\n") } }
+        TextLineIndex.build(f).use { index ->
+            repeat(1_000) { assertEquals("11-30 11:40:00.000  1000  1500  1500 I ActivityManager: line $it", index.line(it)) }
+            assertTrue(index.diskReads < 10, "1,000 lines in ${index.diskReads} reads")
+            // Read again: from the cache.
+            val before = index.diskReads
+            repeat(1_000) { index.line(it) }
+            assertEquals(before, index.diskReads)
+            // A line across a block boundary reads whole.
+            val across = (0 until index.lineCount).first { index.offsetOf(it) / TextLineIndex.BLOCK_BYTES != (index.offsetOf(it) + 60) / TextLineIndex.BLOCK_BYTES }
+            assertEquals("11-30 11:40:00.000  1000  1500  1500 I ActivityManager: line $across", index.line(across))
+        }
+    }
+
+    @Test
+    fun aCutLineEndsOnACharacterBoundary() = runBlocking<Unit> {
+        // One ASCII byte, then two-byte characters: the cut at MAX_LINE_BYTES falls inside one.
+        val long = "a" + "é".repeat(TextLineIndex.MAX_LINE_BYTES)
+        TextLineIndex.build(file("$long\n")).use { index ->
+            val shown = index.line(0)
+            assertTrue(shown.endsWith(" …"))
+            assertTrue('\uFFFD' !in shown, "no broken character")
+            assertEquals("a" + "é".repeat((TextLineIndex.MAX_LINE_BYTES - 1) / 2) + " …", shown)
+        }
+    }
+
+    @Test
     fun readingAfterCloseFails() = runBlocking<Unit> {
         val index = TextLineIndex.build(file(fixture))
         assertEquals("== dumpstate: 2026-11-30 11:42:07", index.line(0))
@@ -150,6 +179,11 @@ class TextLineIndexTest {
                 .flatMap { it.declaredFields.asSequence() }.filterNot { Modifier.isStatic(it.modifiers) }.toList()
             for (f in fields) {
                 f.isAccessible = true
+                // The read cache is bounded (a few 64 KB blocks), whatever the file's size.
+                if (f.name == "blocks") {
+                    assertTrue(index.cachedBytes() <= TextLineIndex.CACHE_BLOCKS * TextLineIndex.BLOCK_BYTES, "cache bounded")
+                    continue
+                }
                 val value = f.get(index)
                 assertTrue(value !is Collection<*> && value !is Map<*, *> && value !is String && value !is Array<*>, "field ${f.name} holds ${value?.javaClass}")
                 if (value != null && value.javaClass.isArray) {

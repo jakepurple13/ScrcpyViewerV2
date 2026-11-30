@@ -35,20 +35,64 @@ class TextLineIndex private constructor(
 
     private fun endOf(n: Int): Long = if (n + 1 < starts.size) starts[n + 1] else size
 
-    /** Line [n] without its line break; one longer than [MAX_LINE_BYTES] is cut there and ends in " …". */
+    // The last few BLOCK_BYTES blocks read, least recently used first: neighbouring lines (a scroll, a fling) share a
+    // disk read. Guarded by lock.
+    private val blocks = object : LinkedHashMap<Long, ByteArray>(CACHE_BLOCKS * 2, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, ByteArray>) = size > CACHE_BLOCKS
+    }
+
+    /** Reads from disk so far (a test hook: lines served from the block cache read nothing). */
+    @Volatile
+    internal var diskReads = 0
+        private set
+
+    /** Bytes the block cache holds now. */
+    internal fun cachedBytes(): Long = synchronized(lock) { blocks.values.sumOf { it.size.toLong() } }
+
+    /** Bytes [from] until [from] + [into].size, through the block cache. Call under [lock]. */
+    private fun readCached(from: Long, into: ByteArray) {
+        var at = from
+        var filled = 0
+        while (filled < into.size) {
+            val id = at / BLOCK_BYTES
+            val block = blocks[id] ?: readBlock(id).also { blocks[id] = it }
+            val inBlock = (at - id * BLOCK_BYTES).toInt()
+            val n = minOf(into.size - filled, block.size - inBlock)
+            if (n <= 0) throw java.io.EOFException("Line past the end of ${file.fileName}")
+            System.arraycopy(block, inBlock, into, filled, n)
+            filled += n
+            at += n
+        }
+    }
+
+    private fun readBlock(id: Long): ByteArray {
+        val r = raf ?: RandomAccessFile(file.toFile(), "r").also { raf = it }
+        val start = id * BLOCK_BYTES
+        val bytes = ByteArray(minOf(BLOCK_BYTES.toLong(), size - start).coerceAtLeast(0).toInt())
+        r.seek(start)
+        r.readFully(bytes)
+        diskReads++
+        return bytes
+    }
+
+    /** Line [n] without its line break; one longer than [MAX_LINE_BYTES] is cut there (on a character) and ends in " …". */
     fun line(n: Int): String {
         if (n !in 0 until lineCount) throw IndexOutOfBoundsException("Line $n of $lineCount")
         val start = starts[n]
         val length = endOf(n) - start
         val cut = length > MAX_LINE_BYTES
-        val bytes = ByteArray(if (cut) MAX_LINE_BYTES else length.toInt())
+        // A cut line reads one byte more, to see whether the cut splits a character.
+        val bytes = ByteArray(if (cut) MAX_LINE_BYTES + 1 else length.toInt())
         synchronized(lock) {
             check(!closed) { "The index is closed" }
-            val r = raf ?: RandomAccessFile(file.toFile(), "r").also { raf = it }
-            r.seek(start)
-            r.readFully(bytes)
+            readCached(start, bytes)
         }
-        if (cut) return String(bytes, Charsets.UTF_8) + " …"
+        if (cut) {
+            // Back up over UTF-8 continuation bytes (10xxxxxx) so the cut falls between characters.
+            var end = MAX_LINE_BYTES
+            while (end > 0 && (bytes[end].toInt() and 0xC0) == 0x80) end--
+            return String(bytes, 0, end, Charsets.UTF_8) + " …"
+        }
         var end = bytes.size
         if (end > 0 && bytes[end - 1] == NL) end--
         if (end > 0 && bytes[end - 1] == CR) end--
@@ -110,12 +154,19 @@ class TextLineIndex private constructor(
             closed = true
             raf?.close()
             raf = null
+            blocks.clear()
         }
     }
 
     companion object {
         /** A line longer than this many bytes is cut when shown. */
         const val MAX_LINE_BYTES = 4096
+
+        /** Lines are read from disk in blocks this big... */
+        const val BLOCK_BYTES = 64 * 1024
+
+        /** ...and the last this many blocks are kept (512 KB). */
+        const val CACHE_BLOCKS = 8
 
         /** Find looks at this many bytes of each line. */
         const val MAX_FIND_LINE_BYTES = 1 shl 20

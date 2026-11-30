@@ -5,6 +5,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.InternalComposeUiApi
@@ -230,6 +233,38 @@ class RawTextSceneTest {
                 assertEquals(1, opens.size, "$w: it opens")
                 assertTrue(nodes().any { it.config.getOrNull(SemanticsProperties.EditableText) != null && it.shown(w) }, "$w: Find is inside the window")
             }
+        }
+    }
+
+    /** Reduce motion: crossing 520 dp never pushes Open in default app out, not even for a frame (its 20 dp icon whole). */
+    @Test
+    fun foldingKeepsOpenInDefaultAppWholeUnderReduceMotion() = onEdt {
+        val s = state()
+        var width by mutableStateOf(700)
+        val d = SceneDriver(ImageComposeScene(700, 640, Density(1f)) {
+            ScrcpyViewerTheme(ThemeMode.Light) {
+                CompositionLocalProvider(LocalReduceMotion provides true) {
+                    Surface {
+                        Box(Modifier.width(width.dp).height(640.dp)) { RawTextContent(s, onOpenExternally = {}) }
+                    }
+                }
+            }
+        })
+        try {
+            d.awaitReady(s)
+            for (w in listOf(519, 700, 519)) {
+                width = w
+                repeat(12) { frame ->
+                    d.frame()
+                    val open = d.nodes().filter { it.described("Open in default app") }
+                    assertTrue(
+                        open.isNotEmpty() && open.all { it.boundsInRoot.right <= w + 0.5f && it.boundsInRoot.width >= 19.5f },
+                        "$w, frame $frame: Open in default app whole inside the window (${open.map { it.boundsInRoot }})",
+                    )
+                }
+            }
+        } finally {
+            d.scene.close()
         }
     }
 
