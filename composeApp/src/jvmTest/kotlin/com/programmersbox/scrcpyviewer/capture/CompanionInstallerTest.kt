@@ -128,7 +128,7 @@ class CompanionInstallerTest {
     @Test
     fun uninstallOnUnrootedPhoneRunsNoSu() = runBlocking {
         val log = CommandLog()
-        assertEquals(RootCaCleanup.NotNeeded, installer(1, log).uninstall())
+        assertEquals(RootCaCleanup.NotNeeded, installer(1, log).uninstall(RootAccess.None))
         assertTrue(log.lines.none { "su " in it || "cacerts" in it }, log.toString())
         assertEquals(listOf("adb -s R5CX uninstall com.programmersbox.scrcpyviewer.capture"), log.lines)
     }

@@ -1,0 +1,534 @@
+package com.programmersbox.scrcpyviewer.ui.mirror.network
+
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.programmersbox.scrcpyviewer.apps.DeviceApp
+import com.programmersbox.scrcpyviewer.capture.CaptureControl
+import com.programmersbox.scrcpyviewer.capture.CompanionInstaller
+import com.programmersbox.scrcpyviewer.capture.CompanionStatus
+import com.programmersbox.scrcpyviewer.capture.Exchange
+import com.programmersbox.scrcpyviewer.capture.InstallResult
+import com.programmersbox.scrcpyviewer.capture.Kind
+import com.programmersbox.scrcpyviewer.capture.PhoneSetup
+import com.programmersbox.scrcpyviewer.capture.RootAccess
+import com.programmersbox.scrcpyviewer.capture.RootCaCleanup
+import com.programmersbox.scrcpyviewer.capture.SessionState
+import com.programmersbox.scrcpyviewer.database.RootProbe
+import com.programmersbox.scrcpyviewer.database.RootState
+import com.programmersbox.scrcpyviewer.database.SuStyle
+import com.programmersbox.scrcpyviewer.telemetry.Telemetry
+import com.programmersbox.scrcpyviewer.telemetry.TelemetryEvent
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.net.InetAddress
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.CoroutineContext
+
+/** A question the Network tab asks before going on. [message] is the dialog's text. */
+sealed interface NetConfirm {
+    val message: String
+
+    /** Another app's VPN is on; capture would turn it off for the whole phone. */
+    data class OtherVpn(val name: String) : NetConfirm {
+        override val message: String
+            get() = "$name is using the phone's VPN. Starting capture turns it off for the whole phone."
+    }
+
+    data object Uninstall : NetConfirm {
+        override val message: String =
+            "Uninstall Scrcpy Vwr Capture? Capture stops first. On a phone without root, remove the certificate " +
+                "by hand in the phone's settings (Encryption & credentials, User credentials)."
+    }
+
+    /** The installed companion was signed with another key, so it must be removed before the bundled one installs. */
+    data object Reinstall : NetConfirm {
+        override val message: String =
+            "The companion on the phone was signed with another key, so it must be uninstalled and installed again. " +
+                "Its VPN permission and the HTTPS certificate are lost; you may need to install the certificate again."
+    }
+}
+
+/** Why a capture ended, for `network_capture_stopped` (sent snake_case). */
+enum class StopReason { User, WindowClosed, AppQuit, Disconnected, Phone, Error }
+
+/**
+ * The Network tab of one mirror window: the companion's lifecycle, one capture, the exchanges it saw and the views
+ * (the sheet's tab and own windows) that show them. Everything works without the UI, so other front ends can drive it.
+ *
+ * Capture runs from [start] until [stop], [close] (the mirror window closing), the phone going away, or (with
+ * [autoStart] on) no view watching any more. The watched set is the union of the views' apps. Only exchanges of a
+ * watched app are stored (up to [capacity], oldest dropped first); the rest are counted in [unattributed].
+ *
+ * Snapshot state changes only on [parentScope]'s dispatcher; exchanges arrive on proxy threads and are applied in
+ * batches at most every [flushMs].
+ */
+@Stable
+class NetworkController(
+    val serial: String,
+    private val installer: CompanionInstaller,
+    private val setup: PhoneSetup,
+    sessionFactory: (onExchange: (Exchange) -> Unit) -> CaptureControl,
+    private val probe: RootProbe,
+    /** The device's apps for the app picker; null until the Apps tab has listed them. */
+    val apps: () -> List<DeviceApp>?,
+    parentScope: CoroutineScope,
+    private val registry: CaptureRegistry,
+    private val notify: (String) -> Unit,
+    private val telemetry: Telemetry,
+    autoStart: Boolean,
+    private val saveAutoStart: (Boolean) -> Unit,
+    private val io: CoroutineContext = Dispatchers.IO,
+    private val computerName: () -> String = ::localComputerName,
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val flushMs: Long = FLUSH_MS,
+    private val capacity: Int = CAPACITY,
+) {
+    private val scope = CoroutineScope(
+        parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job]) +
+            CoroutineExceptionHandler { _, e -> notify(e.message ?: e.toString()) },
+    )
+
+    /** Exchanges from the proxy threads, waiting for the next batch. Never blocks the sender. */
+    private val incoming = Channel<Exchange>(Channel.UNLIMITED)
+    private val capture: CaptureControl = sessionFactory { incoming.trySend(it) }
+
+    /** The phone's companion compared with the bundled one; null until checked. */
+    var companion by mutableStateOf<CompanionStatus?>(null)
+        private set
+    var session by mutableStateOf<SessionState>(SessionState.Off())
+        private set
+
+    /** True while an install, update, reinstall or uninstall runs. */
+    var companionBusy by mutableStateOf(false)
+        private set
+    var confirm by mutableStateOf<NetConfirm?>(null)
+        private set
+    var root by mutableStateOf(RootState.Unknown)
+        private set
+    var rootCaInstalled by mutableStateOf(false)
+        private set
+
+    /** Exchanges not stored because the phone couldn't tell their app, or the app isn't watched. */
+    var unattributed by mutableIntStateOf(0)
+        private set
+
+    private var autoStartState by mutableStateOf(autoStart)
+
+    /** "Start watching when I open this tab"; saved on change. */
+    var autoStart: Boolean
+        get() = autoStartState
+        set(value) {
+            if (value == autoStartState) return
+            autoStartState = value
+            saveAutoStart(value)
+        }
+
+    private var nextId = 1
+    val sheet: NetworkView = NetworkView(0).also(::hook)
+    var windows by mutableStateOf<List<NetworkView>>(emptyList())
+        private set
+
+    /** True while the sheet's view has moved into a window; the sheet's tab then lists the windows. */
+    var sheetAway by mutableStateOf(false)
+        private set
+
+    /** Runs after every [dock]; the sheet sets it to show the Network tab again. */
+    var onDock: () -> Unit = {}
+
+    private var tabVisible = false
+    private var starting = false
+    private var closed = false
+    private var su: SuStyle? = null
+    private var rootAsked = false
+    private var watchedNow: Set<String> = emptySet()
+    private var uids: Map<Int, String> = emptyMap()
+
+    private class Stored(val pkg: String, var exchange: Exchange)
+
+    /** By [Exchange.id], oldest first. Touched only on [scope]. */
+    private val store = LinkedHashMap<Long, Stored>()
+    private val dropped = LinkedHashSet<Long>()
+
+    /** Epoch ms the running capture started at (Watching), or -1; cleared by the one `stopped` event it gets. */
+    private val runStartedAt = AtomicLong(-1)
+
+    @Volatile
+    private var stopReason: StopReason? = null
+
+    @Volatile
+    private var rootUsed = false
+
+    init {
+        registry.register(this)
+        scope.launch { capture.state.collect(::onState) }
+        scope.launch { capture.rootCaInstalled.collect { rootCaInstalled = it } }
+        scope.launch { flushLoop() }
+    }
+
+    /** The packages every view watches: the sheet's app (unless it moved into a window) and each window's. */
+    fun watched(): Set<String> = buildSet {
+        if (!sheetAway) sheet.app?.let { add(it.packageName) }
+        windows.forEach { w -> w.app?.let { add(it.packageName) } }
+    }
+
+    /** The latest snapshot of exchange [id], or null when it isn't stored. */
+    fun exchange(id: Long): Exchange? = store[id]?.exchange
+
+    fun httpsMode(view: NetworkView): HttpsMode = when {
+        rootCaInstalled && (root == RootState.Rooted || root == RootState.AdbRoot) -> HttpsMode.AllApps
+        view.appRows.any { it.kind != Kind.Encrypted && (it.url.startsWith("https://") || it.url.startsWith("wss://")) } ->
+            HttpsMode.Decrypted
+        else -> HttpsMode.HostOnly
+    }
+
+    fun refreshCompanion() {
+        scope.launch { checkCompanion() }
+    }
+
+    fun install() {
+        scope.launch { busy { installNow() } }
+    }
+
+    /** `adb install -r` over the old companion; a key mismatch asks to [reinstall]. */
+    fun update() = install()
+
+    /** Asks before [reinstall] (a companion newer than this app's, say). */
+    fun requestReinstall() {
+        confirm = NetConfirm.Reinstall
+    }
+
+    /** Stops capture, uninstalls the companion (removing the root CA) and installs the bundled one. */
+    fun reinstall() {
+        confirm = null
+        scope.launch {
+            busy {
+                stopFor(StopReason.User)
+                val result = withContext(io) { installer.reinstall(rootAccess(ask = true)) }
+                if (result.rootCa == RootCaCleanup.MayRemain) notify(CA_MAY_REMAIN)
+                handleInstall(result.install)
+            }
+        }
+    }
+
+    fun requestUninstall() {
+        confirm = NetConfirm.Uninstall
+    }
+
+    /** Stops capture, then uninstalls the companion and removes the root CA where root allows. */
+    fun uninstall() {
+        confirm = null
+        scope.launch {
+            busy {
+                stopFor(StopReason.User)
+                val cleanup = withContext(io) { installer.uninstall(rootAccess(ask = true)) }
+                if (cleanup == RootCaCleanup.MayRemain) notify(CA_MAY_REMAIN)
+                checkCompanion()
+            }
+        }
+    }
+
+    fun dismissConfirm() {
+        confirm = null
+    }
+
+    /**
+     * Start watching. Installs nothing: with the companion missing or out of date it only updates [companion], so the
+     * tab offers Install or Update. Another app's VPN asks first ([NetConfirm.OtherVpn]).
+     */
+    fun start() {
+        scope.launch { startNow(checkVpn = true) }
+    }
+
+    fun confirmOtherVpn() {
+        confirm = null
+        scope.launch { startNow(checkVpn = false) }
+    }
+
+    fun stop() {
+        scope.launch { stopFor(StopReason.User) }
+    }
+
+    /**
+     * Opens a window. The first moves the sheet's view into it; later ones ("Watch another app") start empty.
+     */
+    fun popOut(): NetworkView {
+        val w = NetworkView(nextId++).also(::hook)
+        if (!sheetAway) {
+            sheetAway = true
+            w.copyFrom(sheet)
+            sheet.reset()
+        }
+        windows = windows + w
+        watchedChanged()
+        return w
+    }
+
+    /** Put back: window [id]'s view replaces the sheet's, and the window closes. */
+    fun dock(id: Int) {
+        val w = windows.firstOrNull { it.id == id } ?: return
+        sheet.copyFrom(w)
+        sheetAway = false
+        windows = windows - w
+        if (!sheet.paused) sheet.appRows = rowsFor(sheet.app)
+        watchedChanged()
+        onDock()
+    }
+
+    fun closeWindow(id: Int) {
+        val w = windows.firstOrNull { it.id == id } ?: return
+        windows = windows - w
+        if (windows.isEmpty()) sheetAway = false
+        watchedChanged()
+        stopIfUnwatched()
+    }
+
+    /** Removes the stored exchanges of [view]'s app (every exchange when it has none) and shows the result. */
+    fun clear(view: NetworkView) {
+        val pkg = view.app?.packageName
+        if (pkg == null) store.clear() else store.values.removeAll { it.pkg == pkg }
+        view.selected = null
+        view.appRows = rowsFor(view.app)
+        refreshViews()
+    }
+
+    /** The sheet's Network tab was shown or hidden. With [autoStart], showing it starts capture and hiding may stop it. */
+    fun onTabVisible(visible: Boolean) {
+        tabVisible = visible
+        if (visible) {
+            refreshCompanion()
+            if (autoStart && !running()) start()
+        } else {
+            stopIfUnwatched()
+        }
+    }
+
+    /** The mirror window is closing: capture stops (on the registry's scope, which outlives this one). */
+    fun close() {
+        if (closed) return
+        closed = true
+        registry.unregister(this)
+        registry.scope.launch { stopFor(StopReason.WindowClosed) }
+        scope.cancel()
+    }
+
+    /** Stops capture for [reason]; safe from any thread, touches no snapshot state. */
+    internal suspend fun stopFor(reason: StopReason) {
+        stopReason = reason
+        try {
+            capture.stop()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log.log(System.Logger.Level.WARNING, "Stopping capture failed", e)
+        }
+        trackStop(reason)
+    }
+
+    private fun running() = starting || session is SessionState.Starting || session is SessionState.Watching
+
+    private fun stopIfUnwatched() {
+        if (autoStart && !tabVisible && windows.isEmpty() && running()) stop()
+    }
+
+    private fun hook(view: NetworkView) {
+        view.onAppChange = { v ->
+            if (!v.paused) v.appRows = rowsFor(v.app)
+            watchedChanged()
+        }
+        view.onPauseChange = { v -> if (!v.paused) v.appRows = rowsFor(v.app) }
+    }
+
+    private fun watchedChanged() {
+        val now = watched()
+        if (now == watchedNow) return
+        watchedNow = now
+        capture.setPackages(now)
+        // A newly picked app may have been installed since the last read; [startNow] reads them anyway.
+        if (!running()) return
+        scope.launch {
+            fetchUids()
+            refreshViews()
+        }
+    }
+
+    private suspend fun fetchUids() {
+        try {
+            uids = withContext(io) { setup.packageUids() }
+        } catch (e: IOException) {
+            log.log(System.Logger.Level.WARNING, "Could not read package uids", e)
+        }
+    }
+
+    private fun packageOf(uid: Int): String? =
+        if (uid < 0) null else uids[uid] ?: uids.entries.firstOrNull { it.key % 100_000 == uid % 100_000 }?.value
+
+    private suspend fun checkCompanion(): CompanionStatus {
+        val status = withContext(io) { installer.status() }
+        companion = status
+        return status
+    }
+
+    private suspend fun installNow() {
+        handleInstall(withContext(io) { installer.install() })
+    }
+
+    private suspend fun handleInstall(result: InstallResult) {
+        when (result) {
+            InstallResult.Ok -> Unit
+            InstallResult.SignatureMismatch -> confirm = NetConfirm.Reinstall
+            is InstallResult.Failed -> notify("Couldn't install Scrcpy Vwr Capture: ${result.msg}")
+        }
+        checkCompanion()
+    }
+
+    private suspend fun busy(block: suspend () -> Unit) {
+        companionBusy = true
+        try {
+            block()
+        } finally {
+            companionBusy = false
+        }
+    }
+
+    private suspend fun startNow(checkVpn: Boolean) {
+        if (running()) return
+        starting = true
+        try {
+            if (checkCompanion() != CompanionStatus.Current) return
+            if (checkVpn) {
+                val other = withContext(io) { setup.otherVpn() }
+                if (other != null) {
+                    confirm = NetConfirm.OtherVpn(other)
+                    return
+                }
+            }
+            val access = rootAccess(ask = true)
+            rootUsed = access != RootAccess.None
+            fetchUids()
+            val packages = watched().also { watchedNow = it }
+            val name = withContext(io) { computerName() }
+            withContext(io) { capture.start(packages, name, access) }
+        } finally {
+            starting = false
+        }
+    }
+
+    /** Detects root once, silently; with [ask], runs `su` once (the phone may prompt). */
+    private suspend fun rootAccess(ask: Boolean): RootAccess {
+        if (root == RootState.Unknown) {
+            root = try {
+                withContext(io) { probe.detect() }
+            } catch (_: IOException) {
+                RootState.None
+            }
+        }
+        if (ask && root == RootState.Available && !rootAsked) {
+            rootAsked = true
+            root = RootState.Asking
+            val (state, style) = try {
+                withContext(io) { probe.ask() }
+            } catch (_: IOException) {
+                RootState.Denied to null
+            }
+            root = state
+            su = style
+        }
+        return when (root) {
+            RootState.AdbRoot -> RootAccess.AdbRoot
+            RootState.Rooted -> su?.let { RootAccess.Su(it) } ?: RootAccess.None
+            else -> RootAccess.None
+        }
+    }
+
+    private fun onState(s: SessionState) {
+        session = s
+        when (s) {
+            is SessionState.Watching -> if (runStartedAt.compareAndSet(-1, clock())) {
+                telemetry.track(TelemetryEvent.NetworkCaptureStarted(rooted = rootUsed, appsWatched = s.packages.size))
+            }
+            SessionState.StoppedOnPhone -> trackStop(StopReason.Phone)
+            is SessionState.Failed -> trackStop(StopReason.Error)
+            is SessionState.Off -> trackStop(if (s.reason != null) StopReason.Disconnected else stopReason ?: StopReason.User)
+            SessionState.Starting -> Unit
+        }
+    }
+
+    private fun trackStop(reason: StopReason) {
+        val began = runStartedAt.getAndSet(-1)
+        if (began < 0) return
+        telemetry.track(TelemetryEvent.NetworkCaptureStopped((clock() - began) / 60_000, reason.name))
+    }
+
+    private suspend fun flushLoop() {
+        while (true) {
+            val batch = mutableListOf(incoming.receive())
+            delay(flushMs)
+            while (true) batch += incoming.tryReceive().getOrNull() ?: break
+            applyBatch(batch)
+        }
+    }
+
+    private fun applyBatch(batch: List<Exchange>) {
+        var lost = 0
+        for (e in batch) {
+            val stored = store[e.id]
+            if (stored != null) {
+                stored.exchange = e
+                continue
+            }
+            if (e.id in dropped) continue
+            val pkg = packageOf(e.uid)
+            if (pkg == null || pkg !in watchedNow) {
+                dropped += e.id
+                if (dropped.size > capacity) dropped.remove(dropped.first())
+                lost++
+                continue
+            }
+            store[e.id] = Stored(pkg, e)
+            if (store.size > capacity) store.remove(store.keys.first())
+        }
+        if (lost > 0) unattributed += lost
+        refreshViews()
+    }
+
+    private fun refreshViews() {
+        (listOf(sheet) + windows).forEach { v -> if (!v.paused) v.appRows = rowsFor(v.app) }
+    }
+
+    private fun rowsFor(app: DeviceApp?): List<Exchange> {
+        val pkg = app?.packageName ?: return emptyList()
+        return store.values.mapNotNull { if (it.pkg == pkg) it.exchange else null }
+    }
+
+    companion object {
+        /** Exchanges kept per device. */
+        const val CAPACITY = 5_000
+
+        /** The longest exchanges wait before the views show them. */
+        const val FLUSH_MS = 100L
+
+        const val CA_MAY_REMAIN = "The certificate may stay trusted until the phone restarts."
+
+        private val log: System.Logger = System.getLogger("scrcpyviewer.NetworkController")
+    }
+}
+
+/** This computer's name as the companion shows it ("Studio", not "Studio.local"). */
+internal fun localComputerName(): String = try {
+    InetAddress.getLocalHost().hostName.removeSuffix(".local")
+} catch (_: Exception) {
+    "this computer"
+}

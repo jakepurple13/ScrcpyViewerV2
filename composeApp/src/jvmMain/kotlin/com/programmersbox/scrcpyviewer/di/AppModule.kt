@@ -34,6 +34,7 @@ import com.programmersbox.scrcpyviewer.ui.devices.info.DeviceInfoReaderFactory
 import com.programmersbox.scrcpyviewer.ui.actions.ActionsNavigation
 import com.programmersbox.scrcpyviewer.ui.mirror.MirrorController
 import com.programmersbox.scrcpyviewer.ui.mirror.arrange.MirrorWindows
+import com.programmersbox.scrcpyviewer.ui.mirror.network.CaptureRegistry
 import com.programmersbox.scrcpyviewer.ui.mirror.arrange.WindowArranger
 import com.programmersbox.scrcpyviewer.ui.mirror.follow.FollowRole
 import com.programmersbox.scrcpyviewer.ui.mirror.follow.InputFollowing
@@ -270,6 +271,10 @@ class MirrorModule {
             advancedOptions = { settings.settings.value.advancedDeviceOptions },
         )
     }
+
+    /** Every mirror window's network capture by serial, for app quit (and other front ends); runs stops on [AppScope]. */
+    @Singleton
+    fun captureRegistry(scope: AppScope): CaptureRegistry = CaptureRegistry(scope)
 
     /** The open mirror windows (handles and layout info) for Arrange mirror windows; each window registers itself. */
     @Singleton

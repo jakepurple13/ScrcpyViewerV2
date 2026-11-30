@@ -1,0 +1,489 @@
+package com.programmersbox.scrcpyviewer.ui.mirror.network
+
+import com.programmersbox.scrcpyviewer.capture.BodyTap
+import com.programmersbox.scrcpyviewer.capture.CompanionStatus
+import com.programmersbox.scrcpyviewer.capture.InstallResult
+import com.programmersbox.scrcpyviewer.capture.Kind
+import com.programmersbox.scrcpyviewer.capture.RootAccess
+import com.programmersbox.scrcpyviewer.capture.RootCaCleanup
+import com.programmersbox.scrcpyviewer.capture.SessionState
+import com.programmersbox.scrcpyviewer.database.RootState
+import com.programmersbox.scrcpyviewer.database.SuStyle
+import com.programmersbox.scrcpyviewer.telemetry.FakeTelemetry
+import com.programmersbox.scrcpyviewer.telemetry.TelemetryEvent
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class NetworkControllerTest {
+    /** Scopes on the test scheduler but outside the test's job, so advanceUntilIdle runs them and the test ends. */
+    private val scopes = CopyOnWriteArrayList<CoroutineScope>()
+
+    @AfterTest
+    fun tearDown() {
+        scopes.forEach { it.cancel() }
+    }
+
+    private class Rig(
+        val controller: NetworkController,
+        val capture: FakeCapture,
+        val installer: FakeInstaller,
+        val setup: FakeSetup,
+        val probe: FakeProbe,
+        val registry: CaptureRegistry,
+        val telemetry: FakeTelemetry,
+        val notes: MutableList<String>,
+        val saved: MutableList<Boolean>,
+    ) {
+        fun emit(e: com.programmersbox.scrcpyviewer.capture.Exchange) = capture.onExchange(e)
+    }
+
+    private fun TestScope.rig(
+        installer: FakeInstaller = FakeInstaller(),
+        setup: FakeSetup = FakeSetup(),
+        probe: FakeProbe = FakeProbe(),
+        autoStart: Boolean = false,
+        capacity: Int = NetworkController.CAPACITY,
+    ): Rig {
+        lateinit var capture: FakeCapture
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler)).also { scopes += it }
+        val registry = CaptureRegistry(scope)
+        val telemetry = FakeTelemetry()
+        val notes = CopyOnWriteArrayList<String>()
+        val saved = CopyOnWriteArrayList<Boolean>()
+        val controller = NetworkController(
+            serial = "serial",
+            installer = installer,
+            setup = setup,
+            sessionFactory = { sink -> FakeCapture(sink).also { capture = it } },
+            probe = probe,
+            apps = { null },
+            parentScope = scope,
+            registry = registry,
+            notify = { notes += it },
+            telemetry = telemetry,
+            autoStart = autoStart,
+            saveAutoStart = { saved += it },
+            io = EmptyCoroutineContext,
+            computerName = { "Studio" },
+            capacity = capacity,
+        )
+        runCurrent()
+        return Rig(controller, capture, installer, setup, probe, registry, telemetry, notes, saved)
+    }
+
+    private fun TestScope.flush() {
+        advanceTimeBy(NetworkController.FLUSH_MS + 1)
+        runCurrent()
+    }
+
+    @Test
+    fun anotherVpnAsksFirstAndStartsOnlyAfterConfirm() = runTest {
+        val r = rig(setup = FakeSetup(vpn = "com.example.vpn"))
+        r.controller.start()
+        advanceUntilIdle()
+        assertEquals(NetConfirm.OtherVpn("com.example.vpn"), r.controller.confirm)
+        assertTrue(r.capture.starts.isEmpty())
+        r.controller.confirmOtherVpn()
+        advanceUntilIdle()
+        assertNull(r.controller.confirm)
+        assertEquals(1, r.capture.starts.size)
+        assertEquals("Studio", r.capture.starts.single().second)
+    }
+
+    @Test
+    fun outdatedCompanionNeitherStartsNorInstalls() = runTest {
+        for (status in listOf(CompanionStatus.Outdated, CompanionStatus.Missing, CompanionStatus.Newer)) {
+            val r = rig(installer = FakeInstaller(current = status))
+            r.controller.start()
+            advanceUntilIdle()
+            assertEquals(status, r.controller.companion)
+            assertTrue(r.capture.starts.isEmpty(), "$status")
+            assertTrue(r.installer.installs.isEmpty(), "$status")
+        }
+    }
+
+    @Test
+    fun twoWindowsWatchBothAppsAndClosingOneKeepsCapture() = runTest {
+        val r = rig()
+        r.controller.start()
+        advanceUntilIdle()
+        val one = r.controller.popOut()
+        one.app = app("com.a")
+        val two = r.controller.popOut()
+        two.app = app("com.b")
+        advanceUntilIdle()
+        assertEquals(setOf("com.a", "com.b"), r.capture.packageSets.last())
+        r.controller.closeWindow(two.id)
+        advanceUntilIdle()
+        assertEquals(setOf("com.a"), r.capture.packageSets.last())
+        assertEquals(0, r.capture.stops)
+        assertTrue(r.controller.session is SessionState.Watching)
+    }
+
+    @Test
+    fun poppingOutMovesTheSheetsAppAndPutBackReturnsIt() = runTest {
+        val r = rig()
+        r.controller.sheet.app = app("com.a")
+        val w = r.controller.popOut()
+        assertEquals("com.a", w.app?.packageName)
+        assertTrue(r.controller.sheetAway)
+        val other = r.controller.popOut()
+        assertNull(other.app)
+        other.app = app("com.b")
+        advanceUntilIdle()
+        assertEquals(setOf("com.a", "com.b"), r.controller.watched())
+        r.controller.dock(w.id)
+        assertFalse(r.controller.sheetAway)
+        assertEquals("com.a", r.controller.sheet.app?.packageName)
+        assertEquals(listOf(other.id), r.controller.windows.map { it.id })
+        assertEquals(setOf("com.a", "com.b"), r.controller.watched())
+    }
+
+    @Test
+    fun withoutAutoStartHidingTheTabKeepsCapture() = runTest {
+        val r = rig(autoStart = false)
+        r.controller.onTabVisible(true)
+        advanceUntilIdle()
+        assertTrue(r.capture.starts.isEmpty(), "opening the tab doesn't start without autoStart")
+        r.controller.start()
+        advanceUntilIdle()
+        r.controller.onTabVisible(false)
+        advanceUntilIdle()
+        assertEquals(0, r.capture.stops)
+    }
+
+    @Test
+    fun autoStartStartsOnTabAndStopsWhenNoViewWatches() = runTest {
+        val r = rig(autoStart = true)
+        r.controller.onTabVisible(true)
+        advanceUntilIdle()
+        assertEquals(1, r.capture.starts.size)
+        val w = r.controller.popOut()
+        r.controller.onTabVisible(false)
+        advanceUntilIdle()
+        assertEquals(0, r.capture.stops, "a window still watches")
+        r.controller.closeWindow(w.id)
+        advanceUntilIdle()
+        assertEquals(1, r.capture.stops)
+        assertTrue(r.controller.session is SessionState.Off)
+    }
+
+    @Test
+    fun autoStartSwitchIsSaved() = runTest {
+        val r = rig()
+        assertFalse(r.controller.autoStart)
+        r.controller.autoStart = true
+        assertEquals(listOf(true), r.saved)
+    }
+
+    @Test
+    fun pausedViewFreezesItsRowsUntilResumed() = runTest {
+        val r = rig()
+        r.controller.sheet.app = app("com.a")
+        r.controller.start()
+        advanceUntilIdle()
+        r.emit(exchange(1, 10_001))
+        flush()
+        assertEquals(listOf(1L), r.controller.sheet.rows.map { it.id })
+        r.controller.sheet.paused = true
+        r.emit(exchange(2, 10_001))
+        r.emit(exchange(1, 10_001, status = 404))
+        flush()
+        assertEquals(listOf(1L), r.controller.sheet.rows.map { it.id })
+        assertEquals(200, r.controller.sheet.rows.single().status)
+        r.controller.sheet.paused = false
+        assertEquals(listOf(1L, 2L), r.controller.sheet.rows.map { it.id })
+        assertEquals(404, r.controller.sheet.rows.first().status)
+    }
+
+    @Test
+    fun updatesAreBatched() = runTest {
+        val r = rig()
+        r.controller.sheet.app = app("com.a")
+        r.controller.start()
+        advanceUntilIdle()
+        r.emit(exchange(1, 10_001))
+        runCurrent()
+        assertTrue(r.controller.sheet.rows.isEmpty(), "not before the batch window")
+        flush()
+        assertEquals(1, r.controller.sheet.rows.size)
+    }
+
+    @Test
+    fun ringBufferDropsTheOldestPastCapacity() = runTest {
+        val r = rig()
+        r.controller.sheet.app = app("com.a")
+        r.controller.start()
+        advanceUntilIdle()
+        for (id in 1L..5_001L) r.emit(exchange(id, 10_001))
+        flush()
+        val rows = r.controller.sheet.rows
+        assertEquals(5_000, rows.size)
+        assertEquals(2L, rows.first().id)
+        assertEquals(5_001L, rows.last().id)
+        assertNull(r.controller.exchange(1))
+    }
+
+    @Test
+    fun unpickedAndUnknownAppsAreNotRecordedButCounted() = runTest {
+        val r = rig()
+        r.controller.sheet.app = app("com.a")
+        r.controller.start()
+        advanceUntilIdle()
+        r.emit(exchange(1, 10_001))
+        r.emit(exchange(2, -1))
+        r.emit(exchange(3, 10_002))
+        r.emit(exchange(3, 10_002, status = 500)) // an update of a dropped exchange counts once
+        flush()
+        assertEquals(listOf(1L), r.controller.sheet.rows.map { it.id })
+        assertNull(r.controller.exchange(2))
+        assertNull(r.controller.exchange(3))
+        assertEquals(2, r.controller.unattributed)
+    }
+
+    @Test
+    fun watchedSetChangeRefetchesTheUidMap() = runTest {
+        val setup = FakeSetup(uids = mapOf(10_001 to "com.a"))
+        val r = rig(setup = setup)
+        r.controller.sheet.app = app("com.a")
+        r.controller.start()
+        advanceUntilIdle()
+        val before = setup.uidFetches
+        setup.uids = mapOf(10_001 to "com.a", 10_009 to "com.new")
+        r.controller.sheet.app = app("com.new")
+        advanceUntilIdle()
+        assertTrue(setup.uidFetches > before)
+        r.emit(exchange(7, 10_009))
+        flush()
+        assertEquals(listOf(7L), r.controller.sheet.rows.map { it.id })
+    }
+
+    @Test
+    fun filtersAndQueryNarrowRows() = runTest {
+        val r = rig()
+        r.controller.sheet.app = app("com.a")
+        r.controller.start()
+        advanceUntilIdle()
+        r.emit(exchange(1, 10_001, url = "https://api.example.com/users"))
+        r.emit(exchange(2, 10_001, url = "wss://ws.example.com/live", kind = Kind.WebSocket, status = 101))
+        r.emit(exchange(3, 10_001, url = "https://api.example.com/fail", status = 500))
+        flush()
+        val view = r.controller.sheet
+        view.filter = NetFilter.WebSocket
+        assertEquals(listOf(2L), view.rows.map { it.id })
+        view.filter = NetFilter.Errors
+        assertEquals(listOf(3L), view.rows.map { it.id })
+        view.filter = NetFilter.All
+        view.query = "users"
+        assertEquals(listOf(1L), view.rows.map { it.id })
+        view.query = ""
+        assertEquals(mapOf(NetFilter.All to 3, NetFilter.Http to 2, NetFilter.WebSocket to 1, NetFilter.Errors to 1), view.counts)
+    }
+
+    @Test
+    fun clearEmptiesTheViewsApp() = runTest {
+        val r = rig()
+        r.controller.sheet.app = app("com.a")
+        r.controller.start()
+        advanceUntilIdle()
+        r.emit(exchange(1, 10_001))
+        flush()
+        r.controller.clear(r.controller.sheet)
+        assertTrue(r.controller.sheet.rows.isEmpty())
+        assertNull(r.controller.exchange(1))
+    }
+
+    @Test
+    fun closeStopsCaptureAndUnregisters() = runTest {
+        val r = rig()
+        r.controller.start()
+        advanceUntilIdle()
+        assertEquals(r.controller, r.registry.controllers.value["serial"])
+        r.controller.close()
+        advanceUntilIdle()
+        assertEquals(1, r.capture.stops)
+        assertTrue(r.registry.controllers.value.isEmpty())
+        val stopped = r.telemetry.events.filterIsInstance<TelemetryEvent.NetworkCaptureStopped>().single()
+        assertEquals("WindowClosed", stopped.reason)
+    }
+
+    @Test
+    fun telemetryCarriesNoPackagesOrHosts() = runTest {
+        val r = rig(setup = FakeSetup(uids = mapOf(10_001 to "com.secret.bank")))
+        r.controller.sheet.app = app("com.secret.bank")
+        r.controller.start()
+        advanceUntilIdle()
+        r.emit(exchange(1, 10_001, url = "https://private.bank.example/login"))
+        flush()
+        r.controller.stop()
+        advanceUntilIdle()
+        val events = r.telemetry.events.filter {
+            it is TelemetryEvent.NetworkCaptureStarted || it is TelemetryEvent.NetworkCaptureStopped
+        }
+        assertEquals(2, events.size)
+        val started = events[0] as TelemetryEvent.NetworkCaptureStarted
+        assertEquals(false, started.rooted)
+        assertEquals(1, started.appsWatched)
+        assertEquals("User", (events[1] as TelemetryEvent.NetworkCaptureStopped).reason)
+        for (e in events) {
+            val text = (e.props().values.map { it.toString() } + e.toString()).joinToString(" ")
+            for (secret in listOf("secret", "bank", "example", "login", "com.")) assertFalse(secret in text, "$secret in $text")
+        }
+    }
+
+    @Test
+    fun stopReasonsFollowTheSession() = runTest {
+        val r = rig()
+        r.controller.start()
+        advanceUntilIdle()
+        r.capture.state.value = SessionState.StoppedOnPhone
+        runCurrent()
+        r.controller.start()
+        advanceUntilIdle()
+        r.capture.state.value = SessionState.Off("The phone stopped answering")
+        runCurrent()
+        r.controller.start()
+        advanceUntilIdle()
+        r.capture.state.value = SessionState.Failed("boom")
+        runCurrent()
+        assertEquals(
+            listOf("Phone", "Disconnected", "Error"),
+            r.telemetry.events.filterIsInstance<TelemetryEvent.NetworkCaptureStopped>().map { it.reason },
+        )
+    }
+
+    @Test
+    fun httpsModeFollowsWhatWasDecrypted() = runTest {
+        val r = rig()
+        r.controller.sheet.app = app("com.a")
+        r.controller.start()
+        advanceUntilIdle()
+        r.emit(exchange(1, 10_001, url = "api.example.com:443", kind = Kind.Encrypted, status = null))
+        flush()
+        assertEquals(HttpsMode.HostOnly, r.controller.httpsMode(r.controller.sheet))
+        r.emit(exchange(2, 10_001, url = "https://api.example.com/x"))
+        flush()
+        assertEquals(HttpsMode.Decrypted, r.controller.httpsMode(r.controller.sheet))
+    }
+
+    @Test
+    fun httpsModeIsAllAppsWithTheRootCa() = runTest {
+        val r = rig(probe = FakeProbe(RootState.Available))
+        r.controller.start()
+        advanceUntilIdle()
+        assertEquals(RootAccess.Su(SuStyle.DashC), r.capture.starts.single().third)
+        r.capture.rootCaInstalled.value = true
+        runCurrent()
+        assertEquals(HttpsMode.AllApps, r.controller.httpsMode(r.controller.sheet))
+    }
+
+    @Test
+    fun rootIsNotAskedBeforeStart() = runTest {
+        val r = rig(probe = FakeProbe(RootState.Available))
+        r.controller.onTabVisible(true)
+        r.controller.sheet.app = app("com.a")
+        advanceUntilIdle()
+        assertEquals(0, r.probe.asks)
+        r.controller.start()
+        advanceUntilIdle()
+        assertEquals(1, r.probe.asks)
+        r.controller.stop()
+        advanceUntilIdle()
+        r.controller.start()
+        advanceUntilIdle()
+        assertEquals(1, r.probe.asks, "asked once per controller")
+    }
+
+    @Test
+    fun uninstallStopsFirstThenUninstallsWithRoot() = runTest {
+        val events = CopyOnWriteArrayList<String>()
+        val installer = FakeInstaller(cleanup = RootCaCleanup.MayRemain, events = events)
+        val r = rig(installer = installer, probe = FakeProbe(RootState.AdbRoot))
+        r.controller.start()
+        advanceUntilIdle()
+        r.capture.events.clear()
+        r.controller.requestUninstall()
+        assertEquals(NetConfirm.Uninstall, r.controller.confirm)
+        r.controller.uninstall()
+        advanceUntilIdle()
+        assertNull(r.controller.confirm)
+        assertEquals(1, r.capture.stops)
+        assertEquals(listOf<RootAccess>(RootAccess.AdbRoot), installer.uninstallRoots.toList())
+        assertTrue(NetworkController.CA_MAY_REMAIN in r.notes)
+    }
+
+    @Test
+    fun signatureMismatchOnUpdateAsksToReinstall() = runTest {
+        val installer = FakeInstaller(current = CompanionStatus.Outdated, installResult = InstallResult.SignatureMismatch)
+        val r = rig(installer = installer)
+        r.controller.update()
+        advanceUntilIdle()
+        assertEquals(NetConfirm.Reinstall, r.controller.confirm)
+        val text = NetConfirm.Reinstall.message
+        assertTrue("certificate" in text && "permission" in text, text)
+        installer.installResult = InstallResult.Ok
+        installer.current = CompanionStatus.Current
+        r.controller.reinstall()
+        advanceUntilIdle()
+        assertNull(r.controller.confirm)
+        assertEquals(CompanionStatus.Current, r.controller.companion)
+        assertEquals(listOf("install", "reinstall"), installer.installs)
+    }
+
+    @Test
+    fun tabsDependOnTheExchange() {
+        assertEquals(listOf(DetailTab.Overview, DetailTab.Timing), tabsFor(exchange(1, 1, kind = Kind.Encrypted)))
+        assertEquals(
+            listOf(DetailTab.Messages, DetailTab.Headers, DetailTab.Timing),
+            tabsFor(exchange(1, 1, kind = Kind.WebSocket)),
+        )
+        assertEquals(
+            listOf(DetailTab.Headers, DetailTab.Preview, DetailTab.Response, DetailTab.Timing),
+            tabsFor(exchange(1, 1)),
+        )
+        assertEquals(
+            listOf(DetailTab.Headers, DetailTab.Payload, DetailTab.Preview, DetailTab.Response, DetailTab.Timing),
+            tabsFor(exchange(1, 1).copy(requestBody = BodyTap())),
+        )
+    }
+
+    @Test
+    fun stopAllIsBoundedWhenAStopHangs() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            lateinit var capture: FakeCapture
+            val registry = CaptureRegistry(scope)
+            NetworkController(
+                serial = "serial", installer = FakeInstaller(), setup = FakeSetup(),
+                sessionFactory = { sink -> FakeCapture(sink).also { capture = it } }, probe = FakeProbe(),
+                apps = { null }, parentScope = scope, registry = registry, notify = {}, telemetry = FakeTelemetry(),
+                autoStart = false, saveAutoStart = {},
+            )
+            capture.hangStop = true
+            val began = System.nanoTime()
+            registry.stopAll(200)
+            val tookMs = (System.nanoTime() - began) / 1_000_000
+            assertTrue(tookMs < 2_000, "took $tookMs ms")
+            assertEquals(1, capture.stops)
+        } finally {
+            scope.cancel()
+        }
+    }
+}

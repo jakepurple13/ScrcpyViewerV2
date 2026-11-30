@@ -9,13 +9,13 @@ import java.io.IOException
  * The phone-side setup steps of capture (design 5.2, 5.3), as shell commands on one device: VPN consent, other-VPN
  * detection, launching the companion, and the root-only system CA install and removal.
  */
-class PhoneSetup(private val runner: ShellRunner, private val serial: String) {
+open class PhoneSetup(private val runner: ShellRunner, private val serial: String) {
     /**
      * The package of another app's active VPN, or null when there is none or the only one is ours. VPN networks in
      * `dumpsys connectivity` are matched by `OwnerUid`, because SDK 34 leaves the package out of `extra: VPN:<pkg>`.
      * An owner with no package shows as `uid <n>`.
      */
-    suspend fun otherVpn(): String? {
+    open suspend fun otherVpn(): String? {
         val owners = vpnOwnerUids(runner.run("dumpsys connectivity", DUMPSYS_TIMEOUT_MS).output)
         if (owners.isEmpty()) return null
         val ours = parsePackageUids(runner.run("cmd package list packages -U $COMPANION_PACKAGE").output)
@@ -26,7 +26,7 @@ class PhoneSetup(private val runner: ShellRunner, private val serial: String) {
     }
 
     /** Every installed package by uid (`cmd package list packages -U`), including other users' uids when listed. */
-    suspend fun packageUids(): Map<Int, String> = parsePackageUids(runner.run("cmd package list packages -U").output)
+    open suspend fun packageUids(): Map<Int, String> = parsePackageUids(runner.run("cmd package list packages -U").output)
 
     /** Grants the companion VPN consent through app ops, so the phone shows no consent dialog. */
     suspend fun grantVpn() {

@@ -40,7 +40,7 @@ data class ReinstallResult(val install: InstallResult, val rootCa: RootCaCleanup
  * Installs, updates and removes the capture companion on one phone. The Network tab offers Install or Update from
  * [status]; nothing here runs without the user asking.
  */
-class CompanionInstaller(
+open class CompanionInstaller(
     private val adb: AdbClient,
     private val runner: ShellRunner,
     private val serial: String,
@@ -49,7 +49,7 @@ class CompanionInstaller(
     private val setup: PhoneSetup = PhoneSetup(runner, serial),
 ) {
     /** Compares the installed versionCode (from `dumpsys package`) with [bundledCode]. */
-    suspend fun status(): CompanionStatus {
+    open suspend fun status(): CompanionStatus {
         val out = runner.run("dumpsys package $COMPANION_PACKAGE").output
         if ("Unable to find package" in out) return CompanionStatus.Missing
         val installed = VERSION_CODE.find(out)?.groupValues?.get(1)?.toLongOrNull() ?: return CompanionStatus.Missing
@@ -61,7 +61,7 @@ class CompanionInstaller(
     }
 
     /** `adb install -r`: installs, or updates in place keeping the companion's data. */
-    suspend fun install(): InstallResult {
+    open suspend fun install(): InstallResult {
         val r = adb.exec("-s", serial, "install", "-r", apk.toString())
         val text = (r.stdout + "\n" + r.stderr).trim()
         return when {
@@ -72,7 +72,7 @@ class CompanionInstaller(
     }
 
     /** Removes the installed companion (and the system CA, see [uninstall]), then installs the bundled one. */
-    suspend fun reinstall(root: RootAccess = RootAccess.None): ReinstallResult {
+    open suspend fun reinstall(root: RootAccess): ReinstallResult {
         val rootCa = uninstall(root)
         return ReinstallResult(install(), rootCa)
     }
@@ -82,7 +82,7 @@ class CompanionInstaller(
      * desktop or an uninstall without Stop leaves them), so this always runs the idempotent remove script when [root]
      * allows. The uninstall goes ahead even when that fails; the result says the CA may remain until reboot.
      */
-    suspend fun uninstall(root: RootAccess = RootAccess.None): RootCaCleanup {
+    open suspend fun uninstall(root: RootAccess): RootCaCleanup {
         val rootCa = when (root) {
             RootAccess.None -> RootCaCleanup.NotNeeded
             else -> {

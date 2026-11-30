@@ -58,6 +58,20 @@ sealed interface SessionState {
     data class Failed(val message: String) : SessionState
 }
 
+/** What the Network tab's controller drives: [CaptureSession] in the app, a fake in tests. */
+interface CaptureControl {
+    val state: StateFlow<SessionState>
+
+    /** True while our CA is a system certificate on the phone (rooted phones), so every app's HTTPS is readable. */
+    val rootCaInstalled: StateFlow<Boolean>
+
+    suspend fun start(packages: Set<String>, computerName: String, root: RootAccess = RootAccess.None)
+
+    fun setPackages(packages: Set<String>)
+
+    suspend fun stop()
+}
+
 /**
  * Capture on one phone: sets it up, runs the relay server the companion forwards app connections to, and drives
  * the companion over its control socket (design 5.2).
@@ -79,9 +93,9 @@ class CaptureSession(
     private val debounceMs: Long = 500,
     private val controlConnectMs: Long = 5_000,
     private val heartbeatTimeoutMs: Long = HEARTBEAT_TIMEOUT_MS.toLong(),
-) {
+) : CaptureControl {
     private val _state = MutableStateFlow<SessionState>(SessionState.Off())
-    val state: StateFlow<SessionState> = _state.asStateFlow()
+    override val state: StateFlow<SessionState> = _state.asStateFlow()
 
     private val _packageUids = MutableStateFlow<Map<Int, String>>(emptyMap())
 
@@ -90,8 +104,7 @@ class CaptureSession(
 
     private val _rootCaInstalled = MutableStateFlow(false)
 
-    /** True while our CA is a system certificate on the phone (rooted phones), so every app's HTTPS is readable. */
-    val rootCaInstalled: StateFlow<Boolean> = _rootCaInstalled.asStateFlow()
+    override val rootCaInstalled: StateFlow<Boolean> = _rootCaInstalled.asStateFlow()
 
     private val lock = Mutex()
 
@@ -124,7 +137,7 @@ class CaptureSession(
     }
 
     /** Starts watching [packages]; a run already up is stopped first. Failures end as [SessionState.Failed]. */
-    suspend fun start(packages: Set<String>, computerName: String, root: RootAccess = RootAccess.None) {
+    override suspend fun start(packages: Set<String>, computerName: String, root: RootAccess) {
         lock.withLock {
             run?.let { teardown(it, SessionState.Off(), sendStop = true) }
             _state.value = SessionState.Starting
@@ -169,7 +182,7 @@ class CaptureSession(
     }
 
     /** Sends the new watched set once [packages] stop changing for [debounceMs]. Ignored when not running. */
-    fun setPackages(packages: Set<String>) {
+    override fun setPackages(packages: Set<String>) {
         val r = run ?: return
         r.packages = packages
         synchronized(r) {
@@ -189,7 +202,7 @@ class CaptureSession(
     }
 
     /** Sends `Stop`, removes the system CA and the adb tunnels, and goes [SessionState.Off]. */
-    suspend fun stop() {
+    override suspend fun stop() {
         lock.withLock {
             val r = run ?: return
             teardown(r, SessionState.Off(), sendStop = true)
