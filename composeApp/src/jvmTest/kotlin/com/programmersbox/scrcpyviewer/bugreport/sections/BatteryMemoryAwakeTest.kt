@@ -1,0 +1,129 @@
+package com.programmersbox.scrcpyviewer.bugreport.sections
+
+import com.programmersbox.scrcpyviewer.bugreport.BugReportFile
+import com.programmersbox.scrcpyviewer.bugreport.ReportLog
+import com.programmersbox.scrcpyviewer.bugreport.bugReportFixture
+import com.programmersbox.scrcpyviewer.bugreport.writeFixtureZip
+import kotlinx.coroutines.test.runTest
+import java.nio.file.Path
+import java.time.LocalDateTime
+import java.time.ZoneId
+import kotlin.io.path.createTempDirectory
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class BatteryMemoryAwakeTest {
+    private val dir: Path = createTempDirectory("bma-test")
+    private val cache: Path = dir.resolve("cache")
+
+    private fun service(name: String, body: String) = "DUMP OF SERVICE $name:\n$body\n"
+
+    private fun wrap(vararg services: String, log: String = ""): String =
+        "== dumpstate: 2026-11-30 11:50:00\n\n" + log +
+            "------ DUMPSYS (/system/bin/dumpsys) ------\n" + services.joinToString("") +
+            "------ 0.5s was the duration of 'DUMPSYS' ------\n"
+
+    private fun zip(text: String): Path =
+        writeFixtureZip(dir.resolve("r.zip"), "main_entry.txt" to "m.txt", "m.txt" to text)
+
+    private val bs = service("batterystats", bugReportFixture("batterystats-sample.txt"))
+    private val mem = service("meminfo", bugReportFixture("meminfo-sample.txt"))
+    private val alarm = service("alarm", bugReportFixture("alarm-sample.txt"))
+    private val other = service("battery", "  level: 50")
+
+    private fun millis(h: Int, m: Int, s: Int = 0): Long =
+        LocalDateTime.of(2026, 11, 30, h, m, s).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+
+    @Test
+    fun batteryHistoryShowsChargingThenUnplugged() = runTest {
+        BugReportFile.open(zip(wrap(bs)), cache).use { f ->
+            val b = assertNotNull(readBattery(f))
+            val base = millis(8, 0)
+            assertEquals(BatteryLevelPoint(base, 100, true), b.history.first())
+            val p97 = b.history.first { it.level == 97 }
+            assertEquals(base + (3600 + 23 * 60 + 45) * 1000L + 678, p97.atMillis)
+            assertEquals(false, p97.charging)
+            val last = b.history.last()
+            assertEquals(81, last.level)
+            assertEquals(false, last.charging)
+            assertEquals(base + (2 * 3600 + 30 * 60) * 1000L, last.atMillis)
+            assertEquals(base + 3600_000L, b.unpluggedAtMillis)
+        }
+    }
+
+    @Test
+    fun batteryUseIsPercentOfTotalSortedDescending() = runTest {
+        BugReportFile.open(zip(wrap(bs)), cache).use { f ->
+            val use = assertNotNull(readBattery(f)).use
+            assertEquals(listOf("u0a216", "u0a99", "1000"), use.map { it.name })
+            assertEquals(50.0, use[0].percent, 0.001)
+            assertEquals(33.333, use[1].percent, 0.001)
+            assertEquals(100.0, use.sumOf { it.percent }, 0.001)
+        }
+    }
+
+    @Test
+    fun memoryTopAndKills() = runTest {
+        val logText = """
+            ------ SYSTEM LOG (logcat -v threadtime -v printable -v uid -d *:v) ------
+            --------- beginning of system
+            11-30 11:20:00.000  1000   500   500 I lowmemorykiller: Kill 'com.google.android.youtube' (9031), uid 10188, oom_score_adj 900 to free 241MB
+            11-30 11:21:00.000  1000   500   500 I lmkd: Kill 'com.example.old' (77), uid 10190, oom_score_adj 800 to free 2048kB rss, reason foo
+            11-30 11:22:00.000  1000   500   500 I lmkd: Something else entirely
+            11-30 11:23:00.000  1000   500   500 I Other: Kill 'nope' (1), uid 1, oom_score_adj 1 to free 5MB
+            ------ 0.050s was the duration of 'SYSTEM LOG' ------
+
+        """.trimIndent() + "\n"
+        BugReportFile.open(zip(wrap(mem, log = logText)), cache).use { f ->
+            ReportLog.build(f).use { log ->
+                val m = assertNotNull(readMemory(f, log))
+                assertEquals(3_800_000L, m.totalKb)
+                assertEquals(1_200_000L, m.freeKb)
+                assertEquals(ProcessMemory("system_server", 412_345L), m.top.first())
+                assertEquals(m.top.sortedByDescending { it.pssKb }, m.top)
+                assertEquals(4, m.top.size)
+                assertEquals(
+                    listOf(
+                        MemoryKill(millis(11, 20), "com.google.android.youtube", 241 * 1024L),
+                        MemoryKill(millis(11, 21), "com.example.old", 2048L),
+                    ),
+                    m.kills,
+                )
+            }
+        }
+    }
+
+    @Test
+    fun keptAwakeKeepsFullWakeLockName() = runTest {
+        BugReportFile.open(zip(wrap(bs, alarm)), cache).use { f ->
+            val k = assertNotNull(readKeptAwake(f))
+            assertEquals(2 * 3600_000L + 30 * 60_000L, k.sinceUnplugMillis)
+            val long = k.wakeLocks.first { it.app == "u0a216" }
+            assertTrue(long.name.length > 80)
+            assertEquals(
+                "com.example.shop.sync.SyncService.WakeLock.for.a.very.long.name.that.keeps.going.on.and.on.past.eighty.characters",
+                long.name,
+            )
+            assertEquals(65_012L, long.heldMillis)
+            assertEquals(3, k.wakeLocks.size)
+            assertEquals(k.wakeLocks.sortedByDescending { it.heldMillis }, k.wakeLocks)
+            assertEquals("Foo: Bar baz", k.wakeLocks.first().name)
+            assertEquals(
+                listOf(AlarmWakeups("com.example.shop", 12), AlarmWakeups("com.android.providers.calendar", 3)),
+                k.alarms,
+            )
+        }
+    }
+
+    @Test
+    fun missingSectionsGiveNull() = runTest {
+        BugReportFile.open(zip(wrap(other)), cache).use { f ->
+            assertNull(readBattery(f))
+            assertNull(readKeptAwake(f))
+            ReportLog.build(f).use { assertNull(readMemory(f, it)) }
+        }
+    }
+}

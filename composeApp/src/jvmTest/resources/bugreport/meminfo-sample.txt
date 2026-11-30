@@ -1,0 +1,15 @@
+Applications Memory Usage (in Kilobytes):
+Uptime: 987654 Realtime: 987654
+
+Total PSS by process:
+    412,345K: system_server (pid 1234 / activities)
+    301,000K: com.example.shop (pid 18244 / activities)
+    120,500K: com.android.systemui (pid 900)
+     55,000K: com.example.settings (pid 4000 / activities)
+
+Total PSS by OOM adjustment:
+    412,345K: Native
+
+Total RAM: 3,800,000K (status normal)
+ Free RAM: 1,200,000K (    700,000K cached pss +    500,000K cached kernel +          0K free)
+ Used RAM: 2,000,000K
