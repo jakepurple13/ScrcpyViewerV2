@@ -16,6 +16,8 @@ import com.programmersbox.scrcpyviewer.capture.responseText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
+import org.jetbrains.skia.Codec
+import org.jetbrains.skia.Data
 import kotlin.coroutines.CoroutineContext
 
 /** Which detail tab a body is worked out for: they decode, parse and show it differently. */
@@ -48,7 +50,27 @@ internal class RenderedBody(
     /** Preview: the decoded image, or null when the body is not an image or didn't decode. */
     val image: ImageBitmap? = null,
     val imageType: Boolean = false,
+    /** Preview: why the image wasn't decoded, when it was too big. */
+    val imageNote: String? = null,
 )
+
+/** Most pixels Preview decodes: a 2 MB body can declare 20,000 × 20,000 (1.6 GB once decoded). */
+internal const val MAX_PREVIEW_PIXELS = 50_000_000L
+
+/** A decoded preview [image], or null with a [note] saying why when it was too big to decode. */
+internal class PreviewImage(val image: ImageBitmap?, val note: String?)
+
+/** Decodes [bytes] for Preview, after reading the declared size: images over [MAX_PREVIEW_PIXELS] aren't decoded. */
+internal fun previewImage(bytes: ByteArray): PreviewImage = try {
+    val codec = Codec.makeFromData(Data.makeFromBytes(bytes))
+    if (codec.width.toLong() * codec.height > MAX_PREVIEW_PIXELS) {
+        PreviewImage(null, "Too large to preview: ${codec.width} × ${codec.height}")
+    } else {
+        PreviewImage(org.jetbrains.skia.Image.makeFromEncoded(bytes).toComposeImageBitmap(), null)
+    }
+} catch (_: Exception) {
+    PreviewImage(null, null)
+}
 
 /** Text views show at most this much of a body; Copy response has all of it. */
 internal const val SHOWN_CHARS = 256 * 1024
@@ -162,16 +184,11 @@ private fun renderBodyNow(e: Exchange, mode: BodyMode, p: NetPalette, literal: C
     val binary = image || t.startsWith("audio/") || t.startsWith("video/") || t == "application/octet-stream" ||
         t.contains("protobuf") || decoded.note != null
     if (binary) {
-        val bitmap = if (mode == BodyMode.Preview && image) {
-            try {
-                org.jetbrains.skia.Image.makeFromEncoded(decoded.bytes).toComposeImageBitmap()
-            } catch (_: Exception) {
-                null
-            }
-        } else {
-            null
-        }
-        return RenderedBody(type, note, decoded.bytes.size, false, null, false, image = bitmap, imageType = image)
+        val preview = if (mode == BodyMode.Preview && image) previewImage(decoded.bytes) else null
+        return RenderedBody(
+            type, note, decoded.bytes.size, false, null, false,
+            image = preview?.image, imageType = image, imageNote = preview?.note,
+        )
     }
     val text = String(decoded.bytes, Charsets.UTF_8)
     val element = parseJsonOrNull(text)

@@ -311,7 +311,9 @@ class DatabaseController(
         val route = access ?: return
         val name = db ?: return
         dialog = null
-        relaunchAfter = relaunch && appRunning
+        // Only an app the Apps tab lists has a launcher activity: a service-only package (from the all-apps picker)
+        // can't be launched again.
+        relaunchAfter = relaunch && appRunning && apps()?.any { it.packageName == target.packageName } == true
         scope.launch {
             try {
                 if (appRunning) {

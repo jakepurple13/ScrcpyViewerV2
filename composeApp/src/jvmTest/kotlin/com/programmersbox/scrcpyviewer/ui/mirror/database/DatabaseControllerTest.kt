@@ -213,6 +213,24 @@ class DatabaseControllerTest {
     }
 
     @Test
+    fun writeToARunningServiceOnlyPackageDoesNotRelaunchIt() = runTest {
+        // From the all-apps picker: debuggable, running, but not in the launchable list.
+        val sync = DeviceApp("com.example.sync", "com.example.sync", false, null, null, debuggable = true)
+        val device = notesDevice().apply { running = true }
+        val c = controller(device)
+        c.pick(sync)
+        advanceUntilIdle()
+        c.setCell(0, 2, SqlValue.Integer(0))
+        advanceUntilIdle()
+        c.requestWrite()
+        advanceUntilIdle()
+        c.confirmWrite(relaunch = true)
+        advanceUntilIdle()
+        assertTrue("write" in device.calls, device.calls.toString())
+        assertTrue(launched.isEmpty(), "a package with no launcher activity isn't launched: $launched")
+    }
+
+    @Test
     fun conflictWhenFingerprintChanged() = runTest {
         val device = notesDevice().apply { fingerprints = ArrayDeque(listOf("100:1", "100:1", "120:2")) }
         val c = controller(device)

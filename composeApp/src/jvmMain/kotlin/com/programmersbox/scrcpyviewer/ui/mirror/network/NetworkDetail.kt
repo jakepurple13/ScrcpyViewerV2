@@ -44,7 +44,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -56,7 +55,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -82,7 +80,6 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -104,6 +101,7 @@ import com.programmersbox.scrcpyviewer.capture.curlCmd
 import com.programmersbox.scrcpyviewer.capture.responseText
 import com.programmersbox.scrcpyviewer.ui.common.BackArrowRow
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
+import com.programmersbox.scrcpyviewer.ui.common.SearchField
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import com.programmersbox.scrcpyviewer.ui.theme.FilledTonalButton
 import kotlinx.coroutines.delay
@@ -189,7 +187,7 @@ internal fun NetworkDetail(
                 DetailTab.Preview -> PreviewView(e, bodyDropped, motion)
                 DetailTab.Response -> ResponseView(e, bodyDropped, motion)
                 DetailTab.Timing -> Scrolling { TimingView(e, motion) }
-                DetailTab.Messages -> MessagesView(e.wsMessages, motion)
+                DetailTab.Messages -> if (bodyDropped) Scrolling { MessagesDroppedNote() } else MessagesView(e.wsMessages, motion)
                 DetailTab.Overview -> Scrolling { OverviewView(e, motion) }
             }
         }
@@ -403,7 +401,10 @@ private fun HeadersView(e: Exchange, motion: Boolean) {
 private fun List<Pair<String, String>>.header(name: String) = firstOrNull { it.first.equals(name, ignoreCase = true) }?.second
 
 @Composable
-private fun DroppedNote() = Empty("Body dropped to save memory", "Older requests lose their bodies once the captured bodies pass 256 MB. Headers and timing stay.")
+private fun DroppedNote() = Empty("Body dropped to save memory", "Older requests lose their bodies once the captured bodies and messages pass 256 MB. Headers and timing stay.")
+
+@Composable
+private fun MessagesDroppedNote() = Empty("Messages dropped to save memory", "Older websockets lose their messages once the captured bodies and messages pass 256 MB. Headers and timing stay.")
 
 @Composable
 private fun Empty(title: String, body: String?) {
@@ -551,7 +552,7 @@ private fun PreviewView(e: Exchange, dropped: Boolean, motion: Boolean) {
 
 @Composable
 private fun ImagePreview(b: RenderedBody, e: Exchange) {
-    val image = b.image ?: return Empty("Can't show this image", "${sizeText(b.size.toLong())} that didn't decode.")
+    val image = b.image ?: return Empty("Can't show this image", b.imageNote ?: "${sizeText(b.size.toLong())} that didn't decode.")
     Image(image, contentDescription = pathOf(e), Modifier.widthIn(max = 320.dp).heightIn(max = 320.dp).background(Color.Transparent, RoundedCornerShape(10.dp)), contentScale = ContentScale.Fit)
     Text("${image.width} × ${image.height} · ${sizeText(b.size.toLong())}", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
@@ -698,26 +699,5 @@ private fun OverviewView(e: Exchange, motion: Boolean) {
                 "Duration" to (e.timing.totalMs?.let { "$it ms" } ?: "Still open"),
             ),
         )
-    }
-}
-
-/** The rounded filter field of the mockup: a search icon, a hint, the text. */
-@Composable
-internal fun SearchField(value: String, onChange: (String) -> Unit, hint: String, modifier: Modifier = Modifier) {
-    val colors = MaterialTheme.colorScheme
-    Row(
-        modifier.height(30.dp).background(colors.surfaceContainerHighest, RoundedCornerShape(15.dp)).padding(horizontal = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(Icons.Filled.Search, contentDescription = null, Modifier.size(15.dp), tint = colors.onSurfaceVariant)
-        Spacer(Modifier.width(6.dp))
-        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-            if (value.isEmpty()) Text(hint, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            BasicTextField(
-                value, onChange, Modifier.fillMaxWidth(), singleLine = true,
-                textStyle = MaterialTheme.typography.bodySmall.copy(color = colors.onSurface),
-                cursorBrush = SolidColor(colors.primary),
-            )
-        }
     }
 }

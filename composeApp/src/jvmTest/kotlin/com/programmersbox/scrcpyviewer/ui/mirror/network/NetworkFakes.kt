@@ -48,6 +48,12 @@ internal class FakeCapture(val onExchange: (Exchange) -> Unit) : CaptureControl 
         packageSets += packages
     }
 
+    @Volatile var passThroughForgets = 0
+
+    override fun forgetPassThrough() {
+        passThroughForgets++
+    }
+
     override suspend fun stop() {
         stops++
         events += "stop"

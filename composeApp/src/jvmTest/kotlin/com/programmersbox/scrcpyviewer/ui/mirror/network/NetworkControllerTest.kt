@@ -340,6 +340,67 @@ class NetworkControllerTest {
     }
 
     @Test
+    fun websocketTextCountsTowardTheBodyBudget() = runTest {
+        val r = rig(bodyBudget = 20_000)
+        r.controller.sheet.app = app("com.a")
+        r.controller.start()
+        advanceUntilIdle()
+        val m = com.programmersbox.scrcpyviewer.capture.WsMessage(outgoing = false, opcode = 1, text = "x".repeat(4_000), size = 4_000, at = 0)
+        fun socket(id: Long) = exchange(id, 10_001, url = "wss://example.com/live", kind = Kind.WebSocket, status = 101)
+            .copy(wsMessages = List(2) { m }, wsTextBytes = 16_000)
+        r.emit(socket(1))
+        flush()
+        assertTrue(r.controller.droppedBodies.isEmpty())
+        r.emit(socket(2))
+        flush()
+        assertEquals(setOf(1L), r.controller.droppedBodies)
+        assertTrue(r.controller.exchange(1)!!.wsMessages.isEmpty())
+        assertEquals(2, r.controller.exchange(2)!!.wsMessages.size)
+        r.emit(socket(1)) // a live socket's next report stays stripped
+        flush()
+        assertTrue(r.controller.exchange(1)!!.wsMessages.isEmpty())
+    }
+
+    @Test
+    fun clearInterceptsPassedThroughHostsAgain() = runTest {
+        val r = rig()
+        r.controller.sheet.app = app("com.a")
+        r.controller.start()
+        advanceUntilIdle()
+        r.controller.clear(r.controller.sheet)
+        assertEquals(1, r.capture.passThroughForgets)
+    }
+
+    @Test
+    fun aConfirmShowsInTheViewThatAskedForIt() = runTest {
+        val r = rig()
+        r.controller.start()
+        advanceUntilIdle()
+        val w = r.controller.popOut()
+        val other = r.controller.popOut()
+        r.controller.requestUninstall(host = w.id)
+        assertEquals(NetConfirm.Uninstall, r.controller.confirm)
+        assertEquals(w.id, r.controller.confirmHost)
+        r.controller.dismissConfirm()
+        r.controller.requestReinstall(host = other.id)
+        assertEquals(other.id, r.controller.confirmHost)
+        // Its window closing hands the question to the sheet rather than losing it.
+        r.controller.closeWindow(other.id)
+        assertEquals(NetConfirm.Reinstall, r.controller.confirm)
+        assertEquals(r.controller.sheet.id, r.controller.confirmHost)
+    }
+
+    @Test
+    fun anotherVpnQuestionShowsWhereStartWasPressed() = runTest {
+        val r = rig(setup = FakeSetup(vpn = "com.example.vpn"))
+        val w = r.controller.popOut()
+        r.controller.start(host = w.id)
+        advanceUntilIdle()
+        assertEquals(NetConfirm.OtherVpn("com.example.vpn"), r.controller.confirm)
+        assertEquals(w.id, r.controller.confirmHost)
+    }
+
+    @Test
     fun autoStartSwitchIsSaved() = runTest {
         val r = rig()
         assertFalse(r.controller.autoStart)

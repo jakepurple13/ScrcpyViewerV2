@@ -129,7 +129,7 @@ fun NetworkWindowContent(controller: NetworkController, view: NetworkView, motio
         snapshotFlow { view.raiseRequests }.drop(1).collect { raise() }
     }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surfaceContainerLow) {
-        if (shown) {
+        if (shown) CompositionLocalProvider(LocalNetworkHost provides view.id) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 if (showsPanel(controller.session)) {
                     NetworkPanel(controller, view, maxWidth, motion, inWindow = true)

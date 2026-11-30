@@ -52,6 +52,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -137,10 +138,20 @@ fun NetworkSheetTab(controller: NetworkController, sheetWidth: Dp, motion: Boole
     NetworkConfirmDialog(controller)
 }
 
-/** The confirm dialog for [NetworkController.confirm], if any. Uninstall's confirm button is the error color. */
+/**
+ * The [NetworkView.id] of the view this composition shows: 0 (the sheet's) unless a [NetworkWindow] provides its own.
+ * Buttons that may ask a question pass it, so the question shows in their window only.
+ */
+val LocalNetworkHost = compositionLocalOf { 0 }
+
+/**
+ * The confirm dialog for [NetworkController.confirm], if any, in the window that asked for it
+ * ([NetworkController.confirmHost]). Uninstall's confirm button is the error color.
+ */
 @Composable
 fun NetworkConfirmDialog(controller: NetworkController) {
     val c = controller.confirm ?: return
+    if (controller.confirmHost != LocalNetworkHost.current) return
     val colors = MaterialTheme.colorScheme
     AlertDialog(
         onDismissRequest = controller::dismissConfirm,
@@ -277,8 +288,9 @@ fun NetworkSetup(controller: NetworkController, motion: Boolean = !LocalReduceMo
                     )
                 }
             }
+            val host = LocalNetworkHost.current
             Button(
-                onClick = controller::start,
+                onClick = { controller.start(host) },
                 enabled = installed && !starting && !busy,
                 modifier = Modifier.fillMaxWidth().height(44.dp),
             ) {
@@ -324,6 +336,7 @@ private fun LocalContentColorOr(): Color = androidx.compose.material3.LocalConte
 /** Step 1: install, update, reinstall or uninstall the companion. Only its buttons install anything. */
 @Composable
 private fun CompanionStep(controller: NetworkController, status: CompanionStatus?, busy: Boolean, motion: Boolean) {
+    val host = LocalNetworkHost.current
     val colors = MaterialTheme.colorScheme
     val installed = status == CompanionStatus.Current
     val title = when {
@@ -348,12 +361,12 @@ private fun CompanionStep(controller: NetworkController, status: CompanionStatus
         done = installed, busy = busy || status == null, dim = false, motion = motion,
     ) {
         when (status) {
-            CompanionStatus.Current -> TextButton(onClick = controller::requestUninstall, enabled = !busy, colors = ButtonDefaults.textButtonColors(contentColor = colors.error)) {
+            CompanionStatus.Current -> TextButton(onClick = { controller.requestUninstall(host) }, enabled = !busy, colors = ButtonDefaults.textButtonColors(contentColor = colors.error)) {
                 Text("Uninstall")
             }
-            CompanionStatus.Outdated -> Button(onClick = controller::update, enabled = !busy) { Text("Update") }
-            CompanionStatus.Newer -> Button(onClick = controller::requestReinstall, enabled = !busy) { Text("Reinstall") }
-            CompanionStatus.Missing -> Button(onClick = controller::install, enabled = !busy) {
+            CompanionStatus.Outdated -> Button(onClick = { controller.update(host) }, enabled = !busy) { Text("Update") }
+            CompanionStatus.Newer -> Button(onClick = { controller.requestReinstall(host) }, enabled = !busy) { Text("Reinstall") }
+            CompanionStatus.Missing -> Button(onClick = { controller.install(host) }, enabled = !busy) {
                 Icon(Icons.Filled.Download, contentDescription = null, Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Install")
@@ -503,7 +516,7 @@ fun NetworkPanel(
     val selected = remember(view.appRows, selectedId) { selectedId?.let { id -> view.appRows.lastOrNull { it.id == id } } }
     Box(Modifier.fillMaxSize().background(colors.surfaceContainerLow)) {
         Column(Modifier.fillMaxSize()) {
-            StoppedBanner(controller.session == SessionState.StoppedOnPhone, motion, onStart = controller::start)
+            StoppedBanner(controller.session == SessionState.StoppedOnPhone, motion, onStart = { controller.start(view.id) })
             CaptureBar(controller, view, width, motion, onSaveHar = saveHar)
             FilterRow(view, width, motion)
             HorizontalDivider(color = colors.outlineVariant)

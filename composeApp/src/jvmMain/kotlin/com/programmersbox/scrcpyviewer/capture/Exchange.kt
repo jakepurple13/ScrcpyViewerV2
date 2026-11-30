@@ -47,10 +47,18 @@ data class Exchange(
     val bytesUp: Long,
     val bytesDown: Long,
     val error: String?,
+    /** Memory [wsMessages]' text holds, in bytes (two a character); counts toward the Network tab's body budget. */
+    val wsTextBytes: Long = 0,
 )
 
 /** Most websocket messages one exchange keeps; later ones are dropped from the capture (not from the connection). */
 const val MaxWsMessages = 5_000
+
+/**
+ * Most memory one websocket's kept message text may hold, in bytes (two a character). Past it, later messages are
+ * dropped from the capture, like past [MaxWsMessages]: a busy socket can't hold 5,000 × 64 KB.
+ */
+const val MaxWsTextBytes = 16L * 1024 * 1024
 
 /**
  * Mutable state behind one [Exchange]. [emit] snapshots and reports it; emits for one exchange are serialized, so
@@ -77,7 +85,10 @@ internal class ExchangeRecorder(
         wsMessages = emptyList(), startedAt = System.currentTimeMillis(), timing = Timing(null, null, null, null),
         bytesUp = 0, bytesDown = 0, error = null,
     )
-    private val messages = ArrayList<WsMessage>()
+    /** Append-only, never resized: each snapshot is a view of its first n slots, so a message costs no list copy. */
+    private var messages: Array<WsMessage?>? = null
+    private var messageCount = 0
+    private var textBytes = 0L
 
     fun sinceStartMs(): Long = (System.nanoTime() - startNanos) / 1_000_000
 
@@ -88,10 +99,17 @@ internal class ExchangeRecorder(
         report()
     }
 
+    /**
+     * Keeps [m] unless [MaxWsMessages] messages or [MaxWsTextBytes] of text are already kept (later ones are dropped
+     * from the capture, not from the connection).
+     */
     fun addMessage(m: WsMessage) = synchronized(this) {
-        if (finished || messages.size >= MaxWsMessages) return
-        messages += m
-        snapshot = snapshot.copy(wsMessages = messages.toList())
+        val cost = (m.text?.length ?: 0) * 2L
+        if (finished || messageCount >= MaxWsMessages || textBytes + cost > MaxWsTextBytes) return
+        val slots = messages ?: arrayOfNulls<WsMessage>(MaxWsMessages).also { messages = it }
+        slots[messageCount++] = m
+        textBytes += cost
+        snapshot = snapshot.copy(wsMessages = MessagesView(slots, messageCount), wsTextBytes = textBytes)
         report()
     }
 
@@ -105,6 +123,17 @@ internal class ExchangeRecorder(
         )
         finished = true
         report()
+    }
+
+    /**
+     * The first [size] of [slots]. Slots below [size] are written before the view is made and never again, and the
+     * view reaches other threads through the recorder's lock or a channel, so it is immutable to every reader.
+     */
+    private class MessagesView(private val slots: Array<WsMessage?>, override val size: Int) : AbstractList<WsMessage>() {
+        override fun get(index: Int): WsMessage {
+            if (index !in 0 until size) throw IndexOutOfBoundsException("$index of $size")
+            return slots[index]!!
+        }
     }
 
     private fun report() {

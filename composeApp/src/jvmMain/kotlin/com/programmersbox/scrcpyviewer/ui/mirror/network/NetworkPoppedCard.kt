@@ -4,9 +4,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -40,10 +38,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.programmersbox.scrcpyviewer.ui.common.animateHeight
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import com.programmersbox.scrcpyviewer.ui.mirror.apps.AppInitial
 import com.programmersbox.scrcpyviewer.ui.theme.FilledTonalButton
@@ -70,7 +70,8 @@ fun NetworkPoppedCard(controller: NetworkController, motion: Boolean) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Column(
-            Modifier.widthIn(max = 320.dp).fillMaxWidth().animateContentSize(if (motion) layoutSpring() else snap()),
+            // Height only: under a narrow mirror window the card is window-sized, and its width follows a drag.
+            Modifier.widthIn(max = 320.dp).fillMaxWidth().testTag(POPPED_CARD_TAG).animateHeight(enabled = motion),
             verticalArrangement = Arrangement.spacedBy(10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -127,3 +128,6 @@ private fun WindowRow(controller: NetworkController, view: NetworkView) {
         TextButton(onClick = { controller.dock(view.id) }, enabled = controller.canDock(view.id)) { Text("Put back", maxLines = 1) }
     }
 }
+
+/** Test tag of the popped card's column. */
+internal const val POPPED_CARD_TAG = "network-popped-card"

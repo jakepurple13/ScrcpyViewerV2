@@ -92,7 +92,8 @@ enum class StopReason { User, WindowClosed, AppQuit, Disconnected, Phone, Error,
  * Capture runs from [start] until [stop], [close] (the mirror window closing), the phone going away, or (with
  * [autoStart] on) no view watching any more. The watched set is the union of the views' apps. Only exchanges of a
  * watched app are stored (up to [capacity], oldest dropped first); the rest are counted in [unattributed]. Their
- * bodies share [bodyBudget] bytes: past it, the oldest exchanges lose their bodies (listed in [droppedBodies]) but stay.
+ * bodies and websocket message text share [bodyBudget] bytes: past it, the oldest exchanges lose them (listed in
+ * [droppedBodies]) but stay.
  *
  * Snapshot state changes only on [parentScope]'s dispatcher; exchanges arrive on proxy threads and are applied in
  * batches at most every [flushMs].
@@ -142,6 +143,13 @@ class NetworkController(
     var companionBusy by mutableStateOf(false)
         private set
     var confirm by mutableStateOf<NetConfirm?>(null)
+        private set
+
+    /**
+     * The view whose window shows [confirm]: the one whose button asked ([NetworkView.id]; the sheet's is 0). Only that
+     * window composes the dialog, so N open windows don't show N copies.
+     */
+    var confirmHost by mutableIntStateOf(0)
         private set
     var root by mutableStateOf(RootState.Unknown)
         private set
@@ -205,7 +213,7 @@ class NetworkController(
      * Clear in one view takes its package out; the exchange is forgotten once none is left.
      */
     private class Stored(var pkgs: Set<String>, var exchange: Exchange) {
-        /** Bytes [exchange]'s body taps hold; 0 once dropped. */
+        /** Bytes [exchange]'s body taps and websocket message text hold; 0 once dropped. */
         var bodyBytes = 0L
         var bodyDropped = false
     }
@@ -255,15 +263,18 @@ class NetworkController(
         scope.launch { checkCompanion() }
     }
 
-    fun install() {
+    /** Installs the bundled companion; [host] is the asking view, where a key-mismatch question shows. */
+    fun install(host: Int = 0) {
+        confirmHost = host
         scope.launch { busy { installNow() } }
     }
 
     /** `adb install -r` over the old companion; a key mismatch asks to [reinstall]. */
-    fun update() = install()
+    fun update(host: Int = 0) = install(host)
 
-    /** Asks before [reinstall] (a companion newer than this app's, say). */
-    fun requestReinstall() {
+    /** Asks before [reinstall] (a companion newer than this app's, say), in view [host]'s window. */
+    fun requestReinstall(host: Int = 0) {
+        confirmHost = host
         confirm = NetConfirm.Reinstall
     }
 
@@ -280,7 +291,9 @@ class NetworkController(
         }
     }
 
-    fun requestUninstall() {
+    /** Asks before [uninstall], in view [host]'s window. */
+    fun requestUninstall(host: Int = 0) {
+        confirmHost = host
         confirm = NetConfirm.Uninstall
     }
 
@@ -305,7 +318,8 @@ class NetworkController(
      * Start watching. Installs nothing: with the companion missing or out of date it only updates [companion], so the
      * tab offers Install or Update. Another app's VPN asks first ([NetConfirm.OtherVpn]).
      */
-    fun start() {
+    fun start(host: Int = 0) {
+        confirmHost = host
         launchStart(checkVpn = true)
     }
 
@@ -410,6 +424,7 @@ class NetworkController(
     fun dock(id: Int) {
         if (!canDock(id)) return
         val w = windows.firstOrNull { it.id == id } ?: return
+        if (confirmHost == id) confirmHost = sheet.id
         sheet.copyFrom(w)
         sheetAway = false
         windows = windows - w
@@ -421,6 +436,8 @@ class NetworkController(
     fun closeWindow(id: Int) {
         val w = windows.firstOrNull { it.id == id } ?: return
         windows = windows - w
+        // A question that window was asking moves to the sheet rather than going unseen.
+        if (confirmHost == id) confirmHost = sheet.id
         if (windows.isEmpty()) sheetAway = false
         watchedChanged()
         stopIfUnwatched()
@@ -441,6 +458,8 @@ class NetworkController(
             }
         }
         gone.forEach(::forget)
+        // Hosts passed through after a rejected certificate get another chance at being read.
+        capture.forgetPassThrough()
         view.selected = null
         view.appRows = rowsFor(view.app)
         refreshViews()
@@ -659,7 +678,7 @@ class NetworkController(
             return
         }
         s.exchange = e
-        val held = (e.requestBody?.heldBytes ?: 0L) + (e.responseBody?.heldBytes ?: 0L)
+        val held = (e.requestBody?.heldBytes ?: 0L) + (e.responseBody?.heldBytes ?: 0L) + e.wsTextBytes
         bodyTotal += held - s.bodyBytes
         s.bodyBytes = held
     }
@@ -685,7 +704,8 @@ class NetworkController(
         droppedBodies = droppedBodies + stripped
     }
 
-    private fun Exchange.withoutBodies() = copy(requestBody = null, responseBody = null)
+    private fun Exchange.withoutBodies() =
+        copy(requestBody = null, responseBody = null, wsMessages = emptyList(), wsTextBytes = 0)
 
     private fun refreshViews() {
         (listOf(sheet) + windows).forEach { v -> if (!v.paused) v.appRows = rowsFor(v.app) }
@@ -700,7 +720,7 @@ class NetworkController(
         /** Exchanges kept per device. */
         const val CAPACITY = 5_000
 
-        /** Memory all stored request and response bodies of one device may hold. */
+        /** Memory all stored request and response bodies and websocket message text of one device may hold. */
         const val BODY_BUDGET = 256L * 1024 * 1024
 
         /** The longest exchanges wait before the views show them. */

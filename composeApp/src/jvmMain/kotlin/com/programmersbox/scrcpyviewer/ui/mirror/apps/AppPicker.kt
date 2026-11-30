@@ -73,8 +73,8 @@ import androidx.compose.ui.unit.sp
 import com.programmersbox.scrcpyviewer.apps.DeviceApp
 import com.programmersbox.scrcpyviewer.capture.COMPANION_PACKAGE
 import com.programmersbox.scrcpyviewer.capture.InstalledPackage
+import com.programmersbox.scrcpyviewer.ui.common.SearchField
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
-import com.programmersbox.scrcpyviewer.ui.mirror.network.SearchField
 
 /** The app pickers' groups, in the order they show them. */
 enum class PickerGroup(val title: String) {
