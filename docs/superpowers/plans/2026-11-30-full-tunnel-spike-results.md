@@ -29,6 +29,8 @@ Every probe step produced a flow on the desktop in both runs: DNS, HTTPS, MQTT 3
 connected UDP, unconnected UDP, the raw DNS query and the IPv6 literal. No step hung. No step worked without a
 matching flow.
 
+Run 1 (mapdns) desktop log:
+
 ```
 OPEN flow#2 uid=10149 TCP srcPort=43996 dst=example.com:443 (orig 100.64.0.0)
 OPEN flow#3 uid=10149 TCP srcPort=53890 dst=10.0.2.2:1883
@@ -58,6 +60,12 @@ CLOSE flow#9 ... upstream connect failed java.net.NoRouteToHostException: No rou
 | UDP DNS from `getaddrinfo` (sent by netd) | n/a (hev answers locally) | **4/4 uid 10149** |
 | Only `-1` | netd's DoT probe `tcp\|10.0.2.16\|35096\|198.18.0.2\|853`, 1 per VPN start | same |
 
+- **Sample size.** The 100% rate covers **n = 10 TCP and 10 UDP flows** of the probe (both runs together), looked up
+  one after another. Concurrent or burst lookups were not tested. The criterion allows at most 1 miss in 50 TCP
+  flows, and 10 of 10 cannot show that rate. A load test with many parallel connections should confirm it.
+- **netd's Private DNS probe is excluded from the rate.** Its uid is `-1`, but it is the system resolver's own TCP
+  853 connection, not the probe app's traffic. It therefore does not count against "any TCP flow with a wrong uid".
+  The product should record it as a system flow, or drop it after refusing it (finding 1).
 - Every lookup hit on the **first try**. No retry was needed. Lookup time from SOCKS accept: 0.5-1.5 ms
   (`uidMs=0.63`, `0.75`, `1.42`). The DoT probe took ~28 ms because it retried and still missed.
 - **`CONFIG_INET_UDP_DIAG=y`** (`zcat /proc/config.gz`: `CONFIG_INET_DIAG=y`, `CONFIG_INET_TCP_DIAG=y`,
@@ -72,6 +80,8 @@ CLOSE flow#9 ... upstream connect failed java.net.NoRouteToHostException: No rou
   flow was netd's own Private DNS probe. It uses the underlying network's source address `10.0.2.16` even though it
   is routed into the tun.
 
+Run 2 (forward), phone and desktop logs:
+
 ```
 SOCKS id=2 proto=udp cmd=5 reqDst=0.0.0.0:0 user="udp|198.18.0.1|32841|0.0.0.0|0" uid first=10149 ... uidMs=0.80
 DNS flow#2 uid=10149 UDP srcPort=32841 query to 198.18.0.2:53 q=example.com type=28
@@ -82,6 +92,8 @@ SOCKS id=1 proto=tcp cmd=1 reqDst=198.18.0.2:853 user="tcp|10.0.2.16|44432|198.1
 
 Both runs got every answer back to the probe. `mosquitto_sub` on the Mac printed `spike/hello hi` twice per run (once
 for 3.1.1 and once for 5.0).
+
+Run 2 (forward) probe log. Run 1 had the same results; there its DNS lookups took 4-7 ms.
 
 ```
 STEP HTTPS 292 ms: PASS HTTP 200 bytes=577
@@ -98,7 +110,7 @@ must frame replies with the destination as the app saw it.
 
 ### (iv) MQTT PUBLISH decoded: PASS (bonus not tried)
 
-Both protocol versions decoded in both directions:
+Both protocol versions decoded in both directions (run 1 desktop log; run 2 had the same lines):
 
 ```
 MQTT flow#3 ... v3.1.1 c->s CONNECT proto=MQTT level=4 clientId=ftprobe-4-8311
@@ -129,6 +141,8 @@ The MQTT sniff (`0x10` first byte) caught every MQTT flow: `first=101a00044d5154
 Both modes label every flow that has a name. Forward mode records DNS as data and keeps real addresses, as the
 research recommends. The cost is about 70 ms more per lookup over the emulator and `adb`.
 
+Run 2 (forward) desktop log:
+
 ```
 DNS flow#5 uid=10149 UDP srcPort=22841 answer from 198.18.0.2:53 q=test.mosquitto.org type=1 rcode=0 answers=[54.36.178.49 ]
 SNIFF flow#9 uid=10149 TCP srcPort=51470 kind=MQTT name=test.mosquitto.org nameSource=DNS map
@@ -144,6 +158,8 @@ DNS was broken (finding 6). All timings use the device clock.
 | Stop command (`TProxyStopService` + close the tun fd + `stopSelf`) | - | 23 ms (`hevStop=0 ms`) | yes (`ni{VPN` count 0) | started 274 ms after stop, done at ~0.8 s | 1 (the request in flight: `Connection reset`) |
 | Kill the desktop (`kill -9`) | 25 ms (control connection EOF) | 22 ms | yes | the next request, ~0.2 s after the kill | 0 |
 | `am force-stop com.ftspike.vpn` | - (the process dies) | - | under 40 ms (first poll) | the next request, ~0.25 s after | 0 |
+
+Desktop kill, phone log (forward mode):
 
 ```
 1796081207.180 FullTunnel: teardown begin reason=control connection lost (desktop gone)
@@ -204,6 +220,10 @@ the download size. The patched build is ~35% larger than the research's 252 KB f
 - The `x86_64` `.so` built cleanly but did not run: the AVD is an arm64 image.
 - MITM of TLS inside the tunnel (TLS on 443 was sniffed and piped blind) and MQTT over TLS on 8883. Phase 1 already
   proved the MITM path.
+- Concurrent or burst uid lookups. Attribution was measured on n = 10 TCP and 10 UDP flows looked up one at a time,
+  which cannot establish the criterion's "at most 1 miss in 50" rate.
+- Name lookups after teardown: the emulator's own DNS was already broken (finding 6), so teardown recovery was
+  measured with an IP literal only.
 - Strict Private DNS mode, QUIC blocking, and throughput or load.
 - A physical device.
 
