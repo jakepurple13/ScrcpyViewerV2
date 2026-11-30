@@ -1,0 +1,13 @@
+{
+  "uniqueId": "bundled:hev-task-system",
+  "artifactVersion": "5.12.0",
+  "name": "hev-task-system",
+  "description": "The task scheduler hev-socks5-tunnel runs on, in the phone companion app.",
+  "website": "https://github.com/heiher/hev-task-system",
+  "developers": [
+    { "name": "hev" }
+  ],
+  "scm": { "url": "https://github.com/heiher/hev-task-system/tree/5.12.0" },
+  "licenses": ["MIT"],
+  "tag": "bundled"
+}

@@ -339,6 +339,9 @@ hev_socks5_session_tcp_construct (HevSocks5SessionTCP *self,
     self->pcb = pcb;
     self->mutex = mutex;
     self->data.self = self;
+    hev_socks5_session_data_set_tuple (&self->data, "tcp", &pcb->remote_ip,
+                                       pcb->remote_port, &pcb->local_ip,
+                                       pcb->local_port);
 
     return 0;
 }

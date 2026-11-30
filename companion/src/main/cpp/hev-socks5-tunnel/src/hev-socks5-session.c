@@ -7,7 +7,11 @@
  ============================================================================
  */
 
+#include <stdio.h>
 #include <string.h>
+
+#include <lwip/ip_addr.h>
+#include <hev-compiler.h>
 
 #include "hev-utils.h"
 #include "hev-logger.h"
@@ -40,6 +44,17 @@ hev_socks5_session_run (HevSocks5Session *self)
         hev_socks5_client_set_auth (HEV_SOCKS5_CLIENT (self), srv->user,
                                     srv->pass);
         LOG_D ("%p socks5 client auth %s:%s", self, srv->user, srv->pass);
+    }
+
+    {
+        /* scrcpy-vwr patch: send the flow tuple as the SOCKS5 username */
+        HevSocks5SessionData *data;
+
+        data = container_of (hev_socks5_session_get_node (self),
+                             HevSocks5SessionData, node);
+        if (data->tuple[0])
+            hev_socks5_client_set_auth (HEV_SOCKS5_CLIENT (self), data->tuple,
+                                        srv->pass ? srv->pass : "x");
     }
 
     res = hev_socks5_client_handshake (HEV_SOCKS5_CLIENT (self), srv->pipeline);
@@ -108,6 +123,23 @@ hev_socks5_session_idle_wait (HevSocks5Session *self, int released)
 woken:
     hev_socks5_tunnel_update_session (hev_socks5_session_get_node (self));
     return 0;
+}
+
+void
+hev_socks5_session_data_set_tuple (HevSocks5SessionData *data,
+                                   const char *proto,
+                                   const struct ip_addr *src,
+                                   unsigned short sport,
+                                   const struct ip_addr *dst,
+                                   unsigned short dport)
+{
+    char s[IPADDR_STRLEN_MAX];
+    char d[IPADDR_STRLEN_MAX];
+
+    ipaddr_ntoa_r (src, s, sizeof (s));
+    ipaddr_ntoa_r (dst, d, sizeof (d));
+    snprintf (data->tuple, sizeof (data->tuple), "%s|%s|%u|%s|%u", proto, s,
+              sport, d, dport);
 }
 
 void

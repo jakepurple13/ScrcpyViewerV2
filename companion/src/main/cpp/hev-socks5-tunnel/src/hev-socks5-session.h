@@ -27,6 +27,8 @@ struct _HevSocks5SessionData
     HevListNode node;
     HevTask *task;
     HevSocks5Session *self;
+    /* scrcpy-vwr patch: "proto|srcIp|srcPort|dstIp|dstPort" sent as SOCKS5 username */
+    char tuple[256];
 };
 
 struct _HevSocks5SessionIface
@@ -42,6 +44,14 @@ void *hev_socks5_session_iface (void);
 void hev_socks5_session_run (HevSocks5Session *self);
 void hev_socks5_session_terminate (HevSocks5Session *self);
 int hev_socks5_session_idle_wait (HevSocks5Session *self, int released);
+
+struct ip_addr;
+void hev_socks5_session_data_set_tuple (HevSocks5SessionData *data,
+                                         const char *proto,
+                                         const struct ip_addr *src,
+                                         unsigned short sport,
+                                         const struct ip_addr *dst,
+                                         unsigned short dport);
 
 void hev_socks5_session_set_task (HevSocks5Session *self, HevTask *task);
 HevListNode *hev_socks5_session_get_node (HevSocks5Session *self);

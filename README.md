@@ -401,3 +401,7 @@ Set the `scrcpyviewer.dataDir` system property to use a different folder.
   FFmpeg is LGPL v3 or later; the app ships its notice as `FFMPEG-NOTICE.txt` (from `composeApp/bundled/common/`), and
   the binaries are built from [javacpp-presets 1.5.14](https://github.com/bytedeco/javacpp-presets/tree/1.5.14/ffmpeg).
 - [BouncyCastle](https://www.bouncycastle.org/) for the certificates the Network tab makes (MIT-style license).
+- [hev-socks5-tunnel](https://github.com/heiher/hev-socks5-tunnel) by hev (MIT), with hev-socks5-core and
+  [hev-task-system](https://github.com/heiher/hev-task-system) (MIT), [lwIP](https://savannah.nongnu.org/projects/lwip/)
+  (BSD 3-Clause) and [LibYAML](https://pyyaml.org/wiki/LibYAML) (MIT), for the phone companion's full tunnel. The
+  companion builds them from source with a small patch; see `companion/src/main/cpp/README.md`.
