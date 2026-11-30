@@ -2,7 +2,8 @@ package com.programmersbox.scrcpyviewer.ui.mirror.network
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -52,20 +53,23 @@ internal class RenderedBody(
 /** Text views show at most this much of a body; Copy response has all of it. */
 internal const val SHOWN_CHARS = 256 * 1024
 
-/** Bodies up to this size are worked out in composition (well under a millisecond); bigger ones off the UI thread. */
+/**
+ * Plain (not gzip or deflate encoded) bodies up to this size are worked out in composition (well under a millisecond);
+ * bigger or encoded ones off the UI thread: a 15 KB gzip body can decode to 150 KB or more.
+ */
 internal const val SYNC_BODY_BYTES = 16 * 1024
 
 /** Characters per [RenderedBody.chunks] piece (cut at a line break when there is one). */
 private const val CHUNK_CHARS = 4 * 1024
 
 /**
- * Where bodies are worked out off the UI thread, and a hook tests use to see which thread did each one (with its
- * size). Only tests change them.
+ * Where bodies are worked out off the UI thread, and a hook tests use to see which thread worked out each body (with
+ * its decoded size), on either path. Only tests change them.
  */
 internal object BodyWork {
     @Volatile var context: CoroutineContext = Dispatchers.Default
 
-    @Volatile var observer: ((bytes: Long, thread: Thread) -> Unit)? = null
+    @Volatile var observer: ((decodedSize: Int, thread: Thread) -> Unit)? = null
 }
 
 /** A body's rendering: by the tap itself (its identity), how much of it had arrived, the mode and the colors. */
@@ -99,8 +103,9 @@ private fun List<Pair<String, String>>.header(name: String) = firstOrNull { it.f
 internal fun bodyTap(e: Exchange, mode: BodyMode): BodyTap? = if (mode == BodyMode.Payload) e.requestBody else e.responseBody
 
 /**
- * [e]'s body for [mode], worked out: small ones at once, big ones off the UI thread (null meanwhile: the view shows
- * that it is working). The result is kept for the next show.
+ * [e]'s body for [mode], worked out: small plain ones at once, big or encoded ones off the UI thread. The result is
+ * kept for the next show. While a body is worked out, null (the view shows that it is working), except when the same
+ * body was shown a moment ago (a live body that grew, a theme change): that rendering stays until the new one lands.
  */
 @Composable
 internal fun rememberRenderedBody(e: Exchange, mode: BodyMode): RenderedBody? {
@@ -109,19 +114,36 @@ internal fun rememberRenderedBody(e: Exchange, mode: BodyMode): RenderedBody? {
     val literal = MaterialTheme.colorScheme.primary
     val total = tap.total
     val key = remember(tap, total, mode, p.dark, literal) { BodyKey(tap, total, mode, p.dark, literal) }
-    val now = remember(key) { BodyCache.get(key) ?: if (total <= SYNC_BODY_BYTES) renderBody(e, mode, p, literal).also { BodyCache.put(key, it) } else null }
-    val later = produceState(now, key) {
-        if (value != null) return@produceState
-        value = withContext(BodyWork.context) {
-            BodyWork.observer?.invoke(total, Thread.currentThread())
-            renderBody(e, mode, p, literal).also { BodyCache.put(key, it) }
-        }
+    val encoding = (if (mode == BodyMode.Payload) e.requestHeaders else e.responseHeaders).header("Content-Encoding")?.trim()?.lowercase()
+    val plain = encoding == null || encoding == "" || encoding == "identity"
+    val now = remember(key) {
+        BodyCache.get(key) ?: if (plain && total <= SYNC_BODY_BYTES) renderBody(e, mode, p, literal).also { BodyCache.put(key, it) } else null
     }
-    return now ?: later.value
+    // The last off-thread rendering, with the key it was worked out for: a newer key never shows an older body as its own.
+    val worked = remember { mutableStateOf<Pair<BodyKey, RenderedBody>?>(null) }
+    LaunchedEffect(key) {
+        if (now != null) return@LaunchedEffect
+        val body = withContext(BodyWork.context) { renderBody(e, mode, p, literal).also { BodyCache.put(key, it) } }
+        worked.value = key to body
+    }
+    // A plain holder (read and written in composition only): what this view showed last, for the stale case above.
+    val shown = remember { arrayOfNulls<Pair<BodyKey, RenderedBody>>(1) }
+    val current = now ?: worked.value?.takeIf { it.first == key }?.second
+    if (current != null) {
+        shown[0] = key to current
+        return current
+    }
+    return shown[0]?.takeIf { it.first.tap === key.tap && it.first.mode == key.mode }?.second
 }
 
-/** Works out [e]'s body for [mode]: the decode, JSON parse, pretty print, highlight and image decode. */
-internal fun renderBody(e: Exchange, mode: BodyMode, p: NetPalette, literal: Color): RenderedBody {
+/**
+ * Works out [e]'s body for [mode]: the decode, JSON parse, pretty print, highlight and image decode. Reports its
+ * thread and the decoded size to [BodyWork.observer].
+ */
+internal fun renderBody(e: Exchange, mode: BodyMode, p: NetPalette, literal: Color): RenderedBody =
+    renderBodyNow(e, mode, p, literal).also { BodyWork.observer?.invoke(it.size, Thread.currentThread()) }
+
+private fun renderBodyNow(e: Exchange, mode: BodyMode, p: NetPalette, literal: Color): RenderedBody {
     val tap = requireNotNull(bodyTap(e, mode))
     val headers = if (mode == BodyMode.Payload) e.requestHeaders else e.responseHeaders
     val type = headers.header("Content-Type")

@@ -233,7 +233,9 @@ class SheetTabSwitchPerfTest {
             override val containerSize get() = IntSize(windowWidth.intValue, height)
         }
         val videoFrame = mutableStateOf<com.programmersbox.scrcpyviewer.media.VideoFrame?>(null)
-        val scene = ImageComposeScene(2200, height, Density(1f)) {
+        // The scene's effects run on the window's dispatcher, pumped on this thread before each render, as the EDT runs them.
+        val uiDispatcher = r.scope.coroutineContext[kotlin.coroutines.ContinuationInterceptor]!!
+        val scene = ImageComposeScene(2200, height, Density(1f), uiDispatcher) {
             ScrcpyViewerTheme(ThemeMode.Light) {
                 CompositionLocalProvider(LocalReduceMotion provides false, LocalWindowInfo provides info) {
                     Surface(Modifier.width(windowWidth.intValue.dp).fillMaxHeight()) {
@@ -395,8 +397,8 @@ class SheetTabSwitchPerfTest {
      */
     @Test
     fun `capturing with a big response open, Network and Data switches are as smooth as a plain switch`() {
-        val bodyThreads = CopyOnWriteArrayList<Pair<Long, Thread>>()
-        com.programmersbox.scrcpyviewer.ui.mirror.network.BodyWork.observer = { bytes, thread -> bodyThreads += bytes to thread }
+        val bodyThreads = CopyOnWriteArrayList<Pair<Int, Thread>>()
+        com.programmersbox.scrcpyviewer.ui.mirror.network.BodyWork.observer = { size, thread -> bodyThreads += size to thread }
         try {
             val order = listOf(SheetTab.Network, SheetTab.Database)
             for (detail in listOf(com.programmersbox.scrcpyviewer.ui.mirror.network.DetailTab.Response, com.programmersbox.scrcpyviewer.ui.mirror.network.DetailTab.Preview)) {
@@ -413,8 +415,11 @@ class SheetTabSwitchPerfTest {
         } finally {
             com.programmersbox.scrcpyviewer.ui.mirror.network.BodyWork.observer = null
         }
-        assertTrue(bodyThreads.isNotEmpty(), "the big bodies were worked out through BodyWork")
-        assertTrue(bodyThreads.none { it.second == uiThread }, "a body was worked out on the UI thread")
+        assertTrue(bodyThreads.any { it.first > com.programmersbox.scrcpyviewer.ui.mirror.network.SYNC_BODY_BYTES }, "the big bodies went through renderBody")
+        assertTrue(
+            bodyThreads.none { it.second == uiThread && it.first > com.programmersbox.scrcpyviewer.ui.mirror.network.SYNC_BODY_BYTES },
+            "a big body was worked out on the UI thread",
+        )
         assertNoDeviceCallOnUi()
     }
 
@@ -424,7 +429,8 @@ class SheetTabSwitchPerfTest {
         /** About 150 KB and 1.5 MB of JSON. */
         val BODY_ITEMS = listOf(1_500, 15_000)
         const val CYCLES = 8
-        const val WARM_CYCLES = 2
+        // Half the cycles: the first measurement in a JVM is still compiling hot paths into its third cycle.
+        const val WARM_CYCLES = 4
         const val FRAMES_PER_SWITCH = 40
         const val GROW_FRAMES = 20
     }

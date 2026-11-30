@@ -377,18 +377,22 @@ tasks.withType<JavaExec>().configureEach {
 // Offscreen screenshot tests are slow; run them only with -Pscreenshots.
 // Real-device tests (*DeviceTest) need attached devices; run them only with -PdeviceTests.
 // The macOS cursor smoke (*MacSmokeTest) moves the real pointer; run it only with -PmacCursorSmoke.
+// Frame-time benchmarks (*PerfTest) take minutes; run them only with -PperfTests.
 tasks.matching { it.name == "jvmTest" }.configureEach {
     dependsOn(copyCompanionApk)
     val screenshots = project.hasProperty("screenshots")
     val deviceTests = project.hasProperty("deviceTests")
     val macCursorSmoke = project.hasProperty("macCursorSmoke")
+    val perfTests = project.hasProperty("perfTests")
     (this as Test).filter {
         if (screenshots) includeTestsMatching("*ScreenshotTest")
         if (deviceTests) includeTestsMatching("*DeviceTest")
         if (macCursorSmoke) includeTestsMatching("*MacSmokeTest")
+        if (perfTests) includeTestsMatching("*PerfTest")
         if (!screenshots) excludeTestsMatching("*ScreenshotTest")
         if (!deviceTests) excludeTestsMatching("*DeviceTest")
         if (!macCursorSmoke) excludeTestsMatching("*MacSmokeTest")
+        if (!perfTests) excludeTestsMatching("*PerfTest")
     }
     // LeakedCoroutineReporter (jvmTest) writes each coroutine exception that escaped its test to stderr, tagged.
     // Print those in the build log with the test that was running: runTest later fails some other test with

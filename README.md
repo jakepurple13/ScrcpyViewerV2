@@ -265,6 +265,9 @@ Packaging also needs Node.js (24 in CI): the Nucleus plugin builds the installer
 # Real-device tests (needs attached devices)
 ./gradlew :composeApp:jvmTest -PdeviceTests -PdeviceSerials=<serial1,serial2>
 
+# Frame-time benchmarks (*PerfTest, several minutes)
+./gradlew :composeApp:jvmTest -PperfTests
+
 # Build an installer for the current OS
 # (macOS: DMG + ZIP, Windows: NSIS .exe, Linux: .deb, each with latest-*.yml)
 ./gradlew :composeApp:packageDistributionForCurrentOS
