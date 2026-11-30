@@ -1,6 +1,6 @@
 # Network capture: design
 
-Date: 2026-11-30. Status: awaiting user approval.
+Date: 2026-11-30. Status: approved by the user 2026-11-30.
 
 Mockups the user approved:
 - Network tab: https://claude.ai/artifact/7Ff4Up1LWEkaJpGuna5uuT
