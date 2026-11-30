@@ -358,9 +358,9 @@ fun main() {
             }
         }
         // One window per open bug report; they close with the app.
-        for ((i, r) in reports.withIndex()) {
+        for (r in reports) {
             key(r.zip) {
-                ReportWindow(r, i, settings.appTheme, windows = bugReportWindows, cacheDir = bugReportCacheDir) { bugReportWindows.close(r.zip) }
+                ReportWindow(r, r.cascade, settings.appTheme, windows = bugReportWindows, cacheDir = bugReportCacheDir) { bugReportWindows.close(r.zip) }
             }
         }
         if (shuttingDown?.finishingRecording == true && !quit.keepsWindow) FinishingRecordingWindow(settings.appTheme)

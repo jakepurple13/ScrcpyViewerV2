@@ -135,6 +135,21 @@ class BugReportWindowsTest {
     }
 
     @Test
+    fun eachNewWindowTakesTheNextCascadeStepEvenAfterOneCloses() = runBlocking<Unit> {
+        val w = windows()
+        val a = report("a.zip")
+        val b = report("b.zip")
+        w.open(a)
+        w.open(b)
+        w.open.await { it.size == 2 }
+        w.close(a)
+        val c = report("c.zip")
+        w.open(c)
+        val open = w.open.await { list -> list.any { it.zip == c } }
+        assertEquals(listOf(b to 1, c to 2), open.map { it.zip to it.cascade })
+    }
+
+    @Test
     fun koinCreatesWindowsAtStartAndProvidesTheCacheDir() {
         val home = createTempDirectory("bugreport-windows-koin")
         val koin = com.programmersbox.scrcpyviewer.di.startAppKoin(

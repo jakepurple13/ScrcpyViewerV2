@@ -24,7 +24,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
@@ -68,11 +68,16 @@ class ReportViewModel(
     parentScope: CoroutineScope,
     start: ReportSection = ReportSection.Overview,
     logcatQuery: String? = null,
+    private val openFile: suspend (Path, Path) -> BugReportFile = BugReportFile::open,
+    private val buildLog: suspend (BugReportFile) -> ReportLog = ReportLog::build,
 ) : AutoCloseable {
     private val scope = CoroutineScope(parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job]))
     private val lock = Any()
     private var closed = false
+
+    // Each opened handle is either kept here (and closed by close()) or, opened after close(), closed at once.
     private var file: BugReportFile? = null
+    private var builtLog: ReportLog? = null
     private var log: Deferred<ReportLog>? = null
     private val sections = HashMap<ReportSection, MutableStateFlow<SectionState<*>>>()
 
@@ -102,12 +107,9 @@ class ReportViewModel(
     init {
         scope.launch {
             _state.value = try {
-                val opened = BugReportFile.open(zip, cacheDir)
-                val keep = synchronized(lock) { if (closed) false else true.also { file = opened } }
-                if (!keep) {
-                    opened.close()
-                    return@launch
-                }
+                // Not cancellable: a close() mid-open still gets the file, here, and closes it.
+                val opened = withContext(NonCancellable) { keep(openFile(zip, cacheDir), { file = it }) }
+                    ?: return@launch
                 withContext(Dispatchers.IO) {
                     val overview = readOverview(opened, readProperties(opened))
                     val year = opened.header.takenAt?.year ?: LocalDate.now().year
@@ -174,20 +176,31 @@ class ReportViewModel(
     /** The report's log index, built once for Logcat and Memory. */
     private suspend fun log(): ReportLog {
         val ready = _state.value as ReportState.Ready
-        val deferred = synchronized(lock) { log ?: scope.async(Dispatchers.IO) { ReportLog.build(ready.file) }.also { log = it } }
+        val deferred = synchronized(lock) {
+            log ?: scope.async(Dispatchers.IO) {
+                // Not cancellable: a close() mid-build still gets the log, here, and closes it.
+                withContext(NonCancellable) { keep(buildLog(ready.file), { builtLog = it }) }
+                    ?: throw CancellationException("Report closed")
+            }.also { log = it }
+        }
         return deferred.await()
     }
 
-    /** Stops parsing and closes the report and its log. */
-    @OptIn(ExperimentalCoroutinesApi::class)
+    /** Stores [opened] with [store] and returns it, or closes it and returns null when [close] has already run. */
+    private fun <T : AutoCloseable> keep(opened: T, store: (T) -> Unit): T? {
+        val kept = synchronized(lock) { if (closed) false else true.also { store(opened) } }
+        if (!kept) opened.close()
+        return opened.takeIf { kept }
+    }
+
+    /** Stops parsing and closes the report and its log; one still opening closes as soon as it is open. */
     override fun close() {
         val (f, l) = synchronized(lock) {
             closed = true
-            file to log
+            file to builtLog
         }
         scope.cancel()
+        l?.close()
         f?.close()
-        // A log still building closes once it is built.
-        l?.invokeOnCompletion { cause -> if (cause == null) runCatching { l.getCompleted().close() } }
     }
 }

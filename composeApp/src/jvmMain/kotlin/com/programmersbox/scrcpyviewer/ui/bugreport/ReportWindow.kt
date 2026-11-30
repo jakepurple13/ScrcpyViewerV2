@@ -99,6 +99,7 @@ import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /** A report window's size, every time it opens. */
 val ReportWindowSize = DpSize(1000.dp, 700.dp)
@@ -110,17 +111,27 @@ val ReportWindowMinSize = DpSize(360.dp, 400.dp)
 private val ReportWindowOrigin = 120.dp
 private val ReportWindowStep = 32.dp
 
-private val TakenFormat = DateTimeFormatter.ofPattern("MMM d, HH:mm")
+/** The cascade starts again from the origin after this many steps, so windows stay on screen. */
+private const val ReportWindowCascadeSteps = 10
 
-/** "Bug report · <device> · <MMM d, HH:mm>"; while the report opens, its [fileName] stands in for the device. */
-fun reportTitle(deviceName: String?, takenAt: LocalDateTime?, fileName: String): String = buildString {
+/**
+ * "Bug report · <device> · <MMM d, HH:mm>" (month names in [locale], the system's, as other titles); while the report
+ * opens, its [fileName] stands in for the device.
+ */
+fun reportTitle(
+    deviceName: String?,
+    takenAt: LocalDateTime?,
+    fileName: String,
+    locale: Locale = Locale.getDefault(),
+): String = buildString {
     append("Bug report · ")
     append(deviceName ?: fileName)
-    if (deviceName != null && takenAt != null) append(" · ").append(TakenFormat.format(takenAt))
+    if (deviceName != null && takenAt != null) append(" · ").append(DateTimeFormatter.ofPattern("MMM d, HH:mm", locale).format(takenAt))
 }
 
 /**
- * One report's window, 1000 × 700 at [offsetIndex] steps from the first, at least 360 × 400. It fades in as it opens
+ * One report's window, 1000 × 700 at [offsetIndex] cascade steps (wrapping after 10) from the first, at least
+ * 360 × 400 ([OpenReport.cascade] is the step). It fades in as it opens
  * and out as it closes ([onClose] then removes it). The title bar has the pin for always on top; a second open of the
  * same report ([BugReportWindows.focusRequests]) brings it forward and flashes its outline. Its [ReportViewModel]
  * lives as long as the window and closes the report's files with it.
@@ -141,7 +152,7 @@ fun ReportWindow(
     val state by vm.state.collectAsState()
     val ready = state as? ReportState.Ready
     val title = reportTitle(ready?.overview?.deviceName, ready?.file?.header?.takenAt, report.zip.fileName.toString())
-    val offset = ReportWindowOrigin + ReportWindowStep * offsetIndex
+    val offset = ReportWindowOrigin + ReportWindowStep * (offsetIndex % ReportWindowCascadeSteps)
     // Fresh each time it opens: nothing about size or position is saved.
     val windowState = rememberWindowState(size = ReportWindowSize, position = WindowPosition(offset, offset))
     // Hidden until it is see-through, so the fade-in starts from nothing.

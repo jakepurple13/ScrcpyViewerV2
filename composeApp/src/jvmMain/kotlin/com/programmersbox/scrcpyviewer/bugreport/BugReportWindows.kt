@@ -42,8 +42,17 @@ enum class ReportSection(val label: String) {
 /** Where a report came from: taken from a connected phone, or a file the user opened. */
 enum class ReportSource { FromDevice, Imported }
 
-/** One open report window: [zip] shown from [source], opening on [start] (and Logcat's [logcatQuery], if any). */
-data class OpenReport(val zip: Path, val source: ReportSource, val start: ReportSection, val logcatQuery: String?)
+/**
+ * One open report window: [zip] shown from [source], opening on [start] (and Logcat's [logcatQuery], if any).
+ * [cascade] counts up with each window opened, so a new window never lands on an open one's offset.
+ */
+data class OpenReport(
+    val zip: Path,
+    val source: ReportSource,
+    val start: ReportSection,
+    val logcatQuery: String?,
+    val cascade: Int = 0,
+)
 
 /** Where a raw text window opens in its file. */
 sealed interface RawTarget {
@@ -80,6 +89,9 @@ class BugReportWindows internal constructor(
 
     // Opens run one at a time, in the order asked: two opens of one file never both add a window.
     private val requests = Channel<OpenReport>(Channel.UNLIMITED)
+
+    // The next window's cascade step; touched only by the open queue's consumer.
+    private var nextCascade = 0
 
     private val _open = MutableStateFlow<List<OpenReport>>(emptyList())
     val open: StateFlow<List<OpenReport>> = _open.asStateFlow()
@@ -152,7 +164,7 @@ class BugReportWindows internal constructor(
         }
         // Recent first: whoever sees the window open sees it in Recent too.
         remember(key)
-        _open.update { it + request }
+        _open.update { it + request.copy(cascade = nextCascade++) }
     }
 
     /** Its window closed: the report and its raw windows leave the lists. */

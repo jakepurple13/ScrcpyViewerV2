@@ -1,0 +1,110 @@
+package com.programmersbox.scrcpyviewer.ui.bugreport
+
+import com.programmersbox.scrcpyviewer.bugreport.BugReportFile
+import com.programmersbox.scrcpyviewer.bugreport.ReportLog
+import com.programmersbox.scrcpyviewer.bugreport.ReportSection
+import com.programmersbox.scrcpyviewer.bugreport.writeFixtureZip
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import java.nio.file.Path
+import java.time.LocalDateTime
+import java.util.Locale
+import kotlin.io.path.createTempDirectory
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+
+/**
+ * ReportViewModel's handles: a report or log that finishes opening after its window closed is closed, not leaked.
+ * Gated fakes hold the open (and the log build) until the view model has been closed.
+ */
+class ReportViewModelTest {
+    private val dir: Path = createTempDirectory("report-vm-close")
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    @AfterTest
+    fun tearDown() = scope.cancel()
+
+    private val zip = writeFixtureZip(
+        dir.resolve("r.zip"),
+        "main_entry.txt" to "bugreport-x.txt",
+        "bugreport-x.txt" to "== dumpstate: 2026-11-30 11:42:07\n" +
+            "------ SYSTEM LOG (logcat -v threadtime -v printable -v uid -d *:v) ------\n" +
+            "11-30 11:37:59.140 10231 18244 18244 D ShopApp: Cart opened with 3 items\n",
+    )
+
+    /** True once [check] throws: the handle behind it is closed. */
+    private suspend fun awaitClosed(check: () -> Unit) = withTimeout(5_000) {
+        while (runCatching(check).isSuccess) delay(10)
+    }
+
+    @Test
+    fun closingWhileTheReportOpensClosesTheFile() = runBlocking<Unit> {
+        val started = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        val opened = CompletableDeferred<BugReportFile>()
+        val vm = ReportViewModel(
+            zip, dir.resolve("cache"), scope,
+            openFile = { z, c ->
+                started.complete(Unit)
+                gate.await()
+                BugReportFile.open(z, c).also { opened.complete(it) }
+            },
+        )
+        withTimeout(5_000) { started.await() }
+        vm.close()
+        gate.complete(Unit)
+        val file = withTimeout(5_000) { opened.await() }
+        val section = file.sections.first()
+        awaitClosed { file.text(section) }
+        assertTrue(vm.state.value is ReportState.Loading, "a closed window never shows the report")
+    }
+
+    @Test
+    fun closingWhileTheLogBuildsClosesTheLog() = runBlocking<Unit> {
+        val started = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        val built = CompletableDeferred<ReportLog>()
+        val vm = ReportViewModel(
+            zip, dir.resolve("cache"), scope,
+            buildLog = { f ->
+                started.complete(Unit)
+                gate.await()
+                ReportLog.build(f).also { built.complete(it) }
+            },
+        )
+        assertIs<ReportState.Ready>(withTimeout(5_000) { vm.state.first { it !is ReportState.Loading } })
+        vm.section(ReportSection.Logcat)
+        withTimeout(5_000) { started.await() }
+        vm.close()
+        gate.complete(Unit)
+        val log = withTimeout(5_000) { built.await() }
+        awaitClosed { log.line(0) }
+    }
+
+    @Test
+    fun aLogBuiltBeforeCloseClosesWithTheWindow() = runBlocking<Unit> {
+        val vm = ReportViewModel(zip, dir.resolve("cache"), scope)
+        val logcat = withTimeout(5_000) { vm.section(ReportSection.Logcat).first { it !is SectionState.Loading } }
+        val log = assertIs<SectionState.Ready<ReportLog>>(logcat).data
+        assertEquals("ShopApp", log.line(0).tag)
+        vm.close()
+        awaitClosed { log.line(0) }
+    }
+
+    @Test
+    fun titleShowsDeviceAndTime() {
+        val taken = LocalDateTime.of(2026, 11, 30, 11, 42, 7)
+        assertEquals("Bug report · Galaxy A15 5G · Nov 30, 11:42", reportTitle("Galaxy A15 5G", taken, "r.zip", Locale.US))
+        assertEquals("Bug report · r.zip", reportTitle(null, null, "r.zip", Locale.US))
+    }
+}
