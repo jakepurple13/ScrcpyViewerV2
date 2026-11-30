@@ -1,0 +1,163 @@
+package com.programmersbox.scrcpyviewer.bugreport.sections
+
+import com.programmersbox.scrcpyviewer.bugreport.BugReportFile
+import com.programmersbox.scrcpyviewer.bugreport.writeFixtureZip
+import kotlinx.coroutines.test.runTest
+import java.nio.file.Path
+import kotlin.io.path.createTempDirectory
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class SystemSectionsTest {
+    private val dir: Path = createTempDirectory("system-test")
+    private val cache: Path = dir.resolve("cache")
+
+    private fun service(name: String, body: String) = "DUMP OF SERVICE $name:\n$body\n"
+
+    private fun wrap(vararg services: String, extra: String = ""): String =
+        "== dumpstate: 2026-11-30 11:50:00\n\n" + extra +
+            "------ DUMPSYS (/system/bin/dumpsys) ------\n" + services.joinToString("") +
+            "------ 0.5s was the duration of 'DUMPSYS' ------\n"
+
+    private fun zip(text: String): Path =
+        writeFixtureZip(dir.resolve("r.zip"), "main_entry.txt" to "m.txt", "m.txt" to text)
+
+    private val pkg = service("package", """
+Unknown preamble line
+Packages:
+  Package [com.example.shop] (4f1c2a0):
+    userId=10150
+    versionCode=4120 minSdk=24 targetSdk=34
+    versionName=4.12.0
+    lastUpdateTime=2026-11-30 09:02:11
+    flags=[ DEBUGGABLE HAS_CODE ALLOW_CLEAR_USER_DATA ]
+  Package [android] (aa11bb2):
+    versionCode=34 minSdk=34 targetSdk=34
+    versionName=14
+    pkgFlags=[ SYSTEM HAS_CODE ]
+  Package [com.example.alpha] (11aa22b):
+    versionCode=7 minSdk=21 targetSdk=33
+    versionName=0.7
+    flags=[ HAS_CODE ]
+Shared users:
+  SharedUser [x] (1):
+    versionCode=99
+""".trim())
+
+    private val conn = service("connectivity", """
+Active default network: 100
+NetworkAgentInfo{network{100}  handle{1} ni{[type: WIFI[], state: CONNECTED/CONNECTED, extra: "HomeNet", roaming: false]}}
+Private DNS mode: opportunistic
+  11-30 09:15:02.123 - CONNECTED wifi validated
+garbage line
+""".trim())
+
+    private val net = service("netstats", """
+  ident=[{type=WIFI}] uid=10150 set=DEFAULT tag=0x0
+    NetworkStatsHistory: bucketDuration=3600
+    st=1000 rb=500 rp=3 tb=250 tp=2 op=0
+  ident=[{type=WIFI}] uid=10200 set=DEFAULT tag=0x0
+    st=1000 rb=10 rp=1 tb=5 tp=1 op=0
+""".trim())
+
+    private val disk = service("diskstats", """
+Data-Free: 29812345K / 128000000K total = 23% free
+App Size: 4000
+App Data Size: 3000
+Photos Size: 2000
+Videos Size: 1000
+Audio Size: 0
+Downloads Size: 500
+System Size: 600
+Other Size: 700
+Package Names: ["com.a", "com.b", "com.c"]
+App Sizes: [10, 30, 20]
+nonsense
+""".trim())
+
+    private val thermal = service("thermalservice", """
+IsStatusOverride: false
+Thermal Status: 0
+Current temperatures from HAL:
+	Temperature{mValue=41.2, mType=0, mName=CPU0, mStatus=0}
+	Temperature{mValue=30.5, mType=3, mName=battery, mStatus=0}
+Current cooling devices from HAL:
+	CoolingDevice{mValue=0, mType=1, mName=fan}
+HAL Thermal Thresholds:
+	TemperatureThreshold{mType=0, mName=CPU0, mHotThrottlingThresholds=[NaN, 80.0, 85.0, 90.0]}
+""".trim())
+
+    private val kernel = "------ KERNEL LOG (dmesg) ------\n[    0.000] Booting\n[    1.234] something\n------ 0.1s was the duration of 'KERNEL LOG' ------\n"
+
+    @Test
+    fun appsParsedUserFirstThenSystem() = runTest {
+        BugReportFile.open(zip(wrap(pkg)), cache).use { f ->
+            val apps = assertNotNull(readApps(f))
+            assertEquals(listOf("com.example.alpha", "com.example.shop", "android"), apps.map { it.pkg })
+            val shop = apps.first { it.pkg == "com.example.shop" }
+            assertEquals("4.12.0", shop.versionName)
+            assertEquals(4120L, shop.versionCode)
+            assertEquals(34, shop.targetSdk)
+            assertEquals("2026-11-30 09:02:11", shop.lastUpdate)
+            assertTrue(shop.debuggable)
+            assertEquals(false, shop.system)
+            assertTrue(apps.first { it.pkg == "android" }.system)
+        }
+    }
+
+    @Test
+    fun networkReadsCurrentDnsEventsAndDataUse() = runTest {
+        BugReportFile.open(zip(wrap(conn, net)), cache).use { f ->
+            val n = assertNotNull(readNetwork(f))
+            assertEquals("Wi-Fi HomeNet", n.current)
+            assertEquals("opportunistic", n.privateDns)
+            assertEquals(listOf("11-30 09:15:02.123" to "CONNECTED wifi validated"), n.events)
+            assertEquals(listOf("uid 10150" to 750L, "uid 10200" to 15L), n.dataUse)
+        }
+    }
+
+    @Test
+    fun storageReadsDiskstats() = runTest {
+        BugReportFile.open(zip(wrap(disk)), cache).use { f ->
+            val s = assertNotNull(readStorage(f))
+            assertEquals(128000000L * 1024, s.totalBytes)
+            assertEquals((128000000L - 29812345L) * 1024, s.usedBytes)
+            assertEquals("App" to 4000L, s.categories.first())
+            assertEquals(8, s.categories.size)
+            assertEquals(listOf("com.b" to 30L, "com.c" to 20L, "com.a" to 10L), s.largestApps)
+        }
+    }
+
+    @Test
+    fun heatReadsStatusSensorsAndThreshold() = runTest {
+        BugReportFile.open(zip(wrap(thermal)), cache).use { f ->
+            val h = assertNotNull(readHeat(f))
+            assertEquals("none", h.status)
+            assertEquals(ThermalSensor("CPU0", 41.2, 80.0), h.sensors.first())
+            assertNull(h.sensors.first { it.name == "battery" }.throttleAt)
+            assertEquals(2, h.sensors.size)
+        }
+    }
+
+    @Test
+    fun kernelLogIsTheSection() = runTest {
+        BugReportFile.open(zip(wrap(extra = kernel)), cache).use { f ->
+            val s = assertNotNull(readKernelLog(f))
+            assertTrue(f.text(s).contains("Booting"))
+        }
+    }
+
+    @Test
+    fun missingSectionsReturnNull() = runTest {
+        BugReportFile.open(zip(wrap(service("battery", "  level: 50"))), cache).use { f ->
+            assertNull(readApps(f))
+            assertNull(readNetwork(f))
+            assertNull(readStorage(f))
+            assertNull(readHeat(f))
+            assertNull(readKernelLog(f))
+        }
+    }
+}
