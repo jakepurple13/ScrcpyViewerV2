@@ -79,6 +79,20 @@ class BugReportWindowsTest {
     }
 
     @Test
+    fun startPrunesCacheFoldersOfReportsNotInRecent() = runBlocking<Unit> {
+        val kept = report("kept.zip").toAbsolutePath().normalize()
+        settings.update { it.copy(recentBugReports = listOf(kept.toString())) }
+        val cache = dir.resolve("cache")
+        val keptFolder = cache.resolve(BugReportFile.cacheKey(kept)).also { it.toFile().mkdirs() }
+        keptFolder.resolve("bugreport-x.txt").writeText("text")
+        val stale = cache.resolve("0123456789abcdef").also { it.toFile().mkdirs() }
+        stale.resolve("bugreport-old.txt").writeText("old")
+        BugReportWindows(settings, finished, scope, cacheDir = cache)
+        withTimeout(5_000) { while (stale.toFile().exists()) kotlinx.coroutines.delay(10) }
+        assertTrue(keptFolder.resolve("bugreport-x.txt").toFile().exists(), "Recent's cache stays")
+    }
+
+    @Test
     fun missingFilesDropOutOfRecentOnLoad() {
         val kept = report("kept.zip")
         settings.update { it.copy(recentBugReports = listOf(kept.toString(), dir.resolve("gone.zip").toString())) }

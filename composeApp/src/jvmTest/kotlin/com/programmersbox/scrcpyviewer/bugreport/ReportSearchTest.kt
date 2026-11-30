@@ -31,6 +31,12 @@ class ReportSearchTest {
         DUMP OF SERVICE window:
           mCurrentFocus=Window{abc u0 zebrawindowonly}
         -------------------------------------------------------------------------------
+        DUMP OF SERVICE batterystats:
+          Wake lock 1000 *job*/com.example.shop/SyncWorkerOnly: 1m 2s realtime
+        -------------------------------------------------------------------------------
+        DUMP OF SERVICE alarm:
+          RTC_WAKEUP #0: Alarm{1 type 0 com.example.shop}
+        -------------------------------------------------------------------------------
         DUMP OF SERVICE meminfo:
           Total RAM: 3,712,000K (status normal)
           cartfragment cache
@@ -75,6 +81,27 @@ class ReportSearchTest {
     fun textInAnUnindexedDumpsysSectionCountsNowhere() = runTest {
         val c = counts("zebrawindowonly")
         assertTrue(c.values.all { it == 0 }, "no section counts: $c")
+    }
+
+    @Test
+    fun aWakeLockOnlyInBatterystatsCountsUnderBatteryAndKeptAwake() = runTest {
+        val c = counts("syncworkeronly")
+        assertEquals(1, c[ReportSection.Battery])
+        assertEquals(1, c[ReportSection.KeptAwake])
+        assertEquals(1, counts("RTC_WAKEUP")[ReportSection.KeptAwake], "alarm is behind Kept awake too")
+    }
+
+    @Test
+    fun aSectionThatFailsCountsZeroAndTheRestGoOn() = runTest {
+        BugReportFile.open(zip(), dir.resolve("cache")).use { f ->
+            // A closed log can't read its text: Logcat fails, the sections after it still count.
+            val log = ReportLog.build(f).also { it.close() }
+            val c = searchCounts(f, log, "cartfragment").toList().toMap()
+            assertEquals(ReportSection.entries.toSet(), c.keys)
+            assertEquals(0, c[ReportSection.Logcat])
+            assertEquals(1, c[ReportSection.Memory])
+            assertEquals(1, c[ReportSection.Files])
+        }
     }
 
     @Test

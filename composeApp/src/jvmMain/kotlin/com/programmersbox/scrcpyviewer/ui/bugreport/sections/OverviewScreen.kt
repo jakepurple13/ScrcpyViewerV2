@@ -22,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.LookaheadScope
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.bugreport.ReportSection
@@ -32,6 +33,9 @@ import com.programmersbox.scrcpyviewer.ui.common.LayoutFlips
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.common.glideOnFlip
 import java.util.Locale
+
+/** The Overview facts grid's test tag. */
+const val OverviewFactsTag = "overviewFacts"
 
 /** Shown for a fact or count the report doesn't have. */
 const val NotInReport = "Not in this report"
@@ -70,14 +74,14 @@ fun OverviewScreen(
             val glide = Modifier.glideOnFlip(this, flips, enabled = !reduce)
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(overview.deviceName, style = MaterialTheme.typography.headlineSmall)
-                ReflowGrid(facts.size, flips, ::factColumns, ::overviewShape, Modifier.fillMaxWidth()) { i, m ->
+                ReflowGrid(facts.size, flips, ::factColumns, ::overviewShape, Modifier.testTag(OverviewFactsTag).fillMaxWidth()) { i, m ->
                     Fact(facts[i].first, facts[i].second, m)
                 }
                 Text(
                     "What we found", glide.padding(top = 8.dp),
                     style = MaterialTheme.typography.titleMedium,
                 )
-                ReflowGrid(cards.size, flips, ::cardColumns, ::overviewShape, glide.fillMaxWidth()) { i, m ->
+                ReflowGrid(cards.size, flips, ::cardColumns, ::overviewShape, Modifier.fillMaxWidth()) { i, m ->
                     Card(cards[i], onGo, m)
                 }
             }

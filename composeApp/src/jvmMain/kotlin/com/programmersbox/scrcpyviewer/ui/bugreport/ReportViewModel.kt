@@ -151,22 +151,22 @@ class ReportViewModel(
             val ready = _state.first { it !is ReportState.Loading } as? ReportState.Ready ?: return@collectLatest
             // The log's own entries once Logcat or Memory has built it; else searchCounts scans the log text.
             val log = synchronized(lock) { builtLog }
-            _searchCounts.value = ReportSection.entries.associateWith { 0 }
-            try {
-                searchCounts(ready.file, log, q, ready.crashes).collect { (s, n) -> _searchCounts.update { it + (s to n) } }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // A section that can't be read keeps 0.
-            }
+            // Each section keeps its last count until its new one arrives, so badges don't blink; searchCounts
+            // counts every section (a failing one as 0).
+            searchCounts(ready.file, log, q, ready.crashes).collect { (s, n) -> _searchCounts.update { it + (s to n) } }
         }
     }
 
-    /** Copies zip entry [name] out to a folder under the cache, for Show in Finder, and returns its path. */
+    /**
+     * Copies zip entry [name] out to the report's `extracted` folder in the cache, for Show in Finder, and returns its
+     * path. The folder is deleted when the window closes.
+     */
     suspend fun extract(name: String): Path = withContext(Dispatchers.IO) {
-        val ready = _state.value as ReportState.Ready
-        ready.file.extract(name, cacheDir.resolve("extracted").resolve(zip.fileName.toString().substringBeforeLast('.')))
+        val ready = _state.value as? ReportState.Ready ?: throw IllegalStateException("The report isn't open yet.")
+        ready.file.extract(name, extractedDir(ready.file))
     }
+
+    private fun extractedDir(file: BugReportFile): Path = file.mainPath.parent.resolve("extracted")
 
     /** Shows [section]; with a [logcatQuery], Logcat opens filtered to it. */
     fun go(section: ReportSection, logcatQuery: String? = null) {
@@ -245,6 +245,8 @@ class ReportViewModel(
         scope.cancel()
         l?.close()
         f?.close()
+        // Files copied out for Show in Finder are temporary: they go with the window.
+        f?.let { runCatching { extractedDir(it).toFile().deleteRecursively() } }
     }
 }
 

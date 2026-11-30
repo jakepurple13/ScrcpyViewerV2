@@ -199,8 +199,8 @@ class AdbModule {
 
     /** Open report windows and Recent. Created at start: it must hear every finished job, and those are not replayed. */
     @Singleton(createdAtStart = true)
-    fun bugReportWindows(settings: AppSettings, jobs: BugReportJobs, scope: AppScope): BugReportWindows =
-        BugReportWindows(settings, jobs, scope)
+    fun bugReportWindows(settings: AppSettings, jobs: BugReportJobs, scope: AppScope, cacheDir: BugReportCacheDir): BugReportWindows =
+        BugReportWindows(settings, jobs, scope, cacheDir)
 
     @Singleton
     fun wirelessAdb(client: AdbClient, mirrors: Lazy<MirrorController>): WirelessAdb = WirelessAdb(

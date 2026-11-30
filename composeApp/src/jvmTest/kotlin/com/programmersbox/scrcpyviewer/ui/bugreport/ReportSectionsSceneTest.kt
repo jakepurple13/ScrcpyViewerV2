@@ -6,6 +6,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.OverviewFactsTag
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
@@ -139,6 +143,38 @@ class ReportSectionsSceneTest {
             for (label in listOf("App crash", "Apps closed for memory")) {
                 assertTrue(text(label).all { it.size.width >= 40 }, "$w: \"$label\" not squeezed")
             }
+        }
+    }
+
+    @Test
+    fun theFactsGridHeightGlidesWhenItsColumnsChange() = onEdt {
+        var width by mutableStateOf(700)
+        val d = SceneDriver(ImageComposeScene(1000, 1200, Density(1f)) {
+            ScrcpyViewerTheme(ThemeMode.Light) {
+                CompositionLocalProvider(LocalReduceMotion provides false) {
+                    Surface {
+                        Box(Modifier.width(width.dp).height(1200.dp)) {
+                            OverviewScreen(overview, crashes, memoryKills = 3, memoryLoading = false, onGo = {})
+                        }
+                    }
+                }
+            }
+        })
+        try {
+            fun height() = d.nodes().single { it.config.getOrNull(SemanticsProperties.TestTag) == OverviewFactsTag }.size.height
+            d.frames(60)
+            val old = height() // 3 columns: 2 rows
+            width = 400 // 2 columns: 3 rows
+            d.frames(4)
+            val mid = height()
+            d.frames(120)
+            val settled = height()
+            assertTrue(settled > old, "more rows at 2 columns: $old -> $settled")
+            assertTrue(mid in (old + 1) until settled, "mid-flip the height is between: $old < $mid < $settled")
+            d.frames(10)
+            assertEquals(settled, height(), "settled")
+        } finally {
+            d.scene.close()
         }
     }
 

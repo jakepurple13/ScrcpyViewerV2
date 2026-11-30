@@ -84,8 +84,10 @@ class BugReportWindows internal constructor(
     finished: Flow<BugReportJob>,
     private val scope: CoroutineScope,
     private val validate: suspend (Path) -> Unit = ::checkBugReport,
+    cacheDir: Path? = null,
 ) {
-    constructor(settings: AppSettings, jobs: BugReportJobs, scope: AppScope) : this(settings, jobs.finished, scope)
+    constructor(settings: AppSettings, jobs: BugReportJobs, scope: AppScope, cacheDir: BugReportCacheDir) :
+        this(settings, jobs.finished, scope, cacheDir = cacheDir.path)
 
     // Opens run one at a time, in the order asked: two opens of one file never both add a window.
     private val requests = Channel<OpenReport>(Channel.UNLIMITED)
@@ -120,6 +122,10 @@ class BugReportWindows internal constructor(
     val errors: SharedFlow<String> = _errors.asSharedFlow()
 
     init {
+        // Cached report text is big (one extracted main file per report): keep only what Recent or an open window uses.
+        if (cacheDir != null) {
+            scope.launch(Dispatchers.IO) { pruneReportCache(cacheDir) { _recent.value + _open.value.map { it.zip } } }
+        }
         scope.launch { for (request in requests) handle(request) }
         // Undispatched: subscribed before this returns, so a job that finishes right after is not missed.
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -221,4 +227,16 @@ suspend fun checkBugReport(zip: Path) = withContext(Dispatchers.IO) {
     } catch (e: ZipException) {
         throw NotABugReport()
     }
+}
+
+/**
+ * Deletes every folder in [cacheDir] that isn't the cache of one of [keep] (open reports and Recent), with what it
+ * holds. [keep] is read after listing, so a report opened meanwhile (in Recent before its file opens) keeps its
+ * folder. Failures are skipped: a locked folder is tried again next launch.
+ */
+internal fun pruneReportCache(cacheDir: Path, keep: () -> Collection<Path>) {
+    if (!Files.isDirectory(cacheDir)) return
+    val entries = Files.list(cacheDir).use { it.toList() }
+    val kept = keep().mapNotNull { runCatching { BugReportFile.cacheKey(it) }.getOrNull() }.toSet()
+    entries.filter { it.fileName.toString() !in kept }.forEach { runCatching { it.toFile().deleteRecursively() } }
 }

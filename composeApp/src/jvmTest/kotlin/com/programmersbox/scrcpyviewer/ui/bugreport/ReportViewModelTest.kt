@@ -11,8 +11,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import java.nio.file.Files
 import java.nio.file.Path
 import java.time.LocalDateTime
 import java.util.Locale
@@ -20,6 +22,8 @@ import kotlin.io.path.createTempDirectory
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -106,11 +110,16 @@ class ReportViewModelTest {
         val vm = ReportViewModel(zip, dir.resolve("cache"), scope)
         try {
             vm.search = "CART"
-            // Every section starts at 0 as the search begins; counts fill in as they're found.
-            val counts = withTimeout(5_000) { vm.searchCounts.first { (it[ReportSection.Logcat] ?: 0) > 0 } }
-            assertEquals(ReportSection.entries.toSet(), counts.keys)
+            val counts = withTimeout(5_000) { vm.searchCounts.first { it.size == ReportSection.entries.size } }
             assertEquals(1, counts[ReportSection.Logcat])
             assertEquals(0, counts[ReportSection.Crashes])
+            // A new search keeps each count until its new one arrives: the badges never all drop out.
+            val seen = mutableListOf<Map<ReportSection, Int>>()
+            val watch = scope.launch { vm.searchCounts.collect { seen += it } }
+            vm.search = "nothing matches this"
+            withTimeout(5_000) { vm.searchCounts.first { it[ReportSection.Logcat] == 0 && it.values.all { n -> n == 0 } } }
+            watch.cancel()
+            assertTrue(seen.all { it.size == ReportSection.entries.size }, "no reset: $seen")
             vm.search = "cart opened with 3 items and more"
             vm.search = ""
             assertEquals(emptyMap(), withTimeout(5_000) { vm.searchCounts.first { it.isEmpty() } })
@@ -119,6 +128,19 @@ class ReportViewModelTest {
         } finally {
             vm.close()
         }
+    }
+
+    @Test
+    fun extractedFilesGoWithTheWindow() = runBlocking<Unit> {
+        val gate = CompletableDeferred<Unit>()
+        val vm = ReportViewModel(zip, dir.resolve("cache"), scope, openFile = { z, c -> gate.await(); BugReportFile.open(z, c) })
+        assertFailsWith<IllegalStateException> { vm.extract("main_entry.txt") }.let { assertEquals("The report isn't open yet.", it.message) }
+        gate.complete(Unit)
+        withTimeout(5_000) { vm.state.first { it is ReportState.Ready } }
+        val out = vm.extract("main_entry.txt")
+        assertTrue(Files.exists(out))
+        vm.close()
+        assertFalse(Files.exists(out.parent), "the extracted folder is deleted on close")
     }
 
     @Test

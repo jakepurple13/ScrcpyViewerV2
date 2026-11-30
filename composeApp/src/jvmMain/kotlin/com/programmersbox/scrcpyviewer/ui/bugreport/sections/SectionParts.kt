@@ -43,8 +43,10 @@ internal fun matchBackground(): Color = MaterialTheme.colorScheme.tertiaryContai
 /**
  * A grid of [count] equal-width cells, as many columns of at least [minCell] as fit (up to [maxColumns]), each row
  * as tall as its tallest cell. The shape ([shapeOf] the content width) is noted in [flips]: [item]s get a modifier
- * that glides them to their new cell when it changes, and lands at once on a plain resize (a window drag). Grids that
- * share [flips] in one [LookaheadScope] must return the same shape for the same width.
+ * that glides them to their new cell when it changes, and lands at once on a plain resize (a window drag). The grid
+ * itself glides the same way, so its height (what follows it) moves with its cells on the layout spring, never below
+ * 0; a drag or reduced motion sets it at once. Grids that share [flips] in one [LookaheadScope] must return the same
+ * shape for the same width.
  */
 @Composable
 internal fun LookaheadScope.ReflowGrid(
@@ -63,7 +65,8 @@ internal fun LookaheadScope.ReflowGrid(
                 key(i) { item(i, Modifier.glideOnFlip(this@ReflowGrid, flips, enabled = !reduce)) }
             }
         },
-        modifier = modifier,
+        // glideOnFlip springs the grid's size with layoutSpring() and clamps it at 0; it is off under reduced motion.
+        modifier = modifier.glideOnFlip(this, flips, enabled = !reduce),
         measurePolicy = remember(flips, gap, columnsOf, shapeOf) { GridPolicy(flips, gap, columnsOf, shapeOf) },
     )
 }
