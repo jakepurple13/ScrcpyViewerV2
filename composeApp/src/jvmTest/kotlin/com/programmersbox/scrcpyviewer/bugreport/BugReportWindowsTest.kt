@@ -117,6 +117,21 @@ class BugReportWindowsTest {
     }
 
     @Test
+    fun anOpenWithItsOwnErrorHandlerSaysItThereNotInTheMainWindow() = runBlocking<Unit> {
+        val w = windows()
+        val mainErrors = Collections.synchronizedList(mutableListOf<String>())
+        val collector = scope.launch(start = CoroutineStart.UNDISPATCHED) { w.errors.collect { mainErrors.add(it) } }
+        val own = kotlinx.coroutines.CompletableDeferred<String>()
+        w.open(writeFixtureZip(dir.resolve("photos.zip"), "IMG_1.jpg" to "jpeg"), onError = { own.complete(it) })
+        assertEquals("This file isn't a bug report Scrcpy Vwr can read.", withTimeout(5_000) { own.await() })
+        // Opens run in order: once this one is open, the one before it has reported.
+        w.open(report("ok.zip"))
+        w.open.await { it.size == 1 }
+        assertEquals(emptyList(), mainErrors.toList())
+        collector.cancel()
+    }
+
+    @Test
     fun aFinishedJobOpensItsReportAsFromDevice() = runBlocking<Unit> {
         val w = windows()
         val zip = report("taken.zip")

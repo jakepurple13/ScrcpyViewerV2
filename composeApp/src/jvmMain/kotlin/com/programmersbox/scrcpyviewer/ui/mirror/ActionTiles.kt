@@ -3,7 +3,15 @@ package com.programmersbox.scrcpyviewer.ui.mirror
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.TooltipArea
+import androidx.compose.material.icons.outlined.BugReport
+import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
+import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.background
@@ -86,6 +94,9 @@ fun tileStateLine(action: CustomAction, state: Boolean?): String? = when (action
 
 private val TileShape = RoundedCornerShape(16.dp)
 
+/** A tile's progress fill glides this long to each new value. */
+private const val TILE_PROGRESS_MILLIS = 300
+
 /**
  * The Actions tab: the built-in tiles, a "Your actions" divider, the user's tiles and a dashed "+ New action" tile,
  * [columns] per row, plus the reboot and delete confirmations. The variable prompt and run confirm live at the sheet level.
@@ -126,6 +137,15 @@ fun ActionsTabContent(state: QuickActionsUiState, onEvent: (QuickActionEvent) ->
                 ActionTile(
                     icon = Icons.Filled.DeveloperMode, title = "Developer options", stateLine = "Open",
                     enabled = state.enabled, onClick = { onEvent(QuickActionEvent.DeveloperOptions) },
+                )
+            })
+            add(GridTile("bug-report") {
+                val report = state.bugReport
+                ActionTile(
+                    icon = Icons.Outlined.BugReport, title = "Bug report", stateLine = report.stateLine,
+                    enabled = state.enabled && report.enabled && !report.running,
+                    progress = report.progress, tooltip = report.tooltip,
+                    onClick = { onEvent(QuickActionEvent.TakeBugReport) },
                 )
             })
             add(GridTile("reboot") {
@@ -286,7 +306,10 @@ private fun CustomTile(
  * as a circle from the press point (the centre for a key press or a change read back from the device) and shrinks
  * back toward it, the colors follow a beat later and the icon squashes and pops. The ▶ mark
  * shows on run-once tiles; [dashed] is the "New action" tile. A busy or [enabled]-less tile ignores taps.
+ * [progress] (0 to 1) fills the tile from the start edge in the accent container, gliding to each new value and
+ * back to empty when it goes null; [tooltip] shows on hover.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ActionTile(
     icon: ImageVector,
@@ -301,8 +324,22 @@ private fun ActionTile(
     runMark: Boolean = false,
     aiMark: Boolean = false,
     dashed: Boolean = false,
+    progress: Float? = null,
+    tooltip: String? = null,
 ) {
+    if (tooltip != null) {
+        TooltipArea(tooltip = { LabelTooltip(tooltip) }) {
+            ActionTile(icon, title, onClick, stateLine, on, busy, enabled, tint, role, runMark, aiMark, dashed, progress, tooltip = null)
+        }
+        return
+    }
     val colors = MaterialTheme.colorScheme
+    val reduceMotion = LocalReduceMotion.current
+    val shownProgress by animateFloatAsState(
+        progress ?: 0f,
+        if (reduceMotion) snap() else tween(TILE_PROGRESS_MILLIS, easing = LinearEasing),
+    )
+    val progressColor = colors.primaryContainer
     val container = if (dashed) Color.Transparent else colors.surfaceContainerHighest
     // Text and icon follow the fill a beat behind it, so they cross the fill's edge on the new color.
     val contentSpec = tween<Color>(TILE_CONTENT_MILLIS, delayMillis = TILE_CONTENT_DELAY_MILLIS)
@@ -316,6 +353,11 @@ private fun ActionTile(
     TrackTilePresses(fill, interactions)
     Column(
         Modifier.fillMaxWidth().heightIn(min = 84.dp).clip(TileShape).background(container)
+            .drawBehind {
+                // The progress fill, under the toggle fill; read while drawing only.
+                val p = shownProgress.coerceIn(0f, 1f)
+                if (p > 0f) drawRect(progressColor, size = size.copy(width = size.width * p))
+            }
             .tileFill(fill, colors.primary)
             .then(
                 if (dashed) {

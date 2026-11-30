@@ -1,5 +1,10 @@
 package com.programmersbox.scrcpyviewer.ui.tray
 
+import com.programmersbox.scrcpyviewer.adb.Device
+import com.programmersbox.scrcpyviewer.adb.DeviceState
+import com.programmersbox.scrcpyviewer.bugreport.BugReportJob
+import com.programmersbox.scrcpyviewer.bugreport.JobState
+import com.programmersbox.scrcpyviewer.bugreport.StartResult
 import com.programmersbox.scrcpyviewer.ui.mirror.MirrorRequests
 import com.programmersbox.scrcpyviewer.ui.mirror.arrange.ArrangeLayout
 import com.programmersbox.scrcpyviewer.ui.navigation.MainWindowRequest
@@ -29,6 +34,7 @@ class TrayCommandsTest {
         quit = { calls += "quit" },
         arrange = { calls += "arrange $it" },
         keepTiled = { calls += "keep tiled $it" },
+        takeBugReport = { calls += "bug report $it" },
     )
 
     /** The first value [flow] gets while [action] runs. */
@@ -82,6 +88,34 @@ class TrayCommandsTest {
         commands.dispatch(TrayAction.Mirror, null)
         commands.dispatch(TrayAction.Focus, null)
         assertEquals(emptyList(), calls)
+    }
+
+    @Test
+    fun `take bug report goes to the tray's bug reports`() {
+        commands.dispatch(TrayAction.TakeBugReport("a"), "a")
+        assertEquals(listOf("bug report a"), calls)
+    }
+
+    @Test
+    fun `tray bug reports show their failure until the next job`() = kotlinx.coroutines.test.runTest {
+        val finished = kotlinx.coroutines.flow.MutableSharedFlow<BugReportJob>(extraBufferCapacity = 4)
+        var result: StartResult = StartResult.Started
+        val phone = Device("S", DeviceState.Device, "device", "Pixel", null, null, isTcp = false)
+        val reports = TrayBugReports(start = { result }, finished = finished, scope = backgroundScope)
+        testScheduler.runCurrent()
+        reports.start(phone)
+        finished.emit(BugReportJob("S", "Pixel", JobState.Failed("Pixel disconnected. The bug report stopped.")))
+        testScheduler.runCurrent()
+        assertEquals(mapOf("S" to "Pixel disconnected. The bug report stopped."), reports.failures.value)
+        // A job started elsewhere (no tray start) leaves the row alone.
+        finished.emit(BugReportJob("T", "Tab", JobState.Failed("x")))
+        testScheduler.runCurrent()
+        assertEquals(setOf("S"), reports.failures.value.keys)
+        reports.start(phone)
+        assertEquals(emptyMap(), reports.failures.value, "the next job clears it")
+        result = StartResult.Refused("Bug reports need Android 7 or newer.")
+        reports.start(phone)
+        assertEquals(mapOf("S" to "Bug reports need Android 7 or newer."), reports.failures.value)
     }
 
     @Test

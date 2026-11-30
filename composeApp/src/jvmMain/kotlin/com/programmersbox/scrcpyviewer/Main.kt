@@ -111,6 +111,17 @@ import com.programmersbox.scrcpyviewer.ui.tray.popup.TrayPopupController
 import com.programmersbox.scrcpyviewer.ui.mirror.follow.InputFollowing
 import com.programmersbox.scrcpyviewer.bugreport.BugReportCacheDir
 import com.programmersbox.scrcpyviewer.bugreport.BugReportWindows
+import com.programmersbox.scrcpyviewer.bugreport.BugReportJobs
+import com.programmersbox.scrcpyviewer.adb.Device
+import com.programmersbox.scrcpyviewer.ui.bugreport.MainMenuButton
+import com.programmersbox.scrcpyviewer.ui.bugreport.isOpenReportKey
+import com.programmersbox.scrcpyviewer.ui.bugreport.takeBugReportInMainWindow
+import com.programmersbox.scrcpyviewer.ui.navigation.TopLevelRoute
+import com.programmersbox.scrcpyviewer.ui.tray.TrayBugReports
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.style.TextOverflow
 import com.programmersbox.scrcpyviewer.ui.bugreport.RawTextWindow
 import com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindow
 
@@ -137,6 +148,9 @@ fun main() {
     // Now, before any bug report job can finish: it opens finished reports, and those are not replayed.
     val bugReportWindows = koin.get<BugReportWindows>()
     val bugReportCacheDir = koin.get<BugReportCacheDir>()
+    val bugReportJobs = koin.get<BugReportJobs>()
+    // Reports started from the tray popup; their failures show in its rows, since the main window may be closed.
+    val trayBugReports = TrayBugReports(bugReportJobs::start, bugReportJobs.finished, koin.get<AppScope>())
     val telemetry = koin.get<Telemetry>().also {
         crashTelemetry.set(it)
         it.start()
@@ -197,6 +211,9 @@ fun main() {
                     // Focus from the menu bar arranges around the mirror window focused last.
                     arrange = { layout -> arranger.apply(layout, focus = mirrorWindows.lastFocused.value) },
                     keepTiled = arranger::setKeepTiled,
+                    takeBugReport = { serial ->
+                        mirrorController.devices.value.firstOrNull { it.serial == serial }?.let(trayBugReports::start)
+                    },
                 )
             }
             // Left-click opens the popup; the right-click menu is fixed.
@@ -204,7 +221,7 @@ fun main() {
             ScrcpyTray(trayIcons, onAction = { trayCommands.dispatch(it, null) }, onIconClick = popup::iconClicked)
             TrayPopup(
                 popup, settings.appTheme, settings.afterShot, mirrorController, mirrorWindows, arranger,
-                inputFollowing, trayCommands,
+                inputFollowing, trayCommands, bugReportJobs.jobs, trayBugReports.failures,
             )
         }
         // Cmd+Q, the app menu's Quit and the Dock's go through the shutdown too (MacQuitHook).
@@ -262,8 +279,20 @@ fun main() {
             // Quitting with the overlay keeps the window up (dimmed while sessions close) until the overlay covers it;
             // the fade keeps it until it has faded; otherwise it goes at once, as it always has.
             visible = realVisible && (shuttingDown == null || (quit.keepsWindow && !quit.hidden) || !quit.faded),
-            titleBar = { MainTitle() },
+            titleBar = {
+                val devices by mirrorController.devices.collectAsState()
+                MainTitle(
+                    devices,
+                    onOpenReport = mainWindowRequests::openBugReportFile,
+                    onTakeReport = { takeBugReportInMainWindow(bugReportJobs, it, mainWindowRequests) },
+                    onSettings = { mainWindowRequests.show(TopLevelRoute.Settings) },
+                )
+            },
             minSize = MainWindowMinSize,
+            // ⌘⇧O (Ctrl+Shift+O): App shows the picker, as the title bar menu's Open bug report… does.
+            onPreviewKeyEvent = { event ->
+                isOpenReportKey(event).also { if (it && event.type == KeyEventType.KeyDown) mainWindowRequests.openBugReportFile() }
+            },
         ) {
             SideEffect { mainWindow = nucleusWindow }
             // A background check that finds a release bounces the Dock icon / flashes the taskbar button once;
@@ -379,15 +408,22 @@ fun main() {
     // belongs in AppShutdown, not here.
 }
 
-/** The main window's custom title bar: app icon on Windows (macOS and Linux show none), then the name. */
+/**
+ * The main window's custom title bar: app icon on Windows (macOS and Linux show none), then the name, and the ⋮ menu
+ * (Open bug report…, Take bug report on each connected device, Settings…) at the end.
+ */
 @Composable
-private fun MainTitle() {
-    Row(verticalAlignment = Alignment.CenterVertically) {
+private fun MainTitle(devices: List<Device>, onOpenReport: () -> Unit, onTakeReport: (Device) -> Unit, onSettings: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         if (Os.isWindows) {
             Image(AppIcon.painter, contentDescription = null, Modifier.padding(start = 12.dp, end = 8.dp).size(16.dp))
         }
         // Neon themes light the app name up in the glow color.
-        Text(appTitle(), style = neonText(MaterialTheme.typography.titleSmall, MaterialTheme.colorScheme.primary))
+        Text(
+            appTitle(), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            style = neonText(MaterialTheme.typography.titleSmall, MaterialTheme.colorScheme.primary),
+        )
+        MainMenuButton(devices, onOpenReport, onTakeReport, onSettings)
     }
 }
 

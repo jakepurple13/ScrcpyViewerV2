@@ -28,6 +28,8 @@ class TrayCommands(
     /** Arranges the mirror windows; Focus around the most recently focused mirror window. */
     private val arrange: (ArrangeLayout) -> Unit,
     private val keepTiled: (Boolean) -> Unit,
+    /** Takes a bug report on a serial ([TrayBugReports.start]); only the popup sends it. */
+    private val takeBugReport: (serial: String) -> Unit = {},
 ) {
     fun dispatch(action: TrayAction, serial: String?) {
         when (action) {
@@ -38,6 +40,7 @@ class TrayCommands(
             TrayAction.Quit -> quit()
             is TrayAction.Arrange -> arrange(action.layout)
             is TrayAction.KeepTiled -> keepTiled(action.on)
+            is TrayAction.TakeBugReport -> takeBugReport(action.serial)
             // The tray opens the popup itself (ScrcpyTray).
             TrayAction.ShowPopup -> Unit
         }

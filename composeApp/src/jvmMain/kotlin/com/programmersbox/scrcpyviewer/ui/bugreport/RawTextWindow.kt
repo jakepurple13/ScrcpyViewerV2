@@ -504,6 +504,7 @@ fun RawTextWindow(
             snackbar.showSnackbar(message)
         }
     }
+    val openReport = rememberOpenReportPicker(windows, onError = ::toast)
     LocalNucleusApplicationScope.current.AppWindow(
         onCloseRequest = { if (motion) closing = true else close() },
         title = title,
@@ -513,7 +514,15 @@ fun RawTextWindow(
         alwaysOnTop = pinned,
         minSize = RawTextWindowMinSize,
         reduceMotion = !motion,
-        onPreviewKeyEvent = { rawTextKey(it, state) },
+        // ⌘⇧O opens another report from here too.
+        onPreviewKeyEvent = { event ->
+            if (isOpenReportKey(event)) {
+                if (event.type == KeyEventType.KeyDown) openReport()
+                true
+            } else {
+                rawTextKey(event, state)
+            }
+        },
         titleBar = {
             ReportTitleBar(title, pinned, motion) {
                 pinned = !pinned

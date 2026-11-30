@@ -55,6 +55,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
@@ -190,6 +192,15 @@ fun ReportWindow(
     var pinned by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val close by rememberUpdatedState(onClose)
+    // A report opened from here (⌘⇧O, a dropped .zip) that can't open says why in this window.
+    val toast: (String) -> Unit = { message ->
+        scope.launch {
+            snackbar.currentSnackbarData?.dismiss()
+            snackbar.showSnackbar(message)
+        }
+    }
+    val openReport = rememberOpenReportPicker(windows, onError = toast)
+    val drop = remember(windows) { ReportZipDropTarget({ zips -> zips.forEach { windows.open(it, onError = toast) } }) }
     LocalNucleusApplicationScope.current.AppWindow(
         onCloseRequest = { if (motion) closing = true else close() },
         title = title,
@@ -199,8 +210,15 @@ fun ReportWindow(
         alwaysOnTop = pinned,
         minSize = ReportWindowMinSize,
         reduceMotion = !motion,
-        // Logcat's ⌘F / ⌘K work wherever focus is while Logcat shows.
-        onPreviewKeyEvent = { reportLogcatKey(it, vm.shownLogcat()) },
+        // Logcat's ⌘F / ⌘K work wherever focus is while Logcat shows; ⌘⇧O opens another report.
+        onPreviewKeyEvent = { event ->
+            if (isOpenReportKey(event)) {
+                if (event.type == KeyEventType.KeyDown) openReport()
+                true
+            } else {
+                reportLogcatKey(event, vm.shownLogcat())
+            }
+        },
         titleBar = {
             ReportTitleBar(title, pinned, motion) {
                 pinned = !pinned
@@ -237,10 +255,11 @@ fun ReportWindow(
             }
         }
         CompositionLocalProvider(LocalSnackbarHostState provides snackbar) {
-            Box(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize().reportZipDrop(drop)) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
                     ReportWindowBody(report, vm, state, windows)
                 }
+                ReportDropOverlay(drop)
                 FlashOutline(flash.value)
                 SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp))
             }

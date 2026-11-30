@@ -99,7 +99,7 @@ class BugReportWindows internal constructor(
         this(settings, jobs.finished, scope, cacheDir = cacheDir.path)
 
     // Opens run one at a time, in the order asked: two opens of one file never both add a window.
-    private val requests = Channel<OpenReport>(Channel.UNLIMITED)
+    private val requests = Channel<OpenRequest>(Channel.UNLIMITED)
 
     // The next window's cascade step; touched only by the open queue's consumer.
     private var nextCascade = 0
@@ -150,17 +150,25 @@ class BugReportWindows internal constructor(
         }
     }
 
-    /** Opens [zip] in its own window, or brings its window forward when it is already open. */
+    /**
+     * Opens [zip] in its own window, or brings its window forward when it is already open. Why it didn't open goes to
+     * [onError] (on any thread) when given, so the window that asked says it; else to [errors] (the main window).
+     */
     fun open(
         zip: Path,
         source: ReportSource = ReportSource.Imported,
         start: ReportSection = ReportSection.Overview,
         logcatQuery: String? = null,
+        onError: ((String) -> Unit)? = null,
     ) {
-        requests.trySend(OpenReport(zip.toAbsolutePath().normalize(), source, start, logcatQuery))
+        requests.trySend(OpenRequest(OpenReport(zip.toAbsolutePath().normalize(), source, start, logcatQuery), onError))
     }
 
-    private suspend fun handle(request: OpenReport) {
+    /** An open waiting its turn, and where its error goes (null: [errors]). */
+    private class OpenRequest(val report: OpenReport, val onError: ((String) -> Unit)?)
+
+    private suspend fun handle(asked: OpenRequest) {
+        val request = asked.report
         val key = request.zip
         if (_open.value.any { it.zip == key }) {
             _focusRequests.emit(key)
@@ -179,7 +187,8 @@ class BugReportWindows internal constructor(
         }
         if (problem != null) {
             if (Files.notExists(key)) forget(key)
-            _errors.emit(problem)
+            val onError = asked.onError
+            if (onError != null) onError(problem) else _errors.emit(problem)
             return
         }
         // Recent first: whoever sees the window open sees it in Recent too.

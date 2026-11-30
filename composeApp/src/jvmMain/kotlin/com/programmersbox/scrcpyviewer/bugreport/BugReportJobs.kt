@@ -50,6 +50,15 @@ sealed interface JobState {
 
 data class BugReportJob(val serial: String, val deviceName: String, val state: JobState)
 
+/** `bugreportz` arrived in Android 7 (SDK 24). */
+const val BUG_REPORT_MIN_SDK = 24
+
+/** Why a phone older than Android 7 can't take a bug report: the refusal, and the tooltip of every entry point. */
+const val BUG_REPORT_SDK_REASON = "Bug reports need Android 7 or newer."
+
+/** [sdk] is too old for a bug report. An unknown SDK (null) is allowed. */
+fun bugReportSdkTooOld(sdk: Int?): Boolean = sdk != null && sdk < BUG_REPORT_MIN_SDK
+
 sealed interface StartResult {
     data object Started : StartResult
 
@@ -78,9 +87,7 @@ class BugReportJobs(
 
     fun start(device: Device): StartResult {
         val name = deviceTitle(device)
-        // bugreportz arrived in Android 7 (SDK 24). An unknown SDK is allowed.
-        val sdk = device.info?.sdk
-        if (sdk != null && sdk < MIN_SDK) return StartResult.Refused("Bug reports need Android 7 or newer.")
+        if (bugReportSdkTooOld(device.info?.sdk)) return StartResult.Refused(BUG_REPORT_SDK_REASON)
         val serial = device.serial
         synchronized(lock) {
             if (serial in running) return StartResult.Refused("A bug report is already running on $name")
@@ -245,7 +252,6 @@ class BugReportJobs(
     }
 
     private companion object {
-        const val MIN_SDK = 24
         const val POLL_MS = 250L
         const val RM_TIMEOUT_MS = 10_000L
         const val GET_STATE_TIMEOUT_MS = 5_000L

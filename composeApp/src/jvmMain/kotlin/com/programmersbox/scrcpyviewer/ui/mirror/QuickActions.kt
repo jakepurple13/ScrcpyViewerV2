@@ -261,6 +261,8 @@ data class QuickActionsUiState(
     val databasePopped: Boolean = false,
     /** The device's root access, for the header's chip. */
     val root: RootState = RootState.Unknown,
+    /** The built-in Bug report tile. */
+    val bugReport: BugReportTileState = BugReportTileState(),
 )
 
 /** A window following this one's input: its device title (for the result line), shell runner and serial. */
@@ -324,6 +326,9 @@ sealed interface QuickActionEvent {
 
     /** The Data tab's locked state: show the Apps tab filtered to debuggable apps, docking Databases first. */
     data object ShowDebuggableApps : QuickActionEvent
+
+    /** The Bug report tile: take a report on this device. */
+    data object TakeBugReport : QuickActionEvent
 }
 
 /**
@@ -365,6 +370,10 @@ class QuickActions internal constructor(
     val database: DatabaseController? = null,
     /** Gets `sheet_tab_opened` and `quick_action_run` (a built-in's name, or `custom`: never a custom action's own). */
     private val telemetry: Telemetry = Telemetry.Noop,
+    /** The Bug report tile was tapped. */
+    private val onTakeBugReport: () -> Unit = {},
+    /** The Bug report tile as the window sees it (its device's job); read with [uiState]. */
+    private val bugReportTile: () -> BugReportTileState = { BugReportTileState() },
     private val notify: (String) -> Unit,
 ) {
     var open by mutableStateOf(false)
@@ -416,6 +425,7 @@ class QuickActions internal constructor(
                 logcatLive = logcat?.let { it.popped && it.run == LogcatRun.Running } == true,
                 databasePopped = database?.popped == true,
                 root = root,
+                bugReport = bugReportTile(),
             )
         }
 
@@ -585,6 +595,7 @@ class QuickActions internal constructor(
             }
             QuickActionEvent.AskRoot -> database?.askRoot()
             QuickActionEvent.ShowDebuggableApps -> showDebuggableApps()
+            QuickActionEvent.TakeBugReport -> onTakeBugReport()
         }
     }
 
@@ -892,6 +903,10 @@ fun rememberQuickActions(
     title: String = serial,
     /** The windows following this one right now (none unless it leads). */
     followers: () -> List<FollowRunner> = { emptyList() },
+    /** The Bug report tile was tapped. */
+    onTakeBugReport: () -> Unit = {},
+    /** The Bug report tile's state, read with the sheet's state. */
+    bugReportTile: () -> BugReportTileState = { BugReportTileState() },
     store: ActionStore = koinInject(),
     memory: QuickActionsMemory = koinInject(),
     history: ShellHistory = koinInject(),
@@ -906,6 +921,8 @@ fun rememberQuickActions(
     val currentOnNewAction by rememberUpdatedState(onNewAction)
     val currentTitle by rememberUpdatedState(title)
     val currentFollowers by rememberUpdatedState(followers)
+    val currentOnTakeBugReport by rememberUpdatedState(onTakeBugReport)
+    val currentBugReportTile by rememberUpdatedState(bugReportTile)
     val scope = rememberCoroutineScope()
     val actions = remember(serial, adb) {
         val runner = adb?.let { ShellRunner(it, serial) }
@@ -963,6 +980,8 @@ fun rememberQuickActions(
                 null
             },
             telemetry = telemetry,
+            onTakeBugReport = { currentOnTakeBugReport() },
+            bugReportTile = { currentBugReportTile() },
         ) { currentNotify(it) }
     }
     DisposableEffect(actions) { onDispose { actions.database?.close() } }

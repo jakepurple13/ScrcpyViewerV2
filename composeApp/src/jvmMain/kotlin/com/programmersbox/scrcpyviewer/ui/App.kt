@@ -133,7 +133,11 @@ import com.programmersbox.scrcpyviewer.bugreport.BugReportJobs
 import com.programmersbox.scrcpyviewer.bugreport.BugReportWindows
 import com.programmersbox.scrcpyviewer.bugreport.JobState
 import com.programmersbox.scrcpyviewer.ui.bugreport.CANCELLED_MESSAGE
+import com.programmersbox.scrcpyviewer.ui.bugreport.ReportDropOverlay
+import com.programmersbox.scrcpyviewer.ui.bugreport.ReportZipDropTarget
 import com.programmersbox.scrcpyviewer.ui.bugreport.ReportsRailRing
+import com.programmersbox.scrcpyviewer.ui.bugreport.reportZipDrop
+import com.programmersbox.scrcpyviewer.ui.bugreport.takeBugReportInMainWindow
 import com.programmersbox.scrcpyviewer.ui.bugreport.ReportsScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.TakeReportDialogHost
 import com.programmersbox.scrcpyviewer.ui.bugreport.TakeReportDialogState
@@ -391,6 +395,21 @@ fun App(
     val reportDialog = remember { TakeReportDialogState() }
     val reportPicker = rememberPickerGuard()
     LaunchedEffect(mainWindowRequests, reportDialog) { mainWindowRequests.bugReportDialogs.collect(reportDialog::show) }
+    val openReportFile: () -> Unit = {
+        reportPicker.launch(scope) {
+            onPickerThread { nativeDialogs.open("Open bug report", listOf("zip"), multiple = false) }
+                .firstOrNull()?.let { bugReportWindows.open(it) }
+        }
+    }
+    // The title bar's Open bug report… and ⌘⇧O; its Take bug report refusals.
+    LaunchedEffect(mainWindowRequests) { mainWindowRequests.openBugReport.collect { openReportFile() } }
+    LaunchedEffect(mainWindowRequests, snackbar) { mainWindowRequests.notices.collect { snackbar.showSnackbar(it) } }
+    val takeReport: (String) -> Unit = { serial ->
+        mirrorController.devices.value.firstOrNull { it.serial == serial }
+            ?.let { takeBugReportInMainWindow(bugReportJobs, it, mainWindowRequests) }
+    }
+    // A report .zip dropped anywhere on the window opens it.
+    val reportDrop = remember(bugReportWindows) { ReportZipDropTarget({ zips -> zips.forEach { bugReportWindows.open(it) } }) }
     // A file that isn't a report, or a job that ended: said in this window whichever screen is up.
     LaunchedEffect(bugReportWindows) { bugReportWindows.errors.collect { snackbar.showSnackbar(it) } }
     LaunchedEffect(bugReportJobs) {
@@ -433,7 +452,7 @@ fun App(
             CompositionLocalProvider(
                 LocalSnackbarHostState provides snackbar,
             ) {
-                Row(Modifier.fillMaxSize()) {
+                Row(Modifier.fillMaxSize().reportZipDrop(reportDrop)) {
                     val windowWidth = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
                     Rail(
                         navigator,
@@ -458,6 +477,8 @@ fun App(
                                     info = deviceInfo,
                                     onInfoActive = deviceInfoViewModel::setActive,
                                     onInfoRetry = deviceInfoViewModel::retry,
+                                    reportJobs = reportJobs,
+                                    onTakeBugReport = takeReport,
                                 )
 
                                 TopLevelRoute.Presets -> PresetsScreen(
@@ -479,12 +500,7 @@ fun App(
                                     jobs = reportJobs,
                                     open = openReports,
                                     recent = recentReports,
-                                    onOpenFile = {
-                                        reportPicker.launch(scope) {
-                                            onPickerThread { nativeDialogs.open("Open bug report", listOf("zip"), multiple = false) }
-                                                .firstOrNull()?.let { bugReportWindows.open(it) }
-                                        }
-                                    },
+                                    onOpenFile = openReportFile,
                                     onOpen = { bugReportWindows.open(it) },
                                     onFocus = { bugReportWindows.open(it) },
                                     onCancel = cancelReport,
@@ -503,6 +519,7 @@ fun App(
                         )
                     }
                 }
+                ReportDropOverlay(reportDrop)
                 TakeReportDialogHost(reportDialog, reportJobs, onCancel = cancelReport)
                 // Waits while the privacy prompt is open; the prompt opens only when this is not up.
                 if (updateDialogWanted && !privacyPromptOpen) {

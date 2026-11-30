@@ -2,12 +2,30 @@ package com.programmersbox.scrcpyviewer.ui.tray.popup
 
 import com.programmersbox.scrcpyviewer.adb.Device
 import com.programmersbox.scrcpyviewer.adb.DeviceState
+import com.programmersbox.scrcpyviewer.bugreport.BugReportJob
+import com.programmersbox.scrcpyviewer.ui.bugreport.jobProgress
+import com.programmersbox.scrcpyviewer.ui.bugreport.shortJobStep
 import com.programmersbox.scrcpyviewer.ui.mirror.follow.FollowState
 
 /** What a device row in the menu bar popup shows. */
 enum class PopupStatus { Mirroring, Ready, Unauthorized, Offline, Other }
 
-data class PopupDevice(val serial: String, val title: String, val status: PopupStatus, val rawState: String)
+/** [sdk] is the phone's Android SDK, when adb has told it (a phone older than Android 7 can't take a bug report). */
+data class PopupDevice(val serial: String, val title: String, val status: PopupStatus, val rawState: String, val sdk: Int? = null)
+
+/** A device's bug report in the popup. */
+sealed interface PopupBugReport {
+    /** One is being taken: its [step] ("Bug report · 42%") and the ring's [progress] (null: not known yet). */
+    data class Running(val step: String, val progress: Float?) : PopupBugReport
+
+    /** Why the last one started from the popup failed or was refused, until the next one starts. */
+    data class Failed(val message: String) : PopupBugReport
+}
+
+/** Each device's report for the popup: a running job (from anywhere) wins over a tray report's [failures]. */
+fun popupBugReports(jobs: Map<String, BugReportJob>, failures: Map<String, String>): Map<String, PopupBugReport> =
+    failures.mapValues { (_, message) -> PopupBugReport.Failed(message) } +
+        jobs.mapValues { (_, job) -> PopupBugReport.Running(shortJobStep(job.state, "Bug report"), jobProgress(job.state)) }
 
 /**
  * The popup's devices: adb's list in order, then open mirrors adb no longer lists (titled by serial). An open mirror
@@ -23,7 +41,7 @@ fun popupDevices(devices: List<Device>, mirroring: Set<String>, title: (Device) 
             device.state == DeviceState.Offline -> PopupStatus.Offline
             else -> PopupStatus.Other
         }
-        PopupDevice(device.serial, title(device), status, device.rawState)
+        PopupDevice(device.serial, title(device), status, device.rawState, device.info?.sdk)
     } + mirroring.filter { it !in listed }.map { PopupDevice(it, it, PopupStatus.Mirroring, "") }
 }
 

@@ -160,6 +160,17 @@ class QuickActionsTest {
     }
 
     @Test
+    fun `the Bug report tile takes a report and shows the window's tile state`() = runBlocking {
+        var taken = 0
+        var tile = BugReportTileState()
+        val actions = QuickActions(FakeDevice(), eager, onTakeBugReport = { taken++ }, bugReportTile = { tile }) {}
+        actions.onEvent(QuickActionEvent.TakeBugReport)
+        assertEquals(1, taken)
+        tile = BugReportTileState(stateLine = "Collecting · 42%", progress = 0.42f, running = true)
+        assertEquals(tile, actions.uiState.bugReport)
+    }
+
+    @Test
     fun `a read started before a switch does not undo it`() = runBlocking {
         val device = FakeDevice().apply { readGate = CompletableDeferred() }
         val actions = QuickActions(device, eager) {}
