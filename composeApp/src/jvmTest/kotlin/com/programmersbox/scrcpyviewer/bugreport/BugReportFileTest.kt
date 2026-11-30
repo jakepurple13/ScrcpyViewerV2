@@ -114,6 +114,29 @@ class BugReportFileTest {
     }
 
     @Test
+    fun offsetLinesMatchIndexBytes() = runTest {
+        val head = "== dumpstate: 2026-11-30 11:42:07\r\n"
+        val open = "------ FIRST (cmd) ------\r\n"
+        val l1 = "caf\u00e9 \uD83D\uDE00\r\n"
+        val l2 = "second\r\n"
+        val l3 = "third"
+        val main = head + open + l1 + l2 + l3 + "\n" + "------ 0.1s was the duration of 'FIRST' ------\r\n"
+        BugReportFile.open(zipOf(main), cache).use { f ->
+            val first = f.section("FIRST")!!
+            val got = f.useOffsetLines(first) { it.toList() }
+            val base = (head + open).toByteArray().size.toLong()
+            assertEquals(
+                listOf(
+                    OffsetLine(base, "caf\u00e9 \uD83D\uDE00"),
+                    OffsetLine(base + l1.toByteArray().size, "second"),
+                    OffsetLine(base + (l1 + l2).toByteArray().size, "third"),
+                ),
+                got,
+            )
+        }
+    }
+
+    @Test
     fun useLinesClosesStreamOnEarlyExit() = runTest {
         BugReportFile.open(validZip(), cache).use { f ->
             val props = f.section("SYSTEM PROPERTIES")!!

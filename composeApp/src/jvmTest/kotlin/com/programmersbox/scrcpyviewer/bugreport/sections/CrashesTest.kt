@@ -89,6 +89,27 @@ class CrashesTest {
     }
 
     @Test
+    fun crlfOffsetsAreExact() = runTest {
+        val text = main.replace("\n", "\r\n")
+        BugReportFile.open(zip(text), cache).use { f ->
+            val c = readCrashes(f, 2026).single()
+            assertEquals(offsetOf(text, "11-30 11:38:02.114"), assertIs<CrashSource.MainText>(c.source).byteOffset)
+            assertEquals("com.example.shop", c.pkg)
+        }
+    }
+
+    @Test
+    fun namedUidAndMissingProcessLine() = runTest {
+        val text = main.replace("10231 18244", "system 18244").lines()
+            .filterNot { "Process:" in it }.joinToString("\n")
+        BugReportFile.open(zip(text), cache).use { f ->
+            val c = readCrashes(f, 2026).single()
+            assertEquals("com.example.shop", c.pkg)
+            assertEquals(offsetOf(text, "11-30 11:38:02.114"), assertIs<CrashSource.MainText>(c.source).byteOffset)
+        }
+    }
+
+    @Test
     fun readsAnrAndTombstonesNewestFirst() = runTest {
         val entries = arrayOf(
             "FS/data/anr/anr_2026-11-30-11-40-15-412" to anr,

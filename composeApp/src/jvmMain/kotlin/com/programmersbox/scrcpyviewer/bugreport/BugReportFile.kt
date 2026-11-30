@@ -59,6 +59,38 @@ class BugReportFile private constructor(
     fun <T> useLines(s: Section, block: (Sequence<String>) -> T): T =
         openMain().use { input -> block(rangeLines(input, s)) }
 
+    /**
+     * Like [useLines] but splits on `\n` over the raw bytes, so each line carries its exact absolute byte
+     * offset in the main text whatever the line endings or encoding errors. The text is decoded as UTF-8
+     * with one trailing `\r` removed. The stream closes in `finally`.
+     */
+    fun <T> useOffsetLines(s: Section, block: (Sequence<OffsetLine>) -> T): T =
+        openMain().use { input ->
+            input.skipNBytes(s.start)
+            val src = BoundedInputStream(input, (s.end - s.start).coerceAtLeast(0)).buffered()
+            var offset = s.start
+            val buf = java.io.ByteArrayOutputStream()
+            val seq = generateSequence {
+                buf.reset()
+                var read = 0L
+                var sawAny = false
+                while (true) {
+                    val b = src.read()
+                    if (b < 0) break
+                    sawAny = true
+                    read++
+                    if (b == '\n'.code) break
+                    buf.write(b)
+                }
+                if (!sawAny) null else {
+                    val line = OffsetLine(offset, buf.toByteArray().toString(Charsets.UTF_8).removeSuffix("\r"))
+                    offset += read
+                    line
+                }
+            }.constrainOnce()
+            block(seq)
+        }
+
     private fun rangeLines(input: InputStream, s: Section): Sequence<String> {
         input.skipNBytes(s.start)
         val reader = BoundedInputStream(input, (s.end - s.start).coerceAtLeast(0)).bufferedReader(Charsets.UTF_8)
@@ -129,6 +161,9 @@ class BugReportFile private constructor(
         }
     }
 }
+
+/** One line of the main text with the byte offset where it starts. */
+data class OffsetLine(val offset: Long, val text: String)
 
 /** Reads at most [limit] bytes of [source]. */
 private class BoundedInputStream(source: InputStream, private var limit: Long) : FilterInputStream(source) {

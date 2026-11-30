@@ -55,16 +55,15 @@ private const val TOMBSTONE_DIR = "FS/data/tombstones/"
 private const val BUFFER_MARK = "--------- beginning of "
 
 // `-v uid` adds a uid column after the time; drop it so parseThreadtime sees the plain form.
-private val uidColumn = Regex("""^(\d\d-\d\d \d\d:\d\d:\d\d\.\d{3})\s+\d+(\s+\d+\s+\d+ [VDIWEAF] )""")
+private val uidColumn = Regex("""^(\d\d-\d\d \d\d:\d\d:\d\d\.\d{3})\s+\S+(\s+\d+\s+\d+ [VDIWEAF] )""")
 
 private fun withoutUid(line: String): String = uidColumn.replace(line, "$1$2")
 
 private fun readLogCrashes(file: BugReportFile, year: Int): List<CrashEvent> {
     val log = file.section("SYSTEM LOG") ?: return emptyList()
     val result = mutableListOf<CrashEvent>()
-    file.useLines(log) { lines ->
+    file.useOffsetLines(log) { lines ->
         val folder = TraceFolder()
-        var offset = log.start
         var inCrash = false
         var seq = 0L
         var cur: LogcatEntry? = null
@@ -75,9 +74,7 @@ private fun readLogCrashes(file: BugReportFile, year: Int): List<CrashEvent> {
             cur = null
         }
 
-        for (raw in lines) {
-            val start = offset
-            offset += raw.toByteArray(Charsets.UTF_8).size + 1L
+        for ((start, raw) in lines) {
             if (raw.startsWith(BUFFER_MARK)) {
                 flush()
                 inCrash = raw.removePrefix(BUFFER_MARK).trim() == "crash"
@@ -103,10 +100,20 @@ private val processLine = Regex("""^Process: ([^,\s]+)""")
 
 private fun toCrash(e: LogcatEntry, offset: Long, year: Int): CrashEvent? {
     val at = timeOf(e.line.date, e.line.time, year) ?: return null
-    val pkg = e.trace.firstNotNullOfOrNull { processLine.find(it)?.groupValues?.get(1) } ?: e.line.tag
+    val pkg = e.trace.firstNotNullOfOrNull { processLine.find(it)?.groupValues?.get(1) } ?: ownFramePackage(e.trace)
     val exception = e.trace.firstOrNull { !it.startsWith("Process:") && !it.trimStart().startsWith("at ") }
         ?: e.line.message
     return CrashEvent(CrashType.Crash, at, pkg, simplifyException(exception), e.trace, CrashSource.MainText(offset))
+}
+
+// No Process line: guess the app package from the first frame outside the platform namespaces.
+private fun ownFramePackage(trace: List<String>): String {
+    val platform = listOf("java.", "javax.", "android.", "androidx.", "com.android.", "kotlin.", "kotlinx.", "dalvik.", "libcore.", "org.json.")
+    val cls = trace.asSequence().map { it.trim() }.filter { it.startsWith("at ") }
+        .map { it.removePrefix("at ").substringBefore('(').trim() }
+        .firstOrNull { f -> platform.none { f.startsWith(it) } } ?: return "unknown"
+    val parts = cls.split('.')
+    return if (parts.size >= 3) parts.take(3).joinToString(".") else "unknown"
 }
 
 /** `java.lang.IllegalStateException: msg` to `IllegalStateException: msg`. */
@@ -154,7 +161,7 @@ private fun parseTombstone(name: String, text: String, fallback: LocalDateTime):
     val lines = text.lines()
     val message = lines.firstOrNull { signalLine.matches(it) } ?: return null
     val pkg = tombstoneProcess.find(text)?.groupValues?.get(1)
-        ?: lines.firstOrNull { it.startsWith("Cmd line:") }?.substringAfter(':')?.trim()
+        ?: lines.firstOrNull { it.startsWith("Cmd line:") || it.startsWith("Cmdline:") }?.substringAfter(':')?.trim()
         ?: "unknown"
     val at = lines.firstOrNull { it.startsWith("Timestamp:") }?.let(::parseStamp) ?: fallback
     val trace = lines.filter { it.trimStart().startsWith("#") }
