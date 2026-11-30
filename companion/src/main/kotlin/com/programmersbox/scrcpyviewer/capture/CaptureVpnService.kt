@@ -1,9 +1,7 @@
 package com.programmersbox.scrcpyviewer.capture
 
 import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
@@ -17,6 +15,9 @@ import com.programmersbox.scrcpyviewer.capture.protocol.ControlMessage
 import com.programmersbox.scrcpyviewer.capture.protocol.HEARTBEAT_MS
 import com.programmersbox.scrcpyviewer.capture.protocol.HEARTBEAT_TIMEOUT_MS
 import com.programmersbox.scrcpyviewer.capture.protocol.RELAY_DEVICE_PORT
+import com.programmersbox.scrcpyviewer.capture.ui.CAPTURE_NOTIFICATION_ID
+import com.programmersbox.scrcpyviewer.capture.ui.captureNotification
+import com.programmersbox.scrcpyviewer.capture.ui.ensureCaptureChannel
 import java.io.IOException
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
@@ -24,10 +25,7 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 private const val TAG = "CaptureVpn"
-private const val CHANNEL_ID = "capture"
-private const val NOTIFICATION_ID = 1
 private const val START_TIMEOUT_MS = 10_000L
-private const val ACTION_STOP = "com.programmersbox.scrcpyviewer.capture.STOP"
 
 /**
  * Per-app VPN whose only job is its HTTP proxy (the [Relay]). Started by [StartActivity]; it then only listens on the
@@ -48,10 +46,8 @@ class CaptureVpnService : VpnService() {
     override fun onCreate() {
         super.onCreate()
         scheduler = Executors.newSingleThreadScheduledExecutor { Thread(it, "capture-tick").apply { isDaemon = true } }
-        getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "Capture", NotificationManager.IMPORTANCE_LOW),
-        )
-        startInForeground(notification(CaptureStateHolder.state.value))
+        ensureCaptureChannel(this)
+        startInForeground(captureNotification(this, CaptureStateHolder.state.value))
         try {
             control = ControlLink(::onControl).also { it.start() }
         } catch (e: IOException) {
@@ -163,7 +159,7 @@ class CaptureVpnService : VpnService() {
         }
         if (key != lastNotified) {
             lastNotified = key
-            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(state))
+            getSystemService(NotificationManager::class.java).notify(CAPTURE_NOTIFICATION_ID, captureNotification(this, state))
         }
     }
 
@@ -239,35 +235,13 @@ class CaptureVpnService : VpnService() {
 
     private fun startInForeground(n: Notification) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            startForeground(CAPTURE_NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
-            startForeground(NOTIFICATION_ID, n)
+            startForeground(CAPTURE_NOTIFICATION_ID, n)
         }
     }
 
-    private fun notification(state: CaptureState): Notification {
-        val (title, text) = when (state) {
-            is CaptureState.Watching -> {
-                val n = state.packages.size
-                "Watching $n app${if (n == 1) "" else "s"} for Scrcpy Vwr" to "Sending to ${state.computer}"
-            }
-            is CaptureState.Disconnected -> "Computer disconnected" to "Capture stopped. Start again from Scrcpy Vwr."
-            CaptureState.Idle -> "Waiting for Scrcpy Vwr" to "Not watching any apps"
-        }
-        val open = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
-        )
-        val stop = PendingIntent.getService(
-            this, 1, Intent(this, CaptureVpnService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE,
-        )
-        return Notification.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle(title)
-            .setContentText(text)
-            .setContentIntent(open)
-            .setOngoing(true)
-            .addAction(Notification.Action.Builder(null, "Stop", stop).build())
-            .addAction(Notification.Action.Builder(null, "Open", open).build())
-            .build()
+    companion object {
+        const val ACTION_STOP = "com.programmersbox.scrcpyviewer.capture.STOP"
     }
 }
