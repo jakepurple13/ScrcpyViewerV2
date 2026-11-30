@@ -107,7 +107,8 @@ class BugReportJobs(
     private suspend fun run(serial: String, name: String) {
         val end = capture(serial, name)
         val job = BugReportJob(serial, name, end)
-        setState(serial, end)
+        // A Done job shows Opening in [jobs] until it leaves; Done itself only goes to [finished].
+        if (end !is JobState.Done) setState(serial, end)
         // A cancel that lands as the job ends must not report it.
         currentCoroutineContext().ensureActive()
         _finished.emit(job)
@@ -130,7 +131,7 @@ class BugReportJobs(
         }
         return when (last) {
             is BugreportzLine.Ok -> try {
-                pull(serial, last.path)
+                pull(serial, name, last.path)
             } finally {
                 // The phone's copy is not needed once the pull ends (or is cancelled); a lost phone just fails the rm.
                 withContext(NonCancellable) {
@@ -138,11 +139,19 @@ class BugReportJobs(
                 }
             }
             is BugreportzLine.Fail -> JobState.Failed("The phone couldn't make a bug report: ${last.reason}")
-            else -> JobState.Failed("$name disconnected. The bug report stopped.")
+            else -> disconnected(name)
         }
     }
 
-    private suspend fun pull(serial: String, devicePath: String): JobState {
+    private fun disconnected(name: String) = JobState.Failed("$name disconnected. The bug report stopped.")
+
+    /** Whether adb still lists [serial] as ready (`adb get-state` answers `device`). */
+    private suspend fun stillConnected(serial: String): Boolean = withTimeoutOrNull(GET_STATE_TIMEOUT_MS) {
+        runCatching { adb.exec("-s", serial, "get-state") }
+            .getOrNull()?.let { it.exitCode == 0 && it.stdout.trim() == "device" }
+    } ?: false
+
+    private suspend fun pull(serial: String, name: String, devicePath: String): JobState {
         setState(serial, JobState.Copying(null))
         val dir = saveDir.path
         // NonCancellable: a cancel landing as the process starts must not lose it; the finally below kills it.
@@ -169,11 +178,13 @@ class BugReportJobs(
             }
             val exit = process.exitValue()
             if (exit != 0) {
+                if (!stillConnected(serial)) return disconnected(name)
                 val reason = withContext(Dispatchers.IO) { runCatching { Files.readString(output) }.getOrDefault("") }
                     .lines().lastOrNull { it.isNotBlank() }?.trim() ?: "adb exited with code $exit"
                 return JobState.Failed("Couldn't copy the bug report to this computer: $reason")
             }
             withContext(Dispatchers.IO) { Files.move(part, zip, StandardCopyOption.ATOMIC_MOVE) }
+            setState(serial, JobState.Opening)
             return JobState.Done(zip)
         } finally {
             withContext(NonCancellable + Dispatchers.IO) {
@@ -203,6 +214,7 @@ class BugReportJobs(
         const val MIN_SDK = 24
         const val POLL_MS = 250L
         const val RM_TIMEOUT_MS = 10_000L
+        const val GET_STATE_TIMEOUT_MS = 5_000L
     }
 }
 

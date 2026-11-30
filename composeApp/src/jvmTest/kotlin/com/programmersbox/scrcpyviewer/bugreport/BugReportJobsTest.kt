@@ -4,6 +4,7 @@ import com.programmersbox.scrcpyviewer.adb.AdbClient
 import com.programmersbox.scrcpyviewer.adb.Device
 import com.programmersbox.scrcpyviewer.adb.DeviceInfo
 import com.programmersbox.scrcpyviewer.adb.DeviceState
+import com.programmersbox.scrcpyviewer.adb.ProcessResult
 import com.programmersbox.scrcpyviewer.di.AppScope
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
@@ -160,6 +161,45 @@ class BugReportJobsTest {
             withTimeout(5_000) { done.await() }.state,
         )
         assertTrue(!saveDir.exists() || saveDir.listDirectoryEntries().isEmpty())
+        assertTrue(adb.execs.any { it == listOf("-s", "R5CX12GDWPZ", "get-state") })
+    }
+
+    @Test
+    fun pullFailureAfterDisconnect() = runBlocking<Unit> {
+        adb.pullExit = 1
+        adb.pullOutput = "adb: error: failed to read copy response\n"
+        adb.getState = ProcessResult(1, "", "error: device 'R5CX12GDWPZ' not found\n")
+        jobs.start(galaxy)
+        val done = async { jobs.finished.first() }
+        yield()
+        val stream = adb.stream("R5CX12GDWPZ")
+        stream.send("OK:/bugreports/x.zip\n")
+        stream.close()
+        adb.pullGate.complete(Unit)
+        assertEquals(
+            JobState.Failed("Galaxy A15 5G disconnected. The bug report stopped."),
+            withTimeout(5_000) { done.await() }.state,
+        )
+        assertTrue(!saveDir.exists() || saveDir.listDirectoryEntries().isEmpty())
+    }
+
+    @Test
+    fun openingBeforeDone() = runBlocking<Unit> {
+        val rm = CompletableDeferred<Unit>()
+        adb.holdRm = rm
+        jobs.start(galaxy)
+        val done = async { jobs.finished.first() }
+        yield()
+        val stream = adb.stream("R5CX12GDWPZ")
+        stream.send("OK:/bugreports/x.zip\n")
+        stream.close()
+        adb.pullGate.complete(Unit)
+        awaitState("R5CX12GDWPZ") { it == JobState.Opening }
+        assertTrue(saveDir.resolve("x.zip").exists(), "the zip is in place before Opening")
+        assertFalse(done.isCompleted, "Done comes after Opening")
+        rm.complete(Unit)
+        assertEquals(JobState.Done(saveDir.resolve("x.zip")), withTimeout(5_000) { done.await() }.state)
+        awaitJobs { "R5CX12GDWPZ" !in it }
     }
 
     @Test
@@ -264,9 +304,22 @@ private class FakeBugreportAdb : AdbClient(adbPath = { error("no real adb in tes
         }
     }
 
+    /** When set, `rm` on the phone waits for it; a finished pull shows Opening meanwhile. */
+    var holdRm: CompletableDeferred<Unit>? = null
+
+    /** What `adb get-state` answers: `device` while connected. */
+    var getState = ProcessResult(0, "device\n", "")
+    val execs: MutableList<List<String>> = Collections.synchronizedList(mutableListOf())
+
     override suspend fun shell(serial: String, cmd: String): String {
         shells += serial to cmd
+        if (cmd.startsWith("rm ")) holdRm?.await()
         return ""
+    }
+
+    override suspend fun exec(vararg args: String): ProcessResult {
+        execs += args.toList()
+        return if ("get-state" in args) getState else ProcessResult(0, "", "")
     }
 
     override fun startProcess(output: Path, vararg args: String): Process {
