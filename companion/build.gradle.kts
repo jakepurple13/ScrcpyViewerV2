@@ -60,4 +60,9 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation(libs.androidx.activity.compose)
     implementation(project(":capture-protocol"))
+    implementation(libs.kotlinx.coroutines.core)
+    // For SerializationException from readControl on a malformed line.
+    implementation(libs.kotlinx.serialization.json)
+    testImplementation(libs.kotlin.test)
+    testImplementation(libs.kotlin.test.junit)
 }
