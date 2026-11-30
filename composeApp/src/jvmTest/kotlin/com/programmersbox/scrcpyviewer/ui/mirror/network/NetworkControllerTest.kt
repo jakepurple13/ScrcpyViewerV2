@@ -218,6 +218,19 @@ class NetworkControllerTest {
     }
 
     @Test
+    fun stopBeforeTheStartIsDispatchedDoesNotWedgeTheController() = runTest {
+        val r = rig()
+        r.controller.start()
+        r.controller.stop() // before the dispatcher runs the start
+        advanceUntilIdle()
+        assertFalse(r.controller.starting)
+        assertTrue(r.capture.starts.isEmpty())
+        r.controller.start()
+        advanceUntilIdle()
+        assertEquals(1, r.capture.starts.size)
+    }
+
+    @Test
     fun exchangesOfEachRunKeepTheirApps() = runTest {
         val r = rig()
         r.controller.sheet.app = app("com.a")

@@ -24,6 +24,8 @@ import com.programmersbox.scrcpyviewer.telemetry.TelemetryEvent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -284,10 +286,13 @@ class NetworkController(
         stopNow(StopReason.User)
     }
 
+    @OptIn(DelicateCoroutinesApi::class)
     private fun launchStart(checkVpn: Boolean) {
         if (running()) return
         starting = true
-        startJob = scope.launch {
+        // ATOMIC: the body (and its finally) runs even when a stop cancels the job before it is dispatched, so
+        // starting can't stay true. A cancelled job throws at startNow's first suspension.
+        startJob = scope.launch(start = CoroutineStart.ATOMIC) {
             try {
                 startNow(checkVpn)
             } finally {
@@ -563,7 +568,7 @@ class NetworkController(
 
     private fun dropBodiesOverBudget() {
         if (bodyTotal <= bodyBudget) return
-        val dropped = mutableSetOf<Long>()
+        val stripped = mutableSetOf<Long>()
         for ((id, s) in store) {
             if (bodyTotal <= bodyBudget) break
             if (s.bodyBytes == 0L) continue
@@ -571,9 +576,9 @@ class NetworkController(
             s.bodyBytes = 0
             s.bodyDropped = true
             s.exchange = s.exchange.withoutBodies()
-            dropped += id
+            stripped += id
         }
-        droppedBodies = droppedBodies + dropped
+        droppedBodies = droppedBodies + stripped
     }
 
     private fun Exchange.withoutBodies() = copy(requestBody = null, responseBody = null)
