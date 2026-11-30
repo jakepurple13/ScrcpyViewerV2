@@ -179,6 +179,8 @@ fun ReportWindow(
         alwaysOnTop = pinned,
         minSize = ReportWindowMinSize,
         reduceMotion = !motion,
+        // Logcat's ⌘F / ⌘K work wherever focus is while Logcat shows.
+        onPreviewKeyEvent = { reportLogcatKey(it, vm.shownLogcat()) },
         titleBar = {
             ReportTitleBar(title, pinned, motion) {
                 pinned = !pinned

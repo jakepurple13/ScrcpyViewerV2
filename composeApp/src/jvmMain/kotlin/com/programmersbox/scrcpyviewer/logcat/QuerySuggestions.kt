@@ -11,7 +11,8 @@ data class Suggestion(
 
 /**
  * What the filter can complete from: tag line counts, known packages and processes, the picked app. [buffers] is
- * non-null only in a saved bug report; it adds the `buffer:` key and these values.
+ * non-null only in a saved bug report; it adds the `buffer:` key and these values. [inReport] (true with [buffers])
+ * words `package:mine` for a report, where the app is picked from a menu, not the Apps tab.
  */
 data class SuggestionContext(
     val tags: Map<String, Int>,
@@ -19,7 +20,10 @@ data class SuggestionContext(
     val processes: Set<String>,
     val mine: String?,
     val buffers: Set<String>? = null,
-)
+) {
+    /** True in a saved report (follows [buffers], also through `copy`). */
+    val inReport: Boolean get() = buffers != null
+}
 
 private val valueToken = Regex("""^(-?)([a-z]+)([~=]?):(.*)$""")
 
@@ -73,7 +77,7 @@ fun suggest(text: String, caret: Int, ctx: SuggestionContext): List<Suggestion> 
     val pre = tok.dropLast(typed.length)
     val vals: List<Pair<String, String>> = when (key) {
         "level" -> LogLevel.entries.map { it.word to "" }
-        "package" -> listOf("mine" to (ctx.mine?.let { "picked in Apps: $it" } ?: "Pick an app in Apps")) +
+        "package" -> listOf("mine" to mineDescription(ctx)) +
             ctx.packages.map { it to "" }
         "process" -> ctx.processes.map { it to "" }
         "is" -> listOf("crash" to "app crashes", "stacktrace" to "lines with a stack trace")
@@ -91,6 +95,13 @@ fun suggest(text: String, caret: Int, ctx: SuggestionContext): List<Suggestion> 
             val shown = if (v.any { it.isWhitespace() }) "\"$v\"" else v
             Suggestion(pre + v, d, start, end, "$pre$shown ")
         }
+}
+
+/** What `package:mine` stands for: the app picked in Apps (live tab) or in the "mine =" menu (a report). */
+private fun mineDescription(ctx: SuggestionContext): String = if (ctx.inReport) {
+    ctx.mine?.let { "picked: $it" } ?: "Pick an app"
+} else {
+    ctx.mine?.let { "picked in Apps: $it" } ?: "Pick an app in Apps"
 }
 
 /** The text with the suggestion applied, and the caret placed right after the inserted text. */

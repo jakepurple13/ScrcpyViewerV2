@@ -138,6 +138,15 @@ class QuerySuggestionsTest {
     }
 
     @Test
+    fun mineIsWordedForTheReportMenuInReports() {
+        assertEquals("picked in Apps: com.a.app", s("package:mi").single().description)
+        assertEquals("Pick an app in Apps", s("package:mi", ctx.copy(mine = null)).single().description)
+        val report = ctx.copy(buffers = setOf("main"))
+        assertEquals("picked: com.a.app", s("package:mi", report).single().description)
+        assertEquals("Pick an app", s("package:mi", report.copy(mine = null)).single().description)
+    }
+
+    @Test
     fun emptyPrefixKeysListBufferInReportsOnly() {
         val live = s("").map { it.insert }
         assertEquals(listOf("tag:", "package:", "process:", "message:", "level:", "age:", "is:"), live)

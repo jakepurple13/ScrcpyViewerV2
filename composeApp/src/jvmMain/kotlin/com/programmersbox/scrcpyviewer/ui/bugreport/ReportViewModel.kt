@@ -192,6 +192,10 @@ class ReportViewModel(
         }
     }
 
+    /** The Logcat state while Logcat is the section on screen (for the window's keys), else null. */
+    fun shownLogcat(): ReportLogcatState? =
+        if (selected == ReportSection.Logcat) synchronized(lock) { logcatState } else null
+
     /** [s]'s data, parsed in the background the first time it is asked for. */
     fun section(s: ReportSection): StateFlow<SectionState<*>> = synchronized(lock) {
         sections[s]?.let { return it }

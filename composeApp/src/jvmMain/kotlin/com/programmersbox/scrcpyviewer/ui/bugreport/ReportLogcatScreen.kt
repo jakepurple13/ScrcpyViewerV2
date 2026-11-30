@@ -15,7 +15,6 @@ import androidx.compose.foundation.LocalScrollbarStyle
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -58,13 +57,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LookaheadScope
 import androidx.compose.ui.layout.Measurable
@@ -146,6 +139,8 @@ class ReportLogcatState(
     initialQuery: String?,
     initialMine: String?,
     initialSearch: String = "",
+    /** Runs one filter; tests can make it fail. */
+    private val runFilter: suspend (LogcatQuery, String?, String) -> IntArray = log::filter,
 ) : LogcatFilterSource, AutoCloseable {
     private val inputs = MutableStateFlow(FilterInputs(initialQuery.orEmpty(), initialMine, initialSearch.trim()))
 
@@ -190,10 +185,15 @@ class ReportLogcatState(
     /** The report's packages, sorted, for the "mine =" menu. */
     val packages: List<String> = log.packages.sorted()
 
-    private val processes: Set<String> by lazy { (0 until log.size).mapNotNullTo(HashSet()) { log.process(it) } }
+    // Collected off the UI thread when the state is made (see [job]); empty until then.
+    @Volatile
+    private var processes: Set<String> = emptySet()
 
     override val suggestionContext: SuggestionContext
         get() = SuggestionContext(log.tags, log.packages, processes, mineState, LogcatQuery.BUFFER_VALUES.toSet())
+
+    /** The filter focus, so the window's ⌘F can reach the field wherever focus is. */
+    internal val filterFocus = LogcatFilterFocus()
 
     private val unfiltered = initialQuery.isNullOrBlank() && initialSearch.isBlank()
 
@@ -215,17 +215,27 @@ class ReportLogcatState(
     /** Entries whose trace fold the user flipped from the default (crashes open, others folded), by index. */
     internal val traceFlips = mutableStateMapOf<Int, Boolean>()
 
-    private val job = scope.launch(Dispatchers.Default) {
+    private val _error = MutableStateFlow<String?>(null)
+
+    /** Why the last filter failed ("Couldn't filter these lines: …"), or null; [shown] is empty while set. */
+    val error: StateFlow<String?> = _error.asStateFlow()
+
+    /** The filter loop; internal so tests can see it has ended. */
+    internal val job = scope.launch(Dispatchers.Default) {
+        processes = (0 until log.size).mapNotNullTo(HashSet()) { log.process(it) }
         inputs.collectLatest { (q, m, s) ->
             _settled.value = false
+            var failed: String? = null
             val result = try {
-                log.filter(parse(q), m, s)
+                runFilter(parse(q), m, s)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // An unreadable file leaves the last result in place.
-                return@collectLatest
+                // Settle on no rows and say why, rather than leave stale rows looking current.
+                failed = "Couldn't filter these lines: ${e.message ?: e::class.simpleName}"
+                IntArray(0)
             }
+            _error.value = failed
             _levelCounts.value = countLevels(result)
             _shown.value = result
             _settled.value = true
@@ -307,11 +317,26 @@ private fun rowShape(sectionWidth: Dp): RowShape {
 }
 
 /**
+ * A report window's handler for Logcat's keys, called before its focused content sees [event]: with [logcat] shown
+ * (null when another section is), ⌘F (Ctrl+F) focuses its filter with the text selected and ⌘K (Ctrl+K) clears it,
+ * wherever focus is. Other keys pass on, so the window's search keeps typing. True when it took the key.
+ */
+fun reportLogcatKey(event: KeyEvent, logcat: ReportLogcatState?, isMac: Boolean = Os.isMac): Boolean {
+    if (logcat == null) return false
+    when (logcatKeyAction(event, isMac, inField = logcat.filterFocus.focused)) {
+        LogcatKey.FocusFilter -> logcat.filterFocus.focusAndSelectAll()
+        LogcatKey.Clear -> logcat.query = ""
+        LogcatKey.TogglePlay, null -> return false
+    }
+    return true
+}
+
+/**
  * A saved report's Logcat: the filter field with its chips and the "mine =" menu, the log, and a status bar with
  * "X of Y lines" and the level bar. Same field, rows and colors as the live Logcat tab; no Play, Live dot or Clear.
  * Package hides when the section is under 700 dp, PID-TID under 490 (the time and tag narrowing first), and rows
- * take two lines under 420 dp. A tag or package click adds it to the filter (Alt-click hides it) and says so through [toast]. ⌘F (Ctrl+F) focuses
- * the filter, ⌘K (Ctrl+K) clears it.
+ * take two lines under 420 dp. A tag or package click adds it to the filter (Alt-click hides it) and says so through
+ * [toast]. Its keys (⌘F, ⌘K) are the window's: see [reportLogcatKey].
  */
 @Composable
 fun ReportLogcatScreen(
@@ -319,32 +344,9 @@ fun ReportLogcatScreen(
     toast: (String) -> Unit,
     modifier: Modifier = Modifier,
     motion: Boolean = !LocalReduceMotion.current,
-    isMac: Boolean = Os.isMac,
 ) {
-    val filterFocus = remember { LogcatFilterFocus() }
-    val rootFocus = remember { FocusRequester() }
-    BoxWithConstraints(
-        modifier.fillMaxSize()
-            // Keys reach the section with focus anywhere in it. A press in it takes focus (before a control under
-            // the press takes its own), unless the filter already has it; showing the section takes none, so the
-            // window's search keeps focus after Enter jumps here.
-            .pointerInput(rootFocus, filterFocus) {
-                awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    if (!filterFocus.focused) runCatching { rootFocus.requestFocus() }
-                }
-            }
-            .onPreviewKeyEvent { event ->
-                when (logcatKeyAction(event, isMac, inField = filterFocus.focused)) {
-                    LogcatKey.FocusFilter -> filterFocus.focusAndSelectAll()
-                    LogcatKey.Clear -> state.query = ""
-                    LogcatKey.TogglePlay, null -> return@onPreviewKeyEvent false
-                }
-                true
-            }
-            .focusRequester(rootFocus)
-            .focusable(),
-    ) {
+    val filterFocus = state.filterFocus
+    BoxWithConstraints(modifier.fillMaxSize()) {
         val sectionWidth = maxWidth
         Column(Modifier.fillMaxSize()) {
             Column(
@@ -384,7 +386,9 @@ private fun ReportLogList(
     modifier: Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val shown by state.shown.collectAsState()
+    // A plain value, not a delegate: the list's count, keys and items must all read the same array, while a
+    // delegate would re-read the newest one inside the key lambda.
+    val shown = state.shown.collectAsState().value
     val settled by state.settled.collectAsState()
     val shape = rowShape(sectionWidth)
     val columns = rememberReportColumns(shape, motion)
@@ -443,14 +447,18 @@ private fun ReportLogList(
                 }
             }
             VerticalScrollbar(rememberScrollbarAdapter(listState), Modifier.align(Alignment.CenterEnd).fillMaxHeight(), style = barStyle)
-            EmptyMessage(settled && shown.isEmpty() && (state.query.isNotBlank() || search.isNotEmpty()), motion)
+            val error by state.error.collectAsState()
+            EmptyMessage(error, settled && shown.isEmpty() && (error != null || state.query.isNotBlank() || search.isNotEmpty()), motion)
         }
     }
 }
 
-/** "No lines match this filter.", fading in (250 ms). */
+/** "No lines match this filter.", or why the filter failed ([error]), fading in (250 ms). */
 @Composable
-private fun BoxScope.EmptyMessage(visible: Boolean, motion: Boolean) {
+private fun BoxScope.EmptyMessage(error: String?, visible: Boolean, motion: Boolean) {
+    // Kept while it fades out, so the text doesn't change under the fade.
+    val held = remember { arrayOf("") }
+    if (visible) held[0] = error ?: "No lines match this filter."
     AnimatedVisibility(
         visible,
         Modifier.align(Alignment.Center).padding(20.dp),
@@ -458,7 +466,7 @@ private fun BoxScope.EmptyMessage(visible: Boolean, motion: Boolean) {
         exit = if (motion) fadeOut(tween(200)) else ExitTransition.None,
     ) {
         Text(
-            "No lines match this filter.",
+            held[0],
             style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 19.5.sp),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,

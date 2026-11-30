@@ -7,6 +7,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.InternalComposeUiApi
@@ -100,7 +103,11 @@ class ReportLogcatSceneTest {
         file.close()
     }
 
-    private fun scene(width: Int, block: SceneDriver.() -> Unit) = onEdt {
+    /** The section on screen; the sidebar changes it. */
+    private var selected by mutableStateOf(ReportSection.Logcat)
+
+    private fun scene(width: Int, start: ReportSection = ReportSection.Logcat, block: SceneDriver.() -> Unit) = onEdt {
+        selected = start
         val d = SceneDriver(ImageComposeScene(width, 700, Density(1f)) {
             ScrcpyViewerTheme(ThemeMode.Light) {
                 CompositionLocalProvider(LocalReduceMotion provides true) {
@@ -109,15 +116,21 @@ class ReportLogcatSceneTest {
                             ReportWindowContent(
                                 source = ReportSource.FromDevice,
                                 fileName = "bugreport.zip",
-                                selected = ReportSection.Logcat,
-                                onSelect = {},
+                                selected = selected,
+                                onSelect = { selected = it },
                                 crashBadge = 1,
                                 counts = emptyMap(),
                                 search = "",
                                 onSearch = {},
                                 onEnter = {},
                                 menu = emptyList(),
-                            ) { ReportLogcatScreen(state, toast = { toasts += it }, motion = false, isMac = true) }
+                            ) { section ->
+                                if (section == ReportSection.Logcat) {
+                                    ReportLogcatScreen(state, toast = { toasts += it }, motion = false)
+                                } else {
+                                    SectionPlaceholder(section)
+                                }
+                            }
                         }
                     }
                 }
@@ -323,17 +336,47 @@ class ReportLogcatSceneTest {
     }
 
     @Test
-    fun commandKFocusesAndClearsTheFilter() = scene(1000) {
+    fun commandKeysWorkRightAfterPickingLogcatInTheSidebar() = scene(1000, start = ReportSection.Overview) {
         state.query = "level:warn"
+        click(text("Logcat").first())
+        assertEquals(ReportSection.Logcat, selected)
         awaitRows(3)
-        // A press in the list gives the section focus; its keys work from anywhere in it.
-        click(text("warn line").first())
-        press(AwtKeyEvent.VK_K, AwtKeyEvent.META_DOWN_MASK)
-        assertEquals("", state.query)
-        awaitRows(8)
-        press(AwtKeyEvent.VK_F, AwtKeyEvent.META_DOWN_MASK)
+        // No click in the section: the window's key handler routes ⌘F and ⌘K to Logcat.
+        windowPress(AwtKeyEvent.VK_F, AwtKeyEvent.META_DOWN_MASK)
         frames(5)
-        assertEquals(true, field().config.getOrNull(SemanticsProperties.Focused))
+        assertEquals(true, field().config.getOrNull(SemanticsProperties.Focused), "⌘F focuses the filter")
+        windowPress(AwtKeyEvent.VK_K, AwtKeyEvent.META_DOWN_MASK)
+        assertEquals("", state.query, "⌘K clears it")
+        awaitRows(8)
+        // Another section: the keys are not Logcat's.
+        click(text("Overview").first())
+        state.query = "level:warn"
+        windowPress(AwtKeyEvent.VK_K, AwtKeyEvent.META_DOWN_MASK)
+        assertEquals("level:warn", state.query)
+    }
+
+    /** A key as the report window delivers it: its handler first ([reportLogcatKey]), then the focused content. */
+    private fun SceneDriver.windowPress(code: Int, mods: Int) {
+        val logcat = if (selected == ReportSection.Logcat) state else null
+        for (id in listOf(AwtKeyEvent.KEY_PRESSED, AwtKeyEvent.KEY_RELEASED)) {
+            val e = key(id, code, mods = mods)
+            if (!reportLogcatKey(e, logcat, isMac = true)) scene.sendKeyEvent(e)
+        }
+        frames(5)
+    }
+
+    @Test
+    fun aFailedFilterSettlesEmptyAndSaysWhy() {
+        val failing = ReportLogcatState(log, scope, "level:warn", null) { _, _, _ -> throw java.io.IOException("disk gone") }
+        try {
+            var waited = 0
+            while (!failing.settled.value && waited++ < 400) Thread.sleep(5)
+            assertTrue(failing.settled.value)
+            assertEquals(0, failing.shown.value.size)
+            assertEquals("Couldn't filter these lines: disk gone", failing.error.value)
+        } finally {
+            failing.close()
+        }
     }
 
     @Test
