@@ -151,6 +151,7 @@ kotlin {
             implementation(libs.androidx.navigation3.ui)
             implementation(libs.lifecycle.runtime.compose)
             implementation(libs.qrose)
+            implementation(libs.bouncycastle.bcpkix)
             implementation(project.dependencies.platform(libs.koin.bom))
             implementation(libs.koin.core)
             implementation(libs.koin.annotations)
