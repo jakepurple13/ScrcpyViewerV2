@@ -34,27 +34,49 @@ class BodyTap(private val cap: Int = 2 * 1024 * 1024) {
     }
 }
 
+/** Result of [decodeForDisplay]. [note] explains anything the UI should say about the body. */
+class Decoded(val bytes: ByteArray, val truncated: Boolean, val note: String?)
+
+/** Largest decoded size kept for display; stops decompression bombs. */
+const val MaxDecodedBytes = 2 * 1024 * 1024
+
 /**
- * Decodes gzip and deflate bodies for display. No Brotli decoder is on the classpath, so "br"
- * (and anything unknown) returns the raw bytes; the caller shows "br-encoded body (not decoded)".
- * A corrupt or truncated body (a capped tap often is) returns whatever decoded cleanly, else raw.
+ * Decodes gzip and deflate bodies for display, keeping at most [cap] decoded bytes
+ * (the output is cut and [Decoded.truncated] is set, so a small bomb cannot exhaust memory).
+ * No Brotli decoder is on the classpath, so "br" returns raw bytes with a note. Unknown
+ * encodings return raw bytes. A corrupt or truncated body (a capped tap often is) returns
+ * whatever decoded cleanly, else raw.
  */
-fun decodeForDisplay(raw: ByteArray, contentEncoding: String?): ByteArray {
+fun decodeForDisplay(raw: ByteArray, contentEncoding: String?, cap: Int = MaxDecodedBytes): Decoded {
     val enc = contentEncoding?.trim()?.lowercase()
+    if (enc == "br") return Decoded(raw, false, "br-encoded body (not decoded)")
     val stream = try {
         when (enc) {
             "gzip", "x-gzip" -> GZIPInputStream(ByteArrayInputStream(raw))
             "deflate" -> InflaterInputStream(ByteArrayInputStream(raw))
-            else -> return raw
+            else -> return Decoded(raw, false, null)
         }
     } catch (_: Exception) {
-        return raw
+        return Decoded(raw, false, null)
     }
     val out = java.io.ByteArrayOutputStream()
+    var truncated = false
     try {
-        stream.use { it.copyTo(out) }
+        stream.use {
+            val buf = ByteArray(8192)
+            while (true) {
+                val room = cap - out.size()
+                if (room <= 0) {
+                    truncated = it.read() >= 0
+                    break
+                }
+                val n = it.read(buf, 0, minOf(buf.size, room))
+                if (n < 0) break
+                out.write(buf, 0, n)
+            }
+        }
     } catch (_: Exception) {
-        return if (out.size() > 0) out.toByteArray() else raw
+        if (out.size() == 0) return Decoded(raw, false, null)
     }
-    return out.toByteArray()
+    return Decoded(out.toByteArray(), truncated, if (truncated) "decoded body truncated at $cap bytes" else null)
 }
