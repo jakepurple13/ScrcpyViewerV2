@@ -9,12 +9,16 @@ data class Suggestion(
     val insert: String,
 )
 
-/** What the filter can complete from: tag line counts, known packages and processes, the picked app. */
+/**
+ * What the filter can complete from: tag line counts, known packages and processes, the picked app. [buffers] is
+ * non-null only in a saved bug report; it adds the `buffer:` key and these values.
+ */
 data class SuggestionContext(
     val tags: Map<String, Int>,
     val packages: Set<String>,
     val processes: Set<String>,
     val mine: String?,
+    val buffers: Set<String>? = null,
 )
 
 private val valueToken = Regex("""^(-?)([a-z]+)([~=]?):(.*)$""")
@@ -50,7 +54,12 @@ fun suggest(text: String, caret: Int, ctx: SuggestionContext): List<Suggestion> 
         val rest = keyRest.find(after)
         val end = rest?.let { caret + it.value.length } ?: tokenEnd
         val op = rest?.groupValues?.get(1).orEmpty()
-        return LogcatQuery.KEYS.filter { it.key.startsWith(word, ignoreCase = true) }.map { (k, d) ->
+        val keys = if (ctx.buffers == null) {
+            LogcatQuery.KEYS
+        } else {
+            LogcatQuery.KEYS + (LogcatQuery.BUFFER_KEY to LogcatQuery.BUFFER_DESCRIPTION)
+        }
+        return keys.filter { it.key.startsWith(word, ignoreCase = true) }.map { (k, d) ->
             Suggestion(neg + k + ":", d, start, end, neg + k + op + ":")
         }.take(MAX_SUGGESTIONS)
     }
@@ -64,6 +73,7 @@ fun suggest(text: String, caret: Int, ctx: SuggestionContext): List<Suggestion> 
         "process" -> ctx.processes.map { it to "" }
         "is" -> listOf("crash" to "app crashes", "stacktrace" to "lines with a stack trace")
         "age" -> listOf("30s", "5m", "1h", "1d").map { it to "" }
+        LogcatQuery.BUFFER_KEY -> ctx.buffers?.map { it to "" } ?: return emptyList()
         "tag" -> ctx.tags.entries.sortedByDescending { it.value }.map { it.key to "${it.value} lines" }
         else -> return emptyList()
     }

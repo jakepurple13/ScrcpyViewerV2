@@ -125,4 +125,15 @@ class QuerySuggestionsTest {
         val r = suggest("is:cra", 6, ctx).single()
         assertEquals("is:crash " to 9, r.applyTo("is:cra"))
     }
+
+    @Test
+    fun bufferSuggestedOnlyWithBuffers() {
+        assertEquals(emptyList(), suggest("buf", 3, ctx))
+        val withBuffers = ctx.copy(buffers = setOf("main", "system", "crash", "events", "radio"))
+        val r = suggest("buf", 3, withBuffers)
+        assertEquals(listOf("buffer:"), r.map { it.insert })
+        assertEquals("main, system, crash, events or radio", r.single().description)
+        assertEquals(listOf("buffer:crash "), suggest("buffer:cr", 9, withBuffers).map { it.insert })
+        assertEquals(emptyList(), suggest("buffer:cr", 9, ctx))
+    }
 }

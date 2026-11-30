@@ -24,7 +24,7 @@ import kotlin.io.path.inputStream
 class BugReportFile private constructor(
     val zipPath: Path,
     val mainName: String,
-    private val mainPath: Path,
+    internal val mainPath: Path,
     val header: ReportHeader,
     val sections: List<Section>,
     val items: List<ZipItem>,
@@ -67,28 +67,8 @@ class BugReportFile private constructor(
     fun <T> useOffsetLines(s: Section, block: (Sequence<OffsetLine>) -> T): T =
         openMain().use { input ->
             input.skipNBytes(s.start)
-            val src = BoundedInputStream(input, (s.end - s.start).coerceAtLeast(0)).buffered()
-            var offset = s.start
-            val buf = java.io.ByteArrayOutputStream()
-            val seq = generateSequence {
-                buf.reset()
-                var read = 0L
-                var sawAny = false
-                while (true) {
-                    val b = src.read()
-                    if (b < 0) break
-                    sawAny = true
-                    read++
-                    if (b == '\n'.code) break
-                    buf.write(b)
-                }
-                if (!sawAny) null else {
-                    val line = OffsetLine(offset, buf.toByteArray().toString(Charsets.UTF_8).removeSuffix("\r"))
-                    offset += read
-                    line
-                }
-            }.constrainOnce()
-            block(seq)
+            val reader = OffsetLineReader(input, s.start, (s.end - s.start).coerceAtLeast(0))
+            block(generateSequence { reader.next() }.constrainOnce())
         }
 
     private fun rangeLines(input: InputStream, s: Section): Sequence<String> {
@@ -164,6 +144,65 @@ class BugReportFile private constructor(
 
 /** One line of the main text with the byte offset where it starts. */
 data class OffsetLine(val offset: Long, val text: String)
+
+/**
+ * Splits at most [limit] bytes of [input] on `\n` through a 64 KB chunk buffer. [start] is the absolute offset of
+ * the first byte. Only complete lines are decoded, so a multi-byte character split across chunks stays whole.
+ */
+private class OffsetLineReader(private val input: InputStream, start: Long, private var limit: Long) {
+    private val buf = ByteArray(64 * 1024)
+    private var pos = 0
+    private var lim = 0
+    private var offset = start
+    private val carry = java.io.ByteArrayOutputStream()
+
+    private fun fill(): Boolean {
+        if (limit <= 0) return false
+        val n = input.read(buf, 0, minOf(buf.size.toLong(), limit).toInt())
+        if (n <= 0) return false
+        limit -= n
+        pos = 0
+        lim = n
+        return true
+    }
+
+    fun next(): OffsetLine? {
+        carry.reset()
+        while (true) {
+            if (pos == lim && !fill()) break
+            var i = pos
+            while (i < lim && buf[i] != NL) i++
+            if (i < lim) {
+                val line = if (carry.size() == 0) {
+                    lineAt(buf, pos, i - pos, consumed = i - pos + 1L)
+                } else {
+                    carry.write(buf, pos, i - pos)
+                    val bytes = carry.toByteArray()
+                    lineAt(bytes, 0, bytes.size, consumed = bytes.size + 1L)
+                }
+                pos = i + 1
+                return line
+            }
+            carry.write(buf, pos, lim - pos)
+            pos = lim
+        }
+        if (carry.size() == 0) return null
+        val bytes = carry.toByteArray()
+        return lineAt(bytes, 0, bytes.size, consumed = bytes.size.toLong())
+    }
+
+    private fun lineAt(bytes: ByteArray, from: Int, len: Int, consumed: Long): OffsetLine {
+        val n = if (len > 0 && bytes[from + len - 1] == CR) len - 1 else len
+        val line = OffsetLine(offset, String(bytes, from, n, Charsets.UTF_8))
+        offset += consumed
+        return line
+    }
+
+    private companion object {
+        const val NL = '\n'.code.toByte()
+        const val CR = '\r'.code.toByte()
+    }
+}
 
 /** Reads at most [limit] bytes of [source]. */
 private class BoundedInputStream(source: InputStream, private var limit: Long) : FilterInputStream(source) {

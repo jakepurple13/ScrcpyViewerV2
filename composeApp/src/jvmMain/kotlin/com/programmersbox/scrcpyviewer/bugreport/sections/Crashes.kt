@@ -1,10 +1,11 @@
 package com.programmersbox.scrcpyviewer.bugreport.sections
 
+import com.programmersbox.scrcpyviewer.bugreport.BUFFER_MARK
 import com.programmersbox.scrcpyviewer.bugreport.BugReportFile
+import com.programmersbox.scrcpyviewer.bugreport.parseReportLine
 import com.programmersbox.scrcpyviewer.logcat.FoldResult
 import com.programmersbox.scrcpyviewer.logcat.LogcatEntry
 import com.programmersbox.scrcpyviewer.logcat.TraceFolder
-import com.programmersbox.scrcpyviewer.logcat.parseThreadtime
 import java.time.LocalDateTime
 
 enum class CrashType { Crash, Anr, Native }
@@ -52,12 +53,6 @@ fun readCrashes(file: BugReportFile, year: Int): List<CrashEvent> {
 
 private const val ANR_DIR = "FS/data/anr/"
 private const val TOMBSTONE_DIR = "FS/data/tombstones/"
-private const val BUFFER_MARK = "--------- beginning of "
-
-// `-v uid` adds a uid column after the time; drop it so parseThreadtime sees the plain form.
-private val uidColumn = Regex("""^(\d\d-\d\d \d\d:\d\d:\d\d\.\d{3})\s+\S+(\s+\d+\s+\d+ [VDIWEAF] )""")
-
-private fun withoutUid(line: String): String = uidColumn.replace(line, "$1$2")
 
 private fun readLogCrashes(file: BugReportFile, year: Int): List<CrashEvent> {
     val log = file.section("SYSTEM LOG") ?: return emptyList()
@@ -81,7 +76,7 @@ private fun readLogCrashes(file: BugReportFile, year: Int): List<CrashEvent> {
                 continue
             }
             if (!inCrash) continue
-            val line = parseThreadtime(withoutUid(raw)) ?: continue
+            val line = parseReportLine(raw) ?: continue
             when (val r = folder.add(line, seq++, 0L)) {
                 is FoldResult.New -> {
                     flush()
