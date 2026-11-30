@@ -3,6 +3,8 @@ package com.programmersbox.scrcpyviewer.ui.mirror.network
 import com.programmersbox.scrcpyviewer.apps.DeviceApp
 import com.programmersbox.scrcpyviewer.capture.COMPANION_PACKAGE
 import com.programmersbox.scrcpyviewer.capture.InstalledPackage
+import com.programmersbox.scrcpyviewer.ui.mirror.apps.PickerSection
+import com.programmersbox.scrcpyviewer.ui.mirror.apps.pickerSections
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue

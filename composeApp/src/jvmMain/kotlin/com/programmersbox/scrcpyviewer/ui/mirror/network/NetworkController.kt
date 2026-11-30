@@ -13,6 +13,9 @@ import com.programmersbox.scrcpyviewer.capture.CompanionStatus
 import com.programmersbox.scrcpyviewer.capture.Exchange
 import com.programmersbox.scrcpyviewer.capture.InstallResult
 import com.programmersbox.scrcpyviewer.capture.InstalledPackage
+import com.programmersbox.scrcpyviewer.ui.mirror.apps.InstalledApps
+import com.programmersbox.scrcpyviewer.ui.mirror.apps.PickerSection
+import com.programmersbox.scrcpyviewer.ui.mirror.apps.pickerSections
 import com.programmersbox.scrcpyviewer.capture.Kind
 import com.programmersbox.scrcpyviewer.capture.PhoneSetup
 import com.programmersbox.scrcpyviewer.capture.RootAccess
@@ -115,11 +118,15 @@ class NetworkController(
     private val flushMs: Long = FLUSH_MS,
     private val capacity: Int = CAPACITY,
     private val bodyBudget: Long = BODY_BUDGET,
+    /** The mirror window's installed packages, shared with the Data tab; null reads them through [setup] alone. */
+    installedApps: InstalledApps? = null,
 ) {
     private val scope = CoroutineScope(
         parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job]) +
             CoroutineExceptionHandler { _, e -> notify(e.message ?: e.toString()) },
     )
+
+    private val installedApps = installedApps ?: InstalledApps(setup::installedPackages, scope, io)
 
     /** Exchanges from the proxy threads, waiting for the next batch. Never blocks the sender. */
     private val incoming = Channel<Exchange>(Channel.UNLIMITED)
@@ -188,15 +195,16 @@ class NetworkController(
     private var uids by mutableStateOf<Map<Int, List<String>>>(emptyMap())
 
     /** Every installed package, launchable or not, for the app picker; null until first read ([loadInstalled]). */
-    var installed by mutableStateOf<List<InstalledPackage>?>(null)
-        private set
+    val installed: List<InstalledPackage>? get() = installedApps.list
 
     /** True while [loadInstalled] reads the phone's packages. */
-    var loadingInstalled by mutableStateOf(false)
-        private set
+    val loadingInstalled: Boolean get() = installedApps.loading
 
-    /** [pkgs]: the watched packages on the exchange's uid (several when they share it); a view of any one shows it. */
-    private class Stored(val pkgs: Set<String>, var exchange: Exchange) {
+    /**
+     * [pkgs]: the watched packages on the exchange's uid (several when they share it); a view of any one shows it.
+     * Clear in one view takes its package out; the exchange is forgotten once none is left.
+     */
+    private class Stored(var pkgs: Set<String>, var exchange: Exchange) {
         /** Bytes [exchange]'s body taps hold; 0 once dropped. */
         var bodyBytes = 0L
         var bodyDropped = false
@@ -220,6 +228,8 @@ class NetworkController(
 
     init {
         registry.register(this)
+        // Either tab's picker reading the packages refreshes the uids too.
+        this.installedApps.onLoaded { uids = uidMap(it) }
         scope.launch { capture.state.collect(::onState) }
         scope.launch { capture.rootCaInstalled.collect { rootCaInstalled = it } }
         scope.launch { flushLoop() }
@@ -362,22 +372,9 @@ class NetworkController(
     /**
      * Reads every installed package for the app picker, off the UI thread; each open of the picker reads them again
      * (the cached list shows meanwhile). Does nothing while a read runs. A failed read keeps the Apps tab's list.
+     * The list is the window's ([InstalledApps]), shared with the Data tab.
      */
-    fun loadInstalled() {
-        if (loadingInstalled) return
-        loadingInstalled = true
-        scope.launch {
-            try {
-                val list = withContext(io) { setup.installedPackages() }
-                installed = list
-                uids = uidMap(list)
-            } catch (e: IOException) {
-                log.log(System.Logger.Level.WARNING, "Could not list the installed packages", e)
-            } finally {
-                loadingInstalled = false
-            }
-        }
-    }
+    fun loadInstalled() = installedApps.load()
 
     /** The app picker's groups for [query]: the Apps tab's apps plus every other installed package. */
     fun pickerSections(query: String): List<PickerSection> = pickerSections(apps(), installed, query)
@@ -426,10 +423,21 @@ class NetworkController(
         stopIfUnwatched()
     }
 
-    /** Removes the stored exchanges of [view]'s app (every exchange when it has none) and shows the result. */
+    /**
+     * Removes the stored exchanges of [view]'s app (every exchange when it has none) and shows the result. An
+     * exchange on a shared uid that another view's package also shows stays for that view: only [view]'s package
+     * leaves it.
+     */
     fun clear(view: NetworkView) {
         val pkg = view.app?.packageName
-        store.entries.filter { pkg == null || pkg in it.value.pkgs }.map { it.key }.forEach(::forget)
+        val gone = mutableListOf<Long>()
+        for ((id, s) in store) {
+            when {
+                pkg == null || s.pkgs == setOf(pkg) -> gone += id
+                pkg in s.pkgs -> s.pkgs -= pkg
+            }
+        }
+        gone.forEach(::forget)
         view.selected = null
         view.appRows = rowsFor(view.app)
         refreshViews()

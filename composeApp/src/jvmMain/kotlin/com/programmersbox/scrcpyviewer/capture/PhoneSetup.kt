@@ -1,12 +1,17 @@
 package com.programmersbox.scrcpyviewer.capture
 
 import com.programmersbox.scrcpyviewer.adb.ShellRunner
+import com.programmersbox.scrcpyviewer.apps.AppListParser
+import com.programmersbox.scrcpyviewer.apps.DeviceApps
 import com.programmersbox.scrcpyviewer.database.SuStyle
 import com.programmersbox.scrcpyviewer.files.shellQuote
 import java.io.IOException
 
-/** One installed package: its uids (one per user it is installed for) and whether it came with the system image. */
-data class InstalledPackage(val name: String, val uids: List<Int>, val system: Boolean)
+/**
+ * One installed package: its uids (one per user it is installed for), whether it came with the system image, and
+ * whether it is a debug build (`DEBUGGABLE` in `dumpsys package`'s pkgFlags; `run-as` reaches its data).
+ */
+data class InstalledPackage(val name: String, val uids: List<Int>, val system: Boolean, val debuggable: Boolean = false)
 
 /**
  * The phone-side setup steps of capture (design 5.2, 5.3), as shell commands on one device: VPN consent, other-VPN
@@ -36,14 +41,19 @@ open class PhoneSetup(private val runner: ShellRunner, private val serial: Strin
     open suspend fun packageUids(): Map<Int, List<String>> = parsePackageUids(runner.run("cmd package list packages -U").output)
 
     /**
-     * Every installed package, launchable or not, with its uids; `system` from `cmd package list packages -s`. Throws
-     * when the phone lists none.
+     * Every installed package, launchable or not, with its uids; `system` from `cmd package list packages -s`,
+     * `debuggable` from `dumpsys package` flags (none when that read fails). Throws when the phone lists none.
      */
     open suspend fun installedPackages(): List<InstalledPackage> {
         val all = parseInstalled(runner.run("cmd package list packages -U").output)
         if (all.isEmpty()) throw IOException("The phone listed no packages")
         val system = parsePackageNames(runner.run("cmd package list packages -s").output)
-        return all.map { (name, uids) -> InstalledPackage(name, uids, name in system) }
+        val flags = try {
+            AppListParser.versions(runner.run(DeviceApps.FLAGS_COMMAND, DUMPSYS_TIMEOUT_MS).output)
+        } catch (_: IOException) {
+            emptyMap()
+        }
+        return all.map { (name, uids) -> InstalledPackage(name, uids, name in system, flags[name]?.debuggable == true) }
     }
 
     /** Grants the companion VPN consent through app ops, so the phone shows no consent dialog. */

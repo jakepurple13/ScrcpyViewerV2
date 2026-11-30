@@ -51,6 +51,11 @@ import com.programmersbox.scrcpyviewer.apps.DeviceApp
 import com.programmersbox.scrcpyviewer.capture.Exchange
 import com.programmersbox.scrcpyviewer.capture.Kind
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
+import com.programmersbox.scrcpyviewer.ui.common.flipGliding
+import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
+import com.programmersbox.scrcpyviewer.ui.common.resizing
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import com.programmersbox.scrcpyviewer.ui.common.rememberSelectionHighlight
 import com.programmersbox.scrcpyviewer.ui.common.selectionHighlight
 import com.programmersbox.scrcpyviewer.ui.common.selectionHighlightTarget
@@ -192,6 +197,10 @@ private val TIME_COL = 56.dp
 private const val ACCENT_FADE_MILLIS = 2_200
 private const val ROW_IN_MILLIS = 450
 
+/** A row a filter brings back fades in this long; one it hides fades out this long. */
+private const val FILTER_FADE_IN_MILLIS = 150
+private const val FILTER_FADE_OUT_MILLIS = 120
+
 /**
  * The request list, newest first: a header, then one row per exchange (method badge, path and host, status, and the
  * Size and Time columns where [columns] has room). A row that arrives after the list first showed slides in with a
@@ -210,6 +219,8 @@ internal fun NetworkList(
     motion: Boolean,
     onPick: (Exchange) -> Unit,
     modifier: Modifier = Modifier,
+    /** The view's filter and search: when it changes, the rows that stay glide to their new places. */
+    filterKey: Any? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     // Ids seen before, per app; an id that first shows up after the list first composed is fresh and animates in.
@@ -229,7 +240,7 @@ internal fun NetworkList(
             }
         } else {
             ListHeader(columns, compact)
-            RowsList(rows, fresh, selected, columns, compact, motion, onPick, Modifier.weight(1f))
+            RowsList(rows, fresh, selected, columns, compact, motion, filterKey, onPick, Modifier.weight(1f))
         }
         if (unattributed > 0) {
             HorizontalDivider(color = colors.outlineVariant)
@@ -280,6 +291,10 @@ private fun ListHeader(columns: NetColumns, compact: Boolean) {
 /**
  * The rows, newest first. Keyed by exchange id, so a flush only adds or recomposes the rows that changed. While the
  * list sits at the top, new rows push in above and the list stays at the top.
+ *
+ * When [filterKey] changes, rows that stop matching fade out, rows that start matching fade in, and the rows that stay
+ * glide to their places ([layoutSpring]) until the glide settles. New traffic keeps its own slide in ([RequestRow]),
+ * and never glides the others. Without [motion], or while a window drag resizes the list, rows snap.
  */
 @Composable
 private fun RowsList(
@@ -289,9 +304,12 @@ private fun RowsList(
     columns: NetColumns,
     compact: Boolean,
     motion: Boolean,
+    filterKey: Any?,
     onPick: (Exchange) -> Unit,
     modifier: Modifier,
 ) {
+    val filtering = flipGliding(filterKey ?: Unit)
+    val resizing = resizing(with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() })
     val colors = MaterialTheme.colorScheme
     // A view of the list reversed: O(1), no copy per flush.
     val newestFirst = remember(rows) { rows.asReversed() }
@@ -306,10 +324,20 @@ private fun RowsList(
     val highlight = rememberSelectionHighlight()
     LazyColumn(modifier.fillMaxWidth().selectionHighlight(highlight, colors.secondaryContainer, RoundedCornerShape(0.dp)), state = state) {
         items(newestFirst, key = { it.id }) { e ->
-            RequestRow(
-                e, e.id == selected, columns, compact, animate = motion && e.id in fresh,
-                Modifier.selectionHighlightTarget(highlight, e.id == selected), onPick,
+            val isFresh = e.id in fresh
+            val glide = Modifier.animateItem(
+                // A fresh row has its own slide in; one a filter brings back fades in.
+                fadeInSpec = if (motion && !isFresh) tween(FILTER_FADE_IN_MILLIS) else null,
+                placementSpec = if (motion && filtering && !resizing) layoutSpring() else null,
+                fadeOutSpec = if (motion) tween(FILTER_FADE_OUT_MILLIS) else null,
             )
+            // The row and its divider fade and glide as one.
+            Column(glide) {
+                RequestRow(
+                    e, e.id == selected, columns, compact, animate = motion && isFresh,
+                    Modifier.selectionHighlightTarget(highlight, e.id == selected), onPick,
+                )
+            }
         }
     }
 }

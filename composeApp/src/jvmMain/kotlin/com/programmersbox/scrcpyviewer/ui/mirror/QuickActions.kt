@@ -47,6 +47,7 @@ import com.programmersbox.scrcpyviewer.capture.CaptureSession
 import com.programmersbox.scrcpyviewer.capture.CertAuthority
 import com.programmersbox.scrcpyviewer.capture.CompanionInstaller
 import com.programmersbox.scrcpyviewer.capture.PhoneSetup
+import com.programmersbox.scrcpyviewer.ui.mirror.apps.InstalledApps
 import com.programmersbox.scrcpyviewer.capture.SessionState
 import com.programmersbox.scrcpyviewer.ui.mirror.files.FilesLocation
 import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatController
@@ -960,6 +961,9 @@ fun rememberQuickActions(
             iconLoader = adb?.let { AppIconLoader(it, serial, dataDir.path.resolve("app-icons")) },
             scope = scope,
         ) { currentNotify(it) }
+        val setup = runner?.let { PhoneSetup(it, serial) }
+        // One read of the installed packages per window, shared by the Network and Data tabs' app pickers.
+        val installed = setup?.let { InstalledApps(it::installedPackages, scope) }
         QuickActions(
             device = adb?.let { DeviceQuickActions(it, serial) },
             scope = scope,
@@ -1006,12 +1010,12 @@ fun rememberQuickActions(
                     parentScope = scope,
                     notify = { msg -> currentNotify(msg) },
                     launch = { app -> apps.onEvent(AppsEvent.Launch(app)) },
+                    installedApps = installed,
                 )
             } else {
                 null
             },
-            network = if (adb != null && runner != null) {
-                val setup = PhoneSetup(runner, serial)
+            network = if (adb != null && runner != null && setup != null) {
                 NetworkController(
                     serial = serial,
                     installer = CompanionInstaller(
@@ -1028,6 +1032,7 @@ fun rememberQuickActions(
                     telemetry = telemetry,
                     autoStart = settings.settings.value.autoStartNetwork,
                     saveAutoStart = { on -> settings.update { it.copy(autoStartNetwork = on) } },
+                    installedApps = installed,
                 )
             } else {
                 null

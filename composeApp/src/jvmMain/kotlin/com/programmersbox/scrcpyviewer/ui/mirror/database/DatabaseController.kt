@@ -19,6 +19,12 @@ import com.programmersbox.scrcpyviewer.database.SqlValue
 import com.programmersbox.scrcpyviewer.database.SuStyle
 import com.programmersbox.scrcpyviewer.database.TableInfo
 import com.programmersbox.scrcpyviewer.database.accessFor
+import com.programmersbox.scrcpyviewer.capture.InstalledPackage
+import com.programmersbox.scrcpyviewer.ui.mirror.apps.InstalledApps
+import com.programmersbox.scrcpyviewer.ui.mirror.apps.PickerSection
+import com.programmersbox.scrcpyviewer.ui.mirror.apps.pickerSections
+import com.programmersbox.scrcpyviewer.ui.mirror.canOpenData
+import com.programmersbox.scrcpyviewer.ui.mirror.dataAccessReason
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -77,6 +83,8 @@ class DatabaseController(
     private val launch: (DeviceApp) -> Unit,
     private val clock: () -> LocalTime = LocalTime::now,
     private val io: CoroutineContext = Dispatchers.IO,
+    /** The mirror window's installed packages, shared with the Network tab; null lists the Apps tab's apps alone. */
+    private val installedApps: InstalledApps? = null,
 ) {
     /**
      * A child of the window's scope that one failure can't cancel: an unexpected error fails the sync line instead
@@ -183,6 +191,27 @@ class DatabaseController(
             if (current != null && access == null && root == RootState.Rooted) open(current)
         }
     }
+
+    /** Every installed package for the app picker; null until first read ([loadInstalled]) or without a shared list. */
+    val installed: List<InstalledPackage>? get() = installedApps?.list
+
+    /** True while the picker's packages are read. */
+    val loadingInstalled: Boolean get() = installedApps?.loading == true
+
+    /** The app picker opened: reads the installed packages again and detects root, which decides what opens. */
+    fun loadInstalled() {
+        ensureRoot()
+        installedApps?.load()
+    }
+
+    /** The app picker's groups for [query]: the Apps tab's apps plus every other installed package. */
+    fun pickerSections(query: String): List<PickerSection> = pickerSections(apps(), installed, query)
+
+    /**
+     * Why the picker can't open [target] (the Apps tab's Databases wording), or null when it can: a debug build
+     * through run-as, any app when the phone is rooted or can ask for root.
+     */
+    fun disabledReason(target: DeviceApp): String? = if (canOpenData(target, root)) null else dataAccessReason(target, root)
 
     /** Opens [target]'s databases: lists them through its access route and pulls the first. */
     fun pick(target: DeviceApp) {

@@ -100,6 +100,34 @@ class PhoneSetupTest {
         package:com.android.keychain uid:1000
     """.trimIndent()
 
+    /** `dumpsys package packages | grep -E '^  Package \\[|pkgFlags='` on the same phone; Chrome and GMS are listed twice. */
+    private val samsungFlags = """
+  Package [com.samsung.oda.service] (1694039):
+    pkgFlags=[ SYSTEM HAS_CODE ALLOW_CLEAR_USER_DATA ]
+  Package [com.android.providers.blockednumber] (4791496):
+    pkgFlags=[ SYSTEM HAS_CODE ALLOW_CLEAR_USER_DATA ALLOW_BACKUP ]
+  Package [com.samsung.android.providers.contacts] (7175a58):
+    pkgFlags=[ SYSTEM HAS_CODE ALLOW_CLEAR_USER_DATA LARGE_HEAP ]
+  Package [com.programmersbox.mangaworld.debug] (b7b124c):
+    pkgFlags=[ DEBUGGABLE HAS_CODE ALLOW_CLEAR_USER_DATA ALLOW_BACKUP KILL_AFTER_RESTORE ]
+  Package [com.google.android.gms] (875a7e9):
+    pkgFlags=[ SYSTEM HAS_CODE ALLOW_CLEAR_USER_DATA UPDATED_SYSTEM_APP ALLOW_BACKUP RESTORE_ANY_VERSION ]
+  Package [com.programmersbox.scrcpyviewer.capture] (89e2965):
+    pkgFlags=[ HAS_CODE ALLOW_CLEAR_USER_DATA ]
+  Package [android] (f9cc507):
+    pkgFlags=[ SYSTEM PERSISTENT ALLOW_BACKUP ]
+  Package [com.android.chrome] (63ab022):
+    pkgFlags=[ SYSTEM HAS_CODE ALLOW_CLEAR_USER_DATA UPDATED_SYSTEM_APP ALLOW_BACKUP KILL_AFTER_RESTORE RESTORE_ANY_VERSION ]
+  Package [com.android.calllogbackup] (a8877b1):
+    pkgFlags=[ SYSTEM HAS_CODE ALLOW_CLEAR_USER_DATA ALLOW_BACKUP KILL_AFTER_RESTORE ]
+  Package [com.android.keychain] (297d57a):
+    pkgFlags=[ SYSTEM HAS_CODE ALLOW_CLEAR_USER_DATA ]
+  Package [com.google.android.gms] (5a2094d):
+    pkgFlags=[ SYSTEM HAS_CODE ALLOW_CLEAR_USER_DATA ALLOW_BACKUP RESTORE_ANY_VERSION ]
+  Package [com.android.chrome] (690daf9):
+    pkgFlags=[ SYSTEM HAS_CODE ALLOW_CLEAR_USER_DATA ALLOW_BACKUP KILL_AFTER_RESTORE RESTORE_ANY_VERSION ]
+"""
+
     /** `cmd package list packages -s` on the same phone, for the packages above. */
     private val samsungSystem = """
         package:com.samsung.oda.service
@@ -117,6 +145,7 @@ class PhoneSetupTest {
             when (cmd) {
                 "cmd package list packages -U" -> ok(samsungPackages)
                 "cmd package list packages -s" -> ok(samsungSystem)
+                com.programmersbox.scrcpyviewer.apps.DeviceApps.FLAGS_COMMAND -> ok(samsungFlags)
                 else -> null
             }
         },
@@ -139,8 +168,23 @@ class PhoneSetupTest {
         val installed = samsung().installedPackages().associateBy { it.name }
         assertEquals(10, installed.size)
         assertEquals(InstalledPackage("com.google.android.gms", listOf(10233), system = true), installed["com.google.android.gms"])
-        assertEquals(InstalledPackage("com.programmersbox.mangaworld.debug", listOf(10330), system = false), installed["com.programmersbox.mangaworld.debug"])
+        assertEquals(
+            InstalledPackage("com.programmersbox.mangaworld.debug", listOf(10330), system = false, debuggable = true),
+            installed["com.programmersbox.mangaworld.debug"],
+        )
         assertEquals(InstalledPackage("android", listOf(1000), system = true), installed["android"])
+    }
+
+    @Test
+    fun installedPackagesMarksDebugBuildsFromPkgFlags() = runBlocking {
+        val installed = samsung().installedPackages()
+        assertEquals(listOf("com.programmersbox.mangaworld.debug"), installed.filter { it.debuggable }.map { it.name })
+    }
+
+    @Test
+    fun installedPackagesWithoutFlagsMarksNoneDebuggable() = runBlocking {
+        // A phone whose dumpsys answers nothing still lists its packages.
+        assertTrue(setup("").installedPackages().none { it.debuggable })
     }
 
     @Test

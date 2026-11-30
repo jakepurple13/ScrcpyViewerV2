@@ -301,6 +301,41 @@ class NetworkTabTest {
     }
 
     @Test
+    fun `filtering glides the rows that stay and fades out the rest with motion, and snaps without`() = onEdt {
+        for (motion in listOf(true, false)) {
+            withRig(NetRig().watching()) { r ->
+                val d = netScene(r, 1000, motion = motion)
+                d.settle(r)
+                val before = assertNotNull(d.node("/v1/notes/2")).positionInRoot.y
+                // The oldest row, at the bottom: the filter hides it, and no staying row passes through its place.
+                val band = assertNotNull(d.node("/v1/notes?folder=all&limit=50")).boundsInRoot
+                r.controller.sheet.query = "notes/"
+                androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                d.frames(2)
+                val midPixels = d.snapshot()
+                val mid = assertNotNull(d.node("/v1/notes/2")).positionInRoot.y
+                d.frames(60)
+                val settledPixels = d.snapshot()
+                val settled = assertNotNull(d.node("/v1/notes/2")).positionInRoot.y
+                assertTrue(settled < before, "the row moves up: $before then $settled")
+                assertNull(d.node("/v1/notes?folder=all&limit=50"), "a row that stops matching is gone once settled")
+                var changed = 0L
+                for (y in band.top.toInt() until band.bottom.toInt()) for (x in band.left.toInt() until band.right.toInt()) {
+                    if (midPixels[x, y] != settledPixels[x, y]) changed++
+                }
+                if (motion) {
+                    assertTrue(mid < before && mid > settled, "strictly between old and new: $before, $mid, $settled")
+                    assertTrue(changed > 0, "the hidden row is still fading out where it was")
+                } else {
+                    assertEquals(settled, mid, "without motion the row snaps")
+                    assertEquals(0L, changed, "without motion the hidden row goes at once")
+                }
+                d.scene.close()
+            }
+        }
+    }
+
+    @Test
     fun `columns drop Time under 640 dp and Size under 460 dp`() {
         assertEquals(NetColumns(size = true, time = true), netColumns(640.dp))
         assertEquals(NetColumns(size = true, time = false), netColumns(639.dp))

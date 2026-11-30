@@ -11,6 +11,8 @@ import com.programmersbox.scrcpyviewer.database.RootState
 import com.programmersbox.scrcpyviewer.database.SuStyle
 import com.programmersbox.scrcpyviewer.telemetry.FakeTelemetry
 import com.programmersbox.scrcpyviewer.telemetry.TelemetryEvent
+import com.programmersbox.scrcpyviewer.ui.mirror.apps.InstalledApps
+import com.programmersbox.scrcpyviewer.ui.mirror.apps.PickerGroup
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -63,6 +65,7 @@ class NetworkControllerTest {
         capacity: Int = NetworkController.CAPACITY,
         bodyBudget: Long = NetworkController.BODY_BUDGET,
         apps: List<com.programmersbox.scrcpyviewer.apps.DeviceApp>? = null,
+        installedApps: InstalledApps? = null,
     ): Rig {
         lateinit var capture: FakeCapture
         val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler)).also { scopes += it }
@@ -87,6 +90,7 @@ class NetworkControllerTest {
             computerName = { "Studio" },
             capacity = capacity,
             bodyBudget = bodyBudget,
+            installedApps = installedApps,
         )
         runCurrent()
         return Rig(controller, capture, installer, setup, probe, registry, telemetry, notes, saved)
@@ -439,6 +443,32 @@ class NetworkControllerTest {
     }
 
     @Test
+    fun clearInOneWindowKeepsASharedUidExchangeInTheOtherUntilBothClear() = runTest {
+        val setup = FakeSetup(uids = emptyMap()).apply { shared = mapOf(1000 to listOf("android", "com.android.settings")) }
+        val r = rig(setup = setup)
+        r.controller.sheet.app = app("android")
+        r.controller.start()
+        advanceUntilIdle()
+        r.controller.popOut()
+        val first = r.controller.windows.first()
+        val other = r.controller.popOut()
+        other.app = app("com.android.settings")
+        advanceUntilIdle()
+        r.emit(exchange(1, 1000))
+        flush()
+        r.controller.clear(first)
+        assertTrue(first.rows.isEmpty(), "the window that cleared shows nothing")
+        assertEquals(listOf(1L), other.rows.map { it.id }, "the other window keeps its row")
+        assertEquals(1L, r.controller.exchange(1)?.id, "still stored for the other package")
+        r.emit(exchange(1, 1000))
+        flush()
+        assertTrue(first.rows.isEmpty(), "an update of a cleared exchange stays out of the window that cleared it")
+        r.controller.clear(other)
+        assertTrue(other.rows.isEmpty())
+        assertNull(r.controller.exchange(1), "forgotten once no package is left")
+    }
+
+    @Test
     fun sharedUidCountNamesTheOtherPackagesOnItsUid() = runTest {
         val setup = FakeSetup(uids = mapOf(10_001 to "com.a")).apply { shared = mapOf(1000 to listOf("android", "com.android.settings", "com.android.keychain")) }
         val r = rig(setup = setup)
@@ -476,6 +506,23 @@ class NetworkControllerTest {
             listOf(PickerGroup.Apps to listOf("com.a"), PickerGroup.Background to listOf("com.z")),
             r.controller.pickerSections("").map { it.group to it.apps.map { a -> a.packageName } },
         )
+    }
+
+    @Test
+    fun theWindowsSharedInstalledListIsReadOnceForTheDataAndNetworkTabs() = runTest {
+        val setup = FakeSetup(uids = emptyMap()).apply { shared = mapOf(1000 to listOf("android", "com.android.settings")) }
+        val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler)).also { scopes += it }
+        val shared = InstalledApps(setup::installedPackages, scope, EmptyCoroutineContext)
+        val r = rig(setup = setup, installedApps = shared)
+        // The Data tab's picker opens: the Network tab sees the same list (and its uids) without reading again.
+        shared.load()
+        advanceUntilIdle()
+        assertEquals(1, setup.installedFetches)
+        assertEquals(setOf("android", "com.android.settings"), r.controller.installed!!.map { it.name }.toSet())
+        assertEquals(1, r.controller.sharedUidCount("android"))
+        r.controller.loadInstalled()
+        advanceUntilIdle()
+        assertEquals(2, setup.installedFetches, "each picker open refreshes the one shared list")
     }
 
     @Test

@@ -517,6 +517,7 @@ fun NetworkPanel(
                 list = {
                     NetworkList(
                         rows, view.appRows, view.app?.label, selectedId, columns, compact, controller.unattributed, motion,
+                        filterKey = view.query to view.filter,
                         onPick = {
                             view.selected = it.id
                             panes.push()

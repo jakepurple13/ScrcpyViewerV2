@@ -36,13 +36,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -55,7 +52,6 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -73,17 +69,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.IntrinsicMeasurable
-import androidx.compose.ui.layout.IntrinsicMeasureScope
-import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.Measurable
-import androidx.compose.ui.layout.MeasurePolicy
-import androidx.compose.ui.layout.MeasureResult
-import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
@@ -91,6 +78,8 @@ import androidx.compose.ui.unit.sp
 import com.programmersbox.scrcpyviewer.apps.DeviceApp
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
+import com.programmersbox.scrcpyviewer.ui.mirror.apps.AppPicker
+import com.programmersbox.scrcpyviewer.ui.mirror.apps.PickerNote
 import com.programmersbox.scrcpyviewer.ui.theme.TextButton
 
 /** The filter chips' names. */
@@ -138,7 +127,7 @@ internal fun CaptureBar(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 itemVerticalAlignment = Alignment.CenterVertically,
             ) {
-                AppPicker(controller, view, motion, Modifier.widthIn(min = PICKER_MIN, max = 280.dp))
+                WatchPicker(controller, view, motion, Modifier.widthIn(min = PICKER_MIN, max = 280.dp))
                 WatchButton(view.paused, compact, motion) { view.paused = !view.paused }
                 if (!compact) HttpsChip(controller.httpsMode(view))
             }
@@ -157,165 +146,35 @@ internal fun CaptureBar(
 /** The app picker never gets narrower than this; the Watching button wraps under it first. */
 private val PICKER_MIN = 140.dp
 
-/** A rounded tile with the app's initial, tinted by its package. */
-@Composable
-internal fun AppInitial(app: DeviceApp?) {
-    val colors = MaterialTheme.colorScheme
-    val pairs = listOf(
-        colors.primaryContainer to colors.onPrimaryContainer,
-        colors.secondaryContainer to colors.onSecondaryContainer,
-        colors.tertiaryContainer to colors.onTertiaryContainer,
-    )
-    val (bg, fg) = pairs[Math.floorMod(app?.packageName.hashCode(), pairs.size)]
-    Box(Modifier.size(24.dp).background(bg, RoundedCornerShape(7.dp)), contentAlignment = Alignment.Center) {
-        Text(app?.label?.firstOrNull()?.uppercase() ?: "?", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = fg)
-    }
-}
-
-@Composable
-private fun SmallChip(text: String, bg: Color, fg: Color) {
-    Text(
-        text, Modifier.background(bg, RoundedCornerShape(5.dp)).padding(horizontal = 5.dp, vertical = 1.dp),
-        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp), color = fg, maxLines = 1, softWrap = false,
-    )
-}
-
 /**
- * "Choose the app to watch": every installed package, in [PickerGroup] order, filtered by the menu's search field.
- * Each open reads the installed packages again ([NetworkController.loadInstalled]); the list known so far shows meanwhile.
+ * "Choose the app to watch": the shared [AppPicker] over every installed package. Each open reads the installed
+ * packages again ([NetworkController.loadInstalled]); the list known so far shows meanwhile.
  */
 @Composable
-private fun AppPicker(controller: NetworkController, view: NetworkView, motion: Boolean, modifier: Modifier) {
-    val colors = MaterialTheme.colorScheme
-    var open by remember { mutableStateOf(false) }
-    val app = view.app
-    Box(modifier) {
-        Row(
-            Modifier.height(36.dp).clip(RoundedCornerShape(10.dp))
-                // No app yet: the primary outline draws the eye to the one thing left to do.
-                .border(1.dp, animateColorAsState(if (app == null) colors.primary else colors.outlineVariant, tween(200)).value, RoundedCornerShape(10.dp))
-                .background(colors.surfaceContainerLowest)
-                .clickable(role = Role.DropdownList, onClickLabel = "Choose the app to watch") {
-                    open = true
-                    controller.loadInstalled()
-                }
-                .padding(start = 6.dp, end = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            AppInitial(app)
-            Text(
-                app?.label ?: "Pick an app",Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelLarge,
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-            if (app?.debuggable == true) SmallChip("DEBUG", colors.tertiaryContainer, colors.onTertiaryContainer)
-            Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = colors.onSurfaceVariant)
-        }
-        DropdownMenu(open, { open = false }, Modifier.widthIn(min = 260.dp).heightIn(max = 440.dp)) {
-            var query by remember { mutableStateOf("") }
-            SearchField(query, { query = it }, "Search apps", Modifier.padding(horizontal = 10.dp, vertical = 6.dp).width(PICKER_MENU_WIDTH - 20.dp))
-            val loading = controller.loadingInstalled || controller.apps() == null
-            AnimatedVisibility(
-                loading,
-                enter = if (motion) expandVertically(layoutSpring()) + fadeIn(tween(200)) else EnterTransition.None,
-                exit = if (motion) shrinkVertically(layoutSpring()) + fadeOut(tween(120)) else ExitTransition.None,
-            ) {
-                Row(
-                    Modifier.width(PICKER_MENU_WIDTH).padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                    Text("Loading every installed app…", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-            val sections = controller.pickerSections(query)
-            if (sections.isEmpty() && !loading) DropdownMenuItem(text = { Text("No app matches") }, onClick = {}, enabled = false)
-            // The menu sizes itself by intrinsics, which a lazy list can't answer: FixedIntrinsics answers for it. The
-            // bounded height lets it scroll inside the menu's own scrolling column.
-            FixedIntrinsics(PICKER_MENU_WIDTH, PICKER_LIST_MAX_HEIGHT) {
-                LazyColumn(Modifier.width(PICKER_MENU_WIDTH).heightIn(max = PICKER_LIST_MAX_HEIGHT)) {
-                    for (section in sections) {
-                        item(key = "group:${section.group.name}", contentType = "header") {
-                            Text(
-                                section.group.title.uppercase(), Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant,
-                            )
-                        }
-                        items(section.apps, key = { it.packageName }, contentType = { "app" }) { a ->
-                            DropdownMenuItem(
-                                text = {
-                                    Column {
-                                        Text(a.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        // A package without a label shows its name once.
-                                        if (a.label != a.packageName) {
-                                            Text(a.packageName, style = NetMono.copy(fontSize = 11.sp), color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        }
-                                    }
-                                },
-                                leadingIcon = { AppInitial(a) },
-                                trailingIcon = if (a.packageName == app?.packageName) ({ Icon(Icons.Filled.Check, contentDescription = "Watching") }) else null,
-                                onClick = {
-                                    open = false
-                                    view.app = a
-                                },
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/** The picker menu's width: fixed, so it fits a 360 dp window beside the bar's start padding. */
-private val PICKER_MENU_WIDTH = 280.dp
-private val PICKER_LIST_MAX_HEIGHT = 380.dp
-
-/**
- * Lays out [content] (a lazy list) at most [maxHeight] tall and answers intrinsic queries with [width] and [maxHeight]
- * itself, never asking the list, which can't answer them.
- */
-@Composable
-private fun FixedIntrinsics(width: Dp, maxHeight: Dp, content: @Composable () -> Unit) {
-    Layout(
-        content,
-        measurePolicy = object : MeasurePolicy {
-            override fun MeasureScope.measure(measurables: List<Measurable>, constraints: Constraints): MeasureResult {
-                val bounded = constraints.copy(maxHeight = minOf(constraints.maxHeight, maxHeight.roundToPx()))
-                val placeables = measurables.map { it.measure(bounded) }
-                val w = placeables.maxOfOrNull { it.width } ?: constraints.minWidth
-                val h = placeables.maxOfOrNull { it.height } ?: constraints.minHeight
-                return layout(w, h) { placeables.forEach { it.place(0, 0) } }
-            }
-
-            override fun IntrinsicMeasureScope.minIntrinsicWidth(measurables: List<IntrinsicMeasurable>, height: Int) = width.roundToPx()
-            override fun IntrinsicMeasureScope.maxIntrinsicWidth(measurables: List<IntrinsicMeasurable>, height: Int) = width.roundToPx()
-            override fun IntrinsicMeasureScope.minIntrinsicHeight(measurables: List<IntrinsicMeasurable>, width: Int) = 0
-            override fun IntrinsicMeasureScope.maxIntrinsicHeight(measurables: List<IntrinsicMeasurable>, width: Int) = maxHeight.roundToPx()
-        },
+private fun WatchPicker(controller: NetworkController, view: NetworkView, motion: Boolean, modifier: Modifier) {
+    AppPicker(
+        selected = view.app,
+        launchable = controller.apps(),
+        installed = controller.installed,
+        loading = controller.loadingInstalled || controller.apps() == null,
+        motion = motion,
+        onOpen = controller::loadInstalled,
+        onPick = { view.app = it },
+        modifier = modifier,
+        placeholder = "Pick an app",
+        clickLabel = "Choose the app to watch",
+        selectedDescription = "Watching",
     )
 }
 
 /**
  * "Shares its network ID with N other apps": the phone's VPN routes by uid, so the other packages on [app]'s uid show
- * in its list too. Folds in and out with [layoutSpring].
+ * in its list too. Folds in and out with [layoutSpring] ([PickerNote]).
  */
 @Composable
 internal fun SharedUidNote(controller: NetworkController, app: DeviceApp?, motion: Boolean) {
     val count = app?.let { controller.sharedUidCount(it.packageName) } ?: 0
-    val last = remember { intArrayOf(0) }
-    if (count > 0) last[0] = count
-    AnimatedVisibility(
-        count > 0,
-        enter = if (motion) expandVertically(layoutSpring()) + fadeIn(tween(200)) else EnterTransition.None,
-        exit = if (motion) shrinkVertically(layoutSpring()) + fadeOut(tween(120)) else ExitTransition.None,
-    ) {
-        Text(
-            sharedUidText(last[0]), Modifier.fillMaxWidth().padding(start = 14.dp, end = 12.dp, bottom = 4.dp),
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
+    PickerNote(if (count > 0) sharedUidText(count) else null, motion)
 }
 
 internal fun sharedUidText(others: Int): String =
