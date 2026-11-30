@@ -113,7 +113,15 @@ class SheetTabsTest {
     }
 
     @Test
-    fun `seven tabs, Logcat selects, and the header follows the tab`() = onEdt {
+    fun `the tabs run Actions, Apps, Files, Data, Network, Logcat, Links, Shell`() {
+        assertEquals(
+            listOf("Actions", "Apps", "Files", "Data", "Network", "Logcat", "Links", "Shell"),
+            SheetTab.entries.map { it.label() },
+        )
+    }
+
+    @Test
+    fun `eight tabs, Logcat selects, and the header follows the tab`() = onEdt {
         val events = mutableListOf<QuickActionEvent>()
         var state by mutableStateOf(QuickActionsUiState(open = true, enabled = true))
         val driver = panel({ state }, events)
@@ -121,7 +129,7 @@ class SheetTabsTest {
         val tabs = driver.nodes(merged = true).filter { it.config.getOrNull(SemanticsProperties.Role) == Role.Tab }
         // At the Actions tab's 280 dp the segments show icons, each named by its icon.
         assertEquals(
-            listOf("Actions", "Apps", "Files", "Data", "Shell", "Links", "Logcat"),
+            listOf("Actions", "Apps", "Files", "Data", "Network", "Logcat", "Links", "Shell"),
             tabs.map {
                 it.config.getOrNull(SemanticsProperties.Text)?.firstOrNull()?.text
                     ?: it.config.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull()
@@ -208,13 +216,13 @@ class SheetTabsTest {
     }
 
     @Test
-    fun `at the Shell and Links width the seven segments show icons`() = onEdt {
+    fun `at the Shell and Links width the eight segments show icons`() = onEdt {
         assertSegmentsFit(QUICK_ACTIONS_LINKS_WIDTH.value.toInt(), busy(SheetTab.Links, logcatPopped = false), icons = true)
     }
 
     @Test
-    fun `icons replace names just under 56 dp a segment, and names come back from 56 dp`() = onEdt {
-        // A segment is (sheet - drag bar - side paddings - track padding) / 7: 56 dp at 430 dp.
+    fun `icons replace names just under 50 dp a segment, and names come back from 50 dp`() = onEdt {
+        // A segment is (sheet - drag bar - side paddings - track padding) / 8: 50 dp at 438 dp.
         fun tabNames(width: Int): List<String?> {
             val driver = SceneDriver(ImageComposeScene(width, 400, Density(1f)) {
                 ScrcpyViewerTheme(ThemeMode.Light) {
@@ -228,8 +236,8 @@ class SheetTabsTest {
                 .map { it.config.getOrNull(SemanticsProperties.Text)?.firstOrNull()?.text }
                 .also { driver.scene.close() }
         }
-        assertEquals(List(7) { null }, tabNames(429), "429 dp: icons")
-        assertEquals(SheetTab.entries.map { it.label() }, tabNames(430), "430 dp: names")
+        assertEquals(List(8) { null }, tabNames(437), "437 dp: icons")
+        assertEquals(SheetTab.entries.map { it.label() }, tabNames(438), "438 dp: names")
     }
 
     @Test
@@ -380,8 +388,8 @@ class SheetTabsTest {
 
     @Test
     fun `segment labels ease to the larger size as the sheet grows, without a snap`() = onEdt {
-        // 440 dp: segments of 57 dp, names in the small size (under 56 dp they would be icons).
-        var state by mutableStateOf(QuickActionsUiState(open = true, enabled = true, widths = SheetWidths(actions = 440.dp)))
+        // 500 dp: segments of 57 dp, names in the small size (under 50 dp they would be icons).
+        var state by mutableStateOf(QuickActionsUiState(open = true, enabled = true, widths = SheetWidths(actions = 500.dp)))
         val driver = SceneDriver(ImageComposeScene(800, 800, Density(1f)) {
             ScrcpyViewerTheme(ThemeMode.Light) {
                 // Motion on explicitly: CI's macOS and Windows runners report the OS's reduce motion as on.
@@ -398,7 +406,7 @@ class SheetTabsTest {
             return layouts.single().layoutInput.style.fontSize.value
         }
         val small = labelSize()
-        state = state.copy(tab = SheetTab.Apps) // 440 dp to 480 dp
+        state = state.copy(tab = SheetTab.Logcat) // 500 dp to 560 dp
         driver.frames(6)
         val mid = labelSize()
         driver.frames(60)
@@ -548,9 +556,9 @@ class SheetTabsTest {
     }
 
     @Test
-    fun `resizing across 56 dp a segment cross-fades icons and names over 200 ms, at once without motion`() = onEdt {
+    fun `resizing across 50 dp a segment cross-fades icons and names over 200 ms, at once without motion`() = onEdt {
         for (motion in listOf(true, false)) {
-            // 400 dp: icons only (names from 430 dp; under 340 dp the tabs are compact instead).
+            // 400 dp: icons only (names from 438 dp; under 340 dp the tabs are compact instead).
             var state by mutableStateOf(QuickActionsUiState(open = true, enabled = true, consoleRunning = true, widths = SheetWidths(actions = 400.dp)))
             val driver = panel({ state }, mutableListOf(), motion)
             driver.frames(30)
@@ -562,13 +570,13 @@ class SheetTabsTest {
             }
             assertNotNull(driver.described("Shell"), "icons at 400 dp")
             val start = dot()
-            state = state.copy(widths = SheetWidths(actions = 440.dp)) // a resize: the sheet follows at once
+            state = state.copy(widths = SheetWidths(actions = 500.dp)) // a resize: the sheet follows at once
             val path = listOf(start) + List(24) {
                 driver.frame()
                 dot()
             }
             val end = path.last()
-            assertNull(driver.described("Shell"), "names at 440 dp")
+            assertNull(driver.described("Shell"), "names at 500 dp")
             // "Shell" in the small size is only a few px wider than the 16 dp icon with Windows' fonts.
             assertTrue(end - start > 4f, "the word is wider than the icon: $start then $end")
             if (motion) {

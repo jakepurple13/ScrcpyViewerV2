@@ -115,6 +115,10 @@ import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatController
 import com.programmersbox.scrcpyviewer.ui.mirror.database.DatabaseController
 import com.programmersbox.scrcpyviewer.ui.mirror.database.DatabaseSheetTab
 import com.programmersbox.scrcpyviewer.ui.mirror.database.RootChip
+import com.programmersbox.scrcpyviewer.ui.mirror.network.NetworkController
+import com.programmersbox.scrcpyviewer.ui.mirror.network.NetworkMenuItems
+import com.programmersbox.scrcpyviewer.ui.mirror.network.NetworkSheetTab
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Storage
 import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatSheetTab
 import com.programmersbox.scrcpyviewer.ui.common.CLOSE_MILLIS
@@ -146,6 +150,9 @@ val QUICK_ACTIONS_LINKS_WIDTH = 400.dp
 
 /** Default and minimum width of the open sheet on the Data tab (tables beside rows), its drag bar included. */
 val QUICK_ACTIONS_DATABASE_WIDTH = 620.dp
+
+/** Default and minimum width of the open sheet on the Network tab (the request list's columns), its drag bar included. */
+val QUICK_ACTIONS_NETWORK_WIDTH = 560.dp
 
 /** How far tab content slides, how long the incoming tab waits before fading in, how fast the outgoing one fades. */
 private val SLIDE_OFFSET = 40.dp
@@ -228,9 +235,10 @@ fun rememberQuickActionsPanel(
     logcat: LogcatController? = null,
     links: LinksState? = null,
     database: DatabaseController? = null,
+    network: NetworkController? = null,
 ): @Composable (Modifier) -> Unit {
     val currentState by rememberUpdatedState(state)
-    return rememberQuickActionsPanel({ currentState }, onEvent, console, rowWidth, filesTab, logcat, links, database = database)
+    return rememberQuickActionsPanel({ currentState }, onEvent, console, rowWidth, filesTab, logcat, links, database = database, network = network)
 }
 
 /**
@@ -249,6 +257,7 @@ fun rememberQuickActionsPanel(
     /** The window's placement for the sheet while it keeps it fixed (a drag in progress); null: computed here. */
     placement: SheetPlacement? = null,
     database: DatabaseController? = null,
+    network: NetworkController? = null,
 ): @Composable (Modifier) -> Unit {
     val currentState by rememberUpdatedState(state)
     val currentOnEvent by rememberUpdatedState(onEvent)
@@ -259,11 +268,12 @@ fun rememberQuickActionsPanel(
     val currentLinks by rememberUpdatedState(links)
     val currentPlacement by rememberUpdatedState(placement)
     val currentDatabase by rememberUpdatedState(database)
+    val currentNetwork by rememberUpdatedState(network)
     return remember {
         movableContentOf { modifier: Modifier ->
             QuickActionsPanel(
                 currentState(), currentOnEvent, currentConsole, currentRowWidth, modifier, currentFilesTab, currentLogcat,
-                links = currentLinks, fixedPlacement = currentPlacement, database = currentDatabase,
+                links = currentLinks, fixedPlacement = currentPlacement, database = currentDatabase, network = currentNetwork,
             )
         }
     }
@@ -294,6 +304,8 @@ fun QuickActionsPanel(
     fixedPlacement: SheetPlacement? = null,
     /** The Data tab's controller; null (no adb) says adb isn't available. */
     database: DatabaseController? = null,
+    /** The Network tab's controller; null (no adb) says adb isn't available. */
+    network: NetworkController? = null,
 ) {
     fun fit(width: Dp, tab: SheetTab) = fitSheetWidth(
         width, tab, rowWidth, SIDE_TOOLBAR_WIDTH, saved = state.widths[tab],
@@ -367,7 +379,7 @@ fun QuickActionsPanel(
                 onEvent(QuickActionEvent.ResetWidth)
             },
         )
-        SheetContent(state, onEvent, console, columns = tileColumns(fit(state.widths.actions, SheetTab.Actions)), filesTab, logcat, shown, motion, links, database)
+        SheetContent(state, onEvent, console, columns = tileColumns(fit(state.widths.actions, SheetTab.Actions)), filesTab, logcat, shown, motion, links, database, network)
     }
 }
 
@@ -383,6 +395,7 @@ private fun RowScope.SheetContent(
     motion: Boolean,
     links: LinksState?,
     database: DatabaseController?,
+    network: NetworkController?,
 ) {
     val colors = MaterialTheme.colorScheme
     val density = LocalDensity.current
@@ -398,6 +411,7 @@ private fun RowScope.SheetContent(
                     when (state.tab) {
                         SheetTab.Files -> "Browse and move files on this device"
                         SheetTab.Database -> "Browse and edit this app's databases"
+                        SheetTab.Network -> "Watch an app's requests on this device"
                         SheetTab.Logcat -> "Live log from this device"
                         SheetTab.Links -> "Open a link or intent on this device"
                         else -> "Runs adb shell on this device"
@@ -409,6 +423,7 @@ private fun RowScope.SheetContent(
             Box {
                 IconButton(onClick = { overflow = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "More") }
                 DropdownMenu(expanded = overflow, onDismissRequest = { overflow = false }, Modifier.reportsSheetFocus()) {
+                    if (state.tab == SheetTab.Network && network != null) NetworkMenuItems(network) { overflow = false }
                     DropdownMenuItem(
                         text = { Text("Manage actions…") },
                         onClick = {
@@ -424,6 +439,7 @@ private fun RowScope.SheetContent(
         }
         SheetTabs(
             state.tab, state.consoleRunning, state.filesTransfersRunning, state.logcatPopped, state.logcatLive, state.databasePopped, sheetWidth,
+            networkLive = state.networkLive,
             onSelect = { if (it != state.tab) onEvent(QuickActionEvent.SelectTab(it)) },
             Modifier.padding(start = TABS_SIDE_PADDING, end = TABS_SIDE_PADDING, top = 8.dp),
             motion,
@@ -446,6 +462,7 @@ private fun RowScope.SheetContent(
                 } else {
                     AdbUnavailableState()
                 }
+                SheetTab.Network -> if (network != null) NetworkSheetTab(network, sheetWidth, motion) else AdbUnavailableState()
                 // No Links state means no adb, said the same way.
                 SheetTab.Links -> if (links != null) {
                     LinksTabContent(links, state.apps, state.enabled, { onEvent(QuickActionEvent.Links(it)) }, motion = motion)
@@ -476,8 +493,11 @@ private val SMALL_LABEL_UNDER = 60.dp
 private val TABS_SIDE_PADDING = 12.dp
 private val TRACK_PADDING = 3.dp
 
-/** Segments narrower than this show their icons instead of their names (six names don't fit the narrowest sheet). */
-internal val ICON_SEGMENT_UNDER = 56.dp
+/**
+ * Segments narrower than this show their icons instead of their names (eight names don't fit the narrowest sheet).
+ * 50 dp keeps the names on the Files tab's 440 dp sheet, as before the Network tab made eight segments.
+ */
+internal val ICON_SEGMENT_UNDER = 50.dp
 
 /** The names ⇄ icons cross-fade as the sheet is resized across [ICON_SEGMENT_UNDER]. */
 internal const val SEGMENT_ICONS_MILLIS = 200
@@ -493,6 +513,7 @@ internal fun SheetTab.icon(): ImageVector = when (this) {
     SheetTab.Shell -> Icons.Filled.Terminal
     SheetTab.Files -> Icons.Filled.Folder
     SheetTab.Database -> Icons.Filled.Storage
+    SheetTab.Network -> Icons.Filled.SwapHoriz
     SheetTab.Links -> Icons.Filled.Link
     SheetTab.Logcat -> Icons.AutoMirrored.Filled.List
 }
@@ -517,6 +538,8 @@ private fun SheetTabs(
     databasePopped: Boolean,
     /** The width the sheet is settling on (the selected tab's), not the animating one: the label size follows it. */
     sheetWidth: Dp,
+    /** Network capture is running: the Network segment shows a blinking green dot. */
+    networkLive: Boolean,
     onSelect: (SheetTab) -> Unit,
     modifier: Modifier = Modifier,
     /** False under the OS's reduce motion: the Logcat segment's label swap, icon and dot snap. */
@@ -541,7 +564,7 @@ private fun SheetTabs(
         fontSize = lerp(typography.labelLarge.fontSize, typography.labelSmall.fontSize, toCompact),
         letterSpacing = lerp(typography.labelLarge.letterSpacing.takeIf { it.isSp } ?: 0.sp, 0.sp, toCompact),
     )
-    // Six names don't fit the narrowest sheets: under 56 dp a segment, icons replace them (decided, like the label size,
+    // Eight names don't fit the narrowest sheets: under 50 dp a segment, icons replace them (decided, like the label size,
     // from the width the sheet settles on, so a tab switch cross-fades from its first frame).
     // Under 340 dp of sheet the control is compact instead: every segment shows its icon, the selected one its name
     // too, in a segment that springs wider (SELECTED_WEIGHT) as the selection moves.
@@ -619,6 +642,7 @@ private fun SheetTabs(
                                 dot = segment == SheetTab.Shell && consoleRunning,
                                 badge = if (segment == SheetTab.Files) filesRunning else 0,
                                 lastBadge = lastCount,
+                                live = segment == SheetTab.Network && networkLive,
                             )
                         } else {
                         val label = @Composable { labelModifier: Modifier ->
@@ -669,6 +693,7 @@ private fun SheetTabs(
                             LogcatSegmentMarks(logcatPopped && !logcatIconOnly, logcatLive && !logcatIconOnly, gap, motion)
                         }
                         if (segment == SheetTab.Database) LogcatSegmentMarks(databasePopped && !iconMode, false, gap, motion)
+                        if (segment == SheetTab.Network) LogcatSegmentMarks(false, networkLive, gap, motion, NETWORK_LIVE)
                         }
                        }
                       }
@@ -728,10 +753,20 @@ private fun CompactSegment(
     dot: Boolean,
     badge: Int,
     lastBadge: Int,
+    /** The green live dot (Network capturing) on the icon's top-end corner. */
+    live: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     Box {
         Icon(tab.icon(), contentDescription = if (selected) null else tab.label(), Modifier.size(SEGMENT_ICON_SIZE), tint = tint)
+        AnimatedVisibility(
+            visible = live,
+            modifier = Modifier.align(Alignment.TopEnd).offset(x = DOT_OVERLAP, y = -DOT_OVERLAP),
+            enter = scaleIn(segmentSpec(true, motion)),
+            exit = scaleOut(segmentSpec(false, motion)),
+        ) {
+            LiveDot(motion, description = NETWORK_LIVE)
+        }
         if (dot) {
             Box(
                 Modifier.align(Alignment.TopEnd).offset(x = DOT_OVERLAP, y = -DOT_OVERLAP).size(6.dp)
@@ -762,7 +797,7 @@ private fun CompactSegment(
     // The name keeps clear of the badge or dot on the icon's corner.
     val room = when {
         badge > 0 -> BADGE_OVERLAP + 2.dp
-        dot -> DOT_OVERLAP + 4.dp
+        dot || live -> DOT_OVERLAP + 4.dp
         else -> 4.dp
     }
     val start by animateDpAsState(room, if (motion) layoutSpring() else snap())
@@ -788,12 +823,15 @@ private const val LABEL_SWAP_MILLIS = 280
 /** [growSpec], or a snap when [motion] is off (the OS reduces motion). */
 private fun <T> segmentSpec(grow: Boolean, motion: Boolean): FiniteAnimationSpec<T> = if (motion) growSpec(grow) else snap()
 
-/** The green live dot (the shared [LogcatLiveDot]); it blinks unless [motion] is off. */
+/** What the Network segment's live dot says. */
+private const val NETWORK_LIVE = "Capturing network traffic"
+
+/** The green live dot (the shared [LogcatLiveDot]), read out as [description]; it blinks unless [motion] is off. */
 @Composable
-private fun LiveDot(motion: Boolean, modifier: Modifier = Modifier) {
+private fun LiveDot(motion: Boolean, modifier: Modifier = Modifier, description: String = "Logcat running") {
     LogcatLiveDot(
         LogcatColors.level(LogLevel.Info).first, LIVE_DOT_SIZE, blinking = true,
-        modifier.semantics { contentDescription = "Logcat running" },
+        modifier.semantics { contentDescription = description },
         motion = motion,
     )
 }
@@ -803,14 +841,14 @@ private fun LiveDot(motion: Boolean, modifier: Modifier = Modifier) {
  * to 14 dp wide), each [gap] after what comes before it. Without [motion] they appear and go at once.
  */
 @Composable
-private fun LogcatSegmentMarks(popped: Boolean, live: Boolean, gap: Dp, motion: Boolean) {
+private fun LogcatSegmentMarks(popped: Boolean, live: Boolean, gap: Dp, motion: Boolean, liveDescription: String = "Logcat running") {
     AnimatedVisibility(
         visible = live,
         // The widths spring like the segment's own; the scales and fades keep the segment's timing.
         enter = scaleIn(segmentSpec(true, motion)) + expandHorizontally(if (motion) layoutSpring() else snap()),
         exit = scaleOut(segmentSpec(false, motion)) + shrinkHorizontally(if (motion) layoutSpring() else snap()),
     ) {
-        LiveDot(motion, Modifier.padding(start = gap))
+        LiveDot(motion, Modifier.padding(start = gap), liveDescription)
     }
     AnimatedVisibility(
         visible = popped,

@@ -116,7 +116,7 @@ sealed class TelemetryEvent(val name: String) {
         override fun props() = mapOf("minutes" to bucket(minutes, MINUTE_EDGES))
     }
 
-    /** [tab]: actions, apps, shell, files, logcat or links. */
+    /** [tab]: actions, apps, files, database, network, logcat, links or shell. */
     data class SheetTabOpened(val tab: String) : TelemetryEvent("sheet_tab_opened") {
         override fun props() = mapOf("tab" to tab.snakeCase())
     }

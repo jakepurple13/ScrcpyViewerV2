@@ -1,0 +1,269 @@
+package com.programmersbox.scrcpyviewer.ui.mirror.network
+
+import androidx.compose.ui.unit.dp
+import com.programmersbox.scrcpyviewer.capture.CompanionStatus
+import com.programmersbox.scrcpyviewer.capture.SessionState
+import com.programmersbox.scrcpyviewer.ui.SceneDriver
+import com.programmersbox.scrcpyviewer.ui.onEdt
+import com.programmersbox.scrcpyviewer.ui.settings.click
+import com.programmersbox.scrcpyviewer.ui.settings.node
+import com.programmersbox.scrcpyviewer.ui.settings.nodeContaining
+import com.programmersbox.scrcpyviewer.ui.settings.nodes
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import kotlinx.coroutines.CompletableDeferred
+import java.time.LocalDate
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class NetworkTabTest {
+    private fun SceneDriver.settle(rig: NetRig) {
+        repeat(3) {
+            rig.advance()
+            frames(10)
+        }
+    }
+
+    /** The last node whose text is [text]: a dialog's button over the tab's own. */
+    private fun SceneDriver.clickLast(text: String) = click(
+        assertNotNull(nodes().lastOrNull { n -> n.config.getOrNull(SemanticsProperties.Text)?.any { it.text == text } == true }, "no $text")
+            .boundsInRoot.center,
+    )
+
+    private fun withRig(rig: NetRig, block: (NetRig) -> Unit) = try {
+        block(rig)
+    } finally {
+        rig.close()
+    }
+
+    @Test
+    fun `setup offers Install and installs nothing until it is clicked`() = onEdt {
+        withRig(NetRig(CompanionStatus.Missing)) { r ->
+            r.controller.refreshCompanion()
+            val d = netScene(r, 700)
+            d.settle(r)
+            assertNotNull(d.node("Install the companion app"))
+            assertNotNull(d.node("Nothing installs until you press Install. Uninstall removes the app and its certificate."))
+            assertTrue(r.installer.installs.isEmpty(), "nothing installs on its own")
+            assertFalse(r.controller.starting)
+            d.click("Install")
+            d.settle(r)
+            assertEquals(listOf("install"), r.installer.installs)
+            d.scene.close()
+        }
+    }
+
+    @Test
+    fun `once installed, Start watching starts capture and shows Starting while it checks`() = onEdt {
+        withRig(NetRig()) { r ->
+            r.controller.refreshCompanion()
+            val d = netScene(r, 700)
+            d.settle(r)
+            assertNotNull(d.node("Companion app installed"))
+            assertNotNull(d.node("Ready to watch an app"))
+            val gate = CompletableDeferred<Unit>()
+            r.setup.vpnGate = gate
+            d.click("Start watching")
+            d.settle(r)
+            assertNotNull(d.node("Starting…"), "the button says Starting… while the checks run")
+            gate.complete(Unit)
+            d.settle(r)
+            assertEquals(1, r.capture.starts.size)
+            assertTrue(r.controller.session is SessionState.Watching)
+            d.scene.close()
+        }
+    }
+
+    @Test
+    fun `an update installs only from its button`() = onEdt {
+        withRig(NetRig(CompanionStatus.Outdated)) { r ->
+            r.controller.refreshCompanion()
+            val d = netScene(r, 700)
+            d.settle(r)
+            assertNotNull(d.node("Companion update available"))
+            assertTrue(r.installer.installs.isEmpty())
+            d.click("Update")
+            d.settle(r)
+            assertEquals(listOf("install"), r.installer.installs)
+            d.scene.close()
+        }
+    }
+
+    @Test
+    fun `another VPN asks first and names it`() = onEdt {
+        withRig(NetRig(vpn = "ProtonVPN")) { r ->
+            r.controller.refreshCompanion()
+            val d = netScene(r, 700)
+            d.settle(r)
+            d.click("Start watching")
+            d.settle(r)
+            assertNotNull(d.nodeContaining("ProtonVPN is using the phone's VPN"))
+            assertTrue(r.capture.starts.isEmpty())
+            d.clickLast("Start watching")
+            d.settle(r)
+            assertEquals(1, r.capture.starts.size)
+            d.scene.close()
+        }
+    }
+
+    @Test
+    fun `uninstall asks first and mentions the user certificate`() = onEdt {
+        withRig(NetRig()) { r ->
+            r.controller.refreshCompanion()
+            val d = netScene(r, 700)
+            d.settle(r)
+            d.click("Uninstall")
+            d.settle(r)
+            assertNotNull(d.node("Uninstall the companion app?"))
+            assertNotNull(d.nodeContaining("remove the user certificate by hand in Settings"))
+            assertTrue(r.installer.uninstallRoots.isEmpty(), "nothing uninstalls before the confirm")
+            d.clickLast("Uninstall")
+            d.settle(r)
+            assertEquals(1, r.installer.uninstallRoots.size)
+            d.scene.close()
+        }
+    }
+
+    @Test
+    fun `watching lists requests, and a websocket opens on Messages, Headers and Timing`() = onEdt {
+        withRig(NetRig().watching()) { r ->
+            val d = netScene(r, 1000)
+            d.settle(r)
+            assertNotNull(d.node("/v1/notes?folder=all&limit=50"))
+            assertNotNull(d.node("HTTPS: decrypted"))
+            d.click("/v2/socket?device=a15")
+            d.settle(r)
+            val tabs = r.controller.sheet.selected?.let { r.controller.exchange(it) }?.let(::tabsFor)
+            assertEquals(listOf(DetailTab.Messages, DetailTab.Headers, DetailTab.Timing), tabs)
+            assertNotNull(d.node("Messages 3"))
+            assertNotNull(d.node("Headers"))
+            assertNotNull(d.node("Timing"))
+            assertNull(d.node("Preview"))
+            d.click("Messages 3")
+            d.settle(r)
+            assertNotNull(d.node("""{"op":"welcome","session":"s_44a1"}"""), "the Messages view shows the frames")
+            d.scene.close()
+        }
+    }
+
+    @Test
+    fun `an encrypted entry shows only its host, timing and size`() = onEdt {
+        withRig(NetRig().watching()) { r ->
+            val d = netScene(r, 1000)
+            d.settle(r)
+            assertNotNull(d.node("Encrypted · host only"))
+            d.click("firebaselogging-pa.googleapis.com")
+            d.settle(r)
+            assertNotNull(d.nodeContaining("Only the host, timing, and size are visible"))
+            assertNull(d.node("Copy as cURL"), "nothing to replay")
+            d.scene.close()
+        }
+    }
+
+    @Test
+    fun `Preview shows a JSON tree and Response the raw body`() = onEdt {
+        withRig(NetRig().watching()) { r ->
+            val d = netScene(r, 1000)
+            d.settle(r)
+            d.click("/v1/notes?folder=all&limit=50")
+            d.settle(r)
+            assertNotNull(d.node("Copy as cURL"))
+            d.click("Preview")
+            d.settle(r)
+            assertNotNull(d.node("\"c_9f12\""), "the tree shows string values quoted")
+            assertNotNull(d.node("next_cursor"))
+            d.scene.close()
+        }
+    }
+
+    @Test
+    fun `bodies dropped to save memory say so`() = onEdt {
+        // A 1-byte budget: every body is dropped as it arrives, the rows stay.
+        withRig(NetRig(bodyBudget = 1).watching()) { r ->
+            r.controller.sheet.selected = 1
+            r.controller.sheet.detailTab = DetailTab.Preview
+            val d = netScene(r, 1000)
+            d.settle(r)
+            assertNotNull(d.node("Body dropped to save memory"))
+            d.scene.close()
+        }
+    }
+
+    @Test
+    fun `requests from other apps are counted under the list`() = onEdt {
+        withRig(NetRig().watching()) { r ->
+            val d = netScene(r, 1000)
+            d.settle(r)
+            assertNull(d.nodeContaining("from other apps hidden"))
+            r.capture.onExchange(sampleExchanges().first().copy(id = 99, uid = 10_002))
+            r.capture.onExchange(sampleExchanges().first().copy(id = 98, uid = 10_002))
+            d.settle(r)
+            assertNotNull(d.node("2 requests from other apps hidden"))
+            d.scene.close()
+        }
+    }
+
+    @Test
+    fun `a capture stopped on the phone shows the banner`() = onEdt {
+        withRig(NetRig().watching()) { r ->
+            val d = netScene(r, 1000)
+            d.settle(r)
+            r.capture.state.value = SessionState.StoppedOnPhone
+            d.settle(r)
+            assertNotNull(d.node("Stopped on the phone"))
+            assertNotNull(d.node("/v1/notes?folder=all&limit=50"), "the requests stay")
+            d.scene.close()
+        }
+    }
+
+    @Test
+    fun `a new row slides down into place with motion and appears in place without`() = onEdt {
+        for (motion in listOf(true, false)) {
+            withRig(NetRig().watching()) { r ->
+                val d = netScene(r, 1000, motion = motion)
+                d.settle(r)
+                r.capture.onExchange(sampleExchanges().first().copy(id = 40, url = "https://api.example.com/v1/fresh"))
+                r.advance()
+                d.frames(3)
+                val mid = assertNotNull(d.node("/v1/fresh")).positionInRoot.y
+                d.frames(60)
+                val settled = assertNotNull(d.node("/v1/fresh")).positionInRoot.y
+                if (motion) {
+                    assertTrue(mid < settled && mid > settled - 8f, "strictly between where it starts and where it lands: $mid then $settled")
+                } else {
+                    assertEquals(settled, mid, "without motion the row is in place at once")
+                }
+                d.scene.close()
+            }
+        }
+    }
+
+    @Test
+    fun `columns drop Time under 640 dp and Size under 460 dp`() {
+        assertEquals(NetColumns(size = true, time = true), netColumns(640.dp))
+        assertEquals(NetColumns(size = true, time = false), netColumns(639.dp))
+        assertEquals(NetColumns(size = true, time = false), netColumns(460.dp))
+        assertEquals(NetColumns(size = false, time = false), netColumns(459.dp))
+    }
+
+    @Test
+    fun `the HAR file is named after the app and the day`() {
+        assertEquals("Notes-2026-11-30.har", harFileName(NOTES, LocalDate.of(2026, 11, 30)))
+        assertEquals("capture-2026-11-30.har", harFileName(null, LocalDate.of(2026, 11, 30)))
+        assertEquals("My_App-2026-11-30.har", harFileName(NOTES.copy(label = "My/App"), LocalDate.of(2026, 11, 30)))
+    }
+
+    @Test
+    fun `status texts and sizes read like the mockup`() {
+        assertEquals("200 OK", statusLine(200))
+        assertEquals("409 Conflict", statusLine(409))
+        assertEquals("599", statusLine(599))
+        assertEquals("612 B", sizeText(612))
+        assertEquals("4.2 KB", sizeText(4_301))
+        assertEquals("1.1 MB", sizeText(1_150_000))
+    }
+}

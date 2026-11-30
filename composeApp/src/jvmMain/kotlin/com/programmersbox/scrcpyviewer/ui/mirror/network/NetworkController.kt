@@ -41,27 +41,36 @@ import java.net.InetAddress
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.CoroutineContext
 
-/** A question the Network tab asks before going on. [message] is the dialog's text. */
+/** A question the Network tab asks before going on: the dialog's [title], [message] and confirm button ([action]). */
 sealed interface NetConfirm {
+    val title: String
     val message: String
+    val action: String
 
     /** Another app's VPN is on; capture would turn it off for the whole phone. */
     data class OtherVpn(val name: String) : NetConfirm {
+        override val title: String get() = "Turn off $name's VPN?"
         override val message: String
             get() = "$name is using the phone's VPN. Starting capture turns it off for the whole phone."
+        override val action: String get() = "Start watching"
     }
 
     data object Uninstall : NetConfirm {
+        override val title: String = "Uninstall the companion app?"
         override val message: String =
-            "Uninstall Scrcpy Vwr Capture? Capture stops first. On a phone without root, remove the certificate " +
-                "by hand in the phone's settings (Encryption & credentials, User credentials)."
+            "Capture stops, the certificate is removed, and Scrcpy Vwr Capture is uninstalled from this phone. On a " +
+                "phone without root, remove the user certificate by hand in Settings (Encryption & credentials, User " +
+                "credentials). You can install it again any time from this tab."
+        override val action: String = "Uninstall"
     }
 
     /** The installed companion was signed with another key, so it must be removed before the bundled one installs. */
     data object Reinstall : NetConfirm {
+        override val title: String = "Reinstall the companion app?"
         override val message: String =
             "The companion on the phone was signed with another key, so it must be uninstalled and installed again. " +
                 "Its VPN permission and the HTTPS certificate are lost; you may need to install the certificate again."
+        override val action: String = "Reinstall"
     }
 }
 

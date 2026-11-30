@@ -1217,6 +1217,7 @@ fun MirrorWindow(
                         logcat = quickActions.logcat,
                         links = quickActions.links,
                         database = quickActions.database,
+                        network = quickActions.network,
                         onStageBounds = { stageBounds = it },
                         onViewOrigin = { viewOrigin[0] = it },
                         clickIndicator = clickIndicator,
@@ -1434,6 +1435,7 @@ fun MirrorContent(
     links: LinksState? = null,
     /** The quick actions sheet's Data tab; null (no adb) says adb isn't available. */
     database: DatabaseController? = null,
+    network: com.programmersbox.scrcpyviewer.ui.mirror.network.NetworkController? = null,
     /** The quick actions sheet's bounds in root pixels while it shows, null once it is gone. */
     onSheetBounds: (Rect?) -> Unit = {},
     /** Taps the leading window sent here: the same dot and click ring, at the spot they landed. */
@@ -1542,6 +1544,7 @@ fun MirrorContent(
             val panel = rememberQuickActionsPanel(
                 panelState, onPanelEvent, shellConsole, rowWidth.takeIf { pinnedStageWidth == null }, filesTab, logcat,
                 links, placement = placement.takeIf { resizing && pinnedStageWidth == null }, database = database,
+                network = network,
             )
             // Where the sheet is, so the window's file drop leaves it to the sheet (the Files tab takes drops there).
             val currentSheetBounds by rememberUpdatedState(onSheetBounds)

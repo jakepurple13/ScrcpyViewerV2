@@ -1,0 +1,115 @@
+package com.programmersbox.scrcpyviewer.ui.mirror.network
+
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.toSize
+import com.programmersbox.scrcpyviewer.ui.SceneDriver
+import com.programmersbox.scrcpyviewer.ui.onEdt
+import com.programmersbox.scrcpyviewer.ui.settings.click
+import com.programmersbox.scrcpyviewer.ui.settings.key
+import kotlin.test.Test
+import kotlin.test.assertTrue
+
+/**
+ * The Network tab at 360, 520, 700 and 1000 dp windows: setup and watching keep their primary action inside the
+ * window, no text is squeezed under 40 px, and a request opens over the list (with "Back to list") under 840 dp but
+ * beside it at 1000. Motion is passed explicitly: CI runners report reduce motion on.
+ */
+class NetworkNarrowTest {
+    private val windows = listOf(360, 520, 700, 1000)
+
+    private fun SceneDriver.placed(): List<SemanticsNode> {
+        val out = mutableListOf<SemanticsNode>()
+        fun walk(node: SemanticsNode) {
+            out += node
+            if (!node.config.isClearingSemantics) node.children.forEach(::walk)
+        }
+        scene.semanticsOwners.forEach { walk(it.unmergedRootSemanticsNode) }
+        return out.filter { it.layoutInfo.isPlaced }
+    }
+
+    private fun SemanticsNode.texts() = config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text }
+    private fun SemanticsNode.described(label: String) = config.getOrNull(SemanticsProperties.ContentDescription)?.contains(label) == true
+
+    private fun SemanticsNode.displayed(width: Int): Boolean {
+        val laid = Rect(positionInRoot, size.toSize())
+        return laid.width > 0f && laid.height > 0f && boundsInRoot.width > 0f && boundsInRoot.height > 0f &&
+            laid.left >= -0.5f && laid.right <= width + 0.5f
+    }
+
+    private fun SceneDriver.shown(label: String, width: Int) =
+        placed().any { (label in it.texts() || it.described(label)) && it.displayed(width) }
+
+    private fun SceneDriver.assertShown(label: String, width: Int, where: String) =
+        assertTrue(shown(label, width), "$where: \"$label\" is displayed inside $width (texts ${placed().flatMap { it.texts() }.distinct().take(40)})")
+
+    private fun SceneDriver.assertNoShortTexts(where: String) {
+        val squeezed = placed().filter { node ->
+            if (node.size.width !in 1..39 || node.size.height <= 0 || node.texts().none { it.length > 3 }) return@filter false
+            val layouts = mutableListOf<TextLayoutResult>()
+            node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(layouts)
+            layouts.isEmpty() || layouts.any { l -> l.lineCount > 1 || (0 until l.lineCount).any(l::isLineEllipsized) }
+        }
+        assertTrue(squeezed.isEmpty(), "$where: texts squeezed under 40 px: ${squeezed.map { it.texts() to it.size.width }}")
+    }
+
+    private fun SceneDriver.settle(rig: NetRig) = repeat(4) {
+        rig.advance()
+        frames(40)
+    }
+
+    @Test
+    fun `setup keeps Start watching inside the window at every width`() {
+        for (w in windows) onEdt {
+            val r = NetRig()
+            try {
+                r.controller.refreshCompanion()
+                val d = netScene(r, w)
+                d.settle(r)
+                d.assertShown("Start watching", w, "setup at $w")
+                d.assertShown("Uninstall", w, "setup at $w")
+                d.assertNoShortTexts("setup at $w")
+                d.scene.close()
+            } finally {
+                r.close()
+            }
+        }
+    }
+
+    @Test
+    fun `a request pushes over the list under 840 dp and sits beside it at 1000`() {
+        for (w in windows) onEdt {
+            val r = NetRig().watching()
+            try {
+                val d = netScene(r, w)
+                d.settle(r)
+                d.assertShown("Save all as HAR", w, "list at $w")
+                d.assertShown("/v1/notes?folder=all&limit=50", w, "list at $w")
+                d.assertNoShortTexts("list at $w")
+                d.click("/v1/notes?folder=all&limit=50")
+                d.settle(r)
+                d.assertShown("Copy as cURL", w, "detail at $w")
+                d.assertNoShortTexts("detail at $w")
+                if (w < 840) {
+                    d.assertShown("Back to list", w, "detail at $w")
+                    assertTrue(!d.shown("Save all as HAR", w) || d.shown("Back to list", w), "detail at $w covers the list")
+                    d.key(Key.Escape)
+                    d.settle(r)
+                    assertTrue(!d.shown("Back to list", w), "Esc goes back at $w")
+                    d.assertShown("/v1/notes?folder=all&limit=50", w, "back at $w")
+                } else {
+                    assertTrue(!d.shown("Back to list", w), "two panes have no Back at $w")
+                    d.assertShown("/v2/socket?device=a15", w, "list beside the detail at $w")
+                }
+                d.scene.close()
+            } finally {
+                r.close()
+            }
+        }
+    }
+}
