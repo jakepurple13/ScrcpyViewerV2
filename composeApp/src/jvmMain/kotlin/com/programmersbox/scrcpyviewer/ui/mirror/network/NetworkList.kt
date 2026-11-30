@@ -1,0 +1,428 @@
+package com.programmersbox.scrcpyviewer.ui.mirror.network
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.programmersbox.scrcpyviewer.apps.DeviceApp
+import com.programmersbox.scrcpyviewer.capture.Exchange
+import com.programmersbox.scrcpyviewer.capture.Kind
+import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
+import com.programmersbox.scrcpyviewer.ui.common.flipGliding
+import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
+import com.programmersbox.scrcpyviewer.ui.common.resizing
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import com.programmersbox.scrcpyviewer.ui.common.rememberSelectionHighlight
+import com.programmersbox.scrcpyviewer.ui.common.selectionHighlight
+import com.programmersbox.scrcpyviewer.ui.common.selectionHighlightTarget
+import java.net.URI
+import java.time.LocalDate
+
+internal val NetMono = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+
+/** Which optional list columns a panel [netColumns] wide shows: Method, Path and Status always. */
+data class NetColumns(val size: Boolean, val time: Boolean)
+
+/** Time from 640 dp of panel, Size from 460 dp (the mockup's breakpoints). */
+fun netColumns(width: Dp): NetColumns = NetColumns(size = width >= 460.dp, time = width >= 640.dp)
+
+/** Under this panel width the filter chips become one menu button. */
+internal val FILTER_CHIPS_FROM = 640.dp
+
+/** Under this panel width the HTTPS chip leaves the bar and the Watching button says Live. */
+internal val COMPACT_BAR_UNDER = 460.dp
+
+private val STATUS = mapOf(
+    100 to "Continue", 101 to "Switching Protocols", 200 to "OK", 201 to "Created", 202 to "Accepted", 204 to "No Content",
+    206 to "Partial Content", 301 to "Moved Permanently", 302 to "Found", 303 to "See Other", 304 to "Not Modified",
+    307 to "Temporary Redirect", 308 to "Permanent Redirect", 400 to "Bad Request", 401 to "Unauthorized", 403 to "Forbidden",
+    404 to "Not Found", 405 to "Method Not Allowed", 408 to "Request Timeout", 409 to "Conflict", 410 to "Gone",
+    413 to "Payload Too Large", 415 to "Unsupported Media Type", 422 to "Unprocessable Entity", 429 to "Too Many Requests",
+    500 to "Internal Server Error", 501 to "Not Implemented", 502 to "Bad Gateway", 503 to "Service Unavailable",
+    504 to "Gateway Timeout",
+)
+
+/** "200 OK"; a code without a common reason phrase stays a bare number. */
+fun statusLine(code: Int): String = STATUS[code]?.let { "$code $it" } ?: code.toString()
+
+/** 612 B, 4.2 KB, 1.1 MB. */
+fun sizeText(bytes: Long): String = when {
+    bytes >= 1L shl 20 -> "%.1f MB".format(bytes / 1_048_576.0)
+    bytes >= 1024 -> "%.1f KB".format(bytes / 1024.0)
+    else -> "$bytes B"
+}
+
+/** "Notes-2026-11-30.har": the watched app's label (made safe for a file name) and the day. */
+fun harFileName(app: DeviceApp?, day: LocalDate): String {
+    val label = app?.label?.replace(Regex("""[^\p{L}\p{N} ._-]"""), "_")?.trim()?.ifEmpty { null } ?: "capture"
+    return "$label-$day.har"
+}
+
+/** The method badge's text: TLS for an encrypted tunnel, WS for a websocket. */
+internal fun methodLabel(e: Exchange): String = when (e.kind) {
+    Kind.Encrypted -> "TLS"
+    Kind.WebSocket -> "WS"
+    Kind.Http -> e.method.uppercase()
+}
+
+/** The row's first line: the path and query, or the host of an encrypted tunnel. */
+internal fun pathOf(e: Exchange): String {
+    if (e.kind == Kind.Encrypted) return e.host
+    return try {
+        val u = URI(e.url)
+        (u.rawPath.orEmpty().ifEmpty { "/" }) + (u.rawQuery?.let { "?$it" } ?: "")
+    } catch (_: Exception) {
+        e.url
+    }
+}
+
+/** The row's second line. */
+internal fun hostLine(e: Exchange): String = if (e.kind == Kind.Encrypted) "Encrypted · host only" else e.host
+
+/** No response and not over yet: the row shows a spinner. */
+internal fun Exchange.pending(): Boolean = status == null && error == null && timing.totalMs == null && kind != Kind.Encrypted
+
+/** The Size cell: messages for a websocket, else the bytes the app got. */
+internal fun sizeCell(e: Exchange): String = when (e.kind) {
+    Kind.WebSocket -> if (e.wsMessages.size == 1) "1 msg" else "${e.wsMessages.size} msgs"
+    else -> sizeText(e.bytesDown)
+}
+
+/** The palette the mockup adds to Material: method badges and status colors, light and dark. */
+internal class NetPalette(val dark: Boolean) {
+    val ok = if (dark) Color(0xFF7FD99A) else Color(0xFF1C7A3A)
+    val redirect = if (dark) Color(0xFF8CC4FF) else Color(0xFF0B5CAD)
+    val ws = if (dark) Color(0xFFC4B0FF) else Color(0xFF6A4BB0)
+    val warnContainer = if (dark) Color(0xFF5C3F00) else Color(0xFFFFDDB0)
+    val onWarnContainer = if (dark) Color(0xFFFFDDB0) else Color(0xFF2B1700)
+    val key = if (dark) Color(0xFFD7A6F0) else Color(0xFF7A2E9C)
+    val string = if (dark) Color(0xFFF0C07A) else Color(0xFF9A5B00)
+    val number = redirect
+}
+
+@Composable
+internal fun netPalette(): NetPalette {
+    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    return remember(dark) { NetPalette(dark) }
+}
+
+/** The method badge: GET tertiary, writes amber, DELETE error, WS purple, TLS muted. */
+@Composable
+internal fun MethodBadge(e: Exchange, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val p = netPalette()
+    val label = methodLabel(e)
+    val (bg, fg) = when {
+        e.kind == Kind.Encrypted -> colors.surfaceContainerHighest to colors.onSurfaceVariant
+        e.kind == Kind.WebSocket -> p.ws.copy(alpha = 0.22f) to p.ws
+        label == "GET" -> colors.tertiaryContainer to colors.onTertiaryContainer
+        label == "POST" || label == "PUT" || label == "PATCH" -> p.warnContainer to p.onWarnContainer
+        label == "DELETE" -> colors.errorContainer to colors.onErrorContainer
+        else -> colors.surfaceContainerHighest to colors.onSurface
+    }
+    Text(
+        label, modifier.background(bg, RoundedCornerShape(5.dp)).padding(horizontal = 4.dp, vertical = 2.dp),
+        style = NetMono.copy(fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold), color = fg, maxLines = 1,
+        textAlign = TextAlign.Center, softWrap = false,
+    )
+}
+
+/** The status color: 2xx green, 3xx blue, 4xx and 5xx (and failures) error, 101 purple, pending muted. */
+@Composable
+internal fun statusColor(e: Exchange): Color {
+    val p = netPalette()
+    val colors = MaterialTheme.colorScheme
+    val s = e.status
+    return when {
+        e.error != null && s == null -> colors.error
+        s == null -> colors.onSurfaceVariant
+        s == 101 -> p.ws
+        s >= 400 -> colors.error
+        s >= 300 -> p.redirect
+        else -> p.ok
+    }
+}
+
+private val METHOD_COL = 58.dp
+private val METHOD_COL_COMPACT = 52.dp
+private val STATUS_COL = 50.dp
+private val SIZE_COL = 62.dp
+private val TIME_COL = 56.dp
+
+/** How long a new row's accent takes to fade, and its slide in. */
+private const val ACCENT_FADE_MILLIS = 2_200
+private const val ROW_IN_MILLIS = 450
+
+/** A row a filter brings back fades in this long; one it hides fades out this long. */
+private const val FILTER_FADE_IN_MILLIS = 150
+private const val FILTER_FADE_OUT_MILLIS = 120
+
+/**
+ * The request list, newest first: a header, then one row per exchange (method badge, path and host, status, and the
+ * Size and Time columns where [columns] has room). A row that arrives after the list first showed slides in with a
+ * fading accent on its start edge; pending rows spin. [unattributed] adds a muted note under the list.
+ */
+@Composable
+internal fun NetworkList(
+    rows: List<Exchange>,
+    /** Every row of the app ([rows] before the filter): a row is new when its id first shows up here. */
+    all: List<Exchange>,
+    appLabel: String?,
+    selected: Long?,
+    columns: NetColumns,
+    compact: Boolean,
+    unattributed: Int,
+    motion: Boolean,
+    onPick: (Exchange) -> Unit,
+    modifier: Modifier = Modifier,
+    /** The view's filter and search: when it changes, the rows that stay glide to their new places. */
+    filterKey: Any? = null,
+) {
+    val colors = MaterialTheme.colorScheme
+    // Ids seen before, per app; an id that first shows up after the list first composed is fresh and animates in.
+    // Filtering only hides and shows rows, so it never counts as new. Plain holders: read during composition only.
+    val seen = remember(appLabel) { HashSet<Long>() }
+    val initial = remember(appLabel) { booleanArrayOf(true) }
+    val fresh = remember(all, appLabel) {
+        val out = HashSet<Long>()
+        for (e in all) if (seen.add(e.id) && !initial[0]) out += e.id
+        out
+    }
+    SideEffect { initial[0] = false }
+    Column(modifier.fillMaxSize().background(colors.surfaceContainerLow)) {
+        if (rows.isEmpty()) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                EmptyList(all.isNotEmpty(), appLabel)
+            }
+        } else {
+            ListHeader(columns, compact)
+            RowsList(rows, fresh, selected, columns, compact, motion, filterKey, onPick, Modifier.weight(1f))
+        }
+        if (unattributed > 0) {
+            HorizontalDivider(color = colors.outlineVariant)
+            Text(
+                if (unattributed == 1) "1 connection from other apps refused" else "%,d connections from other apps refused".format(unattributed),
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp),
+                style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant, maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun EmptyList(filtered: Boolean, appLabel: String?) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        Modifier.padding(horizontal = 20.dp, vertical = 40.dp).widthIn(max = 360.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        val (title, body) = when {
+            filtered -> "No requests match" to "Change the filter or search."
+            appLabel == null -> "Pick an app to watch" to "Choose an app above and its requests show here."
+            else -> "Waiting for traffic" to "Use $appLabel on the phone and its requests show here."
+        }
+        Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+        Text(body, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+private fun ListHeader(columns: NetColumns, compact: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    val style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.5.sp)
+    Row(
+        Modifier.fillMaxWidth().background(colors.surfaceContainerHigh).padding(horizontal = 12.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text("METHOD", Modifier.width(if (compact) METHOD_COL_COMPACT else METHOD_COL), style = style, color = colors.onSurfaceVariant, maxLines = 1)
+        Text("PATH", Modifier.weight(1f), style = style, color = colors.onSurfaceVariant, maxLines = 1)
+        Text("STATUS", Modifier.width(STATUS_COL), style = style, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Clip, softWrap = false)
+        if (columns.size) Text("SIZE", Modifier.width(SIZE_COL), style = style, color = colors.onSurfaceVariant, textAlign = TextAlign.End, maxLines = 1)
+        if (columns.time) Text("TIME", Modifier.width(TIME_COL), style = style, color = colors.onSurfaceVariant, textAlign = TextAlign.End, maxLines = 1)
+    }
+}
+
+/**
+ * The rows, newest first. Keyed by exchange id, so a flush only adds or recomposes the rows that changed. While the
+ * list sits at the top, new rows push in above and the list stays at the top.
+ *
+ * When [filterKey] changes, rows that stop matching fade out, rows that start matching fade in, and the rows that stay
+ * glide to their places ([layoutSpring]) until the glide settles. New traffic keeps its own slide in ([RequestRow]),
+ * and never glides the others. Without [motion], or while a window drag resizes the list, rows snap.
+ */
+@Composable
+private fun RowsList(
+    rows: List<Exchange>,
+    fresh: Set<Long>,
+    selected: Long?,
+    columns: NetColumns,
+    compact: Boolean,
+    motion: Boolean,
+    filterKey: Any?,
+    onPick: (Exchange) -> Unit,
+    modifier: Modifier,
+) {
+    val filtering = flipGliding(filterKey ?: Unit)
+    val resizing = resizing(with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() })
+    val colors = MaterialTheme.colorScheme
+    // A view of the list reversed: O(1), no copy per flush.
+    val newestFirst = remember(rows) { rows.asReversed() }
+    val state = rememberLazyListState()
+    val top = newestFirst.firstOrNull()?.id
+    val atTop = state.firstVisibleItemIndex == 0 && state.firstVisibleItemScrollOffset == 0
+    val lastTop = remember { arrayOf<Long?>(null) }
+    if (top != lastTop[0]) {
+        if (atTop && lastTop[0] != null) state.requestScrollToItem(0)
+        lastTop[0] = top
+    }
+    val highlight = rememberSelectionHighlight()
+    LazyColumn(modifier.fillMaxWidth().selectionHighlight(highlight, colors.secondaryContainer, RoundedCornerShape(0.dp)), state = state) {
+        items(newestFirst, key = { it.id }) { e ->
+            val isFresh = e.id in fresh
+            val glide = Modifier.animateItem(
+                // A fresh row has its own slide in; one a filter brings back fades in.
+                fadeInSpec = if (motion && !isFresh) tween(FILTER_FADE_IN_MILLIS) else null,
+                placementSpec = if (motion && filtering && !resizing) layoutSpring() else null,
+                fadeOutSpec = if (motion) tween(FILTER_FADE_OUT_MILLIS) else null,
+            )
+            // The row and its divider fade and glide as one.
+            Column(glide) {
+                RequestRow(
+                    e, e.id == selected, columns, compact, animate = motion && isFresh,
+                    Modifier.selectionHighlightTarget(highlight, e.id == selected), onPick,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RequestRow(
+    e: Exchange,
+    selected: Boolean,
+    columns: NetColumns,
+    compact: Boolean,
+    animate: Boolean,
+    modifier: Modifier,
+    onPick: (Exchange) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    // 0 → 1: the slide in (first 450 ms) and the accent's fade (all of it).
+    // Decided once, when the row first composes: the next flush no longer lists it as fresh, and must not cut it short.
+    val enter = remember(e.id) { Animatable(if (animate) 0f else 1f) }
+    LaunchedEffect(e.id) { if (enter.value < 1f) enter.animateTo(1f, tween(ACCENT_FADE_MILLIS, easing = LinearEasing)) }
+    val rise = with(androidx.compose.ui.platform.LocalDensity.current) { 8.dp.toPx() }
+    val accent = colors.primary
+    val wash = colors.primaryContainer
+    val onSelected = colors.onSecondaryContainer
+    Row(
+        modifier.fillMaxWidth()
+            .graphicsLayer {
+                val slide = EmphasizedDecelerate.transform((enter.value * ACCENT_FADE_MILLIS / ROW_IN_MILLIS).coerceAtMost(1f))
+                alpha = slide
+                translationY = -rise * (1f - slide)
+            }
+            .drawBehind {
+                val t = enter.value
+                if (t < 1f) {
+                    val slide = (t * ACCENT_FADE_MILLIS / ROW_IN_MILLIS).coerceAtMost(1f)
+                    if (slide < 1f) drawRect(wash.copy(alpha = 1f - slide))
+                    drawRect(accent.copy(alpha = 1f - t), size = Size(3.dp.toPx(), size.height))
+                }
+            }
+            .clickable(role = Role.Button) { onPick(e) }
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(Modifier.width(if (compact) METHOD_COL_COMPACT else METHOD_COL)) { MethodBadge(e, Modifier.fillMaxWidth()) }
+        PathCell(e, selected, onSelected)
+        StatusCell(e, selected, onSelected)
+        val muted = if (selected) onSelected.copy(alpha = 0.8f) else colors.onSurfaceVariant
+        if (columns.size) Text(sizeCell(e), Modifier.width(SIZE_COL), style = MaterialTheme.typography.labelSmall, color = muted, textAlign = TextAlign.End, maxLines = 1)
+        if (columns.time) {
+            Text(
+                e.timing.totalMs?.let { "$it ms" } ?: "", Modifier.width(TIME_COL), style = MaterialTheme.typography.labelSmall,
+                color = muted, textAlign = TextAlign.End, maxLines = 1,
+            )
+        }
+    }
+    HorizontalDivider(color = colors.surfaceContainerHigh)
+}
+
+@Composable
+private fun RowScope.PathCell(e: Exchange, selected: Boolean, onSelected: Color) {
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.weight(1f)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (e.kind == Kind.Encrypted) {
+                Icon(Icons.Filled.Lock, contentDescription = null, Modifier.padding(end = 4.dp).size(13.dp), tint = colors.onSurfaceVariant)
+            }
+            Text(pathOf(e), style = NetMono, color = if (selected) onSelected else colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text(
+            hostLine(e), style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+            color = if (selected) onSelected.copy(alpha = 0.8f) else colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun StatusCell(e: Exchange, selected: Boolean, onSelected: Color) {
+    Box(Modifier.width(STATUS_COL), contentAlignment = Alignment.CenterStart) {
+        when {
+            e.pending() -> CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 2.dp)
+            else -> Text(
+                e.status?.toString() ?: if (e.kind == Kind.Encrypted) "—" else "ERR",
+                style = NetMono.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Medium),
+                color = if (selected) onSelected else statusColor(e), maxLines = 1, softWrap = false,
+            )
+        }
+    }
+}

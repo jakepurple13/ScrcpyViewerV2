@@ -1217,6 +1217,7 @@ fun MirrorWindow(
                         logcat = quickActions.logcat,
                         links = quickActions.links,
                         database = quickActions.database,
+                        network = quickActions.network,
                         onStageBounds = { stageBounds = it },
                         onViewOrigin = { viewOrigin[0] = it },
                         clickIndicator = clickIndicator,
@@ -1256,6 +1257,8 @@ fun MirrorWindow(
     // Logcat's own window, while it is out: part of this window's composition, so it closes with it.
     quickActions.logcat?.let { LogcatWindow(it, model, theme) }
     quickActions.database?.let { DatabaseWindow(it, model, theme) { quickActions.onEvent(QuickActionEvent.ShowDebuggableApps) } }
+    // Network's own windows, one app each, likewise.
+    quickActions.network?.let { com.programmersbox.scrcpyviewer.ui.mirror.network.NetworkWindows(it, model, theme) }
     // The markup editor's own window, likewise. Its keys are its own window's: none reaches the device.
     MarkupEditorWindow(
         markupEditor, model, theme,
@@ -1434,6 +1437,7 @@ fun MirrorContent(
     links: LinksState? = null,
     /** The quick actions sheet's Data tab; null (no adb) says adb isn't available. */
     database: DatabaseController? = null,
+    network: com.programmersbox.scrcpyviewer.ui.mirror.network.NetworkController? = null,
     /** The quick actions sheet's bounds in root pixels while it shows, null once it is gone. */
     onSheetBounds: (Rect?) -> Unit = {},
     /** Taps the leading window sent here: the same dot and click ring, at the spot they landed. */
@@ -1542,6 +1546,7 @@ fun MirrorContent(
             val panel = rememberQuickActionsPanel(
                 panelState, onPanelEvent, shellConsole, rowWidth.takeIf { pinnedStageWidth == null }, filesTab, logcat,
                 links, placement = placement.takeIf { resizing && pinnedStageWidth == null }, database = database,
+                network = network,
             )
             // Where the sheet is, so the window's file drop leaves it to the sheet (the Files tab takes drops there).
             val currentSheetBounds by rememberUpdatedState(onSheetBounds)

@@ -10,6 +10,7 @@ import com.programmersbox.scrcpyviewer.adb.DeviceTracker
 import com.programmersbox.scrcpyviewer.adb.DnsSdDiscovery
 import com.programmersbox.scrcpyviewer.adb.WirelessAdb
 import com.programmersbox.scrcpyviewer.adb.optionsKey
+import com.programmersbox.scrcpyviewer.capture.CertAuthority
 import com.programmersbox.scrcpyviewer.emulator.EmulatorEnvironment
 import com.programmersbox.scrcpyviewer.emulator.EmulatorLauncher
 import com.programmersbox.scrcpyviewer.info.DeviceInfoReader
@@ -33,6 +34,7 @@ import com.programmersbox.scrcpyviewer.ui.devices.info.DeviceInfoReaderFactory
 import com.programmersbox.scrcpyviewer.ui.actions.ActionsNavigation
 import com.programmersbox.scrcpyviewer.ui.mirror.MirrorController
 import com.programmersbox.scrcpyviewer.ui.mirror.arrange.MirrorWindows
+import com.programmersbox.scrcpyviewer.ui.mirror.network.CaptureRegistry
 import com.programmersbox.scrcpyviewer.ui.mirror.arrange.WindowArranger
 import com.programmersbox.scrcpyviewer.ui.mirror.follow.FollowRole
 import com.programmersbox.scrcpyviewer.ui.mirror.follow.InputFollowing
@@ -124,6 +126,10 @@ class StorageModule {
     @Singleton
     fun deviceOptions(dataDir: DataDir, presets: PresetStore, scope: AppScope): DeviceOptionsStore =
         DeviceOptionsStore(dataDir.path.resolve("devices.json"), presets, scope)
+
+    /** The capture CA (network capture); its key never leaves `capture/` in the data dir. */
+    @Singleton
+    fun certAuthority(dataDir: DataDir): CertAuthority = CertAuthority(dataDir.path.resolve(CertAuthority.DIR_NAME))
 
     @Singleton
     fun bundledTools(dataDir: DataDir): BundledTools = BundledTools(dataDir = dataDir.path)
@@ -265,6 +271,10 @@ class MirrorModule {
             advancedOptions = { settings.settings.value.advancedDeviceOptions },
         )
     }
+
+    /** Every mirror window's network capture by serial, for app quit (and other front ends); runs stops on [AppScope]. */
+    @Singleton
+    fun captureRegistry(scope: AppScope): CaptureRegistry = CaptureRegistry(scope)
 
     /** The open mirror windows (handles and layout info) for Arrange mirror windows; each window registers itself. */
     @Singleton

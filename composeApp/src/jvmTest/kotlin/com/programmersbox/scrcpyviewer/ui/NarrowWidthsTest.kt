@@ -552,6 +552,89 @@ class NarrowWidthsTest {
         }
     }
 
+    @Test
+    fun `Network - Start watching, then Copy as cURL, at every sheet width`() {
+        for (width in listOf(360, 520, QUICK_ACTIONS_NETWORK_WIDTH.value.toInt(), 700)) onEdt {
+            val rig = com.programmersbox.scrcpyviewer.ui.mirror.network.NetRig()
+            try {
+                rig.controller.refreshCompanion()
+                rig.advance()
+                val setup = sheet(width) {
+                    com.programmersbox.scrcpyviewer.ui.mirror.network.NetworkSheetTab(rig.controller, width.dp, motion = false)
+                }
+                try {
+                    setup.frames(20)
+                    check(setup, "Start watching", width, "Network setup at $width")
+                } finally {
+                    setup.scene.close()
+                }
+                rig.watching()
+                rig.controller.sheet.selected = 1
+                rig.controller.sheet.detailTab = com.programmersbox.scrcpyviewer.ui.mirror.network.DetailTab.Headers
+                val watching = sheet(width) {
+                    val panes = rememberListDetailPanes().also { it.pushed = true }
+                    com.programmersbox.scrcpyviewer.ui.mirror.network.NetworkPanel(
+                        rig.controller, rig.controller.sheet, width.dp, motion = false, inWindow = false, panes = panes,
+                    )
+                }
+                try {
+                    watching.frames(40)
+                    check(watching, "Copy as cURL", width, "Network detail at $width")
+                } finally {
+                    watching.scene.close()
+                }
+            } finally {
+                rig.close()
+            }
+        }
+    }
+
+    @Test
+    fun `Network window - Copy as cURL at every window width, and the sheet's card keeps Watch another app`() {
+        for (width in listOf(360, 520, 700, 1000)) onEdt {
+            val rig = com.programmersbox.scrcpyviewer.ui.mirror.network.NetRig().watching()
+            try {
+                val view = rig.controller.popOut()
+                view.selected = 1
+                val info = object : WindowInfo {
+                    override val isWindowFocused = true
+                    override val containerSize get() = IntSize(width, 700)
+                }
+                val window = SceneDriver(
+                    ImageComposeScene(width, 700, Density(1f)) {
+                        CompositionLocalProvider(LocalReduceMotion provides true, LocalClipboard provides MatrixClipboard(), LocalWindowInfo provides info) {
+                            ScrcpyViewerTheme(ThemeMode.Light) {
+                                val panes = rememberListDetailPanes().also { it.pushed = true }
+                                com.programmersbox.scrcpyviewer.ui.mirror.network.NetworkPanel(
+                                    rig.controller, view, width.dp, motion = false, inWindow = true, panes = panes,
+                                )
+                            }
+                        }
+                    },
+                )
+                try {
+                    window.frames(40)
+                    check(window, "Copy as cURL", width, "Network window at $width")
+                } finally {
+                    window.scene.close()
+                }
+                if (width <= 700) {
+                    val card = sheet(width) {
+                        com.programmersbox.scrcpyviewer.ui.mirror.network.NetworkSheetTab(rig.controller, width.dp, motion = false)
+                    }
+                    try {
+                        card.frames(20)
+                        check(card, "Watch another app", width, "Network card at $width")
+                    } finally {
+                        card.scene.close()
+                    }
+                }
+            } finally {
+                rig.close()
+            }
+        }
+    }
+
     private fun sheet(width: Int, height: Int = 700, content: @Composable () -> Unit): SceneDriver = SceneDriver(
         ImageComposeScene(700, height, Density(1f)) {
             CompositionLocalProvider(LocalReduceMotion provides true, LocalClipboard provides MatrixClipboard()) {

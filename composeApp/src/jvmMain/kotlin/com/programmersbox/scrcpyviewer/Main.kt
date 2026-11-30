@@ -47,6 +47,7 @@ import com.programmersbox.scrcpyviewer.ui.window.ScreenGeometry
 import com.programmersbox.scrcpyviewer.ui.mirror.MirrorWindow
 import com.programmersbox.scrcpyviewer.ui.mirror.arrange.MirrorWindows
 import com.programmersbox.scrcpyviewer.ui.mirror.arrange.WindowArranger
+import com.programmersbox.scrcpyviewer.ui.mirror.network.CaptureRegistry
 import com.programmersbox.scrcpyviewer.state.AppSettings
 import com.programmersbox.scrcpyviewer.state.Settings
 import com.programmersbox.scrcpyviewer.telemetry.TelemetryEvent
@@ -166,7 +167,7 @@ fun main() {
         val shutdown = remember {
             AppShutdown(
                 mirrorController, exit = ::exitApplication, install = updateManager::installPending,
-                animateOut = quit::play, telemetry = telemetry,
+                animateOut = quit::play, telemetry = telemetry, captures = koin.get<CaptureRegistry>(),
             )
         }
         val shutdownState by shutdown.state.collectAsState()

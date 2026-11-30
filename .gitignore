@@ -15,3 +15,6 @@ composeApp/bundled/common/*
 local.properties
 # GitHub Pages build output (site/build.sh)
 _site/
+
+# Companion release signing keystores
+*.jks

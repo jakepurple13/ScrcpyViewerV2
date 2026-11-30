@@ -1,0 +1,136 @@
+package com.programmersbox.scrcpyviewer.ui.mirror.network
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.WindowInfo
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import com.programmersbox.scrcpyviewer.capture.CompanionStatus
+import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
+import com.programmersbox.scrcpyviewer.ui.common.rememberListDetailPanes
+import com.programmersbox.scrcpyviewer.ui.renderToPng
+import com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme
+import com.programmersbox.scrcpyviewer.ui.theme.ThemeMode
+import java.nio.file.Paths
+import kotlin.test.Test
+
+/**
+ * The Network tab's states at 360, 520, 700 and 1000 dp (into build/screenshots/network): setup, the list, and a
+ * request's Headers, JSON Preview and websocket Messages, plus the 1000 dp list in dark. Runs with -Pscreenshots.
+ */
+class NetworkScreenshotTest {
+    private val outDir = Paths.get(System.getProperty("user.dir")).resolve("build/screenshots/network")
+    private val widths = listOf(360, 520, 700, 1000)
+    private val height = 720
+
+    private fun shot(name: String, width: Int, mode: ThemeMode = ThemeMode.Light, content: @Composable () -> Unit) {
+        renderToPng(width, height, outDir.resolve("$name-$width.png"), settleMillis = 1_500) {
+            val info = object : WindowInfo {
+                override val isWindowFocused = true
+                override val containerSize get() = IntSize(width, height)
+            }
+            ScrcpyViewerTheme(mode) {
+                CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                    Surface(Modifier.fillMaxSize()) { Box(Modifier.fillMaxSize()) { content() } }
+                }
+            }
+        }
+    }
+
+    private fun detail(name: String, id: Long, tab: DetailTab, mode: ThemeMode = ThemeMode.Light, only: List<Int> = widths) {
+        for (w in only) {
+            val r = NetRig().watching()
+            try {
+                r.controller.sheet.selected = id
+                r.controller.sheet.detailTab = tab
+                shot(name, w, mode) {
+                    val panes = rememberListDetailPanes().also { it.pushed = true }
+                    NetworkPanel(r.controller, r.controller.sheet, w.dp, motion = false, inWindow = false, panes = panes)
+                }
+            } finally {
+                r.close()
+            }
+        }
+    }
+
+    @Test
+    fun `setup states`() {
+        for (w in widths) {
+            for ((name, status) in listOf("setup-missing" to CompanionStatus.Missing, "setup-ready" to CompanionStatus.Current)) {
+                val r = NetRig(status)
+                try {
+                    r.controller.refreshCompanion()
+                    r.advance()
+                    shot(name, w) { NetworkSheetTab(r.controller, w.dp, motion = false) }
+                } finally {
+                    r.close()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `watching list`() {
+        for (w in widths) {
+            val r = NetRig().watching()
+            try {
+                r.capture.onExchange(sampleExchanges().first().copy(id = 50, uid = 10_002))
+                r.advance()
+                shot("list", w) { NetworkSheetTab(r.controller, w.dp, motion = false) }
+            } finally {
+                r.close()
+            }
+        }
+        val r = NetRig().watching()
+        try {
+            shot("list-dark", 1000, ThemeMode.Dark) { NetworkSheetTab(r.controller, 1000.dp, motion = false) }
+        } finally {
+            r.close()
+        }
+    }
+
+    @Test
+    fun `own windows and the sheet's card`() {
+        for (w in widths) {
+            val r = NetRig().watching()
+            try {
+                val view = r.controller.popOut()
+                view.selected = 1
+                shot("window", w) {
+                    val panes = rememberListDetailPanes().also { it.pushed = w < 840 }
+                    androidx.compose.material3.Surface(Modifier.fillMaxSize()) {
+                        NetworkPanel(r.controller, view, w.dp, motion = false, inWindow = true, panes = panes)
+                    }
+                }
+            } finally {
+                r.close()
+            }
+        }
+        for ((name, count) in listOf("card-one" to 1, "card-two" to 2)) {
+            for (w in listOf(360, 560)) {
+                val r = NetRig().watching()
+                try {
+                    repeat(count) { r.controller.popOut() }
+                    shot(name, w) { NetworkSheetTab(r.controller, w.dp, motion = false) }
+                } finally {
+                    r.close()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `request details`() {
+        detail("detail-headers", 1, DetailTab.Headers)
+        detail("detail-preview", 1, DetailTab.Preview)
+        detail("detail-messages", 2, DetailTab.Messages)
+        detail("detail-encrypted", 3, DetailTab.Overview, only = listOf(520, 1000))
+        detail("detail-timing", 4, DetailTab.Timing, only = listOf(520, 1000))
+        detail("detail-preview-dark", 1, DetailTab.Preview, ThemeMode.Dark, only = listOf(1000))
+    }
+}

@@ -113,7 +113,15 @@ class SheetTabsTest {
     }
 
     @Test
-    fun `seven tabs, Logcat selects, and the header follows the tab`() = onEdt {
+    fun `the tabs run Actions, Apps, Files, Data, Network, Logcat, Links, Shell`() {
+        assertEquals(
+            listOf("Actions", "Apps", "Files", "Data", "Network", "Logcat", "Links", "Shell"),
+            SheetTab.entries.map { it.label() },
+        )
+    }
+
+    @Test
+    fun `eight tabs, Logcat selects, and the header follows the tab`() = onEdt {
         val events = mutableListOf<QuickActionEvent>()
         var state by mutableStateOf(QuickActionsUiState(open = true, enabled = true))
         val driver = panel({ state }, events)
@@ -121,7 +129,7 @@ class SheetTabsTest {
         val tabs = driver.nodes(merged = true).filter { it.config.getOrNull(SemanticsProperties.Role) == Role.Tab }
         // At the Actions tab's 280 dp the segments show icons, each named by its icon.
         assertEquals(
-            listOf("Actions", "Apps", "Files", "Data", "Shell", "Links", "Logcat"),
+            listOf("Actions", "Apps", "Files", "Data", "Network", "Logcat", "Links", "Shell"),
             tabs.map {
                 it.config.getOrNull(SemanticsProperties.Text)?.firstOrNull()?.text
                     ?: it.config.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull()
@@ -208,13 +216,13 @@ class SheetTabsTest {
     }
 
     @Test
-    fun `at the Shell and Links width the seven segments show icons`() = onEdt {
+    fun `at the Shell and Links width the eight segments show icons`() = onEdt {
         assertSegmentsFit(QUICK_ACTIONS_LINKS_WIDTH.value.toInt(), busy(SheetTab.Links, logcatPopped = false), icons = true)
     }
 
     @Test
-    fun `icons replace names just under 56 dp a segment, and names come back from 56 dp`() = onEdt {
-        // A segment is (sheet - drag bar - side paddings - track padding) / 7: 56 dp at 430 dp.
+    fun `icons replace names just under 50 dp a segment, and names come back from 50 dp`() = onEdt {
+        // A segment is (sheet - drag bar - side paddings - track padding) / 8: 50 dp at 438 dp.
         fun tabNames(width: Int): List<String?> {
             val driver = SceneDriver(ImageComposeScene(width, 400, Density(1f)) {
                 ScrcpyViewerTheme(ThemeMode.Light) {
@@ -228,8 +236,8 @@ class SheetTabsTest {
                 .map { it.config.getOrNull(SemanticsProperties.Text)?.firstOrNull()?.text }
                 .also { driver.scene.close() }
         }
-        assertEquals(List(7) { null }, tabNames(429), "429 dp: icons")
-        assertEquals(SheetTab.entries.map { it.label() }, tabNames(430), "430 dp: names")
+        assertEquals(List(8) { null }, tabNames(437), "437 dp: icons")
+        assertEquals(SheetTab.entries.map { it.label() }, tabNames(438), "438 dp: names")
     }
 
     @Test
@@ -243,9 +251,12 @@ class SheetTabsTest {
     }
 
     @Test
-    fun `at 700 dp the popped Logcat segment shows its label with the window icon and live dot`() = onEdt {
+    fun `at 800 dp the popped Logcat segment shows its label with the window icon and live dot`() = onEdt {
+        // 800 dp, not 700: with eight segments a 700 dp sheet gives each about 83 dp, and Linux's wider DejaVu Sans
+        // needs 54 px for the selected "Logcat" plus 32 for the dot, the icon and their gaps, so it rightly falls back
+        // to the window icon there. At 800 dp (about 95 dp a segment) the label fits on every CI font.
         val state = busy(SheetTab.Logcat, logcatPopped = true)
-        assertSegmentsFit(700, state.copy(widths = state.widths.with(SheetTab.Logcat, 700.dp)))
+        assertSegmentsFit(800, state.copy(widths = state.widths.with(SheetTab.Logcat, 800.dp)))
     }
 
     private fun assertSegmentsFit(
@@ -380,8 +391,8 @@ class SheetTabsTest {
 
     @Test
     fun `segment labels ease to the larger size as the sheet grows, without a snap`() = onEdt {
-        // 440 dp: segments of 57 dp, names in the small size (under 56 dp they would be icons).
-        var state by mutableStateOf(QuickActionsUiState(open = true, enabled = true, widths = SheetWidths(actions = 440.dp)))
+        // 500 dp: segments of 57 dp, names in the small size (under 50 dp they would be icons).
+        var state by mutableStateOf(QuickActionsUiState(open = true, enabled = true, widths = SheetWidths(actions = 500.dp)))
         val driver = SceneDriver(ImageComposeScene(800, 800, Density(1f)) {
             ScrcpyViewerTheme(ThemeMode.Light) {
                 // Motion on explicitly: CI's macOS and Windows runners report the OS's reduce motion as on.
@@ -398,7 +409,7 @@ class SheetTabsTest {
             return layouts.single().layoutInput.style.fontSize.value
         }
         val small = labelSize()
-        state = state.copy(tab = SheetTab.Apps) // 440 dp to 480 dp
+        state = state.copy(tab = SheetTab.Logcat) // 500 dp to 560 dp
         driver.frames(6)
         val mid = labelSize()
         driver.frames(60)
@@ -537,10 +548,17 @@ class SheetTabsTest {
             state = state.copy(tab = selected)
             driver.frames(80)
             val bitmap = driver.scene.render(100_000_000_000L + selected.ordinal * 1_000_000_000L).use { Bitmap.makeFromImage(it) }
-            // A point inside each segment, left of its label (or icon, at the Actions width), at the label's height.
+            // A point inside each segment, at its center and above its label (or icon, at the Actions width): a name
+            // may fill its segment nearly edge to edge (Linux's DejaVu Sans sets the selected "Network" 68 px wide in a
+            // 70 px segment), so there is no room to probe beside it.
+            val tabs = driver.nodes().filter { it.config.getOrNull(SemanticsProperties.Role) == Role.Tab }
+            assertEquals(SheetTab.entries.size, tabs.size)
             for (segment in SheetTab.entries) {
+                val tab = tabs[segment.ordinal].boundsInRoot
                 val label = checkNotNull(driver.texts()[segment.label()] ?: driver.described(segment.label())).boundsInRoot
-                val pixel = bitmap.getColor((label.left - 6f).toInt(), label.center.y.toInt())
+                val y = tab.top + 3f
+                assertTrue(y < label.top, "$segment's label starts at ${label.top}, above the probe at $y")
+                val pixel = bitmap.getColor(tab.center.x.toInt(), y.toInt())
                 val expected = if (segment == selected) colors.surface else colors.surfaceContainerHighest
                 assertEquals(expected.toArgb(), pixel, "$segment segment while $selected is selected")
             }
@@ -548,9 +566,9 @@ class SheetTabsTest {
     }
 
     @Test
-    fun `resizing across 56 dp a segment cross-fades icons and names over 200 ms, at once without motion`() = onEdt {
+    fun `resizing across 50 dp a segment cross-fades icons and names over 200 ms, at once without motion`() = onEdt {
         for (motion in listOf(true, false)) {
-            // 400 dp: icons only (names from 430 dp; under 340 dp the tabs are compact instead).
+            // 400 dp: icons only (names from 438 dp; under 340 dp the tabs are compact instead).
             var state by mutableStateOf(QuickActionsUiState(open = true, enabled = true, consoleRunning = true, widths = SheetWidths(actions = 400.dp)))
             val driver = panel({ state }, mutableListOf(), motion)
             driver.frames(30)
@@ -562,13 +580,13 @@ class SheetTabsTest {
             }
             assertNotNull(driver.described("Shell"), "icons at 400 dp")
             val start = dot()
-            state = state.copy(widths = SheetWidths(actions = 440.dp)) // a resize: the sheet follows at once
+            state = state.copy(widths = SheetWidths(actions = 500.dp)) // a resize: the sheet follows at once
             val path = listOf(start) + List(24) {
                 driver.frame()
                 dot()
             }
             val end = path.last()
-            assertNull(driver.described("Shell"), "names at 440 dp")
+            assertNull(driver.described("Shell"), "names at 500 dp")
             // "Shell" in the small size is only a few px wider than the 16 dp icon with Windows' fonts.
             assertTrue(end - start > 4f, "the word is wider than the icon: $start then $end")
             if (motion) {
@@ -599,5 +617,54 @@ class SheetTabsTest {
             driver.frames(1)
         }
         assertNotNull(driver.texts()["Apps"], "the tooltip names the segment")
+    }
+
+    /** The Network segment's marks at sheet widths from compact to wide: never clipped by the segment. */
+    private fun assertNetworkMarksInside(popped: Boolean, live: Boolean) {
+        for (sheet in (300..800 step 20)) onEdt {
+            val state = QuickActionsUiState(
+                open = true, enabled = true, widths = SheetWidths(actions = sheet.dp), networkPopped = popped, networkLive = live,
+            )
+            // The panel fills the scene: the scene is the sheet.
+            val driver = panel({ state }, mutableListOf(), sceneWidth = sheet)
+            driver.frames(60)
+            val tab = driver.nodes().filter { it.config.getOrNull(SemanticsProperties.Role) == Role.Tab }[SheetTab.Network.ordinal]
+            fun inside(label: String) {
+                val b = checkNotNull(driver.described(label)) { "$label at $sheet" }.boundsInRoot
+                assertTrue(b.width >= 5.9f, "$label squeezed to ${b.width} px at $sheet")
+                assertTrue(
+                    b.left >= tab.boundsInRoot.left - 0.5f && b.right <= tab.boundsInRoot.right + 0.5f,
+                    "$label spills out of the segment at $sheet: $b in ${tab.boundsInRoot}",
+                )
+            }
+            if (live) inside("Capturing network traffic")
+            if (popped) {
+                val icon = driver.described("Network, open in its own window") ?: driver.described("In its own window")
+                assertNotNull(icon, "the window icon at $sheet")
+                inside(icon.config[SemanticsProperties.ContentDescription].first())
+            }
+            driver.scene.close()
+        }
+    }
+
+    @Test
+    fun `the Network live dot is never clipped, falling back to the corner of the icon`() =
+        assertNetworkMarksInside(popped = false, live = true)
+
+    @Test
+    fun `the Network segment shows the window icon while a window is out, with the live dot`() =
+        assertNetworkMarksInside(popped = true, live = true)
+
+    @Test
+    fun `a wide Network segment keeps its label beside the window icon`() = onEdt {
+        val state = QuickActionsUiState(
+            open = true, enabled = true, tab = SheetTab.Network, widths = SheetWidths(network = 800.dp), networkPopped = true,
+        )
+        val driver = panel({ state }, mutableListOf(), sceneWidth = 900)
+        driver.frames(60)
+        assertNotNull(driver.texts()["Network"], "the label stays")
+        assertEquals(14f, checkNotNull(driver.described("In its own window")).boundsInRoot.width)
+        assertNull(driver.described("Network, open in its own window"))
+        driver.scene.close()
     }
 }

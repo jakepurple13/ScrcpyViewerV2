@@ -116,7 +116,7 @@ sealed class TelemetryEvent(val name: String) {
         override fun props() = mapOf("minutes" to bucket(minutes, MINUTE_EDGES))
     }
 
-    /** [tab]: actions, apps, shell, files, logcat or links. */
+    /** [tab]: actions, apps, files, database, network, logcat, links or shell. */
     data class SheetTabOpened(val tab: String) : TelemetryEvent("sheet_tab_opened") {
         override fun props() = mapOf("tab" to tab.snakeCase())
     }
@@ -159,6 +159,16 @@ sealed class TelemetryEvent(val name: String) {
             "mode" to mode.snakeCase(),
             "neon" to neon,
         )
+    }
+
+    /** [appsWatched] is bucketed; never which apps. */
+    data class NetworkCaptureStarted(val rooted: Boolean, val appsWatched: Int) : TelemetryEvent("network_capture_started") {
+        override fun props() = mapOf("rooted" to rooted, "apps_watched" to bucket(appsWatched.toLong(), APP_COUNT_EDGES))
+    }
+
+    /** [reason]: user, window_closed, app_quit, disconnected, phone or error. */
+    data class NetworkCaptureStopped(val minutes: Long, val reason: String) : TelemetryEvent("network_capture_stopped") {
+        override fun props() = mapOf("minutes" to bucket(minutes, MINUTE_EDGES), "reason" to reason.snakeCase())
     }
 
     data class SettingsOpened(val category: String) : TelemetryEvent("settings_opened") {
