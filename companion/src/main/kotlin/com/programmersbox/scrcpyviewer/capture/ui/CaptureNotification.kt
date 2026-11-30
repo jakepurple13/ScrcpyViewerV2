@@ -23,11 +23,7 @@ fun ensureCaptureChannel(context: Context) {
 /** Counts only: the notification never lists requests. Stop reuses the service's own stop action. */
 fun captureNotification(context: Context, state: CaptureState): Notification {
     val text = statusText(state, CertState.Missing, label = { appLabel(context, it) })
-    val title = when (state) {
-        is CaptureState.Watching -> "${text.title} for Scrcpy Vwr"
-        CaptureState.Idle -> "Waiting for Scrcpy Vwr"
-        is CaptureState.Disconnected -> text.title
-    }
+    val title = notificationTitle(state, text)
     val open = PendingIntent.getActivity(
         context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
     )

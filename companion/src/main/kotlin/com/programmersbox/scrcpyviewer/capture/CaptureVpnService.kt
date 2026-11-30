@@ -97,8 +97,12 @@ class CaptureVpnService : VpnService() {
                 watchdog?.beat()
                 val now = System.currentTimeMillis()
                 val next = reduce(CaptureStateHolder.state.value, m, now)
-                if (next is CaptureState.Watching && establish(next.packages)) {
+                if (wantsVpn(next) && establish((next as CaptureState.Watching).packages)) {
                     // Reduce again atomically so counts added meanwhile by the relay are kept.
+                    CaptureStateHolder.update { reduce(it, m, now) }
+                } else if (next is CaptureState.Watching && next.packages.isEmpty()) {
+                    // No app picked yet: watching, but with no VPN (one with no allowed app would route every app).
+                    closeVpn()
                     CaptureStateHolder.update { reduce(it, m, now) }
                 } else {
                     teardown()
@@ -218,6 +222,11 @@ class CaptureVpnService : VpnService() {
     /** VPN down and every relayed connection closed, so apps reconnect directly. Call under [lock]. */
     private fun teardown() {
         watchdog = null
+        closeVpn()
+    }
+
+    /** VPN and relay down, the watchdog kept: watching no app. Call under [lock]. */
+    private fun closeVpn() {
         relay?.close()
         relay = null
         vpn?.let { runCatching { it.close() } }

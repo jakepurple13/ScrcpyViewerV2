@@ -327,14 +327,19 @@ class NetworkController(
             w.copyFrom(sheet)
             sheet.reset()
         } else {
-            val taken = watched()
-            w.app = apps().orEmpty().filter { it.packageName !in taken }
-                .sortedWith(compareBy({ !it.debuggable }, { it.system }))
-                .firstOrNull()
+            w.app = suggestedApp()
         }
         windows = windows + w
         watchedChanged()
         return w
+    }
+
+    /** An app no view watches yet: debug builds first, then user apps; null when none is listed (or not yet). */
+    private fun suggestedApp(): DeviceApp? {
+        val taken = watched()
+        return apps().orEmpty().filter { it.packageName !in taken }
+            .sortedWith(compareBy({ !it.debuggable }, { it.system }))
+            .firstOrNull()
     }
 
     /**
@@ -495,6 +500,9 @@ class NetworkController(
         val access = rootAccess(ask = true)
         rootUsed = access != RootAccess.None
         fetchUids()
+        // Started from the setup screen, which has no app picker: watch a likely app rather than none. With the app
+        // list not loaded yet, capture starts watching nothing and the panel's picker sets the app.
+        if (!sheetAway && watched().isEmpty()) suggestedApp()?.let { sheet.app = it }
         val packages = watched().also { watchedNow = it }
         val name = withContext(io) { computerName() }
         // A stop during the checks cancelled this job: never start after it.

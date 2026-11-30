@@ -175,7 +175,8 @@ private fun AppPicker(controller: NetworkController, view: NetworkView, modifier
     Box(modifier) {
         Row(
             Modifier.height(36.dp).clip(RoundedCornerShape(10.dp))
-                .border(1.dp, colors.outlineVariant, RoundedCornerShape(10.dp))
+                // No app yet: the primary outline draws the eye to the one thing left to do.
+                .border(1.dp, animateColorAsState(if (app == null) colors.primary else colors.outlineVariant, tween(200)).value, RoundedCornerShape(10.dp))
                 .background(colors.surfaceContainerLowest)
                 .clickable(role = Role.DropdownList, onClickLabel = "Choose the app to watch") { open = true }
                 .padding(start = 6.dp, end = 4.dp),
@@ -184,7 +185,7 @@ private fun AppPicker(controller: NetworkController, view: NetworkView, modifier
         ) {
             AppInitial(app)
             Text(
-                app?.label ?: "Choose an app", Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelLarge,
+                app?.label ?: "Pick an app",Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelLarge,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             if (app?.debuggable == true) SmallChip("DEBUG", colors.tertiaryContainer, colors.onTertiaryContainer)

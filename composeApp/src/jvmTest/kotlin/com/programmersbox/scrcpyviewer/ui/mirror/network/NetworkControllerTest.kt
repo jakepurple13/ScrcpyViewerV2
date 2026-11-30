@@ -62,6 +62,7 @@ class NetworkControllerTest {
         autoStart: Boolean = false,
         capacity: Int = NetworkController.CAPACITY,
         bodyBudget: Long = NetworkController.BODY_BUDGET,
+        apps: List<com.programmersbox.scrcpyviewer.apps.DeviceApp>? = null,
     ): Rig {
         lateinit var capture: FakeCapture
         val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler)).also { scopes += it }
@@ -75,7 +76,7 @@ class NetworkControllerTest {
             setup = setup,
             sessionFactory = { sink -> FakeCapture(sink).also { capture = it } },
             probe = probe,
-            apps = { null },
+            apps = { apps },
             parentScope = scope,
             registry = registry,
             notify = { notes += it },
@@ -138,6 +139,37 @@ class NetworkControllerTest {
         assertEquals(setOf("com.a"), r.capture.packageSets.last())
         assertEquals(0, r.capture.stops)
         assertTrue(r.controller.session is SessionState.Watching)
+    }
+
+    @Test
+    fun startingWithNoAppPicksOneLikePopOut() = runTest {
+        val sys = com.programmersbox.scrcpyviewer.apps.DeviceApp("com.sys", "Sys", true, null, null)
+        val user = app("com.user")
+        val debug = app("com.debug").copy(debuggable = true)
+        val r = rig(apps = listOf(sys, user, debug))
+        r.controller.start()
+        advanceUntilIdle()
+        assertEquals("com.debug", r.controller.sheet.app?.packageName)
+        assertEquals(setOf("com.debug"), r.capture.starts.single().first)
+    }
+
+    @Test
+    fun startingWithNoAppAndNoListStartsWithNone() = runTest {
+        val r = rig(apps = null)
+        r.controller.start()
+        advanceUntilIdle()
+        assertNull(r.controller.sheet.app)
+        assertEquals(emptySet(), r.capture.starts.single().first)
+        assertEquals(SessionState.Watching(emptySet()), r.controller.session)
+    }
+
+    @Test
+    fun startingKeepsAPickedApp() = runTest {
+        val r = rig(apps = listOf(app("com.user").copy(debuggable = true)))
+        r.controller.sheet.app = app("com.mine")
+        r.controller.start()
+        advanceUntilIdle()
+        assertEquals(setOf("com.mine"), r.capture.starts.single().first)
     }
 
     @Test

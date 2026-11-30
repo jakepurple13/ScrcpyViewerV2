@@ -79,7 +79,8 @@ interface CaptureControl {
  * [start] runs: VPN consent, the CA file for the companion's "Save certificate", the system CA when rooted, `adb reverse
  * tcp:8898` to the relay server, `adb forward` to the control socket, the companion's StartActivity, then `Start`.
  * While watching, a heartbeat goes out every second; a phone silent for [heartbeatTimeoutMs], or a closed control
- * connection, ends the session as [SessionState.Off] with a reason. Every relayed connection is handed to a
+ * connection, ends the session as [SessionState.Off] with a reason, as does the phone going Idle on its own. A phone
+ * that never reports Watching within [startAckMs] of `Start` fails the run. Every relayed connection is handed to a
  * [CaptureProxy] made for this run, whose exchanges go to [onExchange] (uid -1 when the phone could not tell the app);
  * ending a run closes that proxy, so its open exchanges end with the error "Interrupted".
  */
@@ -93,6 +94,8 @@ class CaptureSession(
     private val debounceMs: Long = 500,
     private val controlConnectMs: Long = 5_000,
     private val heartbeatTimeoutMs: Long = HEARTBEAT_TIMEOUT_MS.toLong(),
+    /** How long after `Start` the phone has to report Watching before the run fails. */
+    private val startAckMs: Long = START_ACK_MS,
 ) : CaptureControl {
     private val _state = MutableStateFlow<SessionState>(SessionState.Off())
     override val state: StateFlow<SessionState> = _state.asStateFlow()
@@ -132,6 +135,10 @@ class CaptureSession(
 
         @Volatile
         var lastHeard = System.currentTimeMillis()
+
+        /** True once the phone reported Watching for this run. */
+        @Volatile
+        var acked = false
 
         fun send(m: ControlMessage) {
             val socket = control ?: throw IOException("not connected")
@@ -182,6 +189,10 @@ class CaptureSession(
         r.lastHeard = System.currentTimeMillis()
         r.scope.launch(Dispatchers.IO) { readLoop(r) }
         r.scope.launch { heartbeats(r) }
+        r.scope.launch {
+            delay(startAckMs)
+            if (!r.acked) end(r, SessionState.Failed(NO_ANSWER), sendStop = true)
+        }
     }
 
     /** Sends the new watched set once [packages] stop changing for [debounceMs]. Ignored when not running. */
@@ -248,7 +259,13 @@ class CaptureSession(
             r.lastHeard = System.currentTimeMillis()
             when (m) {
                 is ControlMessage.Status -> when (m.state) {
-                    "Watching" -> if (!r.ending.get()) _state.value = SessionState.Watching(m.packages.toSet())
+                    "Watching" -> if (!r.ending.get()) {
+                        r.acked = true
+                        _state.value = SessionState.Watching(m.packages.toSet())
+                    }
+                    // The companion reports Idle after Hello, which can arrive after Start went out; only an Idle
+                    // once it watched means it stopped. Before that, the [startAckMs] timeout ends a stuck start.
+                    "Idle" -> if (r.acked) end(r, SessionState.Off(PHONE_STOPPED), sendStop = false)
                     "NoConsent" -> end(r, SessionState.Failed(NO_CONSENT), sendStop = true)
                     "Error" -> end(r, SessionState.Failed("The capture app could not start its VPN"), sendStop = true)
                     else -> Unit
@@ -377,5 +394,8 @@ class CaptureSession(
         private const val CONTROL_RETRY_MS = 200L
         private const val CLEANUP_ADB_MS = 5_000L
         private const val CLEANUP_ROOT_MS = 20_000L
+        const val START_ACK_MS = 10_000L
+        const val NO_ANSWER = "The capture app didn't respond"
+        const val PHONE_STOPPED = "The phone stopped capture"
     }
 }

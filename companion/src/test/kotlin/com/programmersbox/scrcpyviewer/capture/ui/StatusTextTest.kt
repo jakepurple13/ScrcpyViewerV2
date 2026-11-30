@@ -23,6 +23,18 @@ class StatusTextTest {
         )
     }
 
+    @Test fun watchingNoAppAsksForOne() {
+        val s = CaptureState.Watching(emptyList(), "Mac", emptyMap())
+        assertEquals(StatusText("Ready", "Pick an app to watch in Scrcpy Vwr on Mac."), statusText(s, CertState.Missing))
+        assertEquals("Waiting for an app to watch", notificationTitle(s, statusText(s, CertState.Missing)))
+    }
+
+    @Test fun notificationTitles() {
+        val s = CaptureState.Watching(listOf("a"), "Mac", mapOf("a" to 0))
+        assertEquals("Watching 1 app for Scrcpy Vwr", notificationTitle(s, statusText(s, CertState.Missing)))
+        assertEquals("Waiting for Scrcpy Vwr", notificationTitle(CaptureState.Idle, statusText(CaptureState.Idle, CertState.Missing)))
+    }
+
     @Test fun watchingOneAppIsSingular() {
         val s = CaptureState.Watching(listOf("a"), "Mac", mapOf("a" to 0))
         assertEquals("Watching 1 app", statusText(s, CertState.System).title)

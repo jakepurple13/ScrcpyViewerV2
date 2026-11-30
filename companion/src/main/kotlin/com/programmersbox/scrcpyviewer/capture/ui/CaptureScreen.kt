@@ -118,12 +118,13 @@ fun CaptureHome(
         AnimatedContent(
             targetState = shape(state),
             transitionSpec = { stateTransition() },
-            contentKey = { it::class },
+            // Watching no app ("Ready") and watching apps are different cards, so picking the first app animates.
+            contentKey = { if (it is CaptureState.Watching && it.packages.isEmpty()) "ready" else it::class },
             label = "status",
         ) { shown ->
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 StatusCard(shown, certState, appLabel, onStop)
-                if (shown is CaptureState.Watching) {
+                if (shown is CaptureState.Watching && shown.packages.isNotEmpty()) {
                     Section("Apps being watched")
                     Card {
                         shown.packages.forEachIndexed { i, pkg ->
@@ -180,7 +181,7 @@ private fun StatusCard(state: CaptureState, cert: CertState, label: (String) -> 
                     is CaptureState.Watching -> EyeIcon
                     is CaptureState.Disconnected -> UsbOffIcon
                 },
-                orbBg, orbFg, pulse = state is CaptureState.Watching, ringColor = scheme.primary,
+                orbBg, orbFg, pulse = state is CaptureState.Watching && state.packages.isNotEmpty(), ringColor = scheme.primary,
             )
             Column(Modifier.weight(1f)) {
                 Text(text.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = fg)

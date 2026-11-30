@@ -79,6 +79,19 @@ class NetworkTabTest {
     }
 
     @Test
+    fun `watching with no app prompts to pick one`() = onEdt {
+        withRig(NetRig().watching(emptyList())) { r ->
+            r.controller.sheet.app = null
+            val d = netScene(r, 700)
+            d.settle(r)
+            assertNotNull(d.node("Pick an app"), "the picker prompts for an app")
+            assertNotNull(d.node("Pick an app to watch"))
+            assertNull(d.node("Waiting for traffic"))
+            d.scene.close()
+        }
+    }
+
+    @Test
     fun `an update installs only from its button`() = onEdt {
         withRig(NetRig(CompanionStatus.Outdated)) { r ->
             r.controller.refreshCompanion()

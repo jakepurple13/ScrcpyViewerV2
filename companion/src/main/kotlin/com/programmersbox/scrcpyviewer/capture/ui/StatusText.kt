@@ -27,10 +27,11 @@ fun statusText(
     label: (String) -> String = { it },
 ): StatusText = when (s) {
     CaptureState.Idle -> StatusText("Not watching", "Start from the Network tab in Scrcpy Vwr on your computer.")
-    is CaptureState.Watching -> StatusText(
-        "Watching ${apps(s.packages.size)}",
-        "Sending to Scrcpy Vwr on ${s.computer} over USB",
-    )
+    is CaptureState.Watching -> if (s.packages.isEmpty()) {
+        StatusText("Ready", "Pick an app to watch in Scrcpy Vwr on ${s.computer}.")
+    } else {
+        StatusText("Watching ${apps(s.packages.size)}", "Sending to Scrcpy Vwr on ${s.computer} over USB")
+    }
     is CaptureState.Disconnected -> {
         val names = joinNames(s.packages.map(label))
         val verb = if (s.packages.size == 1) "uses" else "use"
@@ -39,6 +40,13 @@ fun statusText(
             "Lost Scrcpy Vwr at ${clock(s.at, zone)}. Watching stopped, so $names $verb the network normally again.",
         )
     }
+}
+
+/** The notification's title; its text is [text]'s body. */
+fun notificationTitle(s: CaptureState, text: StatusText): String = when (s) {
+    is CaptureState.Watching -> if (s.packages.isEmpty()) "Waiting for an app to watch" else "${text.title} for Scrcpy Vwr"
+    CaptureState.Idle -> "Waiting for Scrcpy Vwr"
+    is CaptureState.Disconnected -> text.title
 }
 
 /** "1 app", "2 apps". */

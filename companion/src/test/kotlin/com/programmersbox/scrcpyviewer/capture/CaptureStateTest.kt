@@ -26,6 +26,21 @@ class CaptureStateTest {
         )
     }
 
+    @Test fun startWithNoAppsWatchesWithoutAVpn() {
+        val s = reduce(CaptureState.Idle, ControlMessage.Start(emptyList(), "Mac"), now = 1)
+        assertEquals(CaptureState.Watching(emptyList(), "Mac", emptyMap()), s)
+        assertEquals(false, wantsVpn(s))
+    }
+
+    @Test fun updateFromNoAppsToOneWantsTheVpn() {
+        val empty = CaptureState.Watching(emptyList(), "Mac", emptyMap())
+        val s = reduce(empty, ControlMessage.Update(listOf("a")), now = 1)
+        assertEquals(CaptureState.Watching(listOf("a"), "Mac", mapOf("a" to 0)), s)
+        assertEquals(true, wantsVpn(s))
+        assertEquals(false, wantsVpn(reduce(s, ControlMessage.Update(emptyList()), now = 2)))
+        assertEquals(false, wantsVpn(CaptureState.Idle))
+    }
+
     @Test fun updateWhileIdleIsIgnored() {
         assertEquals(CaptureState.Idle, reduce(CaptureState.Idle, ControlMessage.Update(listOf("a")), now = 1))
     }

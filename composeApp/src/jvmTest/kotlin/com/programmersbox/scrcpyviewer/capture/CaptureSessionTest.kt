@@ -40,7 +40,8 @@ class CaptureSessionTest {
     private inner class FakeCompanion(
         /** Connections closed at once before one is served, like `adb forward` with no listener yet. */
         private val dropFirst: Int = 0,
-        private val onStart: (ControlMessage.Start) -> ControlMessage =
+        /** The reply to Start; null sends none. */
+        private val onStart: (ControlMessage.Start) -> ControlMessage? =
             { ControlMessage.Status("Watching", it.packages, it.packages.associateWith { 0 }) },
     ) {
         val server = ServerSocket(0, 5, loopback).also { closers += it }
@@ -85,7 +86,7 @@ class CaptureSessionTest {
         fun send(m: ControlMessage) = synchronized(this) { client?.getOutputStream()?.let { writeControl(it, m) } }
     }
 
-    private fun session(companion: FakeCompanion): CaptureSession {
+    private fun session(companion: FakeCompanion, startAckMs: Long = 10_000): CaptureSession {
         val adb = FakeAdb(log) { args ->
             if (args.contains("forward") && args.last().startsWith("localabstract:")) {
                 ProcessResult(0, "${companion.server.localPort}\n", "")
@@ -107,6 +108,7 @@ class CaptureSessionTest {
             ca = ca,
             scope = scope,
             onExchange = { exchanges[it.id] = it },
+            startAckMs = startAckMs,
         ).also { closers += AutoCloseable { runBlocking { it.stop() } } }
     }
 
@@ -225,6 +227,46 @@ class CaptureSessionTest {
         assertIs<SessionState.Failed>(failed)
         assertTrue("VPN" in failed.message, failed.message)
         waitFor("reverse removed") { log.lines.any { it.startsWith("adb -s R5CX reverse --remove tcp:8898") } }
+    }
+
+    @Test
+    fun idleWhileWatchingEndsTheSession() {
+        val companion = FakeCompanion()
+        val session = session(companion)
+        runBlocking { session.start(setOf("com.android.chrome"), "Mac") }
+        session.awaitState { it is SessionState.Watching }
+        companion.send(ControlMessage.Status("Idle", emptyList(), emptyMap()))
+        assertEquals(SessionState.Off("The phone stopped capture"), session.awaitState { it is SessionState.Off })
+        waitFor("reverse removed") { log.lines.any { it.startsWith("adb -s R5CX reverse --remove tcp:8898") } }
+    }
+
+    @Test
+    fun idleBeforeTheStartIsAnsweredIsIgnored() {
+        // A companion reports Idle right after Hello; that may arrive after Start went out.
+        val companion = FakeCompanion(onStart = { null })
+        val session = session(companion)
+        runBlocking { session.start(setOf("com.android.chrome"), "Mac") }
+        companion.send(ControlMessage.Status("Idle", emptyList(), emptyMap()))
+        companion.send(ControlMessage.Status("Watching", listOf("com.android.chrome"), emptyMap()))
+        assertEquals(SessionState.Watching(setOf("com.android.chrome")), session.awaitState { it !is SessionState.Starting })
+    }
+
+    @Test
+    fun noWatchingStatusInTimeFails() {
+        val companion = FakeCompanion(onStart = { null })
+        val session = session(companion, startAckMs = 300)
+        runBlocking { session.start(setOf("com.android.chrome"), "Mac") }
+        assertEquals(SessionState.Failed("The capture app didn't respond"), session.awaitState { it is SessionState.Failed })
+        waitFor("Stop sent") { ControlMessage.Stop in companion.received }
+        waitFor("reverse removed") { log.lines.any { it.startsWith("adb -s R5CX reverse --remove tcp:8898") } }
+    }
+
+    @Test
+    fun startWithNoAppsWatchesNothing() {
+        val companion = FakeCompanion()
+        val session = session(companion)
+        runBlocking { session.start(emptySet(), "Mac") }
+        assertEquals(SessionState.Watching(emptySet()), session.awaitState { it is SessionState.Watching })
     }
 
     @Test

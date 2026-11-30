@@ -11,7 +11,10 @@ sealed interface CaptureState {
     /** Not watching: no VPN, no relay. */
     data object Idle : CaptureState
 
-    /** VPN up for [packages], relaying to [computer]. [counts] holds requests seen per package. */
+    /**
+     * Watching [packages] for [computer]. [counts] holds requests seen per package. The VPN is up only while
+     * [packages] is not empty ([wantsVpn]): with none, the desktop has not picked an app yet.
+     */
     data class Watching(val packages: List<String>, val computer: String, val counts: Map<String, Int>) : CaptureState
 
     /** The desktop's heartbeats stopped at [at]; the VPN is down until a new Start. */
@@ -36,6 +39,9 @@ fun reduce(s: CaptureState, m: ControlMessage, now: Long): CaptureState = when (
     ControlMessage.Stop, ControlMessage.StoppedOnPhone -> CaptureState.Idle
     is ControlMessage.Hello, is ControlMessage.Heartbeat, is ControlMessage.Status -> s
 }
+
+/** Whether [s] needs the VPN. A VPN with no allowed app would route every app, so watching no app keeps it down. */
+fun wantsVpn(s: CaptureState): Boolean = s is CaptureState.Watching && s.packages.isNotEmpty()
 
 /** The heartbeat watchdog expired: stop watching but remember what was watched. */
 fun expire(s: CaptureState, now: Long): CaptureState = when (s) {
