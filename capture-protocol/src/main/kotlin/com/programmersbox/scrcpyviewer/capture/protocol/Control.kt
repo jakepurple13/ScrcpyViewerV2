@@ -17,7 +17,14 @@ sealed interface ControlMessage {
      * the desktop drops relayed connections without it, so other apps on the phone can't use the desktop's relay port.
      */
     @Serializable @SerialName("Start")
-    data class Start(val packages: List<String>, val computerName: String, val token: String = "") : ControlMessage
+    data class Start(
+        val packages: List<String>,
+        val computerName: String,
+        val token: String = "",
+        val mode: CaptureMode = CaptureMode.Picked,
+        val blockQuic: Boolean = true,
+        val ipv6Upstream: Boolean = false,
+    ) : ControlMessage
 
     @Serializable @SerialName("Update")
     data class Update(val packages: List<String>) : ControlMessage
@@ -29,11 +36,23 @@ sealed interface ControlMessage {
     data class Heartbeat(val at: Long) : ControlMessage
 
     @Serializable @SerialName("Status")
-    data class Status(val state: String, val packages: List<String>, val counts: Map<String, Int>) : ControlMessage
+    data class Status(
+        val state: String,
+        val packages: List<String>,
+        val counts: Map<String, Int>,
+        /** "off" | "automatic" | "strict:<host>"; null when unknown. */
+        val privateDns: String? = null,
+        /** False on devices without a supported ABI for the tunnel. */
+        val tunnelAvailable: Boolean = true,
+    ) : ControlMessage
 
     @Serializable @SerialName("StoppedOnPhone")
     data object StoppedOnPhone : ControlMessage
 }
+
+/** Which apps the companion captures: only the picked packages, or every app. */
+@Serializable
+enum class CaptureMode { Picked, All }
 
 // Default discriminator key is "type"; encodeToString emits it first.
 private val json = Json { ignoreUnknownKeys = true }
