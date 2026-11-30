@@ -27,6 +27,14 @@ private val valueToken = Regex("""^(-?)([a-z]+)([~=]?):(.*)$""")
 private val keyRest = Regex("""^[a-z]*([~=]?):""")
 private const val MAX_SUGGESTIONS = 7
 
+/** A saved report's keys in suggestion order: the live keys with `buffer:` after `level:`. */
+private val reportKeys: Map<String, String> = buildMap {
+    for ((k, d) in LogcatQuery.KEYS) {
+        put(k, d)
+        if (k == "level") put(LogcatQuery.BUFFER_KEY, LogcatQuery.BUFFER_DESCRIPTION)
+    }
+}
+
 /**
  * Up to 7 suggestions for the token at [caret], matched on its part before the caret. Without a `:` it lists
  * matching keys (inserting `key:`, keeping a leading `-`); after `key:` it lists matching values (inserting the
@@ -54,11 +62,8 @@ fun suggest(text: String, caret: Int, ctx: SuggestionContext): List<Suggestion> 
         val rest = keyRest.find(after)
         val end = rest?.let { caret + it.value.length } ?: tokenEnd
         val op = rest?.groupValues?.get(1).orEmpty()
-        val keys = if (ctx.buffers == null) {
-            LogcatQuery.KEYS
-        } else {
-            LogcatQuery.KEYS + (LogcatQuery.BUFFER_KEY to LogcatQuery.BUFFER_DESCRIPTION)
-        }
+        // In a report `buffer:` goes right after `level:`, inside the 7 an empty token lists.
+        val keys = if (ctx.buffers == null) LogcatQuery.KEYS else reportKeys
         return keys.filter { it.key.startsWith(word, ignoreCase = true) }.map { (k, d) ->
             Suggestion(neg + k + ":", d, start, end, neg + k + op + ":")
         }.take(MAX_SUGGESTIONS)

@@ -2,6 +2,11 @@ package com.programmersbox.scrcpyviewer.bugreport
 
 import com.programmersbox.scrcpyviewer.logcat.LogLevel
 import com.programmersbox.scrcpyviewer.logcat.LogcatQuery
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import java.nio.file.Path
 import java.time.LocalDateTime
@@ -9,8 +14,10 @@ import java.time.ZoneId
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.measureTimedValue
 
 class ReportLogTest {
@@ -123,8 +130,8 @@ class ReportLogTest {
         }
     }
 
-    @Test
-    fun compactIndex() = runTest {
+    /** A report of 300,000 synthetic lines over 50 tags, one in 1,000 saying "timeout". */
+    private fun bigReport(): String {
         val sb = StringBuilder("== dumpstate: 2026-11-30 11:42:07\n\n")
         sb.append("------ SYSTEM LOG (logcat -v threadtime -v printable -v uid -d *:v) ------\n")
         sb.append("--------- beginning of main\n")
@@ -132,10 +139,15 @@ class ReportLogTest {
             val s = (i / 1000) % 60
             sb.append("11-30 11:").append("%02d:%02d".format(i / 60_000, s)).append(".000  1000 ")
                 .append(1000 + i % 500).append(' ').append(1000 + i % 500).append(" I Tag").append(i % 50)
-                .append(": synthetic message number ").append(i).append('\n')
+                .append(": synthetic message number ").append(i).append(if (i % 1000 == 7) " timeout" else "").append('\n')
         }
         sb.append("------ 0.050s was the duration of 'SYSTEM LOG' ------\n")
-        BugReportFile.open(zip(sb.toString()), cache).use { f ->
+        return sb.toString()
+    }
+
+    @Test
+    fun compactIndex() = runTest {
+        BugReportFile.open(zip(bigReport()), cache).use { f ->
             val (log, took) = measureTimedValue { ReportLog.build(f) }
             log.use {
                 println("compactIndex: built 300000 lines in $took, indexBytes=${it.indexBytes}")
@@ -143,6 +155,39 @@ class ReportLogTest {
                 assertTrue(it.indexBytes < 16L * 1024 * 1024, "indexBytes ${it.indexBytes}")
                 assertEquals("synthetic message number 299999", it.line(it.size - 1).message)
             }
+        }
+    }
+
+    @Test
+    fun textFilterOver300kLinesIsQuick(): Unit = runBlocking {
+        BugReportFile.open(zip(bigReport()), cache).use { f ->
+            ReportLog.build(f).use { log ->
+                val q = LogcatQuery.parse("message:timeout", reportKeys = true)
+                log.filter(q, null, "") // warm up the JIT and the page cache
+                val (hits, took) = measureTimedValue { log.filter(q, null, "") }
+                val (searched, searchTook) = measureTimedValue { log.filter(LogcatQuery.parse("", reportKeys = true), null, "TIMEOUT") }
+                println("textFilterOver300kLinesIsQuick: message:timeout in $took, search in $searchTook")
+                assertEquals(300, hits.size)
+                assertEquals(hits.toList(), searched.toList())
+                assertTrue(took < 3.seconds, "message:timeout took $took")
+                assertTrue(searchTook < 3.seconds, "search took $searchTook")
+            }
+        }
+    }
+
+    @Test
+    fun filterOnAClosedLogIsCancelledNotAnIoError(): Unit = runBlocking {
+        BugReportFile.open(zip(bigReport()), cache).use { f ->
+            val log = ReportLog.build(f)
+            val q = LogcatQuery.parse("message:timeout", reportKeys = true)
+            // Closed mid-filter: the filter stops as cancelled.
+            val running = async(Dispatchers.Default) { log.filter(q, null, "") }
+            delay(20)
+            log.close()
+            val e = runCatching { running.await() }.exceptionOrNull()
+            assertTrue(e is CancellationException, "mid-filter close: $e")
+            // Already closed: the same.
+            assertFailsWith<CancellationException> { log.filter(q, null, "") }
         }
     }
 }

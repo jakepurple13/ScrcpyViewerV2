@@ -284,7 +284,7 @@ private fun StatusIcon(icon: ImageVector, description: String, checked: Boolean?
  * (500 ms).
  */
 @Composable
-private fun LevelMix(
+internal fun LevelMix(
     counts: Map<LogLevel, Int>,
     total: Int,
     motion: Boolean,

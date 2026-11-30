@@ -1,0 +1,633 @@
+package com.programmersbox.scrcpyviewer.ui.bugreport
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.LocalScrollbarStyle
+import androidx.compose.foundation.VerticalScrollbar
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollbarAdapter
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LookaheadScope
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.programmersbox.scrcpyviewer.Os
+import com.programmersbox.scrcpyviewer.bugreport.ReportLog
+import com.programmersbox.scrcpyviewer.bugreport.sections.CrashEvent
+import com.programmersbox.scrcpyviewer.logcat.LogLevel
+import com.programmersbox.scrcpyviewer.logcat.LogcatEntry
+import com.programmersbox.scrcpyviewer.logcat.LogcatLine
+import com.programmersbox.scrcpyviewer.logcat.LogcatQuery
+import com.programmersbox.scrcpyviewer.logcat.SuggestionContext
+import com.programmersbox.scrcpyviewer.logcat.queryTerms
+import com.programmersbox.scrcpyviewer.logcat.withTerm
+import com.programmersbox.scrcpyviewer.ui.common.FlipNotingPolicy
+import com.programmersbox.scrcpyviewer.ui.common.LayoutFlips
+import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
+import com.programmersbox.scrcpyviewer.ui.common.flipGliding
+import com.programmersbox.scrcpyviewer.ui.common.glideOnFlip
+import com.programmersbox.scrcpyviewer.ui.common.layoutFraction
+import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
+import com.programmersbox.scrcpyviewer.ui.common.resizing
+import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LevelMix
+import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatColors
+import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatColumns
+import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatFilterField
+import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatFilterFocus
+import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatFilterSource
+import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatHeader
+import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatItem
+import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatKey
+import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatLineRow
+import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatRowActions
+import com.programmersbox.scrcpyviewer.ui.mirror.logcat.logcatKeyAction
+import com.programmersbox.scrcpyviewer.ui.theme.FilterChip
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import java.awt.datatransfer.StringSelection
+
+/** What a filter run depends on. */
+private data class FilterInputs(val query: String, val mine: String?, val search: String)
+
+/**
+ * A saved report's Logcat section: the filter text ([query], parsed with the report's `buffer:` key), the app
+ * `package:mine` means ([mine]) and the window's search ([search], which narrows the list too). Each change filters
+ * [log] again off the UI thread, cancelling the run before it; [shown] and [levelCounts] hold the last result. Lives
+ * as long as its report window; [close] stops a running filter and waits for it, before the log closes.
+ */
+@Stable
+class ReportLogcatState(
+    private val log: ReportLog,
+    scope: CoroutineScope,
+    initialQuery: String?,
+    initialMine: String?,
+    initialSearch: String = "",
+) : LogcatFilterSource, AutoCloseable {
+    private val inputs = MutableStateFlow(FilterInputs(initialQuery.orEmpty(), initialMine, initialSearch.trim()))
+
+    private var queryText by mutableStateOf(initialQuery.orEmpty())
+
+    override var parsed: LogcatQuery by mutableStateOf(LogcatQuery.parse(initialQuery.orEmpty(), reportKeys = true))
+        private set
+
+    override var query: String
+        get() = queryText
+        set(value) {
+            queryText = value
+            parsed = parse(value)
+            inputs.update { it.copy(query = value) }
+        }
+
+    private var mineState by mutableStateOf(initialMine)
+
+    /** The package `package:mine` stands for; picked from the report's [packages]. */
+    var mine: String?
+        get() = mineState
+        set(value) {
+            mineState = value
+            inputs.update { it.copy(mine = value) }
+        }
+
+    private var searchState by mutableStateOf(initialSearch)
+
+    /** "Search whole report": rows must contain it too (in tag, message or trace), and it is highlighted. */
+    var search: String
+        get() = searchState
+        set(value) {
+            searchState = value
+            inputs.update { it.copy(search = value.trim()) }
+        }
+
+    override fun parse(text: String): LogcatQuery = LogcatQuery.parse(text, reportKeys = true)
+
+    /** Every entry in the report. */
+    val total: Int get() = log.size
+
+    /** The report's packages, sorted, for the "mine =" menu. */
+    val packages: List<String> = log.packages.sorted()
+
+    private val processes: Set<String> by lazy { (0 until log.size).mapNotNullTo(HashSet()) { log.process(it) } }
+
+    override val suggestionContext: SuggestionContext
+        get() = SuggestionContext(log.tags, log.packages, processes, mineState, LogcatQuery.BUFFER_VALUES.toSet())
+
+    private val unfiltered = initialQuery.isNullOrBlank() && initialSearch.isBlank()
+
+    private val _shown = MutableStateFlow(if (unfiltered) IntArray(log.size) { it } else IntArray(0))
+
+    /** Indexes into the log of the entries that pass the filter and the search, in time order. */
+    val shown: StateFlow<IntArray> = _shown.asStateFlow()
+
+    private val _levelCounts = MutableStateFlow(countLevels(_shown.value))
+
+    /** Entries in [shown] per level. */
+    val levelCounts: StateFlow<Map<LogLevel, Int>> = _levelCounts.asStateFlow()
+
+    private val _settled = MutableStateFlow(unfiltered)
+
+    /** True while [shown] is the result for the current inputs (false while a filter runs). */
+    val settled: StateFlow<Boolean> = _settled.asStateFlow()
+
+    /** Entries whose trace fold the user flipped from the default (crashes open, others folded), by index. */
+    internal val traceFlips = mutableStateMapOf<Int, Boolean>()
+
+    private val job = scope.launch(Dispatchers.Default) {
+        inputs.collectLatest { (q, m, s) ->
+            _settled.value = false
+            val result = try {
+                log.filter(parse(q), m, s)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // An unreadable file leaves the last result in place.
+                return@collectLatest
+            }
+            _levelCounts.value = countLevels(result)
+            _shown.value = result
+            _settled.value = true
+        }
+    }
+
+    /** Adds [term] to the query (a `level:` term replaces the one there). */
+    fun addTerm(term: String) {
+        query = withTerm(query, term, true)
+    }
+
+    internal fun flipTrace(i: Int) {
+        traceFlips[i] = traceFlips[i] != true
+    }
+
+    private val rows = object : LinkedHashMap<Int, LogcatItem.Line>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, LogcatItem.Line>?) = size > ROW_CACHE
+    }
+
+    /** Entry [i] as a list row, its text read from disk; the last [ROW_CACHE] rows stay cached. */
+    internal fun row(i: Int): LogcatItem.Line {
+        synchronized(rows) { rows[i] }?.let { return it }
+        val entry = try {
+            log.entry(i)
+        } catch (e: Exception) {
+            LogcatEntry(i.toLong(), LogcatLine("", "", log.pid(i), log.tid(i), log.level(i), log.tag(i), ""), log.timeMillis(i))
+        }
+        val row = LogcatItem.Line(entry, log.pkg(i), log.process(i))
+        synchronized(rows) { rows[i] = row }
+        return row
+    }
+
+    private fun countLevels(indexes: IntArray): Map<LogLevel, Int> {
+        val counts = IntArray(LogLevel.entries.size)
+        for (i in indexes) counts[log.level(i).ordinal]++
+        return LogLevel.entries.filter { counts[it.ordinal] > 0 }.associateWith { counts[it.ordinal] }
+    }
+
+    /** Stops a running filter and waits for it to end, so the log can close under no reader. */
+    override fun close() {
+        job.cancel()
+        runBlocking { job.join() }
+    }
+}
+
+/** How many rows [ReportLogcatState.row] keeps read. */
+private const val ROW_CACHE = 512
+
+/**
+ * The package `package:mine` starts on: the app of the newest crash (of [crashes]) that names a package, else
+ * null.
+ */
+internal fun startingMine(crashes: List<CrashEvent>): String? =
+    crashes.sortedByDescending { it.at }.firstOrNull { packageName.matches(it.pkg) }?.pkg
+
+private val packageName = Regex("""^[A-Za-z]\w*(\.[A-Za-z_]\w*)+$""")
+
+/**
+ * Section widths the row columns change at. With the sidebar beside it the section is about 800 dp in a 1000 dp
+ * window, 524 at 700, 376 at 520 and 295 at 360. The live tab's columns are fixed widths, so each one hides where it
+ * would leave the message under about 150 dp: Package first, then (with the time and tag columns narrowed) PID-TID,
+ * then rows take two lines as in the live tab.
+ */
+private val PackageMinSection = 700.dp
+private val IdsMinSection = 490.dp
+private val StackBelow = 420.dp
+
+/** How the rows are laid out at a section width; a change of shape glides. */
+private data class RowShape(val pkg: Boolean, val ids: Boolean, val squeezed: Boolean, val stacked: Boolean)
+
+private fun rowShape(sectionWidth: Dp): RowShape {
+    val stacked = sectionWidth < StackBelow
+    return RowShape(
+        pkg = sectionWidth >= PackageMinSection,
+        ids = sectionWidth >= IdsMinSection,
+        squeezed = sectionWidth < PackageMinSection && !stacked,
+        stacked = stacked,
+    )
+}
+
+/**
+ * A saved report's Logcat: the filter field with its chips and the "mine =" menu, the log, and a status bar with
+ * "X of Y lines" and the level bar. Same field, rows and colors as the live Logcat tab; no Play, Live dot or Clear.
+ * Package hides when the section is under 700 dp, PID-TID under 490 (the time and tag narrowing first), and rows
+ * take two lines under 420 dp. A tag or package click adds it to the filter (Alt-click hides it) and says so through [toast]. ⌘F (Ctrl+F) focuses
+ * the filter, ⌘K (Ctrl+K) clears it.
+ */
+@Composable
+fun ReportLogcatScreen(
+    state: ReportLogcatState,
+    toast: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    motion: Boolean = !LocalReduceMotion.current,
+    isMac: Boolean = Os.isMac,
+) {
+    val filterFocus = remember { LogcatFilterFocus() }
+    val rootFocus = remember { FocusRequester() }
+    BoxWithConstraints(
+        modifier.fillMaxSize()
+            // Keys reach the section with focus anywhere in it. A press in it takes focus (before a control under
+            // the press takes its own), unless the filter already has it; showing the section takes none, so the
+            // window's search keeps focus after Enter jumps here.
+            .pointerInput(rootFocus, filterFocus) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    if (!filterFocus.focused) runCatching { rootFocus.requestFocus() }
+                }
+            }
+            .onPreviewKeyEvent { event ->
+                when (logcatKeyAction(event, isMac, inField = filterFocus.focused)) {
+                    LogcatKey.FocusFilter -> filterFocus.focusAndSelectAll()
+                    LogcatKey.Clear -> state.query = ""
+                    LogcatKey.TogglePlay, null -> return@onPreviewKeyEvent false
+                }
+                true
+            }
+            .focusRequester(rootFocus)
+            .focusable(),
+    ) {
+        val sectionWidth = maxWidth
+        Column(Modifier.fillMaxSize()) {
+            Column(
+                Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                LogcatFilterField(state, motion, Modifier.fillMaxWidth(), filterFocus)
+                ReportChips(state, motion)
+            }
+            ReportLogList(state, sectionWidth, motion, toast, Modifier.weight(1f).fillMaxWidth())
+            ReportLogcatStatusBar(state, motion)
+        }
+    }
+}
+
+/** Columns for rows of [shape]; each switch glides on the layout spring with [motion] (see [rowShape]). */
+@Composable
+private fun rememberReportColumns(shape: RowShape, motion: Boolean): LogcatColumns {
+    val glide = motion && !LocalReduceMotion.current
+    val ids = layoutFraction(shape.ids, glide)
+    val pkgs = layoutFraction(shape.pkg, glide)
+    val squeeze = layoutFraction(shape.squeezed, glide)
+    val narrow = layoutFraction(!shape.pkg, glide)
+    val stack = layoutFraction(shape.stacked, glide)
+    return remember(shape.squeezed, ids, pkgs, squeeze, narrow, stack) {
+        LogcatColumns(shape.squeezed, ids, squeeze, narrow, stack, pkgs)
+    }
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun ReportLogList(
+    state: ReportLogcatState,
+    sectionWidth: Dp,
+    motion: Boolean,
+    toast: (String) -> Unit,
+    modifier: Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val shown by state.shown.collectAsState()
+    val settled by state.settled.collectAsState()
+    val shape = rowShape(sectionWidth)
+    val columns = rememberReportColumns(shape, motion)
+    val parsed = state.parsed
+    val search = state.search.trim()
+    val words = remember(parsed, search) { if (search.isEmpty()) parsed.highlightWords else parsed.highlightWords + search }
+    val mine = state.mine
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    val actions = remember(state, clipboard, scope, toast) {
+        LogcatRowActions(
+            filter = { key, value, exclude ->
+                val v = if (value.any { it.isWhitespace() || it == '"' || it == '|' }) "\"${value.replace("\"", "")}\"" else value
+                state.addTerm("${if (exclude) "-" else ""}$key:$v")
+                toast(if (exclude) "Hiding $value" else "Filtering to $value")
+            },
+            toggle = { state.flipTrace(it.toInt()) },
+            copyFrame = { loc ->
+                scope.launch {
+                    runCatching { clipboard.setClipEntry(ClipEntry(StringSelection(loc))) }
+                    toast("Copied $loc")
+                }
+            },
+        )
+    }
+    val listState = rememberLazyListState()
+    // While the window is dragged, rows land at their new places in the same frame; a frame after it stops, filter
+    // changes glide again. Also off while rows glide to a new shape, so rows below follow a growing row.
+    val placementOff = resizing(sectionWidth) || flipGliding(shape)
+    val onSurface = scheme.onSurface
+    val barStyle = LocalScrollbarStyle.current.copy(
+        thickness = 10.dp,
+        unhoverColor = onSurface.copy(alpha = 0.38f),
+        hoverColor = onSurface.copy(alpha = 0.7f),
+    )
+    Column(modifier.background(scheme.surfaceContainerLowest)) {
+        LogcatHeader(columns)
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            SelectionContainer(Modifier.fillMaxSize()) {
+                LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(vertical = 4.dp)) {
+                    items(shown.size, key = { shown[it] }, contentType = { 0 }) { k ->
+                        val i = shown[k]
+                        val item = remember(i) { state.row(i) }
+                        val crash = item.entry.isCrash
+                        val expanded = if (state.traceFlips[i] == true) !crash else crash
+                        Box(
+                            Modifier.animateItem(
+                                fadeInSpec = if (motion) tween(240) else null,
+                                placementSpec = if (motion && !placementOff) layoutSpring() else null,
+                                fadeOutSpec = if (motion) tween(240) else null,
+                            ),
+                        ) {
+                            LogcatLineRow(item, columns, words, wrap = false, expanded, mine, flash = false, motion, actions)
+                        }
+                    }
+                }
+            }
+            VerticalScrollbar(rememberScrollbarAdapter(listState), Modifier.align(Alignment.CenterEnd).fillMaxHeight(), style = barStyle)
+            EmptyMessage(settled && shown.isEmpty() && (state.query.isNotBlank() || search.isNotEmpty()), motion)
+        }
+    }
+}
+
+/** "No lines match this filter.", fading in (250 ms). */
+@Composable
+private fun BoxScope.EmptyMessage(visible: Boolean, motion: Boolean) {
+    AnimatedVisibility(
+        visible,
+        Modifier.align(Alignment.Center).padding(20.dp),
+        enter = if (motion) fadeIn(tween(250)) else EnterTransition.None,
+        exit = if (motion) fadeOut(tween(200)) else ExitTransition.None,
+    ) {
+        Text(
+            "No lines match this filter.",
+            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 19.5.sp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+private val Chips = listOf("Picked app" to "package:mine", "Warnings and up" to "level:warn", "Crashes" to "is:crash")
+
+/**
+ * Picked app, Warnings and up, Crashes (each checked while its term is in the query, and toggling it), then the
+ * "mine =" menu, wrapping onto more lines when they don't fit. When the lines break differently each glides to its
+ * new place and the height follows, on the layout spring; a resize that keeps the lines lands at once.
+ */
+@Composable
+private fun ReportChips(state: ReportLogcatState, motion: Boolean) {
+    val terms = queryTerms(state.query)
+    val glide = motion && !LocalReduceMotion.current
+    val flips = remember { LayoutFlips() }
+    LookaheadScope {
+        Layout(
+            content = {
+                for ((label, term) in Chips) {
+                    val on = term in terms
+                    Box(Modifier.glideOnFlip(this@LookaheadScope, flips, enabled = glide)) {
+                        FilterChip(
+                            selected = on,
+                            onClick = { state.query = withTerm(state.query, term, !on) },
+                            label = { Text(label, maxLines = 1) },
+                            motion = motion,
+                        )
+                    }
+                }
+                Box(Modifier.glideOnFlip(this@LookaheadScope, flips, enabled = glide)) { MineMenu(state, motion) }
+            },
+            modifier = Modifier.fillMaxWidth().glideOnFlip(this, flips, enabled = glide),
+            measurePolicy = remember(flips) { ChipFlowPolicy(flips) },
+        )
+    }
+}
+
+/** Rows like `FlowRow`: start-aligned, 6 dp apart, each item centred in its row; notes the breaks for the glide. */
+private class ChipFlowPolicy(flips: LayoutFlips) : FlipNotingPolicy(flips) {
+    override fun MeasureScope.measure(measurables: List<Measurable>, constraints: Constraints): MeasureResult {
+        val gap = 6.dp.roundToPx()
+        val placeables = measurables.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
+        val maxWidth = if (constraints.hasBoundedWidth) constraints.maxWidth else Int.MAX_VALUE
+        val starts = mutableListOf(0)
+        var used = 0
+        placeables.forEachIndexed { i, p ->
+            if (i > starts.last() && used + gap + p.width > maxWidth) {
+                starts += i
+                used = p.width
+            } else {
+                used += if (i == starts.last()) p.width else gap + p.width
+            }
+        }
+        noteShape(starts.toList())
+        val rows = starts.mapIndexed { r, from -> from until (starts.getOrNull(r + 1) ?: placeables.size) }
+        val heights = rows.map { row -> row.maxOf { placeables[it].height } }
+        val width = if (constraints.hasBoundedWidth) maxWidth else rows.maxOf { row -> row.sumOf { placeables[it].width } + gap * (row.count() - 1) }
+        val height = heights.sum() + gap * (rows.size - 1)
+        return layout(width, constraints.constrainHeight(height)) {
+            var y = 0
+            rows.forEachIndexed { r, row ->
+                var x = 0
+                row.forEach { i ->
+                    val p = placeables[i]
+                    p.placeRelative(x, y + Alignment.CenterVertically.align(p.height, heights[r]))
+                    x += p.width + gap
+                }
+                y += heights[r] + gap
+            }
+        }
+    }
+}
+
+private val MineShape = RoundedCornerShape(6.dp)
+
+/** "mine = <package> ▾" ("Pick an app ▾" before one is picked), opening a menu of the report's packages. */
+@Composable
+private fun MineMenu(state: ReportLogcatState, motion: Boolean) {
+    val scheme = MaterialTheme.colorScheme
+    var open by remember { mutableStateOf(false) }
+    val mine = state.mine
+    Box {
+        Row(
+            Modifier.clip(MineShape).clickable(role = Role.Button) { open = true }.padding(horizontal = 6.dp, vertical = 4.dp)
+                .semantics { contentDescription = if (mine == null) "Pick an app" else "mine = $mine" },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            AnimatedContent(
+                mine,
+                transitionSpec = {
+                    // The label's width change rides the layout spring; under reduced motion it lands at once.
+                    if (motion) {
+                        fadeIn(tween(220, delayMillis = 60)).togetherWith(fadeOut(tween(120)))
+                            .using(SizeTransform(clip = false) { _, _ -> layoutSpring() })
+                    } else {
+                        EnterTransition.None.togetherWith(ExitTransition.None).using(SizeTransform(clip = false) { _, _ -> snap() })
+                    }
+                },
+            ) { pkg ->
+                val style = MaterialTheme.typography.bodySmall
+                if (pkg == null) {
+                    Text("Pick an app", style = style, color = scheme.onSurfaceVariant, maxLines = 1)
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(6.dp).background(LogcatColors.level(LogLevel.Info).first, CircleShape))
+                        Spacer(Modifier.width(6.dp))
+                        Text("mine =", style = style, color = scheme.onSurfaceVariant, maxLines = 1)
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            pkg,
+                            Modifier.widthIn(max = 260.dp),
+                            style = style.copy(fontFamily = FontFamily.Monospace, fontSize = 11.5.sp),
+                            color = scheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+            Icon(Icons.Filled.ArrowDropDown, contentDescription = null, Modifier.size(18.dp), tint = scheme.onSurfaceVariant)
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            for (p in state.packages) {
+                DropdownMenuItem(
+                    text = { Text(p, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), maxLines = 1) },
+                    onClick = {
+                        open = false
+                        state.mine = p
+                    },
+                    leadingIcon = {
+                        Box(Modifier.size(18.dp)) { if (p == mine) Icon(Icons.Filled.Check, contentDescription = null, Modifier.size(18.dp)) }
+                    },
+                )
+            }
+        }
+    }
+}
+
+/** "X of Y lines" (X tweens to each new count, 300 ms) and the bar of the shown lines by level. */
+@Composable
+private fun ReportLogcatStatusBar(state: ReportLogcatState, motion: Boolean) {
+    val scheme = MaterialTheme.colorScheme
+    val counts by state.levelCounts.collectAsState()
+    val shown = counts.values.sum()
+    val x by animateIntAsState(shown, if (motion) tween(300) else snap())
+    Row(
+        Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            buildAnnotatedString {
+                val num = SpanStyle(color = scheme.onSurface, fontWeight = FontWeight.Medium)
+                withStyle(num) { append("%,d".format(x)) }
+                append(" of ")
+                withStyle(num) { append("%,d".format(state.total)) }
+                append(" lines")
+            },
+            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+            color = scheme.onSurfaceVariant,
+            maxLines = 1,
+            softWrap = false,
+        )
+        Spacer(Modifier.width(12.dp))
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+            LevelMix(counts, shown, motion, Modifier.widthIn(max = 220.dp).fillMaxWidth())
+        }
+    }
+}

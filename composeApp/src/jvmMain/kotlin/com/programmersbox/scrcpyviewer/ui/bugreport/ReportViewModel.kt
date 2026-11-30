@@ -82,6 +82,7 @@ class ReportViewModel(
     // Each opened handle is either kept here (and closed by close()) or, opened after close(), closed at once.
     private var file: BugReportFile? = null
     private var builtLog: ReportLog? = null
+    private var logcatState: ReportLogcatState? = null
     private var log: Deferred<ReportLog>? = null
     private val sections = HashMap<ReportSection, MutableStateFlow<SectionState<*>>>()
 
@@ -104,6 +105,7 @@ class ReportViewModel(
         set(value) {
             searchText = value
             searchQuery.value = value
+            synchronized(lock) { logcatState }?.search = value
         }
 
     private val _searchCounts = MutableStateFlow<Map<ReportSection, Int>>(emptyMap())
@@ -170,8 +172,24 @@ class ReportViewModel(
 
     /** Shows [section]; with a [logcatQuery], Logcat opens filtered to it. */
     fun go(section: ReportSection, logcatQuery: String? = null) {
-        if (logcatQuery != null) pendingLogcatQuery = logcatQuery
+        if (logcatQuery != null) {
+            val shown = synchronized(lock) { logcatState }
+            if (shown != null) shown.query = logcatQuery else pendingLogcatQuery = logcatQuery
+        }
         selected = section
+    }
+
+    /**
+     * The Logcat section's filter state over [log], made the first time Logcat shows and kept with the window: it
+     * starts on [pendingLogcatQuery] (then cleared), the window's [search], and `mine` on the newest crash's app.
+     */
+    fun logcat(log: ReportLog): ReportLogcatState = synchronized(lock) {
+        logcatState ?: run {
+            val crashes = (_state.value as? ReportState.Ready)?.crashes.orEmpty()
+            val query = pendingLogcatQuery
+            pendingLogcatQuery = null
+            ReportLogcatState(log, scope, query, startingMine(crashes), searchText).also { logcatState = it }
+        }
     }
 
     /** [s]'s data, parsed in the background the first time it is asked for. */
@@ -238,11 +256,13 @@ class ReportViewModel(
 
     /** Stops parsing and closes the report and its log; one still opening closes as soon as it is open. */
     override fun close() {
-        val (f, l) = synchronized(lock) {
+        val (f, l, lc) = synchronized(lock) {
             closed = true
-            file to builtLog
+            Triple(file, builtLog, logcatState)
         }
         scope.cancel()
+        // The filter stops and is waited for before its log closes under it.
+        lc?.close()
         l?.close()
         f?.close()
         // Files copied out for Show in Finder are temporary: they go with the window.

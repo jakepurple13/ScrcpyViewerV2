@@ -74,6 +74,7 @@ import com.programmersbox.scrcpyviewer.bugreport.BugReportCacheDir
 import com.programmersbox.scrcpyviewer.bugreport.BugReportWindows
 import com.programmersbox.scrcpyviewer.bugreport.OpenReport
 import com.programmersbox.scrcpyviewer.bugreport.RawTarget
+import com.programmersbox.scrcpyviewer.bugreport.ReportLog
 import com.programmersbox.scrcpyviewer.bugreport.ReportSection
 import com.programmersbox.scrcpyviewer.bugreport.ReportSource
 import com.programmersbox.scrcpyviewer.bugreport.sections.CrashSource
@@ -311,6 +312,21 @@ private fun ReadySection(
                 }
             },
         )
+        ReportSection.Logcat -> {
+            val sectionState by remember { vm.section(ReportSection.Logcat) }.collectAsState()
+            val log = (sectionState as? SectionState.Ready<*>)?.data as? ReportLog
+            if (log == null) {
+                SectionPlaceholder(section, sectionState)
+            } else {
+                val logcat = remember(log) { vm.logcat(log) }
+                ReportLogcatScreen(logcat, toast = { message ->
+                    scope.launch {
+                        snackbar?.currentSnackbarData?.dismiss()
+                        snackbar?.showSnackbar(message)
+                    }
+                })
+            }
+        }
         else -> {
             val sectionState by remember(section) { vm.section(section) }.collectAsState()
             val props = (sectionState as? SectionState.Ready<*>)?.data as? Map<*, *>

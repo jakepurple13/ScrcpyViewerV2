@@ -138,7 +138,7 @@ class LogcatController(
     private val maxEntries: Int = LOGCAT_MAX_ENTRIES,
     private val io: CoroutineContext = Dispatchers.IO,
     private val now: () -> LocalDateTime = LocalDateTime::now,
-) {
+) : LogcatFilterSource {
     var run by mutableStateOf(LogcatRun.NotStarted)
         private set
 
@@ -156,13 +156,13 @@ class LogcatController(
     var pausedAt by mutableStateOf<String?>(null)
         private set
 
-    var parsed by mutableStateOf(LogcatQuery.parse(""))
+    override var parsed by mutableStateOf(LogcatQuery.parse(""))
         private set
 
     private var queryText by mutableStateOf("")
 
     /** The filter text; setting it reparses [parsed]. */
-    var query: String
+    override var query: String
         get() = queryText
         set(value) {
             queryText = value
@@ -614,7 +614,7 @@ class LogcatController(
     internal var windowToast: ((String) -> Unit)? = null
 
     /** Tags (with line counts), packages and processes seen in the list, for autocomplete. */
-    fun suggestionContext(): SuggestionContext = SuggestionContext(
+    override val suggestionContext: SuggestionContext get() = SuggestionContext(
         // Counted as lines come and go, so this costs per tag, not per line, on every keystroke.
         tags = LinkedHashMap(tagCounts),
         packages = HashSet(packageCounts.keys),

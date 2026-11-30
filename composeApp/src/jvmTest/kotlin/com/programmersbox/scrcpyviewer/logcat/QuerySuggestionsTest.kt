@@ -136,4 +136,14 @@ class QuerySuggestionsTest {
         assertEquals(listOf("buffer:crash "), suggest("buffer:cr", 9, withBuffers).map { it.insert })
         assertEquals(emptyList(), suggest("buffer:cr", 9, ctx))
     }
+
+    @Test
+    fun emptyPrefixKeysListBufferInReportsOnly() {
+        val live = s("").map { it.insert }
+        assertEquals(listOf("tag:", "package:", "process:", "message:", "level:", "age:", "is:"), live)
+        val withBuffers = ctx.copy(buffers = setOf("main", "system", "crash", "events", "radio"))
+        val report = s("", withBuffers).map { it.insert }
+        assertEquals(7, report.size)
+        assertEquals("buffer:", report[report.indexOf("level:") + 1])
+    }
 }

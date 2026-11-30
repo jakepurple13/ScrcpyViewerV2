@@ -12,7 +12,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CancellationException
 import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 import java.io.RandomAccessFile
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -80,8 +84,9 @@ class ReportLog private constructor(
     fun line(i: Int): LogcatLine = parsed(readLines(offsets[i], 0).first(), i)
 
     /** Entry [i] with its folded stack trace, read from disk. */
-    fun entry(i: Int): LogcatEntry {
-        val lines = readLines(offsets[i], spans[i])
+    fun entry(i: Int): LogcatEntry = entryOf(readLines(offsets[i], spans[i]), i)
+
+    private fun entryOf(lines: List<String>, i: Int): LogcatEntry {
         val trace = lines.drop(1).mapNotNull { parseReportLine(it)?.message }
         return LogcatEntry(i.toLong(), parsed(lines.first(), i), times[i], trace)
     }
@@ -90,28 +95,95 @@ class ReportLog private constructor(
     private fun parsed(raw: String, i: Int): LogcatLine =
         parseReportLine(raw) ?: LogcatLine("", "", pids[i], tids[i], level(i), tag(i), raw)
 
+    @Volatile
+    private var closed = false
+
+    /** Entry indexes in file order, so a text filter reads the file front to back. */
+    private val byOffset: IntArray by lazy {
+        val n = size
+        if (n < (1 shl INDEX_BITS) && (offsets.maxOrNull() ?: 0L) < (1L shl (63 - INDEX_BITS))) {
+            val keys = LongArray(n) { (offsets[it] shl INDEX_BITS) or it.toLong() }
+            keys.sort()
+            IntArray(n) { (keys[it] and ((1L shl INDEX_BITS) - 1)).toInt() }
+        } else {
+            (0 until n).sortedBy { offsets[it] }.toIntArray()
+        }
+    }
+
     /**
      * Indexes of the entries passing [query] and containing [search] (in tag, message or trace, ignoring case),
      * in order. `age:` counts back from [takenAtMillis]. Text is read from disk only when a term or [search] needs
-     * it. Runs off the calling thread and checks for cancellation every 4,096 entries.
+     * it: each entry's own bytes, in file order, through one sliding window ([SpanReader]). Runs off the calling
+     * thread and checks for cancellation every 4,096 entries. Closing the log mid-run ends it with a
+     * [CancellationException], never an I/O error.
      */
     suspend fun filter(query: LogcatQuery, mine: String?, search: String): IntArray = withContext(Dispatchers.IO) {
         if (query.isEmpty && search.isEmpty()) return@withContext IntArray(size) { it }
         val needText = query.needsText || search.isNotEmpty()
-        val out = IntArray(size)
-        var n = 0
-        for (i in 0 until size) {
-            if (i % CANCEL_EVERY == 0) coroutineContext.ensureActive()
-            val e = if (needText) {
-                entry(i)
-            } else {
-                LogcatEntry(i.toLong(), LogcatLine("", "", pids[i], tids[i], level(i), tag(i), ""), times[i])
+        val keep = BooleanArray(size)
+        try {
+            val reader = if (needText) SpanReader(raf.channel) else null
+            for (k in 0 until size) {
+                if (k % CANCEL_EVERY == 0) {
+                    coroutineContext.ensureActive()
+                    if (closed) throw CancellationException(CLOSED)
+                }
+                val i = if (reader != null) byOffset[k] else k
+                val e = if (reader != null) {
+                    entryOf(reader.lines(offsets[i], spans[i]), i)
+                } else {
+                    LogcatEntry(i.toLong(), LogcatLine("", "", pids[i], tids[i], level(i), tag(i), ""), times[i])
+                }
+                if (!query.matches(e, info(i), mine, takenAtMillis)) continue
+                if (search.isNotEmpty() && !contains(e, search)) continue
+                keep[i] = true
             }
-            if (!query.matches(e, info(i), mine, takenAtMillis)) continue
-            if (search.isNotEmpty() && !contains(e, search)) continue
-            out[n++] = i
+        } catch (e: IOException) {
+            if (closed) throw CancellationException(CLOSED).apply { initCause(e) }
+            throw e
         }
-        out.copyOf(n)
+        val out = IntArray(keep.count { it })
+        var n = 0
+        for (i in keep.indices) if (keep[i]) out[n++] = i
+        out
+    }
+
+    /**
+     * Reads entries' lines with positional reads through a window of the file that moves only when an entry falls
+     * outside it, so entries asked for in file order cost one read per window, not one per entry. The window grows
+     * for an entry longer than it. One per filter run; not thread safe.
+     */
+    private class SpanReader(private val channel: FileChannel) {
+        private var buf = ByteArray(WINDOW)
+        private var bufStart = 0L
+        private var bufLen = 0
+        private val fileLen = channel.size()
+
+        /** Lines from [start] through the end of the line that holds byte `start + minLen`. */
+        fun lines(start: Long, minLen: Int): List<String> {
+            var need = minLen + 1L
+            while (true) {
+                if (start < bufStart || start + need > bufStart + bufLen) fill(start, need)
+                val off = (start - bufStart).toInt()
+                var i = off + minLen
+                while (i < bufLen && buf[i] != NEWLINE) i++
+                if (i < bufLen || bufStart + bufLen >= fileLen) {
+                    val end = minOf(i, bufLen).coerceAtLeast(off)
+                    return String(buf, off, end - off, Charsets.UTF_8).split('\n').map { it.removeSuffix("\r") }
+                }
+                need = bufStart + bufLen - start + LINE_GROW
+            }
+        }
+
+        private fun fill(start: Long, need: Long) {
+            if (buf.size < need) buf = ByteArray(maxOf(need, buf.size * 2L).coerceAtMost(Int.MAX_VALUE - 8L).toInt())
+            bufStart = start
+            val bb = ByteBuffer.wrap(buf)
+            while (bb.hasRemaining()) {
+                if (channel.read(bb, start + bb.position()) < 0) break
+            }
+            bufLen = bb.position()
+        }
     }
 
     private fun contains(e: LogcatEntry, s: String): Boolean =
@@ -126,7 +198,7 @@ class ReportLog private constructor(
             val head = ByteArray(minOf(minLen.toLong(), (raf.length() - start).coerceAtLeast(0)).toInt())
             raf.readFully(head)
             out.write(head)
-            val chunk = ByteArray(4096)
+            val chunk = ByteArray(512)
             while (true) {
                 val n = raf.read(chunk)
                 if (n <= 0) break
@@ -142,10 +214,17 @@ class ReportLog private constructor(
         return out.toString(Charsets.UTF_8).split('\n').map { it.removeSuffix("\r") }
     }
 
-    override fun close() = synchronized(raf) { raf.close() }
+    override fun close() {
+        closed = true
+        synchronized(raf) { raf.close() }
+    }
 
     companion object {
         private const val CANCEL_EVERY = 4_096
+        private const val WINDOW = 256 * 1024
+        private const val LINE_GROW = 4_096L
+        private const val NEWLINE = '\n'.code.toByte()
+        private const val CLOSED = "The report's log was closed"
 
         /** Reads the report's log sections into an index. Runs on the IO dispatcher and can be cancelled. */
         suspend fun build(file: BugReportFile): ReportLog = withContext(Dispatchers.IO) {

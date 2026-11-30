@@ -84,7 +84,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
-import com.programmersbox.scrcpyviewer.logcat.LogcatQuery
 import com.programmersbox.scrcpyviewer.logcat.QuerySpan
 import com.programmersbox.scrcpyviewer.logcat.SpanKind
 import com.programmersbox.scrcpyviewer.logcat.Suggestion
@@ -123,12 +122,12 @@ private class Shown(val items: List<Suggestion>, val start: Int, val keys: Boole
 /**
  * The filter field: the query in monospace with syntax colors, a clear button, autocomplete under the caret's token
  * (Up/Down move, Tab or Enter accepts, Esc closes) and the error hint, which opens under the field. The query text in
- * [controller] is the only state; chips and accepted suggestions edit it. [filterFocus] reports the field's focus to
- * the tab's keys and asks it to take focus with its text selected (⌘F).
+ * [controller] (the live tab, or a saved report's Logcat) is the only state; chips and accepted suggestions edit it.
+ * [filterFocus] reports the field's focus to the tab's keys and asks it to take focus with its text selected (⌘F).
  */
 @Composable
 internal fun LogcatFilterField(
-    controller: LogcatController,
+    controller: LogcatFilterSource,
     motion: Boolean,
     modifier: Modifier = Modifier,
     filterFocus: LogcatFilterFocus = remember { LogcatFilterFocus() },
@@ -153,7 +152,7 @@ internal fun LogcatFilterField(
             emptyList()
         } else {
             // Not observed: new lines shouldn't recompose the field; the list refreshes as the user types.
-            Snapshot.withoutReadObservation { suggest(shown.text, caret, controller.suggestionContext()) }
+            Snapshot.withoutReadObservation { suggest(shown.text, caret, controller.suggestionContext) }
         }
     }
     var selected by remember(suggestions) { mutableIntStateOf(0) }
@@ -205,7 +204,7 @@ internal fun LogcatFilterField(
         }
         VisualTransformation { t ->
             // The controller already parsed its query; parse here only for text it doesn't hold yet.
-            val spans = controller.parsed.takeIf { controller.query == t.text }?.spans ?: LogcatQuery.parse(t.text).spans
+            val spans = controller.parsed.takeIf { controller.query == t.text }?.spans ?: controller.parse(t.text).spans
             TransformedText(highlightQuery(t.text, spans, colorFor), OffsetMapping.Identity)
         }
     }
