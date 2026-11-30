@@ -99,27 +99,40 @@ import java.awt.datatransfer.StringSelection
 import kotlinx.coroutines.launch
 
 /** Watching (or stopped from the phone, keeping the list): the panel; otherwise the setup steps. */
-private fun showsPanel(session: SessionState) = session is SessionState.Watching || session == SessionState.StoppedOnPhone
+internal fun showsPanel(session: SessionState) = session is SessionState.Watching || session == SessionState.StoppedOnPhone
+
+/** What the sheet's Network tab shows. */
+private enum class SheetShows { Setup, Panel, Popped }
 
 /**
- * The Network tab in the sheet: the setup steps until capture runs, then the request panel. The two cross-fade, the
- * panel rising in. Its confirm dialogs (another VPN, Uninstall, Reinstall) show over either.
+ * The Network tab in the sheet: the setup steps until capture runs, then the request panel, or, while its view is in
+ * a window ([NetworkController.sheetAway]), the card listing the windows ([NetworkPoppedCard]). They cross-fade, the
+ * panel and card rising in. Its confirm dialogs (another VPN, Uninstall, Reinstall) show over any of them.
  */
 @Composable
 fun NetworkSheetTab(controller: NetworkController, sheetWidth: Dp, motion: Boolean) {
     val rise = 12
+    val shows = when {
+        !showsPanel(controller.session) -> SheetShows.Setup
+        controller.sheetAway -> SheetShows.Popped
+        else -> SheetShows.Panel
+    }
     AnimatedContent(
-        showsPanel(controller.session),
+        shows,
         Modifier.fillMaxSize(),
         transitionSpec = {
             when {
                 !motion -> EnterTransition.None togetherWith ExitTransition.None
-                targetState -> (fadeIn(tween(300, delayMillis = 60)) + slideInVertically(tween(300, easing = EmphasizedDecelerate)) { rise }) togetherWith fadeOut(tween(160))
+                targetState != SheetShows.Setup -> (fadeIn(tween(300, delayMillis = 60)) + slideInVertically(tween(300, easing = EmphasizedDecelerate)) { rise }) togetherWith fadeOut(tween(160))
                 else -> fadeIn(tween(300, delayMillis = 60)) togetherWith fadeOut(tween(160))
             }
         },
-    ) { panel ->
-        if (panel) NetworkPanel(controller, controller.sheet, sheetWidth, motion, inWindow = false) else NetworkSetup(controller, motion)
+    ) { s ->
+        when (s) {
+            SheetShows.Setup -> NetworkSetup(controller, motion)
+            SheetShows.Panel -> NetworkPanel(controller, controller.sheet, sheetWidth, motion, inWindow = false)
+            SheetShows.Popped -> NetworkPoppedCard(controller, motion)
+        }
     }
     NetworkConfirmDialog(controller)
 }

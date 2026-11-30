@@ -317,7 +317,8 @@ class NetworkController(
     }
 
     /**
-     * Opens a window. The first moves the sheet's view into it; later ones ("Watch another app") start empty.
+     * Opens a window. The first moves the sheet's view into it; later ones ("Watch another app") start on an app no
+     * view watches yet (debug builds first, then user apps), or on Pick an app when every listed app is watched.
      */
     fun popOut(): NetworkView {
         val w = NetworkView(nextId++).also(::hook)
@@ -325,14 +326,37 @@ class NetworkController(
             sheetAway = true
             w.copyFrom(sheet)
             sheet.reset()
+        } else {
+            val taken = watched()
+            w.app = apps().orEmpty().filter { it.packageName !in taken }
+                .sortedWith(compareBy({ !it.debuggable }, { it.system }))
+                .firstOrNull()
         }
         windows = windows + w
         watchedChanged()
         return w
     }
 
-    /** Put back: window [id]'s view replaces the sheet's, and the window closes. */
+    /**
+     * Whether Put back on window [id] loses nothing: the sheet shows the windows' card, no app, or the same app. Else
+     * the sheet's own app would silently leave the watched set.
+     */
+    fun canDock(id: Int): Boolean {
+        val w = windows.firstOrNull { it.id == id } ?: return false
+        return sheetAway || sheet.app == null || sheet.app == w.app
+    }
+
+    /** Brings window [id] to the front (its [NetworkView.raiseRequests] counts up). */
+    fun raise(id: Int) {
+        windows.firstOrNull { it.id == id }?.let { it.raiseRequests++ }
+    }
+
+    /**
+     * Put back: window [id]'s view replaces the sheet's, and the window closes; the other windows keep theirs. Does
+     * nothing unless [canDock].
+     */
     fun dock(id: Int) {
+        if (!canDock(id)) return
         val w = windows.firstOrNull { it.id == id } ?: return
         sheet.copyFrom(w)
         sheetAway = false

@@ -3,6 +3,7 @@ package com.programmersbox.scrcpyviewer.ui.mirror.network
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.programmersbox.scrcpyviewer.apps.DeviceApp
@@ -89,6 +90,10 @@ class NetworkView(val id: Int) {
     /** The selected exchange's id. */
     var selected by mutableStateOf<Long?>(null)
     var detailTab by mutableStateOf(DetailTab.Headers)
+
+    /** Counts [NetworkController.raise] calls; this view's own window comes to the front on each. */
+    var raiseRequests by mutableIntStateOf(0)
+        internal set
 
     /** Every stored exchange of [app], oldest first; frozen while [paused]. */
     var appRows by mutableStateOf<List<Exchange>>(emptyList())

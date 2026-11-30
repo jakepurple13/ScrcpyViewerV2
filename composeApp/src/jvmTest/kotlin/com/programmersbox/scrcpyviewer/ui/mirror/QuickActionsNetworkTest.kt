@@ -71,4 +71,13 @@ class QuickActionsNetworkTest {
     }
 
     private val Int.androidxDp get() = androidx.compose.ui.unit.Dp(toFloat())
+
+    @Test
+    fun `the Network segment shows the window icon while a window is out`() {
+        assertFalse(qa.uiState.networkPopped)
+        val w = rig.controller.popOut()
+        assertTrue(qa.uiState.networkPopped)
+        rig.controller.closeWindow(w.id)
+        assertFalse(qa.uiState.networkPopped)
+    }
 }

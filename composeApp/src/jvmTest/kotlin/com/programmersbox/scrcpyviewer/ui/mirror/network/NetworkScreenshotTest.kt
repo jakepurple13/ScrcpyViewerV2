@@ -95,6 +95,36 @@ class NetworkScreenshotTest {
     }
 
     @Test
+    fun `own windows and the sheet's card`() {
+        for (w in widths) {
+            val r = NetRig().watching()
+            try {
+                val view = r.controller.popOut()
+                view.selected = 1
+                shot("window", w) {
+                    val panes = rememberListDetailPanes().also { it.pushed = w < 840 }
+                    androidx.compose.material3.Surface(Modifier.fillMaxSize()) {
+                        NetworkPanel(r.controller, view, w.dp, motion = false, inWindow = true, panes = panes)
+                    }
+                }
+            } finally {
+                r.close()
+            }
+        }
+        for ((name, count) in listOf("card-one" to 1, "card-two" to 2)) {
+            for (w in listOf(360, 560)) {
+                val r = NetRig().watching()
+                try {
+                    repeat(count) { r.controller.popOut() }
+                    shot(name, w) { NetworkSheetTab(r.controller, w.dp, motion = false) }
+                } finally {
+                    r.close()
+                }
+            }
+        }
+    }
+
+    @Test
     fun `request details`() {
         detail("detail-headers", 1, DetailTab.Headers)
         detail("detail-preview", 1, DetailTab.Preview)

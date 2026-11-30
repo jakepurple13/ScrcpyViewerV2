@@ -420,6 +420,15 @@ private fun RowScope.SheetContent(
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
+            // ↗ on the Network tab, once the companion is installed: the sheet's view moves into its own window (or,
+            // while it is already out, one more window opens on another app).
+            AnimatedVisibility(
+                visible = state.tab == SheetTab.Network && network?.companion == com.programmersbox.scrcpyviewer.capture.CompanionStatus.Current,
+                enter = expandHorizontally(if (motion) layoutSpring() else snap()) + fadeIn(if (motion) tween(200) else snap()),
+                exit = shrinkHorizontally(if (motion) layoutSpring() else snap()) + fadeOut(if (motion) tween(120) else snap()),
+            ) {
+                NetworkPopOutButton { network?.popOut() }
+            }
             Box {
                 IconButton(onClick = { overflow = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "More") }
                 DropdownMenu(expanded = overflow, onDismissRequest = { overflow = false }, Modifier.reportsSheetFocus()) {
@@ -440,6 +449,7 @@ private fun RowScope.SheetContent(
         SheetTabs(
             state.tab, state.consoleRunning, state.filesTransfersRunning, state.logcatPopped, state.logcatLive, state.databasePopped, sheetWidth,
             networkLive = state.networkLive,
+            networkPopped = state.networkPopped,
             onSelect = { if (it != state.tab) onEvent(QuickActionEvent.SelectTab(it)) },
             Modifier.padding(start = TABS_SIDE_PADDING, end = TABS_SIDE_PADDING, top = 8.dp),
             motion,
@@ -540,6 +550,8 @@ private fun SheetTabs(
     sheetWidth: Dp,
     /** Network capture is running: the Network segment shows a blinking green dot. */
     networkLive: Boolean,
+    /** A Network view is in its own window: the Network segment shows a window icon. */
+    networkPopped: Boolean = false,
     onSelect: (SheetTab) -> Unit,
     modifier: Modifier = Modifier,
     /** False under the OS's reduce motion: the Logcat segment's label swap, icon and dot snap. */
@@ -584,16 +596,24 @@ private fun SheetTabs(
     // With icons for names, the window icon (badged with the live dot) stands for Logcat.
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    val logcatIconOnly = logcatPopped && (iconMode || narrow) || logcatPopped && run {
+    // Whether [segment]'s label plus [marks] (each after a gap) overflows its share of the track, in the settled style.
+    fun overflows(segment: SheetTab, marks: List<Dp>): Boolean {
         val settled = if (compact) {
             typography.labelSmall.copy(letterSpacing = 0.sp)
         } else {
             typography.labelLarge
         }
-        val label = measurer.measure(SheetTab.Logcat.name, settled.copy(fontWeight = FontWeight.SemiBold), maxLines = 1).size.width
+        val label = measurer.measure(segment.label(), settled.copy(fontWeight = FontWeight.SemiBold), maxLines = 1).size.width
         val settledGap = if (compact) 4.dp else 6.dp
-        with(density) { label.toDp() } + settledGap * 2 + LIVE_DOT_SIZE + WINDOW_ICON_SIZE > track / segments
+        return marks.fold(with(density) { label.toDp() }) { w, m -> w + settledGap + m } > track / segments
     }
+    val logcatIconOnly = logcatPopped && (iconMode || narrow) ||
+        logcatPopped && overflows(SheetTab.Logcat, listOf(LIVE_DOT_SIZE, WINDOW_ICON_SIZE))
+    // The Network segment likewise, for its live dot and window icon: when they don't fit beside the label (or names
+    // are icons), its icon stands alone (the window icon while popped) with the dot as a corner badge. The compact
+    // control already badges its icon, except while popped.
+    val networkMarks = listOfNotNull(LIVE_DOT_SIZE.takeIf { networkLive }, WINDOW_ICON_SIZE.takeIf { networkPopped })
+    val networkIconOnly = networkMarks.isNotEmpty() && (iconMode || narrow || overflows(SheetTab.Network, networkMarks))
     Box(
         modifier.fillMaxWidth().height(36.dp).clip(TrackShape).background(colors.surfaceContainerHighest)
             .padding(TRACK_PADDING),
@@ -636,7 +656,7 @@ private fun SheetTabs(
                       SegmentBody(narrow, motion) { compact ->
                        Row(verticalAlignment = Alignment.CenterVertically) {
                         val tint = if (selected) colors.onSurface else colors.onSurfaceVariant
-                        if (compact && !(segment == SheetTab.Logcat && logcatPopped)) {
+                        if (compact && !(segment == SheetTab.Logcat && logcatPopped) && !(segment == SheetTab.Network && networkPopped)) {
                             CompactSegment(
                                 segment, selected, tint, labelStyle, motion,
                                 dot = segment == SheetTab.Shell && consoleRunning,
@@ -662,6 +682,17 @@ private fun SheetTabs(
                                 ring = if (selected) colors.surface else colors.surfaceContainerHighest,
                                 tint = if (selected) colors.onSurface else colors.onSurfaceVariant,
                                 motion = motion,
+                            )
+                        } else if (segment == SheetTab.Network) {
+                            LogcatSegmentLabel(
+                                label, networkIconOnly, networkLive,
+                                ring = if (selected) colors.surface else colors.surfaceContainerHighest,
+                                tint = if (selected) colors.onSurface else colors.onSurfaceVariant,
+                                motion = motion,
+                                icon = if (networkPopped) Icons.AutoMirrored.Filled.OpenInNew else SheetTab.Network.icon(),
+                                iconSize = if (networkPopped) WINDOW_ICON_SIZE else SEGMENT_ICON_SIZE,
+                                iconDescription = if (networkPopped) "Network, open in its own window" else SheetTab.Network.label(),
+                                liveDescription = NETWORK_LIVE,
                             )
                         } else {
                             label(Modifier)
@@ -693,7 +724,9 @@ private fun SheetTabs(
                             LogcatSegmentMarks(logcatPopped && !logcatIconOnly, logcatLive && !logcatIconOnly, gap, motion)
                         }
                         if (segment == SheetTab.Database) LogcatSegmentMarks(databasePopped && !iconMode, false, gap, motion)
-                        if (segment == SheetTab.Network) LogcatSegmentMarks(false, networkLive, gap, motion, NETWORK_LIVE)
+                        if (segment == SheetTab.Network) {
+                            LogcatSegmentMarks(networkPopped && !networkIconOnly, networkLive && !networkIconOnly, gap, motion, NETWORK_LIVE)
+                        }
                         }
                        }
                       }
@@ -866,7 +899,8 @@ private fun LogcatSegmentMarks(popped: Boolean, live: Boolean, gap: Dp, motion: 
  * The Logcat segment's [label], or, when [iconOnly] (Logcat is in its own window and the segment is too narrow for the
  * label and its marks), the window icon in its place, the two cross-fading over [LABEL_SWAP_MILLIS]. The icon carries
  * the segment's name for accessibility; while [live] the green dot sits on its top-end corner as a badge, ringed in the
- * segment's background ([ring]). Without [motion] the swap and the badge snap.
+ * segment's background ([ring]). Without [motion] the swap and the badge snap. The Network segment uses it too, with
+ * its own [icon] while capture runs but no window is out.
  */
 @Composable
 private fun LogcatSegmentLabel(
@@ -876,6 +910,11 @@ private fun LogcatSegmentLabel(
     ring: androidx.compose.ui.graphics.Color,
     tint: androidx.compose.ui.graphics.Color,
     motion: Boolean,
+    /** What stands in for the label: the window icon by default (the Network segment's own icon while not popped). */
+    icon: ImageVector = Icons.AutoMirrored.Filled.OpenInNew,
+    iconSize: Dp = WINDOW_ICON_SIZE,
+    iconDescription: String = "Logcat, open in its own window",
+    liveDescription: String = "Logcat running",
 ) {
     val easing = if (iconOnly) EmphasizedAccelerate else EmphasizedDecelerate
     val toIcon by animateFloatAsState(
@@ -889,10 +928,10 @@ private fun LogcatSegmentLabel(
                 .then(if (iconOnly) Modifier.clearAndSetSemantics { } else Modifier),
         )
         if (iconOnly || toIcon > 0f) {
-            Box(Modifier.size(WINDOW_ICON_SIZE).graphicsLayer { alpha = toIcon }) {
+            Box(Modifier.size(iconSize).graphicsLayer { alpha = toIcon }) {
                 Icon(
-                    Icons.AutoMirrored.Filled.OpenInNew,
-                    contentDescription = if (iconOnly) "Logcat, open in its own window" else null,
+                    icon,
+                    contentDescription = if (iconOnly) iconDescription else null,
                     Modifier.fillMaxSize(),
                     tint = tint,
                 )
@@ -902,7 +941,7 @@ private fun LogcatSegmentLabel(
                     enter = scaleIn(segmentSpec(true, motion)),
                     exit = scaleOut(segmentSpec(false, motion)),
                 ) {
-                    LiveDot(motion, Modifier.background(ring, CircleShape).padding(1.5.dp))
+                    LiveDot(motion, Modifier.background(ring, CircleShape).padding(1.5.dp), liveDescription)
                 }
             }
         }
@@ -955,6 +994,19 @@ private fun SegmentName(
  * all. The content is moved, not rebuilt, between the two wrappers (both a Box with [modifier]), so a mode change
  * keeps its state and does not shift the layout.
  */
+/** The sheet header's ↗ on the Network tab: "Open Network in its own window", said by its tooltip too. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun NetworkPopOutButton(onClick: () -> Unit) {
+    TooltipArea(tooltip = { LabelTooltip(NETWORK_POP_OUT) }) {
+        IconButton(onClick = onClick) {
+            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = NETWORK_POP_OUT, Modifier.size(20.dp))
+        }
+    }
+}
+
+private const val NETWORK_POP_OUT = "Open Network in its own window"
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SegmentTooltip(name: String, show: Boolean, modifier: Modifier, content: @Composable () -> Unit) {

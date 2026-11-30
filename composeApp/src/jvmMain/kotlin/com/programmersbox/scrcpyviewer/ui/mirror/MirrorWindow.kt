@@ -1257,6 +1257,8 @@ fun MirrorWindow(
     // Logcat's own window, while it is out: part of this window's composition, so it closes with it.
     quickActions.logcat?.let { LogcatWindow(it, model, theme) }
     quickActions.database?.let { DatabaseWindow(it, model, theme) { quickActions.onEvent(QuickActionEvent.ShowDebuggableApps) } }
+    // Network's own windows, one app each, likewise.
+    quickActions.network?.let { com.programmersbox.scrcpyviewer.ui.mirror.network.NetworkWindows(it, model, theme) }
     // The markup editor's own window, likewise. Its keys are its own window's: none reaches the device.
     MarkupEditorWindow(
         markupEditor, model, theme,

@@ -608,4 +608,53 @@ class SheetTabsTest {
         }
         assertNotNull(driver.texts()["Apps"], "the tooltip names the segment")
     }
+
+    /** The Network segment's marks at sheet widths from compact to wide: never clipped by the segment. */
+    private fun assertNetworkMarksInside(popped: Boolean, live: Boolean) {
+        for (sheet in (300..800 step 20)) onEdt {
+            val state = QuickActionsUiState(
+                open = true, enabled = true, widths = SheetWidths(actions = sheet.dp), networkPopped = popped, networkLive = live,
+            )
+            // The panel fills the scene: the scene is the sheet.
+            val driver = panel({ state }, mutableListOf(), sceneWidth = sheet)
+            driver.frames(60)
+            val tab = driver.nodes().filter { it.config.getOrNull(SemanticsProperties.Role) == Role.Tab }[SheetTab.Network.ordinal]
+            fun inside(label: String) {
+                val b = checkNotNull(driver.described(label)) { "$label at $sheet" }.boundsInRoot
+                assertTrue(b.width >= 5.9f, "$label squeezed to ${b.width} px at $sheet")
+                assertTrue(
+                    b.left >= tab.boundsInRoot.left - 0.5f && b.right <= tab.boundsInRoot.right + 0.5f,
+                    "$label spills out of the segment at $sheet: $b in ${tab.boundsInRoot}",
+                )
+            }
+            if (live) inside("Capturing network traffic")
+            if (popped) {
+                val icon = driver.described("Network, open in its own window") ?: driver.described("In its own window")
+                assertNotNull(icon, "the window icon at $sheet")
+                inside(icon.config[SemanticsProperties.ContentDescription].first())
+            }
+            driver.scene.close()
+        }
+    }
+
+    @Test
+    fun `the Network live dot is never clipped, falling back to the corner of the icon`() =
+        assertNetworkMarksInside(popped = false, live = true)
+
+    @Test
+    fun `the Network segment shows the window icon while a window is out, with the live dot`() =
+        assertNetworkMarksInside(popped = true, live = true)
+
+    @Test
+    fun `a wide Network segment keeps its label beside the window icon`() = onEdt {
+        val state = QuickActionsUiState(
+            open = true, enabled = true, tab = SheetTab.Network, widths = SheetWidths(network = 800.dp), networkPopped = true,
+        )
+        val driver = panel({ state }, mutableListOf(), sceneWidth = 900)
+        driver.frames(60)
+        assertNotNull(driver.texts()["Network"], "the label stays")
+        assertEquals(14f, checkNotNull(driver.described("In its own window")).boundsInRoot.width)
+        assertNull(driver.described("Network, open in its own window"))
+        driver.scene.close()
+    }
 }

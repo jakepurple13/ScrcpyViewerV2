@@ -271,6 +271,8 @@ data class QuickActionsUiState(
     val root: RootState = RootState.Unknown,
     /** Network capture is running (the Network segment shows a blinking green dot). */
     val networkLive: Boolean = false,
+    /** A Network view is in its own window (the Network segment shows a window icon). */
+    val networkPopped: Boolean = false,
 )
 
 /** A window following this one's input: its device title (for the result line), shell runner and serial. */
@@ -433,6 +435,7 @@ class QuickActions internal constructor(
                 databasePopped = database?.popped == true,
                 root = root,
                 networkLive = network?.session is SessionState.Watching,
+                networkPopped = network?.windows?.isNotEmpty() == true,
             )
         }
 

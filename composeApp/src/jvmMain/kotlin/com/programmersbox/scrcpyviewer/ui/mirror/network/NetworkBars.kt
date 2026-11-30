@@ -145,7 +145,7 @@ private val PICKER_MIN = 140.dp
 
 /** A rounded tile with the app's initial, tinted by its package. */
 @Composable
-private fun AppInitial(app: DeviceApp?) {
+internal fun AppInitial(app: DeviceApp?) {
     val colors = MaterialTheme.colorScheme
     val pairs = listOf(
         colors.primaryContainer to colors.onPrimaryContainer,
