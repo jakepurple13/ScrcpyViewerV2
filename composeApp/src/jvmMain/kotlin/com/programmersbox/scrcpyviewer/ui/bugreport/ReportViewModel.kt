@@ -7,6 +7,7 @@ import com.programmersbox.scrcpyviewer.bugreport.BugReportFile
 import com.programmersbox.scrcpyviewer.bugreport.NotABugReport
 import com.programmersbox.scrcpyviewer.bugreport.ReportLog
 import com.programmersbox.scrcpyviewer.bugreport.ReportSection
+import com.programmersbox.scrcpyviewer.bugreport.searchCounts
 import com.programmersbox.scrcpyviewer.bugreport.sections.CrashEvent
 import com.programmersbox.scrcpyviewer.bugreport.sections.Overview
 import com.programmersbox.scrcpyviewer.bugreport.sections.readApps
@@ -32,6 +33,9 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -91,12 +95,23 @@ class ReportViewModel(
     /** A query Logcat takes up when it next shows ("Show in Logcat"), then clears. */
     var pendingLogcatQuery by mutableStateOf(logcatQuery)
 
-    /** "Search whole report". */
-    var search by mutableStateOf("")
+    private var searchText by mutableStateOf("")
+    private val searchQuery = MutableStateFlow("")
+
+    /** "Search whole report". Each change recounts [searchCounts] after a short pause, cancelling the last count. */
+    var search: String
+        get() = searchText
+        set(value) {
+            searchText = value
+            searchQuery.value = value
+        }
 
     private val _searchCounts = MutableStateFlow<Map<ReportSection, Int>>(emptyMap())
 
-    /** Matches per section for [search]. */
+    /**
+     * Matches per section for [search], filled in as each section is counted (every section starts at 0); empty when
+     * there is no search.
+     */
     val searchCounts: StateFlow<Map<ReportSection, Int>> = _searchCounts.asStateFlow()
 
     private val _parsing = MutableStateFlow<Set<ReportSection>>(emptySet())
@@ -123,6 +138,34 @@ class ReportViewModel(
                 ReportState.Failed("Couldn't open ${zip.fileName}: ${e.message}")
             }
         }
+        scope.launch { countMatches() }
+    }
+
+    @OptIn(FlowPreview::class)
+    private suspend fun countMatches() {
+        searchQuery.debounce { if (it.isEmpty()) 0L else SEARCH_DEBOUNCE_MILLIS }.collectLatest { q ->
+            if (q.isEmpty()) {
+                _searchCounts.value = emptyMap()
+                return@collectLatest
+            }
+            val ready = _state.first { it !is ReportState.Loading } as? ReportState.Ready ?: return@collectLatest
+            // The log's own entries once Logcat or Memory has built it; else searchCounts scans the log text.
+            val log = synchronized(lock) { builtLog }
+            _searchCounts.value = ReportSection.entries.associateWith { 0 }
+            try {
+                searchCounts(ready.file, log, q, ready.crashes).collect { (s, n) -> _searchCounts.update { it + (s to n) } }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // A section that can't be read keeps 0.
+            }
+        }
+    }
+
+    /** Copies zip entry [name] out to a folder under the cache, for Show in Finder, and returns its path. */
+    suspend fun extract(name: String): Path = withContext(Dispatchers.IO) {
+        val ready = _state.value as ReportState.Ready
+        ready.file.extract(name, cacheDir.resolve("extracted").resolve(zip.fileName.toString().substringBeforeLast('.')))
     }
 
     /** Shows [section]; with a [logcatQuery], Logcat opens filtered to it. */
@@ -204,3 +247,6 @@ class ReportViewModel(
         f?.close()
     }
 }
+
+/** How long typing pauses before the whole report is searched. */
+private const val SEARCH_DEBOUNCE_MILLIS = 150L

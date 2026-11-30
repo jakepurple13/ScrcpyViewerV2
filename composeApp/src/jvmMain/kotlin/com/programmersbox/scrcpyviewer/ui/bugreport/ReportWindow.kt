@@ -76,7 +76,15 @@ import com.programmersbox.scrcpyviewer.bugreport.OpenReport
 import com.programmersbox.scrcpyviewer.bugreport.RawTarget
 import com.programmersbox.scrcpyviewer.bugreport.ReportSection
 import com.programmersbox.scrcpyviewer.bugreport.ReportSource
+import com.programmersbox.scrcpyviewer.bugreport.sections.CrashSource
+import com.programmersbox.scrcpyviewer.bugreport.sections.MemoryData
 import com.programmersbox.scrcpyviewer.bugreport.sections.Overview
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.CrashesScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.FilesScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.OverviewScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PropertiesScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.crashCopyText
+import kotlinx.coroutines.CancellationException
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedAccelerate
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
@@ -248,8 +256,68 @@ private fun ReportWindowBody(report: OpenReport, vm: ReportViewModel, state: Rep
         when (state) {
             ReportState.Loading -> Loading("Opening report…")
             is ReportState.Failed -> Message(state.message)
-            is ReportState.Ready -> {
-                val sectionState by remember(section) { vm.section(section) }.collectAsState()
+            is ReportState.Ready -> ReadySection(report, vm, state, section, windows, platform)
+        }
+    }
+}
+
+/** [section]'s screen for the opened report; sections whose screens come later show their placeholder. */
+@Composable
+private fun ReadySection(
+    report: OpenReport,
+    vm: ReportViewModel,
+    state: ReportState.Ready,
+    section: ReportSection,
+    windows: BugReportWindows,
+    platform: OpenPlatform,
+) {
+    val copy = rememberCopyAction()
+    val scope = rememberCoroutineScope()
+    val snackbar = LocalSnackbarHostState.current
+    when (section) {
+        ReportSection.Overview -> {
+            val memory by remember { vm.section(ReportSection.Memory) }.collectAsState()
+            OverviewScreen(
+                state.overview, state.crashes,
+                memoryKills = ((memory as? SectionState.Ready<*>)?.data as? MemoryData)?.kills?.size,
+                memoryLoading = memory is SectionState.Loading,
+                onGo = { vm.go(it) },
+            )
+        }
+        ReportSection.Crashes -> CrashesScreen(
+            state.crashes, vm.search,
+            onCopy = { copy(crashCopyText(it)) },
+            onShowInLogcat = { vm.go(ReportSection.Logcat, "is:crash") },
+            onOpen = { e ->
+                when (val s = e.source) {
+                    is CrashSource.MainText -> windows.openRaw(report.zip, state.file.mainName, RawTarget.Byte(s.byteOffset))
+                    is CrashSource.ZipEntry -> windows.openRaw(report.zip, s.name, RawTarget.Top)
+                }
+            },
+        )
+        ReportSection.Files -> FilesScreen(
+            state.file.items, vm.search, revealLabel(platform),
+            onOpen = { windows.openRaw(report.zip, it.name, RawTarget.Top) },
+            onReveal = { item ->
+                scope.launch {
+                    val shown = try {
+                        revealInFolder(vm.extract(item.name))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        false
+                    }
+                    if (!shown) snackbar?.showSnackbar("Couldn't show ${item.name.substringAfterLast('/')}")
+                }
+            },
+        )
+        else -> {
+            val sectionState by remember(section) { vm.section(section) }.collectAsState()
+            val props = (sectionState as? SectionState.Ready<*>)?.data as? Map<*, *>
+            if (section == ReportSection.Properties && props != null) {
+                @Suppress("UNCHECKED_CAST")
+                PropertiesScreen(props as Map<String, String>, vm.search)
+            } else {
                 SectionPlaceholder(section, sectionState)
             }
         }

@@ -102,6 +102,26 @@ class ReportViewModelTest {
     }
 
     @Test
+    fun searchCountsArriveAndClearWithTheSearch() = runBlocking<Unit> {
+        val vm = ReportViewModel(zip, dir.resolve("cache"), scope)
+        try {
+            vm.search = "CART"
+            // Every section starts at 0 as the search begins; counts fill in as they're found.
+            val counts = withTimeout(5_000) { vm.searchCounts.first { (it[ReportSection.Logcat] ?: 0) > 0 } }
+            assertEquals(ReportSection.entries.toSet(), counts.keys)
+            assertEquals(1, counts[ReportSection.Logcat])
+            assertEquals(0, counts[ReportSection.Crashes])
+            vm.search = "cart opened with 3 items and more"
+            vm.search = ""
+            assertEquals(emptyMap(), withTimeout(5_000) { vm.searchCounts.first { it.isEmpty() } })
+            delay(400)
+            assertEquals(emptyMap(), vm.searchCounts.value, "the cancelled search never lands")
+        } finally {
+            vm.close()
+        }
+    }
+
+    @Test
     fun titleShowsDeviceAndTime() {
         val taken = LocalDateTime.of(2026, 11, 30, 11, 42, 7)
         assertEquals("Bug report · Galaxy A15 5G · Nov 30, 11:42", reportTitle("Galaxy A15 5G", taken, "r.zip", Locale.US))
