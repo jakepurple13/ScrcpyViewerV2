@@ -47,6 +47,8 @@ class CaptureProxyTest {
         scope = scope,
         onExchange = { events += it; latest[it.id] = it },
         upstreamTrust = trustFor(originCa.caCert),
+        // Short, so tests can show the proxy imposes no timeout mid-exchange.
+        timeouts = ProxyTimeouts(connectMs = 2_000, handshakeMs = SHORT_HANDSHAKE_MS, keepAliveIdleMs = SHORT_IDLE_MS),
     )
     private val closers = CopyOnWriteArrayList<AutoCloseable>()
     private val relayPort = startRelay()
@@ -427,5 +429,94 @@ class CaptureProxyTest {
         }
         waitFor("two finished exchanges") { latest.values.count(::done) == 2 }
         assertTrue(latest.values.all { it.error == null && it.status == 200 })
+    }
+
+    /** Longer than every proxy timeout in this test class. */
+    private val silence = SHORT_HANDSHAKE_MS + 500L
+
+    @Test
+    fun originSilentBeforeRespondingIsNotTimedOut() {
+        val port = startOrigin(tls = true) { _, _, out, _ ->
+            Thread.sleep(silence)
+            respond(out, "late".toByteArray()); true
+        }
+        val s = tls(connect(port), port, proxyCa.caCert)
+        s.outputStream.write("GET /poll HTTP/1.1\r\nHost: localhost\r\n\r\n".toByteArray())
+        assertEquals("late", String(readResponse(BufferedInputStream(s.inputStream)).body))
+        val e = waitForExchange("long poll") { done(it) }
+        assertNull(e.error)
+        assertEquals(200, e.status)
+    }
+
+    @Test
+    fun streamPausingMidBodyIsNotTimedOut() {
+        val port = startOrigin(tls = true) { _, _, out, _ ->
+            out.write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n".toByteArray())
+            out.write("7\r\ndata: 1\r\n".toByteArray())
+            out.flush()
+            Thread.sleep(silence)
+            out.write("7\r\ndata: 2\r\n0\r\n\r\n".toByteArray())
+            out.flush()
+            true
+        }
+        val s = tls(connect(port), port, proxyCa.caCert)
+        s.outputStream.write("GET /events HTTP/1.1\r\nHost: localhost\r\n\r\n".toByteArray())
+        // readResponse keeps the chunk framing (copyBody forwards it unchanged).
+        assertEquals("7\r\ndata: 1\r\n7\r\ndata: 2\r\n0\r\n\r\n", String(readResponse(BufferedInputStream(s.inputStream)).body))
+        val e = waitForExchange("event stream") { done(it) }
+        assertNull(e.error)
+        assertEquals("data: 1data: 2", String(assertNotNull(e.responseBody).bytes))
+    }
+
+    @Test
+    fun appPausingMidUploadIsNotTimedOut() {
+        val port = startOrigin(tls = true) { req, _, out, _ -> respond(out, req.body); true }
+        val s = tls(connect(port), port, proxyCa.caCert)
+        s.outputStream.write("POST /up HTTP/1.1\r\nHost: localhost\r\nContent-Length: 10\r\n\r\nhello".toByteArray())
+        s.outputStream.flush()
+        Thread.sleep(SHORT_IDLE_MS + 500L)
+        s.outputStream.write("world".toByteArray())
+        assertEquals("helloworld", String(readResponse(BufferedInputStream(s.inputStream)).body))
+        val e = waitForExchange("slow upload") { done(it) }
+        assertNull(e.error)
+    }
+
+    @Test
+    fun appHangingUpAfterTheHandshakeFallsBackToTunnelOnRetry() {
+        val port = startOrigin(tls = true) { _, _, out, _ -> respond(out, "through".toByteArray()); true }
+
+        // Like OkHttp's CertificatePinner: the handshake succeeds, then the app closes without sending a request.
+        tls(connect(port), port, proxyCa.caCert).close()
+        val rejected = waitForExchange("pinned attempt") { it.kind == Kind.Encrypted && done(it) }
+        assertEquals("App rejected the certificate", rejected.error)
+        assertEquals("localhost", rejected.host)
+
+        val s = tls(connect(port), port, originCa.caCert)
+        s.outputStream.write("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n".toByteArray())
+        assertEquals("through", String(readResponse(BufferedInputStream(s.inputStream)).body))
+        s.close()
+        val tunneled = waitForExchange("tunneled retry") { it.kind == Kind.Encrypted && it.id != rejected.id && done(it) }
+        assertNull(tunneled.error)
+        assertTrue(tunneled.bytesUp > 0 && tunneled.bytesDown > 0)
+    }
+
+    @Test
+    fun idleKeptAliveConnectionWithoutRequestsIsNotMarkedRejected() {
+        val port = startOrigin(tls = true) { _, _, out, _ -> respond(out, "x".toByteArray()); true }
+        val s = tls(connect(port), port, proxyCa.caCert)
+        s.outputStream.write("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n".toByteArray())
+        readResponse(BufferedInputStream(s.inputStream))
+        s.close()
+        // A later connection is still intercepted (the host was not put on the pass-through list).
+        val again = tls(connect(port), port, proxyCa.caCert)
+        again.outputStream.write("GET /2 HTTP/1.1\r\nHost: localhost\r\n\r\n".toByteArray())
+        readResponse(BufferedInputStream(again.inputStream))
+        waitFor("two http exchanges") { latest.values.count { it.kind == Kind.Http && done(it) } == 2 }
+        assertTrue(latest.values.none { it.kind == Kind.Encrypted })
+    }
+
+    private companion object {
+        const val SHORT_HANDSHAKE_MS = 2_000
+        const val SHORT_IDLE_MS = 300
     }
 }

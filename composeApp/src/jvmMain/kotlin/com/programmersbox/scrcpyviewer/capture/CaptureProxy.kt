@@ -26,14 +26,19 @@ import javax.net.ssl.SSLSocket
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
 
-/** A relayed connection that sends nothing for this long before its first byte is closed. */
-internal const val FirstByteTimeoutMs = 30_000
-
-/** Idle read timeout on HTTP connections (both sides), and on TLS handshakes. */
-internal const val HttpIdleTimeoutMs = 60_000
-
-/** Upstream TCP connect timeout. */
-internal const val ConnectTimeoutMs = 10_000
+/**
+ * The proxy's own timeouts, in milliseconds. Once an exchange is in progress the proxy imposes none: long polls and
+ * server-sent events may stay silent for minutes, and the app's own timeouts govern.
+ *
+ * [connectMs] bounds the TCP connect to an origin. [handshakeMs] bounds the wait for a relayed connection's first
+ * byte, for the ClientHello and the app's TLS handshake after `CONNECT`, and the TLS handshake toward the origin.
+ * [keepAliveIdleMs] closes a kept-alive app connection that sends no next request for that long.
+ */
+data class ProxyTimeouts(
+    val connectMs: Int = 10_000,
+    val handshakeMs: Int = 30_000,
+    val keepAliveIdleMs: Int = 60_000,
+)
 
 /** Hosts remembered for blind tunneling after an app rejected our certificate. */
 internal const val PassThroughLimit = 1_000
@@ -69,6 +74,7 @@ class CaptureProxy(
     scope: CoroutineScope,
     private val onExchange: (Exchange) -> Unit,
     upstreamTrust: X509TrustManager = defaultTrust(),
+    internal val timeouts: ProxyTimeouts = ProxyTimeouts(),
 ) {
     private val ids = AtomicLong()
     internal val executor: ExecutorService = Executors.newVirtualThreadPerTaskExecutor()
@@ -109,17 +115,17 @@ class CaptureProxy(
     fun close() {
         closed = true
         executor.shutdown()
-        open.toList().sortedBy { it is SSLSocket }.forEach(::release)
+        // ArrayList(open) copies through toArray, which is safe while connections end; Kotlin's toList is not.
+        ArrayList(open).sortedBy { it is SSLSocket }.forEach(::release)
     }
 
     private fun serve(header: RelayHeader, socket: Socket) {
         try {
-            socket.soTimeout = FirstByteTimeoutMs
+            socket.soTimeout = timeouts.handshakeMs
             runCatching { socket.tcpNoDelay = true }
             val input = CaptureInput(BufferedInputStream(socket.getInputStream()))
             val output = CountingOutputStream(socket.getOutputStream())
             val first = input.readHeadRaw() ?: return
-            socket.soTimeout = HttpIdleTimeoutMs
             if (first.first.startLine.startsWith("CONNECT ", ignoreCase = true)) {
                 connect(header, socket, input, output, first.first)
             } else {
@@ -138,7 +144,7 @@ class CaptureProxy(
         output.write("HTTP/1.1 200 Connection Established\r\n\r\n".toByteArray())
         output.flush()
 
-        socket.soTimeout = FirstByteTimeoutMs
+        socket.soTimeout = timeouts.handshakeMs
         input.mark(1)
         val first = input.read()
         input.reset()
@@ -146,7 +152,7 @@ class CaptureProxy(
             first < 0 -> return
             first == TlsHandshakeRecord -> tls(header, socket, input, output, host, port)
             first in 'A'.code..'Z'.code -> {
-                socket.soTimeout = HttpIdleTimeoutMs
+                socket.soTimeout = timeouts.keepAliveIdleMs
                 HttpSession(this, header.uid, socket, input, output, Target(host, port, tls = false, sni = null)).run(null)
             }
             else -> tunnel(header.uid, socket, input, output, host, port, host, tls = false, prefix = ByteArray(0))
@@ -172,20 +178,32 @@ class CaptureProxy(
             try {
                 tlsSocket.startHandshake()
             } catch (_: IOException) {
-                synchronized(passThrough) { passThrough[key] = Unit }
-                newRecorder(header.uid, "CONNECT", "https://${authority(name, port, 443)}", name, Kind.Encrypted)
-                    .finish("App rejected the certificate") { it.copy(bytesUp = hello.raw.size.toLong()) }
+                rejected(header.uid, key, name, port, hello.raw.size)
                 return
             }
-            tlsSocket.soTimeout = HttpIdleTimeoutMs
-            HttpSession(
+            tlsSocket.soTimeout = timeouts.keepAliveIdleMs
+            val session = HttpSession(
                 this, header.uid, tlsSocket,
                 CaptureInput(BufferedInputStream(tlsSocket.inputStream)), CountingOutputStream(tlsSocket.outputStream),
                 Target(host, port, tls = true, sni = hello.sni),
-            ).run(null)
+            )
+            try {
+                session.run(null)
+            } finally {
+                // Certificate pinning (OkHttp's CertificatePinner) and some hostname checks run after the handshake:
+                // the app then hangs up without sending a request. Treat that like a rejected certificate.
+                if (session.hungUpBeforeRequest) rejected(header.uid, key, name, port, hello.raw.size)
+            }
         } finally {
             release(tlsSocket)
         }
+    }
+
+    /** Remembers [key] for blind tunneling and records the failed attempt. */
+    private fun rejected(uid: Int, key: String, name: String, port: Int, helloBytes: Int) {
+        synchronized(passThrough) { passThrough[key] = Unit }
+        newRecorder(uid, "CONNECT", "https://${authority(name, port, 443)}", name, Kind.Encrypted)
+            .finish("App rejected the certificate") { it.copy(bytesUp = helloBytes.toLong()) }
     }
 
     /** Blindly relays bytes between the app and [host]:[port], recording a [Kind.Encrypted] exchange. */
@@ -233,7 +251,7 @@ class CaptureProxy(
         val raw = Socket()
         track(raw)
         try {
-            raw.connect(InetSocketAddress(target.host, target.port), ConnectTimeoutMs)
+            raw.connect(InetSocketAddress(target.host, target.port), timeouts.connectMs)
             runCatching { raw.tcpNoDelay = true }
             val connectMs = (System.nanoTime() - start) / 1_000_000
             if (!target.tls) return Upstream(this, raw, target, connectMs, null)
@@ -247,7 +265,7 @@ class CaptureProxy(
                 endpointIdentificationAlgorithm = "HTTPS"
                 applicationProtocols = arrayOf("http/1.1")
             }
-            s.soTimeout = HttpIdleTimeoutMs
+            s.soTimeout = timeouts.handshakeMs
             try {
                 s.startHandshake()
             } catch (e: IOException) {
@@ -359,15 +377,25 @@ internal class Upstream(
 internal class CaptureInput(input: InputStream) : FilterInputStream(input) {
     private var recording: ByteArrayOutputStream? = null
 
+    /** Bytes read so far. */
+    var bytesRead = 0L
+        private set
+
     override fun read(): Int {
         val b = super.read()
-        if (b >= 0) recording?.write(b)
+        if (b >= 0) {
+            bytesRead++
+            recording?.write(b)
+        }
         return b
     }
 
     override fun read(b: ByteArray, off: Int, len: Int): Int {
         val n = super.read(b, off, len)
-        if (n > 0) recording?.write(b, off, n)
+        if (n > 0) {
+            bytesRead += n
+            recording?.write(b, off, n)
+        }
         return n
     }
 

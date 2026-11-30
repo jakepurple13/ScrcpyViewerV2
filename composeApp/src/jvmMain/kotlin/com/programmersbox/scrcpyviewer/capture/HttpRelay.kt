@@ -28,18 +28,36 @@ internal class HttpSession(
 ) {
     private var upstream: Upstream? = null
 
+    /**
+     * True when the app closed or reset the connection before sending a single request byte (not on an idle
+     * timeout). Inside a MITM'd TLS tunnel that means the app refused our certificate after the handshake.
+     */
+    var hungUpBeforeRequest = false
+        private set
+
     /** Serves requests until either side closes. [first] is a head already read, if any. */
     fun run(first: Pair<HttpHead, ByteArray>?) {
         try {
-            var next = first ?: clientIn.readHeadRaw()
+            var next = first ?: readFirstHead()
             while (next != null) {
                 if (!exchange(next.first, next.second)) break
-                client.soTimeout = HttpIdleTimeoutMs
+                client.soTimeout = proxy.timeouts.keepAliveIdleMs
                 next = clientIn.readHeadRaw()
             }
         } finally {
             upstream?.close()
         }
+    }
+
+    private fun readFirstHead(): Pair<HttpHead, ByteArray>? {
+        val head = try {
+            clientIn.readHeadRaw()
+        } catch (e: IOException) {
+            if (e !is SocketTimeoutException && clientIn.bytesRead == 0L) hungUpBeforeRequest = true
+            throw e
+        }
+        if (head == null && clientIn.bytesRead == 0L) hungUpBeforeRequest = true
+        return head
     }
 
     private class Route(val target: Target, val url: String, val host: String, val forward: ByteArray)
@@ -82,6 +100,8 @@ internal class HttpSession(
 
     /** Relays one exchange. Returns true when the connection can carry another. */
     private fun exchange(head: HttpHead, raw: ByteArray): Boolean {
+        // The exchange has started: no proxy timeout on the app side (a slow upload is the app's business).
+        client.soTimeout = 0
         val parts = head.startLine.split(' ', limit = 3)
         if (parts.size < 3) {
             writeStatus(clientOut, "400 Bad Request")
@@ -140,7 +160,7 @@ internal class HttpSession(
             reused = false
             upStart = 0
             send()
-            up.socket.soTimeout = HttpIdleTimeoutMs
+            up.socket.soTimeout = 0
         }
 
         try {
@@ -163,7 +183,8 @@ internal class HttpSession(
                 }
             }
 
-            up.socket.soTimeout = HttpIdleTimeoutMs
+            // No proxy timeout while the exchange is in progress: the app's own timeouts govern.
+            up.socket.soTimeout = 0
             var ttfbSet = false
             while (true) {
                 val canRetry = reused && upload == null && !ttfbSet
