@@ -83,16 +83,38 @@ room, so the mirrored image keeps its size. Drag the sheet's edge to resize it. 
   Reboot. Your own custom actions appear below them.
 - **Apps.** Every launchable app, with icon, name, package and version. Search, filter to user or system apps, and
   Launch, Force stop, Uninstall or Copy package name.
-- **Shell.** An `adb shell` console with live output, Stop and Ctrl+C, a filter, Pause, Copy and command history.
 - **Files.** A file browser for the device's shared storage. Pull, push, move, rename, delete and make folders.
   Drag files in from your computer, or drag rows out to Finder or Explorer. On macOS and Windows the copy starts after
   you drop, with no wait. A transfers tray shows progress, speed and Cancel.
-- **Links.** Open a web link, custom-scheme link or intent URI on the device. Pick the app to open it with, force-stop
-  first for a cold start, and see the launch time. History is kept per device, and starred links are shared by all
-  devices. **Save as quick action** turns a link into a custom action.
+- **Data.** Browse the SQLite databases of a debuggable app on the device, with the Debuggable filter in the app
+  list. It uses `run-as`, or `su` on a rooted device. It can pop out into its own window.
+- **Network.** See the HTTP and HTTPS requests an app makes, live, like a browser's network panel. Each request
+  shows its URL, status, timing, headers and body, and WebSocket messages show both ways. Pick **Start watching**
+  and Scrcpy Vwr installs a small companion app, **Scrcpy Vwr Capture**, on the device. It installs only from this
+  tab, never on its own. **Copy as cURL** repeats one request in a terminal. **Save all as HAR** exports the
+  list for other tools. **Open in new window** gives each watched app its own window.
+  - **HTTPS on a rooted device:** Scrcpy Vwr reads the traffic of all apps, except apps that pin their certificates.
+  - **HTTPS on a device that is not rooted:** apps built as debug builds work if they trust user certificates. Add
+    this to the app's network security config (`res/xml/network_security_config.xml`, set as
+    `android:networkSecurityConfig` on `<application>`):
+    ```xml
+    <network-security-config>
+      <debug-overrides>
+        <trust-anchors>
+          <certificates src="user" />
+        </trust-anchors>
+      </debug-overrides>
+    </network-security-config>
+    ```
+    Other apps show their host names only. The first connection to a host from an app that rejects the certificate
+    fails once, then passes through untouched, so the app keeps working.
 - **Logcat.** Live `adb logcat` with Android Studio's filter language (`tag:`, `package:`, `level:`, `is:crash`,
   regex and more), level colors, folded stack traces and autocomplete. **Show in Logcat** in the Apps tab filters to
   one app. **Open in new window** moves Logcat to its own window, with an always-on-top pin.
+- **Links.** Open a web link, custom-scheme link or intent URI on the device. Pick the app to open it with, force-stop
+  first for a cold start, and see the launch time. History is kept per device, and starred links are shared by all
+  devices. **Save as quick action** turns a link into a custom action.
+- **Shell.** An `adb shell` console with live output, Stop and Ctrl+C, a filter, Pause, Copy and command history.
 
 ### Custom actions
 - **Actions page** in the main window. Build a **Toggle** (with a command that reads its state) or a **Run once**
@@ -143,6 +165,10 @@ Scrcpy Vwr can send anonymous usage statistics and crash reports to PostHog (US 
 - File names, folder paths and link URLs.
 - Preset names and scrcpy option values.
 - Screenshots and recordings.
+- Network captures (URLs, headers, bodies).
+
+Network captures stay in memory on your computer. The app never writes them to disk unless you save a HAR file, and
+it never sends them anywhere.
 
 **Defaults.** Crash reports are on from the first launch, before you are asked. Usage statistics are off. In builds
 with an analytics key, the first-run welcome guide asks about both; if you finished the guide before this was added,
@@ -222,6 +248,8 @@ Closing a mirror window closes its sockets. This stops the server on the device 
 
 Requirements: JDK 21 or newer. Gradle downloads JDK 25 automatically for its daemon, and the app runs and is
 packaged on that JDK.
+The build compiles the capture companion app, so it also needs the Android SDK (`ANDROID_HOME`) with platform 37.2
+(`sdkmanager "platforms;android-37.2" "build-tools;37.0.0"`).
 Packaging also needs Node.js (24 in CI): the Nucleus plugin builds the installers with electron-builder.
 
 ```bash
@@ -283,6 +311,12 @@ follow them in order.
 The `POSTHOG_KEY` and `POSTHOG_HOST` repository secrets must be set for release builds to report usage statistics
 and crash reports.
 
+The capture companion APK inside every release is signed with one key, from these repository secrets:
+`COMPANION_KEYSTORE` (the `.jks` file, base64), `COMPANION_KEYSTORE_PASSWORD`, `COMPANION_KEY_ALIAS` and, only when the
+key has its own password, `COMPANION_KEY_PASSWORD` (default: the keystore password). A tag build without them fails.
+Never change this key or lose it: Android refuses to update an app that a different key signed, so every installed
+companion would have to be uninstalled first. Back up the keystore outside the repository.
+
 If a job fails on the tag run, re-run only the failed jobs (`gh run rerun <id> --failed`); some tests are timing
 sensitive. Never move or delete a tag that has a published release. If the code needs a fix, merge it and release
 the next patch version.
@@ -320,6 +354,13 @@ composeApp/src/jvmMain/kotlin/com/programmersbox/scrcpyviewer/
 └── ui/         Compose screens: devices, mirror, actions, presets, settings, onboarding, window chrome, theme
 ```
 
+Beside it, outside `composeApp/`:
+
+```
+companion/         the "Scrcpy Vwr Capture" Android app that captures a device's traffic (built into the app bundle)
+capture-protocol/  the messages and version numbers the app and the companion share
+```
+
 ## Data location
 
 Settings, presets, custom actions and per-device options are stored as JSON in:
@@ -340,3 +381,4 @@ Set the `scrcpyviewer.dataDir` system property to use a different folder.
 - [FFmpeg](https://ffmpeg.org/) and [JavaCPP](https://github.com/bytedeco/javacpp) for video decoding and GIF export.
   FFmpeg is LGPL v3 or later; the app ships its notice as `FFMPEG-NOTICE.txt` (from `composeApp/bundled/common/`), and
   the binaries are built from [javacpp-presets 1.5.14](https://github.com/bytedeco/javacpp-presets/tree/1.5.14/ffmpeg).
+- [BouncyCastle](https://www.bouncycastle.org/) for the certificates the Network tab makes (MIT-style license).

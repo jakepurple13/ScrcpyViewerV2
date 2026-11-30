@@ -39,6 +39,9 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      # :composeApp:jvmTest builds the :companion APK first (copyCompanionApk), so the tests need the Android SDK.
+      - uses: ./.github/actions/setup-android-sdk
+
       - name: Install Linux runtime libraries and Xvfb
         if: runner.os == 'Linux'
         # libasound2t64, libpulse0, libxcb-shm0, libdrm2: libavdevice (loaded with the bundled ffmpeg) links them;
@@ -98,10 +101,18 @@ jobs:
           java-version: "21"
           node-version: "24"
 
+      # :composeApp:packageDistributionForCurrentOS builds and bundles the :companion APK first.
+      - uses: ./.github/actions/setup-android-sdk
+
       - name: Build and package
         shell: bash
-        # The PostHog key is a write-only project key, injected on release tags only.
+        # The PostHog key is a write-only project key, injected on release tags only. So are the companion APK's
+        # signing secrets: a tag build without them fails (companion/build.gradle.kts).
         env:
+          COMPANION_KEYSTORE: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.COMPANION_KEYSTORE || '' }}
+          COMPANION_KEYSTORE_PASSWORD: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.COMPANION_KEYSTORE_PASSWORD || '' }}
+          COMPANION_KEY_ALIAS: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.COMPANION_KEY_ALIAS || '' }}
+          COMPANION_KEY_PASSWORD: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.COMPANION_KEY_PASSWORD || '' }}
           POSTHOG_KEY: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.POSTHOG_KEY || '' }}
           POSTHOG_HOST: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.POSTHOG_HOST || '' }}
         run: |

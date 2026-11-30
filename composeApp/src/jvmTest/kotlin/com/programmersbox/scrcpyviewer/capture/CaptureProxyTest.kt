@@ -317,7 +317,10 @@ class CaptureProxyTest {
 
         val e = waitForExchange("two websocket messages") { it.kind == Kind.WebSocket && it.wsMessages.size == 2 }
         assertEquals(101, e.status)
-        assertEquals(listOf(true to "ping me", false to "ping me"), e.wsMessages.map { it.outgoing to it.text })
+        // The two directions are recorded by separate pump threads, so only the order within a direction is fixed.
+        val messages = e.wsMessages.map { it.outgoing to it.text }
+        assertEquals(listOf("ping me"), messages.filter { it.first }.map { it.second })
+        assertEquals(listOf("ping me"), messages.filter { !it.first }.map { it.second })
         s.close()
         waitForExchange("websocket closed") { it.kind == Kind.WebSocket && done(it) }
     }

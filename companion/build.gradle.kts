@@ -12,6 +12,29 @@ val appVersionCode = appVersion.split('.').map { it.toInt() }.let { (major, mino
     major * 1_000_000 + minor * 1_000 + patch
 }
 
+val decodedKeystore = layout.buildDirectory.file("companion-release.jks")
+val keystoreBase64 = providers.environmentVariable("COMPANION_KEYSTORE")
+
+val decodeCompanionKeystore = tasks.register("decodeCompanionKeystore") {
+    description = "Writes the release keystore from COMPANION_KEYSTORE (base64) when it is set."
+    val out = decodedKeystore
+    val encoded = keystoreBase64
+    onlyIf { !encoded.orNull.isNullOrBlank() }
+    outputs.file(out)
+    // The secret is not an input, so Gradle cannot tell a changed secret from an unchanged one: always run.
+    outputs.upToDateWhen { false }
+    doLast {
+        val file = out.get().asFile
+        file.parentFile.mkdirs()
+        file.writeBytes(Base64.getMimeDecoder().decode(encoded.get()))
+    }
+}
+
+// AGP checks the keystore exists in validateSigningRelease, before it signs.
+tasks.configureEach {
+    if (name.startsWith("validateSigning")) dependsOn(decodeCompanionKeystore)
+}
+
 android {
     namespace = "com.programmersbox.scrcpyviewer.capture"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
@@ -24,17 +47,17 @@ android {
         versionName = appVersion
     }
 
-    // Release signing comes from CI secrets. Without them a local build uses the debug key; a tagged release fails.
-    val keystoreBase64 = System.getenv("COMPANION_KEYSTORE")
-    val releaseSigning = if (!keystoreBase64.isNullOrBlank()) {
+    // Release signing comes from CI secrets: COMPANION_KEYSTORE (base64 of the .jks), COMPANION_KEYSTORE_PASSWORD,
+    // COMPANION_KEY_ALIAS and, when the key has its own password, COMPANION_KEY_PASSWORD (default: the keystore
+    // password). Without them a local build uses the debug key; a tagged release fails. The keystore file is decoded
+    // by decodeCompanionKeystore when the build runs, never while Gradle configures.
+    val releaseSigning = if (!System.getenv("COMPANION_KEYSTORE").isNullOrBlank()) {
         signingConfigs.create("release") {
-            val keystore = layout.buildDirectory.file("companion-release.jks").get().asFile
-            keystore.parentFile.mkdirs()
-            keystore.writeBytes(Base64.getMimeDecoder().decode(keystoreBase64))
-            storeFile = keystore
+            storeFile = decodedKeystore.get().asFile
             storePassword = System.getenv("COMPANION_KEYSTORE_PASSWORD")
             keyAlias = System.getenv("COMPANION_KEY_ALIAS")
-            keyPassword = System.getenv("COMPANION_KEYSTORE_PASSWORD")
+            keyPassword = System.getenv("COMPANION_KEY_PASSWORD")?.takeIf { it.isNotEmpty() }
+                ?: System.getenv("COMPANION_KEYSTORE_PASSWORD")
         }
     } else {
         if (System.getenv("GITHUB_REF").orEmpty().startsWith("refs/tags/v")) {
