@@ -332,6 +332,35 @@ class FlowRouterTest {
     }
 
     @Test
+    fun dnsOverTlsIsPassedThroughUntouched() {
+        // Strict Private DNS: netd checks the provider's certificate against the system store, so ours would fail it.
+        val server = originCa.serverContext("localhost").serverSocketFactory.createServerSocket(0, 5, loopback)
+        closers += server
+        thread(isDaemon = true) {
+            val s = server.accept()
+            closers += s
+            runCatching { echo(s) }
+        }
+        val router = FlowRouter(proxy(), serial = "R5CX", blindPorts = setOf(server.localPort))
+        val (app, ack) = open(router, header(dst(server.localPort, name = "dns.google"), uid = -1, reason = UidReason.SystemDns))
+        assertEquals(RelayAck.Ok, ack)
+        // Trusts the origin's CA only: an intercepted handshake would fail.
+        val ctx = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trustFor(originCa.caCert)), null) }
+        val tls = ctx.socketFactory.createSocket(app, "localhost", server.localPort, true) as SSLSocket
+        tls.sslParameters = tls.sslParameters.apply { serverNames = listOf(SNIHostName("localhost")) }
+        tls.startHandshake()
+        closers += tls
+        tls.outputStream.write(byteArrayOf(0, 2, 7, 7))
+        val back = ByteArray(4)
+        java.io.DataInputStream(tls.inputStream).readFully(back)
+        assertContentEquals(byteArrayOf(0, 2, 7, 7), back)
+        tls.close()
+        val e = waitForExchange("dot flow") { done(it) }
+        assertEquals(Kind.Encrypted, e.kind)
+        assertNull(e.error, "passed through, not rejected")
+    }
+
+    @Test
     fun anUnknownUidIsKeptAndTaggedWithItsReason() {
         val (port, _) = server(::echo)
         val (app, ack) = open(router(), header(dst(port), uid = -1, reason = UidReason.ShortLived))

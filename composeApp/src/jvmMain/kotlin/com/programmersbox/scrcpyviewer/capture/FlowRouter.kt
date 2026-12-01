@@ -29,7 +29,9 @@ import java.util.concurrent.RejectedExecutionException
  *
  * - TLS: intercepted like phase 1's `CONNECT` (leaf for the SNI, else the header's name or address; ALPN `http/1.1`
  *   and `mqtt`; an app that rejects the certificate is recorded and passed through on its retry). The origin's TLS
- *   is made on the connection already open, and the plaintext is sniffed again: HTTP or MQTT, else raw.
+ *   is made on the connection already open, and the plaintext is sniffed again: HTTP or MQTT, else raw. TLS to a
+ *   [blindPorts] port (DNS over TLS, 853) is always passed through: strict Private DNS checks the provider's
+ *   certificate against the system store, so intercepting it only fails the phone's lookups.
  * - HTTP: [HttpSession] with the flow's fixed destination.
  * - MQTT: [mqtt].
  * - Nothing in time (server speaks first) or anything else: [raw].
@@ -53,6 +55,8 @@ internal class FlowRouter(
     /** This device's DNS answers, which name TCP and UDP flows whose header has none. */
     private val names: NameMap = NameMap(),
     private val udp: UdpRelay = UdpRelay(proxy, serial, emulatorHostAccess, resolver, names),
+    /** TLS ports never intercepted (shown as encrypted connections): DNS over TLS. */
+    private val blindPorts: Set<Int> = setOf(DOT_PORT),
 ) {
     /**
      * Serves one flow on a proxy thread and returns at once. [socket] must be positioned just after [header], whose
@@ -183,7 +187,7 @@ internal class FlowRouter(
         val hello = readClientHello(input) ?: return
         val name = hello.sni ?: target.host
         val key = proxy.passThroughKey(name, port)
-        if (proxy.isPassThrough(name, port)) {
+        if (port in blindPorts || proxy.isPassThrough(name, port)) {
             val pre = Upstream(proxy, upstreamRaw, target, connectMs, null)
             return proxy.tunnel(uid, socket, input, output, name, port, name, tls = true, prefix = hello.raw, pre = pre, reason = header.reason)
         }
@@ -314,3 +318,6 @@ internal fun computerResolver(): InetAddress? = try {
 } catch (_: Exception) {
     null
 }
+
+/** DNS over TLS (Private DNS), RFC 7858. */
+internal const val DOT_PORT = 853
