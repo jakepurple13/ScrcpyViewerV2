@@ -21,7 +21,7 @@ import java.time.LocalDate
 /**
  * Matches of [query] (ignoring case) per sidebar section, emitted in sidebar order as each is counted. The scope is
  * only the sources behind the sidebar sections plus the zip's entry names (Files) and the report's entry names (All
- * services); text in other dumpsys sections is not searched. Counts are rows: health items, crash cards, log entries,
+ * services); text in other dumpsys sections is not searched. Counts are rows: health rows, crash cards, log entries,
  * properties, files, All services entries, and lines of the dumpsys text behind the other sections. Logcat counts
  * [log]'s entries when it is built, else the lines of the log sections.
  * [crashes], when already parsed, saves reading the crash log again. A section that fails to read counts 0 and the
@@ -46,8 +46,10 @@ fun searchCounts(
                 ReportSection.Overview -> readOverview(file, props).let { o ->
                     listOfNotNull(o.deviceName, o.model, o.software, o.build, o.securityPatch, o.uptime).count { it.has(query) }
                 }
-                ReportSection.Health -> readReportHealth(file).items
-                    .count { it.title.has(query) || it.detail.has(query) }
+                ReportSection.Health -> readReportHealth(file).let { h ->
+                    val rows = h.items.map { it.title to it.detail } + listOfNotNull(h.slowestRow)
+                    rows.count { (title, detail) -> title.has(query) || detail.has(query) }
+                }
                 ReportSection.Crashes -> (crashes ?: readCrashes(file, file.header.takenAt?.year ?: LocalDate.now().year))
                     .count { e -> e.pkg.has(query) || e.message.has(query) || e.trace.any { it.has(query) } }
                 ReportSection.Logcat -> log?.filter(LogcatQuery.parse(""), null, query)?.size

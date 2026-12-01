@@ -29,15 +29,15 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.ReportHealth
 import com.programmersbox.scrcpyviewer.ui.theme.onWarnContainerColor
 import com.programmersbox.scrcpyviewer.ui.theme.styledCorner
 import com.programmersbox.scrcpyviewer.ui.theme.warnContainerColor
-import java.util.Locale
 
 private const val HealthTitle = "Report health"
 private const val HealthSub = "What dumpstate could not collect. Missing data is not the same as no problem."
 
 /**
  * What dumpstate could not collect for this report: one row per [ReportHealth.items] item (its title over its detail,
- * beside a tile coloured by its level), then the slowest step. No items: "Everything was collected.". [health] null:
- * "Not in this report". Rows wrap, so a narrow window keeps every word.
+ * beside a tile coloured by its level), then the slowest step. No items: "Everything was collected." (a report without
+ * a dumpstate log always has its "No dumpstate log" item, so it never says this). [health] null: "Not in this
+ * report". Rows wrap, so a narrow window keeps every word.
  */
 @Composable
 fun ReportHealthScreen(health: ReportHealth?, modifier: Modifier = Modifier) {
@@ -49,13 +49,8 @@ fun ReportHealthScreen(health: ReportHealth?, modifier: Modifier = Modifier) {
         itemsIndexed(health.items, key = { i, _ -> "item:$i" }) { _, item ->
             HealthRow(item.level, item.title, item.detail)
         }
-        health.slowest?.let { (name, seconds) ->
-            item(key = "slowest") {
-                HealthRow(
-                    HealthLevel.Info, "Slowest step: $name", String.format(Locale.US, "%.2f s", seconds),
-                    icon = Icons.Outlined.Timer,
-                )
-            }
+        health.slowestRow?.let { (title, seconds) ->
+            item(key = "slowest") { HealthRow(HealthLevel.Info, title, seconds, icon = Icons.Outlined.Timer) }
         }
     }
 }

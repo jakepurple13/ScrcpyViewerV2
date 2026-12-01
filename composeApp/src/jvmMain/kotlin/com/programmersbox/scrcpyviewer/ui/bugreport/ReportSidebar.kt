@@ -60,6 +60,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -213,13 +215,16 @@ private fun SectionList(
     }
 }
 
-/** A group's small uppercase title above its first row (the icon column has none). */
+/**
+ * A group's small uppercase title above its first row (the icon column has none), a heading for screen readers. With
+ * the column's 2 dp spacing the gaps are 8 dp above and 4 dp below.
+ */
 @Composable
 private fun GroupHeader(group: ReportGroup) {
     Text(
         group.label.uppercase(), style = MaterialTheme.typography.labelSmall, letterSpacing = 0.8.sp,
         color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.fillMaxWidth().padding(start = 10.dp, top = 8.dp, bottom = 4.dp),
+        modifier = Modifier.fillMaxWidth().padding(start = 10.dp, top = 6.dp, bottom = 2.dp).semantics { heading() },
     )
 }
 

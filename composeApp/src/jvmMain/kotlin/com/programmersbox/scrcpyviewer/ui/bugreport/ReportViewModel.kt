@@ -47,6 +47,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.time.LocalDate
 
@@ -163,6 +164,7 @@ class ReportViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                logger.log(System.Logger.Level.WARNING, "Couldn't read report health from ${zip.fileName}", e)
                 null
             }
         }
@@ -295,13 +297,14 @@ class ReportViewModel(
     /**
      * What All services shows for [entry]: [mainText] for a section or service (the caller moves it to the entry and
      * must not close it), a new [fileText] for a text file (the caller closes it), or null for a binary file
-     * ([isBinaryEntry] on its first 8 KB) or one the zip lacks. Reads the zip: call it off the UI thread.
+     * ([isBinaryEntry] on its first 8 KB). Throws [NoSuchFileException] for a file the zip lacks. Reads the zip: call
+     * it off the UI thread.
      */
     fun textFor(entry: ReportEntry): RawTextState? {
         if (entry.section != null) return mainText()
         val name = entry.zipEntry ?: return null
         val ready = _state.value as? ReportState.Ready ?: throw IllegalStateException("The report isn't open yet.")
-        val head = ready.file.entryHead(name) ?: return null
+        val head = ready.file.entryHead(name) ?: throw NoSuchFileException(name)
         return if (isBinaryEntry(name, head)) null else fileText(name)
     }
 
@@ -352,3 +355,5 @@ class ReportViewModel(
 
 /** How long typing pauses before the whole report is searched. */
 private const val SEARCH_DEBOUNCE_MILLIS = 150L
+
+private val logger = System.getLogger("scrcpyviewer.ReportViewModel")

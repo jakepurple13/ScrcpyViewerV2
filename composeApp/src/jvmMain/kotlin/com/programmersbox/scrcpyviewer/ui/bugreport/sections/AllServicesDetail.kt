@@ -30,6 +30,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -52,7 +53,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.nio.file.NoSuchFileException
 import java.util.concurrent.atomic.AtomicReference
+
+/** The All services detail's reader area (text, binary message or failure) test tag. */
+const val EntryReaderTag = "allServicesReader"
 
 /** What the All services detail shows for [entry]. */
 private sealed interface EntryPane {
@@ -102,7 +107,7 @@ internal fun AllServicesDetail(
             BackArrowRow(onBack) { m -> DetailHeader(entry, onOpenRaw, m) }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Box(Modifier.weight(1f)) {
+        Box(Modifier.weight(1f).testTag(EntryReaderTag)) {
             when (shown) {
                 is EntryPane.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
@@ -135,6 +140,9 @@ private suspend fun load(entry: ReportEntry, textFor: (ReportEntry) -> RawTextSt
         return pane
     } catch (e: CancellationException) {
         throw e
+    } catch (e: NoSuchFileException) {
+        // Listed but not in the zip: there is no reason worth showing beyond its name.
+        return EntryPane.Failed(entry, "Couldn't read ${entry.name}.")
     } catch (e: Exception) {
         return EntryPane.Failed(entry, "Couldn't read ${entry.name}: ${e.message ?: e.javaClass.simpleName}")
     } finally {

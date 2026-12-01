@@ -55,13 +55,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -80,19 +80,18 @@ import com.programmersbox.scrcpyviewer.bugreport.RawTarget
 import com.programmersbox.scrcpyviewer.bugreport.ReportLog
 import com.programmersbox.scrcpyviewer.bugreport.ReportSection
 import com.programmersbox.scrcpyviewer.bugreport.ReportSource
-import com.programmersbox.scrcpyviewer.bugreport.sections.CrashSource
-import com.programmersbox.scrcpyviewer.bugreport.sections.ReportEntry
-import com.programmersbox.scrcpyviewer.bugreport.sections.ReportHealth
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.AllServicesScreen
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ReportHealthScreen
 import com.programmersbox.scrcpyviewer.bugreport.sections.AppInfo
 import com.programmersbox.scrcpyviewer.bugreport.sections.BatteryData
+import com.programmersbox.scrcpyviewer.bugreport.sections.CrashSource
 import com.programmersbox.scrcpyviewer.bugreport.sections.HeatData
 import com.programmersbox.scrcpyviewer.bugreport.sections.KeptAwakeData
 import com.programmersbox.scrcpyviewer.bugreport.sections.MemoryData
 import com.programmersbox.scrcpyviewer.bugreport.sections.NetworkData
 import com.programmersbox.scrcpyviewer.bugreport.sections.Overview
+import com.programmersbox.scrcpyviewer.bugreport.sections.ReportEntry
+import com.programmersbox.scrcpyviewer.bugreport.sections.ReportHealth
 import com.programmersbox.scrcpyviewer.bugreport.sections.StorageData
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.AllServicesScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.AppsScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.BatteryScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.CrashesScreen
@@ -104,9 +103,9 @@ import com.programmersbox.scrcpyviewer.ui.bugreport.sections.MemoryScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.NetworkScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.OverviewScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PropertiesScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ReportHealthScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.StorageScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.crashCopyText
-import kotlinx.coroutines.CancellationException
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedAccelerate
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
@@ -125,6 +124,7 @@ import com.programmersbox.scrcpyviewer.ui.window.bringToFront
 import com.programmersbox.scrcpyviewer.ui.window.launch.fadeWindow
 import com.programmersbox.scrcpyviewer.ui.window.launch.setWindowAlpha
 import dev.nucleusframework.application.LocalNucleusApplicationScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 import java.time.LocalDateTime
@@ -458,9 +458,9 @@ internal fun deviceInfoText(o: Overview): String = listOfNotNull(
 
 /**
  * What a report window shows below its title bar, laid out for its own width: the [ReportToolbar], then the
- * [ReportSidebar] (All services badged with [servicesCount]) beside the [selected] section's [body]. Sections switch on the vertical shared axis (content
- * travels the way the selection moves; a fade under reduced motion). The sidebar and toolbar follow a window drag in
- * the same frame; only their discrete switches spring.
+ * [ReportSidebar] (All services badged with [servicesCount]) beside the [selected] section's [body]. Sections switch
+ * on the vertical shared axis (content travels the way the selection moves; a fade under reduced motion). The sidebar
+ * and toolbar follow a window drag in the same frame; only their discrete switches spring.
  */
 @Composable
 fun ReportWindowContent(

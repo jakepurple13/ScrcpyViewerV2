@@ -89,8 +89,7 @@ private val DarkWarn = Color(0xFFFFB870)
 
 /** Amber for "needs attention" states (Material 3 has no warning role). */
 @androidx.compose.runtime.Composable
-fun warnColor(): Color =
-    if (androidx.compose.material3.MaterialTheme.colorScheme.surface.luminance() < 0.5f) DarkWarn else LightWarn
+fun warnColor(): Color = if (isDarkSurface()) DarkWarn else LightWarn
 
 private val LightWarnContainer = Color(0xFFFFDDB8)
 private val LightOnWarnContainer = Color(0xFF2C1600)

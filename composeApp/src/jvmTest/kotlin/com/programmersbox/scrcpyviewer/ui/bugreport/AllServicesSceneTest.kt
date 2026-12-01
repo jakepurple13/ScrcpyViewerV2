@@ -9,6 +9,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -20,10 +21,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import com.programmersbox.scrcpyviewer.bugreport.ReportSection
 import com.programmersbox.scrcpyviewer.bugreport.ReportSource
+import com.programmersbox.scrcpyviewer.bugreport.sections.EntryKind
 import com.programmersbox.scrcpyviewer.bugreport.sections.ReportEntry
 import com.programmersbox.scrcpyviewer.bugreport.writeFixtureZip
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.AllServicesScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.EntryReaderTag
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.common.OpenPlatform
 import com.programmersbox.scrcpyviewer.ui.common.revealLabel
@@ -119,13 +122,15 @@ class AllServicesSceneTest {
         width: Int,
         search: String = "",
         textFor: (ReportEntry) -> RawTextState? = vm::textFor,
+        height: Int = 700,
+        listed: List<ReportEntry> = entries,
         block: SceneDriver.() -> Unit,
     ) = onEdt {
-        val d = SceneDriver(ImageComposeScene(width, 700, Density(1f)) {
+        val d = SceneDriver(ImageComposeScene(width, height, Density(1f)) {
             ScrcpyViewerTheme(ThemeMode.Light) {
                 CompositionLocalProvider(LocalReduceMotion provides true) {
                     Surface {
-                        Box(Modifier.width(width.dp).height(700.dp)) {
+                        Box(Modifier.width(width.dp).height(height.dp)) {
                             ReportWindowContent(
                                 source = ReportSource.Imported,
                                 fileName = "bugreport.zip",
@@ -138,7 +143,10 @@ class AllServicesSceneTest {
                                 onEnter = {},
                                 menu = emptyList(),
                             ) {
-                                AllServicesScreen(entries, search, textFor, onOpenRaw = {}, onShowInFinder = {})
+                                AllServicesScreen(
+                                    listed, search, textFor, onOpenRaw = {}, onShowInFinder = {},
+                                    modifier = Modifier.testTag(SectionTag),
+                                )
                             }
                         }
                     }
@@ -168,6 +176,7 @@ class AllServicesSceneTest {
     private fun SemanticsNode.described(label: String) =
         config.getOrNull(SemanticsProperties.ContentDescription)?.contains(label) == true
     private fun SemanticsNode.bounds() = Rect(positionInRoot, size.toSize())
+    private fun SemanticsNode.tag() = config.getOrNull(SemanticsProperties.TestTag)
     private fun SemanticsNode.has(label: String): Boolean = label in texts() || children.any { it.has(label) }
     private fun SemanticsNode.hasDescribed(label: String): Boolean = described(label) || children.any { it.hasDescribed(label) }
     private fun SceneDriver.text(label: String) = nodes().filter { label in it.texts() }
@@ -286,14 +295,14 @@ class AllServicesSceneTest {
 
     @Test
     fun lastPickWins() {
-        val made = mutableListOf<String>()
+        val made = mutableMapOf<String, RawTextState>()
         val slowFirst: (ReportEntry) -> RawTextState? = { e ->
             if (e.name == "dumpstate_log.txt") Thread.sleep(400)
             val file = Files.writeString(dir.resolve(e.name.substringAfterLast('/') + ".txt"), "text of ${e.name}\n")
             RawTextState(e.name.substringAfterLast('/'), scope) {
                 delay(100)
                 RawSource(file, emptyList())
-            }.also { synchronized(made) { made += e.name } }
+            }.also { synchronized(made) { made[e.name] = it } }
         }
         scene(1000, textFor = slowFirst) {
             clickRow("dumpstate_log.txt")
@@ -304,9 +313,42 @@ class AllServicesSceneTest {
             frames(60)
             assertTrue(text("text of dumpstate_log.txt").isEmpty(), "the first pick is not shown")
             assertTrue(text("text of FS/data/anr/anr_1").any { it.shown(1000) }, "the second still shown")
+            // Both picks made their reader: the first was let finish and closed, not left running.
+            val readers = synchronized(made) { made.toMap() }
+            assertEquals(setOf("dumpstate_log.txt", "FS/data/anr/anr_1"), readers.keys)
+            assertTrue(readers.getValue("dumpstate_log.txt").isClosed, "the cancelled pick's reader is closed")
+            assertTrue(!readers.getValue("FS/data/anr/anr_1").isClosed, "the shown reader stays open")
         }
-        // Both picks made their reader: the first was let finish (and closed), not left running into the pane.
-        assertEquals(setOf("dumpstate_log.txt", "FS/data/anr/anr_1"), synchronized(made) { made.toSet() })
+    }
+
+    @Test
+    fun entryMissingFromZipSaysCouldNotRead() {
+        val missing = ReportEntry("gone.txt", EntryKind.File, null, "gone.txt", 12)
+        scene(1000, listed = entries + missing) {
+            clickRow("gone.txt")
+            waitFor("the failure message") { text("Couldn't read gone.txt.").isNotEmpty() }
+            assertTrue(allTexts().none { it.startsWith("Binary file") }, "not called binary")
+        }
+    }
+
+    @Test
+    fun pushedDetailGetsTheFullHeightAt360x400() {
+        scene(360, height = 400) {
+            assertTrue(described(FindInListLabel).any { it.shown(360) }, "the find field before the push")
+            clickRow("battery")
+            frames(60)
+            // The reader's lines scroll sideways, so a long one runs past 360: only its being on screen counts here.
+            waitFor("the battery block's line") {
+                text("battery level 87 from the battery block").any { it.boundsInRoot.height > 0f }
+            }
+            assertTrue(described(FindInListLabel).none { it.shown(360) }, "the find field is covered")
+            val section = nodes().single { it.tag() == SectionTag }.bounds()
+            val reader = nodes().single { it.tag() == EntryReaderTag }.bounds()
+            assertTrue(
+                reader.height >= section.height * 0.6f,
+                "the reader is at least 60% of the section (${reader.height} of ${section.height})",
+            )
+        }
     }
 
     @Test
@@ -330,5 +372,6 @@ class AllServicesSceneTest {
 
     private companion object {
         const val FindInListLabel = "Find in list"
+        const val SectionTag = "allServicesSection"
     }
 }

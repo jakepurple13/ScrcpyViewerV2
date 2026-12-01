@@ -33,16 +33,17 @@ private fun dumpsysKind(title: String): EntryKind? = when (title) {
  * The DUMPSYS parents themselves are not listed; their services are. Ordered by kind, then name (case-insensitive).
  */
 fun readReportEntries(file: BugReportFile): List<ReportEntry> {
-    val parents = file.sections.filter { dumpsysKind(it.title) != null }
+    // Each DUMPSYS parent section with the kind its services get.
+    val parents = file.sections.mapNotNull { s -> dumpsysKind(s.title)?.let { s to it } }.toMap()
     val entries = mutableListOf<ReportEntry>()
     for (s in file.sections) {
         if (s in parents) continue
         val size = s.end - s.start
-        val parent = if (s.title.startsWith("$DUMPSYS ")) {
-            parents.firstOrNull { it.start <= s.start && s.end <= it.end }
+        val kind = if (s.title.startsWith("$DUMPSYS ")) {
+            parents.entries.firstOrNull { (p, _) -> p.start <= s.start && s.end <= p.end }?.value
         } else null
-        entries += if (parent != null) {
-            ReportEntry(s.title.removePrefix("$DUMPSYS "), dumpsysKind(parent.title)!!, s, null, size)
+        entries += if (kind != null) {
+            ReportEntry(s.title.removePrefix("$DUMPSYS "), kind, s, null, size)
         } else {
             ReportEntry(s.title, EntryKind.Section, s, null, size)
         }

@@ -37,6 +37,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import java.nio.file.Path
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -163,8 +164,23 @@ class ReportHealthSceneTest {
         }
     }
 
+    /** Opens [zip] in a [ReportViewModel], waits for its health, runs [block], then closes it and deletes [dir]. */
+    private fun withHealthVm(dir: Path, zip: Path, block: (ReportViewModel, ReportHealth) -> Unit) = runBlocking<Unit> {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val vm = ReportViewModel(zip, dir.resolve("cache"), scope)
+        try {
+            // Filled right after open, before any section is asked for.
+            val loaded = withTimeout(30_000) { vm.health.first { it != null } }
+            block(vm, assertNotNull(loaded))
+        } finally {
+            vm.close()
+            scope.cancel()
+            dir.toFile().deleteRecursively()
+        }
+    }
+
     @Test
-    fun chipShowsProblemCountAndOpensHealth() = runBlocking<Unit> {
+    fun chipShowsProblemCountAndOpensHealth() {
         val dir = createTempDirectory("report-health")
         val zip = writeFixtureZip(
             dir.resolve("r.zip"),
@@ -173,21 +189,18 @@ class ReportHealthSceneTest {
             "dumpstate_log.txt" to bugReportFixture("dumpstate-log-sample.txt"),
             "dumpstate_board.txt" to "board\n",
         )
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        try {
-            val vm = ReportViewModel(zip, dir.resolve("cache"), scope)
-            // Filled right after open, before any section is asked for.
-            val loaded = withTimeout(30_000) { vm.health.first { it != null } }
-            assertEquals(5, loaded?.problems)
+        withHealthVm(dir, zip) { vm, loaded ->
+            assertEquals(5, loaded.problems)
             fun vmScene(w: Int, block: SceneDriver.() -> Unit) =
                 scene(w, loaded, selected = { vm.selected }, onSelect = { vm.go(it) }, body = { SectionPlaceholder(it) }, block)
-            for (w in listOf(1000, 360)) {
+            for (w in widths) {
                 vmScene(w) {
                     val chip = chip().single()
                     assertTrue("5" in chip.allTexts(), "$w: the chip shows 5 (${chip.allTexts()})")
                     assertTrue(chip.bounds().right <= w + 0.5f, "$w: the chip is inside the window")
                     // The sidebar's Health badge also shows the count.
-                    assertTrue(text("5").size >= 2, "$w: chip and sidebar badge show 5")
+                    val sidebar = nodes().single { it.tag() == ReportSidebarTag }
+                    assertTrue("5" in sidebar.allTexts(), "$w: the sidebar badge shows 5 (${sidebar.allTexts()})")
                 }
             }
             assertEquals(ReportSection.Overview, vm.selected)
@@ -196,9 +209,26 @@ class ReportHealthSceneTest {
                 frames(30)
             }
             assertEquals(ReportSection.Health, vm.selected)
-            vm.close()
-        } finally {
-            scope.cancel()
+        }
+    }
+
+    @Test
+    fun reportWithoutLogNeverSaysEverythingWasCollected() {
+        val dir = createTempDirectory("report-health")
+        val zip = writeFixtureZip(
+            dir.resolve("r.zip"),
+            "main_entry.txt" to "bugreport-x.txt",
+            "bugreport-x.txt" to "== dumpstate: 2026-11-30 11:42:07\n",
+            "dumpstate_board.txt" to "board\n",
+        )
+        withHealthVm(dir, zip) { _, loaded ->
+            // Info only: nothing for the chip to count.
+            assertEquals(0, loaded.problems)
+            for (w in widths) scene(w, loaded) {
+                assertTrue(text("Everything was collected.").isEmpty(), "$w: no all-clear without a log")
+                assertTrue(text("No dumpstate log in this report").isNotEmpty(), "$w: the missing-log row")
+                assertTrue(chip().isEmpty(), "$w: no chip")
+            }
         }
     }
 
@@ -216,8 +246,8 @@ class ReportHealthSceneTest {
             assertTrue("5" in chip.allTexts(), "the count stays")
             assertTrue(chip.allTexts().none { "missing" in it }, "no label at 360 (${chip.allTexts()})")
         }
-        scene(1000, health) {
-            assertTrue(chip().single().allTexts().any { "missing" in it }, "the label at 1000")
+        for (w in listOf(520, 700, 1000)) scene(w, health) {
+            assertTrue(chip().single().allTexts().any { "missing" in it }, "the label at $w")
         }
     }
 }

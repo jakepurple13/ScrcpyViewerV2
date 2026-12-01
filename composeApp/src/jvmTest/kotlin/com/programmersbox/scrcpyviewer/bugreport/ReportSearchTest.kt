@@ -43,16 +43,21 @@ class ReportSearchTest {
         ------ 1.000s was the duration of 'DUMPSYS' ------
     """.trimIndent() + "\n"
 
-    private fun zip(): Path = writeFixtureZip(
+    private fun zip(vararg extra: Pair<String, String>): Path = writeFixtureZip(
         dir.resolve("r.zip"),
         "main_entry.txt" to "m.txt",
         "m.txt" to main,
         "FS/data/anr/anr_2026-11-30-11-40-15-412" to "Cmd line: com.example.shop\nSubject: Input dispatching timed out\n",
         "FS/data/misc/cartfragment-notes.txt" to "x",
+        *extra,
     )
 
-    private suspend fun counts(query: String, withLog: Boolean = true): Map<ReportSection, Int> =
-        BugReportFile.open(zip(), dir.resolve("cache")).use { f ->
+    private suspend fun counts(
+        query: String,
+        withLog: Boolean = true,
+        vararg extra: Pair<String, String>,
+    ): Map<ReportSection, Int> =
+        BugReportFile.open(zip(*extra), dir.resolve("cache")).use { f ->
             val log = if (withLog) ReportLog.build(f) else null
             try {
                 searchCounts(f, log, query).toList().toMap()
@@ -69,6 +74,14 @@ class ReportSearchTest {
         assertEquals(0, c[ReportSection.Properties] ?: 0)
         assertEquals(1, c[ReportSection.Memory], "meminfo is behind Memory")
         assertEquals(1, c[ReportSection.Files], "the zip entry name")
+    }
+
+    @Test
+    fun healthCountsTheSlowestStepRow() = runTest {
+        val log = "dumpstate_log.txt" to "Duration of 'Wait for DUMP TRACES': 7.48s\n"
+        assertEquals(1, counts("dump traces", false, log)[ReportSection.Health], "the step's name")
+        assertEquals(1, counts("slowest step", false, log)[ReportSection.Health], "the row's label")
+        assertEquals(1, counts("7.48 s", false, log)[ReportSection.Health], "its seconds")
     }
 
     @Test

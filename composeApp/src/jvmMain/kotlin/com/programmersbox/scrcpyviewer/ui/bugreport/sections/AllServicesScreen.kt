@@ -1,12 +1,12 @@
 package com.programmersbox.scrcpyviewer.ui.bugreport.sections
 
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -69,7 +69,8 @@ const val ServicesListTag = "servicesList"
 
 /**
  * Every dumpsys service, report section and zip file of the report ([entries]), to read any part of it. Above the
- * list: a find field and a filter chip per kind with its count (kinds the report lacks have none). The list keeps the
+ * list, in its pane only: a find field and a filter chip per kind with its count (kinds the report lacks have none),
+ * so a pushed detail covers them and gets the full height. The list keeps the
  * entries matching both the window's [search] and the find field, grouped by kind. Picking one shows its text beside
  * the list ([AllServicesDetail], through [textFor]); under two panes' width the list comes first and the text is
  * pushed over it (Back to list returns). [onOpenRaw] opens the entry in a raw text window; [onShowInFinder] reveals a
@@ -92,35 +93,38 @@ fun AllServicesScreen(
     val shown = remember(entries, search, find, hidden) {
         entries.filter { it.kind !in hidden && it.name.contains(search, ignoreCase = true) && it.name.contains(find, ignoreCase = true) }
     }
-    Column(modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp)) {
-            Text("All services", style = MaterialTheme.typography.titleMedium)
-            Text(
-                "Every dumpsys output, report section and zip file.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            FindInList(find, { find = it }, Modifier.fillMaxWidth().padding(top = 10.dp))
-            KindChips(
-                counts, hidden,
-                onToggle = { k -> hidden = if (k in hidden) hidden - k else hidden + k },
-                modifier = Modifier.padding(top = 8.dp),
-            )
-        }
-        AdaptiveListDetail(
-            panes = panes,
-            listMinWidth = 220.dp,
-            listPreferredWidth = 260.dp,
-            hasSelection = selected != null,
-            list = {
-                EntryList(shown, selected, find.ifEmpty { search }) {
-                    selected = it
-                    panes.push()
+    // The header rides with the list, so a pushed detail gets the section's full height.
+    AdaptiveListDetail(
+        panes = panes,
+        listMinWidth = 220.dp,
+        listPreferredWidth = 260.dp,
+        hasSelection = selected != null,
+        list = {
+            Column(Modifier.fillMaxSize()) {
+                Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp)) {
+                    Text("All services", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Every dumpsys output, report section and zip file.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FindInList(find, { find = it }, Modifier.fillMaxWidth().padding(top = 10.dp))
+                    KindChips(
+                        counts, hidden,
+                        onToggle = { k -> hidden = if (k in hidden) hidden - k else hidden + k },
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
                 }
-            },
-            detail = { onBack -> AllServicesDetail(selected, onBack, textFor, onOpenRaw, onShowInFinder) },
-            modifier = Modifier.weight(1f),
-        )
-    }
+                Box(Modifier.weight(1f)) {
+                    EntryList(shown, selected, find.ifEmpty { search }) {
+                        selected = it
+                        panes.push()
+                    }
+                }
+            }
+        },
+        detail = { onBack -> AllServicesDetail(selected, onBack, textFor, onOpenRaw, onShowInFinder) },
+        modifier = modifier,
+    )
 }
 
 /** The list's own find field: a 34 dp pill with a search icon, "Find" until typed in, and a clear button. */
