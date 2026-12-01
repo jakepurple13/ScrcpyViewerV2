@@ -109,6 +109,44 @@ class GraphicsTest {
     }
 
     @Test
+    fun zeroFrameProcessStatsFallBackToTheBusiestWindow() {
+        // The A15 report: com.gabb.child's own stats are empty, its window's are not.
+        val gfx = "DUMP OF SERVICE gfxinfo:\n" +
+            "** Graphics info for pid 24898 [com.gabb.child] **\n\n" +
+            "Total frames rendered: 0\n" +
+            "Janky frames: 0 (0.00%)\n" +
+            "Window: com.gabb.child/com.gabb.child.Small\n" +
+            "Total frames rendered: 12\n" +
+            "Janky frames: 6 (50.00%)\n" +
+            "Window: com.gabb.child/com.gabb.child.MainActivity\n" +
+            "Total frames rendered: 149\n" +
+            "Janky frames: 58 (38.93%)\n" +
+            "** Graphics info for pid 2133 [com.android.inputmethod.latin] **\n" +
+            "Total frames rendered: 0\n" +
+            "Janky frames: 0 (0.00%)\n" +
+            "Window: com.android.inputmethod.latin/InputMethod\n" +
+            "Total frames rendered: 0\n" +
+            "Janky frames: 0 (0.00%)\n"
+        val d = assertNotNull(read(gfx))
+        assertEquals(AppJank("com.gabb.child", 24898, 149, 58, 38.93), d.apps[0], "the window with the most frames")
+        assertEquals(AppJank("com.android.inputmethod.latin", 2133, 0, 0, 0.0), d.apps[1], "no window rendered either: kept at 0")
+    }
+
+    @Test
+    fun nonZeroProcessStatsWinOverWindows() {
+        // The NUU launcher: its own 139 of 1100, not its window's 249 of 1851.
+        val gfx = "DUMP OF SERVICE gfxinfo:\n" +
+            "** Graphics info for pid 2272 [com.gabb.launcherphone] **\n" +
+            "Total frames rendered: 1100\n" +
+            "Janky frames: 139 (12.64%)\n" +
+            "Window: com.gabb.launcherphone/app.lawnchair.LawnchairLauncher\n" +
+            "Total frames rendered: 1851\n" +
+            "Janky frames: 249 (13.45%)\n"
+        val d = assertNotNull(read(gfx))
+        assertEquals(listOf(AppJank("com.gabb.launcherphone", 2272, 1100, 139, 12.64)), d.apps)
+    }
+
+    @Test
     fun aPidInTwoPriorityBlocksIsReadOnce() {
         val critical = "DUMP OF SERVICE CRITICAL gfxinfo:\n" +
             "** Graphics info for pid 3331 [com.sec.android.app.launcher] **\n" +

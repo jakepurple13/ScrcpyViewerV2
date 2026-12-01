@@ -25,8 +25,9 @@ private val fps = Regex("\\bfps=([\\d.]+)")
 
 /**
  * The report's Graphics section. Janky frames come from every `dumpsys gfxinfo` block (CRITICAL first): per
- * `** Graphics info for pid … **` header, the first `Total frames rendered` and `Janky frames` after it (an app's
- * stats may repeat per window below); a pid already read, or one without stats, adds nothing. Displays come from the
+ * `** Graphics info for pid … **` header, the first `Total frames rendered` and `Janky frames` after it (the
+ * process's own); when that rendered 0 frames, the window pair below it with the most frames. A pid already read, or
+ * one without stats, adds nothing. Displays come from the
  * first `dumpsys display` block with a `DisplayDeviceInfo{…}` line: name, size and the `fps=` of its supported modes.
  * Null when the report has neither.
  */
@@ -40,30 +41,46 @@ fun readGraphics(file: BugReportFile): GraphicsData? {
     return GraphicsData(apps.values.toList(), displays)
 }
 
-/** Each pid's first stats pair in [s]. */
+/**
+ * Each pid's stats in [s]: its first pair (the process's own), unless that rendered 0 frames; then the pair below it
+ * (one per window) with the most frames, when one rendered any.
+ */
 private fun jank(file: BugReportFile, s: Section): List<AppJank> = file.useLines(s) { lines ->
     val out = mutableListOf<AppJank>()
     var pid: Int? = null
     var pkg = ""
     var frames: Long? = null
+    val pairs = mutableListOf<AppJank>()
+    fun flush() {
+        val first = pairs.firstOrNull() ?: return
+        out += if (first.frames > 0) {
+            first
+        } else {
+            pairs.drop(1).maxByOrNull { it.frames }?.takeIf { it.frames > 0 } ?: first
+        }
+        pairs.clear()
+    }
     for (line in lines) {
         val p = pidLine.find(line)
         if (p != null) {
+            flush()
             pid = p.groupValues[1].toInt()
             pkg = p.groupValues[2]
             frames = null
             continue
         }
         val id = pid ?: continue
-        if (frames == null) {
-            frames = framesLine.find(line)?.groupValues?.get(1)?.toLongOrNull()
+        val f = framesLine.find(line)
+        if (f != null) {
+            frames = f.groupValues[1].toLongOrNull()
             continue
         }
+        val n = frames ?: continue
         val j = jankyLine.find(line) ?: continue
-        out += AppJank(pkg, id, frames, j.groupValues[1].toLong(), j.groupValues[2].toDouble())
-        // Later pairs under this pid are its windows' own stats.
-        pid = null
+        pairs += AppJank(pkg, id, n, j.groupValues[1].toLong(), j.groupValues[2].toDouble())
+        frames = null
     }
+    flush()
     out
 }
 
