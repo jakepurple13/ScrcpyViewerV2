@@ -13,6 +13,9 @@ import kotlin.test.assertNull
 class GraphicsTest {
     private val dir: Path = createTempDirectory("graphics-test")
 
+    // Each read gets its own zip: the cache is keyed by path and modified time, which two quick writes can share.
+    private var reads = 0
+
     /** [services] in the plain DUMPSYS section; [critical], when given, in a DUMPSYS CRITICAL section after it. */
     private fun read(services: String, critical: String? = null): GraphicsData? {
         val text = "== dumpstate: 2026-12-01 04:06:31\n\n" +
@@ -22,7 +25,7 @@ class GraphicsTest {
                 "------ DUMPSYS CRITICAL (/system/bin/dumpsys) ------\n" + it +
                     "------ 0.1s was the duration of 'DUMPSYS CRITICAL' ------\n"
             } ?: "")
-        val zip = writeFixtureZip(dir.resolve("r.zip"), "main_entry.txt" to "m.txt", "m.txt" to text)
+        val zip = writeFixtureZip(dir.resolve("r${reads++}.zip"), "main_entry.txt" to "m.txt", "m.txt" to text)
         var data: GraphicsData? = null
         runTest { BugReportFile.open(zip, dir.resolve("cache")).use { data = readGraphics(it) } }
         return data
@@ -147,7 +150,7 @@ class GraphicsTest {
     }
 
     @Test
-    fun aPidInTwoPriorityBlocksIsReadOnce() {
+    fun aPidInTwoPriorityBlocksTakesTheLaterBlock() {
         val critical = "DUMP OF SERVICE CRITICAL gfxinfo:\n" +
             "** Graphics info for pid 3331 [com.sec.android.app.launcher] **\n" +
             "Total frames rendered: 122\nJanky frames: 15 (12.30%)\n"
@@ -157,7 +160,10 @@ class GraphicsTest {
             "** Graphics info for pid 19262 [com.google.android.googlequicksearchbox:googleapp] **\n" +
             "Total frames rendered: 445\nJanky frames: 88 (19.78%)\n"
         val d = assertNotNull(read(normal, critical))
-        assertEquals(listOf(3331 to 122L, 19262 to 445L), d.apps.map { it.pid to it.frames }, "the CRITICAL block first, though later in the file")
+        assertEquals(
+            listOf(3331 to 500L, 19262 to 445L), d.apps.map { it.pid to it.frames },
+            "once per pid, in CRITICAL-first order, with the later (NORMAL) block's stats",
+        )
     }
 
     @Test

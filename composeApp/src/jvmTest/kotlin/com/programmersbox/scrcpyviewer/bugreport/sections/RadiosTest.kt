@@ -14,6 +14,9 @@ import kotlin.test.assertTrue
 class RadiosTest {
     private val dir: Path = createTempDirectory("radios-test")
 
+    // Each read gets its own zip: the cache is keyed by path and modified time, which two quick writes can share.
+    private var reads = 0
+
     /**
      * [services] in the plain DUMPSYS section, [critical] (when given) in a DUMPSYS CRITICAL section before it, under
      * a header whose `Network:` line is [network] (none when null).
@@ -27,7 +30,7 @@ class RadiosTest {
             } ?: "") +
             "------ DUMPSYS (/system/bin/dumpsys) ------\n" + services +
             "------ 0.5s was the duration of 'DUMPSYS' ------\n" + extra
-        val zip = writeFixtureZip(dir.resolve("r.zip"), "main_entry.txt" to "m.txt", "m.txt" to text)
+        val zip = writeFixtureZip(dir.resolve("r${reads++}.zip"), "main_entry.txt" to "m.txt", "m.txt" to text)
         var data: RadiosData? = null
         runTest { BugReportFile.open(zip, dir.resolve("cache")).use { data = readRadios(it, it.header) } }
         return data
@@ -320,6 +323,22 @@ class RadiosTest {
         assertEquals("Galaxy A15 5G", on.name)
         assertEquals(listOf("Pixel Buds", "Car Kit"), on.bonded, "names only, other devices left out")
         assertTrue(on.bonded.none { ':' in it }, "no addresses")
+    }
+
+    @Test
+    fun bondedNamesKeepTheirBracketsAndRepeatsAreDropped() {
+        val bt = read(
+            service(
+                "bluetooth_manager",
+                "Bluetooth Status\n  enabled: true\n  name: Phone\n" +
+                    "  Bonded devices: 3\n" +
+                    "    00:11:22:33:44:55(Public ) => XX:XX:XX:XX:XX:XX(Unknown) [ DUAL ] [0x240404] Bob's [Work] Buds\n" +
+                    "    66:77:88:99:AA:BB [ CLASSIC ][ 0x200404 ] Car Kit\n" +
+                    "    66:77:88:99:AA:CC [ CLASSIC ][ 0x200404 ] Car Kit\n" +
+                    "    11:22:33:44:55:66 Watch\n\n",
+            ),
+        )?.bluetooth
+        assertEquals(listOf("Bob's [Work] Buds", "Car Kit", "Watch"), bt?.bonded)
     }
 
     @Test

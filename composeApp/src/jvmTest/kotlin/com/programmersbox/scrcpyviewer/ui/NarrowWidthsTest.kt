@@ -846,7 +846,7 @@ class NarrowWidthsTest {
         }
     }
 
-    // Bug report window on Radios: the Show addresses switch and the first cards inside at every width, no text squeezed.
+    // Bug report window on Radios: the Show private details switch and the first cards inside at every width, no text squeezed.
 
     @Test
     fun `Report window - Radios at every window width`() {
@@ -884,9 +884,9 @@ class NarrowWidthsTest {
             })
             try {
                 d.frames(150)
-                check(d, "Show addresses", window, "Radios switch at $window")
+                check(d, "Show private details", window, "Radios switch at $window")
                 // One column under 700: the Bluetooth card scrolls into view below the fold at 360.
-                check(d, "NETGEAR70", window, "Radios Wi-Fi card at $window")
+                check(d, "390 / 433 Mbps", window, "Radios Wi-Fi card at $window")
                 check(d, "Verizon Wireless", window, "Radios cellular card at $window")
             } finally {
                 d.scene.close()

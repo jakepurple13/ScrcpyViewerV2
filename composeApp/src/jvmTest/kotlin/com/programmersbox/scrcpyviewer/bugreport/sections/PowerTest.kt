@@ -13,6 +13,9 @@ import kotlin.test.assertNull
 class PowerTest {
     private val dir: Path = createTempDirectory("power-test")
 
+    // Each read gets its own zip: the cache is keyed by path and modified time, which two quick writes can share.
+    private var reads = 0
+
     /**
      * [services] in the plain DUMPSYS section; [critical], when given, in a DUMPSYS CRITICAL section after it;
      * [extra] (other `------ … ------` sections) after both.
@@ -25,7 +28,7 @@ class PowerTest {
                 "------ DUMPSYS CRITICAL (/system/bin/dumpsys) ------\n" + it +
                     "------ 0.1s was the duration of 'DUMPSYS CRITICAL' ------\n"
             } ?: "") + extra
-        val zip = writeFixtureZip(dir.resolve("r.zip"), "main_entry.txt" to "m.txt", "m.txt" to text)
+        val zip = writeFixtureZip(dir.resolve("r${reads++}.zip"), "main_entry.txt" to "m.txt", "m.txt" to text)
         var data: PowerData? = null
         runTest { BugReportFile.open(zip, dir.resolve("cache")).use { data = readPower(it) } }
         return data
@@ -209,10 +212,10 @@ class PowerTest {
 
     @Test
     fun wakefulnessAndWakeLocksFromTheBlockThatHasThem() {
-        // NUU dumps power at CRITICAL (1 lock held) and NORMAL (0): CRITICAL is read first.
+        // NUU dumps power at CRITICAL (1 lock held) and NORMAL (0): NORMAL is the later snapshot, so it wins.
         val p = assertNotNull(read(power("Awake", 0), critical = power("Asleep", 1)))
-        assertEquals("Asleep", p.awake)
-        assertEquals(1, p.wakeLocksHeld)
+        assertEquals("Awake", p.awake)
+        assertEquals(0, p.wakeLocksHeld)
         val q = assertNotNull(read(power("Dozing", 0)))
         assertEquals("Dozing", q.awake)
         assertEquals(0, q.wakeLocksHeld)
@@ -229,6 +232,42 @@ class PowerTest {
         val light = assertNotNull(read(deviceidle("INACTIVE", "IDLE_MAINTENANCE")))
         assertEquals("INACTIVE", light.deepIdle)
         assertEquals("IDLE_MAINTENANCE", light.lightIdle)
+    }
+
+    @Test
+    fun latestSnapshotWinsForEveryService() {
+        fun battery(level: Int) = service("battery", "Current Battery Service state:\n  USB powered: true\n  level: $level\n")
+        fun jobList(n: Int) =
+            service("jobscheduler", "Registered $n jobs:\n" + (1..n).joinToString("") { "  JOB #1000/$it: a b/.J\n" })
+        val p = assertNotNull(
+            read(
+                battery(80) + deviceidle("ACTIVE", "ACTIVE") + jobList(2),
+                critical = battery(79) + deviceidle("IDLE", "IDLE") + jobList(1),
+            ),
+        )
+        assertEquals(80, p.level)
+        assertEquals("ACTIVE", p.deepIdle)
+        assertEquals("ACTIVE", p.lightIdle)
+        assertEquals(2, p.jobs)
+    }
+
+    @Test
+    fun dozeEnabledFlags() {
+        fun idle(light: Boolean, deep: Boolean) = service(
+            "deviceidle",
+            "  mLightEnabled=$light  mDeepEnabled=$deep\n  mForceIdle=false\n  mState=ACTIVE mLightState=ACTIVE\n",
+        )
+        // The NUU report's line.
+        val nuu = assertNotNull(read(idle(light = false, deep = false)))
+        assertEquals(false, nuu.lightEnabled)
+        assertEquals(false, nuu.deepEnabled)
+        assertEquals("ACTIVE", nuu.deepIdle)
+        val mixed = assertNotNull(read(idle(light = true, deep = false)))
+        assertEquals(true, mixed.lightEnabled)
+        assertEquals(false, mixed.deepEnabled)
+        val none = assertNotNull(read(deviceidle("ACTIVE", "ACTIVE")))
+        assertEquals(null, none.lightEnabled)
+        assertEquals(null, none.deepEnabled)
     }
 
     @Test

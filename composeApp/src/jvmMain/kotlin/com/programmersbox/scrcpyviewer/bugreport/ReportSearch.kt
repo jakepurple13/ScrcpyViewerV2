@@ -111,12 +111,10 @@ fun graphicsMatches(graphics: GraphicsData, query: String): Int = graphics.apps.
 fun powerMatches(power: PowerData, query: String): Int = power.wakeSources.count { it.name.has(query) }
 
 /**
- * The Radios rows a search for [query] matches (ignoring case): the Wi-Fi network, the carrier, the Bluetooth name and
- * each paired device. Addresses (BSSID, MAC, IP) are never counted, shown or not.
+ * The Radios rows a search for [query] matches (ignoring case): the carrier. The private details (Wi-Fi network name,
+ * addresses, Bluetooth name, paired device names) are never counted, shown or not, so a count never hints at them.
  */
-fun radiosMatches(radios: RadiosData, query: String): Int =
-    (listOf(radios.wifi?.ssid, radios.cell?.carrier, radios.bluetooth?.name) + radios.bluetooth?.bonded.orEmpty())
-        .count { it != null && it.has(query) }
+fun radiosMatches(radios: RadiosData, query: String): Int = if (radios.cell?.carrier?.has(query) == true) 1 else 0
 
 /**
  * The Device setup rows a search for [query] matches (ignoring case): account types, the device owner, profile

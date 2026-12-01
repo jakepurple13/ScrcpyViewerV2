@@ -13,6 +13,9 @@ import kotlin.test.assertNull
 class CpuTest {
     private val dir: Path = createTempDirectory("cpu-test")
 
+    // Each read gets its own zip: the cache is keyed by path and modified time, which two quick writes can share.
+    private var reads = 0
+
     private fun read(
         services: String = "",
         sections: String = "",
@@ -26,7 +29,7 @@ class CpuTest {
             "------ DUMPSYS CRITICAL (/system/bin/dumpsys) ------\n" + services +
             "------ 0.5s was the duration of 'DUMPSYS CRITICAL' ------\n" + sections
         val zip = writeFixtureZip(
-            dir.resolve("r.zip"),
+            dir.resolve("r${reads++}.zip"),
             "main_entry.txt" to "m.txt", "m.txt" to text, *files.toTypedArray(),
         )
         var data: CpuData? = null

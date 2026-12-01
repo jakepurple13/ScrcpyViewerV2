@@ -222,18 +222,16 @@ class ReportSearchTest {
     }
 
     @Test
-    fun radiosCountsNamesNeverAddresses() = runTest {
+    fun radiosCountsTheCarrierNeverPrivateDetails() = runTest {
         assertEquals(null, counts("netgear")[ReportSection.Radios], "not emitted: the caller counts it")
         val radios = RadiosData(
             WifiInfo("NETGEAR70", "24:e5:0f:2a:6d:f4", "42:96:96:99:65:ca", "192.168.86.134", -50, "Wi-Fi 5", 390, 390, 433, "COMPLETED"),
             CellInfo("Verizon Wireless", "IN_SERVICE", "IN_SERVICE", "LTE", -109, -93, 1),
             BluetoothInfo(true, "Galaxy A15 5G", listOf("Pixel Buds", "Galaxy Buds")),
         )
-        assertEquals(1, radiosMatches(radios, "netgear"), "the Wi-Fi network, ignoring case")
-        assertEquals(1, radiosMatches(radios, "verizon"))
-        assertEquals(2, radiosMatches(radios, "galaxy"), "Bluetooth name and a paired device")
-        for (address in listOf("24:e5", "42:96:96", "192.168", "86.134")) {
-            assertEquals(0, radiosMatches(radios, address), "$address is never counted")
+        assertEquals(1, radiosMatches(radios, "verizon"), "the carrier, ignoring case")
+        for (secret in listOf("netgear", "galaxy", "pixel buds", "24:e5", "42:96:96", "192.168", "86.134")) {
+            assertEquals(0, radiosMatches(radios, secret), "$secret is private, never counted")
         }
     }
 

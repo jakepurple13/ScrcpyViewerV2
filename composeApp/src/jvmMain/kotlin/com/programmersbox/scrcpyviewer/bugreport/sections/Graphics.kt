@@ -26,15 +26,15 @@ private val fps = Regex("\\bfps=([\\d.]+)")
 /**
  * The report's Graphics section. Janky frames come from every `dumpsys gfxinfo` block (CRITICAL first): per
  * `** Graphics info for pid … **` header, the first `Total frames rendered` and `Janky frames` after it (the
- * process's own); when that rendered 0 frames, the window pair below it with the most frames. A pid already read, or
- * one without stats, adds nothing. Displays come from the
- * first `dumpsys display` block with a `DisplayDeviceInfo{…}` line: name, size and the `fps=` of its supported modes.
- * Null when the report has neither.
+ * process's own); when that rendered 0 frames, the window pair below it with the most frames. A pid without stats
+ * adds nothing. The latest block wins: a pid in several blocks keeps its first place but takes the later block's stats.
+ * Displays come from the first `dumpsys display` block with a `DisplayDeviceInfo{…}` line: name, size and the `fps=`
+ * of its supported modes. Null when the report has neither.
  */
 fun readGraphics(file: BugReportFile): GraphicsData? {
     val apps = LinkedHashMap<Int, AppJank>()
     for (s in file.dumpsysAll("gfxinfo")) {
-        for (a in jank(file, s)) apps.putIfAbsent(a.pid, a)
+        for (a in jank(file, s)) apps[a.pid] = a
     }
     val displays = file.dumpsysAll("display").firstNotNullOfOrNull { s -> displays(file, s).ifEmpty { null } }.orEmpty()
     if (apps.isEmpty() && displays.isEmpty()) return null

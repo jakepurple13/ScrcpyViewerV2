@@ -441,7 +441,7 @@ private fun ReadySection(
             } else {
                 RadiosScreen(
                     (sectionState as? SectionState.Ready<*>)?.data as? RadiosData,
-                    showAddresses = vm.showAddresses, onShowAddresses = { vm.showAddresses = it },
+                    showPrivate = vm.showPrivate, onShowPrivate = { vm.showPrivate = it },
                 )
             }
         }

@@ -32,11 +32,13 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.CellInfo
 import com.programmersbox.scrcpyviewer.bugreport.sections.RadiosData
 import com.programmersbox.scrcpyviewer.bugreport.sections.WifiInfo
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.HiddenAddress
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.HiddenDetail
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.RadioFact
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.RadiosScreen
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ShowAddresses
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ShowPrivateDetails
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.bluetoothFacts
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.cellFacts
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.pairedCount
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.cellSignalText
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.serviceText
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.wifiFacts
@@ -51,7 +53,7 @@ import kotlin.test.assertTrue
 
 /**
  * The Radios section inside a report window at 360, 520, 700 and 1000 dp, one scene per width (with a matching window
- * size), read off the semantics tree. The "Show addresses" switch's state lives in each scene, like a window's view
+ * size), read off the semantics tree. The "Show private details" switch's state lives in each scene, like a window's view
  * model. Motion is off: CI runners report reduce motion on.
  */
 @OptIn(ExperimentalComposeUiApi::class)
@@ -61,11 +63,17 @@ class RadiosSceneTest {
     private val bssid = "24:e5:0f:2a:6d:f4"
     private val mac = "42:96:96:99:65:ca"
     private val ip = "192.168.86.134"
+    private val ssid = "NETGEAR70"
+    private val btName = "Galaxy A15 5G"
+    private val paired = listOf("Pixel Buds", "Car Kit")
+
+    /** Everything the switch hides: two names, the paired names and the three addresses. */
+    private val secrets = listOf(ssid, btName, bssid, mac, ip) + paired
 
     private val data = RadiosData(
-        WifiInfo("NETGEAR70", bssid, mac, ip, -50, "Wi-Fi 5", 390, 390, 433, "COMPLETED"),
+        WifiInfo(ssid, bssid, mac, ip, -50, "Wi-Fi 5", 390, 390, 433, "COMPLETED"),
         CellInfo("Verizon Wireless", "IN_SERVICE", "IN_SERVICE", "LTE", -109, -93, 1),
-        BluetoothInfo(true, "Galaxy A15 5G", listOf("Pixel Buds")),
+        BluetoothInfo(true, btName, paired),
     )
 
     private val sub = "Wi-Fi, cellular and Bluetooth at report time."
@@ -176,11 +184,11 @@ class RadiosSceneTest {
     fun cardsAt360To1000() {
         for (w in widths) scene(w, data) {
             for (label in listOf(
-                "Wi-Fi", "Connected", "Network", "NETGEAR70", "Signal", "−50 dBm · excellent", "Standard", "Wi-Fi 5",
+                "Wi-Fi", "Connected", "Network", "Signal", "−50 dBm · excellent", "Standard", "Wi-Fi 5",
                 "Link speed", "390 Mbps", "Upload / download", "390 / 433 Mbps",
                 "Cellular", "Carrier", "Verizon Wireless", "Voice", "In service", "Network type", "LTE",
                 "−109 dBm RSRP · 1 of 4 bars",
-                "Bluetooth", "On", "Name", "Galaxy A15 5G", "Paired devices", "Pixel Buds", ShowAddresses,
+                "Bluetooth", "On", "Name", "Paired devices", "2 paired devices", ShowPrivateDetails,
             )) {
                 assertTrue(text(label).isNotEmpty(), "$w: \"$label\" shown")
             }
@@ -189,12 +197,13 @@ class RadiosSceneTest {
     }
 
     @Test
-    fun addressesHiddenByDefault() {
+    fun privateDetailsHiddenByDefault() {
         for (w in widths) scene(w, data) {
             assertEquals(ToggleableState.Off, switchState())
-            assertEquals(3, text(HiddenAddress).size, "$w: BSSID, MAC and IP read Hidden")
+            assertEquals(5, text(HiddenDetail).size, "$w: network, BSSID, MAC, IP and Bluetooth name read Hidden")
+            assertTrue(text("2 paired devices").isNotEmpty(), "$w: paired devices only counted")
             val all = allTexts().joinToString("\n")
-            for (secret in listOf(bssid, mac, ip)) assertTrue(secret !in all, "$w: $secret nowhere in semantics")
+            for (secret in secrets) assertTrue(secret !in all, "$w: $secret nowhere in semantics")
         }
     }
 
@@ -203,15 +212,21 @@ class RadiosSceneTest {
         scene(1000, data) {
             toggle()
             assertEquals(ToggleableState.On, switchState())
-            for (secret in listOf(bssid, mac, ip)) assertTrue(text(secret).isNotEmpty(), "$secret shown after the switch")
-            assertTrue(text(HiddenAddress).isEmpty())
+            for (secret in listOf(ssid, btName, bssid, mac, ip)) {
+                assertTrue(text(secret).isNotEmpty(), "$secret shown after the switch")
+            }
+            assertTrue(text(paired.joinToString(", ")).isNotEmpty(), "paired names shown after the switch")
+            assertTrue(text(HiddenDetail).isEmpty())
             toggle()
-            assertEquals(3, text(HiddenAddress).size, "hidden again when turned off")
+            assertEquals(5, text(HiddenDetail).size, "hidden again when turned off")
+            val all = allTexts().joinToString("\n")
+            for (secret in secrets) assertTrue(secret !in all, "$secret gone again")
         }
         // A new window starts hidden.
         scene(1000, data) {
             assertEquals(ToggleableState.Off, switchState())
-            assertTrue(allTexts().none { it == ip })
+            val all = allTexts().joinToString("\n")
+            for (secret in secrets) assertTrue(secret !in all, "$secret hidden in a new window")
         }
     }
 
@@ -228,10 +243,10 @@ class RadiosSceneTest {
     }
 
     @Test
-    fun noSwitchWithoutAddressesAndMissingRadios() {
-        val partial = RadiosData(null, CellInfo("T-Mobile", null, null, null, null, null, null), BluetoothInfo(false, "Phone", emptyList()))
+    fun noSwitchWithoutPrivateDetailsAndMissingRadios() {
+        val partial = RadiosData(null, CellInfo("T-Mobile", null, null, null, null, null, null), BluetoothInfo(false, null, emptyList()))
         scene(520, partial) {
-            assertTrue(text(ShowAddresses).isEmpty(), "no switch without an address")
+            assertTrue(text(ShowPrivateDetails).isEmpty(), "no switch without a private detail")
             assertTrue(text("Not in this report").isNotEmpty(), "Wi-Fi card says not in report")
             assertTrue(text("Not reported").isNotEmpty(), "cell signal not reported")
             assertTrue(text("Off").isNotEmpty())
@@ -245,6 +260,17 @@ class RadiosSceneTest {
     }
 
     @Test
+    fun networkTypeHiddenWithoutService() {
+        val lte = CellInfo("Verizon Wireless", "IN_SERVICE", "OUT_OF_SERVICE", "LTE", -109, null, 1)
+        assertTrue(cellFacts(lte).any { it.label == "Network type" }, "voice in service: type shown")
+        val none = lte.copy(voiceState = "OUT_OF_SERVICE")
+        assertEquals(listOf("Carrier", "Voice", "Data", "Signal"), cellFacts(none).map { it.label }, "type hidden, signal kept")
+        assertEquals("−109 dBm RSRP · 1 of 4 bars", cellFacts(none).last().value)
+        val off = lte.copy(voiceState = "POWER_OFF", dataState = "POWER_OFF")
+        assertTrue(cellFacts(off).none { it.label == "Network type" }, "radio off: type hidden")
+    }
+
+    @Test
     fun factText() {
         assertEquals("−50 dBm · excellent", wifiSignalText(-50))
         assertEquals("−81 dBm · poor", wifiSignalText(-81))
@@ -254,9 +280,14 @@ class RadiosSceneTest {
         assertEquals("Not reported", cellSignalText(none))
         assertEquals("−93 dBm RSSI", cellSignalText(none.copy(rssi = -93)))
         val hidden = wifiFacts(data.wifi!!, show = false)
-        assertEquals(listOf(HiddenAddress, HiddenAddress, HiddenAddress), hidden.filter { it.address }.map { it.value })
-        assertTrue(hidden.none { it.value == bssid || it.value == mac || it.value == ip })
-        assertEquals(RadioFact("IP address", ip, address = true), wifiFacts(data.wifi!!, show = true).last())
-        assertEquals("None", bluetoothFacts(BluetoothInfo(true, null, emptyList())).single().value)
+        assertEquals(List(4) { HiddenDetail }, hidden.filter { it.privateDetail }.map { it.value })
+        assertTrue(hidden.none { f -> secrets.any { it in f.value } })
+        assertEquals(RadioFact("IP address", ip, privateDetail = true), wifiFacts(data.wifi!!, show = true).last())
+        assertEquals(RadioFact("Network", ssid, privateDetail = true), wifiFacts(data.wifi!!, show = true).first())
+        assertEquals("None", bluetoothFacts(BluetoothInfo(true, null, emptyList()), show = false).single().value)
+        val bt = bluetoothFacts(data.bluetooth!!, show = false)
+        assertEquals(listOf(HiddenDetail, "2 paired devices"), bt.map { it.value })
+        assertEquals(listOf(btName, "Pixel Buds, Car Kit"), bluetoothFacts(data.bluetooth!!, show = true).map { it.value })
+        assertEquals("1 paired device", pairedCount(1))
     }
 }

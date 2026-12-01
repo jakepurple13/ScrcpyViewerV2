@@ -57,11 +57,15 @@ class PowerSceneTest {
             WakeSource("WLAN hif_thread", 30095, 374912),
             WakeSource("NETLINK", 7415, null),
         ),
+        deepEnabled = false,
+        lightEnabled = false,
     )
 
     // The Galaxy A15's: no charger limits, no kernel wake sources.
     private val a15 = PowerData(
         Charger.Usb, null, null, 4336, "Good", "Li-ion", 32.0, 90, "Awake", "ACTIVE", "ACTIVE", 0, 267, emptyList(),
+        deepEnabled = true,
+        lightEnabled = true,
     )
 
     private val sub = "Charging and sleep state at report time."
@@ -149,7 +153,7 @@ class PowerSceneTest {
         for (w in widths) scene(w, nuu) {
             for (label in listOf(
                 "Charger", "USB · 500 mA max · 5 V", "Battery voltage", "4.413 V", "Health", "Good · Li-ion",
-                "Temperature", "32.7 °C", "Screen", "On · awake", "Doze", "Not dozing (deep and light active)",
+                "Temperature", "32.7 °C", "Screen", "On · awake", "Doze", "Doze turned off",
                 "Wake locks held now", "Scheduled jobs", "128",
                 "What woke the CPU most", "Kernel wakeups since boot", "WLAN timeout", "44,348", "NETLINK", "7,415",
             )) {
@@ -207,5 +211,25 @@ class PowerSceneTest {
         assertEquals("Not dozing (deep idle pending, light inactive)", dozeText("IDLE_PENDING", "INACTIVE"))
         assertEquals("Not dozing (deep sensing)", dozeText("SENSING", null))
         assertEquals(null, dozeText(null, null))
+    }
+
+    @Test
+    fun dozeTurnedOff() {
+        // NUU: mLightEnabled=false  mDeepEnabled=false, states still ACTIVE.
+        assertEquals("Doze turned off", dozeText("ACTIVE", "ACTIVE", deepEnabled = false, lightEnabled = false))
+        assertEquals("Deep Doze off · light idle", dozeText("ACTIVE", "IDLE", deepEnabled = false, lightEnabled = true))
+        assertEquals("Deep Doze off · light active", dozeText("ACTIVE", "ACTIVE", deepEnabled = false))
+        assertEquals(
+            "Light Doze off · deep idle · maintenance window",
+            dozeText("IDLE_MAINTENANCE", "ACTIVE", deepEnabled = true, lightEnabled = false),
+        )
+        assertEquals("Deep Doze off", dozeText(null, null, deepEnabled = false))
+        // A15: both on, so the states as before.
+        assertEquals(
+            "Not dozing (deep and light active)",
+            dozeText("ACTIVE", "ACTIVE", deepEnabled = true, lightEnabled = true),
+        )
+        assertEquals("Doze" to "Not dozing (deep and light active)", powerFacts(a15).first { it.first == "Doze" })
+        assertEquals("Doze" to "Doze turned off", powerFacts(nuu).first { it.first == "Doze" })
     }
 }

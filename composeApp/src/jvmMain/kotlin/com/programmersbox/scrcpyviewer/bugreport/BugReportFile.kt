@@ -147,9 +147,12 @@ class BugReportFile private constructor(
             target
         }
 
-        /** The name of [zip]'s folder in the cache: its path and modified time, hashed. Throws if [zip] is gone. */
+        /**
+         * The name of [zip]'s folder in the cache: its path, modified time and size, hashed (the size tells apart two
+         * saves under one name within one modified-time tick). Throws if [zip] is gone.
+         */
         internal fun cacheKey(zip: Path): String {
-            val id = "${zip.toAbsolutePath().normalize()}|${zip.getLastModifiedTime().toMillis()}"
+            val id = "${zip.toAbsolutePath().normalize()}|${zip.getLastModifiedTime().toMillis()}|${Files.size(zip)}"
             return MessageDigest.getInstance("SHA-1").digest(id.toByteArray()).joinToString("") { "%02x".format(it) }
         }
     }

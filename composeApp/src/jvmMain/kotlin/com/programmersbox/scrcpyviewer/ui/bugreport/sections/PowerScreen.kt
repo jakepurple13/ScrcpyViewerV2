@@ -57,7 +57,7 @@ internal fun powerFacts(data: PowerData): List<Pair<String, String>> = listOfNot
     listOfNotNull(data.health, data.technology).takeIf { it.isNotEmpty() }?.let { "Health" to it.joinToString(" · ") },
     data.tempC?.let { "Temperature" to String.format(Locale.US, "%.1f °C", it) },
     data.awake?.let { "Screen" to screenText(it) },
-    dozeText(data.deepIdle, data.lightIdle)?.let { "Doze" to it },
+    dozeText(data.deepIdle, data.lightIdle, data.deepEnabled, data.lightEnabled)?.let { "Doze" to it },
     data.wakeLocksHeld?.let { "Wake locks held now" to "$it" },
     data.jobs?.let { "Scheduled jobs" to "$it" },
 )
@@ -93,9 +93,19 @@ internal fun screenText(wakefulness: String): String = when (wakefulness) {
 /**
  * Doze from deviceidle's deep [deep] and light [light] states: "Deep idle", "Light idle" (with "· maintenance window"
  * during one), "Not dozing (deep and light active)", else "Not dozing (deep idle pending, light inactive)" naming
- * both states. Null when the report has neither.
+ * both states. When a mode is turned off ([deepEnabled] or [lightEnabled] false): "Doze turned off" for both, else
+ * "Deep Doze off · light idle" or "Light Doze off · deep active" with the other mode's state. Null when the report has
+ * none of these.
  */
-internal fun dozeText(deep: String?, light: String?): String? = when {
+internal fun dozeText(
+    deep: String?,
+    light: String?,
+    deepEnabled: Boolean? = null,
+    lightEnabled: Boolean? = null,
+): String? = when {
+    deepEnabled == false && lightEnabled == false -> "Doze turned off"
+    deepEnabled == false -> listOfNotNull("Deep Doze off", light?.let { "light ${modeState(it)}" }).joinToString(" · ")
+    lightEnabled == false -> listOfNotNull("Light Doze off", deep?.let { "deep ${modeState(it)}" }).joinToString(" · ")
     deep == null && light == null -> null
     deep == "IDLE" -> "Deep idle"
     deep == "IDLE_MAINTENANCE" -> "Deep idle · maintenance window"
@@ -107,6 +117,10 @@ internal fun dozeText(deep: String?, light: String?): String? = when {
         light?.let { "light ${stateWords(it)}" },
     ).joinToString(", ") + ")"
 }
+
+/** One mode's state: "idle", "idle · maintenance window", else its words ("active", "idle pending"). */
+private fun modeState(state: String): String =
+    if (state == "IDLE_MAINTENANCE") "idle · maintenance window" else stateWords(state)
 
 /** IDLE_PENDING → "idle pending". */
 private fun stateWords(state: String): String = state.lowercase(Locale.US).replace('_', ' ')

@@ -5,8 +5,8 @@ import com.programmersbox.scrcpyviewer.bugreport.ReportHeader
 import com.programmersbox.scrcpyviewer.bugreport.Section
 
 /**
- * Wi-Fi at report time from `mWifiInfo`. [bssid], [mac] and [ip] are private: the screen shows them only after the
- * window's "Show addresses" switch is turned on. [standard] reads "Wi-Fi 5"; [rssi] is dBm; speeds are Mbps; [state]
+ * Wi-Fi at report time from `mWifiInfo`. [ssid], [bssid], [mac] and [ip] are private: the screen shows them only
+ * after the window's "Show private details" switch is turned on. [standard] reads "Wi-Fi 5"; [rssi] is dBm; speeds are Mbps; [state]
  * is the supplicant state as written (COMPLETED is connected), or "Off" when Wi-Fi is disabled. Null is not reported.
  */
 data class WifiInfo(
@@ -37,7 +37,10 @@ data class CellInfo(
     val level: Int?,
 )
 
-/** Bluetooth at report time: on or off, the phone's Bluetooth name and its paired devices' names (never addresses). */
+/**
+ * Bluetooth at report time: on or off, the phone's Bluetooth name and its paired devices' names (never addresses). The
+ * names are private: the screen shows them only after the window's "Show private details" switch is turned on.
+ */
 data class BluetoothInfo(val on: Boolean?, val name: String?, val bonded: List<String>)
 
 /** The Radios section: each radio null when the report has nothing on it. */
@@ -281,11 +284,15 @@ private fun bluetoothIn(file: BugReportFile, s: Section): BluetoothInfo? = file.
         if (name == null) nameLine.find(line)?.let { name = it.groupValues[1] }
     }
     if (enabled == null && state == null && name == null && bonded.isEmpty()) null
-    else BluetoothInfo(enabled ?: state, name, bonded)
+    else BluetoothInfo(enabled ?: state, name, bonded.distinct())
 }
 
-/** A bonded device line's name: the text after its last `[…]` tag, or after its address; never an address. */
-private fun deviceName(line: String): String? {
-    val tail = if (']' in line) line.substringAfterLast(']') else line.trim().replaceFirst(macLike, "")
-    return tail.replace(macLike, "").trim().takeIf { it.isNotEmpty() }
-}
+// A bonded device line's lead: addresses (each with an optional `(Public )` kind and `=>`) and `[…]` tags, in any
+// order. What follows is the name, which may hold brackets of its own.
+private val bondedLead = Regex(
+    "^\\s*(?:[0-9A-Fa-fX*]{2}(?::[0-9A-Fa-fX*]{2}){5}(?:\\([^)]*\\))?\\s*(?:=>\\s*)?|\\[[^\\]]*]\\s*)*",
+)
+
+/** A bonded device line's name: the text after its leading addresses and `[…]` tags; never an address. */
+private fun deviceName(line: String): String? =
+    line.replaceFirst(bondedLead, "").replace(macLike, "").trim().takeIf { it.isNotEmpty() }

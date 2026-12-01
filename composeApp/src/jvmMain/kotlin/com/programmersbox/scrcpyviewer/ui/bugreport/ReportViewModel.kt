@@ -140,10 +140,10 @@ class ReportViewModel(
     var crashGrouping by mutableStateOf(CrashGrouping.Time)
 
     /**
-     * Whether Radios shows Wi-Fi addresses (BSSID, MAC, IP). Off in every new window, kept while switching sections
-     * in this one, never saved.
+     * Whether Radios shows its private details (Wi-Fi network name and addresses, Bluetooth name, paired device
+     * names). Off in every new window, kept while switching sections in this one, never saved.
      */
-    var showAddresses by mutableStateOf(false)
+    var showPrivate by mutableStateOf(false)
 
     /** A query Logcat takes up when it next shows ("Show in Logcat"), then clears. */
     var pendingLogcatQuery by mutableStateOf(logcatQuery)
@@ -280,7 +280,7 @@ class ReportViewModel(
                     val n = power?.let { powerMatches(it, q) } ?: 0
                     _searchCounts.update { it + (ReportSection.Power to n) }
                 }
-                // Radios' own names, parsed once; addresses are never counted.
+                // Radios' carrier, parsed once; private names and addresses are never counted.
                 launch {
                     val radios = settled(ReportSection.Radios) as? RadiosData
                     val n = radios?.let { radiosMatches(it, q) } ?: 0
