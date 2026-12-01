@@ -80,6 +80,11 @@ data class Exchange(
     val wsTextBytes: Long = 0,
     /** Why the phone attributed a full-tunnel flow to [uid] (or could not: [uid] -1); null for proxy-mode exchanges. */
     val uidReason: UidReason? = null,
+    /**
+     * True for a full-tunnel flow accepted while the phone could be tunneling every app (All apps, or a switch away from
+     * it not yet confirmed by the phone): with [uid] -1 it may be any app's, never "one of your watched apps".
+     */
+    val anyApp: Boolean = false,
     /** A short remark about the exchange, such as "QUIC" on a [Kind.Udp] flow; null when there is none. */
     val note: String? = null,
     /** Datagram counts; set on [Kind.Udp] exchanges only. */
@@ -129,6 +134,7 @@ internal class ExchangeRecorder(
     host: String,
     kind: Kind,
     uidReason: UidReason? = null,
+    anyApp: Boolean = false,
     private val listener: (Exchange) -> Unit,
 ) {
     private val startNanos = System.nanoTime()
@@ -141,7 +147,7 @@ internal class ExchangeRecorder(
         id = id, uid = uid, method = method, url = url, host = host, status = null, kind = kind,
         requestHeaders = emptyList(), responseHeaders = emptyList(), requestBody = null, responseBody = null,
         wsMessages = emptyList(), startedAt = System.currentTimeMillis(), timing = Timing(null, null, null, null),
-        bytesUp = 0, bytesDown = 0, error = null, uidReason = uidReason,
+        bytesUp = 0, bytesDown = 0, error = null, uidReason = uidReason, anyApp = anyApp,
     )
     /** Append-only, never resized: each snapshot is a view of its first n slots, so a message costs no list copy. */
     private var messages: Array<WsMessage?>? = null

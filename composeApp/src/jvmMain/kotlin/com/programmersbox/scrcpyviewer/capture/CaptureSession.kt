@@ -217,6 +217,9 @@ class CaptureSession(
 
         /** The mode [setMode] asked for last; sent once it stops changing for [debounceMs]. */
         @Volatile var wantedMode: CaptureMode = mode
+
+        /** The mode the phone last said its VPN is set up for (a Watching status); null until it says. */
+        @Volatile var phoneMode: CaptureMode? = null
         var modeDebounce: Job? = null
 
         /**
@@ -439,7 +442,7 @@ class CaptureSession(
             !tunnelUidAllowed(header.uid, r.mode, r.packages, _packageUids.value) -> "unwatched uid ${header.uid}"
             else -> null
         }
-        if (refusal == null) return router.route(header, socket)
+        if (refusal == null) return router.route(header, socket, anyApp = mayBeAnyApp(r.mode, r.wantedMode, r.phoneMode))
         // Only the reason: never traffic content or the destination.
         log.log(System.Logger.Level.INFO, "Refused a tunneled connection: $refusal")
         _refused.update { it + 1 }
@@ -464,6 +467,7 @@ class CaptureSession(
                     // Every status says it; an Error to an All apps Start comes with false.
                     _tunnelAvailable.value = m.tunnelAvailable
                     _privateDns.value = m.privateDns
+                    m.mode?.let { r.phoneMode = it }
                     when (m.state) {
                         "Watching" -> if (!r.ending.get()) {
                             r.acked = true
@@ -638,6 +642,13 @@ internal fun relayUidAllowed(uid: Int, watched: Set<String>, byUid: Map<Int, Lis
     val packages = byUid[uid] ?: byUid.entries.firstOrNull { it.key % 100_000 == uid % 100_000 }?.value ?: return false
     return packages.any { it in watched }
 }
+
+/**
+ * Whether a full-tunnel flow accepted now may come from any app ([Exchange.anyApp]): while the run tunnels every app
+ * ([sent] or [wanted] All), and after a switch to Picked apps until the phone says its VPN is set up for it ([phone]).
+ */
+internal fun mayBeAnyApp(sent: CaptureMode, wanted: CaptureMode, phone: CaptureMode?): Boolean =
+    sent == CaptureMode.All || wanted == CaptureMode.All || phone == CaptureMode.All
 
 /**
  * Whether a full-tunnel flow from [uid] is served. Unlike the proxy relay, -1 is kept: only watched apps' traffic

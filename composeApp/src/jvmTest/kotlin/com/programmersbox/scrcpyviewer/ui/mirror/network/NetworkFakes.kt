@@ -181,9 +181,10 @@ internal fun exchange(
     status: Int? = 200,
     error: String? = null,
     uidReason: UidReason? = null,
+    anyApp: Boolean = false,
 ) = Exchange(
     id = id, uid = uid, method = "GET", url = url, host = URI(url).host ?: url, status = status, kind = kind,
     requestHeaders = emptyList(), responseHeaders = emptyList(), requestBody = null, responseBody = null,
     wsMessages = emptyList(), startedAt = 0, timing = Timing(null, null, null, null), bytesUp = 0, bytesDown = 0,
-    error = error, uidReason = uidReason,
+    error = error, uidReason = uidReason, anyApp = anyApp,
 )

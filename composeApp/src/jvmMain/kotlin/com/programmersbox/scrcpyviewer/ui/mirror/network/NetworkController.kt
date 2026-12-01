@@ -879,14 +879,16 @@ class NetworkController(
     /**
      * The packages [e] is stored under; empty drops it. A flow without an owner (uid -1) goes under [UNKNOWN_APP] in
      * Picked apps (full-tunnel flows only, with their reason: one of the watched apps) and [UNKNOWN_ANY] in All apps
-     * (any app). All apps: every package on the uid, `uid:<n>` ([uidPackage]) when none is known. Picked apps: a shared
-     * uid's traffic belongs to whichever of its packages the views watch; a uid with no known package is dropped (never
-     * record an unpicked app's traffic).
+     * (any app). In Picked apps, one accepted while the phone could still tunnel every app ([Exchange.anyApp]: during a
+     * switch from All apps) is dropped: it may be an unpicked app's. All apps: every package on the uid, `uid:<n>`
+     * ([uidPackage]) when none is known. Picked apps: a shared uid's traffic belongs to whichever of its packages the
+     * views watch; a uid with no known package is dropped (never record an unpicked app's traffic).
      */
     private fun ownersOf(e: Exchange): Set<String> {
         if (e.uid < 0) {
             return when {
                 mode == CaptureMode.All -> setOf(UNKNOWN_ANY)
+                e.anyApp -> emptySet()
                 e.uidReason != null -> setOf(UNKNOWN_APP)
                 else -> emptySet()
             }

@@ -44,6 +44,11 @@ sealed interface ControlMessage {
         val privateDns: String? = null,
         /** False on devices without a supported ABI for the tunnel. */
         val tunnelAvailable: Boolean = true,
+        /**
+         * The mode the phone's VPN is set up for while Watching (sent once a Start's VPN is up); null when not watching
+         * or from an older companion.
+         */
+        val mode: CaptureMode? = null,
     ) : ControlMessage
 
     @Serializable @SerialName("StoppedOnPhone")

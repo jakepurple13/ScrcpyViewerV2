@@ -425,6 +425,10 @@ class NetworkFlowDetailTest {
         val any = detail(unknownUdp(), app = AppSeen(UNKNOWN_ANY, UNKNOWN_ANY_LABEL, 1, system = false))
         assertNotNull(any.scene.node(unknownAppText(watched = false)))
         any.scene.scene.close()
+        // No bucket at hand: the exchange's own stamp decides (accepted while every app was tunneled).
+        val stamped = detail(unknownUdp().copy(anyApp = true), app = null)
+        assertNotNull(stamped.scene.node(unknownAppText(watched = false)))
+        stamped.scene.scene.close()
         assertEquals("The connection closed before Android said which app opened it.", uidReasonText(UidReason.ShortLived))
         assertEquals("A lookup the system made for an app.", uidReasonText(UidReason.SystemDns))
     }

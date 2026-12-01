@@ -48,4 +48,16 @@ class RelayUidTest {
         assertFalse(tunnelUidAllowed(10999, CaptureMode.Picked, setOf("com.android.chrome"), byUid))
         assertTrue(tunnelUidAllowed(10999, CaptureMode.All, setOf("com.android.chrome"), byUid))
     }
+
+    @Test
+    fun flowsMayBeAnyAppsUntilThePhoneConfirmsPicked() {
+        val all = CaptureMode.All
+        val picked = CaptureMode.Picked
+        assertTrue(mayBeAnyApp(sent = all, wanted = all, phone = all))
+        assertTrue(mayBeAnyApp(sent = all, wanted = picked, phone = all), "debounce: the All apps Start is still in force")
+        assertTrue(mayBeAnyApp(sent = picked, wanted = picked, phone = all), "Picked sent, the phone's VPN not rebuilt yet")
+        assertFalse(mayBeAnyApp(sent = picked, wanted = picked, phone = picked))
+        assertFalse(mayBeAnyApp(sent = picked, wanted = picked, phone = null), "a run started in Picked")
+        assertTrue(mayBeAnyApp(sent = picked, wanted = all, phone = picked), "switching to All")
+    }
 }

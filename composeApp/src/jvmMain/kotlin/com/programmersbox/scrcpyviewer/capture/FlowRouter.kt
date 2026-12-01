@@ -62,17 +62,17 @@ internal class FlowRouter(
      * Serves one flow on a proxy thread and returns at once. [socket] must be positioned just after [header], whose
      * token and uid the caller already accepted; the router owns and closes it.
      */
-    fun route(header: RelayHeaderV3, socket: Socket) {
+    fun route(header: RelayHeaderV3, socket: Socket, anyApp: Boolean = false) {
         if (proxy.closed) return closeQuietly(socket)
         proxy.track(socket)
         try {
-            proxy.executor.execute { serve(header, socket) }
+            proxy.executor.execute { serve(header, socket, anyApp) }
         } catch (_: RejectedExecutionException) {
             proxy.release(socket)
         }
     }
 
-    private fun serve(header: RelayHeaderV3, socket: Socket) {
+    private fun serve(header: RelayHeaderV3, socket: Socket, anyApp: Boolean) {
         var upstreamRaw: Socket? = null
         // Exactly one ack per header, on every path: a failure before it still answers Other.
         var acked = false
@@ -88,7 +88,7 @@ internal class FlowRouter(
                 ack(out, RelayAck.Ok)
                 // The header's read timeout must not end a stream whose app only receives (server push).
                 socket.soTimeout = 0
-                return udp.relay(header, BufferedInputStream(socket.getInputStream()), out)
+                return udp.relay(header, BufferedInputStream(socket.getInputStream()), out, anyApp)
             }
             val dst = header.dst ?: return ack(out, RelayAck.Other)
             val name = dst.name ?: names.nameFor(dst.ip!!) ?: dst.ip!!.hostAddress
@@ -98,7 +98,7 @@ internal class FlowRouter(
                 proxy.openRaw(targetFor(dst, name).also { target = it })
             } catch (e: IOException) {
                 ack(out, ackFor(e))
-                proxy.newRecorder(header.uid, "TCP", "tcp://${authority(name, dst.port, -1)}", name, Kind.Tcp, header.reason)
+                proxy.newRecorder(header.uid, "TCP", "tcp://${authority(name, dst.port, -1)}", name, Kind.Tcp, header.reason, anyApp)
                     .finish(proxy.connectFailure(e))
                 return
             }
@@ -112,13 +112,13 @@ internal class FlowRouter(
             val appIn = CaptureInput(input)
             fun plain() = Upstream(proxy, connected, connectTarget, connectMs, null)
             when (sniffed.kind) {
-                Sniffed.Tls -> tls(header, socket, appIn, out, connectTarget, connected, connectMs)
+                Sniffed.Tls -> tls(header, socket, appIn, out, connectTarget, connected, connectMs, anyApp)
                 Sniffed.Http -> {
                     socket.soTimeout = proxy.timeouts.keepAliveIdleMs
-                    HttpSession(proxy, header.uid, socket, appIn, out, connectTarget, header.reason, plain()).run(null)
+                    HttpSession(proxy, header.uid, socket, appIn, out, connectTarget, header.reason, plain(), anyApp).run(null)
                 }
-                Sniffed.Mqtt -> mqtt.relay(flow(header, socket, appIn, out, plain(), connectTarget, tls = false))
-                Sniffed.ServerFirst, Sniffed.Raw -> raw.relay(flow(header, socket, appIn, out, plain(), connectTarget, tls = false))
+                Sniffed.Mqtt -> mqtt.relay(flow(header, socket, appIn, out, plain(), connectTarget, tls = false, anyApp))
+                Sniffed.ServerFirst, Sniffed.Raw -> raw.relay(flow(header, socket, appIn, out, plain(), connectTarget, tls = false, anyApp))
             }
         } catch (_: Exception) {
             // The flow ends; any open exchange has already recorded why.
@@ -131,8 +131,8 @@ internal class FlowRouter(
 
     private fun flow(
         header: RelayHeaderV3, app: Socket, appIn: CaptureInput, appOut: CountingOutputStream,
-        upstream: Upstream, target: Target, tls: Boolean,
-    ) = TcpFlow(header.uid, header.reason, app, appIn, appOut, upstream, target.sni ?: target.host, target.port, tls)
+        upstream: Upstream, target: Target, tls: Boolean, anyApp: Boolean,
+    ) = TcpFlow(header.uid, header.reason, app, appIn, appOut, upstream, target.sni ?: target.host, target.port, tls, anyApp)
 
     /** Where [dst] is connected: its address (mapped on emulators), or its name resolved by [CaptureProxy.openRaw]. */
     private fun targetFor(dst: Destination, name: String): Target {
@@ -181,7 +181,7 @@ internal class FlowRouter(
 
     private fun tls(
         header: RelayHeaderV3, socket: Socket, input: CaptureInput, output: CountingOutputStream,
-        target: Target, upstreamRaw: Socket, connectMs: Long,
+        target: Target, upstreamRaw: Socket, connectMs: Long, anyApp: Boolean,
     ) {
         val uid = header.uid
         val port = target.port
@@ -191,7 +191,7 @@ internal class FlowRouter(
         val key = proxy.passThroughKey(name, port)
         if (port in blindPorts || proxy.isPassThrough(name, port)) {
             val pre = Upstream(proxy, upstreamRaw, target, connectMs, null)
-            return proxy.tunnel(uid, socket, input, output, name, port, name, tls = true, prefix = hello.raw, pre = pre, reason = header.reason)
+            return proxy.tunnel(uid, socket, input, output, name, port, name, tls = true, prefix = hello.raw, pre = pre, reason = header.reason, anyApp = anyApp)
         }
 
         val buffered = input.readNBytes(input.available())
@@ -200,7 +200,7 @@ internal class FlowRouter(
             try {
                 tlsSocket.startHandshake()
             } catch (e: IOException) {
-                if (!proxy.closed && e !is SocketTimeoutException) proxy.rejected(uid, key, name, port, hello.raw.size, header.reason)
+                if (!proxy.closed && e !is SocketTimeoutException) proxy.rejected(uid, key, name, port, hello.raw.size, header.reason, anyApp)
                 return
             }
             val handshakeDone = System.nanoTime()
@@ -209,7 +209,7 @@ internal class FlowRouter(
             val upstream = try {
                 proxy.secure(upstreamRaw, tlsTarget, connectMs)
             } catch (e: IOException) {
-                val rec = proxy.newRecorder(uid, "CONNECT", "https://${authority(name, port, 443)}", name, Kind.Encrypted, header.reason)
+                val rec = proxy.newRecorder(uid, "CONNECT", "https://${authority(name, port, 443)}", name, Kind.Encrypted, header.reason, anyApp)
                 if (isUntrustedCertificate(e)) {
                     // The app's own trust decides on its retry, which is tunneled.
                     proxy.passThrough(tlsTarget)
@@ -227,17 +227,17 @@ internal class FlowRouter(
             if (sniffed.eof && sniffed.bytes == 0) {
                 // Hanging up at once after the handshake: pinning (or a hostname check) rejected our certificate.
                 val quick = (System.nanoTime() - handshakeDone) / 1_000_000 <= proxy.timeouts.quickHangUpMs
-                if (quick && !proxy.closed) proxy.rejected(uid, key, name, port, hello.raw.size, header.reason)
+                if (quick && !proxy.closed) proxy.rejected(uid, key, name, port, hello.raw.size, header.reason, anyApp)
                 upstream.close()
                 return
             }
             when (sniffed.kind) {
                 Sniffed.Http -> {
                     tlsSocket.soTimeout = proxy.timeouts.keepAliveIdleMs
-                    HttpSession(proxy, uid, tlsSocket, plainIn, plainOut, tlsTarget, header.reason, upstream).run(null)
+                    HttpSession(proxy, uid, tlsSocket, plainIn, plainOut, tlsTarget, header.reason, upstream, anyApp).run(null)
                 }
-                Sniffed.Mqtt -> mqtt.relay(flow(header, tlsSocket, plainIn, plainOut, upstream, tlsTarget, tls = true))
-                else -> raw.relay(flow(header, tlsSocket, plainIn, plainOut, upstream, tlsTarget, tls = true))
+                Sniffed.Mqtt -> mqtt.relay(flow(header, tlsSocket, plainIn, plainOut, upstream, tlsTarget, tls = true, anyApp))
+                else -> raw.relay(flow(header, tlsSocket, plainIn, plainOut, upstream, tlsTarget, tls = true, anyApp))
             }
         } finally {
             proxy.release(tlsSocket)

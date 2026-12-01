@@ -1349,6 +1349,27 @@ class NetworkControllerTest {
     }
 
     @Test
+    fun anOwnerlessFlowFromTheAllAppsVpnIsNeverShownInPickedAfterASwitch() = runTest {
+        // All -> Picked: the phone keeps its All apps VPN for the debounce and its rebuild. A uid -1 flow accepted in
+        // that window (stamped anyApp) may be an unpicked app's: never record it as "one of your watched apps".
+        val r = rig()
+        r.controller.sheet.app = app("com.a")
+        watchingAll(r)
+        r.controller.requestMode(CaptureMode.Picked)
+        r.emit(exchange(1, -1, uidReason = UidReason.ShortLived, anyApp = true))
+        flush()
+        advanceUntilIdle()
+        r.emit(exchange(2, -1, uidReason = UidReason.Unknown, anyApp = true))
+        r.emit(exchange(3, -1, uidReason = UidReason.ShortLived))
+        flush()
+        assertNull(r.controller.exchange(1), "accepted while every app was tunneled: dropped in Picked")
+        assertNull(r.controller.exchange(2))
+        assertEquals(listOf(3L), r.controller.sheet.rows.map { it.id }, "the Picked VPN's own unknown flow stays")
+        assertEquals(2, r.controller.unattributed)
+        assertEquals(1, r.controller.appsSeen().single { it.pkg == UNKNOWN_APP }.count)
+    }
+
+    @Test
     fun appsSeenCountsLabelsAndKeepsSystemApps() = runTest {
         val camera = com.programmersbox.scrcpyviewer.apps.DeviceApp("com.c", "Camera", true, null, null)
         val r = rig(apps = listOf(app("com.a").copy(label = "Alpha"), camera))

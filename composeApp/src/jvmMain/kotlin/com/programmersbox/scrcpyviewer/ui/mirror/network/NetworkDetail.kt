@@ -788,7 +788,7 @@ private fun OverviewView(e: Exchange, app: AppSeen?, motion: Boolean) {
     } else if (unattributed(e)) {
         NoticeCard(
             Icons.Filled.Info, "Unknown app",
-            listOf(unknownAppText(watched = app?.pkg != UNKNOWN_ANY), "Reason: " + uidReasonText(e.uidReason)),
+            listOf(unknownAppText(watched = !e.anyApp && app?.pkg != UNKNOWN_ANY), "Reason: " + uidReasonText(e.uidReason)),
             e.error,
         )
     } else if (e.error != null) {

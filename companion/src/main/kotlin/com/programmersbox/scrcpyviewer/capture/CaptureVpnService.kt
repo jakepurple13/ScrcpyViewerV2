@@ -211,11 +211,15 @@ class CaptureVpnService : VpnService() {
             is CaptureState.Disconnected -> s.packages to emptyMap()
             CaptureState.Idle -> emptyList<String>() to emptyMap()
         }
-        sendStatus(s.statusName, packages, counts)
+        // The mode is sent once the state holds it, which is after establish() set the VPN up for it: the desktop
+        // treats flows without an owner as any app's until the phone says Picked.
+        sendStatus(s.statusName, packages, counts, (s as? CaptureState.Watching)?.mode)
     }
 
-    private fun sendStatus(state: String, packages: List<String>, counts: Map<String, Int> = emptyMap()) {
-        control?.send(ControlMessage.Status(state, packages, counts, privateDns(), HevTunnel.available))
+    private fun sendStatus(
+        state: String, packages: List<String>, counts: Map<String, Int> = emptyMap(), mode: CaptureMode? = null,
+    ) {
+        control?.send(ControlMessage.Status(state, packages, counts, privateDns(), HevTunnel.available, mode))
     }
 
     /**

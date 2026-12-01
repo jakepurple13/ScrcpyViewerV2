@@ -52,6 +52,8 @@ class ControlTest {
         assertEquals(s, readControl(ByteArrayInputStream(encode(s))))
         val st = ControlMessage.Status("capturing", emptyList(), emptyMap(), privateDns = "strict:dns.google", tunnelAvailable = false)
         assertEquals(st, readControl(ByteArrayInputStream(encode(st))))
+        val watching = ControlMessage.Status("Watching", listOf("p"), emptyMap(), mode = CaptureMode.All)
+        assertEquals(watching, readControl(ByteArrayInputStream(encode(watching))))
     }
 
     @Test
@@ -67,6 +69,7 @@ class ControlTest {
 """.toByteArray())) as ControlMessage.Status
         assertNull(st.privateDns)
         assertEquals(true, st.tunnelAvailable)
+        assertNull(st.mode)
     }
 
     @Test

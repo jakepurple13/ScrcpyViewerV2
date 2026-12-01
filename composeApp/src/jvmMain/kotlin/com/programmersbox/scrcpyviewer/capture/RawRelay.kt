@@ -23,6 +23,8 @@ internal class TcpFlow(
     val name: String,
     val port: Int,
     val tls: Boolean,
+    /** See [Exchange.anyApp]. */
+    val anyApp: Boolean = false,
 )
 
 /** Relays MQTT flows ([MqttRelay]). */
@@ -43,7 +45,7 @@ internal class RawRelay(private val proxy: CaptureProxy) {
             else -> if (flow.tls) "tls" else "tcp"
         }
         val method = if (kind == Kind.Mqtt) "MQTT" else "TCP"
-        val rec = proxy.newRecorder(flow.uid, method, "$scheme://${authority(flow.name, flow.port, -1)}", flow.name, kind, flow.reason)
+        val rec = proxy.newRecorder(flow.uid, method, "$scheme://${authority(flow.name, flow.port, -1)}", flow.name, kind, flow.reason, flow.anyApp)
         val up = BodyTap(RawCaptureBytes)
         val down = BodyTap(RawCaptureBytes)
         val upstream = flow.upstream

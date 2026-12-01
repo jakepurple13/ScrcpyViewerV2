@@ -169,8 +169,8 @@ internal class UdpRelay(
     private val channels = ChannelBudget(limits.maxChannels)
 
     /** Relays one stream until the app ends it (or sends a malformed frame); closes every destination it opened. */
-    fun relay(header: RelayHeaderV3, appIn: InputStream, appOut: OutputStream) {
-        val stream = Stream(header, appOut)
+    fun relay(header: RelayHeaderV3, appIn: InputStream, appOut: OutputStream, anyApp: Boolean = false) {
+        val stream = Stream(header, appOut, anyApp)
         try {
             while (!proxy.closed) {
                 val frame = parseUdpFrame(appIn) ?: break
@@ -198,7 +198,7 @@ internal class UdpRelay(
         fun remove(flow: Stream.Flow) = synchronized(open) { open.remove(flow) }
     }
 
-    private inner class Stream(val header: RelayHeaderV3, private val appOut: OutputStream) {
+    private inner class Stream(val header: RelayHeaderV3, private val appOut: OutputStream, val anyApp: Boolean) {
         private val flows = LinkedHashMap<String, Flow>(16, 0.75f, true)
 
         fun send(frame: UdpFrame) {
@@ -410,7 +410,7 @@ internal class UdpRelay(
 
             private fun dnsQuery(query: DnsMessage, size: Int) {
                 val q = query.questions.first()
-                val r = proxy.newRecorder(header.uid, "DNS", "dns://$server/${q.name}", q.name, Kind.Dns, header.reason)
+                val r = proxy.newRecorder(header.uid, "DNS", "dns://$server/${q.name}", q.name, Kind.Dns, header.reason, anyApp)
                 r.update { it.copy(dns = DnsInfo(q, emptyList(), null, server), bytesUp = size.toLong()) }
                 val old = synchronized(pending) {
                     val replaced = pending.remove(query.id)
@@ -467,7 +467,7 @@ internal class UdpRelay(
             }
 
             private fun udpRecorder(): ExchangeRecorder = synchronized(this) {
-                rec ?: proxy.newRecorder(header.uid, "UDP", "udp://${authority(label, shown.port, -1)}", label, Kind.Udp, header.reason)
+                rec ?: proxy.newRecorder(header.uid, "UDP", "udp://${authority(label, shown.port, -1)}", label, Kind.Udp, header.reason, anyApp)
                     .also { r ->
                         val u = BodyTap(RawCaptureBytes)
                         val d = BodyTap(RawCaptureBytes)

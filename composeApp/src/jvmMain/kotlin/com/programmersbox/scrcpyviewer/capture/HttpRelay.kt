@@ -31,6 +31,8 @@ internal class HttpSession(
     private val reason: UidReason? = null,
     /** An origin connection to [fixed] made before the first request (a full-tunnel flow connects before sniffing). */
     initial: Upstream? = null,
+    /** See [Exchange.anyApp]. */
+    private val anyApp: Boolean = false,
 ) {
     private var upstream: Upstream? = initial
 
@@ -121,7 +123,7 @@ internal class HttpSession(
             writeStatus(clientOut, "400 Bad Request")
             return false
         }
-        val rec = proxy.newRecorder(uid, method, route.url, route.host, Kind.Http, reason)
+        val rec = proxy.newRecorder(uid, method, route.url, route.host, Kind.Http, reason, anyApp)
         val requestFraming = try {
             framingFor(head, isResponse = false, requestMethod = null)
         } catch (_: IOException) {

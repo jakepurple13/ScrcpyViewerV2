@@ -226,9 +226,11 @@ class CaptureProxy(
     }
 
     /** Remembers [key] for blind tunneling and records the failed attempt. */
-    internal fun rejected(uid: Int, key: String, name: String, port: Int, helloBytes: Int, reason: UidReason? = null) {
+    internal fun rejected(
+        uid: Int, key: String, name: String, port: Int, helloBytes: Int, reason: UidReason? = null, anyApp: Boolean = false,
+    ) {
         passThroughHost(key)
-        newRecorder(uid, "CONNECT", "https://${authority(name, port, 443)}", name, Kind.Encrypted, reason)
+        newRecorder(uid, "CONNECT", "https://${authority(name, port, 443)}", name, Kind.Encrypted, reason, anyApp)
             .finish("App rejected the certificate") { it.copy(bytesUp = helloBytes.toLong()) }
     }
 
@@ -263,10 +265,10 @@ class CaptureProxy(
     internal fun tunnel(
         uid: Int, socket: Socket, input: InputStream, output: CountingOutputStream,
         host: String, port: Int, name: String, tls: Boolean, prefix: ByteArray,
-        pre: Upstream? = null, reason: UidReason? = null,
+        pre: Upstream? = null, reason: UidReason? = null, anyApp: Boolean = false,
     ) {
         val url = (if (tls) "https://" else "tcp://") + authority(name, port, if (tls) 443 else -1)
-        val rec = newRecorder(uid, "CONNECT", url, name, Kind.Encrypted, reason)
+        val rec = newRecorder(uid, "CONNECT", url, name, Kind.Encrypted, reason, anyApp)
         rec.update { it }
         val upstream = pre ?: try {
             connectUpstream(Target(host, port, tls = false, sni = null))
@@ -297,8 +299,9 @@ class CaptureProxy(
 
     // ---- shared with HttpSession ----
 
-    internal fun newRecorder(uid: Int, method: String, url: String, host: String, kind: Kind, reason: UidReason? = null) =
-        ExchangeRecorder(ids.incrementAndGet(), uid, method, url, host, kind, reason, onExchange)
+    internal fun newRecorder(
+        uid: Int, method: String, url: String, host: String, kind: Kind, reason: UidReason? = null, anyApp: Boolean = false,
+    ) = ExchangeRecorder(ids.incrementAndGet(), uid, method, url, host, kind, reason, anyApp, onExchange)
 
     /** The error for an exchange whose origin connect failed with [e]: why, or "Interrupted" when the run ended. */
     internal fun connectFailure(e: IOException): String = when {

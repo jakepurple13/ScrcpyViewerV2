@@ -11,7 +11,7 @@ import java.io.IOException
 internal class MqttRelay(private val proxy: CaptureProxy) : MqttHandler {
     override fun relay(flow: TcpFlow) {
         val scheme = if (flow.tls) "mqtts" else "mqtt"
-        val rec = proxy.newRecorder(flow.uid, "MQTT", "$scheme://${authority(flow.name, flow.port, -1)}", flow.name, Kind.Mqtt, flow.reason)
+        val rec = proxy.newRecorder(flow.uid, "MQTT", "$scheme://${authority(flow.name, flow.port, -1)}", flow.name, Kind.Mqtt, flow.reason, flow.anyApp)
         val upstream = flow.upstream
         rec.update { it.copy(timing = it.timing.copy(connectMs = upstream.connectMs, tlsMs = upstream.tlsMs)) }
         val taps = mqttTaps(rec)
