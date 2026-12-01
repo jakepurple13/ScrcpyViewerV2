@@ -1,14 +1,19 @@
 package com.programmersbox.scrcpyviewer.ui.bugreport.sections
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -18,9 +23,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -29,29 +36,43 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import com.programmersbox.scrcpyviewer.bugreport.reportZone
 import com.programmersbox.scrcpyviewer.bugreport.sections.CrashEvent
 import com.programmersbox.scrcpyviewer.bugreport.sections.REPORT_TAKEN
@@ -59,16 +80,26 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineData
 import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineEvent
 import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineLane
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
+import com.programmersbox.scrcpyviewer.ui.common.layoutFraction
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import com.programmersbox.scrcpyviewer.ui.common.resizing
 import com.programmersbox.scrcpyviewer.ui.theme.FilterChip
+import com.programmersbox.scrcpyviewer.ui.theme.onWarnContainerColor
 import com.programmersbox.scrcpyviewer.ui.theme.styledCorner
+import com.programmersbox.scrcpyviewer.ui.theme.warnContainerColor
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /** The Timeline's scrolling column (strip, chips and event list). */
 const val TimelineListTag = "timelineList"
+
+/** The compact line pinned above the strip once the title has scrolled away. */
+const val TimelineCompactHeaderTag = "timelineCompactHeader"
+
+/** The compact line's height when open. */
+private val CompactHeight = 28.dp
 
 /** Content height from which the lane chips pin too; shorter, only the strip and the count row do. */
 private val PinChipsMinHeight = 440.dp
@@ -87,7 +118,9 @@ private const val NothingTimed = "Nothing in this report has a time."
  * ([onOpenCrash]). Events from before the log starts get a note under the strip. Rows fade in and out as the filter
  * changes (not under reduced motion) and the rest glide, except while the window is dragged. [search] is highlighted.
  * [data] null: "Not in this report"; nothing but the report time, or no event at all: a line saying so, no strip.
- * The strip, chips and count row stay pinned while the list scrolls (chips scroll away in short windows).
+ * The strip, chips and count row stay pinned while the list scrolls (chips scroll away in short windows). Once the
+ * title has scrolled away a compact line opens above the strip: the title, the time range and, with events from
+ * before the log, a pill that pops up the before note ([CompactHeader]).
  * When the span crosses midnight every row shows its date.
  */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
@@ -95,6 +128,7 @@ private const val NothingTimed = "Nothing in this report has a time."
 fun TimelineScreen(data: TimelineData?, search: String, onOpenCrash: (CrashEvent) -> Unit, modifier: Modifier = Modifier) {
     if (data == null) return NotInReportScreen(TimelineTitle, modifier)
     val sub = "${noteTime(data.startMillis)} to ${endTime(data)} · $SubTail"
+    val rangeText = "${noteTime(data.startMillis)} – ${endTime(data)}"
     val onlyReport = data.events.singleOrNull()?.let { it.lane == TimelineLane.Report && it.title == REPORT_TAKEN } == true
     if (data.events.isEmpty() || onlyReport) {
         return SectionList(TimelineTitle, sub, modifier) {
@@ -132,6 +166,10 @@ fun TimelineScreen(data: TimelineData?, search: String, onOpenCrash: (CrashEvent
                     (listState.firstVisibleItemIndex == headerIndex && listState.firstVisibleItemScrollOffset > 0)
             }
         }
+        // True once the title (and the note and chips above the pinned block) have scrolled away.
+        val compact by remember(listState, headerIndex) {
+            derivedStateOf { listState.firstVisibleItemIndex >= headerIndex }
+        }
         val divider by animateColorAsState(
             if (stuck) MaterialTheme.colorScheme.outlineVariant else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0f),
             tween(120), label = "pinDivider",
@@ -164,6 +202,7 @@ fun TimelineScreen(data: TimelineData?, search: String, onOpenCrash: (CrashEvent
                         drawLine(divider, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx())
                     }.padding(top = 4.dp),
                 ) {
+                    CompactHeader(compact, rangeText, data.before, reduce)
                     TimelineStrip(
                         data, lanes, hidden, range, hovered,
                         onRange = { range = it },
@@ -199,6 +238,87 @@ fun TimelineScreen(data: TimelineData?, search: String, onOpenCrash: (CrashEvent
                         "No events here.",
                         Modifier.animateItem(fadeInSpec = fadeIn, fadeOutSpec = fadeOut, placementSpec = null).padding(8.dp),
                     )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * "Timeline" and [range] on one 28 dp line, with a "Before the log · N" pill at its end when [before] has events;
+ * the pill pops up the before note (outside click or Esc closes it). The line opens while [shown]: its height glides
+ * with [layoutSpring] and it fades; under [reduce] the height snaps. Not composed while closed.
+ */
+@Composable
+private fun CompactHeader(shown: Boolean, range: String, before: List<TimelineEvent>, reduce: Boolean) {
+    val fraction by layoutFraction(shown, glide = !reduce)
+    val alpha by animateFloatAsState(if (shown) 1f else 0f, tween(if (shown) 150 else 120), label = "compactAlpha")
+    if (!shown && fraction <= 0f && alpha <= 0f) return
+    val pop = remember { MutableTransitionState(false) }
+    LaunchedEffect(shown) { if (!shown) pop.targetState = false }
+    Layout(
+        content = {
+            Row(
+                Modifier.fillMaxWidth().height(CompactHeight),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(TimelineTitle, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                Text(
+                    range, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                if (before.isNotEmpty()) BeforePill(before, pop, reduce)
+            }
+        },
+        modifier = Modifier.fillMaxWidth().testTag(TimelineCompactHeaderTag).clipToBounds().alpha(alpha),
+    ) { measurables, constraints ->
+        val p = measurables.single().measure(constraints.copy(minHeight = 0))
+        val h = (p.height * fraction).roundToInt().coerceIn(0, p.height)
+        layout(p.width, h) { p.place(0, 0) }
+    }
+}
+
+/** "Before the log · N", popping up the full [BeforeNote] from its top-end corner while [pop] is on. */
+@Composable
+private fun BeforePill(before: List<TimelineEvent>, pop: MutableTransitionState<Boolean>, reduce: Boolean) {
+    Box {
+        Surface(
+            // Opens only: a click on the pill while open first dismisses the popup as an outside click.
+            onClick = { pop.targetState = true },
+            shape = styledCorner(50),
+            color = warnContainerColor(),
+            contentColor = onWarnContainerColor(),
+        ) {
+            Text(
+                "Before the log · ${before.size}", Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                style = MaterialTheme.typography.labelMedium, maxLines = 1,
+            )
+        }
+        if (pop.currentState || pop.targetState) {
+            val origin = TransformOrigin(1f, 0f)
+            Popup(
+                alignment = Alignment.TopEnd,
+                offset = IntOffset(0, with(LocalDensity.current) { 28.dp.roundToPx() }),
+                onDismissRequest = { pop.targetState = false },
+                properties = PopupProperties(focusable = true),
+                onKeyEvent = { e ->
+                    (e.key == Key.Escape && e.type == KeyEventType.KeyDown).also { if (it) pop.targetState = false }
+                },
+            ) {
+                AnimatedVisibility(
+                    visibleState = pop,
+                    enter = if (reduce) fadeIn(tween(120)) else fadeIn(tween(150)) + scaleIn(layoutSpring(), 0.9f, origin),
+                    exit = if (reduce) fadeOut(tween(100)) else fadeOut(tween(120)) + scaleOut(tween(120), 0.9f, origin),
+                ) {
+                    Surface(
+                        shape = styledCorner(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        tonalElevation = 3.dp,
+                        shadowElevation = 6.dp,
+                    ) {
+                        BeforeNote(before, Modifier.widthIn(max = 320.dp).padding(12.dp))
+                    }
                 }
             }
         }

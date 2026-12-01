@@ -10,6 +10,9 @@ import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -32,6 +35,7 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineData
 import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineEvent
 import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineLane
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TimelineCompactHeaderTag
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TimelineLaneHeight
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TimelineListTag
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TimelinePlotPad
@@ -237,6 +241,84 @@ class TimelineSceneTest {
                 n.texts().any { it.startsWith("Extra ") } && n.bounds().top >= strip.bottom && n.bounds().bottom <= 400f
             }
             assertTrue(rows.size >= 3, "at least 3 rows below the pinned block (${rows.size}, strip $strip)")
+        }
+    }
+
+    private fun SceneDriver.compact() = nodes().singleOrNull { it.tag() == TimelineCompactHeaderTag }
+
+    @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+    private fun SceneDriver.key(key: Key) {
+        for (type in listOf(KeyEventType.KeyDown, KeyEventType.KeyUp)) {
+            scene.sendKeyEvent(KeyEvent(key = key, type = type))
+            frame()
+        }
+    }
+
+    /** Events from before the log: two crashes. */
+    private val before = listOf(
+        TimelineEvent(ms(LocalDateTime.of(2026, 11, 29, 10, 0)), TimelineLane.Crashes, "com.example.old", ""),
+        TimelineEvent(ms(LocalDateTime.of(2026, 11, 29, 11, 0)), TimelineLane.Crashes, "com.example.old", ""),
+    )
+    private val noteLine = "Crashes & ANRs: 2 com.example.old at Nov 29 11:00"
+
+    @Test
+    fun compactLineAppearsOnceScrolled() {
+        for (w in widths) scene(w, data = long.copy(before = before)) {
+            assertTrue(compact() == null, "$w: no compact line at the top")
+            scrollListBy(1500f)
+            val line = assertNotNull(compact(), "$w: the compact line once scrolled").bounds()
+            assertTrue(line.left >= -0.5f && line.right <= w + 0.5f && line.top >= 0f, "$w: inside the window ($line)")
+            assertEquals(28f, line.height, 0.5f, "$w: 28 dp tall")
+            val strip = assertNotNull(strip()).bounds()
+            assertTrue(line.bottom <= strip.top + 0.5f, "$w: above the strip ($line, $strip)")
+            assertTrue(text("Timeline").any { it.bounds().top >= line.top - 0.5f && it.bounds().bottom <= line.bottom + 0.5f }, "$w: the title")
+            assertTrue(text("Dec 1 03:00 – 04:00").isNotEmpty(), "$w: the range")
+            assertTrue(text("Before the log · 2").isNotEmpty(), "$w: the pill")
+            assertTextsFit(w)
+        }
+    }
+
+    @Test
+    fun compactLineHidesAtTop() {
+        scene(520, data = long) {
+            scrollListBy(1500f)
+            assertNotNull(compact(), "shown once scrolled")
+            scrollListBy(-5000f)
+            assertTrue(compact() == null, "gone at the top")
+            assertTrue(text("Timeline").isNotEmpty(), "the full title back")
+        }
+    }
+
+    @Test
+    fun beforePillOpensNote() {
+        scene(700, data = long.copy(before = before)) {
+            scrollListBy(1500f)
+            assertTrue(text(noteLine).isEmpty(), "the note scrolled away")
+            click("Before the log · 2")
+            assertTrue(text(noteLine).isNotEmpty(), "the popup shows the note")
+            assertTrue(text("Before the log starts").isNotEmpty(), "with its heading")
+            key(Key.Escape)
+            frames(30)
+            assertTrue(text(noteLine).isEmpty(), "Esc closes it")
+        }
+        scene(700, data = long) {
+            scrollListBy(1500f)
+            assertNotNull(compact(), "the compact line")
+            assertTrue(nodes().none { n -> n.texts().any { it.startsWith("Before the log") } }, "no pill without before events")
+        }
+    }
+
+    @Test
+    fun compactLineAnimatesWithMotion() {
+        scene(700, data = long, reduceMotion = false) {
+            list().config[SemanticsActions.ScrollBy].action!!.invoke(0f, 1500f)
+            val heights = List(10) { frame(); compact()?.bounds()?.height ?: 0f }
+            assertTrue(heights.any { it > 0f && it < 28f }, "height strictly between 0 and 28 mid-animation ($heights)")
+            frames(60)
+            assertEquals(28f, assertNotNull(compact()).bounds().height, 0.5f, "settled")
+            list().config[SemanticsActions.ScrollBy].action!!.invoke(0f, -5000f)
+            frames(60)
+            assertTrue(compact() == null, "closed at the top")
         }
     }
 
