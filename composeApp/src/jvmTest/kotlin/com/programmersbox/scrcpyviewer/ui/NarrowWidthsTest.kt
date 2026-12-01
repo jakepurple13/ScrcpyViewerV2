@@ -510,7 +510,8 @@ class NarrowWidthsTest {
                 d.frames(150)
                 check(d, "Open file…", content, "Reports at $window")
                 d.assertPrimary("Cancel", content, "Reports at $window")
-                d.assertPrimary("Collecting · 42% · 10:38", content, "Reports at $window")
+                d.assertPrimary("Collecting · 42%", content, "Reports at $window")
+                d.assertPrimary("· 10:38", content, "Reports at $window")
             } finally {
                 d.scene.close()
             }

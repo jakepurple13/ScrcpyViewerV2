@@ -36,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -81,19 +82,13 @@ fun finishedMessage(job: BugReportJob): String? = when (val state = job.state) {
     else -> null
 }
 
-/**
- * A running job's step, as its row and the mirror tile say it: "Collecting · 42%", "Copying to this computer". With
- * [elapsedMillis] (the Reports row) the time follows: "Collecting · 42% · 2:41".
- */
-internal fun jobStepText(state: JobState, elapsedMillis: Long? = null): String {
-    val step = when (state) {
-        is JobState.Collecting -> state.fraction?.let { "Collecting · ${percent(it)}%" } ?: "Collecting"
-        is JobState.Copying -> "Copying to this computer"
-        JobState.Opening -> "Opening"
-        is JobState.Failed -> return state.message
-        is JobState.Done -> return "Opened"
-    }
-    return if (elapsedMillis == null) step else "$step · ${formatElapsed(elapsedMillis)}"
+/** A running job's step, as its row and the mirror tile say it: "Collecting · 42%", "Copying to this computer". */
+internal fun jobStepText(state: JobState): String = when (state) {
+    is JobState.Collecting -> state.fraction?.let { "Collecting · ${percent(it)}%" } ?: "Collecting"
+    is JobState.Copying -> "Copying to this computer"
+    JobState.Opening -> "Opening"
+    is JobState.Failed -> state.message
+    is JobState.Done -> "Opened"
 }
 
 internal fun percent(fraction: Float): Int = (fraction * 100).toInt().coerceIn(0, 100)
@@ -159,7 +154,7 @@ fun ReportsScreen(
             )
 
             // One ticker for every row; it only runs while a job does.
-            val now by rememberTickingNow(jobs.isNotEmpty(), jobs.values.minOfOrNull { it.startedAtMillis } ?: 0L)
+            val now = rememberTickingNow(jobs.isNotEmpty(), jobs.values.minOfOrNull { it.startedAtMillis } ?: 0L)
             ExpandingRows(jobs.values.sortedBy { it.deviceName }, key = { it.serial }, tag = { jobRowTag(it as String) }) { job ->
                 JobRow(job, now, onCancel = { onCancel(job.serial) }, modifier = Modifier.padding(bottom = RowGap))
             }
@@ -229,7 +224,7 @@ private fun SectionLabel(text: String) {
 
 /** A report being taken: its ring, the device and step, and Cancel. */
 @Composable
-private fun JobRow(job: BugReportJob, now: Long, onCancel: () -> Unit, modifier: Modifier = Modifier) {
+private fun JobRow(job: BugReportJob, now: State<Long>, onCancel: () -> Unit, modifier: Modifier = Modifier) {
     Row(
         modifier
             .fillMaxWidth()
@@ -248,13 +243,21 @@ private fun JobRow(job: BugReportJob, now: Long, onCancel: () -> Unit, modifier:
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                jobStepText(job.state, now - job.startedAtMillis),
-                style = MaterialTheme.typography.bodySmall.tabular(),
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            // The step gives way (ellipsis) so the time always shows.
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    jobStepText(job.state),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                ElapsedText(
+                    now, job.startedAtMillis, prefix = "· ",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+            }
         }
         TextButton(onClick = onCancel) { Text("Cancel", maxLines = 1) }
     }

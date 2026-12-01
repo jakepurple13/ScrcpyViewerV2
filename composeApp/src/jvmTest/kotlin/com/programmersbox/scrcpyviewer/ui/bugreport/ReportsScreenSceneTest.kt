@@ -45,9 +45,14 @@ class ReportsScreenSceneTest {
     private val serial = "R5CX12GDWPZ"
     private fun job(state: JobState) = BugReportJob(serial, "Galaxy A15 5G", state, startedAtMillis = 0L)
 
-    /** The timers' time: 2:41 after a job that started at 0. Tests move it; its ticks wait 1 ms. */
+    /**
+     * The timers' time: 2:41 after a job that started at 0. Tests move it and release ticks by hand; no real time
+     * passes. [tickRequests] records the elapsed time each wait for a tick was asked at.
+     */
     private var nowMillis = 161_000L
-    private val clock = ElapsedClock(now = { nowMillis }, tickDelay = { 1L })
+    private val tickRequests = mutableListOf<Long>()
+    private val ticks = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+    private val clock = ElapsedClock(now = { nowMillis }, awaitTick = { tickRequests += it; ticks.receive() })
 
     private fun scene(width: Int, height: Int = 700, reduceMotion: Boolean = true, content: @androidx.compose.runtime.Composable () -> Unit): SceneDriver =
         SceneDriver(ImageComposeScene(width, height, Density(1f)) {
@@ -96,16 +101,17 @@ class ReportsScreenSceneTest {
     @Test
     fun `a running job's row says its step`() = onEdt {
         val cases = listOf(
-            JobState.Collecting(0.42f) to "Collecting · 42% · 2:41",
-            JobState.Collecting(null) to "Collecting · 2:41",
-            JobState.Copying(18_400_000) to "Copying to this computer · 2:41",
-            JobState.Opening to "Opening · 2:41",
+            JobState.Collecting(0.42f) to "Collecting · 42%",
+            JobState.Collecting(null) to "Collecting",
+            JobState.Copying(18_400_000) to "Copying to this computer",
+            JobState.Opening to "Opening",
         )
         for ((state, label) in cases) {
             val d = scene(700) { screen(mapOf(serial to job(state))) }
             try {
                 d.frames(60)
                 assertNotNull(d.text(label), "$state shows \"$label\" in ${d.texts()}")
+                assertNotNull(d.text("· 2:41"), "$state shows the time in ${d.texts()}")
                 assertNotNull(d.text("Galaxy A15 5G"))
                 assertNotNull(d.text("Cancel"))
                 assertTrue(d.progressNodes().isNotEmpty(), "$state: the row has a ring")
@@ -116,20 +122,66 @@ class ReportsScreenSceneTest {
     }
 
     @Test
-    fun `a running row's timer ticks while the job runs`() = onEdt {
+    fun `a running row's time changes once per tick and ticks are asked for from the elapsed time`() = onEdt {
+        nowMillis = 161_400L
         val d = scene(360) { screen(mapOf(serial to job(JobState.Collecting(0.42f)))) }
         try {
             d.frames(30)
-            assertNotNull(d.text("Collecting · 42% · 2:41"), "${d.texts()}")
+            assertNotNull(d.text("Collecting · 42%"), "${d.texts()}")
+            assertNotNull(d.text("· 2:41"), "${d.texts()}")
             val cancel = assertNotNull(d.text("Cancel"))
             assertTrue(cancel.inside(360), "Cancel inside 360")
+            // The ticker waits on the elapsed time (startedAt 0), and nothing changes without a tick.
+            assertEquals(listOf(161_400L), tickRequests)
+            nowMillis = 161_900L
+            d.frames(10)
+            assertNotNull(d.text("· 2:41"), "no tick, no change: ${d.texts()}")
+            // A tick within the same whole second leaves the text as it is; the next second moves it once.
+            ticks.trySend(Unit)
+            d.frames(10)
+            assertNotNull(d.text("· 2:41"), "${d.texts()}")
             nowMillis = 162_000L
-            val deadline = System.currentTimeMillis() + 3_000
-            while (d.text("Collecting · 42% · 2:42") == null && System.currentTimeMillis() < deadline) {
-                d.frames(5)
-                Thread.sleep(5)
-            }
-            assertNotNull(d.text("Collecting · 42% · 2:42"), "ticked in ${d.texts()}")
+            ticks.trySend(Unit)
+            d.frames(10)
+            assertNotNull(d.text("· 2:42"), "ticked in ${d.texts()}")
+            assertNull(d.text("· 2:41"))
+            assertEquals(listOf(161_400L, 161_900L, 162_000L), tickRequests)
+        } finally {
+            d.scene.close()
+        }
+    }
+
+    @Test
+    fun `no ticker runs without a running job`() = onEdt {
+        val empty = scene(700) { screen(emptyMap()) }
+        val failed = scene(700) { TakeReportDialog(job(JobState.Failed("x")), onCancel = {}, onKeepWorking = {}) }
+        val done = scene(700) { TakeReportDialog(job(JobState.Done(Paths.get("a.zip"))), onCancel = {}, onKeepWorking = {}) }
+        try {
+            for (d in listOf(empty, failed, done)) d.frames(40)
+            assertEquals(emptyList(), tickRequests, "nothing waits for a tick")
+        } finally {
+            empty.scene.close()
+            failed.scene.close()
+            done.scene.close()
+        }
+    }
+
+    @Test
+    fun `at 360 the time stays whole while a long step gives way`() = onEdt {
+        nowMillis = 36_638_000L
+        val d = scene(360) { screen(mapOf(serial to job(JobState.Copying(18_400_000)))) }
+        try {
+            d.frames(40)
+            val time = assertNotNull(d.text("· 10:10:38"), "${d.texts()}")
+            assertTrue(time.inside(360), "the time is inside 360")
+            val layout = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            time.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layout)
+            // The whole text sits on one line (not ellipsized or wrapped) and the node is as wide as the text.
+            val text = layout.single()
+            assertEquals(1, text.lineCount, "the time is one line")
+            assertEquals("· 10:10:38".length, text.getLineEnd(0, visibleEnd = true), "no character of the time is cut")
+            assertTrue(time.size.width >= text.getLineRight(0) - text.getLineLeft(0) - 0.5f, "the node holds the whole time")
+            assertNotNull(d.text("Cancel")).let { assertTrue(it.inside(360), "Cancel inside 360") }
         } finally {
             d.scene.close()
         }

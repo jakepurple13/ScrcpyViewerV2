@@ -74,6 +74,20 @@ class BugReportJobsTest {
     }
 
     @Test
+    fun startedAtSurvivesCopyingAndOpening() = runBlocking<Unit> {
+        jobs.start(galaxy)
+        now += 5_000
+        val stream = adb.stream("R5CX12GDWPZ")
+        stream.send("OK:/bugreports/x.zip\n")
+        stream.close()
+        val copying = awaitState("R5CX12GDWPZ") { it is JobState.Copying }
+        assertEquals(1_700_000_000_000L, copying.getValue("R5CX12GDWPZ").startedAtMillis)
+        adb.pullGate.complete(Unit)
+        val opening = awaitState("R5CX12GDWPZ") { it == JobState.Opening }
+        assertEquals(1_700_000_000_000L, opening.getValue("R5CX12GDWPZ").startedAtMillis)
+    }
+
+    @Test
     fun progressThenPullThenDone() = runBlocking<Unit> {
         assertEquals(StartResult.Started, jobs.start(galaxy))
         val stream = adb.stream("R5CX12GDWPZ")

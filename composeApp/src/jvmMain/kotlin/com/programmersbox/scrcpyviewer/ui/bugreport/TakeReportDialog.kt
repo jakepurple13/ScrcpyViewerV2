@@ -124,12 +124,11 @@ fun TakeReportDialog(job: BugReportJob, onCancel: () -> Unit, onKeepWorking: () 
                 StepRow("Opening", done = step > 2, current = step == 2)
             }
             // The ticker runs only while the dialog is composed for a running job.
-            val now by rememberTickingNow(state !is JobState.Failed && state !is JobState.Done, job.startedAtMillis)
+            val now = rememberTickingNow(state !is JobState.Failed && state !is JobState.Done, job.startedAtMillis)
             Spacer(Modifier.height(12.dp))
-            Text(
-                "Elapsed ${formatElapsed(now - job.startedAtMillis)}",
-                style = MaterialTheme.typography.bodyMedium.tabular(),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            ElapsedText(
+                now, job.startedAtMillis, prefix = "Elapsed ",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(24.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
