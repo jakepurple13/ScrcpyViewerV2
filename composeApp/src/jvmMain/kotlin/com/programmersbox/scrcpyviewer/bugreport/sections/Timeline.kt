@@ -29,8 +29,9 @@ data class TimelineEvent(
 )
 
 /**
- * Events from [startMillis] (the log's first entry) to [endMillis], sorted by time. [before] holds the older ones
- * (dropbox entries, battery points) that happened before the log starts, also sorted.
+ * Events from [startMillis] (the log's first entry; without a log, the first crash, kill or report time) to
+ * [endMillis], sorted by time. [before] holds the older ones (dropbox entries, crashes) that happened before the start,
+ * also sorted; battery points never go there.
  */
 data class TimelineData(
     val events: List<TimelineEvent>,
@@ -62,12 +63,16 @@ private val EVENT_TAGS =
 
 // An am_proc_died this soon after an am_kill of the same pid is that kill's echo.
 private const val DEATH_AFTER_KILL_MS = 2_000L
+// A memory kill this close to an ended event of the same process is that event.
+private const val KILL_MATCH_MS = 2_000L
 // An am_crash or am_anr this close to a CrashEvent of the same package is already shown by it.
 private const val CRASH_MATCH_MS = 5_000L
 
 /**
  * Merges a report's timed events into lanes: the event log ([log], may be null), [crashes], low memory [kills],
- * battery level changes, warning-like [dropbox] entries, and the report time. Event log times and crash times are
+ * battery level changes, warning-like [dropbox] entries, and the report time. A memory kill within 2 s of the same
+ * process's ended event from the log is merged into it. Battery points before the start collapse into one at the
+ * start: the level the strip starts at. Event log times and crash times are
  * read in [zone], which must be the zone [log] was built in ([com.programmersbox.scrcpyviewer.bugreport.reportZone]).
  */
 fun buildTimeline(
@@ -89,16 +94,42 @@ fun buildTimeline(
         for (i in 0 until log.size) logStart = minOf(logStart ?: Long.MAX_VALUE, log.timeMillis(i))
         out += logEvents(log) { pkg, at -> crashTimes.any { (p, t) -> p == pkg && abs(t - at) <= CRASH_MATCH_MS } }
     }
+    // Without a log, only crashes, kills and the report time set the start: one old dropbox entry or battery point
+    // must not stretch the strip.
+    val start = logStart
+        ?: (crashTimes.map { it.second } + kills.map { it.atMillis } + listOfNotNull(takenAtMillis)).minOrNull()
+        ?: (dropbox.map { it.atMillis } + battery.map { it.atMillis }).minOrNull()
+        ?: 0L
+    // A memory kill the event log already shows as ended (am_kill, am_proc_died) adds only what it freed.
+    val ended = HashMap<String, MutableList<Int>>()
+    out.forEachIndexed { i, e -> if (e.lane == TimelineLane.AppsEnded) ended.getOrPut(e.title) { mutableListOf() } += i }
     for (k in kills) {
         val freed = k.freedKb?.let { " · freed ${it / 1024} MB" }.orEmpty()
-        out += TimelineEvent(k.atMillis, TimelineLane.AppsEnded, k.process, "Low memory kill$freed")
+        val same = ended[k.process]?.firstOrNull { abs(out[it].atMillis - k.atMillis) <= KILL_MATCH_MS }
+        if (same == null) {
+            out += TimelineEvent(k.atMillis, TimelineLane.AppsEnded, k.process, "Low memory kill$freed")
+        } else if (freed.isNotEmpty() && !out[same].detail.contains(" · freed ")) {
+            out[same] = out[same].copy(detail = out[same].detail + freed)
+        }
     }
+    // Battery history can reach back days before the log: only the level at the start is kept, placed at the start.
     var lastLevel: Int? = null
+    var startLevel: BatteryLevelPoint? = null
     for (p in battery) {
+        if (p.atMillis < start) {
+            startLevel = p
+            continue
+        }
+        startLevel?.let { s ->
+            out += batteryEvent(start, s)
+            lastLevel = s.level
+            startLevel = null
+        }
         if (p.level == lastLevel) continue
         lastLevel = p.level
-        out += TimelineEvent(p.atMillis, TimelineLane.Battery, "Battery ${p.level}%", if (p.charging) "Charging" else "On battery")
+        out += batteryEvent(p.atMillis, p)
     }
+    startLevel?.let { out += batteryEvent(start, it) }
     for (d in dropbox) {
         val hot = when {
             d.tag.endsWith("_wtf") || d.tag == "watchdog" || d.tag.endsWith("_watchdog") -> true
@@ -110,11 +141,13 @@ fun buildTimeline(
     if (takenAtMillis != null) out += TimelineEvent(takenAtMillis, TimelineLane.Report, "Report taken", "")
 
     out.sortBy { it.atMillis }
-    val start = logStart ?: out.firstOrNull()?.atMillis ?: takenAtMillis ?: 0L
     val (before, events) = out.partition { it.atMillis < start }
     val end = maxOf(events.lastOrNull()?.atMillis ?: start, takenAtMillis ?: start)
     return TimelineData(events, start, end, before)
 }
+
+private fun batteryEvent(at: Long, p: BatteryLevelPoint) =
+    TimelineEvent(at, TimelineLane.Battery, "Battery ${p.level}%", if (p.charging) "Charging" else "On battery")
 
 /** Events from the event log buffer. [covered] tells whether a crash already shows an am_crash or am_anr. */
 private fun logEvents(log: ReportLog, covered: (pkg: String, atMillis: Long) -> Boolean): List<TimelineEvent> {

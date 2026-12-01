@@ -26,6 +26,10 @@ class TimelineTest {
         12-01 03:42:01.000  1000  1202  4154 I screen_toggled: 1
         12-01 03:49:47.000  1000  1202  4154 I screen_toggled: 0
         12-01 03:10:01.000  1000  1202  4154 I am_crash: [0,3200,com.example.shop,952745540,java.lang.IllegalStateException,boom,A.kt,1,0]
+        12-01 03:20:00.000  1000  1202  4154 I am_kill : [0,11728,com.example,975,empty #17,60152]
+        12-01 03:21:00.000  1000  1202  4154 I am_anr  : [0,4000,com.example.slow,952745540,Input dispatching timed out]
+        12-01 03:22:00.000  1000  1202  4154 I am_low_memory: 12
+        12-01 03:00:00.000  1000  1202  4154 I boot_progress_start: 12345
     """.trimIndent()
 
     private val dropbox = """
@@ -38,6 +42,9 @@ class TimelineTest {
         2026-12-01 03:06:33 system_server_wtf (text, 945 bytes)
             Process: system_server
         2026-12-01 03:33:18 system_app_strictmode (text, 120 bytes)
+        2026-12-01 03:40:00 watchdog (text, 10 bytes)
+        2026-12-01 03:41:00 SYSTEM_BOOT (text, 50 bytes)
+        2026-12-01 03:43:00 SYSTEM_TOMBSTONE (text, 70 bytes)
     """.trimIndent()
 
     private val report = "== dumpstate: 2026-12-01 04:06:31\n\n" +
@@ -147,12 +154,12 @@ class TimelineTest {
 
     @Test
     fun amCrashIsSkippedWhenACrashCoversIt() {
-        val alone = timeline().lane(TimelineLane.Crashes)
+        val alone = timeline().lane(TimelineLane.Crashes).filter { it.title != "com.example.slow" }
         assertEquals(listOf("com.example.shop"), alone.map { it.title })
         assertTrue(alone.single().hot)
 
         val c = crash("com.example.shop", at(12, 1, 3, 10, 0))
-        val covered = timeline(crashes = listOf(c)).lane(TimelineLane.Crashes)
+        val covered = timeline(crashes = listOf(c)).lane(TimelineLane.Crashes).filter { it.title != "com.example.slow" }
         assertEquals(listOf(c), covered.map { it.crash })
     }
 
@@ -167,11 +174,98 @@ class TimelineTest {
         val ended = t.lane(TimelineLane.AppsEnded).single()
         assertEquals("com.example.big", ended.title)
         assertEquals("Low memory kill · freed 200 MB", ended.detail)
-        assertNotNull(t.lane(TimelineLane.Battery).singleOrNull())
         assertEquals("Report taken", t.lane(TimelineLane.Report).single().title)
-        // Earliest of crashes, kills, battery, dropbox and report: the 11-30 tombstone.
-        assertEquals(millis(11, 30, 6, 46, 35), t.startMillis)
-        assertTrue(t.before.isEmpty())
+        // Earliest of crashes, kills and report: the kill. The older tombstone goes to before; the older battery
+        // point becomes the starting level.
+        assertEquals(millis(12, 1, 2, 0, 0), t.startMillis)
+        assertEquals(listOf("SYSTEM_TOMBSTONE_PROTO"), t.before.map { it.title })
+        val battery = assertNotNull(t.lane(TimelineLane.Battery).singleOrNull())
+        assertEquals(t.startMillis, battery.atMillis)
+        assertEquals("Battery 80%", battery.title)
+    }
+
+    @Test
+    fun noLogNoCrashesStartsAtReportTime() {
+        val t = timeline(withLog = false)
+        assertEquals(taken, t.startMillis)
+        assertEquals(
+            setOf("SYSTEM_TOMBSTONE_PROTO", "system_server_wtf", "watchdog", "SYSTEM_BOOT", "SYSTEM_TOMBSTONE"),
+            t.before.map { it.title }.toSet(),
+        )
+        assertEquals(listOf("Report taken"), t.events.map { it.title })
+    }
+
+    @Test
+    fun batteryBeforeTheLogStartsBecomesTheStartingLevel() {
+        val logStart = millis(11, 30, 18, 47, 55, 772)
+        val day = 86_400_000L
+        // Twelve days of history before the log, then one change inside it.
+        val history = (12 downTo 1).map { BatteryLevelPoint(logStart - it * day, 100 - it, it % 2 == 0) } +
+            BatteryLevelPoint(logStart + 60_000L, 50, false)
+        val t = timeline(battery = history)
+        assertTrue(t.before.none { it.lane == TimelineLane.Battery }, "no battery in before (${t.before})")
+        val battery = t.lane(TimelineLane.Battery)
+        assertEquals(
+            listOf(logStart to "Battery 99%", logStart + 60_000L to "Battery 50%"),
+            battery.map { it.atMillis to it.title },
+        )
+        assertEquals(t.startMillis, battery.first().atMillis)
+        assertEquals("On battery", battery.first().detail)
+    }
+
+    @Test
+    fun memoryKillWithAnAmKillIsOneEvent() {
+        // ActivityManager's "Killing" line has no freed size and the same time as the am_kill.
+        val kill = MemoryKill(millis(11, 30, 18, 47, 55, 772), "com.life360.android.safetymapd:service", null)
+        val ended = timeline(kills = listOf(kill)).lane(TimelineLane.AppsEnded)
+            .filter { it.title == "com.life360.android.safetymapd:service" }
+        assertEquals(listOf("Cached app trimmed (empty for 4402s)"), ended.map { it.detail })
+    }
+
+    @Test
+    fun lmkdKillAddsFreedToTheLaterDeath() {
+        val kill = MemoryKill(millis(12, 1, 3, 53, 44, 900), "com.gabb.services", 51_200)
+        val ended = timeline(kills = listOf(kill)).lane(TimelineLane.AppsEnded).filter { it.title == "com.gabb.services" }
+        assertEquals(listOf("Process ended · freed 50 MB"), ended.map { it.detail })
+        assertEquals(millis(12, 1, 3, 53, 45, 546), ended.single().atMillis)
+    }
+
+    @Test
+    fun memoryKillFarFromADeathStays() {
+        val kill = MemoryKill(millis(12, 1, 3, 50, 0), "com.gabb.services", null)
+        val ended = timeline(kills = listOf(kill)).lane(TimelineLane.AppsEnded).filter { it.title == "com.gabb.services" }
+        assertEquals(listOf("Low memory kill", "Process ended"), ended.map { it.detail })
+    }
+
+    @Test
+    fun androidTwelveAmKillDropsTheRss() {
+        val e = timeline().lane(TimelineLane.AppsEnded).single { it.title == "com.example" }
+        assertEquals(millis(12, 1, 3, 20, 0), e.atMillis)
+        assertEquals("Cached app trimmed (empty #17)", e.detail)
+    }
+
+    @Test
+    fun anrLowMemoryAndBootEvents() {
+        val t = timeline()
+        val anr = t.lane(TimelineLane.Crashes).single { it.title == "com.example.slow" }
+        assertEquals("App not responding (Input dispatching timed out)", anr.detail)
+        assertTrue(anr.hot)
+        val low = t.lane(TimelineLane.Warnings).single { it.title == "Low memory" }
+        assertEquals("12 processes running", low.detail)
+        assertTrue(low.hot)
+        val boot = t.lane(TimelineLane.Report).single { it.title == "Phone started" }
+        assertEquals(millis(12, 1, 3, 0, 0), boot.atMillis)
+        assertEquals(false, boot.hot)
+    }
+
+    @Test
+    fun warningHotFlags() {
+        val w = timeline().let { it.events + it.before }.filter { it.lane == TimelineLane.Warnings }.associateBy { it.title }
+        assertEquals(true, w.getValue("system_server_wtf").hot)
+        assertEquals(true, w.getValue("watchdog").hot)
+        assertEquals(false, w.getValue("SYSTEM_BOOT").hot)
+        assertEquals(false, w.getValue("SYSTEM_TOMBSTONE").hot)
+        assertEquals(false, w.getValue("SYSTEM_TOMBSTONE_PROTO").hot)
     }
 
     @Test
@@ -190,6 +284,9 @@ class TimelineTest {
                     DropboxEntry(millis(11, 30, 6, 46, 35), "SYSTEM_TOMBSTONE_PROTO", "compressed data, 96554 bytes"),
                     DropboxEntry(millis(12, 1, 3, 6, 33), "system_server_wtf", "text, 945 bytes"),
                     DropboxEntry(millis(12, 1, 3, 33, 18), "system_app_strictmode", "text, 120 bytes"),
+                    DropboxEntry(millis(12, 1, 3, 40, 0), "watchdog", "text, 10 bytes"),
+                    DropboxEntry(millis(12, 1, 3, 41, 0), "SYSTEM_BOOT", "text, 50 bytes"),
+                    DropboxEntry(millis(12, 1, 3, 43, 0), "SYSTEM_TOMBSTONE", "text, 70 bytes"),
                 ),
                 readDropbox(f, zone),
             )
