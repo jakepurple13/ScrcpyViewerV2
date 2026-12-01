@@ -10,19 +10,21 @@ runs:
     - shell: bash
       run: |
         set -eo pipefail
+        SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+        if [[ "$RUNNER_OS" == "Windows" ]]; then SDKMANAGER="$SDKMANAGER.bat"; fi
+        ROOT=()
         if [[ "$RUNNER_OS" == "Windows" && "$ANDROID_HOME" == *" "* ]]; then
           # ndk-build refuses an NDK path with spaces ("NDK path cannot contain spaces"), and the Windows image keeps
-          # its SDK under "C:\Program Files (x86)". A junction gives the same SDK a path without spaces; later steps
-          # (Gradle) use it through ANDROID_HOME.
-          cmd //c mklink //J 'C:\android-sdk' "$ANDROID_HOME" > /dev/null
+          # its SDK under "C:\Program Files (x86)". A junction doesn't help (AGP resolves it back), so the packages
+          # below go into a new SDK at C:\android-sdk, which later steps (Gradle) use through ANDROID_HOME.
           ANDROID_HOME='C:\android-sdk'
+          mkdir -p /c/android-sdk
+          ROOT=(--sdk_root="$ANDROID_HOME")
           echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
         fi
-        SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-        if [[ "$RUNNER_OS" == "Windows" ]]; then SDKMANAGER="$SDKMANAGER.bat"; fi
         # `yes` ends with SIGPIPE once sdkmanager stops reading; that is not a failure.
-        yes | "$SDKMANAGER" --licenses > /dev/null || true
+        yes | "$SDKMANAGER" "${ROOT[@]}" --licenses > /dev/null || true
         PACKAGES=("platforms;android-37.2" "build-tools;37.0.0")
         # The NDK is about 1 GB: install it only when the runner image doesn't already have this version. It is not
         # cached: a cache restore takes about as long as the download and would push the Gradle caches out of the
@@ -33,5 +35,5 @@ runs:
         else
           PACKAGES+=("ndk;$NDK")
         fi
-        "$SDKMANAGER" "${PACKAGES[@]}" > /dev/null
+        "$SDKMANAGER" "${ROOT[@]}" "${PACKAGES[@]}" > /dev/null
         test -f "$ANDROID_HOME/ndk/$NDK/source.properties"
