@@ -51,16 +51,23 @@ import java.awt.datatransfer.StringSelection
 val LocalSnackbarHostState = compositionLocalOf<SnackbarHostState?> { null }
 
 /** An action that copies its text to the system clipboard and shows the "Copied" snackbar. */
-@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun rememberCopyAction(): (String) -> Unit {
+    val copy = rememberCopyActionWithMessage()
+    return { value -> copy(value, "Copied") }
+}
+
+/** Like [rememberCopyAction], but the action takes the text for the snackbar too (value, message). */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+fun rememberCopyActionWithMessage(): (String, String) -> Unit {
     val clipboard = LocalClipboard.current
     val snackbar = LocalSnackbarHostState.current
     val scope = rememberCoroutineScope()
-    return { value ->
+    return { value, message ->
         scope.launch {
             clipboard.setClipEntry(ClipEntry(StringSelection(value)))
-            snackbar?.showSnackbar("Copied")
+            snackbar?.showSnackbar(message)
         }
     }
 }

@@ -12,11 +12,17 @@ data class MemoryData(
     val freeKb: Long?,
     val top: List<ProcessMemory>,
     val kills: List<MemoryKill>,
+    /** Used, cached and free-only RAM from the meminfo summary; all null when the report has no breakdown. */
+    val usedKb: Long? = null,
+    val cachedKb: Long? = null,
+    val freeOnlyKb: Long? = null,
 )
 
 private val pssLine = Regex("^\\s*([\\d,]+)K:\\s+(.+?)\\s+\\(pid\\s+\\d+")
 private val totalRam = Regex("^\\s*Total RAM:\\s*([\\d,]+)K")
 private val freeRam = Regex("^\\s*Free RAM:\\s*([\\d,]+)K")
+private val freeBreakdown = Regex("^\\s*Free RAM:.*\\(\\s*([\\d,]+)K cached pss \\+\\s*([\\d,]+)K cached kernel \\+\\s*([\\d,]+)K free\\)")
+private val usedRam = Regex("^\\s*Used RAM:\\s*([\\d,]+)K")
 private val killFreed = Regex("to free (\\d+)\\s*(MB|kB)")
 private val killName = Regex("Kill '(.+?)' \\(\\d+\\)")
 // Samsung's memory manager (Chimera) and the cached/empty process limit kill through ActivityManager:
@@ -34,6 +40,9 @@ fun readMemory(file: BugReportFile, log: ReportLog): MemoryData? {
     val section = file.dumpsys("meminfo") ?: return null
     var total: Long? = null
     var free: Long? = null
+    var used: Long? = null
+    var cached: Long? = null
+    var freeOnly: Long? = null
     val top = mutableListOf<ProcessMemory>()
     file.useLines(section) { lines ->
         var inPss = false
@@ -47,6 +56,16 @@ fun readMemory(file: BugReportFile, log: ReportLog): MemoryData? {
                 else -> {
                     if (total == null) totalRam.find(line)?.let { total = it.groupValues[1].kb() }
                     if (free == null) freeRam.find(line)?.let { free = it.groupValues[1].kb() }
+                    if (cached == null) freeBreakdown.find(line)?.let { m ->
+                        val pss = m.groupValues[1].kb()
+                        val kernel = m.groupValues[2].kb()
+                        val f = m.groupValues[3].kb()
+                        if (pss != null && kernel != null && f != null) {
+                            cached = pss + kernel
+                            freeOnly = f
+                        }
+                    }
+                    if (used == null) usedRam.find(line)?.let { used = it.groupValues[1].kb() }
                 }
             }
         }
@@ -68,5 +87,9 @@ fun readMemory(file: BugReportFile, log: ReportLog): MemoryData? {
         }
         kills += MemoryKill(log.timeMillis(i), name, freed)
     }
-    return MemoryData(total, free, top.sortedByDescending { it.pssKb }, kills)
+    val complete = used != null && cached != null && freeOnly != null
+    return MemoryData(
+        total, free, top.sortedByDescending { it.pssKb }, kills,
+        usedKb = used.takeIf { complete }, cachedKb = cached.takeIf { complete }, freeOnlyKb = freeOnly.takeIf { complete },
+    )
 }

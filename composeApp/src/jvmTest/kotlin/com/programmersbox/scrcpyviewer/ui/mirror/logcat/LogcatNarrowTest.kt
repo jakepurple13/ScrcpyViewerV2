@@ -92,11 +92,12 @@ class LogcatNarrowTest {
     private val source = NarrowSource()
     private val controller = LogcatController(source, scope, {}, io = EmptyCoroutineContext)
     private val clipboard = NarrowClipboard()
+    private val wrapState = MemoryLogcatWrap()
 
     /** The tab [width] dp wide (a state, so a test can resize it) in a 720 × 600 scene. */
     private fun scene(width: MutableState<Int>, motion: Boolean): SceneDriver = SceneDriver(
         ImageComposeScene(720, 600, Density(1f)) {
-            CompositionLocalProvider(LocalReduceMotion provides !motion, LocalClipboard provides clipboard) {
+            CompositionLocalProvider(LocalReduceMotion provides !motion, LocalClipboard provides clipboard, LocalLogcatWrap provides wrapState) {
                 ScrcpyViewerTheme(ThemeMode.Light) {
                     Box(Modifier.width(width.value.dp).fillMaxHeight()) {
                         Surface { LogcatTab(controller, width.value.dp, motion = motion) }
@@ -203,7 +204,7 @@ class LogcatNarrowTest {
             assertTrue(more.boundsInRoot.shownWithin(280), "${more.boundsInRoot}")
             click(more)
             click(text("Wrap lines"))
-            assertTrue(controller.wrap)
+            assertTrue(wrapState.wrap)
             click(described("More status options"))
             assertNotNull(textOrNull("Compact view"))
         }
@@ -263,7 +264,7 @@ class LogcatNarrowTest {
     @Test
     fun `stacked rows with wrap on select and copy messages only`() = onEdt {
         withScene(300) {
-            controller.wrap = true
+            wrapState.wrap = true
             started(
                 narrowLine("first message that is long enough to wrap onto a second line here", tag = "AlphaTag"),
                 narrowLine("second message", tag = "BetaTag"),
@@ -355,7 +356,7 @@ class LogcatNarrowTest {
     fun `a drag that re-wraps rows moves the rows below with it in the same frame`() = onEdt {
         val long = "Sync request failed for the third time, will retry with backoff after the network is back up again"
         withScene(590, motion = true) { width ->
-            controller.wrap = true
+            wrapState.wrap = true
             started(narrowLine(long), narrowLine("second"))
             fun message() = nodes().first { n -> n.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == long } }.boundsInRoot
             fun secondTag() = nodes().filter { n -> n.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "OkHttp" } }[1].boundsInRoot
@@ -406,7 +407,7 @@ class LogcatNarrowTest {
     @Test
     fun `the status menu shows each toggle's checked state`() = onEdt {
         withScene(300) {
-            controller.wrap = true
+            wrapState.wrap = true
             frames(5)
             click(described("More status options"))
             fun state(label: String) = generateSequence(text(label)) { it.parent }

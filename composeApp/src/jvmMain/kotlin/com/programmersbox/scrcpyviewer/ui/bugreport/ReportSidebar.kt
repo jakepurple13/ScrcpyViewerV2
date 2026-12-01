@@ -2,9 +2,7 @@ package com.programmersbox.scrcpyviewer.ui.bugreport
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.fadeIn
@@ -49,6 +47,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.shape.CircleShape
+import com.programmersbox.scrcpyviewer.bugreport.sections.CrashType
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.crashTypeColors
+import com.programmersbox.scrcpyviewer.ui.theme.warnColor
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -105,14 +110,14 @@ val ReportSection.icon: ImageVector
  * A report window's section sidebar in a [width] window, the Settings sidebar's widths and switch point
  * ([settingsSidebarWidth], [settingsSidebarIcons]): named rows that narrow with the window, then a column of icons
  * named by their tooltips. The switch springs ([layoutFraction]); the forms cross-fade. Crashes & ANRs carries
- * [crashBadge]; while a search has [counts], each item shows its count instead. [parsing] items show a small spinner.
+ * its [badges] (crash, memory-kill and heat); while a search has [counts], each item shows its count instead. [parsing] items show a small spinner.
  * In the Material style the selection slides between rows (SelectionHighlight); other styles keep their own row look.
  */
 @Composable
 fun ReportSidebar(
     selected: ReportSection,
     counts: Map<ReportSection, Int>,
-    crashBadge: Int,
+    badges: Map<ReportSection, SectionBadge>,
     onSelect: (ReportSection) -> Unit,
     width: Dp,
     modifier: Modifier = Modifier,
@@ -127,30 +132,41 @@ fun ReportSidebar(
     // Reduced motion too: the width snaps, the forms still fade.
     val form = updateTransition(icons, label = "reportSidebarForm")
     val listAlpha by form.animateFloat({ tween(FormFadeMillis) }, label = "reportSidebarList") { if (it) 0f else 1f }
-    val badges = SidebarBadges(counts, crashBadge, parsing)
+    val items = SidebarBadges(counts, badges, parsing)
     Box(
         modifier.width(sidebarWidth).fillMaxHeight().background(MaterialTheme.colorScheme.surfaceContainerLow)
             .clipToBounds().testTag(ReportSidebarTag),
     ) {
         if (listAlpha > 0f) {
             // While the sidebar springs to the icons, the list keeps its narrowest width and is clipped.
-            SectionList(selected, badges, onSelect, Modifier.atLeastWidth(SidebarNarrowestListWidth).faded(listAlpha))
+            SectionList(selected, items, onSelect, Modifier.atLeastWidth(SidebarNarrowestListWidth).faded(listAlpha))
         }
         if (listAlpha < 1f) {
-            SectionIcons(selected, badges, onSelect, Modifier.faded(1f - listAlpha))
+            SectionIcons(selected, items, onSelect, Modifier.faded(1f - listAlpha))
         }
     }
 }
 
-/** What each item shows beside its name: a search count, the crash count, or a spinner. */
-private class SidebarBadges(val counts: Map<ReportSection, Int>, val crashBadge: Int, val parsing: Set<ReportSection>) {
+/** What a sidebar item shows beside its name, apart from a search count. */
+sealed interface SectionBadge {
+    /** A count pill; [alert] paints it as an error. */
+    data class Count(val n: Int, val alert: Boolean) : SectionBadge
+
+    /** A small amber dot. */
+    data object Dot : SectionBadge
+}
+
+/** What each item shows beside its name: a search count, its [badges], or a spinner. */
+private class SidebarBadges(
+    val counts: Map<ReportSection, Int>,
+    val badges: Map<ReportSection, SectionBadge>,
+    val parsing: Set<ReportSection>,
+) {
     val searching get() = counts.isNotEmpty()
 
-    fun count(s: ReportSection): Int? = when {
-        searching -> counts[s]?.takeIf { it > 0 }
-        s == ReportSection.Crashes -> crashBadge.takeIf { it > 0 }
-        else -> null
-    }
+    /** A search count replaces every badge while a search has counts. */
+    fun badge(s: ReportSection): SectionBadge? =
+        if (searching) counts[s]?.takeIf { it > 0 }?.let { SectionBadge.Count(it, alert = false) } else badges[s]
 }
 
 @Composable
@@ -233,34 +249,43 @@ private fun itemColor(selected: Boolean) = animateColorAsState(
     tween(150), label = "reportSectionColor",
 )
 
-/** The item's count pill, popping in with a spring (a fade under reduced motion), or its first-parse spinner. */
+/** The item's badge, fading and scaling in (a fade under reduced motion), or its first-parse spinner. */
 @Composable
 private fun ItemBadge(s: ReportSection, badges: SidebarBadges, modifier: Modifier = Modifier, small: Boolean = false) {
     val reduceMotion = LocalReduceMotion.current
-    val count = badges.count(s)
+    val badge = badges.badge(s)
+    // The last badge stays while it leaves, in the colors it had: a search starting or ending doesn't repaint it.
+    var last by remember { mutableStateOf(badge to badges.searching) }
+    if (badge != null) last = badge to badges.searching
     Box(modifier) {
-        if (s in badges.parsing && count == null) {
+        if (s in badges.parsing && badge == null) {
             CircularProgressIndicator(Modifier.size(if (small) 10.dp else 12.dp), strokeWidth = 1.5.dp)
         }
         AnimatedVisibility(
-            visible = count != null,
-            enter = if (reduceMotion) fadeIn(tween(120)) else fadeIn(tween(120)) + scaleIn(spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium), initialScale = 0.3f),
-            exit = if (reduceMotion) fadeOut(tween(120)) else fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.6f),
+            visible = badge != null,
+            enter = if (reduceMotion) fadeIn(tween(BadgeMillis)) else fadeIn(tween(BadgeMillis)) + scaleIn(tween(BadgeMillis), initialScale = 0.6f),
+            exit = if (reduceMotion) fadeOut(tween(BadgeMillis)) else fadeOut(tween(BadgeMillis)) + scaleOut(tween(BadgeMillis), targetScale = 0.6f),
         ) {
-            // The last count stays while it leaves.
-            val shown = count ?: 0
-            val hit = badges.searching
             val scheme = MaterialTheme.colorScheme
-            Surface(
-                shape = styledCorner(999.dp),
-                color = if (hit) scheme.primary else scheme.errorContainer,
-                contentColor = if (hit) scheme.onPrimary else scheme.onErrorContainer,
-            ) {
-                Text(
-                    "$shown", style = MaterialTheme.typography.labelSmall,
-                    fontSize = if (small) 9.sp else 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
-                    modifier = Modifier.padding(horizontal = if (small) 4.dp else 7.dp, vertical = if (small) 0.dp else 1.dp),
-                )
+            val (shown, wasSearching) = last
+            when (shown) {
+                is SectionBadge.Count -> {
+                    val crash = crashTypeColors(CrashType.Crash)
+                    val (container, content) = when {
+                        wasSearching -> scheme.primary to scheme.onPrimary
+                        shown.alert -> crash.container to crash.onContainer
+                        else -> scheme.surfaceContainerHighest to scheme.onSurfaceVariant
+                    }
+                    Surface(shape = styledCorner(999.dp), color = container, contentColor = content) {
+                        Text(
+                            "${shown.n}", style = MaterialTheme.typography.labelSmall,
+                            fontSize = if (small) 9.sp else 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                            modifier = Modifier.padding(horizontal = if (small) 4.dp else 7.dp, vertical = if (small) 0.dp else 1.dp),
+                        )
+                    }
+                }
+                SectionBadge.Dot -> Box(Modifier.size(8.dp).background(warnColor(), CircleShape))
+                null -> Unit
             }
         }
     }
@@ -278,6 +303,9 @@ private fun Modifier.faded(alpha: Float): Modifier = if (alpha < 1f) graphicsLay
 
 /** The list form's narrowest window (below it, the icons). */
 private val ListMinWindow = 480.dp
+
+/** How long a badge takes to fade and scale in or out. */
+private const val BadgeMillis = 150
 
 /** How long the list and icons forms take to cross-fade. */
 private const val FormFadeMillis = 150

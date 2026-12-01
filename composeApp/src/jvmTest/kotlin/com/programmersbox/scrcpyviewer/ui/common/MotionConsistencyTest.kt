@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.common
 
+import com.programmersbox.scrcpyviewer.ui.mirror.logcat.WithLogcatWrap
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.width
@@ -130,7 +131,7 @@ class MotionConsistencyTest {
             CompositionLocalProvider(LocalReduceMotion provides reduceMotion) {
                 ScrcpyViewerTheme(ThemeMode.Light) {
                     Surface {
-                        Box(Modifier.width(widthNow.dp).fillMaxHeight()) { case.content() }
+                        Box(Modifier.width(widthNow.dp).fillMaxHeight()) { WithLogcatWrap { case.content() } }
                     }
                 }
             }

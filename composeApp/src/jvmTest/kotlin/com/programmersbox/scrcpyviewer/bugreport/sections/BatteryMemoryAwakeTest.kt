@@ -4,6 +4,8 @@ import com.programmersbox.scrcpyviewer.bugreport.BugReportFile
 import com.programmersbox.scrcpyviewer.bugreport.ReportLog
 import com.programmersbox.scrcpyviewer.bugreport.bugReportFixture
 import com.programmersbox.scrcpyviewer.bugreport.writeFixtureZip
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.AppFilter
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.matches
 import kotlinx.coroutines.test.runTest
 import java.nio.file.Path
 import java.time.LocalDateTime
@@ -54,6 +56,176 @@ class BatteryMemoryAwakeTest {
         }
     }
 
+    private fun batteryHistory(vararg lines: String) = service(
+        "batterystats",
+        "Battery History (12% used, 3456 used of 4096KB, 100 strings using 5KB):\n" +
+            "    0 (2) RESET:TIME: 2026-11-30-08-00-00\n" + lines.joinToString("\n") { "   $it" } + "\n",
+    )
+
+    @Test
+    fun hottestTemperatureIsTheHighestTempInTenthsOfDegrees() = runTest {
+        val text = batteryHistory(
+            "+17m08s003ms (3) 100 a4001a18 temp=252 volt=4274",
+            "+30m0s0ms (3) 099 a4001a18 temp=312 volt=4270",
+            "+40m0s0ms (3) 098 a4001a18 temp=280 volt=4260",
+        )
+        BugReportFile.open(zip(wrap(text)), cache).use { f ->
+            assertEquals(31.2, assertNotNull(readBattery(f)).maxTempC)
+        }
+    }
+
+    @Test
+    fun noTempInTheHistoryLeavesHottestAndScreenNull() = runTest {
+        val text = batteryHistory("+10m0s0ms (3) 100 a4001a18 volt=4274", "+40m0s0ms (3) 099 a4001a18 volt=4270")
+        BugReportFile.open(zip(wrap(text)), cache).use { f ->
+            val b = assertNotNull(readBattery(f))
+            assertNull(b.maxTempC)
+            assertNull(b.screenOnMillis)
+        }
+    }
+
+    @Test
+    fun screenOnMillisAddsUpPlusAndMinusScreenStretches() = runTest {
+        val text = batteryHistory(
+            "+5m0s0ms (3) 100 a4001a18 temp=252",
+            "+10m0s0ms (3) 100 a4001a18 +screen",
+            "+40m0s0ms (3) 099 a4001a18 -screen",
+        )
+        BugReportFile.open(zip(wrap(text)), cache).use { f ->
+            assertEquals(1_800_000L, assertNotNull(readBattery(f)).screenOnMillis)
+        }
+    }
+
+    @Test
+    fun aScreenStretchWithoutAnEndRunsToTheLastHistoryTime() = runTest {
+        val text = batteryHistory(
+            "+10m0s0ms (3) 100 a4001a18 +screen",
+            "+25m0s0ms (3) 099 a4001a18 temp=250",
+        )
+        BugReportFile.open(zip(wrap(text)), cache).use { f ->
+            assertEquals(15 * 60_000L, assertNotNull(readBattery(f)).screenOnMillis)
+        }
+    }
+
+    @Test
+    fun screenOnCountsOnlyTimeAfterUnplugging() = runTest {
+        val text = batteryHistory(
+            "+0m0s0ms (3) 100 status=charging plug=ac +screen",
+            "+20m0s0ms (3) 100 status=discharging plug=none",
+            "+50m0s0ms (3) 099 -screen",
+        )
+        BugReportFile.open(zip(wrap(text)), cache).use { f ->
+            assertEquals(30 * 60_000L, assertNotNull(readBattery(f)).screenOnMillis)
+        }
+    }
+
+    private val t0 = 1_764_489_600_000L
+
+    @Test
+    fun drainPerHourIsPercentLostOverTimeOnBattery() {
+        val data = BatteryData(
+            history = listOf(
+                BatteryLevelPoint(t0 - 3_600_000L, 100, charging = true),
+                BatteryLevelPoint(t0, 100, charging = false),
+                BatteryLevelPoint(t0 + 2 * 3_600_000L, 90, charging = false),
+            ),
+            unpluggedAtMillis = t0, use = emptyList(),
+        )
+        val s = batterySummary(data, t0 + 2 * 3_600_000L)
+        assertEquals(2 * 3_600_000L, s.onBatteryMillis)
+        assertEquals(5.0, assertNotNull(s.drainPerHour), 0.001)
+    }
+
+    @Test
+    fun drainIsNullUnderFifteenMinutesOnBattery() {
+        val data = BatteryData(
+            history = listOf(
+                BatteryLevelPoint(t0, 100, charging = false),
+                BatteryLevelPoint(t0 + 10 * 60_000L, 99, charging = false),
+            ),
+            unpluggedAtMillis = t0, use = emptyList(),
+        )
+        val s = batterySummary(data, t0 + 10 * 60_000L)
+        assertEquals(10 * 60_000L, s.onBatteryMillis)
+        assertNull(s.drainPerHour)
+    }
+
+    @Test
+    fun replugEndsTheStretchWhenTakenWhileCharging() = runTest {
+        // Unplugged at 08:20, replugged at 09:20, report taken at 11:50 on USB.
+        val text = batteryHistory(
+            "+0m0s0ms (3) 100 status=charging plug=usb",
+            "+20m0s0ms (3) 100 status=discharging plug=none +screen",
+            "+50m0s0ms (3) 095 -screen",
+            "+1h10m0s0ms (3) 092 +screen",
+            "+1h20m0s0ms (3) 090 status=charging plug=usb",
+            "+2h0m0s0ms (3) 096 -screen",
+        )
+        BugReportFile.open(zip(wrap(text)), cache).use { f ->
+            val b = assertNotNull(readBattery(f))
+            assertEquals(millis(8, 20), b.unpluggedAtMillis)
+            assertEquals(millis(9, 20), b.repluggedAtMillis)
+            // 30 min, then 10 of the second stretch before the replug; the 40 min on the charger don't count.
+            assertEquals(40 * 60_000L, b.screenOnMillis)
+            val s = batterySummary(b, millis(11, 50))
+            assertEquals(60 * 60_000L, s.onBatteryMillis)
+            // The last reading on battery is 92 (the 90 comes with the replug): 8 % over the hour, not 4 % over 3.5 h.
+            assertEquals(8.0, assertNotNull(s.drainPerHour), 0.001)
+        }
+    }
+
+    @Test
+    fun replugInDataEndsTheStretch() {
+        val data = BatteryData(
+            history = listOf(
+                BatteryLevelPoint(t0, 100, charging = false),
+                BatteryLevelPoint(t0 + 3_600_000L, 94, charging = false),
+                BatteryLevelPoint(t0 + 2 * 3_600_000L, 90, charging = false),
+                BatteryLevelPoint(t0 + 2 * 3_600_000L + 1, 90, charging = true),
+                BatteryLevelPoint(t0 + 4 * 3_600_000L, 100, charging = true),
+            ),
+            unpluggedAtMillis = t0, use = emptyList(), repluggedAtMillis = t0 + 2 * 3_600_000L,
+        )
+        val s = batterySummary(data, t0 + 5 * 3_600_000L)
+        assertEquals(2 * 3_600_000L, s.onBatteryMillis)
+        assertEquals(5.0, assertNotNull(s.drainPerHour), 0.001)
+    }
+
+    @Test
+    fun drainIsNullWhenTheLevelRose() {
+        val data = BatteryData(
+            history = listOf(
+                BatteryLevelPoint(t0, 80, charging = false),
+                BatteryLevelPoint(t0 + 3_600_000L, 83, charging = false),
+            ),
+            unpluggedAtMillis = t0, use = emptyList(),
+        )
+        val s = batterySummary(data, t0 + 3_600_000L)
+        assertEquals(3_600_000L, s.onBatteryMillis)
+        assertNull(s.drainPerHour)
+    }
+
+    @Test
+    fun summaryIsNullWhereTheReportHasNoUnplugTime() {
+        val s = batterySummary(BatteryData(emptyList(), null, emptyList(), maxTempC = 30.5), t0)
+        assertNull(s.onBatteryMillis)
+        assertNull(s.drainPerHour)
+        assertEquals(30.5, s.maxTempC)
+        assertNull(s.screenOnMillis)
+    }
+
+    @Test
+    fun appFilterMatchesByTheKnownFlags() {
+        fun app(system: Boolean?, debuggable: Boolean? = null) = AppInfo("a.b", null, null, null, null, debuggable, system)
+        assertEquals(false, app(system = null).matches(AppFilter.User))
+        assertEquals(false, app(system = null).matches(AppFilter.System))
+        assertEquals(true, app(system = false).matches(AppFilter.User))
+        assertEquals(true, app(system = true).matches(AppFilter.System))
+        assertEquals(true, app(system = false, debuggable = true).matches(AppFilter.Debuggable))
+        assertEquals(false, app(system = false, debuggable = null).matches(AppFilter.Debuggable))
+        assertEquals(true, app(system = null).matches(AppFilter.All))
+    }
+
     @Test
     fun batteryUseIsPercentOfTotalSortedDescending() = runTest {
         BugReportFile.open(zip(wrap(bs)), cache).use { f ->
@@ -92,6 +264,36 @@ class BatteryMemoryAwakeTest {
                     ),
                     m.kills,
                 )
+            }
+        }
+    }
+
+    @Test
+    fun ramBreakdownParsesUsedCachedAndFree() = runTest {
+        val body = """
+            Total RAM: 3,800,000K (status normal)
+             Free RAM: 1,444,928K (  994,708K cached pss +   398,164K cached kernel +    52,056K free)
+             Used RAM: 1,522,294K (1,052,402K used pss +   469,892K kernel)
+        """.trimIndent()
+        BugReportFile.open(zip(wrap(service("meminfo", body))), cache).use { f ->
+            ReportLog.build(f).use { log ->
+                val m = assertNotNull(readMemory(f, log))
+                assertEquals(1_522_294L, m.usedKb)
+                assertEquals(1_392_872L, m.cachedKb)
+                assertEquals(52_056L, m.freeOnlyKb)
+            }
+        }
+    }
+
+    @Test
+    fun ramBreakdownNullWithoutBreakdown() = runTest {
+        val body = "Total RAM: 3,800,000K (status normal)\n Free RAM: 1,444,928K\n"
+        BugReportFile.open(zip(wrap(service("meminfo", body))), cache).use { f ->
+            ReportLog.build(f).use { log ->
+                val m = assertNotNull(readMemory(f, log))
+                assertNull(m.usedKb)
+                assertNull(m.cachedKb)
+                assertNull(m.freeOnlyKb)
             }
         }
     }
