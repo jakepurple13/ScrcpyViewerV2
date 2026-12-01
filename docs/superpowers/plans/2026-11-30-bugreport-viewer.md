@@ -230,7 +230,7 @@ Tests mirror these under `composeApp/src/jvmTest/kotlin/com/programmersbox/scrcp
   - `disconnectStops`: stream ends without OK → `Failed("Galaxy A15 5G disconnected. The bug report stopped.")`.
   - `cancelDeletesPartial`: cancel during Copying → no file in save dir, job removed, `start` works again.
   - `oldDeviceRefused`: `info.sdk == 23` → `Refused("Bug reports need Android 7 or newer.")`.
-  - Device test (`-PdeviceTests -PdeviceSerials=R5CX12GDWPZ`): real `start` reaches `Done` within 5 minutes and the zip opens with `BugReportFile.open`.
+  - Device test (`-PdeviceTests -PdeviceSerials=R5CX12GDWPZ`): real `start` reaches `Done` within 15 minutes (a Samsung SM-A156U1 takes about 10.5) and the zip opens with `BugReportFile.open`.
 - [ ] **Step 2: Run** `--tests '*BugReportJobsTest'` → FAIL.
 - [ ] **Step 3: Implement.** `bugreportz -p` via `shellStream`; pull via `adb -s <serial> pull <path> <dest.part>` then rename; delete device file with `shell rm`. Pull failure message: "Couldn't copy the bug report to this computer: <reason>". Copying bytes: poll the `.part` file size.
 - [ ] **Step 4: Run** → PASS. Then `./gradlew :composeApp:jvmTest -PdeviceTests -PdeviceSerials=R5CX12GDWPZ --tests '*BugReportCaptureDeviceTest'` with the Samsung attached (hold it with `cdm --device R5CX12GDWPZ`); record the result in the commit message if the device isn't available.

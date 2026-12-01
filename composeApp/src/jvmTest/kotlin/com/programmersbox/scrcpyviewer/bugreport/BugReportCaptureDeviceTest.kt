@@ -18,7 +18,8 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /**
- * Takes a real bug report and opens it. Excluded from the default `jvmTest` run. Run with
+ * Takes a real bug report and opens it, waiting up to 15 minutes (a Samsung SM-A156U1 takes about 10.5). Excluded
+ * from the default `jvmTest` run. Run with
  * `./gradlew :composeApp:jvmTest -PdeviceTests --tests '*BugReportCaptureDeviceTest' -PdeviceSerials=SERIAL`.
  * Set `-Dscrcpyviewer.keepBugReport=PATH` (or the `SCRCPYVWR_KEEP_BUGREPORT` env var) to keep a copy of the zip.
  */
@@ -38,7 +39,7 @@ class BugReportCaptureDeviceTest {
             val finished = async { jobs.finished.first() }
             val started = System.currentTimeMillis()
             assertEquals(StartResult.Started, jobs.start(device))
-            val job = withTimeout(5 * 60_000) { finished.await() }
+            val job = withTimeout(15 * 60_000) { finished.await() }
             val seconds = (System.currentTimeMillis() - started) / 1000
             val done = assertIs<JobState.Done>(job.state, job.toString())
             println("Bug report took ${seconds}s, ${Files.size(done.zip)} bytes: ${done.zip.fileName}")
