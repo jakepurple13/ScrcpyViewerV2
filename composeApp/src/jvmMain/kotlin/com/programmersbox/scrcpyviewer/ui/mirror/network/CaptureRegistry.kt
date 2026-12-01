@@ -44,6 +44,9 @@ class CaptureRegistry(val scope: CoroutineScope) {
     /** [serial]'s controller, or null when no mirror window has it open. */
     fun controller(serial: String): NetworkController? = _controllers.value[serial]
 
+    /** The AI tools any open mirror window holds ([NetworkController.agentToolsInUse]). */
+    fun agentToolsInUse(): Set<String> = _controllers.value.values.flatMapTo(HashSet()) { it.agentToolsInUse() }
+
     /** [serial]'s capture mode, or null when no mirror window has it open. */
     fun mode(serial: String): CaptureMode? = _controllers.value[serial]?.mode
 

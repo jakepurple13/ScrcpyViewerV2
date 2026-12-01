@@ -12,6 +12,7 @@ import com.programmersbox.scrcpyviewer.capture.COMPANION_PACKAGE
 import com.programmersbox.scrcpyviewer.capture.CaptureControl
 import com.programmersbox.scrcpyviewer.capture.CompanionInstaller
 import com.programmersbox.scrcpyviewer.capture.CompanionStatus
+import com.programmersbox.scrcpyviewer.capture.CompanionMismatch
 import com.programmersbox.scrcpyviewer.capture.Exchange
 import com.programmersbox.scrcpyviewer.capture.InstallResult
 import com.programmersbox.scrcpyviewer.capture.InstalledPackage
@@ -105,7 +106,7 @@ data class AgentCaptureState(
     val watched: Set<String>,
     val agentApps: Map<String, Set<String>>,
     val companion: CompanionStatus?,
-    val companionOutdated: Boolean,
+    val companionMismatch: CompanionMismatch?,
     val tunnelAvailable: Boolean,
     val privateDnsStrict: Boolean,
     val unattributed: Int,
@@ -197,6 +198,15 @@ sealed interface NetConfirm {
                 "phone without root, remove the user certificate by hand in Settings (Encryption & credentials, User " +
                 "credentials). You can install it again any time from this tab."
         override val action: String = "Uninstall"
+    }
+
+    /** The user asked to replace the installed companion with this app's (a release that doesn't match). */
+    data object ReinstallToMatch : NetConfirm {
+        override val title: String = "Reinstall the companion app?"
+        override val message: String =
+            "Scrcpy Vwr Capture is uninstalled from this phone and this Scrcpy Vwr's version installed in its place. " +
+                "Its VPN permission and the HTTPS certificate are lost; you may need to install the certificate again."
+        override val action: String = "Reinstall"
     }
 
     /** The installed companion was signed with another key, so it must be removed before the bundled one installs. */
@@ -341,9 +351,15 @@ class NetworkController(
     var unattributed by mutableIntStateOf(0)
         private set
 
-    /** The phone's companion is of another release than this app: the tab asks to update it (Reinstall). */
-    var companionOutdated by mutableStateOf(false)
+    /** How the phone's companion's release differs from this app's (null: the same); the tab's banner says so. */
+    var companionMismatch by mutableStateOf<CompanionMismatch?>(null)
         private set
+
+    /** The phone's companion is of an older release than this app: the tab asks to update it (Reinstall). */
+    val companionOutdated: Boolean get() = companionMismatch == CompanionMismatch.Older
+
+    /** The phone's companion is of a newer release than this app: the tab asks to update Scrcpy Vwr (or Reinstall). */
+    val companionNewer: Boolean get() = companionMismatch == CompanionMismatch.Newer
 
     /** Picked apps (the views' apps) or All apps (every app but the companion). Kept for the window's life. */
     var mode by mutableStateOf(CaptureMode.Picked)
@@ -504,7 +520,7 @@ class NetworkController(
         this.installedApps.onLoaded { uids = uidMap(it) }
         scope.launch { capture.state.collect(::onState) }
         scope.launch { capture.rootCaInstalled.collect { rootCaInstalled = it } }
-        scope.launch { capture.companionOutdated.collect { companionOutdated = it } }
+        scope.launch { capture.companionMismatch.collect { companionMismatch = it } }
         scope.launch { capture.privateDns.collect { privateDnsStrict = privateDnsStrict(it) } }
         scope.launch {
             capture.tunnelAvailable.collect { available ->
@@ -625,6 +641,13 @@ class NetworkController(
     /** The tools holding All apps ([setAgentMode]), for the "Whole phone · <tool>" chip. */
     var agentsHoldingAll by mutableStateOf<List<String>>(emptyList())
         private set
+
+    /**
+     * The AI tools this window holds: a watch list with apps, an Ask me grant, or All apps. They count toward the agent
+     * server's limit on distinct tools ([com.programmersbox.scrcpyviewer.agent.AgentServer.MAX_TOOL_NAMES]).
+     */
+    fun agentToolsInUse(): Set<String> =
+        _agentApps.value.filterValues { it.isNotEmpty() }.keys + agentsGranted + agentsHoldingAll
 
     private fun syncHolders() {
         val now = agentAll.keys.filter(::holdsAll).sorted()
@@ -837,7 +860,8 @@ class NetworkController(
     suspend fun agentState(): AgentCaptureState = withContext(home) {
         AgentCaptureState(
             session = session, starting = starting, mode = mode, watched = watched(), agentApps = _agentApps.value,
-            companion = companion, companionOutdated = companionOutdated, tunnelAvailable = tunnelAvailable,
+            companion = companion, companionMismatch = companionMismatch,
+            tunnelAvailable = tunnelAvailable,
             privateDnsStrict = privateDnsStrict, unattributed = unattributed, userStarted = userStarted,
             appsSeen = appsSeen(), droppedBodies = droppedBodies.size,
             otherVpn = (confirm as? NetConfirm.OtherVpn)?.name, holdingAll = agentAll.keys.filter(::holdsAll).toSet(),
@@ -992,7 +1016,7 @@ class NetworkController(
     /** Asks before [reinstall] (a companion newer than this app's, say), in view [host]'s window. */
     fun requestReinstall(host: Int = 0) {
         confirmHost = host
-        confirm = NetConfirm.Reinstall
+        confirm = NetConfirm.ReinstallToMatch
     }
 
     /** Stops capture, uninstalls the companion (removing the root CA) and installs the bundled one. */
@@ -1254,6 +1278,7 @@ class NetworkController(
         agentAsks.clear()
         asks.forEach { it.answer.complete(AgentAnswer.Closed) }
         store.keys.forEach { MqttRowCache.forget(this, it) }
+        store.values.forEach { BodyCache.forget(it.exchange) }
         registry.scope.launch { stopFor(StopReason.WindowClosed) }
         scope.cancel()
     }
@@ -1329,7 +1354,7 @@ class NetworkController(
     private suspend fun handleInstall(result: InstallResult) {
         when (result) {
             // The bundled companion is on the phone now; the next start checks again.
-            InstallResult.Ok -> companionOutdated = false
+            InstallResult.Ok -> companionMismatch = null
             InstallResult.SignatureMismatch -> confirm = NetConfirm.Reinstall
             is InstallResult.Failed -> notify("Couldn't install Scrcpy Vwr Capture: ${result.msg}")
         }
@@ -1413,6 +1438,8 @@ class NetworkController(
             is SessionState.Off -> trackStop(if (s.reason != null) StopReason.Disconnected else stopReason ?: StopReason.User)
             SessionState.Starting -> Unit
         }
+        // The phone went away: its rendered bodies (up to six taps of 2 MB) go; showing one again renders it again.
+        if (s is SessionState.Off && s.reason != null) store.values.forEach { BodyCache.forget(it.exchange) }
     }
 
     private fun trackStop(reason: StopReason) {
@@ -1536,6 +1563,7 @@ class NetworkController(
         bodyTotal -= s.bodyBytes
         if (s.bodyDropped) droppedBodies = droppedBodies - id
         MqttRowCache.forget(this, id)
+        BodyCache.forget(s.exchange)
     }
 
     private fun dropBodiesOverBudget() {
@@ -1547,6 +1575,7 @@ class NetworkController(
             bodyTotal -= s.bodyBytes
             s.bodyBytes = 0
             s.bodyDropped = true
+            BodyCache.forget(s.exchange)
             s.exchange = s.withoutBodies(s.exchange)
             // The timeline's cached rows hold the packets with their payloads.
             MqttRowCache.forget(this, id)

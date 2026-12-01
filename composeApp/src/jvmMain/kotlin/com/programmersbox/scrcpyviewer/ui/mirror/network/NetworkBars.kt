@@ -69,6 +69,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import com.programmersbox.scrcpyviewer.capture.CompanionMismatch
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -303,7 +305,9 @@ private fun WatchPicker(controller: NetworkController, view: NetworkView, motion
  */
 @Composable
 internal fun SharedUidNote(controller: NetworkController, app: DeviceApp?, motion: Boolean) {
-    val count = app?.let { controller.sharedUidCount(it.packageName) } ?: 0
+    // Worked out again only when the app or the phone's uid map changes, not on every recomposition.
+    val pkg = app?.packageName
+    val count by remember(controller, pkg) { derivedStateOf { pkg?.let(controller::sharedUidCount) ?: 0 } }
     PickerNote(if (count > 0) sharedUidText(count) else null, motion)
 }
 
@@ -517,15 +521,28 @@ private fun KindMenu(view: NetworkView, motion: Boolean) {
     }
 }
 
+/** The banner's sentence when the phone's companion is of a newer release than this app. */
+internal const val COMPANION_NEWER_TEXT =
+    "The capture app on the phone is newer than Scrcpy Vwr. Update Scrcpy Vwr, or reinstall the capture app to match."
+
+/** The banner's sentence when the companion's release can't be compared with this app's. */
+internal const val COMPANION_UNMATCHED_TEXT = "The capture app on the phone doesn't match this Scrcpy Vwr. Reinstall it to match."
+
 /**
- * "Update the companion": the phone's companion is of another release than this app. Reinstall asks first (the same
- * confirm as the setup's Reinstall). Folds in and out with [layoutSpring].
+ * Shown while the phone's companion is of another release ([mismatch]): "Update the companion" (older), "Update
+ * Scrcpy Vwr" (newer), or a neutral "Reinstall the capture app" when the versions can't be compared. Reinstall asks
+ * first. Folds in and out with [layoutSpring]; the wording cross-fades when it changes while shown.
  */
 @Composable
-internal fun UpdateCompanionBanner(visible: Boolean, motion: Boolean, onReinstall: () -> Unit) {
+internal fun UpdateCompanionBanner(mismatch: CompanionMismatch?, motion: Boolean, onReinstall: () -> Unit) {
     val p = netPalette()
+    // A plain holder (read and written in composition only), kept while the banner folds away so its last words
+    // leave with it.
+    val last = remember { arrayOf(mismatch ?: CompanionMismatch.Older) }
+    if (mismatch != null) last[0] = mismatch
+    val shown = last[0]
     AnimatedVisibility(
-        visible,
+        mismatch != null,
         enter = if (motion) expandVertically(layoutSpring()) + fadeIn(tween(200)) else EnterTransition.None,
         exit = if (motion) shrinkVertically(layoutSpring()) + fadeOut(tween(120)) else ExitTransition.None,
     ) {
@@ -533,9 +550,23 @@ internal fun UpdateCompanionBanner(visible: Boolean, motion: Boolean, onReinstal
             Modifier.fillMaxWidth().background(p.warnContainer).padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.weight(1f)) {
-                Text("Update the companion", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = p.onWarnContainer)
-                Text("The companion app on the phone is from another release of Scrcpy Vwr.", style = MaterialTheme.typography.bodySmall, color = p.onWarnContainer)
+            AnimatedContent(
+                shown,
+                Modifier.weight(1f),
+                transitionSpec = {
+                    if (motion) (fadeIn(tween(200)) togetherWith fadeOut(tween(120))).using(SizeTransform { _, _ -> layoutSpring() })
+                    else (fadeIn(snap()) togetherWith fadeOut(snap())).using(SizeTransform { _, _ -> snap() })
+                },
+            ) { m ->
+                Column(Modifier.fillMaxWidth()) {
+                    val (title, text) = when (m) {
+                        CompanionMismatch.Older -> "Update the companion" to "The companion app on the phone is from an older release of Scrcpy Vwr."
+                        CompanionMismatch.Newer -> "Update Scrcpy Vwr" to COMPANION_NEWER_TEXT
+                        CompanionMismatch.Unknown -> "Reinstall the capture app" to COMPANION_UNMATCHED_TEXT
+                    }
+                    Text(title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = p.onWarnContainer)
+                    Text(text, style = MaterialTheme.typography.bodySmall, color = p.onWarnContainer)
+                }
             }
             TextButton(onClick = onReinstall) { Text("Reinstall") }
         }

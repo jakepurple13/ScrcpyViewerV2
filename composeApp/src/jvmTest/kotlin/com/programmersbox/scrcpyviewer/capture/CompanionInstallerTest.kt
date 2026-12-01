@@ -20,13 +20,14 @@ class CompanionInstallerTest {
         bundled: Int,
         log: CommandLog = CommandLog(),
         listed: String = "",
+        listing: ShellResult = ok(listed),
         dumpsys: String = "",
         install: (List<String>) -> ProcessResult? = { null },
     ) = CompanionInstaller(
         adb = FakeAdb(log, install),
         runner = FakeShell(log) {
             when {
-                it.startsWith("cmd package list packages --show-versioncode") -> ok(listed)
+                it.startsWith("cmd package list packages --show-versioncode") -> listing
                 it.startsWith("dumpsys package") -> ok(dumpsys)
                 else -> null
             }
@@ -91,6 +92,23 @@ class CompanionInstallerTest {
         val status = installer(1_029_000, log, listed = "package:com.programmersbox.scrcpyviewer.capture\n", dumpsys = installed).status()
         assertEquals(CompanionStatus.Outdated, status)
         assertEquals("shell: dumpsys package com.programmersbox.scrcpyviewer.capture", log.lines.last())
+    }
+
+    @Test
+    fun aListingThatRejectsTheFlagFallsBackToDumpsys() = runBlocking {
+        // A `cmd package` without --show-versioncode refuses the whole command; that is not "not installed" (M18).
+        val log = CommandLog()
+        val rejected = ShellResult("Error: Unknown option: --show-versioncode\n", 255, 0)
+        val status = installer(1_028_000, log, listing = rejected, dumpsys = installed).status()
+        assertEquals(CompanionStatus.Current, status)
+        assertEquals("shell: dumpsys package com.programmersbox.scrcpyviewer.capture", log.lines.last())
+    }
+
+    @Test
+    fun aRejectedListingAndNoPackageInDumpsysIsMissing() = runBlocking {
+        val rejected = ShellResult("Error: Unknown option: --show-versioncode\n", 255, 0)
+        val status = installer(1_028_000, listing = rejected, dumpsys = "Unable to find package: com.programmersbox.scrcpyviewer.capture\n").status()
+        assertEquals(CompanionStatus.Missing, status)
     }
 
     @Test

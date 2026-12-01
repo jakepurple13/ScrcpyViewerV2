@@ -36,12 +36,12 @@ class DatabasePickerTest {
     )
     private var fetches = 0
 
-    private fun controller(root: RootState = RootState.None): DatabaseController {
+    private fun controller(root: RootState = RootState.None, probe: FakeProbe = FakeProbe(root)): DatabaseController {
         val temp = Files.createTempDirectory("dbpick")
         val device = FakeDevice(Files.createTempDirectory(temp, "fx"), "CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT)")
         val shared = InstalledApps({ fetches++; installed }, CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined)
         return DatabaseController(
-            devices = device, probe = FakeProbe(root), apps = { listOf(DEBUG_APP, RELEASE_APP) }, tempRoot = temp.resolve("work"),
+            devices = device, probe = probe, apps = { listOf(DEBUG_APP, RELEASE_APP) }, tempRoot = temp.resolve("work"),
             parentScope = CoroutineScope(Dispatchers.Unconfined), notify = {}, launch = {}, io = Dispatchers.Unconfined,
             installedApps = shared,
         )
@@ -104,6 +104,25 @@ class DatabasePickerTest {
         d.frames(30)
         assertEquals("com.gabb.services", c.app?.packageName)
         assertEquals(AppDataAccess.RunAs("com.gabb.services"), c.access)
+        d.scene.close()
+    }
+
+    @Test
+    fun `release rows stay neutral until root detection answers`() = onEdt {
+        // M18: while root is Unknown a release row showed locked, then flipped to ROOT once detection answered.
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val c = controller(RootState.AdbRoot, FakeProbe(RootState.AdbRoot, gate = gate))
+        val d = dataScene(c)
+        d.openPicker()
+        assertEquals(RootState.Unknown, c.root)
+        assertNull(c.disabledReason(RELEASE_APP), "no locked reason while root is unknown")
+        val chrome = assertNotNull(d.node("Chrome"))
+        assertFalse(chrome.config.contains(SemanticsProperties.Disabled), "not greyed while root is unknown")
+        assertNull(d.node("ROOT"))
+        gate.complete(Unit)
+        d.frames(30)
+        assertEquals(RootState.AdbRoot, c.root)
+        assertNotNull(d.node("ROOT"), "the badge arrives once root is known")
         d.scene.close()
     }
 

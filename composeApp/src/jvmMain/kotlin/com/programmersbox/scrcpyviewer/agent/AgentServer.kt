@@ -15,11 +15,17 @@ import io.ktor.server.response.header
 import io.ktor.server.response.respondText
 import io.modelcontextprotocol.kotlin.sdk.server.Server
 import io.modelcontextprotocol.kotlin.sdk.server.ServerOptions
+import io.modelcontextprotocol.kotlin.sdk.server.ServerSession
 import io.modelcontextprotocol.kotlin.sdk.server.mcpStreamableHttp
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
 import io.modelcontextprotocol.kotlin.sdk.types.Implementation
+import io.modelcontextprotocol.kotlin.sdk.types.InitializeRequest
+import io.modelcontextprotocol.kotlin.sdk.types.McpException
+import io.modelcontextprotocol.kotlin.sdk.types.Method
+import io.modelcontextprotocol.kotlin.sdk.types.RPCError
 import io.modelcontextprotocol.kotlin.sdk.types.ServerCapabilities
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
+import io.modelcontextprotocol.kotlin.sdk.types.toJSON
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -27,6 +33,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,7 +42,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -64,27 +70,31 @@ data class AgentSession(val id: String, val toolName: String, val connectedAt: I
  * The agent a set of tools is registered for. [sessionId] and [toolName] are known once the agent has initialized
  * (tools only run after that); [record] adds a line to the activity list under this agent's name.
  */
-class AgentSessionContext internal constructor(private val activity: AgentActivity, private val clock: () -> Instant) {
+class AgentSessionContext internal constructor(
+    private val activity: AgentActivity,
+    private val clock: () -> Instant,
+    /** At most [AgentServer.MAX_CALLS_PER_SESSION] calls, [AgentServer.MAX_WAITS_PER_SESSION] of them waits, at once. */
+    internal val slots: CallSlots = CallSlots(AgentServer.MAX_CALLS_PER_SESSION, AgentServer.MAX_WAITS_PER_SESSION, AgentServer.CALL_QUEUE_MS),
+) {
     @Volatile
     var sessionId: String? = null
         internal set
 
+    /** The `clientInfo.name` the client sent with its first `initialize`; a later one never changes it. */
     @Volatile
     internal var clientName: String? = null
 
+    /** Refused at initialize (too many tools): its tool calls are refused until it closes. */
+    @Volatile
+    internal var refused: Boolean = false
+
     /** The client's name made safe to show and log ([AgentLabels.clean]): no control characters, at most 40. */
-    val toolName: String get() = clientName?.let(AgentLabels::clean)?.takeIf { it.isNotBlank() } ?: UNKNOWN_TOOL
+    val toolName: String get() = nameOf(clientName)
 
     /** Tool calls running for this session; ended when the session closes (the client went away). */
     internal val calls: MutableSet<Job> = ConcurrentHashMap.newKeySet()
 
     internal fun cancelCalls() = calls.toList().forEach { it.cancel() }
-
-    /** At most [AgentServer.MAX_CALLS_PER_SESSION] calls of this session run at once. */
-    internal val callSlots = Semaphore(AgentServer.MAX_CALLS_PER_SESSION)
-
-    /** At most [AgentServer.MAX_WAITS_PER_SESSION] `wait_for_request` calls of this session run at once. */
-    internal val waitSlots = Semaphore(AgentServer.MAX_WAITS_PER_SESSION)
 
     /** Logs a call; [summary] must be short and never hold a secret or a body. */
     fun record(call: String, summary: String, refused: Boolean = false) =
@@ -92,6 +102,10 @@ class AgentSessionContext internal constructor(private val activity: AgentActivi
 
     companion object {
         const val UNKNOWN_TOOL = "Unknown tool"
+
+        /** [clientName] as [toolName] shows it. */
+        internal fun nameOf(clientName: String?): String =
+            clientName?.let(AgentLabels::clean)?.takeIf { it.isNotBlank() } ?: UNKNOWN_TOOL
     }
 }
 
@@ -127,7 +141,13 @@ class AgentServer(
     private val appVersion: String,
     private val toolDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val clock: () -> Instant = Instant::now,
+    /** The tool names holding a watch list or an Ask me grant in a mirror window: they count toward [MAX_TOOL_NAMES]. */
+    toolsInUse: () -> Set<String> = { emptySet() },
+    /** How long a call past the per-session cap waits for a slot before [TOO_MANY]. */
+    private val callQueueMs: Long = CALL_QUEUE_MS,
 ) {
+    private val toolNames = ToolNames(MAX_TOOL_NAMES, toolsInUse)
+
     private val _state = MutableStateFlow<ServerState>(ServerState.Off)
     val state: StateFlow<ServerState> = _state.asStateFlow()
 
@@ -237,6 +257,7 @@ class AgentServer(
                 run.engine.stopSuspend(gracePeriodMillis = 0, timeoutMillis = STOP_TIMEOUT_MS)
             }
             _sessions.value = emptyList()
+            toolNames.clear()
         }
     }
 
@@ -308,7 +329,7 @@ class AgentServer(
 
     /** A new MCP server for one agent session, with the tools registered for it and its lifecycle tracked. */
     private fun sessionServer(servers: MutableSet<Server>): Server {
-        val context = AgentSessionContext(activity, clock)
+        val context = AgentSessionContext(activity, clock, CallSlots(MAX_CALLS_PER_SESSION, MAX_WAITS_PER_SESSION, callQueueMs))
         val server = Server(
             serverInfo = Implementation(name = SERVER_NAME, version = appVersion),
             options = ServerOptions(capabilities = ServerCapabilities(tools = ServerCapabilities.Tools(listChanged = false))),
@@ -320,29 +341,67 @@ class AgentServer(
         server.onConnect {
             val session = server.sessions.values.firstOrNull() ?: return@onConnect
             context.sessionId = session.sessionId
+            guardInitialize(server, session, context)
             session.onInitialized {
-                context.clientName = session.clientVersion?.name
+                // Only when initialize wasn't hooked; never null after this, so tool calls run ("" shows Unknown tool).
+                if (context.clientName == null && !context.refused) context.clientName = session.clientVersion?.name.orEmpty()
                 val entry = AgentSession(session.sessionId, context.toolName, clock(), lastCallAt = null)
                 _sessions.update { list -> list.filterNot { it.id == entry.id } + entry }
             }
             session.onClose {
                 // A pending wait or Ask me prompt ends with its client; the prompt is withdrawn.
                 context.cancelCalls()
+                toolNames.release(context)
                 servers -= server
                 _sessions.update { list -> list.filterNot { it.id == session.sessionId } }
             }
         }
         server.onClose {
             context.cancelCalls()
+            toolNames.release(context)
             servers -= server
         }
         return server
     }
 
     /**
+     * Fixes the session's tool name at its first `initialize` (a later one, or a changed `clientInfo`, never renames
+     * it) and refuses a name past [MAX_TOOL_NAMES] with [TOO_MANY_TOOLS]; a refused session is closed.
+     */
+    private fun guardInitialize(server: Server, session: ServerSession, context: AgentSessionContext) {
+        val original = session.requestHandlers[Method.Defined.Initialize.value]
+        if (original == null) {
+            // The SDK changed how it registers initialize: names still come from onInitialized, but nothing caps them.
+            log.log(
+                System.Logger.Level.WARNING,
+                "Couldn't hook the MCP initialize handler; the limit of $MAX_TOOL_NAMES AI tools is off for this session",
+            )
+            return
+        }
+        session.setRequestHandler<InitializeRequest>(Method.Defined.Initialize) { request, extra ->
+            if (context.clientName == null) {
+                val raw = request.clientInfo.name
+                if (!toolNames.claim(context, AgentSessionContext.nameOf(raw))) {
+                    context.refused = true
+                    activity.record(ActivityEvent(clock(), tool = null, call = "connect", summary = "Refused (too many tools)", refused = true))
+                    // After the refusal has gone out, so the client reads the words rather than a dropped connection.
+                    scope.launch {
+                        delay(REFUSED_CLOSE_MS)
+                        closeQuietly(server)
+                    }
+                    throw McpException(RPCError.ErrorCode.INVALID_REQUEST, TOO_MANY_TOOLS)
+                }
+                context.clientName = raw
+            }
+            original(request.toJSON(), extra)
+        }
+    }
+
+    /**
      * Every tool call: off the UI thread on [toolDispatcher], and stamped as the session's last call. A session runs at
-     * most [MAX_CALLS_PER_SESSION] calls and [MAX_WAITS_PER_SESSION] waits at once (more are refused with [TOO_MANY]),
-     * and one `save_har` runs at a time across sessions (the others queue): a misbehaving agent can't flood the app.
+     * most [MAX_CALLS_PER_SESSION] calls and [MAX_WAITS_PER_SESSION] waits at once (more wait in turn for a slot up to
+     * [callQueueMs], then are refused with [TOO_MANY]), and one `save_har` runs at a time across sessions (the others
+     * queue): a misbehaving agent can't flood the app.
      */
     private fun wrapTools(server: Server, context: AgentSessionContext) {
         server.tools.values.forEach { registered ->
@@ -352,28 +411,28 @@ class AgentServer(
             server.addTool(registered.tool) { request ->
                 val id = context.sessionId
                 val now = clock()
+                // No name yet: a session refused at initialize (closing in a moment) or one that never initialized.
+                if (context.clientName == null || context.refused) {
+                    return@addTool CallToolResult(content = listOf(TextContent(text = TOO_MANY_TOOLS)), isError = true)
+                }
                 _sessions.update { list -> list.map { if (it.id == id) it.copy(lastCallAt = now) else it } }
-                if (!context.callSlots.tryAcquire()) return@addTool tooMany(context, name)
-                try {
-                    if (isWait && !context.waitSlots.tryAcquire()) return@addTool tooMany(context, name)
+                withContext(toolDispatcher) {
+                    // Registered before queueing, so a call waiting for a slot ends when its client goes away.
+                    val job = coroutineContext[Job]
+                    if (job != null) context.calls += job
                     try {
-                        withContext(toolDispatcher) {
-                            val job = coroutineContext[Job]
-                            if (job != null) context.calls += job
+                        context.slots.run(isWait, refused = { tooMany(context, name) }) {
                             liveCalls.incrementAndGet()
                             try {
                                 if (name == HAR_TOOL) harLock.withLock { registered.handler(this@addTool, request) }
                                 else registered.handler(this@addTool, request)
                             } finally {
                                 liveCalls.decrementAndGet()
-                                if (job != null) context.calls -= job
                             }
                         }
                     } finally {
-                        if (isWait) context.waitSlots.release()
+                        if (job != null) context.calls -= job
                     }
-                } finally {
-                    context.callSlots.release()
                 }
             }
         }
@@ -441,11 +500,21 @@ class AgentServer(
         const val STOP_BUDGET_MS = 2_500L
         const val MAX_SESSIONS = 32
 
-        /** Calls one session may run at once; more are refused with [TOO_MANY]. */
+        /** Calls one session may run at once; more wait for a slot up to [CALL_QUEUE_MS], then get [TOO_MANY]. */
         const val MAX_CALLS_PER_SESSION = 4
 
         /** `wait_for_request` calls one session may run at once. */
         const val MAX_WAITS_PER_SESSION = 2
+
+        /** How long a call past the cap waits for a free slot. */
+        const val CALL_QUEUE_MS = 10_000L
+
+        /** Distinct tool names one server run serves ([ToolNames]); a new one past this gets [TOO_MANY_TOOLS]. */
+        const val MAX_TOOL_NAMES = 8
+        const val TOO_MANY_TOOLS = "Too many different AI tools are connected. Disconnect one in Scrcpy Vwr Settings › AI."
+
+        /** How long a refused session stays open, so its refusal reaches the client first. */
+        const val REFUSED_CLOSE_MS = 2_000L
 
         const val WAIT_TOOL = "wait_for_request"
         const val HAR_TOOL = "save_har"

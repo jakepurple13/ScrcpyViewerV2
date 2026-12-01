@@ -222,7 +222,7 @@ class PhoneSetupTest {
     @Test
     fun api33ScriptMountsOnlyTheSystemFolder() {
         val script = setup("").rootCaScript(pem, hash, sdk = 33)
-        assertTrue("mount -t tmpfs tmpfs /system/etc/security/cacerts" in script, script)
+        assertTrue("mount -t tmpfs scrcpyvwr /system/etc/security/cacerts" in script, script)
         assertTrue(pem.trim() in script, script)
         assertTrue("/system/etc/security/cacerts/$hash" in script, script)
         assertFalse("/apex" in script, script)
@@ -232,7 +232,7 @@ class PhoneSetupTest {
     @Test
     fun api34ScriptAlsoBindsConscryptInEveryNamespace() {
         val script = setup("").rootCaScript(pem, hash, sdk = 34)
-        assertTrue("mount -t tmpfs tmpfs /system/etc/security/cacerts" in script, script)
+        assertTrue("mount -t tmpfs scrcpyvwr /system/etc/security/cacerts" in script, script)
         assertTrue("/apex/com.android.conscrypt/cacerts" in script, script)
         assertTrue("pidof zygote" in script && "pidof zygote64" in script, script)
         assertTrue("nsenter --mount=/proc/\$" in script, script)
@@ -247,10 +247,10 @@ class PhoneSetupTest {
         for (sdk in listOf(33, 34)) {
             val install = setup.rootCaScript(pem, hash, sdk)
             // A second install finds the tmpfs and refreshes it rather than stacking another mount.
-            assertTrue("grep -q ' /system/etc/security/cacerts tmpfs ' /proc/mounts" in install, install)
+            assertTrue("grep -q '^scrcpyvwr /system/etc/security/cacerts tmpfs ' /proc/mounts" in install, install)
             val remove = setup.removeScript(sdk)
             assertTrue("umount /system/etc/security/cacerts" in remove, remove)
-            assertTrue("grep -q ' /system/etc/security/cacerts tmpfs ' /proc/mounts" in remove, remove)
+            assertTrue("grep -q '^scrcpyvwr /system/etc/security/cacerts tmpfs ' /proc/mounts" in remove, remove)
         }
         val remove34 = setup.removeScript(34)
         assertTrue("umount /apex/com.android.conscrypt/cacerts" in remove34, remove34)
@@ -334,6 +334,116 @@ class PhoneSetupTest {
         val run = runInstall(sdk = 34, sourceCerts = 3)
         assertEquals(0, run.exit, run.log.toString())
         assertTrue(run.log.any { it.startsWith("nsenter ") && "mount --bind" in it }, run.log.toString())
+    }
+
+    private class RemoveRun(val exit: Int, val unmounted: List<String>, val stageKept: Boolean)
+
+    /**
+     * Runs [PhoneSetup.removeScript] (API 33) in `sh` against a fake mount table [mounts] (top mount last) and a
+     * system folder holding [mounted] files. `umount` drops the top mount's line. [staged] files are in the stage.
+     */
+    private fun runRemove(
+        mounts: String,
+        mounted: Map<String, String> = emptyMap(),
+        staged: Map<String, String> = emptyMap(),
+        under: Map<String, String> = emptyMap(),
+    ): RemoveRun {
+        org.junit.Assume.assumeTrue("needs a POSIX sh", java.io.File("/bin/sh").canExecute())
+        val root = java.nio.file.Files.createTempDirectory("ca-remove").toFile()
+        val bin = java.io.File(root, "bin").apply { mkdirs() }
+        val log = java.io.File(root, "log.txt")
+        val system = java.io.File(root, "system").apply { mkdirs() }
+        val table = java.io.File(root, "mounts").apply { writeText(mounts.replace(" SYS ", " ${system.path} ")) }
+        mounted.forEach { (name, text) -> java.io.File(system, name).writeText(text) }
+        val stage = java.io.File(root, "stage").apply { mkdirs() }
+        staged.forEach { (name, text) -> java.io.File(stage, name).writeText(text) }
+        val below = java.io.File(root, "below").apply { mkdirs() }
+        under.forEach { (name, text) -> java.io.File(below, name).writeText(text) }
+        java.io.File(bin, "umount").apply {
+            writeText(
+                "#!/bin/sh\necho \"umount \$*\" >> ${log.path}\n" +
+                    "n=\$(grep -n \" \$1 \" ${table.path} | tail -1 | cut -d: -f1)\n" +
+                    "[ -n \"\$n\" ] && sed -i.bak \"\${n}d\" ${table.path}\n" +
+                    // Unmounting the top tmpfs uncovers the folder under it: [under]'s files, then an empty one.
+                    "rm -f ${system.path}/*\nmv ${below.path}/* ${system.path}/ 2>/dev/null\nexit 0\n",
+            )
+            setExecutable(true)
+        }
+        val paths = PhoneSetup.CaPaths(system = system.path, stage = stage.path, mounts = table.path)
+        val process = ProcessBuilder("/bin/sh", "-c", setup("").removeScript(33, paths)).redirectErrorStream(true)
+            .also { it.environment()["PATH"] = bin.path + ":" + System.getenv("PATH") }.start()
+        process.inputStream.readAllBytes()
+        val exit = process.waitFor()
+        val unmounted = if (log.exists()) log.readLines().map { it.replace(system.path, "SYS") } else emptyList()
+        return RemoveRun(exit, unmounted, stage.exists())
+    }
+
+    private fun tmpfs(source: String) = "$source SYS tmpfs rw,relatime 0 0\n"
+
+    @Test
+    fun removeLeavesAnotherToolsTmpfsMounted() {
+        // HTTP Toolkit, a Magisk module: their tmpfs over cacerts is theirs to remove (M18).
+        val run = runRemove(tmpfs("tmpfs"), mounted = mapOf("a1b2c3d4.0" to "their CA"), staged = mapOf(hash to "our CA"))
+        assertEquals(0, run.exit)
+        assertEquals(emptyList(), run.unmounted)
+    }
+
+    @Test
+    fun removeUnmountsOurTaggedTmpfs() {
+        val run = runRemove(tmpfs(PhoneSetup.MOUNT_TAG), mounted = mapOf(hash to "our CA"), staged = mapOf(hash to "our CA"))
+        assertEquals(0, run.exit)
+        assertEquals(listOf("umount SYS"), run.unmounted)
+        assertFalse(run.stageKept)
+    }
+
+    @Test
+    fun removeUnmountsAnUntaggedTmpfsHoldingOurStagedCa() {
+        // A mount from a build before the tag: its CA file is byte-equal to the staged one, so it is ours.
+        val run = runRemove(tmpfs("tmpfs"), mounted = mapOf(hash to "our CA", "x.0" to "system"), staged = mapOf(hash to "our CA"))
+        assertEquals(0, run.exit)
+        assertEquals(listOf("umount SYS"), run.unmounted)
+    }
+
+    @Test
+    fun removeUnmountsOursThenAnOlderUntaggedOneUnderIt() {
+        // After an upgrade, Start mounts a tagged tmpfs over the pre-tag one; Stop takes both.
+        val table = tmpfs("tmpfs") + tmpfs(PhoneSetup.MOUNT_TAG)
+        val run = runRemove(table, mounted = mapOf(hash to "our CA"), staged = mapOf(hash to "our CA"), under = mapOf(hash to "our CA"))
+        assertEquals(listOf("umount SYS", "umount SYS"), run.unmounted)
+        assertEquals(0, run.exit)
+    }
+
+    @Test
+    fun aMountWeCantProveIsOursSaysTheCaMayRemain() {
+        // Same file name as our CA, different bytes: maybe an older CA of ours. Never report it removed.
+        val run = runRemove(tmpfs("tmpfs"), mounted = mapOf(hash to "an older CA"), staged = mapOf(hash to "our CA"))
+        assertEquals(PhoneSetup.CA_MAY_REMAIN_EXIT, run.exit)
+        assertEquals(emptyList(), run.unmounted)
+        assertTrue(run.stageKept, "the stage stays for the next try")
+    }
+
+    @Test
+    fun removeRootCaThrowsWhenTheCaMayRemain() {
+        val setup = PhoneSetup(
+            FakeShell { if (it.startsWith("getprop")) ok("34") else ShellResult("", PhoneSetup.CA_MAY_REMAIN_EXIT, 0) },
+            "s",
+        )
+        assertFailsWith<java.io.IOException> { runBlocking { setup.removeRootCa(SuStyle.DashC) } }
+    }
+
+    @Test
+    fun api34UnbindAlsoTakesAnUntaggedBindHoldingOurStagedCa() {
+        val script = setup("").removeScript(34)
+        assertTrue("nsenter --mount=/proc/\$1/ns/mnt -- grep -q ' /apex/com.android.conscrypt/cacerts tmpfs ' /proc/self/mounts" in script, script)
+        assertTrue("nsenter --mount=/proc/\$1/ns/mnt -- cmp -s \"/apex/com.android.conscrypt/cacerts/\${F##*/}\"" in script, script)
+    }
+
+    @Test
+    fun api34BindChecksLookForOurTagOnly() {
+        val setup = setup("")
+        val tagged = "grep -q '^${PhoneSetup.MOUNT_TAG} /apex/com.android.conscrypt/cacerts ' /proc/self/mounts"
+        assertTrue(tagged in setup.rootCaScript(pem, hash, 34))
+        assertTrue(tagged in setup.removeScript(34))
     }
 
     @Test

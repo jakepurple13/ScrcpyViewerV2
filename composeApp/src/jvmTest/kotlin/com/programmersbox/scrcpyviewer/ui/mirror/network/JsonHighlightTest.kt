@@ -104,6 +104,27 @@ class JsonHighlightTest {
     }
 
     @Test
+    fun `a superseded body render stops partway`() {
+        // M18: switching exchanges cancels the old render; it must stop working, not run to the end on Default.
+        val json = "[" + (1..20_000).joinToString(",\n") { "{\"n\":$it}" } + "]"
+        val e = exchange(3, NOTES_UID).copy(responseBody = tap(json), responseHeaders = listOf("Content-Type" to "application/json"))
+        var checks = 0
+        var finished = false
+        BodyWork.observer = { _, _ -> finished = true }
+        try {
+            kotlin.test.assertFailsWith<kotlinx.coroutines.CancellationException> {
+                renderBody(e, BodyMode.Response, p, literal) {
+                    if (++checks == 3) throw kotlinx.coroutines.CancellationException("superseded")
+                }
+            }
+        } finally {
+            BodyWork.observer = null
+        }
+        assertEquals(3, checks)
+        assertTrue(!finished, "the render never completed")
+    }
+
+    @Test
     fun `an MQTT payload with a 200 KB string value renders highlighted`() {
         val json = "{\"blob\":\"${bigString(200 * 1024)}\",\"n\":3}"
         val out = onSmallStack { renderPayload(tap(json), p, literal) }

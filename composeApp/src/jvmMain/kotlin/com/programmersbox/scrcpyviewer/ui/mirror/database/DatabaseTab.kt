@@ -83,6 +83,7 @@ import com.programmersbox.scrcpyviewer.database.SqlValue
 import com.programmersbox.scrcpyviewer.ui.common.AdaptiveListDetail
 import com.programmersbox.scrcpyviewer.ui.common.BackArrowRow
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
+import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import com.programmersbox.scrcpyviewer.ui.common.rememberListDetailPanes
 import com.programmersbox.scrcpyviewer.ui.common.rememberSelectionHighlight
 import com.programmersbox.scrcpyviewer.ui.common.selectionHighlight
@@ -237,14 +238,32 @@ private fun DataAppPicker(controller: DatabaseController, motion: Boolean) {
         selectedDescription = "Open",
         disabledReason = controller::disabledReason,
         badge = { app ->
-            when {
-                app.debuggable -> DebugChip()
-                controller.disabledReason(app) == null -> PickerChip("ROOT", colors.secondaryContainer, colors.onSecondaryContainer)
-                else -> Icon(Icons.Filled.Lock, contentDescription = null, Modifier.size(16.dp), tint = colors.onSurfaceVariant)
+            // While root is unknown a release row has no badge; ROOT or the lock fades in once detection answers.
+            val badge = when {
+                app.debuggable -> DataBadge.Debug
+                controller.root == RootState.Unknown -> DataBadge.None
+                controller.disabledReason(app) == null -> DataBadge.Root
+                else -> DataBadge.Locked
+            }
+            AnimatedContent(
+                badge,
+                transitionSpec = {
+                    if (motion) (fadeIn(tween(200)) togetherWith fadeOut(tween(120))).using(SizeTransform { _, _ -> layoutSpring() })
+                    else (fadeIn(snap()) togetherWith fadeOut(snap())).using(SizeTransform { _, _ -> snap() })
+                },
+            ) { b ->
+                when (b) {
+                    DataBadge.Debug -> DebugChip()
+                    DataBadge.None -> Unit
+                    DataBadge.Root -> PickerChip("ROOT", colors.secondaryContainer, colors.onSecondaryContainer)
+                    DataBadge.Locked -> Icon(Icons.Filled.Lock, contentDescription = null, Modifier.size(16.dp), tint = colors.onSurfaceVariant)
+                }
             }
         },
     )
 }
+
+private enum class DataBadge { Debug, None, Root, Locked }
 
 @Composable
 private fun DatabasePicker(controller: DatabaseController) {

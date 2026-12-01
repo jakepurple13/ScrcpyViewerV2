@@ -4,6 +4,7 @@ import com.programmersbox.scrcpyviewer.adb.Device
 import com.programmersbox.scrcpyviewer.adb.DeviceState
 import com.programmersbox.scrcpyviewer.capture.BodyTap
 import com.programmersbox.scrcpyviewer.capture.CompanionStatus
+import com.programmersbox.scrcpyviewer.capture.CompanionMismatch
 import com.programmersbox.scrcpyviewer.capture.Exchange
 import com.programmersbox.scrcpyviewer.capture.Kind
 import com.programmersbox.scrcpyviewer.capture.MqttPacket
@@ -446,7 +447,13 @@ class AgentCaptures(
             CompanionStatus.Missing -> add("The companion app isn't installed. Ask the user to press Install in the Network tab.")
             CompanionStatus.Outdated -> add("Update the companion: ask the user to press Update in the Network tab.")
             CompanionStatus.Newer -> add("The companion is newer than Scrcpy Vwr. Ask the user to update Scrcpy Vwr.")
-            else -> if (st.companionOutdated) add("Update the companion: ask the user to press Update in the Network tab.")
+            else -> when (st.companionMismatch) {
+                CompanionMismatch.Newer -> add("The companion is newer than Scrcpy Vwr. Ask the user to update Scrcpy Vwr.")
+                CompanionMismatch.Older -> add("Update the companion: ask the user to press Update in the Network tab.")
+                CompanionMismatch.Unknown ->
+                    add("The companion doesn't match this Scrcpy Vwr. Ask the user to press Reinstall in the Network tab.")
+                null -> Unit
+            }
         }
         st.otherVpn?.let { add(waitingOnOtherVpn(it)) }
         if (st.privateDnsStrict) {

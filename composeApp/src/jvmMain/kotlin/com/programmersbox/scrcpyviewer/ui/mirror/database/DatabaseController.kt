@@ -209,9 +209,13 @@ class DatabaseController(
 
     /**
      * Why the picker can't open [target] (the Apps tab's Databases wording), or null when it can: a debug build
-     * through run-as, any app when the phone is rooted or can ask for root.
+     * through run-as, any app when the phone is rooted or can ask for root. Null too while root is still being
+     * detected: a release row stays neutral rather than show locked and flip, and picking it detects root first.
      */
-    fun disabledReason(target: DeviceApp): String? = if (canOpenData(target, root)) null else dataAccessReason(target, root)
+    fun disabledReason(target: DeviceApp): String? = when {
+        root == RootState.Unknown || canOpenData(target, root) -> null
+        else -> dataAccessReason(target, root)
+    }
 
     /** Opens [target]'s databases: lists them through its access route and pulls the first. */
     fun pick(target: DeviceApp) {

@@ -413,12 +413,19 @@ class AgentModule {
 
     /** Follows Settings › AI once `main()` calls [AgentServer.followSettings]; stopped by the app's shutdown. */
     @Singleton
-    fun agentServer(settings: AppSettings, tools: AgentTools, activity: AgentActivity, scope: AppScope): AgentServer =
+    fun agentServer(
+        settings: AppSettings,
+        tools: AgentTools,
+        activity: AgentActivity,
+        scope: AppScope,
+        registry: CaptureRegistry,
+    ): AgentServer =
         AgentServer(
             settings = settings.settings.map { it.agent }.stateIn(scope, SharingStarted.Eagerly, settings.settings.value.agent),
             tools = tools,
             activity = activity,
             appVersion = APP_VERSION,
+            toolsInUse = registry::agentToolsInUse,
         )
 }
 

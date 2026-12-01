@@ -14,6 +14,7 @@ import com.programmersbox.scrcpyviewer.capture.Exchange
 import com.programmersbox.scrcpyviewer.capture.decodeForDisplay
 import com.programmersbox.scrcpyviewer.capture.responseText
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
 import org.jetbrains.skia.Codec
@@ -95,7 +96,7 @@ internal object BodyWork {
 }
 
 /** A body's rendering: by the tap itself (its identity), how much of it had arrived, the mode and the colors. */
-private class BodyKey(val tap: BodyTap, val total: Long, val mode: BodyMode, val dark: Boolean, val literal: Color) {
+internal class BodyKey(val tap: BodyTap, val total: Long, val mode: BodyMode, val dark: Boolean, val literal: Color) {
     override fun equals(other: Any?) = other is BodyKey && other.tap === tap && other.total == total && other.mode == mode &&
         other.dark == dark && other.literal == literal
 
@@ -104,9 +105,10 @@ private class BodyKey(val tap: BodyTap, val total: Long, val mode: BodyMode, val
 
 /**
  * The last few renderings, so showing a tab again (the sheet's Data ⇄ Network, or a detail tab) reuses them instead
- * of decoding and laying out a big body again.
+ * of decoding and laying out a big body again. The Network tab [forget]s an exchange's taps when it lets the
+ * exchange go (Clear, the body budget, a disconnect, the window closing), so up to 2 MB a tap doesn't linger here.
  */
-private object BodyCache {
+internal object BodyCache {
     private const val MAX = 6
     private val map = object : LinkedHashMap<BodyKey, RenderedBody>(MAX, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<BodyKey, RenderedBody>?) = size > MAX
@@ -117,6 +119,19 @@ private object BodyCache {
     @Synchronized fun put(key: BodyKey, body: RenderedBody) {
         map[key] = body
     }
+
+    /** Drops every rendering of [taps]. */
+    @Synchronized fun forget(taps: Collection<BodyTap>) {
+        if (taps.isEmpty() || map.isEmpty()) return
+        map.keys.removeAll { key -> taps.any { it === key.tap } }
+    }
+
+    /** Drops [e]'s request and response renderings. */
+    fun forget(e: Exchange) = forget(listOfNotNull(e.requestBody, e.responseBody))
+
+    @Synchronized fun holds(tap: BodyTap): Boolean = map.keys.any { it.tap === tap }
+
+    @Synchronized fun clear() = map.clear()
 }
 
 private fun List<Pair<String, String>>.header(name: String) = firstOrNull { it.first.equals(name, ignoreCase = true) }?.second
@@ -145,7 +160,10 @@ internal fun rememberRenderedBody(e: Exchange, mode: BodyMode): RenderedBody? {
     val worked = remember { mutableStateOf<Pair<BodyKey, RenderedBody>?>(null) }
     LaunchedEffect(key) {
         if (now != null) return@LaunchedEffect
-        val body = withContext(BodyWork.context) { renderBody(e, mode, p, literal).also { BodyCache.put(key, it) } }
+        // A newer key cancels this effect; the render checks for that between pieces and stops rather than finish.
+        val body = withContext(BodyWork.context) {
+            renderBody(e, mode, p, literal) { ensureActive() }.also { BodyCache.put(key, it) }
+        }
         worked.value = key to body
     }
     // A plain holder (read and written in composition only): what this view showed last, for the stale case above.
@@ -160,10 +178,11 @@ internal fun rememberRenderedBody(e: Exchange, mode: BodyMode): RenderedBody? {
 
 /**
  * Works out [e]'s body for [mode]: the decode, JSON parse, pretty print, highlight and image decode. Reports its
- * thread and the decoded size to [BodyWork.observer].
+ * thread and the decoded size to [BodyWork.observer]. [check] runs between steps and pieces; a superseded render
+ * throws a CancellationException from it and stops there.
  */
-internal fun renderBody(e: Exchange, mode: BodyMode, p: NetPalette, literal: Color): RenderedBody =
-    formatOrPlain({ renderBodyNow(e, mode, p, literal) }) { plainBody(e, mode, p, literal) }
+internal fun renderBody(e: Exchange, mode: BodyMode, p: NetPalette, literal: Color, check: () -> Unit = {}): RenderedBody =
+    formatOrPlain({ renderBodyNow(e, mode, p, literal, check) }) { plainBody(e, mode, p, literal, check) }
         .also { BodyWork.observer?.invoke(it.size, Thread.currentThread()) }
 
 /**
@@ -178,15 +197,16 @@ internal inline fun <T> formatOrPlain(format: () -> T, plain: () -> T): T = try 
 }
 
 /** [e]'s body for [mode] as plain UTF-8 text (decoded when that works): what a body that failed to format shows. */
-private fun plainBody(e: Exchange, mode: BodyMode, p: NetPalette, literal: Color): RenderedBody {
+private fun plainBody(e: Exchange, mode: BodyMode, p: NetPalette, literal: Color, check: () -> Unit): RenderedBody {
     val tap = requireNotNull(bodyTap(e, mode))
     val headers = if (mode == BodyMode.Payload) e.requestHeaders else e.responseHeaders
     val bytes = runCatching { decodeForDisplay(tap.bytes, headers.header("Content-Encoding")).bytes }.getOrDefault(tap.bytes)
+    check()
     val text = String(bytes, Charsets.UTF_8)
-    return RenderedBody(headers.header("Content-Type"), null, text.length, false, chunked(text, false, p, literal), text.length > SHOWN_CHARS)
+    return RenderedBody(headers.header("Content-Type"), null, text.length, false, chunked(text, false, p, literal, check), text.length > SHOWN_CHARS)
 }
 
-private fun renderBodyNow(e: Exchange, mode: BodyMode, p: NetPalette, literal: Color): RenderedBody {
+private fun renderBodyNow(e: Exchange, mode: BodyMode, p: NetPalette, literal: Color, check: () -> Unit): RenderedBody {
     val tap = requireNotNull(bodyTap(e, mode))
     val headers = if (mode == BodyMode.Payload) e.requestHeaders else e.responseHeaders
     val type = headers.header("Content-Type")
@@ -194,11 +214,14 @@ private fun renderBodyNow(e: Exchange, mode: BodyMode, p: NetPalette, literal: C
     if (mode == BodyMode.Response) {
         // Response: the text in its charset, as Copy response gives it.
         val text = responseText(e) ?: return RenderedBody(type, null, tap.total.toInt(), false, null, false, imageType = t.startsWith("image/"))
+        check()
         val element = parseJsonOrNull(text)
+        check()
         val shown = element?.let(::prettyJson) ?: text
-        return RenderedBody(type, null, text.length, element != null, chunked(shown, element != null, p, literal), shown.length > SHOWN_CHARS)
+        return RenderedBody(type, null, text.length, element != null, chunked(shown, element != null, p, literal, check), shown.length > SHOWN_CHARS)
     }
     val decoded = decodeForDisplay(tap.bytes, headers.header("Content-Encoding"))
+    check()
     val notes = listOfNotNull(decoded.note, if (tap.truncated || decoded.truncated) "Truncated at 2 MB" else null)
     val note = notes.joinToString(" · ").ifEmpty { null }
     val image = t.startsWith("image/")
@@ -213,23 +236,29 @@ private fun renderBodyNow(e: Exchange, mode: BodyMode, p: NetPalette, literal: C
     }
     val text = String(decoded.bytes, Charsets.UTF_8)
     val element = parseJsonOrNull(text)
+    check()
     val shown = element?.let(::prettyJson) ?: text
+    check()
     return RenderedBody(
         type, note, decoded.bytes.size, element != null,
         // The tree replaces the text in Preview: no need to lay it out.
-        if (mode == BodyMode.Preview && element != null) emptyList() else chunked(shown, element != null, p, literal),
+        if (mode == BodyMode.Preview && element != null) emptyList() else chunked(shown, element != null, p, literal, check),
         shown.length > SHOWN_CHARS,
         root = element.takeIf { mode == BodyMode.Preview },
         treeLines = if (mode == BodyMode.Preview && element != null) jsonLines(element, emptySet()) else emptyList(),
     )
 }
 
-/** [text] cut at [SHOWN_CHARS], in pieces of whole lines (or [CHUNK_CHARS] when a line is longer), highlighted when [json]. */
-internal fun chunked(text: String, json: Boolean, p: NetPalette, literal: Color): List<AnnotatedString> {
+/**
+ * [text] cut at [SHOWN_CHARS], in pieces of whole lines (or [CHUNK_CHARS] when a line is longer), highlighted when
+ * [json]. [check] runs before each piece (see [renderBody]).
+ */
+internal fun chunked(text: String, json: Boolean, p: NetPalette, literal: Color, check: () -> Unit = {}): List<AnnotatedString> {
     val shown = if (text.length > SHOWN_CHARS) text.substring(0, SHOWN_CHARS) else text
     val out = ArrayList<AnnotatedString>()
     var start = 0
     while (start < shown.length) {
+        check()
         var end = minOf(start + CHUNK_CHARS, shown.length)
         if (end < shown.length) {
             val nl = shown.lastIndexOf('\n', end - 1)

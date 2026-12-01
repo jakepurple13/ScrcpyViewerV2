@@ -13,9 +13,11 @@ import com.programmersbox.scrcpyviewer.capture.protocol.RELAY_UPSTREAM_PORT
 import com.programmersbox.scrcpyviewer.capture.protocol.UnsupportedRelayVersionException
 import com.programmersbox.scrcpyviewer.capture.protocol.readControl
 import com.programmersbox.scrcpyviewer.capture.protocol.CaptureMode
+import com.programmersbox.scrcpyviewer.capture.protocol.companionVersionCode
 import com.programmersbox.scrcpyviewer.capture.protocol.RelayAck
 import com.programmersbox.scrcpyviewer.capture.protocol.RelayHandshake
 import com.programmersbox.scrcpyviewer.capture.protocol.RelayHeaderV3
+import com.programmersbox.scrcpyviewer.capture.protocol.StatusReason
 import com.programmersbox.scrcpyviewer.capture.protocol.readRelayHandshake
 import com.programmersbox.scrcpyviewer.capture.protocol.writeRelayAck
 import com.programmersbox.scrcpyviewer.capture.protocol.writeControl
@@ -78,10 +80,11 @@ interface CaptureControl {
     val refused: StateFlow<Int>
 
     /**
-     * True when this run's companion is of another release than this app (its Hello, or an old relay header), so the
-     * Network tab asks to update it. Cleared at each start.
+     * How this run's companion's release differs from this app's, by its Hello on the adb-only control socket; null
+     * when they match. The Network tab then asks to update one or the other. Never set from a relay header: any app
+     * on the phone can reach the relay. Cleared at each start.
      */
-    val companionOutdated: StateFlow<Boolean>
+    val companionMismatch: StateFlow<CompanionMismatch?>
 
     /**
      * False once the phone said it can't run the full tunnel (no supported ABI): All apps is then unavailable and
@@ -132,7 +135,9 @@ interface CaptureControl {
  * The relay server listens behind `adb reverse`, which every app on the phone can reach. A relayed connection is
  * served only when its header carries the run's token (sent to the companion in `Start` over the adb-only control
  * socket) and its uid is a watched package's; others are closed before the proxy sees them, logged and counted in
- * [refused]. A header of another relay version means an old companion and sets [companionOutdated].
+ * [refused]. A header of another relay version is closed and logged; it can't flag the companion (any app could send
+ * one): only the companion's Hello sets [companionMismatch]. Refusal log lines are coalesced
+ * ([RefusalLog]); the count stays exact.
  *
  * Full-tunnel flows (relay header v3) go to a [FlowRouter] instead of the proxy, after the same token check and
  * [tunnelUidAllowed]; every v3 header gets one [RelayAck] byte.
@@ -160,6 +165,8 @@ class CaptureSession(
     private val blockQuic: () -> Boolean = { true },
     /** Whether this computer has a global IPv6 route, read once at each [start]. */
     private val ipv6Upstream: () -> Boolean = { false },
+    /** Where refusal log lines go (coalesced by [RefusalLog]); tests read them. */
+    refusalSink: (String) -> Unit = { log.log(System.Logger.Level.INFO, it) },
 ) : CaptureControl {
     @Volatile
     private var caLoaded: CertAuthority? = null
@@ -180,8 +187,11 @@ class CaptureSession(
     private val _refused = MutableStateFlow(0)
     override val refused: StateFlow<Int> = _refused.asStateFlow()
 
-    private val _companionOutdated = MutableStateFlow(false)
-    override val companionOutdated: StateFlow<Boolean> = _companionOutdated.asStateFlow()
+    private val _companionMismatch = MutableStateFlow<CompanionMismatch?>(null)
+    override val companionMismatch: StateFlow<CompanionMismatch?> = _companionMismatch.asStateFlow()
+
+    /** At most one log line a second per refusal reason: an app retrying in a loop can't flood the log. */
+    private val refusalLog = RefusalLog(sink = refusalSink)
 
     private val _tunnelAvailable = MutableStateFlow(true)
     override val tunnelAvailable: StateFlow<Boolean> = _tunnelAvailable.asStateFlow()
@@ -193,6 +203,9 @@ class CaptureSession(
 
     /** One counter for every run, so an exchange id is never reused on this phone (the views key rows by it). */
     private val exchangeIds = java.util.concurrent.atomic.AtomicLong()
+
+    /** The last Start seq any run of this session sent; the next run's seqs start above it. */
+    private val lastStartSeq = java.util.concurrent.atomic.AtomicLong()
 
     @Volatile
     private var run: Run? = null
@@ -218,8 +231,15 @@ class CaptureSession(
         /** The mode [setMode] asked for last; sent once it stops changing for [debounceMs]. */
         @Volatile var wantedMode: CaptureMode = mode
 
-        /** The mode the phone last said its VPN is set up for (a Watching status); null until it says. */
-        @Volatile var phoneMode: CaptureMode? = null
+        /** The mode the phone's VPN may be set up for: see [PhoneModeTracker]. */
+        val phoneMode = PhoneModeTracker()
+
+        /**
+         * The last [ControlMessage.Start.seq] sent. Guarded by the run's lock. It starts from the clock (and past any
+         * earlier run's), so a run's seqs are always above an earlier run's, even one of an earlier app launch: a
+         * phone still watching under an old run's seq never confirms this run's Starts.
+         */
+        var startSeq = maxOf(System.currentTimeMillis(), lastStartSeq.get())
         var modeDebounce: Job? = null
 
         /**
@@ -260,7 +280,7 @@ class CaptureSession(
         lock.withLock {
             run?.let { teardown(it, SessionState.Off(), sendStop = true) }
             _state.value = SessionState.Starting
-            _companionOutdated.value = false
+            _companionMismatch.value = null
             _privateDns.value = null
             val r = Run(root, packages, mode, computerName)
             run = r
@@ -371,9 +391,19 @@ class CaptureSession(
         }
     }
 
-    private fun startMessage(r: Run) = ControlMessage.Start(
-        r.packages.toList(), r.computerName, r.token, mode = r.mode, blockQuic = r.blockQuic, ipv6Upstream = r.ipv6Upstream,
-    )
+    /**
+     * The next Start for [r], with a new seq. Call under the run's lock, right before sending: the phone mode counts it
+     * as in flight from here, since a flow of an All window can reach the relay before the phone confirms it.
+     */
+    private fun startMessage(r: Run): ControlMessage.Start {
+        val seq = ++r.startSeq
+        lastStartSeq.accumulateAndGet(seq, ::maxOf)
+        r.phoneMode.sent(r.mode, seq)
+        return ControlMessage.Start(
+            r.packages.toList(), r.computerName, r.token, mode = r.mode, blockQuic = r.blockQuic,
+            ipv6Upstream = r.ipv6Upstream, seq = seq,
+        )
+    }
 
     override fun forgetPassThrough() {
         run?.proxy?.forgetPassThrough()
@@ -413,13 +443,14 @@ class CaptureSession(
                             proxy.handle(header, socket)
                         } else {
                             // Only the reason: never traffic content.
-                            log.log(System.Logger.Level.INFO, "Refused a relayed connection: $refusal")
+                            refusalLog.refused("Refused a relayed connection: $refusal")
                             _refused.update { it + 1 }
                             socket.close()
                         }
                     } catch (e: UnsupportedRelayVersionException) {
-                        log.log(System.Logger.Level.WARNING, "Refused a relayed connection: relay version ${e.version}; the companion needs an update")
-                        _companionOutdated.value = true
+                        // Unauthenticated: an old companion or any app writing a version byte. The Hello decides.
+                        // One reason for every version byte, so cycling them can't get past the coalescing.
+                        refusalLog.refused(UNSUPPORTED_RELAY_REFUSAL)
                         runCatching { socket.close() }
                     } catch (_: Exception) {
                         runCatching { socket.close() }
@@ -442,9 +473,9 @@ class CaptureSession(
             !tunnelUidAllowed(header.uid, r.mode, r.packages, _packageUids.value) -> "unwatched uid ${header.uid}"
             else -> null
         }
-        if (refusal == null) return router.route(header, socket, anyApp = mayBeAnyApp(r.mode, r.wantedMode, r.phoneMode))
+        if (refusal == null) return router.route(header, socket, anyApp = mayBeAnyApp(r.mode, r.wantedMode, r.phoneMode.mode))
         // Only the reason: never traffic content or the destination.
-        log.log(System.Logger.Level.INFO, "Refused a tunneled connection: $refusal")
+        refusalLog.refused("Refused a tunneled connection: $refusal")
         _refused.update { it + 1 }
         runCatching { writeRelayAck(socket.getOutputStream(), RelayAck.Refused) }
         runCatching { socket.close() }
@@ -467,7 +498,8 @@ class CaptureSession(
                     // Every status says it; an Error to an All apps Start comes with false.
                     _tunnelAvailable.value = m.tunnelAvailable
                     _privateDns.value = m.privateDns
-                    m.mode?.let { r.phoneMode = it }
+                    if (m.state == "Watching") m.mode?.let { r.phoneMode.confirmed(it, m.seq) }
+                    if (m.state == "Error") r.phoneMode.refused()
                     when (m.state) {
                         "Watching" -> if (!r.ending.get()) {
                             r.acked = true
@@ -486,7 +518,12 @@ class CaptureSession(
                                 sendModeStart(r)
                             }
                         } else {
-                            end(r, SessionState.Failed("The capture app could not start its VPN"), sendStop = true)
+                            val why = when (m.reason) {
+                                StatusReason.TUNNEL_STOP_TIMEOUT -> APP_STOPPED_TUNNEL_HUNG
+                                StatusReason.TUNNEL_START_TIMEOUT -> TUNNEL_START_TIMEOUT
+                                else -> "The capture app could not start its VPN"
+                            }
+                            end(r, SessionState.Failed(why), sendStop = true)
                         }
                         else -> Unit
                     }
@@ -530,6 +567,7 @@ class CaptureSession(
             r.proxy?.close()
             r.handoff.shutdownNow()
             r.job.cancel()
+            refusalLog.flush()
             if (r.rootCaTried) {
                 withTimeoutOrNull(CLEANUP_ROOT_MS) { runCatching { setup.removeRootCa(r.root.su) } }
                 _rootCaInstalled.value = false
@@ -571,7 +609,7 @@ class CaptureSession(
                     if (m !is ControlMessage.Hello) continue
                     if (m.appVersion != APP_VERSION) {
                         log.log(System.Logger.Level.WARNING, "Capture companion is version ${m.appVersion}, this app $APP_VERSION")
-                        _companionOutdated.value = true
+                        _companionMismatch.value = companionMismatch(m.appVersion, APP_VERSION)
                     }
                     break
                 }
@@ -627,7 +665,99 @@ class CaptureSession(
         const val NOT_INSTALLED = "The app to watch isn't installed on the phone any more"
         const val ADB_SETUP_MS = 10_000L
         const val PHONE_STOPPED = "The phone stopped capture"
+
+        /** The companion's tunnel hung on stop; it closed its VPN (and its process) to give the phone its network back. */
+        const val APP_STOPPED_TUNNEL_HUNG =
+            "The capture app stopped: its network tunnel stopped responding, so it closed to restore the phone's network"
+
+        /** The companion's tunnel did not start within its bound; its VPN is closed. */
+        const val TUNNEL_START_TIMEOUT = "The capture app's network tunnel didn't start in time. Try again."
+        internal const val UNSUPPORTED_RELAY_REFUSAL = "Refused a relayed connection: an unsupported relay version"
     }
+}
+
+/** How the companion's release differs from this app's ([companionMismatch]). */
+enum class CompanionMismatch {
+    /** An older release: update the companion. */
+    Older,
+
+    /** A newer release: update Scrcpy Vwr (or reinstall the companion to match). */
+    Newer,
+
+    /** Another release that can't be ordered (a dev or unreadable version): reinstall to match. */
+    Unknown,
+}
+
+/**
+ * How [companion]'s release differs from [app]'s, by their version codes ([companionVersionCode]); null when the
+ * versions are the same. [CompanionMismatch.Unknown] when either can't be read or they differ only in text.
+ */
+internal fun companionMismatch(companion: String, app: String): CompanionMismatch? {
+    if (companion == app) return null
+    val theirs = runCatching { companionVersionCode(companion) }.getOrNull() ?: return CompanionMismatch.Unknown
+    val ours = runCatching { companionVersionCode(app) }.getOrNull() ?: return CompanionMismatch.Unknown
+    return when {
+        theirs < ours -> CompanionMismatch.Older
+        theirs > ours -> CompanionMismatch.Newer
+        else -> CompanionMismatch.Unknown
+    }
+}
+
+/**
+ * Logs refusals through [sink], at most once per [intervalMs] per reason (the whole message): an app retrying in a
+ * loop gets one line a second, and the next line says how many were held back. Held-back counts are never lost: an
+ * evicted reason (past [maxReasons], oldest first) and [flush] (the run's end) log theirs. Counting is the caller's,
+ * so it stays exact.
+ */
+internal class RefusalLog(
+    private val intervalMs: Long = 1_000,
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val maxReasons: Int = 256,
+    private val sink: (String) -> Unit,
+) {
+    private class Seen(var at: Long, var held: Int)
+
+    // Insertion order: the eldest reason goes first when the map is full.
+    private val seen = LinkedHashMap<String, Seen>()
+
+    fun refused(reason: String) {
+        val now = clock()
+        val lines = ArrayList<String>(2)
+        synchronized(this) {
+            val s = seen[reason]
+            when {
+                s == null -> {
+                    // Reasons carry a uid: keep the map bounded, dropping the eldest (with its held count logged).
+                    if (seen.size >= maxReasons) {
+                        val eldest = seen.entries.first()
+                        seen.remove(eldest.key)
+                        if (eldest.value.held > 0) lines += held(eldest.key, eldest.value.held)
+                    }
+                    seen[reason] = Seen(now, 0)
+                    lines += reason
+                }
+                now - s.at < intervalMs -> s.held++
+                else -> {
+                    lines += if (s.held > 0) held(reason, s.held) else reason
+                    s.at = now
+                    s.held = 0
+                }
+            }
+        }
+        lines.forEach(sink)
+    }
+
+    /** Logs every held-back count and forgets the reasons: the run ended. */
+    fun flush() {
+        val lines = synchronized(this) {
+            val out = seen.filterValues { it.held > 0 }.map { (reason, s) -> held(reason, s.held) }
+            seen.clear()
+            out
+        }
+        lines.forEach(sink)
+    }
+
+    private fun held(reason: String, n: Int) = "$reason (and $n more since the last line)"
 }
 
 /**
@@ -641,6 +771,66 @@ internal fun relayUidAllowed(uid: Int, watched: Set<String>, byUid: Map<Int, Lis
     if (byUid.isEmpty()) return true
     val packages = byUid[uid] ?: byUid.entries.firstOrNull { it.key % 100_000 == uid % 100_000 }?.value ?: return false
     return packages.any { it in watched }
+}
+
+/**
+ * The mode the phone's VPN may be set up for, as far as the desktop knows: the most permissive one in flight. A Start
+ * in All apps raises it to All as it goes out. A Start counts as applied only once the phone confirms it:
+ * - a Watching status whose [ControlMessage.Status.seq] is at least the Start's seq;
+ * - from an older companion (no seq), a Watching status whose mode differs from the one it reported last. A repeat
+ *   (the companion sends Watching on every count change) never confirms anything.
+ * Until then an All apps Start keeps the mode All, so flows of its window are never stamped as a picked app's. Null
+ * until the phone reports a mode and no All Start is in flight.
+ */
+internal class PhoneModeTracker {
+    private data class Sent(val mode: CaptureMode, val seq: Long)
+
+    /** Starts the phone has not confirmed yet, oldest first. */
+    private val pending = ArrayDeque<Sent>()
+
+    /** The mode of the last Start the phone confirmed. */
+    private var applied: CaptureMode? = null
+
+    /** The mode in the last Watching status (older companions only). */
+    private var lastReported: CaptureMode? = null
+
+    @Volatile
+    var mode: CaptureMode? = null
+        private set
+
+    @Synchronized
+    fun sent(m: CaptureMode, seq: Long) {
+        pending.addLast(Sent(m, seq))
+        update()
+    }
+
+    /** A Watching status for [m], echoing the Start [seq] it applied (null from an older companion). */
+    @Synchronized
+    fun confirmed(m: CaptureMode, seq: Long?) {
+        if (seq != null) {
+            while (pending.firstOrNull()?.let { it.seq <= seq } == true) pending.removeFirst()
+            applied = m
+        } else if (m != lastReported) {
+            lastReported = m
+            // The phone applies Starts in order: the oldest pending one in this mode, and every one before it.
+            val k = pending.indexOfFirst { it.mode == m }
+            repeat(k + 1) { pending.removeFirst() }
+            applied = m
+        }
+        update()
+    }
+
+    /** An Error status: the phone will not confirm the Starts in flight. The mode stays until it confirms one. */
+    @Synchronized
+    fun refused() {
+        if (pending.any { it.mode == CaptureMode.All }) applied = CaptureMode.All
+        pending.clear()
+        update()
+    }
+
+    private fun update() {
+        mode = if (applied == CaptureMode.All || pending.any { it.mode == CaptureMode.All }) CaptureMode.All else applied
+    }
 }
 
 /**

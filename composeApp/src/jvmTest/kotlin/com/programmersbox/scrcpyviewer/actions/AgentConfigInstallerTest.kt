@@ -530,6 +530,74 @@ class AgentConfigInstallerTest {
         assertFalse(Regex("(?<!\r)\n").containsMatchIn(claude.readText()))
     }
 
+    // --- a leading UTF-8 BOM survives every edit ---
+
+    @Test
+    fun tomlBomSurvivesAddUpdateAndRemove() {
+        for (tool in listOf(AiTool.Codex, AiTool.Grok)) {
+            for (nl in listOf("\n", "\r\n")) {
+                // Our table first, right after the BOM: removing it must not take the BOM along.
+                val headers = if (tool == AiTool.Codex) "http_headers" else "headers"
+                val fixture = "﻿[mcp_servers.scrcpy-vwr]${nl}url = \"http://old/mcp\"$nl" +
+                    "$headers = { \"Authorization\" = \"Bearer old\" }$nl$nl[other]${nl}a = 1$nl"
+                val path = write(tool, fixture)
+                installer.add(tool, url, key).getOrThrow()
+                val updated = path.readText()
+                assertTrue(updated.startsWith("﻿[mcp_servers.scrcpy-vwr]$nl"), "$tool: $updated")
+                assertTrue(updated.contains("\"$url\"") && updated.contains("Bearer $key"), updated)
+                assertEquals(AgentConfigStatus.Added, installer.status(tool, url, key))
+                installer.remove(tool).getOrThrow()
+                assertEquals("﻿[other]${nl}a = 1$nl", path.readText(), "$tool remove")
+                // A BOM-only file gets our table after the BOM.
+                write(tool, "﻿")
+                installer.add(tool, url, key).getOrThrow()
+                assertTrue(path.readText().startsWith("﻿[mcp_servers.scrcpy-vwr]"), path.readText())
+                assertEquals(AgentConfigStatus.Added, installer.status(tool, url, key))
+                installer.remove(tool).getOrThrow()
+                assertEquals('﻿', path.readText().first())
+                assertEquals(1, path.readText().count { it == '﻿' })
+            }
+        }
+    }
+
+    @Test
+    fun jsonBomSurvivesAddAndRemove() {
+        val path = write(AiTool.Claude, "﻿{\r\n  \"a\": 1\r\n}\r\n")
+        installer.add(AiTool.Claude, url, key).getOrThrow()
+        assertTrue(path.readText().startsWith("﻿{"))
+        assertEquals(AgentConfigStatus.Added, installer.status(AiTool.Claude, url, key))
+        installer.remove(AiTool.Claude).getOrThrow()
+        assertTrue(path.readText().startsWith("﻿{"))
+        val gemini = write(AiTool.Gemini, "﻿")
+        installer.add(AiTool.Gemini, url, key).getOrThrow()
+        assertTrue(gemini.readText().startsWith("﻿{"), gemini.readText())
+        assertEquals(AgentConfigStatus.Added, installer.status(AiTool.Gemini, url, key))
+    }
+
+    // --- updating our JSON entry edits values in place: the user's comments inside it stay ---
+
+    @Test
+    fun jsonUpdateKeepsCommentsInsideOurEntry() {
+        for (tool in listOf(AiTool.Claude, AiTool.Gemini)) {
+            for (nl in listOf("\n", "\r\n")) {
+                val urlKey = if (tool == AiTool.Claude) "url" else "httpUrl"
+                val type = if (tool == AiTool.Claude) "      \"type\": \"sse\", // streamable$nl" else ""
+                val fixture = "{$nl  \"mcpServers\": {$nl    \"scrcpy-vwr\": {$nl" +
+                    "      // added by Scrcpy Vwr; keep$nl" + type +
+                    "      \"$urlKey\": \"http://127.0.0.1:1/mcp\", /* old port */$nl" +
+                    "      \"timeout\": 30000, // mine$nl" +
+                    "      \"headers\": {$nl        // the key$nl        \"Authorization\": \"Bearer old\"$nl      }$nl" +
+                    "    }$nl  }$nl}$nl"
+                val path = write(tool, fixture)
+                installer.add(tool, url, key).getOrThrow()
+                val expected = fixture.replace("http://127.0.0.1:1/mcp", url).replace("Bearer old", "Bearer $key")
+                    .replace("\"sse\"", "\"http\"")
+                assertEquals(expected, path.readText(), "$tool ${nl.length}")
+                assertEquals(AgentConfigStatus.Added, installer.status(tool, url, key))
+            }
+        }
+    }
+
     @Test
     fun snippetHoldsUrlAndKey() {
         val snippet = installer.snippet(url, key)
