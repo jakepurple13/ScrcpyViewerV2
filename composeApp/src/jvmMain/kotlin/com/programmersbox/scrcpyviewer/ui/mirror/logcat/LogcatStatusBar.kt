@@ -134,7 +134,7 @@ internal fun LogcatStatusBar(controller: LogcatController, motion: Boolean, comp
  * and fades (150 ms) with [glide]; otherwise it only fades.
  */
 @Composable
-private fun Fold(shown: Boolean, vertical: Boolean, glide: Boolean, content: @Composable () -> Unit) {
+internal fun Fold(shown: Boolean, vertical: Boolean, glide: Boolean, content: @Composable () -> Unit) {
     val size = if (glide) layoutSpring<IntSize>() else snap()
     AnimatedVisibility(
         shown,
@@ -164,7 +164,7 @@ private fun StatusMenu(controller: LogcatController, motion: Boolean) {
 }
 
 @Composable
-private fun MenuToggle(label: String, checked: Boolean, onClick: () -> Unit) {
+internal fun MenuToggle(label: String, checked: Boolean, onClick: () -> Unit) {
     DropdownMenuItem(
         text = { Text(label) },
         onClick = onClick,
@@ -245,7 +245,7 @@ private fun LiveIndicator(run: LogcatRun, motion: Boolean) {
 
 /** A 32 dp icon button; with [checked] a toggle whose container fades to primaryContainer while on. */
 @Composable
-private fun StatusIcon(icon: ImageVector, description: String, checked: Boolean?, motion: Boolean, onClick: () -> Unit) {
+internal fun StatusIcon(icon: ImageVector, description: String, checked: Boolean?, motion: Boolean, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val source = remember { MutableInteractionSource() }
     val hovered by source.collectIsHoveredAsState()

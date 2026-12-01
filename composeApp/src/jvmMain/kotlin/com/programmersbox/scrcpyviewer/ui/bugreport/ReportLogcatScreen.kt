@@ -5,7 +5,14 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.material.icons.automirrored.filled.WrapText
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.layout
+import kotlin.math.roundToInt
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -98,7 +105,12 @@ import com.programmersbox.scrcpyviewer.ui.common.glideOnFlip
 import com.programmersbox.scrcpyviewer.ui.common.layoutFraction
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import com.programmersbox.scrcpyviewer.ui.common.resizing
+import com.programmersbox.scrcpyviewer.ui.mirror.logcat.Fold
 import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LevelMix
+import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LocalLogcatWrap
+import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatWrap
+import com.programmersbox.scrcpyviewer.ui.mirror.logcat.MenuToggle
+import com.programmersbox.scrcpyviewer.ui.mirror.logcat.StatusIcon
 import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatColors
 import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatColumns
 import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatFilterField
@@ -333,10 +345,10 @@ fun reportLogcatKey(event: KeyEvent, logcat: ReportLogcatState?, isMac: Boolean 
 
 /**
  * A saved report's Logcat: the filter field with its chips and the "mine =" menu, the log, and a status bar with
- * "X of Y lines" and the level bar. Same field, rows and colors as the live Logcat tab; no Play, Live dot or Clear.
- * Package hides when the section is under 700 dp, PID-TID under 490 (the time and tag narrowing first), and rows
- * take two lines under 420 dp. A tag or package click adds it to the filter (Alt-click hides it) and says so through
- * [toast]. Its keys (⌘F, ⌘K) are the window's: see [reportLogcatKey].
+ * Soft wrap, "X of Y lines" and the level bar. Same field, rows and colors as the live Logcat tab; no Play, Live dot
+ * or Clear. Package hides when the section is under 700 dp, PID-TID under 490 (the time and tag narrowing first),
+ * and rows take two lines under 420 dp, where Soft wrap folds into a ⋮ menu. A tag or package click adds it to the
+ * filter (Alt-click hides it) and says so through [toast]. Its keys (⌘F, ⌘K) are the window's: see [reportLogcatKey].
  */
 @Composable
 fun ReportLogcatScreen(
@@ -357,7 +369,7 @@ fun ReportLogcatScreen(
                 ReportChips(state, motion)
             }
             ReportLogList(state, sectionWidth, motion, toast, Modifier.weight(1f).fillMaxWidth())
-            ReportLogcatStatusBar(state, motion)
+            ReportLogcatStatusBar(state, motion, compact = sectionWidth < StackBelow)
         }
     }
 }
@@ -415,9 +427,12 @@ private fun ReportLogList(
         )
     }
     val listState = rememberLazyListState()
+    val wrap = LocalLogcatWrap.current.wrap
     // While the window is dragged, rows land at their new places in the same frame; a frame after it stops, filter
-    // changes glide again. Also off while rows glide to a new shape, so rows below follow a growing row.
-    val placementOff = resizing(sectionWidth) || flipGliding(shape)
+    // changes glide again. Also off while rows glide to a new shape or wrap, so rows below follow a growing row.
+    val dragging = resizing(sectionWidth)
+    val placementOff = dragging || flipGliding(shape to wrap)
+    val wrapGlide = motion && !LocalReduceMotion.current && !dragging
     val onSurface = scheme.onSurface
     val barStyle = LocalScrollbarStyle.current.copy(
         thickness = 10.dp,
@@ -441,7 +456,9 @@ private fun ReportLogList(
                                 fadeOutSpec = if (motion) tween(240) else null,
                             ),
                         ) {
-                            LogcatLineRow(item, columns, words, wrap = false, expanded, mine, flash = false, motion, actions)
+                            Box(Modifier.wrapGlide(wrap, wrapGlide)) {
+                                LogcatLineRow(item, columns, words, wrap, expanded, mine, flash = false, motion, actions)
+                            }
                         }
                     }
                 }
@@ -450,6 +467,27 @@ private fun ReportLogList(
             val error by state.error.collectAsState()
             EmptyMessage(error, settled && shown.isEmpty() && (error != null || state.query.isNotBlank() || search.isNotEmpty()), motion)
         }
+    }
+}
+
+/**
+ * A row's height: when [wrap] flips with [glide] it glides on the layout spring from the height it had to its new
+ * one (the new content clipped to it); otherwise, and once settled, it is the content's height in the same frame, so a
+ * window drag re-wraps rows at once.
+ */
+@Composable
+private fun Modifier.wrapGlide(wrap: Boolean, glide: Boolean): Modifier {
+    val shown = remember { intArrayOf(-1) }
+    // Keyed on wrap: the glide starts in the composition that flips it, so no frame lands at the new height first.
+    val from = remember(wrap) { shown[0] }
+    val progress = remember(wrap) { Animatable(if (glide && from >= 0) 0f else 1f) }
+    LaunchedEffect(progress) { if (progress.value < 1f) progress.animateTo(1f, layoutSpring()) }
+    return clipToBounds().layout { measurable, constraints ->
+        val p = measurable.measure(constraints)
+        val t = progress.value
+        val h = if (from < 0 || t == 1f) p.height else (from + (p.height - from) * t).roundToInt().coerceAtLeast(0)
+        shown[0] = h
+        layout(p.width, h) { p.placeRelative(0, 0) }
     }
 }
 
@@ -609,17 +647,29 @@ private fun MineMenu(state: ReportLogcatState, motion: Boolean) {
     }
 }
 
-/** "X of Y lines" (X tweens to each new count, 300 ms) and the bar of the shown lines by level. */
+/**
+ * The Soft wrap toggle, "X of Y lines" (X tweens to each new count, 300 ms) and the bar of the shown lines by level.
+ * When [compact] (a section under 420 dp) the toggle folds into a ⋮ menu at the end, as in the live tab; folds open
+ * and close on the layout spring with [motion], else they only fade.
+ */
 @Composable
-private fun ReportLogcatStatusBar(state: ReportLogcatState, motion: Boolean) {
+private fun ReportLogcatStatusBar(state: ReportLogcatState, motion: Boolean, compact: Boolean) {
     val scheme = MaterialTheme.colorScheme
     val counts by state.levelCounts.collectAsState()
     val shown = counts.values.sum()
     val x by animateIntAsState(shown, if (motion) tween(300) else snap())
+    val wrap = LocalLogcatWrap.current
     Row(
         Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        // Gaps are spacers inside the folds, so each fold takes its gap with it.
+        Fold(!compact, vertical = false, motion) {
+            Row {
+                StatusIcon(Icons.AutoMirrored.Filled.WrapText, "Soft wrap", wrap.wrap, motion) { wrap.toggle() }
+                Spacer(Modifier.width(8.dp))
+            }
+        }
         Text(
             buildAnnotatedString {
                 val num = SpanStyle(color = scheme.onSurface, fontWeight = FontWeight.Medium)
@@ -636,6 +686,27 @@ private fun ReportLogcatStatusBar(state: ReportLogcatState, motion: Boolean) {
         Spacer(Modifier.width(12.dp))
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
             LevelMix(counts, shown, motion, Modifier.widthIn(max = 220.dp).fillMaxWidth())
+        }
+        Fold(compact, vertical = false, motion) {
+            Row {
+                Spacer(Modifier.width(8.dp))
+                ReportStatusMenu(wrap, motion)
+            }
+        }
+    }
+}
+
+/** ⋮ with Wrap lines, checked while on; it opens under the button. */
+@Composable
+private fun ReportStatusMenu(wrap: LogcatWrap, motion: Boolean) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        StatusIcon(Icons.Filled.MoreVert, "More status options", checked = null, motion) { open = true }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            MenuToggle("Wrap lines", wrap.wrap) {
+                open = false
+                wrap.toggle()
+            }
         }
     }
 }
