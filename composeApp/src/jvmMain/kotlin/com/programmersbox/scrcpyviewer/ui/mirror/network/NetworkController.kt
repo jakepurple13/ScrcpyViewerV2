@@ -58,6 +58,21 @@ const val UNKNOWN_APP = ":unknown"
 /** [UNKNOWN_APP]'s label in the app filter. */
 const val UNKNOWN_APP_LABEL = "Unknown app (one of your watched apps)"
 
+/**
+ * All apps mode's pseudo-package for flows without an owner (uid -1): any app on the phone, so never shown in Picked
+ * apps views. The exchange keeps its [Exchange.uidReason].
+ */
+const val UNKNOWN_ANY = ":unknown-any"
+
+/** [UNKNOWN_ANY]'s label in the app filter. */
+const val UNKNOWN_ANY_LABEL = "Unknown app"
+
+/** Prefix of the pseudo-package of a uid with no known package: `uid:<n>`, labelled "Android uid <n>". */
+const val UID_PREFIX = "uid:"
+
+/** The pseudo-package of [uid] when no package is known for it. */
+fun uidPackage(uid: Int): String = "$UID_PREFIX$uid"
+
 /** One app with stored exchanges: its package, label, how many it has and whether it is a system app. */
 data class AppSeen(val pkg: String, val label: String, val count: Int, val system: Boolean)
 
@@ -126,8 +141,8 @@ enum class StopReason { User, WindowClosed, AppQuit, Disconnected, Phone, Error,
  * [autoStart] on) no view watching any more. In [CaptureMode.Picked] ([mode]) the watched set is the union of the
  * views' apps, and only exchanges of a watched app are stored (up to [capacity], oldest dropped first); the rest are
  * counted in [unattributed]. In [CaptureMode.All] every app's are stored, and each view narrows them by its
- * [NetworkView.appFilter]. Full-tunnel flows the phone couldn't tie to an app are stored under [UNKNOWN_APP] in either
- * mode. Their
+ * [NetworkView.appFilter]. Flows the phone couldn't tie to an app are stored under [UNKNOWN_APP] (Picked apps) or
+ * [UNKNOWN_ANY] (All apps), and uids with no known package under `uid:<n>`. Their
  * bodies, raw TCP and UDP captures, websocket message text, MQTT packets and DNS answers share [bodyBudget] bytes:
  * past it, the oldest exchanges lose them (listed in [droppedBodies]) but stay, keeping their metadata (the last
  * [MqttStripper.MaxKept] MQTT packets without payloads, the DNS question and rcode, UDP counts, bytes and timing).
@@ -322,9 +337,8 @@ class NetworkController(
             capture.tunnelAvailable.collect { available ->
                 tunnelAvailable = available
                 if (!available && mode == CaptureMode.All) {
-                    mode = CaptureMode.Picked
+                    applyMode(CaptureMode.Picked)
                     notify(NO_TUNNEL)
-                    refreshViews()
                 }
             }
         }
@@ -377,8 +391,9 @@ class NetworkController(
     }
 
     /**
-     * The apps with stored exchanges, most first then by label: system apps too, and [UNKNOWN_APP] when it has any.
-     * Labels come from the Apps tab's list, else the package name.
+     * The apps with stored exchanges, most first then by label: system apps too, and [UNKNOWN_APP], [UNKNOWN_ANY] and
+     * `uid:<n>` buckets when they have any (`uid:<n>` counts as system). Labels come from the Apps tab's list, else the
+     * package name.
      */
     fun appsSeen(): List<AppSeen> {
         val counts = seenCounts
@@ -387,8 +402,10 @@ class NetworkController(
         val systemPkgs = installed.orEmpty().filter { it.system }.mapTo(HashSet()) { it.name }
         return counts.map { (pkg, n) ->
             val app = listed[pkg]
-            when (pkg) {
-                UNKNOWN_APP -> AppSeen(pkg, UNKNOWN_APP_LABEL, n, system = false)
+            when {
+                pkg == UNKNOWN_APP -> AppSeen(pkg, UNKNOWN_APP_LABEL, n, system = false)
+                pkg == UNKNOWN_ANY -> AppSeen(pkg, UNKNOWN_ANY_LABEL, n, system = false)
+                pkg.startsWith(UID_PREFIX) -> AppSeen(pkg, "Android uid ${pkg.removePrefix(UID_PREFIX)}", n, system = true)
                 else -> AppSeen(pkg, app?.label ?: pkg, n, system = app?.system ?: (pkg in systemPkgs))
             }
         }.sortedWith(compareByDescending<AppSeen> { it.count }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.label })
@@ -826,15 +843,24 @@ class NetworkController(
     }
 
     /**
-     * The packages [e] is stored under; empty drops it. A full-tunnel flow without an owner (uid -1, with its reason)
-     * goes under [UNKNOWN_APP] in either mode. All apps: every package on the uid ([UNKNOWN_APP] when none is known).
-     * Picked apps: a shared uid's traffic belongs to whichever of its packages the views watch.
+     * The packages [e] is stored under; empty drops it. A flow without an owner (uid -1) goes under [UNKNOWN_APP] in
+     * Picked apps (full-tunnel flows only, with their reason: one of the watched apps) and [UNKNOWN_ANY] in All apps
+     * (any app). A uid with no known package goes under `uid:<n>` ([uidPackage]) in either mode, shown only in All apps.
+     * All apps: every package on the uid. Picked apps: a shared uid's traffic belongs to whichever of its packages the
+     * views watch.
      */
     private fun ownersOf(e: Exchange): Set<String> {
-        if (e.uid < 0) return if (mode == CaptureMode.All || e.uidReason != null) setOf(UNKNOWN_APP) else emptySet()
+        if (e.uid < 0) {
+            return when {
+                mode == CaptureMode.All -> setOf(UNKNOWN_ANY)
+                e.uidReason != null -> setOf(UNKNOWN_APP)
+                else -> emptySet()
+            }
+        }
         val all = packagesOf(e.uid)
+        if (all.isEmpty()) return setOf(uidPackage(e.uid))
         return when (mode) {
-            CaptureMode.All -> if (all.isEmpty()) setOf(UNKNOWN_APP) else all.toCollection(LinkedHashSet())
+            CaptureMode.All -> all.toCollection(LinkedHashSet())
             CaptureMode.Picked -> all.filterTo(LinkedHashSet()) { it in watchedNow }
         }
     }

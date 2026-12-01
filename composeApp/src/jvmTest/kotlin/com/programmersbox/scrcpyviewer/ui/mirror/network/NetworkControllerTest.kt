@@ -1174,17 +1174,45 @@ class NetworkControllerTest {
     }
 
     @Test
-    fun unknownAppIsListedOnlyWithRows() = runTest {
+    fun allModeUnknownAndUidBucketsAreListedOnlyWithRows() = runTest {
         val r = rig()
         watchingAll(r)
         r.emit(exchange(1, 10_001))
         flush()
-        assertTrue(r.controller.appsSeen().none { it.pkg == UNKNOWN_APP })
+        assertEquals(listOf("com.a"), r.controller.appsSeen().map { it.pkg })
         r.emit(exchange(2, -1, uidReason = UidReason.ShortLived))
+        r.emit(exchange(3, 20_000))
         flush()
-        assertTrue(r.controller.appsSeen().any { it.pkg == UNKNOWN_APP })
-        r.controller.sheet.appFilter = setOf(UNKNOWN_APP)
+        val seen = r.controller.appsSeen()
+        assertTrue(seen.none { it.pkg == UNKNOWN_APP }, "All mode never claims a watched app")
+        assertTrue(AppSeen(UNKNOWN_ANY, "Unknown app", 1, system = false) in seen, "$seen")
+        assertTrue(AppSeen("uid:20000", "Android uid 20000", 1, system = true) in seen, "$seen")
+        assertEquals(UidReason.ShortLived, r.controller.exchange(2)?.uidReason)
+        r.controller.sheet.appFilter = setOf(UNKNOWN_ANY)
         assertEquals(listOf(2L), r.controller.sheet.rows.map { it.id })
+        r.controller.sheet.appFilter = setOf("uid:20000")
+        assertEquals(listOf(3L), r.controller.sheet.rows.map { it.id })
+    }
+
+    @Test
+    fun backToPickedKeepsTheStoreButHidesAllModeBuckets() = runTest {
+        val r = rig()
+        r.controller.sheet.app = app("com.a")
+        watchingAll(r)
+        r.emit(exchange(1, 10_001))
+        r.emit(exchange(2, -1, uidReason = UidReason.SystemDns))
+        r.emit(exchange(3, 20_000))
+        r.emit(exchange(4, 10_002))
+        flush()
+        r.controller.requestMode(CaptureMode.Picked)
+        advanceUntilIdle()
+        r.emit(exchange(5, -1, uidReason = UidReason.ShortLived))
+        flush()
+        assertEquals(listOf(1L, 5L), r.controller.sheet.rows.map { it.id })
+        for (id in 1L..5L) assertTrue(r.controller.exchange(id) != null, "exchange $id stays stored")
+        val seen = r.controller.appsSeen().associateBy { it.pkg }
+        assertEquals(UNKNOWN_APP_LABEL, seen.getValue(UNKNOWN_APP).label)
+        assertEquals(1, seen.getValue(UNKNOWN_ANY).count)
     }
 
     @Test
