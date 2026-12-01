@@ -172,14 +172,24 @@ class ReportSystemSectionsSceneTest {
         return out.single()
     }
 
-    /** Every visible text of six or more characters is inside the window and at least 40 px wide. */
+    /**
+     * Every visible text of six or more characters is inside the window and not squeezed: at least 40 px wide, or, for
+     * a short value that is narrower in the platform's font ("3.8 GB" is 37 px on Windows), shown whole on one line at
+     * its own width.
+     */
     private fun SceneDriver.assertTextsFit(w: Int, what: String) {
         for (n in nodes()) {
             val t = n.texts().firstOrNull() ?: continue
             val b = n.bounds()
             if (t.length < 6 || b.top > 700 || b.bottom < 0) continue
             assertTrue(b.left >= -0.5f && b.right <= w + 0.5f, "$w $what: \"$t\" inside the window ($b)")
-            assertTrue(b.width >= 40f, "$w $what: \"$t\" not squeezed (${b.width})")
+            if (b.width >= 40f) continue
+            val layout = n.layout()
+            val natural = layout.multiParagraph.intrinsics.maxIntrinsicWidth
+            assertTrue(
+                layout.lineCount == 1 && !layout.hasVisualOverflow && b.width >= natural - 0.5f,
+                "$w $what: \"$t\" not squeezed (${b.width} px, needs $natural, ${layout.lineCount} lines)",
+            )
         }
     }
 

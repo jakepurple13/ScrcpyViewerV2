@@ -10,6 +10,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draganddrop.DragAndDropEvent
 import androidx.compose.ui.draganddrop.DragAndDropTransferAction
 import androidx.compose.ui.draganddrop.DragData
@@ -344,16 +345,20 @@ class EntryPointsSceneTest {
     fun `the main title wraps its name, so a centring bar keeps it centred on Linux`() {
         // Nucleus places the title slot centred on Linux only when it is narrower than the bar (TitleBarLayoutPolicy:
         // a centre child wider than the room left by the window controls is not placed at all). The ⋮ is in the bar's
-        // end slot, so the title slot is just the name, as before.
+        // end slot, so the title slot is just the name, as before. On Windows the slot also holds the app icon before
+        // the name, so the whole slot (tagged below) is what the bar centres, not the name alone.
         scene(width = 800, content = {
             Box(Modifier.width(800.dp), contentAlignment = androidx.compose.ui.Alignment.TopCenter) {
-                com.programmersbox.scrcpyviewer.MainTitle()
+                Box(Modifier.testTag("title")) { com.programmersbox.scrcpyviewer.MainTitle() }
             }
         }) {
             val name = assertNotNull(nodes().firstOrNull { it.texts().any { t -> t.startsWith("Scrcpy Vwr") } }, "texts ${texts()}")
+            val slot = assertNotNull(nodes().firstOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == "title" }).boundsInRoot
             val b = name.boundsInRoot
-            assertTrue(b.width < 400f, "the title is as wide as its name: $b")
-            assertEquals(400f, b.center.x, 1f, "the name's centre is the row's centre")
+            assertTrue(slot.width < 400f, "the title is as wide as its content: $slot")
+            assertTrue(b.left >= slot.left - 0.5f && b.right <= slot.right + 0.5f, "the name is inside the title: $b in $slot")
+            assertEquals(slot.right, b.right, 1f, "nothing after the name: the ⋮ is not in the title")
+            assertEquals(400f, slot.center.x, 1f, "the title's centre is the row's centre")
             assertTrue(nodes().none { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Menu") == true })
         }
     }
