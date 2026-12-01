@@ -130,7 +130,16 @@ private fun lengthDelimited(field: Int, bytes: ByteArray, from: Int, to: Int, de
     var text = if (messageFirst) null else printableText(bytes, from, to)
     if (text != null && bytes[from] != 0x0A.toByte()) return textNode(field, text)
     if (depth < MaxDepth && budget.nodes < MaxProtoNodes) {
+        val before = budget.nodes
         val children = parseMessage(bytes, from, to, depth + 1, budget)
+        // Long text can happen to parse as a message too; when all of it is printable text (and it doesn't start like
+        // a nested message), it is text, as for short fields. Only checked once the message parse has succeeded.
+        if (children != null && messageFirst && bytes[from] != 0x0A.toByte()) {
+            printableText(bytes, from, to)?.let {
+                budget.nodes = before
+                return textNode(field, it)
+            }
+        }
         if (children != null) {
             val n = children.count { it.kind != ProtoKind.More }
             return ProtoNode(field, ProtoKind.Message, if (n == 1) "1 field" else "$n fields", children)

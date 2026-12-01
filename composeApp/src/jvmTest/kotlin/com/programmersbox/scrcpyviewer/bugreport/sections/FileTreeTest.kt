@@ -134,13 +134,22 @@ class FileTreeTest {
 
     @Test
     fun aLongMessageIsReadAsAMessage() {
-        // 200 fields `field 4 = "aaa…"` (37 a's): tag 0x22 is `"` and length 37 is `%`, so every byte is printable too.
-        // Over the text-first size and starting with a tag, it is read as the message, not as one long string.
-        val one = byteArrayOf(0x22, 37) + ByteArray(37) { 'a'.code.toByte() }
+        // 200 fields `field 4 = 1, field 5 = "aaa…"`: the varint 1 makes the bytes non-printable, so it is a message.
+        val one = byteArrayOf(0x20, 1, 0x2A, 37) + ByteArray(37) { 'a'.code.toByte() }
         val inner = ByteArray(one.size * 200) { one[it % one.size] }
         val node = decodeProtoTree(byteArrayOf(0x12) + varint(inner.size) + inner).single()
         assertEquals(ProtoKind.Message, node.kind)
-        assertEquals(200, node.children.size)
+        assertEquals(400, node.children.size)
+    }
+
+    @Test
+    fun longPrintableTextStaysTextEvenIfItParsesAsAMessage() {
+        // 200 × `"` + `%` + 37 a's: every byte is printable and it also parses as a message (field 4, length 37).
+        // Like a short field, all-printable bytes that don't start with 0x0A read as text, not as a made-up message.
+        val one = byteArrayOf(0x22, 37) + ByteArray(37) { 'a'.code.toByte() }
+        val inner = ByteArray(one.size * 200) { one[it % one.size] }
+        val node = decodeProtoTree(byteArrayOf(0x12) + varint(inner.size) + inner).single()
+        assertEquals(ProtoKind.Text, node.kind)
     }
 
     @Test
