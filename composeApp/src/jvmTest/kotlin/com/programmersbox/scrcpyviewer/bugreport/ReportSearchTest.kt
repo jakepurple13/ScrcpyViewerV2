@@ -6,6 +6,10 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.AppJank
 import com.programmersbox.scrcpyviewer.bugreport.sections.GraphicsData
 import com.programmersbox.scrcpyviewer.bugreport.sections.PowerData
 import com.programmersbox.scrcpyviewer.bugreport.sections.WakeSource
+import com.programmersbox.scrcpyviewer.bugreport.sections.BluetoothInfo
+import com.programmersbox.scrcpyviewer.bugreport.sections.CellInfo
+import com.programmersbox.scrcpyviewer.bugreport.sections.RadiosData
+import com.programmersbox.scrcpyviewer.bugreport.sections.WifiInfo
 import com.programmersbox.scrcpyviewer.bugreport.sections.RunningData
 import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineData
 import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineEvent
@@ -120,10 +124,10 @@ class ReportSearchTest {
             // A closed log can't read its text: Logcat fails, the sections after it still count.
             val log = ReportLog.build(f).also { it.close() }
             val c = searchCounts(f, log, "cartfragment").toList().toMap()
-            // Timeline, What was running, CPU, Graphics and Power & Doze are counted by the caller.
+            // Timeline, What was running, CPU, Graphics, Power & Doze and Radios are counted by the caller.
             assertEquals(
                 ReportSection.entries.toSet() - ReportSection.Timeline - ReportSection.Running - ReportSection.Cpu -
-                    ReportSection.Graphics - ReportSection.Power,
+                    ReportSection.Graphics - ReportSection.Power - ReportSection.Radios,
                 c.keys,
             )
             assertEquals(0, c[ReportSection.Logcat])
@@ -213,6 +217,22 @@ class ReportSearchTest {
         assertEquals(2, powerMatches(power, "wlan"), "wake source names, ignoring case")
         assertEquals(1, powerMatches(power, "netlink"))
         assertEquals(0, powerMatches(power, "Li-ion"), "facts are not counted")
+    }
+
+    @Test
+    fun radiosCountsNamesNeverAddresses() = runTest {
+        assertEquals(null, counts("netgear")[ReportSection.Radios], "not emitted: the caller counts it")
+        val radios = RadiosData(
+            WifiInfo("NETGEAR70", "24:e5:0f:2a:6d:f4", "42:96:96:99:65:ca", "192.168.86.134", -50, "Wi-Fi 5", 390, 390, 433, "COMPLETED"),
+            CellInfo("Verizon Wireless", "IN_SERVICE", "IN_SERVICE", "LTE", -109, -93, 1),
+            BluetoothInfo(true, "Galaxy A15 5G", listOf("Pixel Buds", "Galaxy Buds")),
+        )
+        assertEquals(1, radiosMatches(radios, "netgear"), "the Wi-Fi network, ignoring case")
+        assertEquals(1, radiosMatches(radios, "verizon"))
+        assertEquals(2, radiosMatches(radios, "galaxy"), "Bluetooth name and a paired device")
+        for (address in listOf("24:e5", "42:96:96", "192.168", "86.134")) {
+            assertEquals(0, radiosMatches(radios, address), "$address is never counted")
+        }
     }
 
     @Test

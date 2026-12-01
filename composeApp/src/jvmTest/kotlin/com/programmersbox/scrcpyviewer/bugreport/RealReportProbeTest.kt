@@ -8,6 +8,7 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.readRunning
 import com.programmersbox.scrcpyviewer.bugreport.sections.readCpu
 import com.programmersbox.scrcpyviewer.bugreport.sections.readGraphics
 import com.programmersbox.scrcpyviewer.bugreport.sections.readPower
+import com.programmersbox.scrcpyviewer.bugreport.sections.readRadios
 import com.programmersbox.scrcpyviewer.bugreport.sections.readBattery
 import com.programmersbox.scrcpyviewer.bugreport.sections.readCrashes
 import com.programmersbox.scrcpyviewer.bugreport.sections.readHeat
@@ -160,6 +161,15 @@ class RealReportProbeTest {
                 check(power?.charger != null && power.awake != null && power.deepIdle != null && power.jobs != null) {
                     "No charger, wakefulness, Doze state or jobs"
                 }
+                val radios = timed("radios") { readRadios(f, f.header) }
+                // Addresses are only said to be there, never printed.
+                say(
+                    "radios: wifi=${radios?.wifi?.let { "${it.ssid} ${it.rssi} ${it.standard} ${it.linkMbps}/${it.txMbps}/${it.rxMbps} ${it.state} " +
+                        "bssid=${it.bssid != null} mac=${it.mac != null} ip=${it.ip != null}" }} " +
+                        "cell=${radios?.cell} header=${f.header.network} " +
+                        "bt=${radios?.bluetooth?.let { "${it.on} ${it.name} bonded=${it.bonded.size}" }}",
+                )
+                check(radios?.wifi?.rssi != null && radios.bluetooth?.name != null) { "No Wi-Fi signal or Bluetooth name" }
                 val running = timed("running") { readRunning(f) }
                 say(
                     "running: focused=${running?.focusedPackage != null} activity=${running?.activity != null} " +

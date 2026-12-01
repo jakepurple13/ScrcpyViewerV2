@@ -47,6 +47,7 @@ import androidx.compose.material.icons.outlined.Thermostat
 import androidx.compose.material.icons.outlined.Timeline
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Wifi
+import androidx.compose.material.icons.outlined.CellTower
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -120,6 +121,7 @@ val ReportSection.icon: ImageVector
         ReportSection.Apps -> Icons.Outlined.Apps
         ReportSection.KeptAwake -> Icons.Outlined.LightMode
         ReportSection.Network -> Icons.Outlined.Wifi
+        ReportSection.Radios -> Icons.Outlined.CellTower
         ReportSection.Storage -> Icons.Outlined.Storage
         ReportSection.Heat -> Icons.Outlined.Thermostat
         ReportSection.KernelLog -> Icons.Outlined.Terminal

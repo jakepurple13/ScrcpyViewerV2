@@ -4,6 +4,7 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.CpuData
 import com.programmersbox.scrcpyviewer.bugreport.sections.CrashEvent
 import com.programmersbox.scrcpyviewer.bugreport.sections.GraphicsData
 import com.programmersbox.scrcpyviewer.bugreport.sections.PowerData
+import com.programmersbox.scrcpyviewer.bugreport.sections.RadiosData
 import com.programmersbox.scrcpyviewer.bugreport.sections.RunningData
 import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineData
 import com.programmersbox.scrcpyviewer.bugreport.sections.readCrashes
@@ -29,8 +30,9 @@ import java.time.LocalDate
  * services); text in other dumpsys sections is not searched. Counts are rows: health rows, crash cards, log entries,
  * properties, files, All services entries, and lines of the dumpsys text behind the other sections. Logcat counts
  * [log]'s entries when it is built, else the lines of the log sections.
- * Timeline, What was running, CPU, Graphics and Power & Doze are not emitted: the caller counts them over the data it
- * built once ([timelineMatches], [runningMatches], [cpuMatches], [graphicsMatches], [powerMatches]).
+ * Timeline, What was running, CPU, Graphics, Power & Doze and Radios are not emitted: the caller counts them over the
+ * data it built once ([timelineMatches], [runningMatches], [cpuMatches], [graphicsMatches], [powerMatches],
+ * [radiosMatches]).
  * [crashes], when already parsed, saves reading the crash log again. A section that fails to read counts 0 and the
  * rest go on. Runs on the IO dispatcher and stops with its collector; an empty query emits nothing.
  */
@@ -81,6 +83,7 @@ fun searchCounts(
 /** Sections whose search counts the caller works out over the data it built once (see [searchCounts]). */
 private val CallerCounted = setOf(
     ReportSection.Timeline, ReportSection.Running, ReportSection.Cpu, ReportSection.Graphics, ReportSection.Power,
+    ReportSection.Radios,
 )
 
 private fun String.has(query: String) = contains(query, ignoreCase = true)
@@ -105,6 +108,14 @@ fun graphicsMatches(graphics: GraphicsData, query: String): Int = graphics.apps.
 
 /** The Power & Doze rows a search for [query] matches (ignoring case): the kernel wake sources whose name holds it. */
 fun powerMatches(power: PowerData, query: String): Int = power.wakeSources.count { it.name.has(query) }
+
+/**
+ * The Radios rows a search for [query] matches (ignoring case): the Wi-Fi network, the carrier, the Bluetooth name and
+ * each paired device. Addresses (BSSID, MAC, IP) are never counted, shown or not.
+ */
+fun radiosMatches(radios: RadiosData, query: String): Int =
+    (listOf(radios.wifi?.ssid, radios.cell?.carrier, radios.bluetooth?.name) + radios.bluetooth?.bonded.orEmpty())
+        .count { it != null && it.has(query) }
 
 private val LOG_SECTIONS = listOf("SYSTEM LOG", "EVENT LOG", "RADIO LOG")
 

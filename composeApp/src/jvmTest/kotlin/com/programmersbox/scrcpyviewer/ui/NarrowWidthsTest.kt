@@ -846,6 +846,54 @@ class NarrowWidthsTest {
         }
     }
 
+    // Bug report window on Radios: the Show addresses switch and the first cards inside at every width, no text squeezed.
+
+    @Test
+    fun `Report window - Radios at every window width`() {
+        val data = com.programmersbox.scrcpyviewer.bugreport.sections.RadiosData(
+            com.programmersbox.scrcpyviewer.bugreport.sections.WifiInfo(
+                "NETGEAR70", "24:e5:0f:2a:6d:f4", "42:96:96:99:65:ca", "192.168.86.134", -50, "Wi-Fi 5", 390, 390, 433,
+                "COMPLETED",
+            ),
+            com.programmersbox.scrcpyviewer.bugreport.sections.CellInfo("Verizon Wireless", "IN_SERVICE", "IN_SERVICE", "LTE", -109, -93, 1),
+            com.programmersbox.scrcpyviewer.bugreport.sections.BluetoothInfo(true, "Galaxy A15 5G", listOf("Pixel Buds")),
+        )
+        for (window in windows) onEdt {
+            val info = object : WindowInfo {
+                override val isWindowFocused = true
+                override val containerSize get() = IntSize(window, 700)
+            }
+            val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                        Surface {
+                            Box(Modifier.width(window.dp).height(700.dp)) {
+                                com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindowContent(
+                                    source = com.programmersbox.scrcpyviewer.bugreport.ReportSource.Imported,
+                                    fileName = "dumpstate-2026-11-30-17-28-24.zip",
+                                    selected = com.programmersbox.scrcpyviewer.bugreport.ReportSection.Radios,
+                                    onSelect = {}, badges = emptyMap(), counts = emptyMap(),
+                                    search = "", onSearch = {}, onEnter = {}, menu = emptyList(),
+                                ) {
+                                    com.programmersbox.scrcpyviewer.ui.bugreport.sections.RadiosScreen(data, false, {})
+                                }
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                check(d, "Show addresses", window, "Radios switch at $window")
+                // One column under 700: the Bluetooth card scrolls into view below the fold at 360.
+                check(d, "NETGEAR70", window, "Radios Wi-Fi card at $window")
+                check(d, "Verizon Wireless", window, "Radios cellular card at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
     // Bug report raw text window: its own window; Open in default app at every width, the jump list folding to a menu.
 
     @Test
