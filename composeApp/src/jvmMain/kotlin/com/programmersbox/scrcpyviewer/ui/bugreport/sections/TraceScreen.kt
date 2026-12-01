@@ -150,8 +150,9 @@ fun TraceScreen(
     val busy = state is PerfettoOpen.Starting || state is PerfettoOpen.Waiting || state is PerfettoOpen.NoBrowser
     val active = activeTrace?.takeIf { it in data.traces } ?: data.traces.firstOrNull()
     SectionList(TraceTitle, TraceSub, modifier) { _ ->
-        val reason = data.reason
-        if (data.traces.isEmpty() && reason != null) {
+        if (data.traces.isEmpty()) {
+            // The reader always gives a reason without traces; none at all reads as never collected.
+            val reason = data.reason ?: NoTraceReason.NotCollected
             item(key = "none") { NoTraceCard(reason, onOpenHealth, Modifier.padding(top = CardGap)) }
             return@SectionList
         }
@@ -279,7 +280,11 @@ private fun StatusContent(
             CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
             Text(StartingText, style = body, color = muted)
         }
-        is PerfettoOpen.Waiting -> Text(WaitingText, style = body, color = muted)
+        // The link too, in case the browser "opened" but never showed it.
+        is PerfettoOpen.Waiting -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(WaitingText, style = body, color = muted)
+            UrlLine(state.url)
+        }
         PerfettoOpen.Opened -> Text(OpenedText, style = body, color = muted)
         is PerfettoOpen.PortBusy -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(PortBusyText, style = body, color = warnColor())
@@ -290,13 +295,19 @@ private fun StatusContent(
         }
         is PerfettoOpen.NoBrowser -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(NoBrowserText, style = body, color = muted)
-            SelectionContainer {
-                Text(state.url, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
-            }
-            CopyButton(text = { state.url })
+            UrlLine(state.url)
         }
         is PerfettoOpen.Failed -> Text(state.message, style = body, color = MaterialTheme.colorScheme.error)
     }
+}
+
+/** [url] as small selectable text with Copy, to open by hand. */
+@Composable
+private fun UrlLine(url: String) {
+    SelectionContainer {
+        Text(url, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
+    }
+    CopyButton(text = { url })
 }
 
 @Composable

@@ -209,6 +209,14 @@ class TraceSceneTest {
     }
 
     @Test
+    fun noTracesWithoutAReasonReadAsNotCollected() {
+        scene(700, TraceData(emptyList(), null)) {
+            assertTrue(text(noTraceTitle(NoTraceReason.NotCollected)).isNotEmpty(), "not-collected card shown")
+            assertTrue(text(LaterNote).isEmpty(), "no empty trace list")
+        }
+    }
+
+    @Test
     fun seeReportHealthGoesToHealth() {
         val calls = Calls()
         scene(700, TraceData(emptyList(), NoTraceReason.SaveFailed), calls = calls) {
@@ -311,7 +319,8 @@ class TraceSceneTest {
         val cases = listOf(
             PerfettoOpen.Idle(TimedOutNote) to listOf(TimedOutNote),
             PerfettoOpen.Starting to listOf(StartingText),
-            PerfettoOpen.Waiting(url) to listOf(WaitingText),
+            // The link to open by hand, in case the browser never showed it.
+            PerfettoOpen.Waiting(url) to listOf(WaitingText, url, "Copy"),
             PerfettoOpen.Opened to listOf(OpenedText),
             PerfettoOpen.PortBusy(Path.of("/tmp/systrace.pftrace")) to listOf(PortBusyText, "Open ui.perfetto.dev"),
             PerfettoOpen.NoBrowser(url) to listOf(NoBrowserText, url, "Copy"),

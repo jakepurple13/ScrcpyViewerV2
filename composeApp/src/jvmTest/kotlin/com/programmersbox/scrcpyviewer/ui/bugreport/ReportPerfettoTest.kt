@@ -15,11 +15,13 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.net.BindException
-import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.URI
 import java.net.URLDecoder
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicInteger
@@ -41,7 +43,10 @@ class ReportPerfettoTest {
     private val entry = "FS/data/misc/perfetto-traces/bugreport/systrace.pftrace"
 
     @AfterTest
-    fun tearDown() = scope.cancel()
+    fun tearDown() {
+        scope.cancel()
+        dir.toFile().deleteRecursively()
+    }
 
     private val zip = writeFixtureZip(
         dir.resolve("r.zip"),
@@ -69,6 +74,13 @@ class ReportPerfettoTest {
     private suspend fun ReportViewModel.awaitState(test: (PerfettoOpen) -> Boolean) =
         withTimeout(30_000) { perfettoState.first(test) }
 
+    /** Perfetto UI's fetch of [waiting]'s trace, as the browser makes it (with its Origin). */
+    private fun fetch(waiting: PerfettoOpen.Waiting): String {
+        val traceUrl = URLDecoder.decode(waiting.url.substringAfter("url=").substringBefore('&'), Charsets.UTF_8)
+        val request = HttpRequest.newBuilder(URI(traceUrl)).header("Origin", "https://ui.perfetto.dev").build()
+        return HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString()).body()
+    }
+
     /** True once 127.0.0.1:[port] can be bound again. */
     private suspend fun awaitFree(port: Int) = withTimeout(10_000) {
         while (true) {
@@ -93,11 +105,36 @@ class ReportPerfettoTest {
             val waiting = vm.awaitState { it is PerfettoOpen.Waiting } as PerfettoOpen.Waiting
             assertEquals(listOf(waiting.url), opened)
             assertTrue(waiting.url.startsWith("https://ui.perfetto.dev/#!/?url=http://127.0.0.1:$port/systrace.pftrace"))
-            // Perfetto UI's fetch, as the browser makes it.
-            val traceUrl = URLDecoder.decode(waiting.url.substringAfter("url=").substringBefore('&'), Charsets.UTF_8)
-            val conn = URI(traceUrl).toURL().openConnection() as HttpURLConnection
-            assertEquals("fake trace bytes", conn.inputStream.use { String(it.readBytes()) })
+            assertEquals("fake trace bytes", fetch(waiting))
             vm.awaitState { it == PerfettoOpen.Opened }
+        } finally {
+            vm.close()
+        }
+    }
+
+    @Test
+    fun opensTwiceInARowOnTheSamePort() = runBlocking<Unit> {
+        val port = freePort()
+        val opened = mutableListOf<String>()
+        val vm = vm(port, browser = { opened += it; true })
+        try {
+            val trace = vm.trace()
+            suspend fun servedOnce(round: Int) {
+                val waiting = vm.awaitState { it is PerfettoOpen.Waiting } as PerfettoOpen.Waiting
+                assertEquals(round, opened.size, "open $round: browser sent")
+                assertEquals("fake trace bytes", fetch(waiting), "open $round")
+                vm.awaitState { it == PerfettoOpen.Opened }
+            }
+            vm.openInPerfetto(trace)
+            servedOnce(1)
+            // The job ends just after it sets Opened; a click inside that sliver is ignored, so retry until one lands.
+            withTimeout(5_000) {
+                while (vm.perfettoState.value == PerfettoOpen.Opened) {
+                    vm.openInPerfetto(trace)
+                    delay(20)
+                }
+            }
+            servedOnce(2)
         } finally {
             vm.close()
         }

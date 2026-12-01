@@ -56,6 +56,17 @@ class TraceTest {
     }
 
     @Test
+    fun `a failed save wins over the serialize section`() {
+        val data = read(
+            main = "== dumpstate: 2026-12-01 04:06:31\n\n$serialize",
+            extra = arrayOf(
+                "dumpstate_log.txt" to "*** command 'perfetto --save-for-bugreport' failed: exit code 1\n",
+            ),
+        )
+        assertEquals(NoTraceReason.SaveFailed, data.reason)
+    }
+
+    @Test
     fun `serialize section without a trace is NothingRecorded`() {
         val data = read(main = "== dumpstate: 2026-12-01 04:06:31\n\n$serialize")
         assertEquals(NoTraceReason.NothingRecorded, data.reason)
