@@ -30,7 +30,9 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.serializer
+import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
+import java.nio.file.StandardOpenOption
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.time.Instant
@@ -123,8 +125,24 @@ class AgentToolsImpl(
         }
 
         /** The device: [SERIAL], or the only one with a mirror window open when it is left out. */
-        fun serial(): String = string(SERIAL) ?: registry.controllers.value.keys.singleOrNull()
-            ?: throw BadArgs("Pass serial: call list_devices for the serials (the one to use has mirrorWindowOpen true).")
+        fun serial(): String {
+            val s = string(SERIAL) ?: return registry.controllers.value.keys.singleOrNull()
+                ?: throw BadArgs("Pass serial: call list_devices for the serials (the one to use has mirrorWindowOpen true).")
+            if (s.length > MAX_SERIAL_CHARS || s.any { Character.isISOControl(it) || Character.isWhitespace(it) }) {
+                throw BadArgs("That serial isn't valid. Call list_devices for the serials.")
+            }
+            return s
+        }
+
+        /** Package names to watch: Android package syntax only, at most [MAX_APPS] a call. */
+        fun packages(name: String): List<String>? {
+            val list = strings(name) ?: return null
+            if (list.size > MAX_APPS) throw BadArgs("At most $MAX_APPS apps a call.")
+            list.firstOrNull { !PACKAGE.matches(it) }?.let { bad ->
+                throw BadArgs("\"${bad.take(60)}\" isn't an Android package name (like com.example.shop). See apps_seen.")
+            }
+            return list.distinct()
+        }
 
         fun filter(): RequestFilter = RequestFilter(
             apps = strings("apps").orEmpty().toSet(),
@@ -292,7 +310,7 @@ class AgentToolsImpl(
                     "mode" to str("\"picked\" (the apps given, default) or \"all\" (every app).", listOf("picked", "all")),
                 ),
                 readOnly = false,
-            ) { start(this, string("mode")?.let { mode() }, strings("apps").orEmpty().toSet(), replace = false) }
+            ) { start(this, string("mode")?.let { mode() }, packages("apps").orEmpty().toSet(), replace = false) }
             tool(
                 "stop_capture",
                 "Stops watching your apps on a phone and lets go of All apps. Capture keeps running if the user or " +
@@ -300,7 +318,7 @@ class AgentToolsImpl(
                 schema(SERIAL to serialProp), readOnly = false,
             ) {
                 val serial = serial()
-                if (settings().control == AgentControl.Off) return@tool Reply.Refused(PermissionGate.OFF)
+                gated(tool, serial, "stop watching its apps")?.let { return@tool it }
                 val c = registry.controller(serial) ?: return@tool missing(serial)
                 c.removeAgent(tool)
                 val st = c.agentState()
@@ -318,7 +336,7 @@ class AgentToolsImpl(
                 schema(SERIAL to serialProp, "apps" to strList("Package names to watch."), required = listOf("apps")),
                 readOnly = false,
             ) {
-                val apps = strings("apps") ?: throw BadArgs("Pass apps: a list of package names (may be empty).")
+                val apps = packages("apps") ?: throw BadArgs("Pass apps: a list of package names (may be empty).")
                 start(this, null, apps.toSet(), replace = true)
             }
             tool(
@@ -335,7 +353,7 @@ class AgentToolsImpl(
                 val mode = mode() ?: throw BadArgs("Pass mode: \"picked\" or \"all\".")
                 if (mode == CaptureMode.All) return@tool start(this, CaptureMode.All, emptySet(), replace = false)
                 val serial = serial()
-                if (settings().control == AgentControl.Off) return@tool Reply.Refused(PermissionGate.OFF)
+                gated(tool, serial, "go back to picked apps")?.let { return@tool it }
                 val c = registry.controller(serial) ?: return@tool missing(serial)
                 c.setAgentMode(tool, CaptureMode.Picked)
                 control(pickedMessage(c.agentState(), tool), tool, serial, "$serial · picked")
@@ -352,6 +370,7 @@ class AgentToolsImpl(
             ) {
                 val serial = serial()
                 if (!settings().clearAndSave) return@tool Reply.Refused(CLEAR_OFF)
+                gated(tool, serial, "clear its captured requests")?.let { return@tool it }
                 val c = registry.controller(serial) ?: return@tool missing(serial)
                 val r = c.clearAgentRows(tool)
                 if (r.kept) captures.setReadBaseline(tool, serial, r.lastId)
@@ -373,6 +392,7 @@ class AgentToolsImpl(
                 val serial = serial()
                 if (!settings().clearAndSave) return@tool Reply.Refused(CLEAR_OFF)
                 val filter = filter()
+                gated(tool, serial, "save the capture as a HAR file")?.let { return@tool it }
                 when (val r = captures.harExport(tool, serial, filter, appVersion)) {
                     is AgentError -> Reply.Error(r.message, "$serial · ${r.message.take(SUMMARY_CHARS)}")
                     is AgentResult.Ok -> {
@@ -395,6 +415,7 @@ class AgentToolsImpl(
         val serial = serial()
         if (settings().control == AgentControl.Off) return Reply.Refused(PermissionGate.OFF)
         val c = registry.controller(serial) ?: return missing(serial)
+        if (apps.size > MAX_APPS) throw BadArgs("At most $MAX_APPS apps a call.")
         val before = c.agentState()
         companionProblem(before, serial)?.let { return Reply.Error(it, "$serial · companion ${before.companion}") }
         val all = mode == CaptureMode.All
@@ -404,13 +425,16 @@ class AgentToolsImpl(
         }
         val mine = before.agentApps[tool].orEmpty()
         val newApps = if (replace) apps else mine + apps
-        val releasing = !all && newApps.all { it in mine } && mode == null
-        if (!releasing) {
-            val verb = if (all) "watch every app" else "start watching"
-            val named = if (all) null else (newApps - mine).ifEmpty { newApps }.sorted().joinToString(", ")
-            val g = gate.allowControl(tool, serial, verb, named)
-            if (g is Gate.Refused) return Reply.Refused(g.message)
+        if (newApps.size > MAX_WATCHED) throw BadArgs("At most $MAX_WATCHED apps in your watch list.")
+        // Every call asks the gate (a granted tool passes at once; Don't allow's minute is honoured): even an
+        // unchanged list may start a capture the user stopped.
+        val verb = when {
+            all -> "watch every app"
+            newApps.isEmpty() -> "stop watching its apps"
+            else -> "start watching"
         }
+        val named = if (all) null else namesForPrompt((newApps - mine).ifEmpty { newApps })
+        gated(tool, serial, verb, named)?.let { return it }
         if (all) {
             val g = gate.allowAllApps(tool, serial)
             if (g is Gate.Refused) return Reply.Refused(g.message)
@@ -441,6 +465,18 @@ class AgentToolsImpl(
             else -> newApps.sorted().joinToString(", ").ifEmpty { "no apps" }.take(SUMMARY_CHARS)
         }
         return control(message, tool, serial, summary)
+    }
+
+    /** The gate's refusal for [tool] doing [verb] (on [app]) on [serial], or null when it may. */
+    private suspend fun gated(tool: String, serial: String, verb: String, app: String? = null): Reply? =
+        (gate.allowControl(tool, serial, verb, app) as? Gate.Refused)?.let { Reply.Refused(it.message) }
+
+    /** Up to [PROMPT_NAMES] package names for the prompt, then "and N more"; null when none. */
+    private fun namesForPrompt(apps: Set<String>): String? {
+        if (apps.isEmpty()) return null
+        val sorted = apps.sorted()
+        val shown = sorted.take(PROMPT_NAMES).joinToString(", ")
+        return if (sorted.size > PROMPT_NAMES) "$shown and ${sorted.size - PROMPT_NAMES} more" else shown
     }
 
     /** Waits up to [settleMs] for a start to finish its checks, then returns the state. */
@@ -494,9 +530,14 @@ class AgentToolsImpl(
         val base = "$app-${now().format(STAMP)}"
         var path = dir.resolve("$base.har")
         var n = 2
-        while (Files.exists(path)) path = dir.resolve("$base-${n++}.har")
-        Files.writeString(path, json)
-        return path
+        while (true) {
+            try {
+                Files.writeString(path, json, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+                return path
+            } catch (_: FileAlreadyExistsException) {
+                path = dir.resolve("$base-${n++}.har")
+            }
+        }
     }
 
     private inline fun <reified T> ok(value: T, summary: String): Reply =
@@ -518,6 +559,17 @@ class AgentToolsImpl(
         )
 
         const val SETTLE_MS = 5_000L
+
+        /** Most apps one control call may name, and most in one tool's watch list. */
+        const val MAX_APPS = 20
+        const val MAX_WATCHED = 50
+
+        /** Package names the permission prompt names before "and N more". */
+        const val PROMPT_NAMES = 3
+
+        /** Android package syntax: two or more dot-separated parts, each starting with a letter. */
+        val PACKAGE = Regex("""^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$""")
+        private const val MAX_SERIAL_CHARS = 128
         private const val SETTLE_POLL_MS = 50L
         private const val SUMMARY_CHARS = 80
         private const val SERIAL = "serial"

@@ -160,7 +160,9 @@ fun NetworkConfirmDialog(controller: NetworkController) {
     if (controller.confirmHost != LocalNetworkHost.current) return
     val colors = MaterialTheme.colorScheme
     AlertDialog(
-        onDismissRequest = controller::dismissConfirm,
+        // Every answer names the question it was for: a late or double click on a question that has since been
+        // replaced (an agent's queued question takes the same spot) does nothing.
+        onDismissRequest = { controller.dismissConfirm(c) },
         title = { Text(c.title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -176,10 +178,11 @@ fun NetworkConfirmDialog(controller: NetworkController) {
         confirmButton = {
             Button(
                 onClick = {
+                    if (controller.confirm !== c) return@Button
                     when (c) {
                         is NetConfirm.OtherVpn -> controller.confirmOtherVpn()
-                        is NetConfirm.WholePhone -> controller.confirmWholePhone()
-                        is NetConfirm.AgentControl -> controller.allowAgentControl()
+                        is NetConfirm.WholePhone -> controller.confirmWholePhone(c)
+                        is NetConfirm.AgentControl -> controller.allowAgentControl(c)
                         NetConfirm.Uninstall -> controller.uninstall()
                         NetConfirm.Reinstall -> controller.reinstall()
                     }
@@ -187,7 +190,7 @@ fun NetworkConfirmDialog(controller: NetworkController) {
                 colors = if (c == NetConfirm.Uninstall) ButtonDefaults.buttonColors(colors.error, colors.onError) else ButtonDefaults.buttonColors(),
             ) { Text(c.action) }
         },
-        dismissButton = { TextButton(onClick = controller::dismissConfirm) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = { controller.dismissConfirm(c) }) { Text("Cancel") } },
     )
 }
 

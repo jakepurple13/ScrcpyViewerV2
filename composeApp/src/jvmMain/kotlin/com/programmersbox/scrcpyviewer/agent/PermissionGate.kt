@@ -27,7 +27,26 @@ object AgentLabels {
         "grok-cli" to "Grok CLI",
     )
 
-    fun label(tool: String): String = known[tool.trim().lowercase()] ?: tool
+    /** Longest label or tool id shown or logged. */
+    const val MAX_CHARS = 40
+
+    /** The friendly name for [tool], or [tool] made safe to show: no control or format characters, at most [MAX_CHARS]. */
+    fun label(tool: String): String = known[tool.trim().lowercase()] ?: clean(tool)
+
+    /**
+     * [raw] (an agent-supplied name) without control, format (bidi) or line characters, runs of spaces made one, cut
+     * at [MAX_CHARS]; blank gives "Unknown tool".
+     */
+    fun clean(raw: String): String {
+        val kept = raw.map { ch ->
+            when {
+                Character.isISOControl(ch) || ch == '\u2028' || ch == '\u2029' -> ' '
+                Character.getType(ch) == Character.FORMAT.toInt() -> null
+                else -> ch
+            }
+        }.filterNotNull().joinToString("").replace(Regex("\\s+"), " ").trim()
+        return kept.take(MAX_CHARS).trim().ifEmpty { "Unknown tool" }
+    }
 }
 
 /**
@@ -50,8 +69,16 @@ class PermissionGate(
 ) {
     private data class Key(val serial: String, val tool: String)
 
-    /** Tools allowed to control a mirror window, with the window's controller (a reopened window asks again). */
-    private val grants = ConcurrentHashMap<Key, WeakReference<NetworkController>>()
+    /**
+     * A tool's Allow: for this window's controller (a reopened window asks again) until the user presses Stop
+     * ([NetworkController.userStops] moves on).
+     */
+    private class Grant(val controller: WeakReference<NetworkController>, val userStops: Int) {
+        fun holds(c: NetworkController) = controller.get() === c && c.userStops == userStops
+    }
+
+    /** Tools allowed to control a mirror window. */
+    private val grants = ConcurrentHashMap<Key, Grant>()
 
     /** Until when (by [clock]) a tool is refused control, or All apps, on a device without asking. */
     private val denied = ConcurrentHashMap<Key, Long>()
@@ -62,7 +89,7 @@ class PermissionGate(
     /** True while [tool] holds an Ask me grant on [serial]'s open mirror window. */
     fun granted(serial: String, tool: String): Boolean {
         val c = registry.controller(serial) ?: return false
-        return grants[Key(serial, tool)]?.get() === c
+        return grants[Key(serial, tool)]?.holds(c) == true
     }
 
     /** May [tool] [action] (on [app]) on [serial]? Under Ask me this waits for the user's answer. */
@@ -76,7 +103,7 @@ class PermissionGate(
         val key = Key(serial, tool)
         return lock(key).withLock {
             val c = registry.controller(serial) ?: return@withLock Gate.Refused(noWindow(serial))
-            if (grants[key]?.get() === c) return@withLock Gate.Allowed
+            if (grants[key]?.holds(c) == true) return@withLock Gate.Allowed
             denied[key]?.let { until -> if (clock() < until) return@withLock Gate.Refused(deniedCopy(tool, serial)) }
             val answer = withTimeoutOrNull(answerTimeoutMs) { c.askAgentControl(AgentLabels.label(tool), action, app) }
             when (answer) {
@@ -87,7 +114,7 @@ class PermissionGate(
                 }
                 true -> {
                     denied.remove(key)
-                    grants[key] = WeakReference(c)
+                    grants[key] = Grant(WeakReference(c), c.userStops)
                     Gate.Allowed
                 }
             }

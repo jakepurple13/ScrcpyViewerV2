@@ -635,19 +635,26 @@ class NetworkController(
     suspend fun askAgentControl(tool: String, action: String, app: String?): Boolean? =
         askAgent(NetConfirm.AgentControl(tool, action, app, deviceName()))
 
-    /** The user's Allow on an agent's question showing now. */
-    fun allowAgentControl() {
-        answerAgent(true)
+    /**
+     * The user's Allow on the agent question [shown] (the instance the dialog composed). Ignored unless [shown] is
+     * still the question showing: a late or double click never answers a question that replaced it.
+     */
+    fun allowAgentControl(shown: NetConfirm) {
+        answerAgent(true, shown)
     }
 
-    /** The user's Don't allow on an agent's question showing now. */
-    fun denyAgentControl() {
-        answerAgent(false)
+    /** The user's Don't allow on the agent question [shown]; ignored unless it is still showing. */
+    fun denyAgentControl(shown: NetConfirm) {
+        answerAgent(false, shown)
     }
 
-    /** Answers the agent question showing now, if one is; false when the question showing is the user's own. */
-    private fun answerAgent(allow: Boolean): Boolean {
+    /**
+     * Answers the agent question [shown] when it is the one showing (the same instance); false when it isn't, or the
+     * question showing is the user's own.
+     */
+    private fun answerAgent(allow: Boolean, shown: NetConfirm): Boolean {
         val current = confirm ?: return false
+        if (current !== shown) return false
         val ask = agentAsks.firstOrNull { it.question === current } ?: return false
         agentAsks.remove(ask)
         confirm = null
@@ -747,8 +754,10 @@ class NetworkController(
     }
 
     /** The answer to [NetConfirm.WholePhone]: switches to All apps. */
-    fun confirmWholePhone() {
-        if (answerAgent(true)) return
+    fun confirmWholePhone(shown: NetConfirm? = confirm) {
+        // A click for a question that has since gone (or been replaced) does nothing.
+        if (shown == null || confirm !== shown) return
+        if (answerAgent(true, shown)) return
         confirm = null
         if (!tunnelAvailable) return notify(NO_TUNNEL)
         userMode = CaptureMode.All
@@ -867,8 +876,9 @@ class NetworkController(
         }
     }
 
-    fun dismissConfirm() {
-        if (answerAgent(false)) return
+    fun dismissConfirm(shown: NetConfirm? = confirm) {
+        if (shown == null || confirm !== shown) return
+        if (answerAgent(false, shown)) return
         confirm = null
     }
 
@@ -890,8 +900,22 @@ class NetworkController(
     fun stop() {
         applyMode(if (tunnelAvailable) userMode else CaptureMode.Picked)
         closeAllWindows()
+        // The user is in charge: every agent lets go of this phone and must ask again to start.
+        userStops++
+        if (_agentApps.value.isNotEmpty()) {
+            _agentApps.value = emptyMap()
+            watchedChanged()
+        }
         stopNow(StopReason.User)
     }
+
+    /**
+     * How many times the user pressed Stop in this window; agent grants made before a Stop no longer count
+     * ([com.programmersbox.scrcpyviewer.agent.PermissionGate]).
+     */
+    @Volatile
+    var userStops = 0
+        private set
 
     @OptIn(DelicateCoroutinesApi::class)
     private fun launchStart(checkVpn: Boolean, byUser: Boolean) {

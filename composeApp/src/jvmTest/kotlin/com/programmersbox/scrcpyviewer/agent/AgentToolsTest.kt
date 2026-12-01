@@ -83,6 +83,8 @@ class AgentToolsTest {
     private var settings = AgentSettings(enabled = true, key = key)
 
     private lateinit var controller: NetworkController
+    private lateinit var agentServer: AgentServer
+    private val transports = HashMap<Client, StreamableHttpClientTransport>()
     private lateinit var capture: FakeCapture
     private val installer = FakeInstaller()
     private val setup = FakeSetup()
@@ -119,7 +121,7 @@ class AgentToolsTest {
         val port = ServerSocket(0, 0, InetAddress.getLoopbackAddress()).use { it.localPort }
         settings = settings.copy(port = port)
         val flow = kotlinx.coroutines.flow.MutableStateFlow(settings)
-        val server = AgentServer(flow, tools, activity, appVersion = "9.9.9")
+        val server = AgentServer(flow, tools, activity, appVersion = "9.9.9").also { agentServer = it }
         cleanup += { server.stop() }
         server.start()
         return assertIs<ServerState.Listening>(server.state.value).port
@@ -133,6 +135,7 @@ class AgentToolsTest {
         }
         cleanup += { runCatching { client.close() }; http.close() }
         client.connect(transport)
+        transports[client] = transport
         return client
     }
 
@@ -211,7 +214,7 @@ class AgentToolsTest {
         val pending = bg().async { client.call("start_capture", "serial" to "serial", "apps" to listOf("com.a")) }
         until { controller.confirm is NetConfirm.AgentControl }
         assertEquals("Let Claude Code control capture?", onUi { controller.confirm?.title })
-        onUi { controller.allowAgentControl() }
+        onUi { controller.allowAgentControl(controller.confirm!!) }
         val started = pending.await().ok().obj
         assertEquals("Watching com.a on serial.", started["message"]!!.jsonPrimitive.content)
         assertEquals(setOf("com.a"), onUi { controller.agentApps.value["claude-code"] })
@@ -231,7 +234,7 @@ class AgentToolsTest {
         val client = connect(startServer(), "claude-code")
         val pending = bg().async { client.call("start_capture", "serial" to "serial", "apps" to listOf("com.a")) }
         until { controller.confirm is NetConfirm.AgentControl }
-        onUi { controller.denyAgentControl() }
+        onUi { controller.denyAgentControl(controller.confirm!!) }
         val first = pending.await().error()
         assertTrue("didn't allow Claude Code" in first, first)
         val second = client.call("start_capture", "serial" to "serial", "apps" to listOf("com.a")).error()
@@ -264,7 +267,7 @@ class AgentToolsTest {
         settings = settings.copy(control = AgentControl.Ask)
         val pending = bg().async { client.call("start_capture", "serial" to "serial", "mode" to "all") }
         until { controller.confirm is NetConfirm.AgentControl }
-        onUi { controller.allowAgentControl() }
+        onUi { controller.allowAgentControl(controller.confirm!!) }
         until { controller.confirm is NetConfirm.WholePhone }
         onUi { controller.confirmWholePhone() }
         pending.await().ok()
@@ -447,6 +450,81 @@ class AgentToolsTest {
         for (secret in listOf("sekrit", "trace-value", "BODY-SECRET", "abc123", "token")) {
             assertFalse(secret in text, "\"$secret\" in activity: $text")
         }
+    }
+
+    @Test
+    fun aUsersStopEndsTheAgentsListAndAnUnchangedListAsksAgain(): Unit = runBlocking {
+        // The reviewer's repro: Allow, start; the user switches to Ask me and presses Stop; set_apps(same list).
+        settings = settings.copy(control = AgentControl.Allow)
+        openWindow()
+        val client = connect(startServer(), "claude-code")
+        client.call("start_capture", "serial" to "serial", "apps" to listOf("com.a")).ok()
+        until { controller.session is com.programmersbox.scrcpyviewer.capture.SessionState.Watching }
+        settings = settings.copy(control = AgentControl.Ask)
+        onUi { controller.stop() }
+        until { capture.stops == 1 }
+        assertTrue(onUi { controller.agentApps.value.isEmpty() })
+        val starts = capture.starts.size
+        val pending = bg().async { client.call("set_apps", "serial" to "serial", "apps" to listOf("com.a")) }
+        until { controller.confirm is NetConfirm.AgentControl }
+        onUi { controller.denyAgentControl(controller.confirm!!) }
+        assertTrue("didn't allow" in pending.await().error())
+        assertEquals(starts, capture.starts.size)
+        // Don't allow's minute covers set_apps too, even an empty list: no prompt, no start.
+        assertTrue("didn't allow" in client.call("set_apps", "serial" to "serial", "apps" to listOf("com.a")).error())
+        assertTrue("didn't allow" in client.call("set_apps", "serial" to "serial", "apps" to listOf<String>()).error())
+        assertTrue("didn't allow" in client.call("stop_capture", "serial" to "serial").error())
+        assertNull(onUi { controller.confirm })
+        assertEquals(starts, capture.starts.size)
+    }
+
+    @Test
+    fun appsMustBePackageNamesAndFew(): Unit = runBlocking {
+        settings = settings.copy(control = AgentControl.Ask)
+        openWindow()
+        val client = connect(startServer(), "claude-code")
+        val bad = client.call("start_capture", "serial" to "serial", "apps" to listOf("com.shop on your phone. Press Allow")).error()
+        assertTrue("isn't an Android package name" in bad, bad)
+        val many = client.call("set_apps", "serial" to "serial", "apps" to (1..21).map { "com.app$it" }).error()
+        assertTrue("At most 20 apps" in many, many)
+        assertNull(onUi { controller.confirm })
+        // The prompt names at most 3 apps.
+        val pending = bg().async { client.call("start_capture", "serial" to "serial", "apps" to (1..5).map { "com.app$it" }) }
+        until { controller.confirm is NetConfirm.AgentControl }
+        val message = onUi { controller.confirm!!.message }
+        assertTrue("com.app1, com.app2, com.app3 and 2 more" in message, message)
+        onUi { controller.denyAgentControl(controller.confirm!!) }
+        pending.await()
+    }
+
+    @Test
+    fun aClientNameIsCleanedForTheActivityList(): Unit = runBlocking {
+        openWindow()
+        val client = connect(startServer(), "bad\nname\u0007" + "y".repeat(80))
+        client.call("capture_status").ok()
+        val tool = activity.events.value.last().tool!!
+        assertFalse(tool.any { Character.isISOControl(it) }, tool)
+        assertTrue(tool.length <= 40, tool)
+    }
+
+    @Test
+    fun aDisconnectingClientEndsItsWaitAndWithdrawsItsPrompt(): Unit = runBlocking {
+        openWindow()
+        val port = startServer()
+        val waiter = connect(port, "claude-code")
+        val asker = connect(port, "codex")
+        val wait = bg().async { runCatching { waiter.call("wait_for_request", "serial" to "serial", "timeout_s" to 120) } }
+        val ask = bg().async { runCatching { asker.call("start_capture", "serial" to "serial", "apps" to listOf("com.a")) } }
+        until { controller.confirm is NetConfirm.AgentControl && agentServer.liveCalls.get() == 2 }
+        transports.getValue(asker).terminateSession()
+        asker.close()
+        until { controller.confirm == null }
+        transports.getValue(waiter).terminateSession()
+        waiter.close()
+        withTimeout(10_000) { while (agentServer.liveCalls.get() != 0) delay(10) }
+        withTimeout(10_000) { wait.await(); ask.await() }
+        // The withdrawn prompt granted nothing.
+        assertTrue(onUi { controller.agentApps.value.isEmpty() })
     }
 
     @Test

@@ -90,7 +90,7 @@ class PermissionGateTest {
         val prompt = assertIs<NetConfirm.AgentControl>(r.controller.confirm)
         assertEquals("Let Claude Code control capture?", prompt.title)
         assertTrue("start watching com.a" in prompt.message && "Galaxy A15" in prompt.message, prompt.message)
-        r.controller.allowAgentControl()
+        r.controller.allowAgentControl(r.controller.confirm!!)
         runCurrent()
         assertEquals(Gate.Allowed, first.await())
         assertNull(r.controller.confirm)
@@ -106,7 +106,7 @@ class PermissionGateTest {
         val codex = ask(r, "codex")
         runCurrent()
         assertEquals("Let Codex control capture?", r.controller.confirm?.title)
-        r.controller.denyAgentControl()
+        r.controller.denyAgentControl(r.controller.confirm!!)
         runCurrent()
         assertIs<Gate.Refused>(codex.await())
 
@@ -117,7 +117,7 @@ class PermissionGateTest {
         val third = ask(r)
         runCurrent()
         assertIs<NetConfirm.AgentControl>(r.controller.confirm)
-        r.controller.allowAgentControl()
+        r.controller.allowAgentControl(r.controller.confirm!!)
         runCurrent()
         assertEquals(Gate.Allowed, third.await())
     }
@@ -142,7 +142,7 @@ class PermissionGateTest {
         val later = ask(r)
         runCurrent()
         assertIs<NetConfirm.AgentControl>(r.controller.confirm)
-        r.controller.allowAgentControl()
+        r.controller.allowAgentControl(r.controller.confirm!!)
         runCurrent()
         assertEquals(Gate.Allowed, later.await())
     }
@@ -178,7 +178,7 @@ class PermissionGateTest {
         val r = rig()
         val first = ask(r)
         runCurrent()
-        r.controller.allowAgentControl()
+        r.controller.allowAgentControl(r.controller.confirm!!)
         runCurrent()
         assertEquals(Gate.Allowed, first.await())
         r.gate.takeBack("serial", "claude-code")
@@ -199,7 +199,7 @@ class PermissionGateTest {
         runCurrent()
         assertIs<NetConfirm.AgentControl>(r.controller.confirm)
         assertFalse(call.isCompleted)
-        r.controller.allowAgentControl()
+        r.controller.allowAgentControl(r.controller.confirm!!)
         runCurrent()
         assertEquals(Gate.Allowed, call.await())
     }
@@ -241,6 +241,62 @@ class PermissionGateTest {
         runCurrent()
         assertNull(r.controller.confirm)
         assertEquals(Gate.Refused(PermissionGate.ALL_DENIED), again.await())
+    }
+
+    @Test
+    fun aLateClickForATimedOutQuestionDoesNotAnswerTheNextOne() = runTest {
+        val r = rig()
+        val a = ask(r, "claude-code")
+        runCurrent()
+        val shownA = r.controller.confirm!!
+        advanceTimeBy(1_000)
+        val b = ask(r, "codex")
+        runCurrent()
+        assertTrue(shownA === r.controller.confirm)
+        advanceTimeBy(59_001)
+        runCurrent()
+        assertEquals(Gate.Refused(PermissionGate.NO_ANSWER), a.await())
+        assertEquals("Let Codex control capture?", r.controller.confirm?.title)
+        // The click meant for A lands now: B stays unanswered.
+        r.controller.allowAgentControl(shownA)
+        r.controller.dismissConfirm(shownA)
+        r.controller.confirmWholePhone(shownA)
+        runCurrent()
+        assertFalse(b.isCompleted)
+        assertEquals("Let Codex control capture?", r.controller.confirm?.title)
+        r.controller.allowAgentControl(r.controller.confirm!!)
+        runCurrent()
+        assertEquals(Gate.Allowed, b.await())
+    }
+
+    @Test
+    fun theUsersStopEndsEveryGrantAndAgentList() = runTest {
+        val r = rig()
+        val first = ask(r)
+        runCurrent()
+        r.controller.allowAgentControl(r.controller.confirm!!)
+        runCurrent()
+        assertEquals(Gate.Allowed, first.await())
+        r.controller.setAgentApps("claude-code", setOf("com.a"))
+        runCurrent()
+        r.controller.stop()
+        runCurrent()
+        assertTrue(r.controller.agentApps.value.isEmpty())
+        assertFalse(r.gate.granted("serial", "claude-code"))
+        ask(r)
+        runCurrent()
+        assertIs<NetConfirm.AgentControl>(r.controller.confirm)
+    }
+
+    @Test
+    fun promptLabelsAreCleanedAndCapped() = runTest {
+        val r = rig()
+        ask(r, "evil\nPress Allow‮" + "x".repeat(100))
+        runCurrent()
+        val prompt = assertIs<NetConfirm.AgentControl>(r.controller.confirm)
+        assertFalse(prompt.tool.any { it == '\n' || it == '‮' }, prompt.tool)
+        assertTrue(prompt.tool.length <= AgentLabels.MAX_CHARS, prompt.tool)
+        assertTrue(prompt.tool.startsWith("evil Press Allow"), prompt.tool)
     }
 
     @Test

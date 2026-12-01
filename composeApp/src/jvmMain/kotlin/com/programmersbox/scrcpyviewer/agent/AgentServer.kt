@@ -44,6 +44,7 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 /** The agent server's listening state, for Settings' status line. */
 sealed interface ServerState {
@@ -70,7 +71,13 @@ class AgentSessionContext internal constructor(private val activity: AgentActivi
     @Volatile
     internal var clientName: String? = null
 
-    val toolName: String get() = clientName?.takeIf { it.isNotBlank() } ?: UNKNOWN_TOOL
+    /** The client's name made safe to show and log ([AgentLabels.clean]): no control characters, at most 40. */
+    val toolName: String get() = clientName?.let(AgentLabels::clean)?.takeIf { it.isNotBlank() } ?: UNKNOWN_TOOL
+
+    /** Tool calls running for this session; ended when the session closes (the client went away). */
+    internal val calls: MutableSet<Job> = ConcurrentHashMap.newKeySet()
+
+    internal fun cancelCalls() = calls.toList().forEach { it.cancel() }
 
     /** Logs a call; [summary] must be short and never hold a secret or a body. */
     fun record(call: String, summary: String, refused: Boolean = false) =
@@ -121,6 +128,9 @@ class AgentServer(
     val sessions: StateFlow<List<AgentSession>> = _sessions.asStateFlow()
 
     private val lock = Mutex()
+
+    /** Tool calls running now, across sessions; for tests. */
+    internal val liveCalls = AtomicInteger()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** The running engine and its per-session MCP servers; null while off. Written under [lock]; read from any thread. */
@@ -301,11 +311,16 @@ class AgentServer(
                 _sessions.update { list -> list.filterNot { it.id == entry.id } + entry }
             }
             session.onClose {
+                // A pending wait or Ask me prompt ends with its client; the prompt is withdrawn.
+                context.cancelCalls()
                 servers -= server
                 _sessions.update { list -> list.filterNot { it.id == session.sessionId } }
             }
         }
-        server.onClose { servers -= server }
+        server.onClose {
+            context.cancelCalls()
+            servers -= server
+        }
         return server
     }
 
@@ -317,7 +332,17 @@ class AgentServer(
                 val id = context.sessionId
                 val now = clock()
                 _sessions.update { list -> list.map { if (it.id == id) it.copy(lastCallAt = now) else it } }
-                withContext(toolDispatcher) { registered.handler(this@addTool, request) }
+                withContext(toolDispatcher) {
+                    val job = coroutineContext[Job]
+                    if (job != null) context.calls += job
+                    liveCalls.incrementAndGet()
+                    try {
+                        registered.handler(this@addTool, request)
+                    } finally {
+                        liveCalls.decrementAndGet()
+                        if (job != null) context.calls -= job
+                    }
+                }
             }
         }
     }
