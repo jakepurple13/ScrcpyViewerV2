@@ -493,6 +493,12 @@ fun mosquittoPub(e: Exchange, packet: MqttPacket): String {
     }
     val user = connect?.username
     if (user != null) comments.append("# password not included\n")
+    // MQTT 5 topic alias set before the capture saw it: the PUBLISH carries no topic of its own.
+    val topic = packet.topic?.takeIf { it.isNotEmpty() } ?: "TOPIC".also {
+        val alias = packet.properties["Topic Alias"]
+        comments.append(if (alias != null) "# topic alias $alias: " else "# ")
+            .append("its topic was not captured; put the topic in -t\n")
+    }
 
     val tap = packet.payload
     val payload: String = when {
@@ -509,7 +515,7 @@ fun mosquittoPub(e: Exchange, packet: MqttPacket): String {
         }
     }
     val cmd = StringBuilder("mosquitto_pub -h ").append(bashQuote(e.host)).append(" -p ").append(port)
-        .append(" -t ").append(bashQuote(packet.topic.orEmpty()))
+        .append(" -t ").append(bashQuote(topic))
         .append(" -q ").append((packet.qos ?: 0).coerceIn(0, 2))
     if (packet.retain == true) cmd.append(" -r")
     cmd.append(" -V ").append(version)

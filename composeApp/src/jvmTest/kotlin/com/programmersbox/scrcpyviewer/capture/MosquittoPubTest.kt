@@ -49,6 +49,17 @@ class MosquittoPubTest {
     }
 
     @Test
+    fun anUnresolvedTopicAliasSaysSoInsteadOfAnEmptyTopic() {
+        // MQTT 5: the PUBLISH names its topic by an alias set before the capture saw it.
+        val aliased = publish("", "on".toByteArray()).copy(properties = mapOf("Topic Alias" to "3"))
+        assertEquals(
+            "# topic alias 3: its topic was not captured; put the topic in -t\n" +
+                "mosquitto_pub -h 'broker.example.com' -p 1883 -t 'TOPIC' -q 0 -V mqttv5 \\\n  -m 'on'",
+            mosquittoPub(conn(level = 5), aliased),
+        )
+    }
+
+    @Test
     fun quotesQuoteNewlineDollarAndUnicode() {
         val cmd = mosquittoPub(conn(), publish("it's/\$SYS/ü", "a'b\nc \$HOME `id` ☃".toByteArray()))
         assertEquals(
