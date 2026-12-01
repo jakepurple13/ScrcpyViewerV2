@@ -139,9 +139,12 @@ sealed interface NetConfirm {
     /** The dismiss button's label. */
     val dismiss: String get() = "Cancel"
 
-    /** Switching to All apps: every app's traffic goes through this computer. Asked on each switch. */
-    data class WholePhone(val device: String) : NetConfirm {
-        override val title: String get() = "Watch every app?"
+    /**
+     * Switching to All apps: every app's traffic goes through this computer. Asked on each switch. [tool] (its friendly
+     * name) when an AI agent asks: the question names it, and dismissing is Don't allow (a minute's refusal).
+     */
+    data class WholePhone(val device: String, val tool: String? = null) : NetConfirm {
+        override val title: String get() = if (tool != null) "Let $tool watch every app?" else "Watch every app?"
         override val message: String
             get() = "Every app on $device sends its traffic through this computer while watching."
         override val bullets: List<String>
@@ -151,6 +154,7 @@ sealed interface NetConfirm {
                 "Nothing leaves this computer.",
             )
         override val action: String get() = "Watch all apps"
+        override val dismiss: String get() = if (tool != null) "Don't allow" else "Cancel"
     }
 
     /** Another app's VPN is on; capture would turn it off for the whole phone. */
@@ -752,8 +756,8 @@ class NetworkController(
         }
     }
 
-    /** [askAgent] with the "Watch every app?" question for this phone. */
-    suspend fun askAgentWholePhone(): AgentAnswer = askAgent(NetConfirm.WholePhone(deviceName()))
+    /** [askAgent] with "Let [tool] watch every app?" for this phone. */
+    suspend fun askAgentWholePhone(tool: String): AgentAnswer = askAgent(NetConfirm.WholePhone(deviceName(), tool))
 
     /** [askAgent] with "Let [tool] control capture?" for this phone. */
     suspend fun askAgentControl(tool: String, action: String, app: String?): AgentAnswer =

@@ -174,7 +174,7 @@ class PermissionGate(
     /** "Watch every app?" in [c]'s window, unless refused in the last [DENY_MS]. Under the lock. */
     private suspend fun askWholePhone(key: Key, c: NetworkController, serial: String): Gate {
         deniedAll[key]?.let { until -> if (clock() < until) return Gate.Refused(ALL_DENIED) }
-        return when (withTimeoutOrNull(answerTimeoutMs) { c.askAgentWholePhone() }) {
+        return when (withTimeoutOrNull(answerTimeoutMs) { c.askAgentWholePhone(AgentLabels.label(key.tool)) }) {
             null, AgentAnswer.Closed -> unanswered(c, serial)
             AgentAnswer.Dismissed -> Gate.Refused(DISMISSED)
             AgentAnswer.Denied -> {
@@ -203,11 +203,16 @@ class PermissionGate(
         grants.remove(Key(serial, tool))
     }
 
-    /** [serial]'s mirror window closed: every grant and refusal on it ends. */
+    init {
+        registry.onClosed(::onWindowClosed)
+    }
+
+    /** [serial]'s mirror window closed: every grant and refusal on it ends, and its idle locks go. */
     fun onWindowClosed(serial: String) {
         grants.keys.removeIf { it.serial == serial }
         denied.keys.removeIf { it.serial == serial }
         deniedAll.keys.removeIf { it.serial == serial }
+        locks.entries.removeIf { (key, lock) -> key.serial == serial && !lock.isLocked }
     }
 
     private fun lock(key: Key): Mutex = locks.computeIfAbsent(key) { Mutex() }

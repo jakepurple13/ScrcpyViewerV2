@@ -289,6 +289,30 @@ class AgentAccessSettingsTest {
     }
 
     @Test
+    fun aBurstOfCallsStampsSessionsInSettingsAFewTimes() {
+        val access = FakeAccess()
+        val vm = vm(access)
+        val seen = mutableListOf<Instant?>()
+        val job = kotlinx.coroutines.CoroutineScope(Dispatchers.Default).launch {
+            vm.state.collect { s ->
+                val last = s.agent.sessions.singleOrNull()?.lastCallAt
+                if (seen.lastOrNull() != last) seen += last
+            }
+        }
+        try {
+            val t = Instant.parse("2026-12-01T10:00:00Z")
+            repeat(1000) { i ->
+                access.sessions.value = listOf(AgentSession("s1", "codex", t, lastCallAt = t.plusMillis(i + 1L)))
+            }
+            vm.state.await { it.agent.sessions.singleOrNull()?.lastCallAt == t.plusMillis(1000) }
+            // Each call stamps the session; Settings redraws at most every 250 ms, not per call.
+            assertTrue(seen.size <= 6, "state updates for 1,000 calls: ${seen.size}")
+        } finally {
+            job.cancel()
+        }
+    }
+
+    @Test
     fun uiStateNeverPrintsTheKey() {
         val key = "sv_abcdefghijklmnopqrstuvwxyz3f9a"
         val state = SettingsUiState(settings = Settings(agent = AgentSettings(key = key)), agent = AgentUiState(snippet = "Bearer $key"))

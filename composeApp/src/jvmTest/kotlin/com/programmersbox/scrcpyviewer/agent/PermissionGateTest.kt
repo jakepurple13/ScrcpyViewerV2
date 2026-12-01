@@ -148,6 +148,25 @@ class PermissionGateTest {
     }
 
     @Test
+    fun closingTheWindowEndsItsRefusals() = runTest {
+        val r = rig()
+        val first = ask(r)
+        runCurrent()
+        r.controller.denyAgentControl(r.controller.confirm!!)
+        runCurrent()
+        assertIs<Gate.Refused>(first.await())
+        // The window closed and a new one opened within the minute: the refusal went with the old window.
+        r.open()
+        runCurrent()
+        val again = ask(r)
+        runCurrent()
+        assertIs<NetConfirm.AgentControl>(r.controller.confirm)
+        r.controller.allowAgentControl(r.controller.confirm!!)
+        runCurrent()
+        assertEquals(Gate.Allowed, again.await())
+    }
+
+    @Test
     fun noAnswerInAMinuteRefusesAndTakesThePromptAway() = runTest {
         val r = rig()
         val call = ask(r)
@@ -223,7 +242,12 @@ class PermissionGateTest {
         val r = rig(AgentSettings(enabled = true, control = AgentControl.Ask, allApps = true))
         val call = async { r.gate.allowAllApps("claude-code", "serial") }
         runCurrent()
-        assertEquals(NetConfirm.WholePhone("Galaxy A15"), r.controller.confirm)
+        val ask = assertIs<NetConfirm.WholePhone>(r.controller.confirm)
+        assertEquals(NetConfirm.WholePhone("Galaxy A15", tool = "Claude Code"), ask)
+        // The agent's question names it, and its dismiss button says what it does (a minute's refusal).
+        assertEquals("Let Claude Code watch every app?", ask.title)
+        assertEquals("Don't allow", ask.dismiss)
+        assertEquals("Cancel", NetConfirm.WholePhone("Galaxy A15").dismiss)
         r.controller.confirmWholePhone()
         runCurrent()
         assertEquals(Gate.Allowed, call.await())
@@ -266,7 +290,7 @@ class PermissionGateTest {
         // Holding a grant, the next All apps still asks "Watch every app?".
         val again = async { r.gate.allowAllAppsControl("claude-code", "serial") }
         runCurrent()
-        assertEquals(NetConfirm.WholePhone("Galaxy A15"), r.controller.confirm)
+        assertEquals(NetConfirm.WholePhone("Galaxy A15", tool = "Claude Code"), r.controller.confirm)
         r.controller.dismissConfirm()
         runCurrent()
         assertEquals(Gate.Refused(PermissionGate.ALL_DENIED), again.await())

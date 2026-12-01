@@ -430,6 +430,11 @@ class AgentToolsImpl(
             return control(message, tool, serial, "$serial · " + names.ifEmpty { "no apps" }.take(SUMMARY_CHARS))
         }
         if (settings().control == AgentControl.Off) return Reply.Refused(PermissionGate.OFF)
+        if (replace && mode == null && apps.isEmpty() && mine.isEmpty()) {
+            // Nothing to let go of: no prompt for a no-op (a tool in its Don't allow minute is still refused).
+            gate.blocked(tool, serial)?.let { return Reply.Refused(it.message) }
+            return control("You watch no apps on $serial now.", tool, serial, "$serial · no apps")
+        }
         // Read before the gate: a Take back or Stop while this call waits drops its change.
         val epoch = c.agentEpoch(tool)
         companionProblem(before, serial)?.let { return Reply.Error(it, "$serial · companion ${before.companion}") }

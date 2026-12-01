@@ -554,6 +554,16 @@ class AgentToolsTest {
     }
 
     @Test
+    fun emptyAppsWithNothingWatchedIsANoOpWithoutAPrompt(): Unit = runBlocking {
+        openWindow()
+        val client = connect(startServer(), "claude-code")
+        val reply = client.call("set_apps", "serial" to "serial", "apps" to listOf<String>()).ok().obj
+        assertEquals("You watch no apps on serial now.", reply["message"]!!.jsonPrimitive.content)
+        assertNull(onUi { controller.confirm })
+        assertTrue(capture.starts.isEmpty())
+    }
+
+    @Test
     fun aUsersStopEndsTheAgentsListAndAnUnchangedListAsksAgain(): Unit = runBlocking {
         // The reviewer's repro: Allow, start; the user switches to Ask me and presses Stop; set_apps(same list).
         settings = settings.copy(control = AgentControl.Allow)

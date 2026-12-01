@@ -112,7 +112,7 @@ data class AgentUiState(
             "snippet=${if (snippet.isEmpty()) "\"\"" else "***"}, addResult=$addResult)"
 }
 
-/** Activity reaches Settings at most this often: a client looping on a wrong key can't redraw it per call. */
+/** Activity (and session stamps) reach Settings at most this often: a client looping on a wrong key can't redraw it per call. */
 internal const val ACTIVITY_UPDATE_MS = 250L
 
 /** [this] with its first value at once, then the latest at most every [ms]. */
@@ -192,7 +192,9 @@ class SettingsViewModel(
     private val agentConfigLock = Mutex()
 
     private val agentState: Flow<AgentUiState> = combine(
-        agent.state, agent.sessions, agent.activity.throttleLatest(ACTIVITY_UPDATE_MS), agentTools, agentSnippet,
+        // Sessions too: every call stamps its session's last call.
+        agent.state, agent.sessions.throttleLatest(ACTIVITY_UPDATE_MS), agent.activity.throttleLatest(ACTIVITY_UPDATE_MS),
+        agentTools, agentSnippet,
     ) { server, sessions, activity, tools, snippet ->
         AgentUiState(server, sessions, activity, tools, snippet)
     }.combine(agentAddResult) { s, r -> s.copy(addResult = r) }

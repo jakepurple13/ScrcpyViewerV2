@@ -64,6 +64,11 @@ class AgentCaptures(
     private val epochs = WeakHashMap<NetworkController, Long>()
     private var nextEpoch = 1L
 
+    init {
+        // A closed window's baselines can never apply again (a reopened window is another epoch).
+        registry.onClosed { serial -> baselines.keys.removeIf { it.endsWith("\u0000$serial") } }
+    }
+
     private fun epochOf(c: NetworkController): Long = synchronized(epochs) { epochs.getOrPut(c) { nextEpoch++ } }
 
     /**
