@@ -1,6 +1,6 @@
 # AI agent access to network captures (MCP server) — design
 
-Date: 2026-12-01. Status: draft for the user's approval.
+Date: 2026-12-01. Status: approved by the user 2026-12-01.
 Builds on: Network tab phase 1 (#108) and full tunnel (#110). Mockup: https://claude.ai/artifact/Bt256f7JFyzZwgWB1jy7s5
 
 ## 1. Intent
@@ -44,7 +44,8 @@ The agent reads what the Network tab captures and, if the user allows it, starts
     **Ask me**; Watch every app (All apps) switch, agents may be allowed it; Clear and save captures switch;
   - Privacy: Hide secrets (on) with an editable list of header and query names; largest body an agent reads
     16 / 64 / 256 KB (default 64 KB);
-  - Connection: Fixed port / Any free port; Access key with Copy and New key;
+  - Connection: Port (number, default 47321, editable) with "Use a free port if this one is taken" (default on) —
+    replaces the mockup's Fixed/Any free segmented control; Access key with Copy and New key;
   - Recent agent activity list with Disconnect all.
 - Mirror window: an "Ask me" prompt and an agent banner with "Take back".
 - Agent-watched apps are a **separate list** joined to what's captured; the user's windows, filters and picked apps
@@ -67,8 +68,12 @@ The agent reads what the Network tab captures and, if the user allows it, starts
 
 ### 5.1 Server
 - Ktor server (CIO engine) bound to `127.0.0.1` only, started when the switch is on and stopped when it's off or the
-  app quits. Fixed port default 47321; when taken, fall back to a free port and say so in the status line (the
-  installed tool configs then need "Update"). "Any free port" picks one each start.
+  app quits.
+- Port (user decision 2026-12-01): a number field, default **47321**, editable (1024–65535, validated; applying a
+  change restarts the server). A switch **"Use a free port if this one is taken"** (default **on**):
+  - on: when the port is taken, listen on a free port and say so in the status line ("47321 was taken; listening on
+    52011"); tool entries show "Update";
+  - off: don't start; the status line says "Port 47321 is in use by another app. Pick another port." with the field.
 - MCP endpoint `/mcp` (Streamable HTTP, SDK's Ktor integration).
 - Every request must carry `Authorization: Bearer <key>`; wrong or missing key → 401, logged in the activity list as
   "Refused (wrong key)" without the key. The key is random (≥ 32 bytes, base64url, prefix `sv_`), stored with the
