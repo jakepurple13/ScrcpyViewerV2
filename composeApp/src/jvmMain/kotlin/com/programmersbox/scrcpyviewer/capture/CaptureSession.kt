@@ -17,6 +17,7 @@ import com.programmersbox.scrcpyviewer.capture.protocol.companionVersionCode
 import com.programmersbox.scrcpyviewer.capture.protocol.RelayAck
 import com.programmersbox.scrcpyviewer.capture.protocol.RelayHandshake
 import com.programmersbox.scrcpyviewer.capture.protocol.RelayHeaderV3
+import com.programmersbox.scrcpyviewer.capture.protocol.StatusReason
 import com.programmersbox.scrcpyviewer.capture.protocol.readRelayHandshake
 import com.programmersbox.scrcpyviewer.capture.protocol.writeRelayAck
 import com.programmersbox.scrcpyviewer.capture.protocol.writeControl
@@ -227,8 +228,8 @@ class CaptureSession(
         /** The mode [setMode] asked for last; sent once it stops changing for [debounceMs]. */
         @Volatile var wantedMode: CaptureMode = mode
 
-        /** The mode the phone last said its VPN is set up for (a Watching status); null until it says. */
-        @Volatile var phoneMode: CaptureMode? = null
+        /** The mode the phone's VPN may be set up for: see [PhoneModeTracker]. */
+        val phoneMode = PhoneModeTracker()
         var modeDebounce: Job? = null
 
         /**
@@ -313,6 +314,7 @@ class CaptureSession(
         withContext(Dispatchers.IO) {
             synchronized(r) {
                 r.mode = r.wantedMode
+                r.phoneMode.sent(r.mode)
                 r.send(startMessage(r))
                 r.startSent = true
             }
@@ -371,6 +373,8 @@ class CaptureSession(
         synchronized(r) {
             if (!r.startSent || r.wantedMode == r.mode) return
             r.mode = r.wantedMode
+            // Before it goes out: a flow of the All window can reach the relay before the phone confirms it.
+            r.phoneMode.sent(r.mode)
             try {
                 // Start, not Update: the phone re-establishes its VPN for the new mode, keeping this run's token.
                 r.send(startMessage(r))
@@ -452,7 +456,7 @@ class CaptureSession(
             !tunnelUidAllowed(header.uid, r.mode, r.packages, _packageUids.value) -> "unwatched uid ${header.uid}"
             else -> null
         }
-        if (refusal == null) return router.route(header, socket, anyApp = mayBeAnyApp(r.mode, r.wantedMode, r.phoneMode))
+        if (refusal == null) return router.route(header, socket, anyApp = mayBeAnyApp(r.mode, r.wantedMode, r.phoneMode.mode))
         // Only the reason: never traffic content or the destination.
         refusalLog.refused("Refused a tunneled connection: $refusal")
         _refused.update { it + 1 }
@@ -477,7 +481,8 @@ class CaptureSession(
                     // Every status says it; an Error to an All apps Start comes with false.
                     _tunnelAvailable.value = m.tunnelAvailable
                     _privateDns.value = m.privateDns
-                    m.mode?.let { r.phoneMode = it }
+                    if (m.state == "Watching") m.mode?.let(r.phoneMode::confirmed)
+                    if (m.state == "Error") r.phoneMode.refused()
                     when (m.state) {
                         "Watching" -> if (!r.ending.get()) {
                             r.acked = true
@@ -496,7 +501,12 @@ class CaptureSession(
                                 sendModeStart(r)
                             }
                         } else {
-                            end(r, SessionState.Failed("The capture app could not start its VPN"), sendStop = true)
+                            val why = when (m.reason) {
+                                StatusReason.TUNNEL_STOP_TIMEOUT -> APP_STOPPED_TUNNEL_HUNG
+                                StatusReason.TUNNEL_START_TIMEOUT -> TUNNEL_START_TIMEOUT
+                                else -> "The capture app could not start its VPN"
+                            }
+                            end(r, SessionState.Failed(why), sendStop = true)
                         }
                         else -> Unit
                     }
@@ -638,6 +648,13 @@ class CaptureSession(
         const val NOT_INSTALLED = "The app to watch isn't installed on the phone any more"
         const val ADB_SETUP_MS = 10_000L
         const val PHONE_STOPPED = "The phone stopped capture"
+
+        /** The companion's tunnel hung on stop; it closed its VPN (and its process) to give the phone its network back. */
+        const val APP_STOPPED_TUNNEL_HUNG =
+            "The capture app stopped: its network tunnel stopped responding, so it closed to restore the phone's network"
+
+        /** The companion's tunnel did not start within its bound; its VPN is closed. */
+        const val TUNNEL_START_TIMEOUT = "The capture app's network tunnel didn't start in time. Try again."
         internal const val UNSUPPORTED_RELAY_REFUSAL = "Refused a relayed connection: an unsupported relay version"
     }
 }
@@ -737,6 +754,46 @@ internal fun relayUidAllowed(uid: Int, watched: Set<String>, byUid: Map<Int, Lis
     if (byUid.isEmpty()) return true
     val packages = byUid[uid] ?: byUid.entries.firstOrNull { it.key % 100_000 == uid % 100_000 }?.value ?: return false
     return packages.any { it in watched }
+}
+
+/**
+ * The mode the phone's VPN may be set up for, as far as the desktop knows: the most permissive one in flight. A Start
+ * in All apps raises it to All as it goes out. A Picked confirmation lowers it only once the phone has confirmed every
+ * All apps Start sent before it: a Picked status that comes earlier is stale (the phone sent it before applying the
+ * All Start), and trusting it would stamp flows of the All window as a picked app's. Null until a Start or a status.
+ */
+internal class PhoneModeTracker {
+    @Volatile
+    var mode: CaptureMode? = null
+        private set
+
+    /** All apps Starts the phone has not confirmed yet. */
+    private var allInFlight = 0
+
+    @Synchronized
+    fun sent(m: CaptureMode) {
+        if (m == CaptureMode.All) {
+            allInFlight++
+            mode = CaptureMode.All
+        }
+    }
+
+    /** A Watching status for [m]. */
+    @Synchronized
+    fun confirmed(m: CaptureMode) {
+        if (m == CaptureMode.All) {
+            if (allInFlight > 0) allInFlight--
+            mode = CaptureMode.All
+        } else if (allInFlight == 0) {
+            mode = m
+        }
+    }
+
+    /** An Error status: the phone will not confirm the Starts in flight. The mode stays until it confirms one. */
+    @Synchronized
+    fun refused() {
+        allInFlight = 0
+    }
 }
 
 /**

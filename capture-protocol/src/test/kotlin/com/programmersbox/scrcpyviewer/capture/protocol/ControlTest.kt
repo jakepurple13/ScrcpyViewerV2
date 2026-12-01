@@ -57,6 +57,14 @@ class ControlTest {
     }
 
     @Test
+    fun anErrorStatusCarriesItsReason() {
+        val st = ControlMessage.Status("Error", emptyList(), emptyMap(), reason = StatusReason.TUNNEL_STOP_TIMEOUT)
+        assertEquals(st, readControl(ByteArrayInputStream(encode(st))))
+        assertEquals("TunnelStopTimeout", StatusReason.TUNNEL_STOP_TIMEOUT)
+        assertEquals("TunnelStartTimeout", StatusReason.TUNNEL_START_TIMEOUT)
+    }
+
+    @Test
     fun oldJsonDecodesWithDefaults() {
         val start = readControl(ByteArrayInputStream("""{"type":"Start","packages":["p"],"computerName":"c","token":"t"}
 """.toByteArray()))
@@ -70,6 +78,7 @@ class ControlTest {
         assertNull(st.privateDns)
         assertEquals(true, st.tunnelAvailable)
         assertNull(st.mode)
+        assertNull(st.reason)
     }
 
     @Test

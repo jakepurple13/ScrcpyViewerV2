@@ -12,6 +12,7 @@ import com.programmersbox.scrcpyviewer.capture.protocol.Destination
 import com.programmersbox.scrcpyviewer.capture.protocol.Proto
 import com.programmersbox.scrcpyviewer.capture.protocol.RelayAck
 import com.programmersbox.scrcpyviewer.capture.protocol.RelayHeaderV3
+import com.programmersbox.scrcpyviewer.capture.protocol.StatusReason
 import com.programmersbox.scrcpyviewer.capture.protocol.UidReason
 import com.programmersbox.scrcpyviewer.capture.protocol.readRelayAck
 import com.programmersbox.scrcpyviewer.capture.protocol.readControl
@@ -286,6 +287,31 @@ class CaptureSessionTest {
         assertIs<SessionState.Failed>(failed)
         assertTrue("VPN" in failed.message, failed.message)
         waitFor("reverse removed") { log.lines.any { it.startsWith("adb -s R5CX reverse --remove tcp:8898") } }
+    }
+
+    @Test
+    fun aHungTunnelSaysTheCaptureAppStopped() {
+        val companion = FakeCompanion()
+        val session = session(companion)
+        runBlocking { session.start(setOf("com.android.chrome"), "Mac") }
+        session.awaitState { it is SessionState.Watching }
+        companion.send(
+            ControlMessage.Status("Error", listOf("com.android.chrome"), emptyMap(), reason = StatusReason.TUNNEL_STOP_TIMEOUT),
+        )
+        val failed = assertIs<SessionState.Failed>(session.awaitState { it is SessionState.Failed })
+        assertTrue(failed.message.startsWith("The capture app stopped"), failed.message)
+    }
+
+    @Test
+    fun aTunnelThatWouldNotStartSaysSo() {
+        val companion = FakeCompanion(onStart = {
+            ControlMessage.Status("Error", it.packages, emptyMap(), reason = StatusReason.TUNNEL_START_TIMEOUT)
+        })
+        val session = session(companion)
+        runBlocking { session.start(setOf("com.android.chrome"), "Mac") }
+        val failed = assertIs<SessionState.Failed>(session.awaitState { it is SessionState.Failed })
+        assertEquals(CaptureSession.TUNNEL_START_TIMEOUT, failed.message)
+        assertTrue("didn't start" in failed.message, failed.message)
     }
 
     @Test
@@ -838,5 +864,47 @@ class CaptureSessionTest {
         assertEquals(listOf(CaptureMode.All, CaptureMode.Picked), starts.map { it.mode })
         assertEquals(listOf("com.android.chrome"), starts.last().packages)
         assertEquals(starts.first().token, starts.last().token, "the same run keeps its token")
+    }
+
+    @Test
+    fun aFastPickedAllPickedSwitchKeepsFlowsOfTheAllWindowAnyApp() {
+        val (echo, _) = echoServer()
+        val startsSeen = AtomicInteger()
+        // The phone answers only the first Start by itself; the test plays its later statuses.
+        val companion = FakeCompanion(onStart = { s ->
+            if (startsSeen.incrementAndGet() == 1) ControlMessage.Status("Watching", s.packages, emptyMap(), mode = s.mode) else null
+        })
+        val session = session(companion, debounceMs = 50)
+        runBlocking { session.start(setOf("com.android.chrome"), "Mac") }
+        session.awaitState { it is SessionState.Watching }
+        fun starts() = companion.received.filterIsInstance<ControlMessage.Start>()
+        fun status(mode: CaptureMode) = ControlMessage.Status("Watching", listOf("com.android.chrome"), emptyMap(), mode = mode)
+        fun flowIsAnyApp(): Boolean {
+            val before = exchanges.size
+            val (app, ack) = relayV3(session.relayPort!!, v3Header(companion.token, 10243, echo))
+            assertEquals(RelayAck.Ok, ack)
+            app.getOutputStream().write(byteArrayOf(1))
+            assertEquals(1, app.getInputStream().read())
+            app.close()
+            waitFor("flow recorded") { exchanges.size > before }
+            return exchanges.values.maxBy { it.id }.anyApp
+        }
+
+        session.setMode(CaptureMode.All)
+        waitFor("the All start") { starts().size == 2 }
+        // A Picked status the phone sent before it applied the All Start.
+        companion.send(status(CaptureMode.Picked))
+        session.setMode(CaptureMode.Picked)
+        waitFor("the Picked start") { starts().size == 3 }
+        Thread.sleep(200)
+        assertTrue(flowIsAnyApp(), "the phone may still tunnel every app")
+
+        companion.send(status(CaptureMode.All))
+        Thread.sleep(200)
+        assertTrue(flowIsAnyApp(), "the phone applied the All Start, not yet the Picked one")
+
+        companion.send(status(CaptureMode.Picked))
+        Thread.sleep(200)
+        assertFalse(flowIsAnyApp(), "the phone applied the Picked Start")
     }
 }

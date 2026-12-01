@@ -49,10 +49,24 @@ sealed interface ControlMessage {
          * or from an older companion.
          */
         val mode: CaptureMode? = null,
+        /** Why an Error happened, when the companion knows: one of [StatusReason]; null otherwise or from an older one. */
+        val reason: String? = null,
     ) : ControlMessage
 
     @Serializable @SerialName("StoppedOnPhone")
     data object StoppedOnPhone : ControlMessage
+}
+
+/** Known values of [ControlMessage.Status.reason]. A desktop treats any other value as no reason. */
+object StatusReason {
+    /** hev-socks5-tunnel did not start within its bound; the companion closed its VPN. */
+    const val TUNNEL_START_TIMEOUT = "TunnelStartTimeout"
+
+    /**
+     * hev-socks5-tunnel did not stop within its bound; the companion closed its VPN and, while hev stays stuck, ends
+     * its own process so the phone gets its network back.
+     */
+    const val TUNNEL_STOP_TIMEOUT = "TunnelStopTimeout"
 }
 
 /** Which apps the companion captures: only the picked packages, or every app. */

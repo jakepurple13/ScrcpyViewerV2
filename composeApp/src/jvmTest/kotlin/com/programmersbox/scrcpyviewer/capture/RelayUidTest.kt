@@ -2,6 +2,7 @@ package com.programmersbox.scrcpyviewer.capture
 
 import com.programmersbox.scrcpyviewer.capture.protocol.CaptureMode
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -59,5 +60,55 @@ class RelayUidTest {
         assertFalse(mayBeAnyApp(sent = picked, wanted = picked, phone = picked))
         assertFalse(mayBeAnyApp(sent = picked, wanted = picked, phone = null), "a run started in Picked")
         assertTrue(mayBeAnyApp(sent = picked, wanted = all, phone = picked), "switching to All")
+    }
+
+    @Test
+    fun anAllStartRaisesThePhoneModeAtOnce() {
+        val t = PhoneModeTracker()
+        assertEquals(null, t.mode)
+        t.confirmed(CaptureMode.Picked)
+        assertEquals(CaptureMode.Picked, t.mode)
+        t.sent(CaptureMode.All)
+        assertEquals(CaptureMode.All, t.mode, "flows of the All window may arrive before the phone says so")
+    }
+
+    @Test
+    fun aStalePickedConfirmationCannotLowerAnAllInFlight() {
+        val t = PhoneModeTracker()
+        t.confirmed(CaptureMode.Picked)
+        t.sent(CaptureMode.All)
+        t.confirmed(CaptureMode.Picked) // sent by the phone before it applied the All Start
+        assertEquals(CaptureMode.All, t.mode)
+        t.sent(CaptureMode.Picked)
+        t.confirmed(CaptureMode.All)
+        assertEquals(CaptureMode.All, t.mode, "the phone has only now applied the All Start")
+        t.confirmed(CaptureMode.Picked)
+        assertEquals(CaptureMode.Picked, t.mode, "the Picked Start is applied")
+    }
+
+    @Test
+    fun everyAllStartInFlightMustBeConfirmed() {
+        val t = PhoneModeTracker()
+        t.sent(CaptureMode.All)
+        t.sent(CaptureMode.Picked)
+        t.sent(CaptureMode.All)
+        t.sent(CaptureMode.Picked)
+        t.confirmed(CaptureMode.All)
+        t.confirmed(CaptureMode.Picked)
+        assertEquals(CaptureMode.All, t.mode, "the second All Start is still in flight")
+        t.confirmed(CaptureMode.All)
+        t.confirmed(CaptureMode.Picked)
+        assertEquals(CaptureMode.Picked, t.mode)
+    }
+
+    @Test
+    fun aRefusedAllStartIsNoLongerInFlight() {
+        val t = PhoneModeTracker()
+        t.sent(CaptureMode.All)
+        t.refused()
+        assertEquals(CaptureMode.All, t.mode, "stays permissive until the phone confirms Picked")
+        t.sent(CaptureMode.Picked)
+        t.confirmed(CaptureMode.Picked)
+        assertEquals(CaptureMode.Picked, t.mode)
     }
 }
