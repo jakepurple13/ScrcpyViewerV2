@@ -1,6 +1,8 @@
 package com.programmersbox.scrcpyviewer.agent
 
+import com.programmersbox.scrcpyviewer.ui.mirror.network.AgentAnswer
 import com.programmersbox.scrcpyviewer.ui.mirror.network.CaptureRegistry
+import com.programmersbox.scrcpyviewer.ui.mirror.network.NetConfirm
 import com.programmersbox.scrcpyviewer.ui.mirror.network.NetworkController
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -117,14 +119,16 @@ class PermissionGate(
     private suspend fun askControl(key: Key, c: NetworkController, tool: String, serial: String, action: String, app: String?): Gate {
         val answer = withTimeoutOrNull(answerTimeoutMs) { c.askAgentControl(AgentLabels.label(tool), action, app) }
         return when (answer) {
-            null -> if (registry.controller(serial) === c) Gate.Refused(NO_ANSWER) else Gate.Refused(closed(serial))
-            false -> {
+            null, AgentAnswer.Closed -> unanswered(c, serial)
+            AgentAnswer.Dismissed -> Gate.Refused(DISMISSED)
+            AgentAnswer.Denied -> {
                 denied[key] = clock() + DENY_MS
                 Gate.Refused(deniedCopy(tool, serial))
             }
-            true -> {
+            AgentAnswer.Allowed -> {
                 denied.remove(key)
                 grants[key] = Grant(WeakReference(c), c.userStops)
+                c.noteAgentGranted(tool)
                 Gate.Allowed
             }
         }
@@ -171,14 +175,19 @@ class PermissionGate(
     private suspend fun askWholePhone(key: Key, c: NetworkController, serial: String): Gate {
         deniedAll[key]?.let { until -> if (clock() < until) return Gate.Refused(ALL_DENIED) }
         return when (withTimeoutOrNull(answerTimeoutMs) { c.askAgentWholePhone() }) {
-            null -> if (registry.controller(serial) === c) Gate.Refused(NO_ANSWER) else Gate.Refused(closed(serial))
-            false -> {
+            null, AgentAnswer.Closed -> unanswered(c, serial)
+            AgentAnswer.Dismissed -> Gate.Refused(DISMISSED)
+            AgentAnswer.Denied -> {
                 deniedAll[key] = clock() + DENY_MS
                 Gate.Refused(ALL_DENIED)
             }
-            true -> Gate.Allowed
+            AgentAnswer.Allowed -> Gate.Allowed
         }
     }
+
+    /** No answer came: the question timed out, or its window closed. */
+    private fun unanswered(c: NetworkController, serial: String): Gate.Refused =
+        if (registry.controller(serial) === c) Gate.Refused(NO_ANSWER) else Gate.Refused(closed(serial))
 
     /**
      * The refusal while [tool] is in its Don't allow minute on [serial], else null. Never asks: clear and save follow
@@ -213,8 +222,14 @@ class PermissionGate(
         const val OFF = "The user turned off agent control in Scrcpy Vwr Settings › AI"
         const val NO_ANSWER = "No answer from the user"
 
+        /** Esc or a click outside the prompt: this call only is refused. */
+        const val DISMISSED = "The user dismissed the prompt"
+
+        /** A call in flight when the user pressed Take back (or Stop): its change is dropped. */
+        fun takenBack(serial: String) = "The user took back control of capture on $serial."
+
         /** The control prompt's action when a tool asks for All apps: "<tool> wants to watch every app on <device>". */
-        const val WHOLE_PHONE_VERB = "watch every app"
+        const val WHOLE_PHONE_VERB = NetConfirm.AgentControl.WHOLE_PHONE_VERB
         const val ALL_APPS_OFF =
             "Watching every app is off. The user can turn on \"Watch every app\" in Scrcpy Vwr Settings › AI; " +
                 "until then, watch named apps (mode \"picked\" with apps)."

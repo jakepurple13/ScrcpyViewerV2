@@ -104,8 +104,10 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import com.programmersbox.scrcpyviewer.agent.AgentLabels
+import kotlinx.coroutines.launch
 import com.programmersbox.scrcpyviewer.apps.DeviceApp
 import com.programmersbox.scrcpyviewer.ui.common.resizing
+import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.capture.protocol.CaptureMode
 import com.programmersbox.scrcpyviewer.ui.common.AdaptiveSegmentedButtons
 import com.programmersbox.scrcpyviewer.ui.common.ControlSize
@@ -254,15 +256,22 @@ private fun WholePhoneChip(holders: List<String>) {
         tooltipPlacement = TooltipPlacement.ComponentRect(anchor = Alignment.BottomStart, alignment = Alignment.BottomEnd, offset = DpOffset(0.dp, 4.dp)),
     ) {
         Row(
-            Modifier.background(p.warnContainer, RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 3.dp),
+            Modifier.widthIn(max = WHOLE_PHONE_MAX).background(p.warnContainer, RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Icon(Icons.Filled.Warning, contentDescription = null, Modifier.size(12.dp), tint = p.onWarnContainer)
-            Text(wholePhoneLabel(holders), style = MaterialTheme.typography.labelSmall, color = p.onWarnContainer, maxLines = 1, softWrap = false)
+            // Agents' names make it long: it ends in … rather than leave a narrow window.
+            Text(
+                wholePhoneLabel(holders), Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelSmall,
+                color = p.onWarnContainer, maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
         }
     }
 }
+
+/** The Whole phone chip's widest: room for "Whole phone · " and one agent's name; longer lists end in …. */
+private val WHOLE_PHONE_MAX = 220.dp
 
 /** The app picker never gets narrower than this; the Watching button wraps under it first. */
 private val PICKER_MIN = 140.dp
@@ -609,40 +618,56 @@ internal fun wholePhoneLabel(holders: List<String>): String =
 internal data class AgentBannerText(val tool: String, val label: String, val rest: String)
 
 /**
- * The agent banner's words for the tools that called in the last 30 s ([recent], latest last): the latest one that
- * watches something, "<tool> started watching <app>" (its newest app, or every app while it holds All apps), else the
- * latest reader, "<tool> is reading captures"; then "· N agents reading" (left out for one reader alone). Null when
- * no tool is recent.
+ * The agent banner's words. [recent]: the tools that called in the last 30 s, latest last; [granted]: the tools holding
+ * an Ask me grant on this window. The tool named is the latest recent one that watches something, else any watching
+ * tool, else the latest reader, else a granted tool: "<tool> started watching <app>" (its newest app, or every app while
+ * it holds All apps), "<tool> is reading captures" or "<tool> can control capture"; then "· N agents reading" (the
+ * recent tools; left out when none, or for one reader alone). Null when no tool is recent, watching or granted.
  */
 internal fun agentBannerText(
     recent: List<String>,
+    granted: List<String>,
     agentApps: Map<String, Set<String>>,
     holdingAll: List<String>,
     appLabel: (String) -> String,
 ): AgentBannerText? {
-    if (recent.isEmpty()) return null
-    val tool = recent.lastOrNull { it in holdingAll || agentApps[it].orEmpty().isNotEmpty() } ?: recent.last()
+    fun watches(t: String) = t in holdingAll || agentApps[t].orEmpty().isNotEmpty()
+    val watching = holdingAll + agentApps.filterValues { it.isNotEmpty() }.keys
+    val tool = recent.lastOrNull(::watches) ?: watching.lastOrNull() ?: recent.lastOrNull() ?: granted.lastOrNull()
+        ?: return null
     val what = when {
         tool in holdingAll -> "started watching every app"
         agentApps[tool].orEmpty().isNotEmpty() -> "started watching ${appLabel(agentApps.getValue(tool).last())}"
-        else -> "is reading captures"
+        tool in recent -> "is reading captures"
+        else -> "can control capture"
     }
     val n = recent.size
-    val reading = if (n == 1) "1 agent reading" else "$n agents reading"
-    val rest = if (n == 1 && what == "is reading captures") what else "$what · $reading"
+    val rest = when {
+        n == 0 || (n == 1 && what == "is reading captures") -> what
+        n == 1 -> "$what · 1 agent reading"
+        else -> "$what · $n agents reading"
+    }
     return AgentBannerText(tool, AgentLabels.label(tool), rest)
 }
 
 /**
- * "<tool> started watching <app> · N agents reading" with Take back, while an AI agent read or controlled this phone's
- * capture in the last 30 s ([NetworkController.agentRecent]). Take back ([onTakeBack], the tool id) ends that tool's
- * Ask me grant and its watch list. Folds in and out with [layoutSpring]; under reduce motion it fades in place.
+ * The mirror window's agent strip, over its status line, whatever sheet tab shows and with the sheet closed: "<tool>
+ * started watching <app> · N agents reading" with Take back. It stays while an AI agent controls this phone (holds an
+ * Ask me grant, watches apps or holds All apps) or read or controlled its capture in the last 30 s
+ * ([NetworkController.agentRecent]). Take back ends that tool's grant and its watch list
+ * ([NetworkController.takeBackAgent]). Folds in and out with [layoutSpring]; under reduce motion it fades in place.
  */
+@Composable
+fun AgentWindowBanner(controller: NetworkController) {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    AgentBanner(controller, !LocalReduceMotion.current) { tool -> scope.launch { controller.takeBackAgent(tool) } }
+}
+
 @Composable
 internal fun AgentBanner(controller: NetworkController, motion: Boolean, onTakeBack: (String) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val agentApps by controller.agentApps.collectAsState()
-    val text = agentBannerText(controller.agentRecent, agentApps, controller.agentsHoldingAll, controller::appLabel)
+    val text = agentBannerText(controller.agentRecent, controller.agentsGranted, agentApps, controller.agentsHoldingAll, controller::appLabel)
     // Kept while the banner folds away, so it leaves with its words.
     val last = remember { arrayOf<AgentBannerText?>(null) }
     if (text != null) last[0] = text
@@ -653,12 +678,10 @@ internal fun AgentBanner(controller: NetworkController, motion: Boolean, onTakeB
     ) {
         val shown = last[0] ?: return@AnimatedVisibility
         Row(
-            Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 6.dp)
-                .background(colors.tertiaryContainer, RoundedCornerShape(12.dp))
-                .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+            Modifier.fillMaxWidth().background(colors.tertiaryContainer).padding(start = 16.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Filled.AutoAwesome, contentDescription = null, Modifier.size(18.dp), tint = colors.onTertiaryContainer)
+            Icon(Icons.Filled.AutoAwesome, contentDescription = null, Modifier.size(16.dp), tint = colors.onTertiaryContainer)
             Spacer(Modifier.width(10.dp))
             Text(
                 buildAnnotatedString {
@@ -666,8 +689,9 @@ internal fun AgentBanner(controller: NetworkController, motion: Boolean, onTakeB
                     append(" ")
                     append(shown.rest)
                 },
-                Modifier.weight(1f).padding(vertical = 6.dp),
-                style = MaterialTheme.typography.bodySmall, color = colors.onTertiaryContainer,
+                Modifier.weight(1f).padding(vertical = 4.dp),
+                style = MaterialTheme.typography.labelMedium, color = colors.onTertiaryContainer,
+                maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )
             TextButton(onClick = { onTakeBack(shown.tool) }) { Text("Take back") }
         }

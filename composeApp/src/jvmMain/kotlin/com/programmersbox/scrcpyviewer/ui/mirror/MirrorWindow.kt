@@ -1691,6 +1691,8 @@ fun MirrorContent(
                 }
             }
         }
+        // While an AI agent controls or reads this phone's capture: who, and Take back. On any tab, sheet open or not.
+        network?.let { com.programmersbox.scrcpyviewer.ui.mirror.network.AgentWindowBanner(it) }
         HorizontalDivider(color = colors.outlineVariant)
         StatusLine(state, readouts)
     }

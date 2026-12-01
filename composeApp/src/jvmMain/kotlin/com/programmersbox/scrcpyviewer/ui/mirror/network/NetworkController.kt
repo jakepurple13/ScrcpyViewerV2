@@ -167,12 +167,23 @@ sealed interface NetConfirm {
      * closes.
      */
     data class AgentControl(val tool: String, val verb: String, val app: String?, val device: String) : NetConfirm {
-        override val title: String get() = "Let $tool control capture?"
+        /** Asking for All apps ([WHOLE_PHONE_VERB]): the prompt names the whole phone and carries its warnings. */
+        val wholePhone: Boolean get() = verb == WHOLE_PHONE_VERB
+
+        override val title: String
+            get() = if (wholePhone) "Let $tool watch the whole phone?" else "Let $tool control capture?"
         override val message: String
-            get() = "$tool wants to $verb${app?.let { " $it" } ?: ""} on $device. It can then start, stop and " +
-                "change apps in this window until you close it."
+            get() = "$tool wants to $verb${app?.let { " $it" } ?: ""} on $device. " +
+                (if (wholePhone) WholePhone(device).message + " " else "") +
+                "It can then start, stop and change apps in this window until you close it."
+        override val bullets: List<String> get() = if (wholePhone) WholePhone(device).bullets else emptyList()
         override val action: String get() = "Allow"
         override val dismiss: String get() = "Don't allow"
+
+        companion object {
+            /** The action of an agent asking for All apps: its one prompt covers control and the whole phone. */
+            const val WHOLE_PHONE_VERB = "watch every app"
+        }
     }
 
     data object Uninstall : NetConfirm {
@@ -192,6 +203,20 @@ sealed interface NetConfirm {
                 "Its VPN permission and the HTTPS certificate are lost; you may need to install the certificate again."
         override val action: String = "Reinstall"
     }
+}
+
+/** The user's answer to an agent's question ([NetworkController.askAgent]). */
+enum class AgentAnswer {
+    Allowed,
+
+    /** Don't allow: the tool is refused for a minute. */
+    Denied,
+
+    /** Esc or a click outside: refused this once. */
+    Dismissed,
+
+    /** The mirror window closed first. */
+    Closed,
 }
 
 /**
@@ -391,8 +416,8 @@ class NetworkController(
     var userStarted by mutableStateOf(false)
         private set
 
-    /** A question an agent waits on ([askAgent]); [answer] gets true (allowed), false (not) or null (window closed). */
-    private class AgentAsk(val question: NetConfirm, val answer: CompletableDeferred<Boolean?>)
+    /** A question an agent waits on ([askAgent]) and the user's answer. */
+    private class AgentAsk(val question: NetConfirm, val answer: CompletableDeferred<AgentAnswer>)
 
     /** Agent questions in the order asked; the first shows whenever no other question does. Touched only on [home]. */
     private val agentAsks = ArrayDeque<AgentAsk>()
@@ -517,11 +542,13 @@ class NetworkController(
      * [start] is false: a release, which only lets go of apps), without touching any view (no picked app, no app
      * filter reset). An empty list may stop a capture nothing watches any more ([stopIfIdle]).
      */
-    suspend fun setAgentApps(tool: String, apps: Set<String>, start: Boolean = true): Unit = withContext(home) {
-        if (closed) return@withContext
+    suspend fun setAgentApps(tool: String, apps: Set<String>, start: Boolean = true, epoch: Long? = null): Boolean = withContext(home) {
+        if (closed) return@withContext false
+        if (epoch != null && epoch != epochOf(tool)) return@withContext false
         _agentApps.update { it + (tool to apps) }
         watchedChanged()
         if (apps.isEmpty()) stopIfIdle() else if (start && !running()) launchStart(checkVpn = true, byUser = false)
+        true
     }
 
     /** The chip's ×: [tool] stops watching [pkg] ([setAgentApps] with the rest, never starting capture). */
@@ -559,11 +586,37 @@ class NetworkController(
     suspend fun takeBackAgent(tool: String) {
         withContext(home) {
             agentTakeBack(tool)
+            takeBacks[tool] = (takeBacks[tool] ?: 0) + 1
+            agentsGranted = agentsGranted - tool
             recentTimers.remove(tool)?.cancel()
             agentRecent = agentRecent - tool
         }
         removeAgent(tool)
     }
+
+    /**
+     * The tools holding an Ask me grant on this window ([noteAgentGranted]), until Take back, the user's Stop or the
+     * window closing. The banner stays while any does, so Take back stays reachable.
+     */
+    var agentsGranted by mutableStateOf<List<String>>(emptyList())
+        private set
+
+    /** The user allowed [tool] to control this window ([com.programmersbox.scrcpyviewer.agent.PermissionGate]). */
+    suspend fun noteAgentGranted(tool: String): Unit = withContext(home) {
+        if (!closed && tool !in agentsGranted) agentsGranted = agentsGranted + tool
+    }
+
+    /** How many times the user took [tool] back on this window. Touched only on [home]. */
+    private val takeBacks = HashMap<String, Int>()
+
+    /**
+     * A stamp of the user's say over [tool] on this window: it changes when the user takes it back ([takeBackAgent])
+     * or presses Stop. An agent call reads it before asking the gate and passes it to [setAgentApps] and
+     * [setAgentMode], which do nothing once it moved on, so a call in flight can't undo a Take back.
+     */
+    suspend fun agentEpoch(tool: String): Long = withContext(home) { epochOf(tool) }
+
+    private fun epochOf(tool: String): Long = (userStops.toLong() shl 32) + (takeBacks[tool] ?: 0)
 
     /** The tools holding All apps ([setAgentMode]), for the "Whole phone · <tool>" chip. */
     var agentsHoldingAll by mutableStateOf<List<String>>(emptyList())
@@ -603,11 +656,15 @@ class NetworkController(
      * [NO_TUNNEL] when the phone can't run the full tunnel. Picked apps lets go of [tool]'s All apps: the mode returns
      * to the user's choice once no tool holds it.
      */
-    suspend fun setAgentMode(tool: String, m: CaptureMode): Unit = withContext(home) {
-        if (closed) return@withContext
+    suspend fun setAgentMode(tool: String, m: CaptureMode, epoch: Long? = null): Boolean = withContext(home) {
+        if (closed) return@withContext false
+        if (epoch != null && epoch != epochOf(tool)) return@withContext false
         when (m) {
             CaptureMode.All -> {
-                if (!tunnelAvailable) return@withContext notify(NO_TUNNEL)
+                if (!tunnelAvailable) {
+                    notify(NO_TUNNEL)
+                    return@withContext true
+                }
                 applyMode(CaptureMode.All)
                 if (!holdsAll(tool)) agentAll.getOrPut(tool) { mutableListOf() } += AllWindow(nextSeq)
                 syncHolders()
@@ -618,6 +675,7 @@ class NetworkController(
                 stopIfIdle()
             }
         }
+        true
     }
 
     /**
@@ -668,11 +726,11 @@ class NetworkController(
     }
 
     /**
-     * Shows [question] (in the sheet's window, after any question already showing) and waits for the user: true when
-     * they allowed it, false when they didn't (or dismissed it), null when the mirror window closed. Cancelling the
-     * wait (a timeout) takes the question away.
+     * Shows [question] (in the mirror window, after any question already showing) and waits for the user's
+     * [AgentAnswer]; [AgentAnswer.Closed] when the mirror window closed. Cancelling the wait (a timeout) takes the
+     * question away.
      */
-    suspend fun askAgent(question: NetConfirm): Boolean? {
+    suspend fun askAgent(question: NetConfirm): AgentAnswer {
         val ask = withContext(home) {
             if (closed) return@withContext null
             AgentAsk(question, CompletableDeferred()).also {
@@ -682,7 +740,7 @@ class NetworkController(
                     confirm = question
                 }
             }
-        } ?: return null
+        } ?: return AgentAnswer.Closed
         try {
             return ask.answer.await()
         } finally {
@@ -693,10 +751,10 @@ class NetworkController(
     }
 
     /** [askAgent] with the "Watch every app?" question for this phone. */
-    suspend fun askAgentWholePhone(): Boolean? = askAgent(NetConfirm.WholePhone(deviceName()))
+    suspend fun askAgentWholePhone(): AgentAnswer = askAgent(NetConfirm.WholePhone(deviceName()))
 
     /** [askAgent] with "Let [tool] control capture?" for this phone. */
-    suspend fun askAgentControl(tool: String, action: String, app: String?): Boolean? =
+    suspend fun askAgentControl(tool: String, action: String, app: String?): AgentAnswer =
         askAgent(NetConfirm.AgentControl(tool, action, app, deviceName()))
 
     /**
@@ -704,25 +762,25 @@ class NetworkController(
      * still the question showing: a late or double click never answers a question that replaced it.
      */
     fun allowAgentControl(shown: NetConfirm) {
-        answerAgent(true, shown)
+        answerAgent(AgentAnswer.Allowed, shown)
     }
 
     /** The user's Don't allow on the agent question [shown]; ignored unless it is still showing. */
     fun denyAgentControl(shown: NetConfirm) {
-        answerAgent(false, shown)
+        answerAgent(AgentAnswer.Denied, shown)
     }
 
     /**
      * Answers the agent question [shown] when it is the one showing (the same instance); false when it isn't, or the
      * question showing is the user's own.
      */
-    private fun answerAgent(allow: Boolean, shown: NetConfirm): Boolean {
+    private fun answerAgent(answer: AgentAnswer, shown: NetConfirm): Boolean {
         val current = confirm ?: return false
         if (current !== shown) return false
         val ask = agentAsks.firstOrNull { it.question === current } ?: return false
         agentAsks.remove(ask)
         confirm = null
-        ask.answer.complete(allow)
+        ask.answer.complete(answer)
         return true
     }
 
@@ -823,7 +881,7 @@ class NetworkController(
     fun confirmWholePhone(shown: NetConfirm? = confirm) {
         // A click for a question that has since gone (or been replaced) does nothing.
         if (shown == null || confirm !== shown) return
-        if (answerAgent(true, shown)) return
+        if (answerAgent(AgentAnswer.Allowed, shown)) return
         confirm = null
         if (!tunnelAvailable) return notify(NO_TUNNEL)
         userMode = CaptureMode.All
@@ -942,9 +1000,20 @@ class NetworkController(
         }
     }
 
+    /** The dialog's Cancel, or an agent question's Don't allow (which refuses the tool for a minute). */
     fun dismissConfirm(shown: NetConfirm? = confirm) {
         if (shown == null || confirm !== shown) return
-        if (answerAgent(false, shown)) return
+        if (answerAgent(AgentAnswer.Denied, shown)) return
+        confirm = null
+    }
+
+    /**
+     * Esc or a click outside the dialog: [dismissConfirm] for the user's own questions; an agent's question is
+     * answered [AgentAnswer.Dismissed], refused for this call only (no minute's lock).
+     */
+    fun escapeConfirm(shown: NetConfirm? = confirm) {
+        if (shown == null || confirm !== shown) return
+        if (answerAgent(AgentAnswer.Dismissed, shown)) return
         confirm = null
     }
 
@@ -973,6 +1042,7 @@ class NetworkController(
         closeAllWindows()
         // The user is in charge: every agent lets go of this phone and must ask again to start.
         userStops++
+        agentsGranted = emptyList()
         if (_agentApps.value.isNotEmpty()) {
             _agentApps.value = emptyMap()
             watchedChanged()
@@ -1155,7 +1225,7 @@ class NetworkController(
         registry.unregister(this)
         val asks = agentAsks.toList()
         agentAsks.clear()
-        asks.forEach { it.answer.complete(null) }
+        asks.forEach { it.answer.complete(AgentAnswer.Closed) }
         store.keys.forEach { MqttRowCache.forget(this, it) }
         registry.scope.launch { stopFor(StopReason.WindowClosed) }
         scope.cancel()

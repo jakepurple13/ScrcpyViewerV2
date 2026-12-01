@@ -180,7 +180,7 @@ private fun ConfirmDialog(controller: NetworkController, c: NetConfirm) {
     AlertDialog(
         // Every answer names the question it was for: a late or double click on a question that has since been
         // replaced (an agent's queued question takes the same spot) does nothing.
-        onDismissRequest = { controller.dismissConfirm(c) },
+        onDismissRequest = { controller.escapeConfirm(c) },
         title = { Text(c.title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -565,7 +565,6 @@ fun NetworkPanel(
             StoppedBanner(controller.session == SessionState.StoppedOnPhone, motion, onStart = { controller.start(view.id) })
             UpdateCompanionBanner(controller.companionOutdated, motion, onReinstall = { controller.requestReinstall(view.id) })
             PrivateDnsNote(controller.privateDnsStrict && controller.session is SessionState.Watching, motion)
-            AgentBanner(controller, motion, onTakeBack = { tool -> scope.launch { controller.takeBackAgent(tool) } })
             CaptureBar(controller, view, width, motion, onSaveHar = saveHar)
             AgentChips(controller, width, motion, onRemove = { tool, pkg -> scope.launch { controller.removeAgentApp(tool, pkg) } })
             AnimatedVisibility(

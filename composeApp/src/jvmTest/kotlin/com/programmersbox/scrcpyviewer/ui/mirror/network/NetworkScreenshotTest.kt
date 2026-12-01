@@ -128,11 +128,19 @@ class NetworkScreenshotTest {
                     r.controller.noteAgentCall("claude-code")
                 }
                 r.advance()
-                shot("agent-banner", w) { NetworkSheetTab(r.controller, w.dp, motion = false) }
-                r.scope.launch { r.controller.askAgentControl("Gemini CLI", "start watching", "com.example.shop") }
+                shot("agent-banner", w) { withWindowBanner(r, w) }
+                val ask = r.scope.launch { r.controller.askAgentControl("Gemini CLI", "start watching", "com.example.shop") }
                 r.advance()
                 shot("agent-prompt", w) {
-                    NetworkSheetTab(r.controller, w.dp, motion = false)
+                    withWindowBanner(r, w)
+                    AgentPromptDialog(r.controller)
+                }
+                ask.cancel()
+                r.advance()
+                r.scope.launch { r.controller.askAgentControl("Gemini CLI", NetConfirm.AgentControl.WHOLE_PHONE_VERB, null) }
+                r.advance()
+                shot("agent-prompt-whole-phone", w) {
+                    withWindowBanner(r, w)
                     AgentPromptDialog(r.controller)
                 }
             } finally {
@@ -146,9 +154,18 @@ class NetworkScreenshotTest {
                 r.controller.noteAgentCall("claude-code")
             }
             r.advance()
-            shot("agent-all", 1000) { NetworkSheetTab(r.controller, 1000.dp, motion = false) }
+            shot("agent-all", 1000) { withWindowBanner(r, 1000) }
         } finally {
             r.close()
+        }
+    }
+
+    /** The Network tab over the mirror window's agent banner, as the window stacks them. */
+    @Composable
+    private fun withWindowBanner(r: NetRig, w: Int) {
+        androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
+            Box(Modifier.weight(1f)) { NetworkSheetTab(r.controller, w.dp, motion = false) }
+            AgentWindowBanner(r.controller)
         }
     }
 

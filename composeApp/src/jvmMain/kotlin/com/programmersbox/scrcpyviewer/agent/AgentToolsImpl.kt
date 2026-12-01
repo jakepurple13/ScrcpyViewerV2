@@ -431,6 +431,8 @@ class AgentToolsImpl(
             return control(message, tool, serial, "$serial · " + names.ifEmpty { "no apps" }.take(SUMMARY_CHARS))
         }
         if (settings().control == AgentControl.Off) return Reply.Refused(PermissionGate.OFF)
+        // Read before the gate: a Take back or Stop while this call waits drops its change.
+        val epoch = c.agentEpoch(tool)
         companionProblem(before, serial)?.let { return Reply.Error(it, "$serial · companion ${before.companion}") }
         val all = mode == CaptureMode.All
         if (all && !before.tunnelAvailable) return Reply.Error(NetworkController.NO_TUNNEL, "$serial · no full tunnel")
@@ -453,12 +455,9 @@ class AgentToolsImpl(
             gated(tool, serial, verb, namesForPrompt((newApps - mine).ifEmpty { newApps }))?.let { return it }
         }
         // Also when unchanged but not empty: a stopped capture starts again.
-        if (newApps != mine || newApps.isNotEmpty()) c.setAgentApps(tool, newApps)
-        when (mode) {
-            CaptureMode.All -> c.setAgentMode(tool, CaptureMode.All)
-            CaptureMode.Picked -> c.setAgentMode(tool, CaptureMode.Picked)
-            null -> Unit
-        }
+        val applied = (!(newApps != mine || newApps.isNotEmpty()) || c.setAgentApps(tool, newApps, epoch = epoch)) &&
+            (mode == null || c.setAgentMode(tool, mode, epoch = epoch))
+        if (!applied) return Reply.Refused(PermissionGate.takenBack(serial))
         val st = settle(c)
         companionProblem(st, serial)?.let {
             c.removeAgent(tool)

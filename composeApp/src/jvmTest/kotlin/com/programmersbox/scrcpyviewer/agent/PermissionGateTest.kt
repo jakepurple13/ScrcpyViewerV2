@@ -251,6 +251,11 @@ class PermissionGateTest {
         val prompt = assertIs<NetConfirm.AgentControl>(r.controller.confirm)
         assertEquals("Don't allow", prompt.dismiss)
         assertTrue("Claude Code wants to watch every app on Galaxy A15." in prompt.message, prompt.message)
+        // It names the whole phone and carries "Watch every app?"'s warnings.
+        assertEquals("Let Claude Code watch the whole phone?", prompt.title)
+        val whole = NetConfirm.WholePhone("Galaxy A15")
+        assertTrue(whole.message in prompt.message, prompt.message)
+        assertEquals(whole.bullets, prompt.bullets)
         r.controller.allowAgentControl(prompt)
         runCurrent()
         // Allow covered control and the whole phone: no second question.
@@ -265,6 +270,25 @@ class PermissionGateTest {
         r.controller.dismissConfirm()
         runCurrent()
         assertEquals(Gate.Refused(PermissionGate.ALL_DENIED), again.await())
+    }
+
+    @Test
+    fun escOrAClickOutsideRefusesThisCallOnly() = runTest {
+        val r = rig(AgentSettings(enabled = true, control = AgentControl.Ask, allApps = true))
+        val first = ask(r)
+        runCurrent()
+        r.controller.escapeConfirm()
+        runCurrent()
+        assertEquals(Gate.Refused("The user dismissed the prompt"), first.await())
+        val all = async { r.gate.allowAllAppsControl("claude-code", "serial") }
+        runCurrent()
+        r.controller.escapeConfirm()
+        runCurrent()
+        assertEquals(Gate.Refused(PermissionGate.DISMISSED), all.await())
+        // No minute's lock: asked again at once.
+        ask(r)
+        runCurrent()
+        assertIs<NetConfirm.AgentControl>(r.controller.confirm)
     }
 
     @Test
