@@ -12,12 +12,16 @@ class NotABugReport(message: String = "This file isn't a bug report Scrcpy Vwr c
 /** One titled block of the main report text. [start] and [end] are byte offsets; the header line is excluded. */
 data class Section(val title: String, val command: String?, val start: Long, val end: Long)
 
-/** Facts from the top of the main report text; any of them can be missing. */
+/**
+ * Facts from the top of the main report text; any of them can be missing. [network] is the `Network:` line's carrier
+ * names (comma-separated per SIM, empty ones dropped), null when it lists none (`Network: ,`).
+ */
 data class ReportHeader(
     val takenAt: LocalDateTime?,
     val build: String?,
     val fingerprint: String?,
     val uptime: String?,
+    val network: String? = null,
 )
 
 /** One entry in the report zip. */
@@ -48,6 +52,7 @@ fun buildSectionIndex(input: InputStream): Pair<ReportHeader, List<Section>> {
     var build: String? = null
     var fingerprint: String? = null
     var uptime: String? = null
+    var network: String? = null
 
     var seenSection = false
     var openTitle: String? = null
@@ -90,6 +95,9 @@ fun buildSectionIndex(input: InputStream): Pair<ReportHeader, List<Section>> {
                 line.removePrefixOrNull("Build: ")?.let { build = it }
                 line.removePrefixOrNull("Build fingerprint: ")?.let { fingerprint = it.trim('\'') }
                 line.removePrefixOrNull("Uptime: ")?.let { uptime = it }
+                line.removePrefixOrNull("Network: ")?.let { n ->
+                    network = n.split(',').map { it.trim() }.filter { it.isNotEmpty() }.joinToString(", ").ifEmpty { null }
+                }
             }
             isDumpsys(openTitle) -> {
                 val svc = serviceOpen.matchEntire(line)
@@ -121,7 +129,7 @@ fun buildSectionIndex(input: InputStream): Pair<ReportHeader, List<Section>> {
     closeSection(offset, offset)
 
     // Children close before their parent; order by start so a parent comes first.
-    return ReportHeader(takenAt, build, fingerprint, uptime) to sections.sortedBy { it.start }
+    return ReportHeader(takenAt, build, fingerprint, uptime, network) to sections.sortedBy { it.start }
 }
 
 private fun String.removePrefixOrNull(prefix: String): String? =

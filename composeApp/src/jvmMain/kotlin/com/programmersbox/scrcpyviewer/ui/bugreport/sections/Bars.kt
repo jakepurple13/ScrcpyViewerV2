@@ -1,8 +1,14 @@
 package com.programmersbox.scrcpyviewer.ui.bugreport.sections
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -13,6 +19,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
@@ -55,7 +63,7 @@ fun rememberBarGrowth(): State<Float> {
  * the bar; [stacked] puts the full label on its own wrapping line above it. The label is never cut off. A switch
  * between the two glides with the layout spring (at once under reduced motion); a window drag lays the row out in
  * the same frame. The fill grows in with [growth] (the bar's own grow-in when null); a new [fraction] doesn't
- * grow again.
+ * grow again. [color] fills the bar (the primary color when unspecified).
  */
 @Composable
 fun LabeledBar(
@@ -66,13 +74,14 @@ fun LabeledBar(
     modifier: Modifier = Modifier,
     monospace: Boolean = false,
     growth: State<Float>? = null,
+    color: Color = Color.Unspecified,
 ) {
     val reduce = LocalReduceMotion.current
     val grow = growth ?: rememberBarGrowth()
     val stack = layoutFraction(stacked, glide = !reduce)
     val fill = rememberUpdatedState(fraction)
     val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
-    val fillColor = MaterialTheme.colorScheme.primary
+    val fillColor = color.takeOrElse { MaterialTheme.colorScheme.primary }
     val labelStyle = if (monospace) {
         MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 11.5.sp)
     } else {
@@ -126,6 +135,31 @@ fun LabeledBar(
             labelP.place(0, lerp((inlineH - labelP.height) / 2, 0))
             trackP.place(lerp(inlineLabelW + gap, 0), lerp((inlineH - trackH) / 2, top + (lowerH - trackH) / 2))
             valueP.place(w - vw, lerp((inlineH - valueP.height) / 2, top + (lowerH - valueP.height) / 2))
+        }
+    }
+}
+
+private val BarCardShape = RoundedCornerShape(12.dp)
+
+/** A [BarCard]'s side padding: bars inside stack by the card's inner width ([barsStacked]). */
+internal val BarCardPadH = 14.dp
+private val BarCardPadV = 12.dp
+
+/** A card of bars: [title], its [sub] line when there is one, then [content] (bar rows). */
+@Composable
+internal fun BarCard(title: String, sub: String?, content: @Composable () -> Unit) {
+    Surface(Modifier.fillMaxWidth(), shape = BarCardShape, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        Column(
+            Modifier.padding(horizontal = BarCardPadH, vertical = BarCardPadV),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, style = MaterialTheme.typography.titleSmall)
+                if (sub != null) {
+                    Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            content()
         }
     }
 }

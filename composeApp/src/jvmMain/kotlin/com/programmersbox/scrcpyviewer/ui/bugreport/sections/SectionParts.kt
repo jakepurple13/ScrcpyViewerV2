@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -26,6 +27,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.programmersbox.scrcpyviewer.ui.common.AdaptiveRow
 import com.programmersbox.scrcpyviewer.ui.common.FlipNotingPolicy
 import com.programmersbox.scrcpyviewer.ui.common.LayoutFlips
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
@@ -115,14 +117,16 @@ private class GridPolicy(
 internal val SectionPadding = 16.dp
 
 /**
- * A section screen's scrolling column: [title] and its [sub] line, then [content], told whether its bars stack
- * their labels at the current width ([barsStacked]). The width is read each frame, so a window drag follows at once.
+ * A section screen's scrolling column: [title] and its [sub] line (with [action] at its end, or under it when the
+ * title would get less than 160 dp; see [AdaptiveRow]), then [content], told whether its bars stack their labels at
+ * the current width ([barsStacked]). The width is read each frame, so a window drag follows at once.
  */
 @Composable
 internal fun SectionList(
     title: String,
     sub: String?,
     modifier: Modifier = Modifier,
+    action: (@Composable () -> Unit)? = null,
     content: LazyListScope.(stacked: Boolean) -> Unit,
 ) {
     BoxWithConstraints(modifier.fillMaxSize()) {
@@ -132,7 +136,13 @@ internal fun SectionList(
             contentPadding = PaddingValues(SectionPadding),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            item(key = "title") { SectionTitle(title, sub) }
+            item(key = "title") {
+                if (action == null) {
+                    SectionTitle(title, sub)
+                } else {
+                    AdaptiveRow(text = { SectionTitle(title, sub) }, control = { action() }, modifier = Modifier.fillMaxWidth())
+                }
+            }
             content(stacked)
         }
     }

@@ -1,5 +1,17 @@
 package com.programmersbox.scrcpyviewer.bugreport
 
+import com.programmersbox.scrcpyviewer.bugreport.sections.CpuData
+import com.programmersbox.scrcpyviewer.bugreport.sections.CpuProcess
+import com.programmersbox.scrcpyviewer.bugreport.sections.AppJank
+import com.programmersbox.scrcpyviewer.bugreport.sections.GraphicsData
+import com.programmersbox.scrcpyviewer.bugreport.sections.PowerData
+import com.programmersbox.scrcpyviewer.bugreport.sections.WakeSource
+import com.programmersbox.scrcpyviewer.bugreport.sections.BluetoothInfo
+import com.programmersbox.scrcpyviewer.bugreport.sections.CellInfo
+import com.programmersbox.scrcpyviewer.bugreport.sections.RadiosData
+import com.programmersbox.scrcpyviewer.bugreport.sections.SetupData
+import com.programmersbox.scrcpyviewer.bugreport.sections.UserEntry
+import com.programmersbox.scrcpyviewer.bugreport.sections.WifiInfo
 import com.programmersbox.scrcpyviewer.bugreport.sections.RunningData
 import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineData
 import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineEvent
@@ -114,8 +126,12 @@ class ReportSearchTest {
             // A closed log can't read its text: Logcat fails, the sections after it still count.
             val log = ReportLog.build(f).also { it.close() }
             val c = searchCounts(f, log, "cartfragment").toList().toMap()
-            // Timeline and What was running are counted by the caller.
-            assertEquals(ReportSection.entries.toSet() - ReportSection.Timeline - ReportSection.Running, c.keys)
+            // Timeline, What was running, CPU, Graphics, Power & Doze, Radios and Device setup are counted by the caller.
+            assertEquals(
+                ReportSection.entries.toSet() - ReportSection.Timeline - ReportSection.Running - ReportSection.Cpu -
+                    ReportSection.Graphics - ReportSection.Power - ReportSection.Radios - ReportSection.Setup,
+                c.keys,
+            )
             assertEquals(0, c[ReportSection.Logcat])
             assertEquals(1, c[ReportSection.Memory])
             assertEquals(1, c[ReportSection.Files])
@@ -158,6 +174,82 @@ class ReportSearchTest {
         assertEquals(3, runningMatches(running, "LAUNCHER"), "the package, the activity and one window name, ignoring case")
         assertEquals(1, runningMatches(running, "wallpaper"))
         assertEquals(0, runningMatches(running, "settings"))
+    }
+
+    @Test
+    fun cpuCountsProcessNames() = runTest {
+        assertEquals(null, counts("system_server")[ReportSection.Cpu], "not emitted: the caller counts it")
+        val cpu = CpuData(
+            Triple(1.0, 1.0, 1.0), 8, null,
+            listOf(
+                CpuProcess("system_server", 1202, 2.0, 0.9, 1.0),
+                CpuProcess("com.android.systemui", 1399, 0.6, 0.5, 0.1),
+                CpuProcess("com.android.phone", 1601, 0.3, 0.2, 0.0),
+            ),
+            null, null, null,
+        )
+        assertEquals(2, cpuMatches(cpu, "COM.ANDROID"), "process names, ignoring case")
+        assertEquals(1, cpuMatches(cpu, "server"))
+        assertEquals(0, cpuMatches(cpu, "launcher"))
+    }
+
+    @Test
+    fun graphicsCountsAppPackages() = runTest {
+        assertEquals(null, counts("launcher")[ReportSection.Graphics], "not emitted: the caller counts it")
+        val graphics = GraphicsData(
+            listOf(
+                AppJank("com.sec.android.app.launcher", 3331, 122, 15, 12.30),
+                AppJank("com.gabb.services", 11960, 216, 78, 36.11),
+                AppJank("com.gabb.child", 24898, 0, 0, 0.0),
+            ),
+            emptyList(),
+        )
+        assertEquals(2, graphicsMatches(graphics, "COM.GABB"), "package names, ignoring case")
+        assertEquals(1, graphicsMatches(graphics, "launcher"))
+        assertEquals(0, graphicsMatches(graphics, "Built-in"), "display names are not counted")
+    }
+
+    @Test
+    fun powerCountsWakeSources() = runTest {
+        assertEquals(null, counts("wlan")[ReportSection.Power], "not emitted: the caller counts it")
+        val power = PowerData(
+            null, null, null, null, null, "Li-ion", null, null, "Awake", "ACTIVE", "ACTIVE", 0, 128,
+            listOf(WakeSource("WLAN timeout", 44348, 15457972), WakeSource("WLAN main_thread", 34072, 128569), WakeSource("NETLINK", 7415, null)),
+        )
+        assertEquals(2, powerMatches(power, "wlan"), "wake source names, ignoring case")
+        assertEquals(1, powerMatches(power, "netlink"))
+        assertEquals(0, powerMatches(power, "Li-ion"), "facts are not counted")
+    }
+
+    @Test
+    fun radiosCountsTheCarrierNeverPrivateDetails() = runTest {
+        assertEquals(null, counts("netgear")[ReportSection.Radios], "not emitted: the caller counts it")
+        val radios = RadiosData(
+            WifiInfo("NETGEAR70", "24:e5:0f:2a:6d:f4", "42:96:96:99:65:ca", "192.168.86.134", -50, "Wi-Fi 5", 390, 390, 433, "COMPLETED"),
+            CellInfo("Verizon Wireless", "IN_SERVICE", "IN_SERVICE", "LTE", -109, -93, 1),
+            BluetoothInfo(true, "Galaxy A15 5G", listOf("Pixel Buds", "Galaxy Buds")),
+        )
+        assertEquals(1, radiosMatches(radios, "verizon"), "the carrier, ignoring case")
+        for (secret in listOf("netgear", "galaxy", "pixel buds", "24:e5", "42:96:96", "192.168", "86.134")) {
+            assertEquals(0, radiosMatches(radios, secret), "$secret is private, never counted")
+        }
+    }
+
+    @Test
+    fun setupCountsPackagesTypesAndKeys() = runTest {
+        assertEquals(null, counts("knox")[ReportSection.Setup], "not emitted: the caller counts it")
+        val setup = SetupData(
+            listOf(UserEntry(0, "Owner", "ADMIN|PRIMARY", true)), mapOf("com.google.work" to 1),
+            "com.sds.emm.cloud.knox.samsung", emptyList(),
+            listOf("com.sds.emm.cloud.knox.samsung", "com.samsung.android.knox.kpu"),
+            listOf("com.sec.android.app.launcher"), listOf("com.samsung.android.honeyboard"),
+            listOf("global/adb_enabled" to 5),
+        )
+        assertEquals(3, setupMatches(setup, "KNOX"), "device owner and admins, ignoring case")
+        assertEquals(1, setupMatches(setup, "google.work"), "account types")
+        assertEquals(1, setupMatches(setup, "adb_enabled"), "changed setting keys")
+        assertEquals(1, setupMatches(setup, "honeyboard"))
+        assertEquals(0, setupMatches(setup, "Owner"), "user roles are not counted")
     }
 
     @Test

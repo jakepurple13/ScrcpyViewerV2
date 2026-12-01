@@ -5,6 +5,11 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.buildTimeline
 import com.programmersbox.scrcpyviewer.bugreport.sections.readApps
 import com.programmersbox.scrcpyviewer.bugreport.sections.readDropbox
 import com.programmersbox.scrcpyviewer.bugreport.sections.readRunning
+import com.programmersbox.scrcpyviewer.bugreport.sections.readCpu
+import com.programmersbox.scrcpyviewer.bugreport.sections.readGraphics
+import com.programmersbox.scrcpyviewer.bugreport.sections.readPower
+import com.programmersbox.scrcpyviewer.bugreport.sections.readRadios
+import com.programmersbox.scrcpyviewer.bugreport.sections.readSetup
 import com.programmersbox.scrcpyviewer.bugreport.sections.readBattery
 import com.programmersbox.scrcpyviewer.bugreport.sections.readCrashes
 import com.programmersbox.scrcpyviewer.bugreport.sections.readHeat
@@ -16,6 +21,11 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.readOverview
 import com.programmersbox.scrcpyviewer.bugreport.sections.readProperties
 import com.programmersbox.scrcpyviewer.bugreport.sections.readStorage
 import com.programmersbox.scrcpyviewer.bugreport.sections.readUidNames
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.bluetoothFacts
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.cellFacts
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.dozeText
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.setupFacts
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.wifiFacts
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
@@ -23,6 +33,11 @@ import java.nio.file.Path
 import java.time.LocalDate
 import org.junit.Assume.assumeTrue
 import kotlin.test.Test
+
+// What a shown fact must never hold: a MAC, an e-mail or an IPv4 address.
+private val probeMac = Regex("([0-9a-f]{2}:){5}[0-9a-f]{2}", RegexOption.IGNORE_CASE)
+private val probeEmail = Regex("[^\\s@]+@[^\\s@]+\\.[^\\s@]+")
+private val probeIpv4 = Regex("\\b\\d{1,3}(\\.\\d{1,3}){3}\\b")
 
 /**
  * Runs every section reader over a real bug report and prints a summary with timings. Local only: skipped unless
@@ -134,6 +149,64 @@ class RealReportProbeTest {
                     check(root != null) { "A window failed to decode: ${w.error}" }
                     check(root.className.isNotBlank()) { "A window root has no class name" }
                 }
+                val cpu = timed("cpu") { readCpu(f, readProperties(f)) }
+                say(
+                    "cpu: load=${cpu?.load} cores=${cpu?.cores} window=${cpu?.window} top=${cpu?.top?.size} " +
+                        "psi=${cpu?.cpu?.avg10}/${cpu?.memory?.avg10}/${cpu?.io?.avg10}",
+                )
+                check(cpu?.load != null && cpu.top.isNotEmpty()) { "No CPU load or processes" }
+                val gfx = timed("graphics") { readGraphics(f) }
+                val worst = gfx?.apps?.filter { it.frames >= 30 }?.maxByOrNull { it.percent }
+                say(
+                    "graphics: apps=${gfx?.apps?.size} worst=${worst?.pkg} ${worst?.janky}/${worst?.frames} " +
+                        "(${worst?.percent}%) displays=${gfx?.displays}",
+                )
+                check(gfx != null && gfx.apps.isNotEmpty() && gfx.displays.isNotEmpty()) { "No janky frames or displays" }
+                val power = timed("power") { readPower(f) }
+                say(
+                    "power: charger=${power?.charger} max=${power?.maxCurrentMa}mA/${power?.maxVoltageMv}mV " +
+                        "voltage=${power?.voltageMv} health=${power?.health} tech=${power?.technology} temp=${power?.tempC} " +
+                        "level=${power?.level} awake=${power?.awake} doze=${power?.deepIdle}/${power?.lightIdle} " +
+                        "dozeEnabled=${power?.deepEnabled}/${power?.lightEnabled} " +
+                        "dozeText=${power?.let { dozeText(it.deepIdle, it.lightIdle, it.deepEnabled, it.lightEnabled) }} " +
+                        "locks=${power?.wakeLocksHeld} jobs=${power?.jobs} wake=${power?.wakeSources?.take(3)}",
+                )
+                check(power?.charger != null && power.awake != null && power.deepIdle != null && power.jobs != null) {
+                    "No charger, wakefulness, Doze state or jobs"
+                }
+                val radios = timed("radios") { readRadios(f, f.header) }
+                // Private details (network and device names, addresses) are only said to be there, never printed.
+                say(
+                    "radios: wifi=${radios?.wifi?.let { "ssid=${it.ssid != null} ${it.rssi} ${it.standard} ${it.linkMbps}/${it.txMbps}/${it.rxMbps} ${it.state} " +
+                        "bssid=${it.bssid != null} mac=${it.mac != null} ip=${it.ip != null}" }} " +
+                        "cell=${radios?.cell} header=${f.header.network} " +
+                        "bt=${radios?.bluetooth?.let { "${it.on} name=${it.name != null} bonded=${it.bonded.size}" }}",
+                )
+                check(radios?.wifi?.rssi != null && radios.bluetooth?.name != null && radios.cell?.voiceState != null) {
+                    "No Wi-Fi signal, Bluetooth name or cellular service state"
+                }
+                val setup = timed("setup") { readSetup(f) }
+                // Account types only: the parser never reads account names.
+                say(
+                    "setup: users=${setup?.users} accounts=${setup?.accountTypes} owner=${setup?.deviceOwner} " +
+                        "profileOwners=${setup?.profileOwners} admins=${setup?.admins} launchers=${setup?.launchers} " +
+                        "keyboards=${setup?.keyboards?.size} settings=${setup?.changedSettings?.take(5)}",
+                )
+                check(setup != null && setup.users.isNotEmpty() && setup.accountTypes.isNotEmpty() && setup.keyboards.isNotEmpty()) {
+                    "No users, account types or keyboards"
+                }
+                // What Radios and Device setup show by default holds no address, e-mail or private name.
+                val shown = radios.wifi?.let { wifiFacts(it, show = false) }.orEmpty().map { it.value } +
+                    radios.cell?.let(::cellFacts).orEmpty().map { it.value } +
+                    radios.bluetooth?.let { bluetoothFacts(it, show = false) }.orEmpty().map { it.value } +
+                    setupFacts(setup).flatMap { listOf(it.value) + it.list }
+                val privateNames = listOfNotNull(radios.wifi?.ssid, radios.bluetooth?.name) + radios.bluetooth?.bonded.orEmpty()
+                val leaks = shown.count { v ->
+                    probeMac.containsMatchIn(v) || probeEmail.containsMatchIn(v) || probeIpv4.containsMatchIn(v) ||
+                        privateNames.any { it in v }
+                }
+                say("private: ${shown.size} default facts, $leaks with an address, e-mail or private name")
+                check(leaks == 0) { "$leaks default Radios or Device setup facts show a private detail" }
                 val running = timed("running") { readRunning(f) }
                 say(
                     "running: focused=${running?.focusedPackage != null} activity=${running?.activity != null} " +

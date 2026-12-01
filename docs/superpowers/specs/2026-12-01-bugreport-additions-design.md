@@ -166,7 +166,9 @@ Facts block plus "What woke the CPU most" bars.
 "How good was the connection?"
 Sources: `dumpsys wifi` (`mWifiInfo`: SSID, RSSI, standard, link speeds), `telephony.registry` (signal strength,
 service state, carrier), `bluetooth_manager` (on/off, name, bonded devices).
-Three cards. MAC, BSSID, IMEI hidden until "Show addresses" is turned on in this window. Signal labels: RSSI ≥ −55
+Three cards. MAC, BSSID, IP, IMEI, the Wi-Fi network name, the phone's Bluetooth name and paired device names are
+hidden ("Hidden", paired devices as a count) until "Show private details" is turned on in this window (user decision
+2026-12-01). Signal labels: RSSI ≥ −55
 excellent, ≥ −67 good, ≥ −80 fair, else poor.
 
 ### Device setup

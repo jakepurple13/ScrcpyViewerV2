@@ -35,6 +35,9 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.DeveloperBoard
+import androidx.compose.material.icons.outlined.Animation
+import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.Monitor
 import androidx.compose.material.icons.outlined.MonitorHeart
 import androidx.compose.material.icons.outlined.ReportProblem
@@ -44,6 +47,8 @@ import androidx.compose.material.icons.outlined.Thermostat
 import androidx.compose.material.icons.outlined.Timeline
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Wifi
+import androidx.compose.material.icons.outlined.CellTower
+import androidx.compose.material.icons.outlined.ManageAccounts
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -106,7 +111,10 @@ val ReportSection.icon: ImageVector
         ReportSection.Crashes -> Icons.Outlined.ReportProblem
         ReportSection.Logcat -> Icons.AutoMirrored.Outlined.Article
         ReportSection.Running -> Icons.Outlined.Monitor
+        ReportSection.Cpu -> Icons.Outlined.DeveloperBoard
+        ReportSection.Graphics -> Icons.Outlined.Animation
         ReportSection.Battery -> Icons.Outlined.BatteryStd
+        ReportSection.Power -> Icons.Outlined.PowerSettingsNew
         ReportSection.Memory -> Icons.Outlined.Memory
         ReportSection.Services -> Icons.AutoMirrored.Outlined.ListAlt
         ReportSection.Properties -> Icons.Outlined.Tune
@@ -114,7 +122,9 @@ val ReportSection.icon: ImageVector
         ReportSection.Apps -> Icons.Outlined.Apps
         ReportSection.KeptAwake -> Icons.Outlined.LightMode
         ReportSection.Network -> Icons.Outlined.Wifi
+        ReportSection.Radios -> Icons.Outlined.CellTower
         ReportSection.Storage -> Icons.Outlined.Storage
+        ReportSection.Setup -> Icons.Outlined.ManageAccounts
         ReportSection.Heat -> Icons.Outlined.Thermostat
         ReportSection.KernelLog -> Icons.Outlined.Terminal
     }

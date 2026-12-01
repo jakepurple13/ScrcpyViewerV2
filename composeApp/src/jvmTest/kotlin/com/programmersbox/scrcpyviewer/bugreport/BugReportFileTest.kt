@@ -248,4 +248,17 @@ class BugReportFileTest {
         zip.setLastModifiedTime(FileTime.fromMillis(zip.getLastModifiedTime().toMillis() + 10_000))
         BugReportFile.open(zip, cache).use { f -> assertEquals(listOf("two"), f.linesOf(f.section("S")!!).toList()) }
     }
+
+    @Test
+    fun resavedZipWithTheSameModifiedTimeGetsFreshCache() = runTest {
+        val zip = zipOf("------ S (c) ------\none\n", "same-time.zip")
+        val time = zip.getLastModifiedTime()
+        BugReportFile.open(zip, cache).use { f -> assertEquals(listOf("one"), f.linesOf(f.section("S")!!).toList()) }
+        // A different report saved under the same name within one modified-time tick: only its size differs.
+        zipOf("------ S (c) ------\nlonger line two\n", "same-time.zip")
+        zip.setLastModifiedTime(time)
+        BugReportFile.open(zip, cache).use { f ->
+            assertEquals(listOf("longer line two"), f.linesOf(f.section("S")!!).toList())
+        }
+    }
 }

@@ -493,7 +493,8 @@ class ReportSystemSectionsSceneTest {
                 assertTrue(r.left >= 0f && r.right <= w + 0.5f && r.width >= 40f, "$w: bar inside the window ($r)")
             }
             // Wide, the bar sits inline beside the name; narrow, it drops under the name.
-            val name = text("CPU").single().bounds()
+            // The sidebar has a CPU section too: the sensor's name is the rightmost "CPU".
+            val name = text("CPU").maxBy { it.bounds().left }.bounds()
             val first = bars.minBy { it.bounds().top }.bounds()
             if (w >= 700) assertTrue(first.top < name.bottom, "$w: bar inline ($first, name $name)")
             if (w == 360) assertTrue(first.top >= name.bottom, "$w: bar under the name ($first, name $name)")
