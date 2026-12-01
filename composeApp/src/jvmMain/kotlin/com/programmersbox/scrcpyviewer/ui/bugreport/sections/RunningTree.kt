@@ -24,6 +24,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -81,11 +84,12 @@ internal fun TreeFrame(rowWidth: Dp, scroll: ScrollState, modifier: Modifier = M
 internal fun ViewRow(node: ViewNode, depth: Int, open: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier) {
     val turn by layoutFraction(open, glide = !LocalReduceMotion.current)
     Row(
-        modifier.fillMaxWidth().clickable(onClick = onToggle).padding(start = TreeIndent * depth, top = 4.dp, bottom = 4.dp, end = 8.dp),
+        modifier.fillMaxWidth().expandable(open, onToggle)
+            .padding(start = TreeIndent * depth, top = 4.dp, bottom = 4.dp, end = 8.dp),
         verticalAlignment = Alignment.Top,
     ) {
         Icon(
-            Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null,
+            Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = chevronLabel(open),
             Modifier.size(20.dp).rotate(90f * turn),
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -120,6 +124,14 @@ internal fun ViewRow(node: ViewNode, depth: Int, open: Boolean, onToggle: () -> 
         }
     }
 }
+
+/** A button that opens and closes, telling assistive tech whether it is [open] ("Expanded" or "Collapsed"). */
+internal fun Modifier.expandable(open: Boolean, onToggle: () -> Unit): Modifier =
+    semantics { stateDescription = if (open) "Expanded" else "Collapsed" }
+        .clickable(role = Role.Button, onClickLabel = chevronLabel(open), onClick = onToggle)
+
+/** What a click on an open/close chevron does. */
+internal fun chevronLabel(open: Boolean): String = if (open) "Collapse" else "Expand"
 
 @Composable
 private fun VisibilityPill(text: String) {

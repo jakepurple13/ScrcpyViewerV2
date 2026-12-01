@@ -9,7 +9,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -185,11 +184,11 @@ private fun WindowCard(w: WindowDump, open: Boolean, showSize: Boolean, onToggle
     val readable = w.root != null
     Surface(modifier.fillMaxWidth().padding(top = 4.dp), shape = CardShape, color = MaterialTheme.colorScheme.surfaceContainerLow) {
         Row(
-            (if (readable) Modifier.clickable(onClick = onToggle) else Modifier).padding(horizontal = 12.dp, vertical = 10.dp),
+            (if (readable) Modifier.expandable(open, onToggle) else Modifier).padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
-                Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null,
+                Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = if (readable) chevronLabel(open) else null,
                 Modifier.size(20.dp).rotate(90f * turn),
                 tint = if (readable) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.outlineVariant,
             )

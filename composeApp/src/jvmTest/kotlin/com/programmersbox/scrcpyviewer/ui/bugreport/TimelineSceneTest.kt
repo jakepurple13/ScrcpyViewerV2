@@ -300,12 +300,70 @@ class TimelineSceneTest {
         val tombstone = TimelineEvent(
             ms(LocalDateTime.of(2026, 11, 30, 6, 46)), TimelineLane.Warnings, "SYSTEM_TOMBSTONE_PROTO", "",
         )
-        for (w in widths) scene(w, data.copy(before = listOf(tombstone))) {
-            assertTrue(
-                text("Before the log starts: 1 SYSTEM_TOMBSTONE_PROTO at Nov 30 06:46").isNotEmpty(),
-                "$w: the note (${nodes().flatMap { it.texts() }.filter { "Before" in it }})",
+        val crashes = (1..6).map { i ->
+            TimelineEvent(ms(LocalDateTime.of(2026, 11, 29, 10, i)), TimelineLane.Crashes, "com.example.app$i", "")
+        } + TimelineEvent(ms(LocalDateTime.of(2026, 11, 29, 11, 0)), TimelineLane.Crashes, "com.example.app1", "")
+        val tombstones = List(32) { tombstone.copy(atMillis = tombstone.atMillis - it * 60_000L) }
+        for (w in widths) scene(w, data.copy(before = (crashes + tombstones).sortedBy { it.atMillis })) {
+            val lines = listOf(
+                "Before the log starts",
+                "Crashes & ANRs: 2 com.example.app1 at Nov 29 11:00, 1 com.example.app2 at Nov 29 10:02, " +
+                    "1 com.example.app3 at Nov 29 10:03, 1 com.example.app4 at Nov 29 10:04, 2 more",
+                "System warnings: 32 SYSTEM_TOMBSTONE_PROTO at Nov 30 06:46",
             )
+            for (line in lines) {
+                assertTrue(
+                    text(line).isNotEmpty(),
+                    "$w: \"$line\" (${nodes().flatMap { it.texts() }.filter { "Before" in it || ": " in it }})",
+                )
+            }
             assertTextsFit(w)
+        }
+    }
+
+    @Test
+    fun rowsShowTheDateWhenTheSpanCrossesMidnight() {
+        val evening = ms(LocalDateTime.of(2026, 11, 30, 18, 43, 0))
+        val night = TimelineData(
+            listOf(
+                TimelineEvent(evening, TimelineLane.Screen, "Screen on", ""),
+                TimelineEvent(ms(LocalDateTime.of(2026, 12, 1, 3, 42, 1)), TimelineLane.Screen, "Screen off", ""),
+                TimelineEvent(ms(LocalDateTime.of(2026, 12, 1, 4, 6, 31)), TimelineLane.Report, "Report taken", ""),
+            ),
+            evening, ms(LocalDateTime.of(2026, 12, 1, 4, 6, 31)), emptyList(),
+        )
+        for (w in widths) scene(w, night) {
+            for (t in listOf("Nov 30 18:43:00", "Dec 1 03:42:01", "Dec 1 04:06:31")) {
+                assertTrue(text(t).isNotEmpty(), "$w: \"$t\" on its row")
+            }
+            assertTextsFit(w)
+        }
+        // One day: only the clock.
+        scene(700) {
+            assertTrue(text("03:15:00").isNotEmpty(), "the clock time alone")
+            assertTrue(nodes().none { n -> n.texts().any { it.startsWith("Dec 1 03:15") } }, "no date")
+        }
+    }
+
+    @Test
+    fun noEventsSaysNothingHasATime() {
+        val none = TimelineData(emptyList(), 0L, 0L, emptyList())
+        for (w in widths) scene(w, none) {
+            assertTrue(text("Nothing in this report has a time.").isNotEmpty(), "$w: the line")
+            assertTrue(nodes().none { n -> n.texts().any { it.startsWith("Only the report time") } }, "$w: not the report-time line")
+            assertTrue(strip() == null, "$w: no strip")
+        }
+    }
+
+    @Test
+    fun aLoneOtherEventStillGetsAStrip() {
+        val boot = TimelineData(
+            listOf(TimelineEvent(ms(at(3, 0)), TimelineLane.Report, "Phone started", "")),
+            ms(at(3, 0)), ms(at(3, 0)), emptyList(),
+        )
+        scene(700, boot) {
+            assertTrue(nodes().none { n -> n.texts().any { it.startsWith("Only the report time") } })
+            assertTrue(text("Phone started").isNotEmpty())
         }
     }
 

@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.bugreport.reportZone
 import com.programmersbox.scrcpyviewer.bugreport.sections.CrashEvent
+import com.programmersbox.scrcpyviewer.bugreport.sections.REPORT_TAKEN
 import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineData
 import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineEvent
 import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineLane
@@ -69,6 +70,7 @@ private const val SubTail = "everything with a time, on one strip. Drag across t
 private const val OnlyReportTime =
     "Only the report time is known. This report has no event log, crashes, memory kills, battery history or " +
         "dropbox entries to place on a timeline."
+private const val NothingTimed = "Nothing in this report has a time."
 
 /**
  * What happened before the bug, on one strip ([TimelineStrip]) above the event list, newest first. Lane chips with
@@ -76,19 +78,23 @@ private const val OnlyReportTime =
  * it). Hovering a dot lights its row and hovering a row rings its dot. Rows from Crashes & ANRs open it
  * ([onOpenCrash]). Events from before the log starts get a note under the strip. Rows fade in and out as the filter
  * changes (not under reduced motion) and the rest glide, except while the window is dragged. [search] is highlighted.
- * [data] null: "Not in this report"; nothing but the report time: a line saying so, no strip.
+ * [data] null: "Not in this report"; nothing but the report time, or no event at all: a line saying so, no strip.
+ * When the span crosses midnight every row shows its date.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TimelineScreen(data: TimelineData?, search: String, onOpenCrash: (CrashEvent) -> Unit, modifier: Modifier = Modifier) {
     if (data == null) return NotInReportScreen(TimelineTitle, modifier)
     val sub = "${noteTime(data.startMillis)} to ${endTime(data)} · $SubTail"
-    if (data.events.size <= 1 && data.events.all { it.lane == TimelineLane.Report }) {
+    val onlyReport = data.events.singleOrNull()?.let { it.lane == TimelineLane.Report && it.title == REPORT_TAKEN } == true
+    if (data.events.isEmpty() || onlyReport) {
         return SectionList(TimelineTitle, sub, modifier) {
-            item(key = "only") { EmptyLine(OnlyReportTime) }
+            item(key = "only") { EmptyLine(if (onlyReport) OnlyReportTime else NothingTimed) }
             if (data.before.isNotEmpty()) item(key = "before") { BeforeNote(data.before) }
         }
     }
+    // A span that crosses midnight dates every row.
+    val dated = remember(data) { localDate(data.startMillis) != localDate(data.endMillis) }
     var hidden by remember(data) { mutableStateOf(emptySet<TimelineLane>()) }
     var range by remember(data) { mutableStateOf<LongRange?>(null) }
     var hovered by remember(data) { mutableStateOf<TimelineEvent?>(null) }
@@ -147,7 +153,7 @@ fun TimelineScreen(data: TimelineData?, search: String, onOpenCrash: (CrashEvent
             items(shown, key = { "event:$it" }) { i ->
                 val e = data.events[i]
                 EventRow(
-                    e, lit = e == hovered, search, match,
+                    e, dated, lit = e == hovered, search, match,
                     onHover = { over -> if (over) hovered = e else if (hovered == e) hovered = null },
                     onOpen = e.crash?.let { c -> { onOpenCrash(c) } },
                     modifier = Modifier.animateItem(fadeInSpec = fadeIn, fadeOutSpec = fadeOut, placementSpec = placement),
@@ -166,12 +172,14 @@ fun TimelineScreen(data: TimelineData?, search: String, onOpenCrash: (CrashEvent
 }
 
 /**
- * One event: its time, its lane's dot (error when hot), its title over its detail ([query] highlighted). [lit] while
- * its dot or the row itself is hovered (the row's selected state). With [onOpen] it is a button with a chevron.
+ * One event: its time (with its date when [dated]), its lane's dot (error when hot), its title over its detail
+ * ([query] highlighted). [lit] while its dot or the row itself is hovered (the row's selected state). With [onOpen] it
+ * is a button with a chevron.
  */
 @Composable
 private fun EventRow(
     e: TimelineEvent,
+    dated: Boolean,
     lit: Boolean,
     query: String,
     match: Color,
@@ -203,7 +211,7 @@ private fun EventRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            clockTime(e.atMillis), style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace,
+            if (dated) datedTime(e.atMillis) else clockTime(e.atMillis), style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace,
             color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
         )
         Spacer(
@@ -227,17 +235,43 @@ private fun EventRow(
     }
 }
 
-/** "Before the log starts: 1 SYSTEM_TOMBSTONE_PROTO at Nov 30 06:46", one part per title, at its latest time. */
+/**
+ * "Before the log starts", then a line per lane: "System warnings: 32 SYSTEM_TOMBSTONE_PROTO at Nov 30 06:46", one
+ * part per title (most first, at its latest time), the first [BeforeParts] of them and "N more".
+ */
 @Composable
 private fun BeforeNote(before: List<TimelineEvent>, modifier: Modifier = Modifier) {
-    val parts = before.groupBy { it.title }.map { (title, es) -> "${es.size} $title at ${noteTime(es.maxOf { it.atMillis })}" }
-    Text(
-        "Before the log starts: " + parts.joinToString(" · "), modifier,
-        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
+    val lines = remember(before) {
+        before.groupBy { it.lane }.toSortedMap().map { (lane, es) ->
+            val parts = es.groupBy { it.title }.entries
+                .sortedWith(compareByDescending<Map.Entry<String, List<TimelineEvent>>> { it.value.size }.thenBy { it.key })
+                .map { (title, of) -> "${of.size} $title at ${noteTime(of.maxOf { it.atMillis })}" }
+            val more = (parts.size - BeforeParts).takeIf { it > 0 }?.let { listOf("$it more") }.orEmpty()
+            "${lane.label}: " + (parts.take(BeforeParts) + more).joinToString(", ")
+        }
+    }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            "Before the log starts", style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        for (line in lines) {
+            Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
 }
 
+/** Titles listed per lane in the before note. */
+private const val BeforeParts = 4
+
 private fun noteTime(millis: Long): String = Instant.ofEpochMilli(millis).atZone(reportZone()).format(NoteFormat)
+
+private fun localDate(millis: Long) = Instant.ofEpochMilli(millis).atZone(reportZone()).toLocalDate()
+
+/** A row's time with its date: "Dec 1 03:42:01". */
+private fun datedTime(millis: Long): String = Instant.ofEpochMilli(millis).atZone(reportZone()).format(DatedFormat)
+
+private val DatedFormat = DateTimeFormatter.ofPattern("MMM d HH:mm:ss", Locale.US)
 
 /** The end time for the sub line: only its clock time when it falls on the start's day. */
 private fun endTime(data: TimelineData): String {

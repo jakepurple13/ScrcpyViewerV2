@@ -18,6 +18,9 @@ enum class TimelineLane(val label: String) {
     Report("Report"),
 }
 
+/** The title of the event at the report's own time. */
+const val REPORT_TAKEN = "Report taken"
+
 /** One timed event. [hot] marks the ones worth a look; [crash] is set when it came from the Crashes section. */
 data class TimelineEvent(
     val atMillis: Long,
@@ -138,7 +141,7 @@ fun buildTimeline(
         }
         out += TimelineEvent(d.atMillis, TimelineLane.Warnings, d.tag, d.detail, hot = hot)
     }
-    if (takenAtMillis != null) out += TimelineEvent(takenAtMillis, TimelineLane.Report, "Report taken", "")
+    if (takenAtMillis != null) out += TimelineEvent(takenAtMillis, TimelineLane.Report, REPORT_TAKEN, "")
 
     out.sortBy { it.atMillis }
     val (before, events) = out.partition { it.atMillis < start }

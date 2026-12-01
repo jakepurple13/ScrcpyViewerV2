@@ -16,6 +16,7 @@ import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.WindowInfo
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -218,6 +219,33 @@ class RunningSceneTest {
             frames(60)
             assertEquals(closed, wallpaperTop(), "settled where it started")
             assertTrue(text("TextView").isEmpty() && text("LinearLayout").isEmpty(), "child rows gone")
+        }
+    }
+
+    /** The clickable row whose texts include [label]: its role, state and its chevron's description. */
+    private fun SceneDriver.rowSemantics(label: String): Triple<Role?, String?, List<String>> {
+        val row = nodes().last { SemanticsActions.OnClick in it.config && label in it.allTexts() }
+        fun SemanticsNode.descriptions(): List<String> =
+            config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() + children.flatMap { it.descriptions() }
+        return Triple(
+            row.config.getOrNull(SemanticsProperties.Role),
+            row.config.getOrNull(SemanticsProperties.StateDescription),
+            row.descriptions(),
+        )
+    }
+
+    @Test
+    fun windowAndViewRowsAreExpandableButtons() {
+        scene(700) {
+            assertEquals(Triple(Role.Button, "Collapsed", listOf("Expand")), rowSemantics("LawnchairLauncher"))
+            click("LawnchairLauncher")
+            assertEquals(Triple(Role.Button, "Expanded", listOf("Collapse")), rowSemantics("LawnchairLauncher"))
+            assertEquals(Triple(Role.Button, "Expanded", listOf("Collapse")), rowSemantics("DecorView"), "the open root")
+            assertEquals(Triple(Role.Button, "Collapsed", listOf("Expand")), rowSemantics("ImageView"))
+            click("ImageView")
+            assertEquals(Triple(Role.Button, "Expanded", listOf("Collapse")), rowSemantics("ImageView"))
+            // A window that could not be read is no button.
+            assertTrue(nodes().none { SemanticsActions.OnClick in it.config && "ImageWallpaper" in it.allTexts() })
         }
     }
 
