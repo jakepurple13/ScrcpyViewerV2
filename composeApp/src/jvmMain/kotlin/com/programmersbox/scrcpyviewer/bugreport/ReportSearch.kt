@@ -52,7 +52,9 @@ fun searchCounts(
                 else -> sourcesOf(file, s).sumOf { countLines(file, it, query, job, lineCounts) }
             }
         } catch (e: CancellationException) {
-            throw e
+            // A real cancel of this search still ends it; a closed log's CancellationException counts 0.
+            currentCoroutineContext().ensureActive()
+            0
         } catch (e: Exception) {
             0
         }
