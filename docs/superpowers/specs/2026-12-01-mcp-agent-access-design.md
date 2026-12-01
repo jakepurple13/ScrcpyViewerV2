@@ -122,7 +122,14 @@ Clear and save (per "Clear and save captures"):
   closes; Don't allow refuses this call and further calls from that tool for 60 s (no prompt spam). The call waits up
   to 60 s for the answer, then returns "No answer from the user".
 - Allow: no prompt.
-- The tool name comes from the MCP `initialize` client info (e.g. "claude-code"), shown with a friendly label.
+- The tool name comes from the MCP `initialize` client info (e.g. "claude-code"), shown with a friendly label. It is
+  fixed at the session's first `initialize`; a later one never renames the session.
+- At most 8 distinct tool names per server run. A name counts while it has a live session, a watch list with apps, an
+  Ask me grant or All apps in a mirror window; a 9th is refused at `initialize` with "Too many different AI tools are
+  connected. Disconnect one in Scrcpy Vwr Settings › AI."
+- A session runs at most 4 calls (2 of them `wait_for_request`) at once. More wait in turn for a free slot up to
+  10 s (a client that goes away stops waiting), then get "Too many calls at once; try again when one of your calls
+  finishes."
 - "Take back" on the banner revokes that window's grant and removes the tool's watch list (as `stop_capture`).
 - Network tab: a chip row "<tool> is watching: <app> ×" (× removes that app from the tool's list); adaptive and
   animated per CLAUDE.md. In All apps mode started by an agent, the "Whole phone" chip names the tool.
@@ -139,7 +146,8 @@ Clear and save (per "Clear and save captures"):
 - The installer adds an MCP server entry to each tool's user config (URL + Authorization header), shows Added /
   Update (port or key changed) / Not added, and can remove it. Copy settings copies a JSON snippet. Exact per-tool
   config formats are researched by the builder (Claude Code user config, Gemini CLI `settings.json`, Codex
-  `config.toml`, Grok CLI).
+  `config.toml`, Grok CLI). Edits keep a leading UTF-8 BOM and the file's line endings; updating our JSON entry
+  replaces only its values, so the user's comments inside it stay.
 - The bundled AI skill gets a "Debug network requests" section (tool list, typical flows, the permission model,
   never ask to install the companion). Skill version bumps so installed copies show "Update".
 

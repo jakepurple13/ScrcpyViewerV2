@@ -1,0 +1,42 @@
+package com.programmersbox.scrcpyviewer.agent
+
+import kotlin.test.Test
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class ToolNamesTest {
+    @Test
+    fun `at most eight names, and more sessions of a counted name still get in`() {
+        val names = ToolNames(max = 8) { emptySet() }
+        repeat(8) { assertTrue(names.claim(Any(), "tool $it")) }
+        assertFalse(names.claim(Any(), "tool 8"))
+        assertTrue(names.claim(Any(), "tool 3"))
+    }
+
+    @Test
+    fun `a name is freed when its sessions close and nothing else holds it`() {
+        val elsewhere = mutableSetOf<String>()
+        val names = ToolNames(max = 2) { elsewhere.toSet() }
+        val a1 = Any()
+        val a2 = Any()
+        assertTrue(names.claim(a1, "a"))
+        assertTrue(names.claim(a2, "a"))
+        assertTrue(names.claim(Any(), "b"))
+        assertFalse(names.claim(Any(), "c"))
+        names.release(a1)
+        assertFalse(names.claim(Any(), "c"), "a still has a session")
+        // A watch list or grant keeps the name counted after its last session closed.
+        elsewhere += "a"
+        names.release(a2)
+        assertFalse(names.claim(Any(), "c"))
+        elsewhere -= "a"
+        assertTrue(names.claim(Any(), "c"))
+    }
+
+    @Test
+    fun `names held only elsewhere count too`() {
+        val names = ToolNames(max = 2) { setOf("x", "y") }
+        assertFalse(names.claim(Any(), "z"))
+        assertTrue(names.claim(Any(), "x"))
+    }
+}

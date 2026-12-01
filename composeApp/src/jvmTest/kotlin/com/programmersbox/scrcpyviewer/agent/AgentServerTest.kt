@@ -4,10 +4,16 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.sse.SSE
 import io.ktor.client.request.header
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
+import io.ktor.http.contentType
 import io.modelcontextprotocol.kotlin.sdk.client.Client
 import io.modelcontextprotocol.kotlin.sdk.client.StreamableHttpClientTransport
 import io.modelcontextprotocol.kotlin.sdk.server.Server
+import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
 import io.modelcontextprotocol.kotlin.sdk.types.Implementation
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
 import kotlinx.coroutines.CompletableDeferred
@@ -61,8 +67,18 @@ class AgentServerTest {
                 hanging.update { it + 1 }
                 awaitCancellation()
             }
+            server.addTool(name = "gated", description = "Returns once the test opens the gate") {
+                hanging.update { it + 1 }
+                gate.await()
+                CallToolResult(content = listOf(TextContent(text = "opened")))
+            }
         }
     }
+
+    private val gate = CompletableDeferred<Unit>()
+
+    /** Watch lists and grants the test pretends mirror windows hold, by tool name. */
+    private val heldElsewhere = MutableStateFlow(emptySet<String>())
 
     @AfterTest
     fun tearDown(): Unit = runBlocking { cleanup.asReversed().forEach { runCatching { it() } } }
@@ -71,9 +87,12 @@ class AgentServerTest {
 
     private suspend fun startServer(
         settings: AgentSettings = AgentSettings(enabled = true, port = freePort(), key = key),
+        callQueueMs: Long = AgentServer.CALL_QUEUE_MS,
     ): Pair<AgentServer, MutableStateFlow<AgentSettings>> {
         val flow = MutableStateFlow(settings)
-        val server = AgentServer(flow, tools, activity, appVersion = "9.9.9")
+        val server = AgentServer(
+            flow, tools, activity, appVersion = "9.9.9", toolsInUse = { heldElsewhere.value }, callQueueMs = callQueueMs,
+        )
         cleanup += { server.stop() }
         server.start()
         return server to flow
@@ -236,7 +255,8 @@ class AgentServerTest {
 
     @Test
     fun `a session runs at most four calls and two waits at once`(): Unit = runBlocking {
-        val (server, _) = startServer()
+        // A short queue: past the cap, calls wait this long for a slot, then get the refusal.
+        val (server, _) = startServer(callQueueMs = 300)
         val client = connectClient(listeningPort(server.state))
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         cleanup += { scope.cancel() }
@@ -253,6 +273,77 @@ class AgentServerTest {
         // Another session has its own slots.
         val other = connectClient(listeningPort(server.state), name = "Codex")
         assertEquals(false, withTimeout(10_000) { other.callTool("ping", emptyMap()) }.isError ?: false)
+    }
+
+    @Test
+    fun `a fifth call waits for a free slot instead of failing`(): Unit = runBlocking {
+        val (server, _) = startServer()
+        val client = connectClient(listeningPort(server.state))
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        cleanup += { scope.cancel() }
+        val held = List(4) { scope.async { client.callTool("gated", emptyMap()) } }
+        withTimeout(10_000) { hanging.first { it == 4 } }
+        val fifth = scope.async { client.callTool("ping", emptyMap()) }
+        delay(500)
+        assertFalse(fifth.isCompleted, "the fifth call waits")
+        gate.complete(Unit)
+        assertEquals("pong", (withTimeout(10_000) { fifth.await() }.content.single() as TextContent).text)
+        held.forEach { assertEquals("opened", (withTimeout(10_000) { it.await() }.content.single() as TextContent).text) }
+    }
+
+    @Test
+    fun `a ninth tool name is refused at initialize with the copy`(): Unit = runBlocking {
+        val (server, _) = startServer()
+        val port = listeningPort(server.state)
+        val clients = (1..8).map { connectClient(port, name = "tool-$it") }
+        withTimeout(10_000) { server.sessions.first { it.size == 8 } }
+        val refused = assertFailsWith<Exception> { withTimeout(10_000) { connectClient(port, name = "tool-9") } }
+        assertTrue(
+            generateSequence<Throwable>(refused) { it.cause }.any { AgentServer.TOO_MANY_TOOLS in it.message.orEmpty() },
+            "refusal: $refused",
+        )
+        assertTrue(activity.events.value.any { it.refused && it.summary == "Refused (too many tools)" })
+        // A name already in use still gets more sessions.
+        assertTrue(connectClient(port, name = "tool-3").listTools().tools.isNotEmpty())
+        // The refused session is closed, and no session ever took the ninth name.
+        delay(AgentServer.REFUSED_CLOSE_MS + 500)
+        assertTrue(server.sessions.value.none { it.toolName == "tool-9" })
+        // Once a name's sessions are gone (and no window holds it), a new name fits.
+        heldElsewhere.value = setOf("tool-1")
+        server.disconnectAll()
+        withTimeout(10_000) { server.sessions.first { it.isEmpty() } }
+        val fresh = (2..8).map { connectClient(port, name = "again-$it") }
+        assertFailsWith<Exception> { withTimeout(10_000) { connectClient(port, name = "one-more") } }
+        heldElsewhere.value = emptySet()
+        assertTrue(connectClient(port, name = "one-more").listTools().tools.isNotEmpty())
+        assertEquals(8, clients.size)
+        assertEquals(7, fresh.size)
+    }
+
+    @Test
+    fun `a session's tool name is fixed at its first initialize`(): Unit = runBlocking {
+        val (server, _) = startServer()
+        val port = listeningPort(server.state)
+        val http = HttpClient(CIO)
+        cleanup += { http.close() }
+        suspend fun post(body: String, session: String?) = http.post("http://127.0.0.1:$port/mcp") {
+            header(HttpHeaders.Authorization, "Bearer $key")
+            header(HttpHeaders.Accept, "application/json, text/event-stream")
+            if (session != null) header("Mcp-Session-Id", session)
+            contentType(ContentType.Application.Json)
+            setBody(body)
+        }
+        fun initialize(name: String) = """{"jsonrpc":"2.0","id":1,"method":"initialize","params":""" +
+            """{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"$name","version":"1"}}}"""
+        val first = post(initialize("Claude Code"), null)
+        val session = checkNotNull(first.headers["Mcp-Session-Id"]) { "no session id: ${first.bodyAsText()}" }
+        post("""{"jsonrpc":"2.0","method":"notifications/initialized"}""", session)
+        withTimeout(10_000) { server.sessions.first { it.size == 1 } }
+        // A second initialize on the same session, under another name, never renames it.
+        runCatching { post(initialize("Someone Else").replace("\"id\":1", "\"id\":2"), session).bodyAsText() }
+        post("""{"jsonrpc":"2.0","method":"notifications/initialized"}""", session)
+        delay(300)
+        assertEquals(listOf("Claude Code"), server.sessions.value.map { it.toolName })
     }
 
     @Test

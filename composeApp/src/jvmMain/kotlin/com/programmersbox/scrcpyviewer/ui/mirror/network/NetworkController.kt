@@ -642,6 +642,13 @@ class NetworkController(
     var agentsHoldingAll by mutableStateOf<List<String>>(emptyList())
         private set
 
+    /**
+     * The AI tools this window holds: a watch list with apps, an Ask me grant, or All apps. They count toward the agent
+     * server's limit on distinct tools ([com.programmersbox.scrcpyviewer.agent.AgentServer.MAX_TOOL_NAMES]).
+     */
+    fun agentToolsInUse(): Set<String> =
+        _agentApps.value.filterValues { it.isNotEmpty() }.keys + agentsGranted + agentsHoldingAll
+
     private fun syncHolders() {
         val now = agentAll.keys.filter(::holdsAll).sorted()
         if (now != agentsHoldingAll) agentsHoldingAll = now
