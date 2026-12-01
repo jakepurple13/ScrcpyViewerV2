@@ -1,6 +1,7 @@
 package com.programmersbox.scrcpyviewer.bugreport
 
 import com.programmersbox.scrcpyviewer.state.AppSettings
+import com.programmersbox.scrcpyviewer.telemetry.FakeTelemetry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -32,7 +33,9 @@ class BugReportWindowsTest {
     @AfterTest
     fun tearDown() = scope.cancel()
 
-    private fun windows(s: AppSettings = settings) = BugReportWindows(s, finished, scope)
+    private val telemetry = FakeTelemetry()
+
+    private fun windows(s: AppSettings = settings) = BugReportWindows(s, finished, scope, telemetry = telemetry)
 
     private fun report(name: String): Path = writeFixtureZip(
         dir.resolve(name),
@@ -139,6 +142,24 @@ class BugReportWindowsTest {
         finished.emit(BugReportJob("R5CX12GDWPZ", "Galaxy A15 5G", JobState.Failed("Phone disconnected")))
         val open = w.open.await { it.isNotEmpty() }
         assertEquals(listOf(OpenReport(zip, ReportSource.FromDevice, ReportSection.Overview, null)), open)
+    }
+
+    @Test
+    fun eachReportThatOpensSendsBugreportOpenedWithItsSource() = runBlocking<Unit> {
+        val w = windows()
+        val imported = report("imported.zip")
+        w.open(imported)
+        w.open(imported) // already open: it comes forward, not counted again
+        w.open(dir.resolve("missing.zip")) // didn't open: not counted
+        dir.resolve("notes.zip").writeText("not a zip")
+        w.open(dir.resolve("notes.zip"))
+        finished.emit(BugReportJob("R5CX12GDWPZ", "Galaxy A15 5G", JobState.Done(report("taken.zip"))))
+        w.open.await { it.size == 2 }
+        assertEquals(listOf("bugreport_opened", "bugreport_opened"), telemetry.events.map { it.name })
+        assertEquals(
+            listOf(mapOf("source" to "imported"), mapOf("source" to "from_device")),
+            telemetry.events.map { it.props() },
+        )
     }
 
     @Test

@@ -194,13 +194,18 @@ class AdbModule {
 
     /** Bug reports being taken; app-wide so a report carries on whatever window or screen is shown. */
     @Singleton
-    fun bugReportJobs(client: AdbClient, scope: AppScope, saveDir: BugReportSaveDir): BugReportJobs =
-        BugReportJobs(client, scope, saveDir)
+    fun bugReportJobs(client: AdbClient, scope: AppScope, saveDir: BugReportSaveDir, telemetry: Telemetry): BugReportJobs =
+        BugReportJobs(client, scope, saveDir, telemetry)
 
     /** Open report windows and Recent. Created at start: it must hear every finished job, and those are not replayed. */
     @Singleton(createdAtStart = true)
-    fun bugReportWindows(settings: AppSettings, jobs: BugReportJobs, scope: AppScope, cacheDir: BugReportCacheDir): BugReportWindows =
-        BugReportWindows(settings, jobs, scope, cacheDir)
+    fun bugReportWindows(
+        settings: AppSettings,
+        jobs: BugReportJobs,
+        scope: AppScope,
+        cacheDir: BugReportCacheDir,
+        telemetry: Telemetry,
+    ): BugReportWindows = BugReportWindows(settings, jobs, scope, cacheDir, telemetry)
 
     @Singleton
     fun wirelessAdb(client: AdbClient, mirrors: Lazy<MirrorController>): WirelessAdb = WirelessAdb(

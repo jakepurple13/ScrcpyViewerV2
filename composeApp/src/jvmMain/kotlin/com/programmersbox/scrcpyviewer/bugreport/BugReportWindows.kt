@@ -2,6 +2,8 @@ package com.programmersbox.scrcpyviewer.bugreport
 
 import com.programmersbox.scrcpyviewer.di.AppScope
 import com.programmersbox.scrcpyviewer.state.AppSettings
+import com.programmersbox.scrcpyviewer.telemetry.Telemetry
+import com.programmersbox.scrcpyviewer.telemetry.TelemetryEvent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -86,7 +88,8 @@ const val RECENT_BUG_REPORTS = 10
  * The open report windows (hosted in `Main.kt`, one per zip), their raw text windows and Recent. A report opens only
  * when the zip looks like a bug report; otherwise [errors] says why. Opening one already open asks its window to come
  * forward ([focusRequests]). Reports taken from a phone ([BugReportJobs.finished] `Done`) open as
- * [ReportSource.FromDevice]: it subscribes as it is created, so the app creates it at start.
+ * [ReportSource.FromDevice]: it subscribes as it is created, so the app creates it at start. Each report that opens
+ * a window sends `bugreport_opened` with its [ReportSource]; a refused file or a window brought forward sends nothing.
  */
 class BugReportWindows internal constructor(
     private val settings: AppSettings,
@@ -94,9 +97,15 @@ class BugReportWindows internal constructor(
     private val scope: CoroutineScope,
     private val validate: suspend (Path) -> Unit = ::checkBugReport,
     cacheDir: Path? = null,
+    private val telemetry: Telemetry = Telemetry.Noop,
 ) {
-    constructor(settings: AppSettings, jobs: BugReportJobs, scope: AppScope, cacheDir: BugReportCacheDir) :
-        this(settings, jobs.finished, scope, cacheDir = cacheDir.path)
+    constructor(
+        settings: AppSettings,
+        jobs: BugReportJobs,
+        scope: AppScope,
+        cacheDir: BugReportCacheDir,
+        telemetry: Telemetry,
+    ) : this(settings, jobs.finished, scope, cacheDir = cacheDir.path, telemetry = telemetry)
 
     // Opens run one at a time, in the order asked: two opens of one file never both add a window.
     private val requests = Channel<OpenRequest>(Channel.UNLIMITED)
@@ -193,6 +202,7 @@ class BugReportWindows internal constructor(
         }
         // Recent first: whoever sees the window open sees it in Recent too.
         remember(key)
+        telemetry.track(TelemetryEvent.BugReportOpened(request.source.name))
         _open.update { it + request.copy(cascade = nextCascade++) }
     }
 

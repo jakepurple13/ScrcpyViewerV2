@@ -6,6 +6,7 @@ import com.programmersbox.scrcpyviewer.adb.DeviceInfo
 import com.programmersbox.scrcpyviewer.adb.DeviceState
 import com.programmersbox.scrcpyviewer.adb.ProcessResult
 import com.programmersbox.scrcpyviewer.di.AppScope
+import com.programmersbox.scrcpyviewer.telemetry.FakeTelemetry
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -41,7 +42,8 @@ class BugReportJobsTest {
     private val saveDir: Path = createTempDirectory("bugreport-save").resolve("Bug reports")
     private val adb = FakeBugreportAdb()
     private val scope = AppScope()
-    private val jobs = BugReportJobs(adb, scope, BugReportSaveDir(saveDir))
+    private val telemetry = FakeTelemetry()
+    private val jobs = BugReportJobs(adb, scope, BugReportSaveDir(saveDir), telemetry)
 
     private val galaxy = device("R5CX12GDWPZ", "Galaxy A15 5G", sdk = 34)
 
@@ -317,6 +319,64 @@ class BugReportJobsTest {
         jobs.cancel("R5CX12GDWPZ")
         withTimeout(5_000) { adb.streamCancelled.await() }
         assertTrue(adb.pulls.isEmpty())
+    }
+
+    @Test
+    fun aSavedReportSendsBugreportTakenWithItsOrigin() = runBlocking<Unit> {
+        jobs.start(galaxy, ReportOrigin.MirrorTile)
+        val done = async { jobs.finished.first() }
+        yield()
+        val stream = adb.stream("R5CX12GDWPZ")
+        stream.send("OK:/bugreports/x.zip\n")
+        stream.close()
+        adb.pullGate.complete(Unit)
+        withTimeout(5_000) { done.await() }
+        val event = telemetry.events.single()
+        assertEquals("bugreport_taken", event.name)
+        assertEquals(mapOf("result" to "saved", "origin" to "mirror_tile"), event.props())
+    }
+
+    @Test
+    fun aFailedReportSendsBugreportTakenFailed() = runBlocking<Unit> {
+        jobs.start(galaxy, ReportOrigin.Tray)
+        val done = async { jobs.finished.first() }
+        yield()
+        adb.stream("R5CX12GDWPZ").send("FAIL:dumpstate failed\n")
+        withTimeout(5_000) { done.await() }
+        // Only the result and where it started: never the reason, the device or the file.
+        assertEquals(mapOf("result" to "failed", "origin" to "tray"), telemetry.events.single().props())
+    }
+
+    @Test
+    fun aCancelledReportSendsBugreportTakenCancelledOnce() = runBlocking<Unit> {
+        jobs.start(galaxy)
+        adb.stream("R5CX12GDWPZ").send("PROGRESS:1/100\n")
+        awaitState("R5CX12GDWPZ") { it is JobState.Collecting }
+        jobs.cancel("R5CX12GDWPZ")
+        jobs.cancel("R5CX12GDWPZ")
+        withTimeout(5_000) { adb.streamCancelled.await() }
+        withTimeout(5_000) { while (telemetry.events.isEmpty()) yield() }
+        delay(100)
+        assertEquals(listOf(mapOf("result" to "cancelled", "origin" to "main_window")), telemetry.events.map { it.props() })
+    }
+
+    @Test
+    fun aReportStoppedByQuittingSendsNothing() = runBlocking<Unit> {
+        jobs.start(galaxy)
+        adb.stream("R5CX12GDWPZ").send("PROGRESS:1/100\n")
+        awaitState("R5CX12GDWPZ") { it is JobState.Collecting }
+        scope.cancel()
+        withTimeout(5_000) { adb.streamCancelled.await() }
+        delay(100)
+        assertTrue(telemetry.events.isEmpty())
+    }
+
+    @Test
+    fun aRefusedStartSendsNothing() {
+        jobs.start(device("old", "Nexus 5", sdk = 23))
+        jobs.start(galaxy)
+        jobs.start(galaxy)
+        assertTrue(telemetry.events.isEmpty())
     }
 
     @Test

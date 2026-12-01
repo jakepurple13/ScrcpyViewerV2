@@ -1,5 +1,7 @@
 package com.programmersbox.scrcpyviewer.telemetry
 
+import com.programmersbox.scrcpyviewer.bugreport.ReportOrigin
+import com.programmersbox.scrcpyviewer.bugreport.ReportSource
 import com.programmersbox.scrcpyviewer.presets.ConflictChoice
 import com.programmersbox.scrcpyviewer.ui.mirror.QuickToggle
 import com.programmersbox.scrcpyviewer.ui.mirror.SheetTab
@@ -41,6 +43,8 @@ class EventPropsTest {
         TelemetryEvent.ThemeChanged(ThemeStyle.Retro.name, ThemePalette.Teal.name, ThemeMode.Dark.name, false) to
             setOf("style", "palette", "mode", "neon"),
         TelemetryEvent.SettingsOpened(SettingsCategoryId.Privacy.name) to setOf("category"),
+        TelemetryEvent.BugReportTaken("saved", ReportOrigin.MirrorTile.name) to setOf("result", "origin"),
+        TelemetryEvent.BugReportOpened(ReportSource.FromDevice.name) to setOf("source"),
     )
 
     /** error_class is a Java class's simple name, sent as it is so it matches the stack trace. */
@@ -77,6 +81,11 @@ class EventPropsTest {
         assertEquals("privacy", TelemetryEvent.SettingsOpened(SettingsCategoryId.Privacy.name).props()["category"])
         assertEquals("push", TelemetryEvent.MirrorFailed("Push", "IOException").props()["stage"])
         assertEquals("IOException", TelemetryEvent.MirrorFailed("Push", "IOException").props()["error_class"])
+        assertEquals("main_window", TelemetryEvent.BugReportTaken("saved", ReportOrigin.MainWindow.name).props()["origin"])
+        assertEquals("mirror_tile", TelemetryEvent.BugReportTaken("saved", ReportOrigin.MirrorTile.name).props()["origin"])
+        assertEquals("tray", TelemetryEvent.BugReportTaken("saved", ReportOrigin.Tray.name).props()["origin"])
+        assertEquals("from_device", TelemetryEvent.BugReportOpened(ReportSource.FromDevice.name).props()["source"])
+        assertEquals("imported", TelemetryEvent.BugReportOpened(ReportSource.Imported.name).props()["source"])
     }
 
     @Test fun snakeCaseRules() {

@@ -164,4 +164,14 @@ sealed class TelemetryEvent(val name: String) {
     data class SettingsOpened(val category: String) : TelemetryEvent("settings_opened") {
         override fun props() = mapOf("category" to category.snakeCase())
     }
+
+    /** [result]: saved, failed or cancelled. [origin]: main_window, mirror_tile or tray. Nothing about the report. */
+    data class BugReportTaken(val result: String, val origin: String) : TelemetryEvent("bugreport_taken") {
+        override fun props() = mapOf("result" to result.snakeCase(), "origin" to origin.snakeCase())
+    }
+
+    /** [source]: from_device or imported. Nothing about the report or its file. */
+    data class BugReportOpened(val source: String) : TelemetryEvent("bugreport_opened") {
+        override fun props() = mapOf("source" to source.snakeCase())
+    }
 }

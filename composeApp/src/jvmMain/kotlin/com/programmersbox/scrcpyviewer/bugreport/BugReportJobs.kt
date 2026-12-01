@@ -4,6 +4,8 @@ import com.programmersbox.scrcpyviewer.adb.AdbClient
 import com.programmersbox.scrcpyviewer.adb.Device
 import com.programmersbox.scrcpyviewer.di.AppScope
 import com.programmersbox.scrcpyviewer.files.shellQuote
+import com.programmersbox.scrcpyviewer.telemetry.Telemetry
+import com.programmersbox.scrcpyviewer.telemetry.TelemetryEvent
 import com.programmersbox.scrcpyviewer.ui.devices.deviceTitle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -22,6 +24,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -85,12 +88,15 @@ sealed interface StartResult {
 /**
  * Takes bug reports, at most one per device: `bugreportz -p` on the phone, then `adb pull` into [saveDir]. Jobs run
  * on the app scope, so they carry on whatever screen is shown. A job that ends is emitted on [finished] (Done or
- * Failed) and then leaves [jobs]; a cancelled one leaves [jobs] at once and is not emitted.
+ * Failed) and then leaves [jobs]; a cancelled one leaves [jobs] at once and is not emitted. Each job that ends
+ * sends one `bugreport_taken` (saved, failed or cancelled, and its [ReportOrigin]); one stopped by the app quitting
+ * sends none.
  */
 class BugReportJobs(
     private val adb: AdbClient,
     private val scope: AppScope,
     private val saveDir: BugReportSaveDir,
+    private val telemetry: Telemetry = Telemetry.Noop,
 ) {
     private val lock = Any()
     private val running = mutableMapOf<String, Job>()
@@ -145,8 +151,11 @@ class BugReportJobs(
             }
         } catch (e: CancellationException) {
             moved.get()?.let { zip -> withContext(NonCancellable + Dispatchers.IO) { runCatching { Files.deleteIfExists(zip) } } }
+            // Cancel (the user) rather than the app scope ending (quit).
+            if (scope.isActive) taken("cancelled", origin)
             throw e
         }
+        taken(if (end is JobState.Done) "saved" else "failed", origin)
         _finished.emit(BugReportJob(serial, name, end, origin))
     }
 
@@ -178,6 +187,9 @@ class BugReportJobs(
             else -> disconnected(name)
         }
     }
+
+    private fun taken(result: String, origin: ReportOrigin) =
+        telemetry.track(TelemetryEvent.BugReportTaken(result, origin.name))
 
     private fun disconnected(name: String) = JobState.Failed("$name disconnected. The bug report stopped.")
 

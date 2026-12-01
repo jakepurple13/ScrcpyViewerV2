@@ -4,8 +4,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class TelemetryEventTest {
-    @Test fun twentyThreeEvents() {
-        assertEquals(23, TelemetryEvent::class.java.permittedSubclasses.size)
+    @Test fun twentyFiveEvents() {
+        assertEquals(25, TelemetryEvent::class.java.permittedSubclasses.size)
     }
 
     @Test fun durationsAndSizesAreBucketedInProps() {
@@ -13,5 +13,7 @@ class TelemetryEventTest {
         assertEquals("100-500", TelemetryEvent.FirstFrameTime(250, "usb").props()["ms"])
         assertEquals("1048576-10485760",TelemetryEvent.FileTransfer("pull", 2_000_000, "done").props()["size"])
         assertEquals("app_opened", TelemetryEvent.AppOpened(true, "x").name)
+        assertEquals("bugreport_taken", TelemetryEvent.BugReportTaken("saved", "tray").name)
+        assertEquals("bugreport_opened", TelemetryEvent.BugReportOpened("imported").name)
     }
 }

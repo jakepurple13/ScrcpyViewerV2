@@ -104,6 +104,20 @@ room, so the mirrored image keeps its size. Drag the sheet's edge to resize it. 
 - **AI skill.** Settings › AI installs a skill into Claude Code, Gemini CLI, Codex, Grok CLI or a folder you pick.
   The AI tool can then write actions that appear in the app within about 2 seconds, in a "Made by AI" group.
 
+### Bug reports
+When something goes wrong on a phone, a bug report captures what it was doing. Scrcpy Vwr takes one in a click and
+shows it in a readable window, so you don't have to unzip and scroll a huge text file.
+
+- **Take a bug report** from the device detail, a mirror window's Actions tab, the title bar ⋮ menu or the menu bar
+  icon. It shows real progress, keeps going while you work (**Keep working** moves it to the Reports item), and opens
+  when done. Reports are saved to Downloads › Scrcpy Vwr › Bug reports. Needs Android 7 or newer.
+- **Open a report someone sent you** with Open bug report… (⌘⇧O, Ctrl+Shift+O on Windows and Linux), from Recent on
+  the **Reports** screen, or by dropping the `.zip` on the window. Each report opens in its own window.
+- **Plain answers first.** What crashed or froze (Crashes & ANRs), what drained the battery, what used memory, what
+  kept the phone awake, storage, network, heat, installed apps and system properties.
+- **Logcat** from the report with the same filter as the live Logcat tab, plus **Search whole report** and a raw text
+  window for any file in the report.
+
 ### Appearance
 - **Light and dark mode**, with 11 color palettes, neon palettes, a Custom palette editor and a pure black option.
 - **Styles:** Material, Glass (see-through panes; on macOS the real desktop blurs behind them), Soft (neumorphic) and
@@ -127,7 +141,8 @@ room, so the mirrored image keeps its size. Drag the sheet's edge to resize it. 
 Scrcpy Vwr can send anonymous usage statistics and crash reports to PostHog (US cloud). You choose what to share.
 
 **What is sent**
-- Which features you use, such as mirroring, screenshots, recording, file transfer, presets and quick actions.
+- Which features you use, such as mirroring, screenshots, recording, file transfer, presets, quick actions and bug
+  reports.
 - The Android major version of a device and how it connects (USB, Wi-Fi or emulator).
 - Durations and sizes, as ranges (for example "1 to 5 minutes"), never exact values.
 - The app version, your OS and your CPU architecture.
@@ -143,6 +158,7 @@ Scrcpy Vwr can send anonymous usage statistics and crash reports to PostHog (US 
 - File names, folder paths and link URLs.
 - Preset names and scrcpy option values.
 - Screenshots and recordings.
+- Bug report contents and file names.
 
 **Defaults.** Crash reports are on from the first launch, before you are asked. Usage statistics are off. In builds
 with an analytics key, the first-run welcome guide asks about both; if you finished the guide before this was added,
