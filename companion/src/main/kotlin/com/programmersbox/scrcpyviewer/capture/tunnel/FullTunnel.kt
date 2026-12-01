@@ -1,0 +1,191 @@
+package com.programmersbox.scrcpyviewer.capture.tunnel
+
+import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.VpnService
+import android.os.Looper
+import android.os.ParcelFileDescriptor
+import android.util.Log
+import com.programmersbox.scrcpyviewer.capture.protocol.CaptureMode
+import com.programmersbox.scrcpyviewer.capture.protocol.RELAY_UPSTREAM_PORT
+import com.programmersbox.scrcpyviewer.capture.protocol.newRelayToken
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+private const val TAG = "CaptureTunnel"
+
+/** How long hev must stay up after start before it counts as started (Task 2: a stale stop bit can end it at once). */
+private const val HEV_SETTLE_MS = 200L
+
+/** What the desktop's Start asked for. */
+data class TunnelRun(
+    val mode: CaptureMode,
+    val packages: List<String>,
+    val token: String,
+    val blockQuic: Boolean,
+    val ipv6Upstream: Boolean,
+)
+
+/**
+ * The full tunnel: a VPN per [vpnPlan], hev-socks5-tunnel on its fd, and the [SocksServer] + [FlowRelay] that send
+ * each flow to the desktop. Every start and stop runs on one owner thread, in order, through the [TunnelPhase] state
+ * machine, so a stop can never race a start (the spike's bug) and hev never starts or stops on the main thread.
+ * Teardown order: stop accepting SOCKS, stop hev, close the tun fd, close the relays.
+ */
+class FullTunnel(
+    private val service: VpnService,
+    private val onFlow: (uid: Int) -> Unit,
+) {
+    private val worker = Executors.newSingleThreadExecutor { Thread(it, "capture-tunnel").apply { isDaemon = true } }
+    private val password = newRelayToken()
+    private val connectivity = service.getSystemService(ConnectivityManager::class.java)
+
+    // Owner-thread state.
+    private var phase = TunnelPhase.Idle
+    private var tun: ParcelFileDescriptor? = null
+    private var plan: VpnPlan? = null
+    private var socks: SocksServer? = null
+    private var relay: FlowRelay? = null
+
+    /**
+     * Starts the tunnel for [run], or reconfigures a running one (a new VPN plan means a new tun fd and a new hev; a
+     * new token or Block QUIC setting does not). Blocks until done; never call it on the main thread. Returns null
+     * when the tunnel runs, else the Status state to report: "NotInstalled" or "Error" (the tunnel is then down).
+     */
+    fun apply(run: TunnelRun): String? {
+        check(Looper.myLooper() != Looper.getMainLooper()) { "FullTunnel.apply on the main thread" }
+        return try {
+            worker.submit<String?> { start(run) }.get(30, TimeUnit.SECONDS)
+        } catch (e: ExecutionException) {
+            Log.e(TAG, "tunnel start failed", e.cause)
+            "Error"
+        } catch (e: Exception) {
+            Log.e(TAG, "tunnel start failed", e)
+            "Error"
+        }
+    }
+
+    /** Tears the tunnel down on the owner thread; returns at once (safe on the main thread). */
+    fun stop() {
+        runCatching { worker.execute(::teardown) }
+    }
+
+    /** [stop], then ends the owner thread once the teardown is done. */
+    fun shutdown() {
+        stop()
+        worker.shutdown()
+    }
+
+    private fun start(run: TunnelRun): String? {
+        val next = try {
+            vpnPlan(run.mode, run.packages, service.packageName, run.ipv6Upstream)
+        } catch (_: IllegalArgumentException) {
+            teardown()
+            return "NotInstalled"
+        }
+        if (phase == TunnelPhase.Running && next == plan) {
+            relay?.token = run.token
+            relay?.blockQuic = run.blockQuic
+            return null
+        }
+        phase = transition(phase, TunnelEvent.Start) ?: return "Error".also { Log.w(TAG, "start refused in $phase") }
+        val failure = try {
+            establishAndRun(next, run)
+        } catch (e: Exception) {
+            Log.e(TAG, "tunnel start failed", e)
+            "Error"
+        }
+        if (failure != null) {
+            phase = transition(phase, TunnelEvent.StartFailed)!!
+            closeAll()
+            return failure
+        }
+        phase = transition(phase, TunnelEvent.Started)!!
+        plan = next
+        return null
+    }
+
+    /** Builds the VPN and (re)starts hev on it. Returns null on success, else the Status state to report. */
+    private fun establishAndRun(next: VpnPlan, run: TunnelRun): String? {
+        val r = relay ?: FlowRelay(RELAY_UPSTREAM_PORT, ::ownerUid, onFlow) { Log.i(TAG, it) }.also { relay = it }
+        r.token = run.token
+        r.blockQuic = run.blockQuic
+        val s = socks ?: SocksServer(password, r::handle) { Log.w(TAG, it) }.also {
+            socks = it
+            it.start()
+        }
+        val builder = service.Builder()
+            .setSession("Scrcpy Vwr Capture")
+            .setMtu(next.mtu)
+            .setBlocking(false)
+        next.addresses.forEach { builder.addAddress(it.address, it.prefix) }
+        next.routes.forEach { builder.addRoute(it.address, it.prefix) }
+        next.dnsServers.forEach { builder.addDnsServer(it) }
+        var allowed = 0
+        for (pkg in next.allowed) {
+            try {
+                builder.addAllowedApplication(pkg)
+                allowed++
+            } catch (_: PackageManager.NameNotFoundException) {
+                Log.w(TAG, "not installed: $pkg")
+            }
+        }
+        // With no allowed app a VPN covers every app; in Picked mode never establish that.
+        if (next.allowed.isNotEmpty() && allowed == 0) return "NotInstalled"
+        next.disallowed.forEach { builder.addDisallowedApplication(it) }
+        val fresh = builder.establish() ?: return "Error"
+        // The new interface has replaced the old one; the old hev reads a dead fd now.
+        HevTunnel.stop()
+        tun?.let { runCatching { it.close() } }
+        tun = fresh
+        if (!startHev(fresh.fd, s.port)) return "Error"
+        Log.i(TAG, "tunnel up: mode=${run.mode} allowed=${next.allowed} ipv6=${run.ipv6Upstream} socks=${s.port}")
+        return null
+    }
+
+    /** Starts hev and checks it is still running [HEV_SETTLE_MS] later; one retry. */
+    private fun startHev(fd: Int, port: Int): Boolean {
+        repeat(2) { attempt ->
+            try {
+                HevTunnel.start(fd, port, TUN_MTU, password)
+                Thread.sleep(HEV_SETTLE_MS)
+                if (HevTunnel.running) return true
+                Log.w(TAG, "hev ended right after start (attempt ${attempt + 1})")
+            } catch (e: IllegalStateException) {
+                Log.w(TAG, "hev start failed (attempt ${attempt + 1}): ${e.message}")
+            }
+            HevTunnel.stop()
+        }
+        return false
+    }
+
+    private fun teardown() {
+        val stopping = transition(phase, TunnelEvent.Stop)
+        if (stopping == null) {
+            // Idle already (or a failed start that cleaned up); nothing to stop.
+            if (phase == TunnelPhase.Idle) closeAll()
+            return
+        }
+        phase = stopping
+        closeAll()
+        phase = transition(phase, TunnelEvent.Stopped)!!
+        Log.i(TAG, "tunnel down")
+    }
+
+    /** Stop accepting SOCKS, stop hev, close the tun fd, close the relays (the order matters). */
+    private fun closeAll() {
+        socks?.stopAccepting()
+        HevTunnel.stop()
+        tun?.let { runCatching { it.close() } }
+        tun = null
+        plan = null
+        relay?.closeAll()
+        socks?.closeAll()
+        relay = null
+        socks = null
+    }
+
+    private fun ownerUid(proto: Int, local: java.net.InetSocketAddress, remote: java.net.InetSocketAddress): Int =
+        connectivity.getConnectionOwnerUid(proto, local, remote)
+}

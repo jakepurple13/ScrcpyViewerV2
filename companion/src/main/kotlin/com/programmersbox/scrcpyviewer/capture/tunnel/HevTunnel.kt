@@ -19,9 +19,12 @@ object HevTunnel {
     /** False where the library is missing (32-bit ABIs): the full tunnel cannot run on this device. */
     val available: Boolean get() = loadError == null
 
-    /** Starts hev on [tunFd]. Throws [IllegalStateException] when it is unavailable, running, or fails to start. */
-    fun start(tunFd: Int, socksPort: Int, mtu: Int) {
-        val config = hevConfig(socksPort, mtu)
+    /**
+     * Starts hev on [tunFd], authenticating to the SOCKS server with [password]. Throws [IllegalStateException] when
+     * it is unavailable, running, or fails to start.
+     */
+    fun start(tunFd: Int, socksPort: Int, mtu: Int, password: String = "x") {
+        val config = hevConfig(socksPort, mtu, password)
         check(available) { "hev-socks5-tunnel is not available on this device: $loadError" }
         check(nativeStart(config, tunFd)) { "hev-socks5-tunnel is already running or failed to start" }
     }
@@ -46,11 +49,15 @@ object HevTunnel {
 /**
  * hev's YAML config: the tun at [mtu] with [HevTunnel.TUN_IPV4]/[HevTunnel.TUN_IPV6], SOCKS5 on `127.0.0.1:[socksPort]`
  * with UDP carried in TCP (`adb reverse` forwards only TCP). mapdns is off: DNS goes through as port 53 traffic, so the
- * desktop records it. The username here is a placeholder; the patch replaces it with each flow's tuple.
+ * desktop records it. The username here is a placeholder; the patch replaces it with each flow's tuple. The
+ * [password] is kept: the SOCKS server checks it, since any app on the phone can reach its loopback port.
  */
-internal fun hevConfig(socksPort: Int, mtu: Int): String {
+internal fun hevConfig(socksPort: Int, mtu: Int, password: String = "x"): String {
     require(socksPort in 1..65535) { "socksPort $socksPort" }
     require(mtu in 576..65535) { "mtu $mtu" }
+    require(password.isNotEmpty() && password.length <= 255 && password.all { it.isLetterOrDigit() && it.code < 128 }) {
+        "password must be 1-255 ASCII letters or digits"
+    }
     return """
         |tunnel:
         |  mtu: $mtu
@@ -61,7 +68,7 @@ internal fun hevConfig(socksPort: Int, mtu: Int): String {
         |  address: 127.0.0.1
         |  udp: 'tcp'
         |  username: 'x'
-        |  password: 'x'
+        |  password: '$password'
         |misc:
         |  log-level: warn
         |

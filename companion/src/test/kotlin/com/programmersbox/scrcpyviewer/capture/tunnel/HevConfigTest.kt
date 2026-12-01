@@ -18,12 +18,12 @@ class HevConfigTest {
             |  address: 127.0.0.1
             |  udp: 'tcp'
             |  username: 'x'
-            |  password: 'x'
+            |  password: 'secret'
             |misc:
             |  log-level: warn
             |
             """.trimMargin(),
-            hevConfig(socksPort = 1080, mtu = 1500),
+            hevConfig(socksPort = 1080, mtu = 1500, password = "secret"),
         )
     }
 
@@ -33,5 +33,7 @@ class HevConfigTest {
         assertFailsWith<IllegalArgumentException> { hevConfig(socksPort = 65536, mtu = 1500) }
         assertFailsWith<IllegalArgumentException> { hevConfig(socksPort = 1080, mtu = 575) }
         assertFailsWith<IllegalArgumentException> { hevConfig(socksPort = 1080, mtu = 65536) }
+        assertFailsWith<IllegalArgumentException> { hevConfig(socksPort = 1080, mtu = 1500, password = "a'b") }
+        assertFailsWith<IllegalArgumentException> { hevConfig(socksPort = 1080, mtu = 1500, password = "") }
     }
 }

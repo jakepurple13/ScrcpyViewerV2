@@ -11,10 +11,15 @@ import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.util.Log
+import com.programmersbox.scrcpyviewer.capture.protocol.CaptureMode
 import com.programmersbox.scrcpyviewer.capture.protocol.ControlMessage
 import com.programmersbox.scrcpyviewer.capture.protocol.HEARTBEAT_MS
 import com.programmersbox.scrcpyviewer.capture.protocol.HEARTBEAT_TIMEOUT_MS
 import com.programmersbox.scrcpyviewer.capture.protocol.RELAY_DEVICE_PORT
+import com.programmersbox.scrcpyviewer.capture.tunnel.FullTunnel
+import com.programmersbox.scrcpyviewer.capture.tunnel.HevTunnel
+import com.programmersbox.scrcpyviewer.capture.tunnel.TunnelRun
+import com.programmersbox.scrcpyviewer.capture.tunnel.privateDnsLabel
 import com.programmersbox.scrcpyviewer.capture.ui.CAPTURE_NOTIFICATION_ID
 import com.programmersbox.scrcpyviewer.capture.ui.captureNotification
 import com.programmersbox.scrcpyviewer.capture.ui.ensureCaptureChannel
@@ -28,22 +33,28 @@ private const val TAG = "CaptureVpn"
 private const val START_TIMEOUT_MS = 10_000L
 
 /**
- * Per-app VPN whose only job is its HTTP proxy (the [Relay]). Started by [StartActivity]; it then only listens on the
- * control socket and routes nothing until a trusted `Start` arrives. It stops itself if none comes within 10 s.
+ * The capture VPN. Started by [StartActivity]; it then only listens on the control socket and routes nothing until a
+ * trusted `Start` arrives. It stops itself if none comes within 10 s. Two ways to capture:
+ * - Full tunnel ([FullTunnel], where [HevTunnel.available]): every TCP and UDP flow of the picked apps (or of every
+ *   app but this one, in All mode) goes through hev-socks5-tunnel to the desktop with per-flow attribution.
+ * - Proxy (phase 1, devices without the tunnel library): a per-app VPN whose only job is its HTTP proxy ([Relay]).
+ *   Picked mode only.
  * Status states sent to the desktop: Idle, Watching, Disconnected (see [statusName]) and NoConsent / NotInstalled /
- * Error.
+ * Error. Every Status also carries the underlying network's Private DNS mode and whether the tunnel is available.
  */
 class CaptureVpnService : VpnService() {
     private val lock = Any()
     private lateinit var scheduler: ScheduledExecutorService
     private var control: ControlLink? = null
     private var relay: Relay? = null
+    private var tunnel: FullTunnel? = null
     private var vpn: ParcelFileDescriptor? = null
     private var watchdog: Watchdog? = null
     private var startTimeout: ScheduledFuture<*>? = null
 
-    /** The relay token of the desktop's latest Start; every relayed connection carries it. */
-    private var relayToken = ""
+    /** The desktop's latest Start; its token goes in every relayed connection. */
+    private var lastStart: ControlMessage.Start? = null
+    private val relayToken get() = lastStart?.token.orEmpty()
     @Volatile private var lastSent: CaptureState? = null
     @Volatile private var lastNotified: String? = null
 
@@ -52,6 +63,7 @@ class CaptureVpnService : VpnService() {
         scheduler = Executors.newSingleThreadScheduledExecutor { Thread(it, "capture-tick").apply { isDaemon = true } }
         ensureCaptureChannel(this)
         startInForeground(captureNotification(this, CaptureStateHolder.state.value))
+        if (HevTunnel.available) tunnel = FullTunnel(this, ::onRequest)
         try {
             control = ControlLink(::onControl).also { it.start() }
         } catch (e: IOException) {
@@ -80,6 +92,8 @@ class CaptureVpnService : VpnService() {
             teardown()
             CaptureStateHolder.update { CaptureState.Idle }
         }
+        // The tunnel stops on its own thread; hev never stops on the main thread.
+        tunnel?.shutdown()
         control?.close()
         scheduler.shutdownNow()
         super.onDestroy()
@@ -92,7 +106,7 @@ class CaptureVpnService : VpnService() {
             is ControlMessage.Start, is ControlMessage.Update -> synchronized(lock) {
                 if (m is ControlMessage.Start) {
                     startTimeout?.cancel(false)
-                    relayToken = m.token
+                    lastStart = m
                     lateinit var dog: Watchdog
                     dog = Watchdog(HEARTBEAT_TIMEOUT_MS.toLong(), System::currentTimeMillis) { onWatchdogExpired(dog) }
                     watchdog = dog
@@ -102,10 +116,10 @@ class CaptureVpnService : VpnService() {
                 watchdog?.beat()
                 val now = System.currentTimeMillis()
                 val next = reduce(CaptureStateHolder.state.value, m, now)
-                if (wantsVpn(next) && establish((next as CaptureState.Watching).packages)) {
+                if (wantsVpn(next) && establish(next as CaptureState.Watching)) {
                     // Reduce again atomically so counts added meanwhile by the relay are kept.
                     CaptureStateHolder.update { reduce(it, m, now) }
-                } else if (next is CaptureState.Watching && next.packages.isEmpty()) {
+                } else if (!wantsVpn(next) && next is CaptureState.Watching) {
                     // No app picked yet: watching, but with no VPN (one with no allowed app would route every app).
                     closeVpn()
                     CaptureStateHolder.update { reduce(it, m, now) }
@@ -184,14 +198,57 @@ class CaptureVpnService : VpnService() {
             is CaptureState.Disconnected -> s.packages to emptyMap()
             CaptureState.Idle -> emptyList<String>() to emptyMap()
         }
-        control?.send(ControlMessage.Status(s.statusName, packages, counts))
+        sendStatus(s.statusName, packages, counts)
     }
 
-    /** (Re)establishes the VPN for [packages]; the new interface replaces the old one. Call under [lock]. */
-    private fun establish(packages: List<String>): Boolean {
+    private fun sendStatus(state: String, packages: List<String>, counts: Map<String, Int> = emptyMap()) {
+        control?.send(ControlMessage.Status(state, packages, counts, privateDns(), HevTunnel.available))
+    }
+
+    /**
+     * The underlying network's Private DNS mode. This app is outside its own VPN in both modes, so its active network
+     * is the underlying one. Null when unknown.
+     */
+    private fun privateDns(): String? = try {
+        val cm = getSystemService(ConnectivityManager::class.java)
+        cm.activeNetwork?.let(cm::getLinkProperties)?.let { privateDnsLabel(it.isPrivateDnsActive, it.privateDnsServerName) }
+    } catch (e: RuntimeException) {
+        Log.w(TAG, "private DNS lookup failed: $e")
+        null
+    }
+
+    /** (Re)establishes the VPN for [w]: the full tunnel where available, else the phase-1 proxy. Call under [lock]. */
+    private fun establish(w: CaptureState.Watching): Boolean {
         if (prepare(this) != null) {
             Log.w(TAG, "VPN consent missing (appops ACTIVATE_VPN)")
-            control?.send(ControlMessage.Status("NoConsent", packages, emptyMap()))
+            sendStatus("NoConsent", w.packages)
+            return false
+        }
+        val t = tunnel ?: return establishProxy(w)
+        val start = lastStart
+        val failure = t.apply(
+            TunnelRun(
+                mode = w.mode,
+                packages = w.packages,
+                token = relayToken,
+                blockQuic = start?.blockQuic ?: true,
+                ipv6Upstream = start?.ipv6Upstream ?: false,
+            ),
+        )
+        if (failure != null) {
+            sendStatus(failure, w.packages)
+            return false
+        }
+        return true
+    }
+
+    /** The phase-1 proxy VPN for [w]'s packages; the new interface replaces the old one. Call under [lock]. */
+    private fun establishProxy(w: CaptureState.Watching): Boolean {
+        val packages = w.packages
+        if (w.mode == CaptureMode.All) {
+            // A proxy VPN covering every app is not offered: without the tunnel, All mode is unavailable.
+            Log.w(TAG, "All apps mode needs the full tunnel, which this device lacks")
+            sendStatus("Error", packages)
             return false
         }
         val builder = Builder()
@@ -210,7 +267,7 @@ class CaptureVpnService : VpnService() {
         }
         // With no allowed app a VPN covers every app; never establish that. Tell the desktop at once.
         if (uids.isEmpty()) {
-            control?.send(ControlMessage.Status("NotInstalled", packages, emptyMap()))
+            sendStatus("NotInstalled", packages)
             return false
         }
         try {
@@ -227,7 +284,7 @@ class CaptureVpnService : VpnService() {
             return true
         } catch (e: Exception) {
             Log.e(TAG, "establish failed", e)
-            control?.send(ControlMessage.Status("Error", packages, emptyMap()))
+            sendStatus("Error", packages)
             return false
         }
     }
@@ -243,13 +300,14 @@ class CaptureVpnService : VpnService() {
      * its proxy setting points apps at 127.0.0.1:8899, and with the relay closed first another app could bind it.
      */
     private fun closeVpn() {
+        tunnel?.stop()
         vpn?.let { runCatching { it.close() } }
         vpn = null
         relay?.close()
         relay = null
     }
 
-    /** [uid] is a watched app's: the relay serves no other. */
+    /** One request (proxy) or flow (tunnel) from [uid]. */
     private fun onRequest(uid: Int) {
         val packages = packageManager.getPackagesForUid(uid) ?: return
         CaptureStateHolder.update { s -> packages.fold(s, ::countRequest) }
