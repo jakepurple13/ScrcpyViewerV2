@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -111,7 +110,8 @@ internal fun jobRowTag(serial: String) = "report-job-$serial"
 /**
  * The Reports rail destination: Open file… and the drop hint, the reports being taken (a ring, the device, the step
  * and Cancel), the open report windows ("Open now", click to bring one forward) and Recent (click to open). One list
- * at every width: a click opens or focuses a report window, so there is no detail pane. Rows expand in and collapse out.
+ * at every width, and its rows fill the width: a click opens or focuses a report window, so there is no detail pane.
+ * Rows expand in and collapse out.
  */
 @Composable
 fun ReportsScreen(
@@ -126,7 +126,7 @@ fun ReportsScreen(
 ) {
     val reduceMotion = LocalReduceMotion.current
     Box(modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        Column(Modifier.widthIn(max = MaxContentWidth).fillMaxWidth().padding(ScreenPadding)) {
+        Column(Modifier.fillMaxWidth().padding(ScreenPadding)) {
             AdaptiveRow(
                 text = {
                     Text(
@@ -206,7 +206,6 @@ fun ReportsScreen(
     }
 }
 
-private val MaxContentWidth = 720.dp
 private val ScreenPadding = 16.dp
 private val RowGap = 8.dp
 

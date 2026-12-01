@@ -311,6 +311,35 @@ class ReportsScreenSceneTest {
     }
 
     @Test
+    fun `rows fill the window width less the padding on a big window`() = onEdt {
+        val old = Paths.get("/tmp/reports/bugreport-husky-2026-11-21.zip").toAbsolutePath()
+        for (width in listOf(1000, 1400)) {
+            val d = scene(width) {
+                ReportsScreen(
+                    jobs = mapOf(serial to job(JobState.Collecting(0.3f))), open = emptyList(), recent = listOf(old),
+                    onOpenFile = {}, onOpen = {}, onFocus = {}, onCancel = {},
+                )
+            }
+            try {
+                d.frames(60)
+                fun SemanticsNode.has(label: String): Boolean = label in texts() || children.any { it.has(label) }
+                val jobRow = assertNotNull(d.tagged(jobRowTag(serial)), "job row at $width")
+                val recentRow = assertNotNull(
+                    d.nodes().lastOrNull { SemanticsActions.OnClick in it.config && it.has("bugreport-husky-2026-11-21.zip") },
+                    "recent row at $width",
+                )
+                for ((name, node) in listOf("job" to jobRow, "recent" to recentRow)) {
+                    val r = Rect(node.positionInRoot, node.size.toSize())
+                    assertEquals(16f, r.left, 1f, "$name row's left at $width")
+                    assertEquals(width - 16f, r.right, 1f, "$name row's right at $width")
+                }
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
+    @Test
     fun `open reports focus their window and recent ones open`() = onEdt {
         val zip = Paths.get("/tmp/reports/dumpstate-2026-11-30-14-02-49.zip").toAbsolutePath()
         val old = Paths.get("/tmp/reports/bugreport-husky-2026-11-21.zip").toAbsolutePath()
