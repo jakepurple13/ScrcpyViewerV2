@@ -153,6 +153,9 @@ class ReportViewModel(
     /** How Crashes groups its cards: by day (the default) or by app. Not saved between windows. */
     var crashGrouping by mutableStateOf(CrashGrouping.Time)
 
+    /** The crash Crashes scrolls to, opens and flashes next; the screen sets it back to null once it has. */
+    var crashFocus: CrashEvent? by mutableStateOf(null)
+
     /**
      * Whether Radios shows its private details (Wi-Fi network name and addresses, Bluetooth name, paired device
      * names). Off in every new window, kept while switching sections in this one, never saved.
@@ -378,6 +381,13 @@ class ReportViewModel(
     /** Shows Crashes filtered to [type] (null for all). */
     fun goCrashes(type: CrashType?) {
         crashFilter = type
+        go(ReportSection.Crashes)
+    }
+
+    /** Shows Crashes on [e]: scrolled to it, open, with a flash. A filter on another type clears so [e] shows. */
+    fun goCrash(e: CrashEvent) {
+        if (crashFilter != null && crashFilter != e.type) crashFilter = null
+        crashFocus = e
         go(ReportSection.Crashes)
     }
 

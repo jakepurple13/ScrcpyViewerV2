@@ -5,6 +5,8 @@ import com.programmersbox.scrcpyviewer.bugreport.ReportLog
 import com.programmersbox.scrcpyviewer.bugreport.ReportSection
 import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineData
 import com.programmersbox.scrcpyviewer.bugreport.bugReportFixture
+import com.programmersbox.scrcpyviewer.bugreport.sections.CrashEvent
+import com.programmersbox.scrcpyviewer.bugreport.sections.CrashSource
 import com.programmersbox.scrcpyviewer.bugreport.sections.CrashType
 import com.programmersbox.scrcpyviewer.bugreport.writeFixtureZip
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.CrashGrouping
@@ -237,6 +239,25 @@ class ReportViewModelTest {
             assertEquals(ReportSection.Crashes, vm.selected)
             assertEquals(CrashType.Anr, vm.crashFilter)
             assertEquals(CrashGrouping.Time, vm.crashGrouping, "crashes start grouped by time")
+        } finally {
+            vm.close()
+        }
+    }
+
+    @Test
+    fun goCrashClearsAFilterThatHidesIt() {
+        val vm = ReportViewModel(zip, dir.resolve("cache"), scope)
+        val e = CrashEvent(CrashType.Crash, LocalDateTime.of(2026, 11, 30, 9, 0), "com.example", "boom", emptyList(), CrashSource.MainText(0))
+        try {
+            vm.crashFilter = CrashType.Anr
+            vm.goCrash(e)
+            assertEquals(ReportSection.Crashes, vm.selected)
+            assertEquals(null, vm.crashFilter, "a filter on another type is cleared")
+            assertEquals(e, vm.crashFocus)
+            // A filter that already shows the crash stays.
+            vm.crashFilter = CrashType.Crash
+            vm.goCrash(e)
+            assertEquals(CrashType.Crash, vm.crashFilter)
         } finally {
             vm.close()
         }

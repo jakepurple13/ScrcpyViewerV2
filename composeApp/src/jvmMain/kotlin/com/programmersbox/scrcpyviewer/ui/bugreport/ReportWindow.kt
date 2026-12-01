@@ -405,7 +405,7 @@ private fun ReadySection(
             } else {
                 TimelineScreen(
                     (sectionState as? SectionState.Ready<*>)?.data as? TimelineData, vm.search,
-                    onOpenCrash = { vm.goCrashes(null) },
+                    onOpenCrash = vm::goCrash,
                 )
             }
         }
@@ -498,6 +498,7 @@ private fun ReadySection(
                     }
                 },
                 summary = summary,
+                focus = vm.crashFocus, onFocusDone = { vm.crashFocus = null },
             )
         }
         ReportSection.Files -> FilesScreen(
