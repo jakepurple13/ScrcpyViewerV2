@@ -183,4 +183,13 @@ HAL Thermal Thresholds:
         assertEquals(1f, heatFill(200.0, 55.0))
         assertEquals(0f, heatFill(-5.0, 55.0))
     }
+
+    @Test
+    fun netEventKindsFromTheirText() {
+        assertEquals(NetEventKind.Up, netEventKind("CONNECTED wifi validated"))
+        assertEquals(NetEventKind.Down, netEventKind("DISCONNECTED wifi"))
+        assertEquals(NetEventKind.Down, netEventKind("NETWORK_LOST 102"))
+        assertEquals(NetEventKind.Down, netEventKind("wifi unvalidated"))
+        assertEquals(NetEventKind.Other, netEventKind("PRIVATE_DNS_FAIL"))
+    }
 }

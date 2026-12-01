@@ -106,6 +106,7 @@ import com.programmersbox.scrcpyviewer.ui.common.glideOnFlip
 import com.programmersbox.scrcpyviewer.ui.common.layoutFraction
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import com.programmersbox.scrcpyviewer.ui.common.resizing
+import com.programmersbox.scrcpyviewer.ui.common.wrapGlide
 import com.programmersbox.scrcpyviewer.ui.mirror.logcat.Fold
 import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LevelMix
 import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LocalLogcatWrap
@@ -490,27 +491,6 @@ private fun ReportLogList(
             val error by state.error.collectAsState()
             EmptyMessage(error, settled && shown.isEmpty() && (error != null || state.query.isNotBlank() || search.isNotEmpty()), motion)
         }
-    }
-}
-
-/**
- * A row's height: when [wrap] flips with [glide] it glides on the layout spring from the height it had to its new
- * one (the new content clipped to it); otherwise, and once settled, it is the content's height in the same frame, so a
- * window drag re-wraps rows at once.
- */
-@Composable
-private fun Modifier.wrapGlide(wrap: Boolean, glide: Boolean): Modifier {
-    val shown = remember { intArrayOf(-1) }
-    // Keyed on wrap: the glide starts in the composition that flips it, so no frame lands at the new height first.
-    val from = remember(wrap) { shown[0] }
-    val progress = remember(wrap) { Animatable(if (glide && from >= 0) 0f else 1f) }
-    LaunchedEffect(progress) { if (progress.value < 1f) progress.animateTo(1f, layoutSpring()) }
-    return clipToBounds().layout { measurable, constraints ->
-        val p = measurable.measure(constraints)
-        val t = progress.value
-        val h = if (from < 0 || t == 1f) p.height else (from + (p.height - from) * t).roundToInt().coerceAtLeast(0)
-        shown[0] = h
-        layout(p.width, h) { p.placeRelative(0, 0) }
     }
 }
 

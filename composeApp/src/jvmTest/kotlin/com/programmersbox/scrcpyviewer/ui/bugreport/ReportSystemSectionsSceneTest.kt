@@ -52,6 +52,10 @@ import com.programmersbox.scrcpyviewer.ui.bugreport.sections.formatKb
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.recentEvents
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.rememberBarGrowth
 import androidx.compose.runtime.State
+import androidx.compose.material3.MaterialTheme
+import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatWrap
+import com.programmersbox.scrcpyviewer.ui.mirror.logcat.MemoryLogcatWrap
+import com.programmersbox.scrcpyviewer.ui.mirror.logcat.WithLogcatWrap
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.onEdt
 import com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme
@@ -126,7 +130,12 @@ class ReportSystemSectionsSceneTest {
         "<3>[ 9840.77] wlan: [E] hdd_tx_timeout: TX timeout, resetting queue",
     )
 
-    private fun scene(width: Int, body: @Composable () -> Unit, block: SceneDriver.() -> Unit) = onEdt {
+    private fun scene(
+        width: Int,
+        body: @Composable () -> Unit,
+        wrap: LogcatWrap = MemoryLogcatWrap(),
+        block: SceneDriver.() -> Unit,
+    ) = onEdt {
         val d = SceneDriver(ImageComposeScene(width, 700, Density(1f)) {
             ScrcpyViewerTheme(ThemeMode.Light) {
                 CompositionLocalProvider(LocalReduceMotion provides true) {
@@ -143,7 +152,7 @@ class ReportSystemSectionsSceneTest {
                                 onSearch = {},
                                 onEnter = {},
                                 menu = emptyList(),
-                            ) { body() }
+                            ) { WithLogcatWrap(wrap) { body() } }
                         }
                     }
                 }
@@ -362,6 +371,57 @@ class ReportSystemSectionsSceneTest {
             assertTrue(text("Recent events (newest 50)").isNotEmpty(), "says only the newest are shown")
         }
         for (w in widths) scene(w, { NetworkScreen(network) }) { assertTextsFit(w, "network") }
+    }
+
+    @Test
+    fun networkTimelineDots() {
+        for (w in listOf(360, 1000)) scene(w, { NetworkScreen(network) }) {
+            val time = text("11:19:00").firstOrNull()
+            assertTrue(time != null, "$w: a time")
+            val event = text("event number 79").single()
+            for (n in listOf(time, event)) {
+                val b = n.bounds()
+                assertTrue(b.left >= -0.5f && b.right <= w + 0.5f, "$w: inside the window ($b)")
+            }
+            assertTrue(event.bounds().left > time.bounds().right, "$w: text after the time")
+        }
+    }
+
+    @Test
+    fun kernelWrapButton() {
+        val long = "<6>[ 1.0] " + "x".repeat(400)
+        val wrap = MemoryLogcatWrap()
+        scene(520, { KernelLogScreen(listOf(long), search = "") }, wrap) {
+            fun button() = nodes().filter { n ->
+                n.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Soft wrap") == true
+            }
+            assertEquals(1, button().size, "the button is in the title row")
+            val title = text("Kernel log").first().bounds()
+            assertTrue(button().single().bounds().top < title.bottom + 4f, "in the title row")
+            val off = text(long).single().layout().lineCount
+            assertEquals(1, off, "without wrap a long line stays on one line")
+            wrap.toggle()
+            frames(60)
+            assertTrue(text(long).single().layout().lineCount > 1, "with wrap it wraps")
+        }
+    }
+
+    @Test
+    fun kernelErrorLineColored() {
+        var error = androidx.compose.ui.graphics.Color.Unspecified
+        var warn = androidx.compose.ui.graphics.Color.Unspecified
+        var onSurface = androidx.compose.ui.graphics.Color.Unspecified
+        val lines = listOf("<3>[ 1.0] bad", "<4>[ 2.0] hmm", "<6>[ 3.0] fine")
+        scene(520, {
+            error = MaterialTheme.colorScheme.error
+            warn = com.programmersbox.scrcpyviewer.ui.theme.warnColor()
+            onSurface = MaterialTheme.colorScheme.onSurface
+            KernelLogScreen(lines, search = "")
+        }) {
+            assertEquals(error, text(lines[0]).single().layout().layoutInput.style.color, "priority 3 is the error color")
+            assertEquals(warn, text(lines[1]).single().layout().layoutInput.style.color, "priority 4 is the warn color")
+            assertEquals(onSurface, text(lines[2]).single().layout().layoutInput.style.color, "others stay plain")
+        }
     }
 
     @Test

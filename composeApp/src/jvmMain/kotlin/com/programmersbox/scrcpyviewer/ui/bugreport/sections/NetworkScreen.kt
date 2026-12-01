@@ -1,8 +1,22 @@
 package com.programmersbox.scrcpyviewer.ui.bugreport.sections
 
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import com.programmersbox.scrcpyviewer.bugreport.sections.NetEventKind
+import com.programmersbox.scrcpyviewer.bugreport.sections.netEventKind
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -36,20 +50,77 @@ fun NetworkScreen(data: NetworkData?, modifier: Modifier = Modifier) {
             SubHeading(if (data.events.size > NetworkEventsShown) "Recent events (newest $NetworkEventsShown)" else "Recent events")
         }
         if (events.isEmpty()) item(key = "noEvents") { EmptyLine("No connectivity events in this report") }
-        itemsIndexed(events, key = { i, _ -> "event:$i" }) { _, (time, event) ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    time,
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 11.5.sp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(event, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-            }
+        itemsIndexed(events, key = { i, _ -> "event:$i" }) { i, (time, event) ->
+            TimelineRow(time, event, first = i == 0, last = i == events.lastIndex)
         }
         item(key = "useHeading") { SubHeading("Data used") }
         if (data.dataUse.isEmpty()) item(key = "noUse") { EmptyLine("No data use in this report") }
         itemsIndexed(data.dataUse, key = { i, _ -> "use:$i" }) { _, (name, bytes) ->
             LabeledBar(name, formatBytes(bytes), bytes.toFloat() / most, stacked, growth = grow)
         }
+    }
+}
+
+private val TimeWidth = 62.dp
+private val DotColumn = 14.dp
+private val DotSize = 10.dp
+private val LineWidth = 2.dp
+private val RowGap = 8.dp
+
+private val UpLight = Color(0xFF2F6B2B)
+private val UpDark = Color(0xFF9DD893)
+private val InfoLight = Color(0xFF2F6F9F)
+private val InfoDark = Color(0xFF9CCBFF)
+
+/** The dot color for an event of [kind]: green up, the error color down, info blue otherwise. */
+@Composable
+private fun netEventColor(kind: NetEventKind): Color {
+    val scheme = MaterialTheme.colorScheme
+    val dark = isDarkScheme(scheme)
+    return when (kind) {
+        NetEventKind.Up -> if (dark) UpDark else UpLight
+        NetEventKind.Down -> scheme.error
+        NetEventKind.Other -> if (dark) InfoDark else InfoLight
+    }
+}
+
+private val ClockTime = Regex("""\d{1,2}:\d{2}:\d{2}""")
+
+/** The clock part of an event time (`11-30 14:03:59.240` to `14:03:59`), so it fits the time column; other forms stay. */
+private fun clockOf(time: String): String = ClockTime.find(time)?.value ?: time
+
+/**
+ * One event: its time, a dot on a vertical line through the row (the line starts at the first dot and ends at the
+ * last, and reaches across the gap between rows), and the event text.
+ */
+@Composable
+private fun TimelineRow(time: String, text: String, first: Boolean, last: Boolean) {
+    val scheme = MaterialTheme.colorScheme
+    val line = scheme.outlineVariant
+    val dot = netEventColor(netEventKind(text))
+    val mono = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 11.5.sp, fontFeatureSettings = "tnum")
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+        Text(
+            clockOf(time), Modifier.width(TimeWidth).padding(top = 1.dp),
+            style = MaterialTheme.typography.bodySmall.merge(mono),
+            color = scheme.onSurfaceVariant,
+            maxLines = 1,
+        )
+        Box(
+            Modifier.width(DotColumn).fillMaxHeight().drawBehind {
+                val x = size.width / 2
+                val reach = (RowGap / 2).toPx()
+                val centre = 8.dp.toPx()
+                val top = if (first) centre else -reach
+                val bottom = if (last) centre else size.height + reach
+                drawLine(line, Offset(x, top), Offset(x, bottom), strokeWidth = LineWidth.toPx())
+            },
+        ) {
+            Box(
+                Modifier.padding(start = (DotColumn - DotSize) / 2, top = 8.dp - DotSize / 2)
+                    .size(DotSize).background(dot, CircleShape),
+            )
+        }
+        Text(text, Modifier.weight(1f).padding(start = 6.dp), style = MaterialTheme.typography.bodySmall)
     }
 }
