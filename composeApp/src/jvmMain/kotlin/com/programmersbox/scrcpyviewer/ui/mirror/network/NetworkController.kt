@@ -1254,6 +1254,7 @@ class NetworkController(
         agentAsks.clear()
         asks.forEach { it.answer.complete(AgentAnswer.Closed) }
         store.keys.forEach { MqttRowCache.forget(this, it) }
+        store.values.forEach { BodyCache.forget(it.exchange) }
         registry.scope.launch { stopFor(StopReason.WindowClosed) }
         scope.cancel()
     }
@@ -1413,6 +1414,8 @@ class NetworkController(
             is SessionState.Off -> trackStop(if (s.reason != null) StopReason.Disconnected else stopReason ?: StopReason.User)
             SessionState.Starting -> Unit
         }
+        // The phone went away: its rendered bodies (up to six taps of 2 MB) go; showing one again renders it again.
+        if (s is SessionState.Off && s.reason != null) store.values.forEach { BodyCache.forget(it.exchange) }
     }
 
     private fun trackStop(reason: StopReason) {
@@ -1536,6 +1539,7 @@ class NetworkController(
         bodyTotal -= s.bodyBytes
         if (s.bodyDropped) droppedBodies = droppedBodies - id
         MqttRowCache.forget(this, id)
+        BodyCache.forget(s.exchange)
     }
 
     private fun dropBodiesOverBudget() {
@@ -1547,6 +1551,7 @@ class NetworkController(
             bodyTotal -= s.bodyBytes
             s.bodyBytes = 0
             s.bodyDropped = true
+            BodyCache.forget(s.exchange)
             s.exchange = s.withoutBodies(s.exchange)
             // The timeline's cached rows hold the packets with their payloads.
             MqttRowCache.forget(this, id)

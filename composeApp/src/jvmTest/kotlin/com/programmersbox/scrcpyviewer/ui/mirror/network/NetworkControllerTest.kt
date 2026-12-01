@@ -430,6 +430,39 @@ class NetworkControllerTest {
     }
 
     @Test
+    fun theBodyCacheLetsTapsGoOnClearDisconnectAndClose() = runTest {
+        // M18: rendered bodies (and their 2 MB taps) must not outlive the exchanges they came from.
+        BodyCache.clear()
+        val r = rig()
+        r.controller.sheet.app = app("com.a")
+        r.controller.start()
+        advanceUntilIdle()
+        fun withBody(id: Long) = exchange(id, 10_001).copy(responseBody = BodyTap().apply { append(ByteArray(10), 0, 10) })
+        val rendered = RenderedBody(null, null, 10, false, null, false)
+        fun cache(id: Long): BodyTap = r.controller.exchange(id)!!.responseBody!!.also {
+            BodyCache.put(BodyKey(it, it.total, BodyMode.Response, false, androidx.compose.ui.graphics.Color.Black), rendered)
+        }
+        r.emit(withBody(1))
+        flush()
+        val one = cache(1)
+        r.controller.clear(r.controller.sheet)
+        assertFalse(BodyCache.holds(one), "Clear takes the cleared exchanges' renderings")
+
+        r.emit(withBody(2))
+        flush()
+        val two = cache(2)
+        r.capture.state.value = SessionState.Off("The phone stopped answering")
+        runCurrent()
+        assertFalse(BodyCache.holds(two), "a disconnect lets the session's renderings go")
+
+        r.emit(withBody(3))
+        flush()
+        val three = cache(3)
+        r.controller.close()
+        assertFalse(BodyCache.holds(three), "closing the window lets them go")
+    }
+
+    @Test
     fun theTimelineCacheKeepsTwoDevicesExchangesApart() = runTest {
         // Exchange ids count per device: both phones have an exchange 1.
         MqttRowCache.clear()
