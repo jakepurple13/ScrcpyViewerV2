@@ -85,6 +85,7 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.BatteryData
 import com.programmersbox.scrcpyviewer.bugreport.sections.CrashSource
 import com.programmersbox.scrcpyviewer.bugreport.sections.HeatData
 import com.programmersbox.scrcpyviewer.bugreport.sections.KeptAwakeData
+import com.programmersbox.scrcpyviewer.bugreport.sections.KernelLog
 import com.programmersbox.scrcpyviewer.bugreport.sections.MemoryData
 import com.programmersbox.scrcpyviewer.bugreport.sections.NetworkData
 import com.programmersbox.scrcpyviewer.bugreport.sections.Overview
@@ -505,6 +506,7 @@ private fun ReadySection(
             state.file.items, vm.search, revealLabel(platform),
             onOpen = { windows.openRaw(report.zip, it.name, RawTarget.Top) },
             onReveal = { reveal(it.name) },
+            treeFor = vm::fileTree,
         )
         ReportSection.Services -> {
             val sectionState by remember(section) { vm.section(section) }.collectAsState()
@@ -584,7 +586,7 @@ private fun SystemSection(section: ReportSection, vm: ReportViewModel, takenAt: 
         ReportSection.Network -> NetworkScreen(data as? NetworkData)
         ReportSection.Storage -> StorageScreen(data as? StorageData)
         ReportSection.Heat -> HeatScreen(data as? HeatData)
-        ReportSection.KernelLog -> KernelLogScreen(data as? List<String>, vm.search)
+        ReportSection.KernelLog -> KernelLogScreen(data as? KernelLog, vm.search)
         else -> SectionPlaceholder(section, state)
     }
 }

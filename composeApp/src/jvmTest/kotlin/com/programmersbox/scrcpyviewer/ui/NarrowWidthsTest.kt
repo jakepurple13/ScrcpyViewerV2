@@ -656,6 +656,66 @@ class NarrowWidthsTest {
         }
     }
 
+    // Bug report window on Files: Open as tree inside at every width; the opened tree (pushed over the list under two
+    // panes' width) shows its rows inside, nothing squeezed.
+
+    @Test
+    fun `Report window - Files tree at every window width`() {
+        val items = listOf(
+            com.programmersbox.scrcpyviewer.bugreport.ZipItem("bugreport-x.txt", 12_000_000),
+            com.programmersbox.scrcpyviewer.bugreport.ZipItem("proto/activity.proto", 4096),
+        )
+        // Field 1 "hello"; field 2 a message of field 1 = 7.
+        val bytes = byteArrayOf(0x0A, 0x05) + "hello".toByteArray() + byteArrayOf(0x12, 0x02, 0x08, 0x07)
+        for (window in windows) onEdt {
+            val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true) {
+                        Surface {
+                            Box(Modifier.width(window.dp).height(700.dp)) {
+                                com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindowContent(
+                                    source = com.programmersbox.scrcpyviewer.bugreport.ReportSource.Imported,
+                                    fileName = "bugreport-a15xus-UP1A.231005.007-2026-11-30-11-42-07.zip",
+                                    selected = com.programmersbox.scrcpyviewer.bugreport.ReportSection.Files,
+                                    onSelect = {}, badges = emptyMap(), counts = emptyMap(),
+                                    search = "", onSearch = {}, onEnter = {}, menu = emptyList(),
+                                ) {
+                                    com.programmersbox.scrcpyviewer.ui.bugreport.sections.FilesScreen(
+                                        items, "", "Show in Finder", onOpen = {}, onReveal = {},
+                                        treeFor = {
+                                            com.programmersbox.scrcpyviewer.bugreport.sections.FileTree.Proto(
+                                                com.programmersbox.scrcpyviewer.bugreport.sections.decodeProtoTree(bytes),
+                                            )
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                val open = com.programmersbox.scrcpyviewer.ui.bugreport.sections.OpenAsTree
+                d.assertPrimary(open, window, "Files at $window")
+                d.assertNoShortTexts("Files at $window")
+                val button = assertNotNull(
+                    d.nodes().firstOrNull { n ->
+                        SemanticsActions.OnClick in n.config && n.displayed(window) &&
+                            (n.described(open) || n.texts().contains(open) || n.children.any { open in it.texts() })
+                    },
+                    "Open as tree to click at $window",
+                )
+                button.config[SemanticsActions.OnClick].action?.invoke()
+                d.frames(150)
+                check(d, "\"hello\"", window, "Files tree at $window")
+                d.assertPrimary("field 2", window, "Files tree at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
     // Bug report window on Timeline: the strip inside at every width; a drag across it shows Clear range.
 
     @Test

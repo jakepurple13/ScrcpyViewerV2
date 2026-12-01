@@ -23,6 +23,11 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.readCrashes
 import com.programmersbox.scrcpyviewer.bugreport.sections.readHeat
 import com.programmersbox.scrcpyviewer.bugreport.sections.readKeptAwake
 import com.programmersbox.scrcpyviewer.bugreport.sections.readKernelLog
+import com.programmersbox.scrcpyviewer.bugreport.sections.readKernelLogs
+import com.programmersbox.scrcpyviewer.bugreport.sections.FileTree
+import com.programmersbox.scrcpyviewer.bugreport.sections.ProtoNode
+import com.programmersbox.scrcpyviewer.bugreport.sections.isTreeEntry
+import com.programmersbox.scrcpyviewer.bugreport.sections.readFileTree
 import com.programmersbox.scrcpyviewer.bugreport.sections.readMemory
 import com.programmersbox.scrcpyviewer.bugreport.sections.readNetwork
 import com.programmersbox.scrcpyviewer.bugreport.sections.readOverview
@@ -289,6 +294,20 @@ class RealReportProbeTest {
                 }
                 val kernel = timed("kernel log") { readKernelLog(f) }
                 say(kernel?.let { "${(it.end - it.start) / 1024} KB" } ?: "null")
+                val boots = timed("kernel logs") { readKernelLogs(f) }
+                say("this boot ${boots?.thisBoot?.size} lines, previous boot ${boots?.previousBoot?.size} lines")
+                for (item in f.items.filter { isTreeEntry(it.name) }) {
+                    val tree = timed("tree ${item.name.substringAfterLast('/')}") { readFileTree(f, item.name) }
+                    fun count(n: List<ProtoNode>): Int = n.sumOf { 1 + count(it.children) }
+                    say(
+                        when (tree) {
+                            is FileTree.Proto -> "${item.size} bytes: ${tree.fields.size} top fields, ${count(tree.fields)} nodes"
+                            is FileTree.Windows -> "${tree.windows.size} windows"
+                            FileTree.Empty -> "empty"
+                            is FileTree.Failed -> "failed: ${tree.reason}"
+                        },
+                    )
+                }
                 val counts = timed("search") { searchCounts(f, l, "wifi", crashes).toList() }
                 say(counts.joinToString { "${it.first.name}=${it.second}" })
                 val index = timed("text index") { TextLineIndex.build(f.mainPath) }

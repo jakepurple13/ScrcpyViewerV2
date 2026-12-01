@@ -45,6 +45,11 @@ import com.programmersbox.scrcpyviewer.ui.bugreport.sections.HeatBarTag
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.HeatScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.KeptAwakeScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.KernelLogScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.KernelBootTag
+import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
+import com.programmersbox.scrcpyviewer.bugreport.sections.KernelLog
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.MemoryScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.NetworkScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.StorageScreen
@@ -431,7 +436,7 @@ class ReportSystemSectionsSceneTest {
     fun kernelWrapButton() {
         val long = "<6>[ 1.0] " + "x".repeat(400)
         val wrap = MemoryLogcatWrap()
-        scene(520, { KernelLogScreen(listOf(long), search = "") }, wrap) {
+        scene(520, { KernelLogScreen(KernelLog(listOf(long), null), search = "") }, wrap) {
             fun button() = nodes().filter { n ->
                 n.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Soft wrap") == true
             }
@@ -456,7 +461,7 @@ class ReportSystemSectionsSceneTest {
             error = MaterialTheme.colorScheme.error
             warn = com.programmersbox.scrcpyviewer.ui.theme.warnColor()
             onSurface = MaterialTheme.colorScheme.onSurface
-            KernelLogScreen(lines, search = "")
+            KernelLogScreen(KernelLog(lines, null), search = "")
         }) {
             assertEquals(error, text(lines[0]).single().layout().layoutInput.style.color, "priority 3 is the error color")
             assertEquals(warn, text(lines[1]).single().layout().layoutInput.style.color, "priority 4 is the warn color")
@@ -476,7 +481,7 @@ class ReportSystemSectionsSceneTest {
                 assertTrue(text("Cooling devices").isNotEmpty(), "$w: the cooling devices")
                 assertTextsFit(w, "heat")
             }
-            scene(w, { KernelLogScreen(kernel, search = "") }) {
+            scene(w, { KernelLogScreen(KernelLog(kernel, null), search = "") }) {
                 assertTrue(text(kernel[1]).isNotEmpty(), "$w: a kernel line")
             }
         }
@@ -547,6 +552,62 @@ class ReportSystemSectionsSceneTest {
         )
         for ((name, body) in screens) scene(520, body) {
             assertEquals(1, text("Not in this report").size, "$name: Not in this report")
+        }
+    }
+
+    private val previous = listOf(
+        "[  536.85] charger: set tick time = 300",
+        "[  537.01] TZDEV ERR TEECS_OpenSession: Failed to prepare session",
+        "[  599.19] <1>.(1)[333:kpoc_charger][DISP]warn:skip because display is slept",
+    )
+
+    @Test
+    fun kernelBootControlOnlyWithAPreviousBoot() {
+        for (w in widths) {
+            scene(w, { KernelLogScreen(KernelLog(kernel, previous), search = "") }) {
+                val control = nodes().filter { it.config.getOrNull(SemanticsProperties.TestTag) == KernelBootTag }
+                assertEquals(1, control.size, "$w: the This boot / Previous boot control")
+                val b = control.single().bounds()
+                assertTrue(b.left >= 0f && b.right <= w + 0.5f, "$w: the control is inside the window ($b)")
+                assertTrue(text(kernel[1]).isNotEmpty(), "$w: this boot first")
+                assertTrue(text(previous[0]).isEmpty(), "$w: not the previous boot yet")
+            }
+            scene(w, { KernelLogScreen(KernelLog(kernel, null), search = "") }) {
+                assertTrue(nodes().none { it.config.getOrNull(SemanticsProperties.TestTag) == KernelBootTag }, "$w: no control")
+            }
+        }
+    }
+
+    @Test
+    fun previousBootTabShowsItsLines() {
+        scene(1000, { KernelLogScreen(KernelLog(kernel, previous), search = "") }) {
+            val tab = nodes().first { n -> n.texts().contains("Previous boot") }
+            val c = tab.bounds().center
+            scene.sendPointerEvent(PointerEventType.Move, c, type = PointerType.Mouse)
+            scene.sendPointerEvent(PointerEventType.Press, c, type = PointerType.Mouse, button = PointerButton.Primary)
+            scene.sendPointerEvent(PointerEventType.Release, c, type = PointerType.Mouse, button = PointerButton.Primary)
+            frames(60)
+            assertTrue(text(previous[0]).isNotEmpty(), "the previous boot's lines")
+            assertTrue(text(kernel[1]).isEmpty(), "this boot's lines gone")
+            assertTrue(text("3 lines from the boot before this one").isNotEmpty(), "the subtitle follows")
+        }
+    }
+
+    @Test
+    fun previousBootLinesColoredByLevelWords() {
+        var error = androidx.compose.ui.graphics.Color.Unspecified
+        var warn = androidx.compose.ui.graphics.Color.Unspecified
+        var onSurface = androidx.compose.ui.graphics.Color.Unspecified
+        scene(520, {
+            error = MaterialTheme.colorScheme.error
+            warn = com.programmersbox.scrcpyviewer.ui.theme.warnColor()
+            onSurface = MaterialTheme.colorScheme.onSurface
+            KernelLogScreen(KernelLog(null, previous), search = "")
+        }) {
+            assertTrue(nodes().none { it.config.getOrNull(SemanticsProperties.TestTag) == KernelBootTag }, "only one boot: no control")
+            assertEquals(onSurface, text(previous[0]).single().layout().layoutInput.style.color, "no level word stays plain")
+            assertEquals(error, text(previous[1]).single().layout().layoutInput.style.color, "ERR / Failed is an error")
+            assertEquals(warn, text(previous[2]).single().layout().layoutInput.style.color, "warn: is a warning")
         }
     }
 }

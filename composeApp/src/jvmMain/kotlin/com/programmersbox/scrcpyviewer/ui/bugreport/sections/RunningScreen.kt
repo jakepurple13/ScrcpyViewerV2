@@ -3,6 +3,7 @@ package com.programmersbox.scrcpyviewer.ui.bugreport.sections
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -40,6 +42,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.bugreport.WindowDump
@@ -57,12 +60,12 @@ private const val RunningSub = "The app on screen and each visible window's view
 const val RunningListTag = "runningList"
 
 /** The window width under which window cards leave out their size. */
-private val SizeMinWindow = 520.dp
+internal val SizeMinWindow = 520.dp
 
 private val CardShape = RoundedCornerShape(12.dp)
 
 /** How far a window's tree sits in from its card's edge. */
-private val TreeInset = 8.dp
+internal val TreeInset = 8.dp
 
 /**
  * What was on screen when the report was taken: the focused app, its activity and task, the notifications posted,
@@ -73,12 +76,7 @@ private val TreeInset = 8.dp
 @Composable
 fun RunningScreen(data: RunningData?, modifier: Modifier = Modifier) {
     if (data == null) return NotInReportScreen(RunningTitle, modifier)
-    var openWindows by remember(data) { mutableStateOf(emptySet<Int>()) }
-    // Paths of open views ("w<window>/<child>/<child>…"); each window's root starts open.
-    var openNodes by remember(data) { mutableStateOf(data.windows.indices.map { "w$it" }.toSet()) }
-    var allProps by remember(data) { mutableStateOf(emptySet<String>()) }
-    // One sideways scroll per window's tree, shared by its lines.
-    val scrolls = remember(data) { data.windows.map { ScrollState(0) } }
+    val trees = remember(data) { WindowTrees(data.windows) }
     val reduce = LocalReduceMotion.current
     val density = LocalDensity.current
     val window = with(density) { LocalWindowInfo.current.containerSize.width.toDp() }
@@ -88,10 +86,6 @@ fun RunningScreen(data: RunningData?, modifier: Modifier = Modifier) {
         val fadeOut = if (reduce) null else tween<Float>(120)
         // The list's padding and the tree's inset.
         val treeWidth = maxWidth - 32.dp - TreeInset
-        val lines = data.windows.mapIndexed { i, w ->
-            val root = w.root
-            if (i in openWindows && root != null) treeLines(root, "w$i", openNodes) else emptyList()
-        }
         LazyColumn(
             Modifier.fillMaxSize().testTag(RunningListTag),
             contentPadding = PaddingValues(16.dp),
@@ -101,37 +95,68 @@ fun RunningScreen(data: RunningData?, modifier: Modifier = Modifier) {
             item(key = "facts") { Facts(data) }
             item(key = "windowsHeading") { SubHeading("Visible windows") }
             if (data.windows.isEmpty()) item(key = "noWindows") { EmptyLine("No window dumps in this report") }
-            data.windows.forEachIndexed { i, w ->
-                item(key = "window:$i") {
-                    WindowCard(
-                        w, open = i in openWindows, showSize = window >= SizeMinWindow,
-                        onToggle = { openWindows = if (i in openWindows) openWindows - i else openWindows + i },
-                        modifier = Modifier.animateItem(fadeInSpec = fadeIn, fadeOutSpec = fadeOut, placementSpec = placement),
+            windowTreeItems(data.windows, trees, window >= SizeMinWindow, treeWidth, placement, fadeIn, fadeOut)
+        }
+    }
+}
+
+/**
+ * Which window cards and views of [windows] are open, which views show all their properties, and one sideways scroll
+ * per window's tree (shared by its lines). Each window's root view starts open.
+ */
+internal class WindowTrees(windows: List<WindowDump>) {
+    var openWindows by mutableStateOf(emptySet<Int>())
+
+    /** Paths of open views ("w<window>/<child>/<child>…"). */
+    var openNodes by mutableStateOf(windows.indices.map { "w$it" }.toSet())
+    var allProps by mutableStateOf(emptySet<String>())
+    val scrolls = windows.map { ScrollState(0) }
+}
+
+/**
+ * A card per window of [windows] and, under each open one, its view tree's rows, [treeWidth] wide or as wide as the
+ * deepest open row needs (one width for every line of a tree, set in the same frame as a window drag). Rows come and
+ * go with [fadeIn] and [fadeOut] and move with [placement].
+ */
+internal fun LazyListScope.windowTreeItems(
+    windows: List<WindowDump>,
+    trees: WindowTrees,
+    showSize: Boolean,
+    treeWidth: Dp,
+    placement: FiniteAnimationSpec<IntOffset>?,
+    fadeIn: FiniteAnimationSpec<Float>?,
+    fadeOut: FiniteAnimationSpec<Float>?,
+) {
+    windows.forEachIndexed { i, w ->
+        item(key = "window:$i") {
+            WindowCard(
+                w, open = i in trees.openWindows, showSize = showSize,
+                onToggle = { trees.openWindows = if (i in trees.openWindows) trees.openWindows - i else trees.openWindows + i },
+                modifier = Modifier.animateItem(fadeInSpec = fadeIn, fadeOutSpec = fadeOut, placementSpec = placement),
+            )
+        }
+        val root = w.root
+        val lines = if (i in trees.openWindows && root != null) treeLines(root, "w$i", trees.openNodes) else emptyList()
+        val deepest = lines.maxOfOrNull { it.depth } ?: 0
+        val rowWidth = maxOf(treeWidth, TreeIndent * deepest + TreeRowContent)
+        items(lines, key = { "${if (it.props) "props" else "node"}:${it.path}" }) { line ->
+            TreeFrame(
+                rowWidth, trees.scrolls[i],
+                Modifier.animateItem(fadeInSpec = fadeIn, fadeOutSpec = fadeOut, placementSpec = placement)
+                    .padding(start = TreeInset),
+            ) {
+                if (line.props) {
+                    PropertyLines(
+                        line.node, line.depth, showAll = line.path in trees.allProps,
+                        onShowAll = { trees.allProps = trees.allProps + line.path },
                     )
-                }
-                // One width for every line of the tree, set in the same frame as a window drag.
-                val deepest = lines[i].maxOfOrNull { it.depth } ?: 0
-                val rowWidth = maxOf(treeWidth, TreeIndent * deepest + TreeRowContent)
-                items(lines[i], key = { "${if (it.props) "props" else "node"}:${it.path}" }) { line ->
-                    TreeFrame(
-                        rowWidth, scrolls[i],
-                        Modifier.animateItem(fadeInSpec = fadeIn, fadeOutSpec = fadeOut, placementSpec = placement)
-                            .padding(start = TreeInset),
-                    ) {
-                        if (line.props) {
-                            PropertyLines(
-                                line.node, line.depth, showAll = line.path in allProps,
-                                onShowAll = { allProps = allProps + line.path },
-                            )
-                        } else {
-                            ViewRow(
-                                line.node, line.depth, open = line.path in openNodes,
-                                onToggle = {
-                                    openNodes = if (line.path in openNodes) openNodes - line.path else openNodes + line.path
-                                },
-                            )
-                        }
-                    }
+                } else {
+                    ViewRow(
+                        line.node, line.depth, open = line.path in trees.openNodes,
+                        onToggle = {
+                            trees.openNodes = if (line.path in trees.openNodes) trees.openNodes - line.path else trees.openNodes + line.path
+                        },
+                    )
                 }
             }
         }
@@ -178,7 +203,7 @@ internal fun windowTitle(name: String): String {
  * (a window of 520 dp or more). A window that could not be read says why and does not open.
  */
 @Composable
-private fun WindowCard(w: WindowDump, open: Boolean, showSize: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier) {
+internal fun WindowCard(w: WindowDump, open: Boolean, showSize: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier) {
     val reduce = LocalReduceMotion.current
     val turn by layoutFraction(open, glide = !reduce)
     val readable = w.root != null

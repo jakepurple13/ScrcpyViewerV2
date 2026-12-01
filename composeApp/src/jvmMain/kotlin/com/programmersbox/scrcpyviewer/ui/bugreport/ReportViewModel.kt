@@ -59,7 +59,9 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.readSetup
 import com.programmersbox.scrcpyviewer.bugreport.sections.TraceFile
 import com.programmersbox.scrcpyviewer.bugreport.sections.readTraces
 import com.programmersbox.scrcpyviewer.bugreport.sections.readKeptAwake
-import com.programmersbox.scrcpyviewer.bugreport.sections.readKernelLog
+import com.programmersbox.scrcpyviewer.bugreport.sections.readKernelLogs
+import com.programmersbox.scrcpyviewer.bugreport.sections.FileTree
+import com.programmersbox.scrcpyviewer.bugreport.sections.readFileTree
 import com.programmersbox.scrcpyviewer.bugreport.sections.readMemory
 import com.programmersbox.scrcpyviewer.bugreport.sections.readNetwork
 import com.programmersbox.scrcpyviewer.bugreport.sections.readOverview
@@ -349,6 +351,18 @@ class ReportViewModel(
 
     private fun extractedDir(file: BugReportFile): Path = file.mainPath.parent.resolve("extracted")
 
+    /** The last file Files opened as a tree, kept so going back and forth doesn't decode it again. */
+    @Volatile
+    private var lastTree: Pair<String, FileTree>? = null
+
+    /** Zip entry [name] read as a tree ([readFileTree]) on the IO dispatcher. */
+    suspend fun fileTree(name: String): FileTree {
+        lastTree?.let { (n, t) -> if (n == name) return t }
+        val ready = _state.first { it !is ReportState.Loading } as? ReportState.Ready
+            ?: return FileTree.Failed("The report couldn't be opened")
+        return withContext(Dispatchers.IO) { readFileTree(ready.file, name) }.also { lastTree = name to it }
+    }
+
     /**
      * Opens [trace] in Perfetto UI: copies it out ([extract]), serves it once on 127.0.0.1:9001 and sends the browser
      * to it ([perfettoState] follows along). One server at a time: a call while one is starting or waiting is ignored.
@@ -475,11 +489,9 @@ class ReportViewModel(
             ReportSection.Radios -> readRadios(f, f.header)
             ReportSection.Setup -> readSetup(f)
             ReportSection.Trace -> readTraces(f)
-            // Its lines, read once as a stream (never the whole section as one string); dumpstate's own
-            // "------ … ------" markers are left out.
-            ReportSection.KernelLog -> readKernelLog(f)?.let { k ->
-                f.useLines(k) { lines -> lines.filterNot { it.startsWith("------ ") && it.endsWith(" ------") }.toList() }
-            }
+            // This boot's and the previous boot's lines, each read once as a stream (never the whole section as one
+            // string).
+            ReportSection.KernelLog -> readKernelLogs(f)
         }
         return if (data == null) SectionState.Missing else SectionState.Ready(data)
     }

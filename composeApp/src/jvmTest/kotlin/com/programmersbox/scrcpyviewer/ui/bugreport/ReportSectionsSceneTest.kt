@@ -42,6 +42,12 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.Overview
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.CrashesScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.FilesScreen
+import com.programmersbox.scrcpyviewer.bugreport.sections.FileTree
+import com.programmersbox.scrcpyviewer.bugreport.sections.decodeProtoTree
+import com.programmersbox.scrcpyviewer.bugreport.sections.protoTree
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.CouldNotReadFile
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.OpenAsTree
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PickATreeText
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.MissingPartsTag
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.NotInReport
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.OverviewScreen
@@ -632,7 +638,7 @@ class ReportSectionsSceneTest {
     fun filesOfferOpenForTextAndRevealForOthers() {
         val items = listOf(ZipItem("bugreport-x.txt", 12_000_000), ZipItem("FS/data/misc/trace.pb", 2048))
         for (w in widths) scene(w, ReportSection.Files, {
-            FilesScreen(items, search = "", revealLabel = "Show in Finder", onOpen = {}, onReveal = {})
+            FilesScreen(items, search = "", revealLabel = "Show in Finder", onOpen = {}, onReveal = {}, treeFor = { FileTree.Empty })
         }) {
             assertTrue(text("Open").any { it.inside(w) }, "$w: Open on the text file")
             val reveal = nodes().filter { n ->
@@ -641,6 +647,75 @@ class ReportSectionsSceneTest {
             }
             assertTrue(reveal.isNotEmpty(), "$w: Show in Finder on the other file")
             assertTrue(textContaining("bugreport-x.txt").all { it.size.width >= 40 }, "$w: the name not squeezed")
+        }
+    }
+
+    // Field 1 "hello"; field 2 a message of field 1 = 7 and field 2 "inner".
+    private val protoBytes = byteArrayOf(0x0A, 0x05) + "hello".toByteArray() + byteArrayOf(0x12, 0x09, 0x08, 0x07, 0x12, 0x05) + "inner".toByteArray()
+
+    private fun SceneDriver.labelled(label: String) = nodes().filter { n ->
+        n.texts().contains(label) || n.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(label) == true
+    }
+
+    @Test
+    fun filesOfferOpenAsTreeForProtoDumpsAndWindows() {
+        val items = listOf(
+            ZipItem("bugreport-x.txt", 12_000_000), ZipItem("proto/activity.proto", 4096),
+            ZipItem("visible_windows.zip", 2048), ZipItem("FS/data/misc/trace.pb", 2048),
+        )
+        for (w in widths) scene(w, ReportSection.Files, {
+            FilesScreen(items, search = "", revealLabel = "Show in Finder", onOpen = {}, onReveal = {}, treeFor = { FileTree.Empty })
+        }) {
+            assertEquals(2, labelled(OpenAsTree).count { it.inside(w) }, "$w: Open as tree on the proto dump and the windows")
+            assertEquals(1, labelled("Show in Finder").count { it.inside(w) }, "$w: Show in Finder only on the .pb")
+        }
+    }
+
+    @Test
+    fun aProtoDumpOpensAsATreeAtEveryWidth() {
+        val items = listOf(ZipItem("proto/activity.proto", 4096), ZipItem("proto/bad.proto", 3))
+        for (w in widths) {
+            val asked = mutableListOf<String>()
+            scene(w, ReportSection.Files, {
+                FilesScreen(items, search = "", revealLabel = "Show in Finder", onOpen = {}, onReveal = {}, treeFor = { name ->
+                    asked += name
+                    if (name.endsWith("bad.proto")) protoTree(byteArrayOf(0x0A, 0x7F)) else FileTree.Proto(decodeProtoTree(protoBytes))
+                })
+            }) {
+                if (w < 840) assertTrue(text(PickATreeText).isEmpty(), "$w: one pane, the list first")
+                click(labelled(OpenAsTree).first { it.inside(w) })
+                assertEquals(listOf("proto/activity.proto"), asked, "$w: asks for the file once")
+                val hello = text("\"hello\"").single()
+                assertTrue(hello.inside(w), "$w: the first field's value is inside the window")
+                assertTrue(text("field 2").single().inside(w), "$w: the message row")
+                assertTrue(text("\"inner\"").isEmpty(), "$w: a message starts closed")
+                if (w < 840) assertTrue(labelled("Back to list").any { it.inside(w) }, "$w: pushed over the list, with Back")
+                click(text("field 2").single())
+                assertTrue(text("\"inner\"").single().inside(w), "$w: the open message shows its fields")
+                assertTextsSqueezedNone(w)
+                if (w < 840) {
+                    click(labelled("Back to list").first { it.inside(w) })
+                    frames(60)
+                }
+                click(labelled(OpenAsTree).last { it.inside(w) })
+                assertTrue(text(CouldNotReadFile).single().inside(w), "$w: a corrupt file says it can't be read")
+            }
+        }
+    }
+
+    /** No visible text of six or more characters squeezed: at least 40 px wide, or shown whole on one line. */
+    private fun SceneDriver.assertTextsSqueezedNone(w: Int) {
+        for (n in nodes()) {
+            val t = n.texts().firstOrNull() ?: continue
+            if (t.length < 6 || !n.inside(w) || n.size.width >= 40) continue
+            val out = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            n.config.getOrNull(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult)?.action?.invoke(out)
+            val layout = out.singleOrNull()
+            assertTrue(
+                layout != null && layout.lineCount == 1 && !layout.isLineEllipsized(0) &&
+                    n.size.width >= layout.multiParagraph.intrinsics.maxIntrinsicWidth - 0.5f,
+                "$w: \"$t\" squeezed to ${n.size.width} px",
+            )
         }
     }
 }
