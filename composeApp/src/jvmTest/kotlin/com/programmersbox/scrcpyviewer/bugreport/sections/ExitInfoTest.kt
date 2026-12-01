@@ -149,6 +149,13 @@ class ExitInfoTest {
     }
 
     @Test
+    fun recordsWithoutPidOrTimeEachCount() {
+        val bare = "        ApplicationExitInfo #0:\n          process=a\n          reason=6 (ANR)\n"
+        val s = read(activity("  package: a\n" + bare + bare.replace("#0", "#1"))) { readExitInfo(it, zone) }!!
+        assertEquals(listOf("Not responding" to 2), s.byReason)
+    }
+
+    @Test
     fun noExitInfoIsNull() {
         assertNull(read("DUMP OF SERVICE activity:\nACTIVITY MANAGER PENDING INTENTS\n") { readExitInfo(it, zone) })
         assertNull(read("DUMP OF SERVICE battery:\n  level: 50\n") { readExitInfo(it, zone) })

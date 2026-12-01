@@ -58,6 +58,9 @@ fun exitCardTitle(total: Int): String = "Why processes ended · ${"%,d".format(L
 /** "System health log · 174": the card's title with its entry count. */
 fun dropboxCardTitle(total: Int): String = "System health log · ${"%,d".format(Locale.US, total)}"
 
+/** True when [CrashSummaryCards] shows at least one card for this summary. */
+val CrashSummary.hasCards: Boolean get() = exits?.exits?.isNotEmpty() == true || dropbox.isNotEmpty()
+
 private val LatestFormat = DateTimeFormatter.ofPattern("MMM d, HH:mm", Locale.US)
 
 /** A dropbox bar's value: the count, then the newest entry's time ("58 · Dec 1, 03:53"). */

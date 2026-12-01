@@ -108,8 +108,10 @@ private fun exitsIn(file: BugReportFile, s: Section, zone: ZoneId): List<Process
     fun flush() {
         val f = fields ?: return
         fields = null
-        val key = Triple(f["pid"], f["timestamp"], f["process"])
-        if (!seen.add(key)) return
+        // A record with neither pid nor time can't be told apart from another: each one counts.
+        if (f["pid"] != null || f["timestamp"] != null) {
+            if (!seen.add(Triple(f["pid"], f["timestamp"], f["process"]))) return
+        }
         val at = f["timestamp"]?.let { t ->
             runCatching { LocalDateTime.parse(t, exitTime).atZone(zone).toInstant().toEpochMilli() }.getOrNull()
         }

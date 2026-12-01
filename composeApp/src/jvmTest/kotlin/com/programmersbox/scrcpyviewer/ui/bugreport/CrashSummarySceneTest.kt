@@ -5,6 +5,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
@@ -65,7 +68,13 @@ class CrashSummarySceneTest {
         listOf(DropboxTag("system_server_wtf", 58, 1_764_560_000_000), DropboxTag("SYSTEM_BOOT", 1, 1_764_500_000_000)),
     )
 
-    private fun scene(width: Int, crashes: List<CrashEvent>, reduce: Boolean = true, block: SceneDriver.() -> Unit) = onEdt {
+    private fun scene(
+        width: Int,
+        crashes: List<CrashEvent>,
+        reduce: Boolean = true,
+        summary: () -> CrashSummary? = { this.summary },
+        block: SceneDriver.() -> Unit,
+    ) = onEdt {
         val d = SceneDriver(ImageComposeScene(width, height, Density(1f)) {
             ScrcpyViewerTheme(ThemeMode.Light) {
                 CompositionLocalProvider(LocalReduceMotion provides reduce) {
@@ -73,7 +82,7 @@ class CrashSummarySceneTest {
                         Box(Modifier.width(width.dp).height(height.dp)) {
                             CrashesScreen(
                                 crashes, "", null, {}, CrashGrouping.Time, {},
-                                onCopy = {}, onShowInLogcat = {}, onOpen = {}, summary = summary,
+                                onCopy = {}, onShowInLogcat = {}, onOpen = {}, summary = summary(),
                             )
                         }
                     }
@@ -166,6 +175,31 @@ class CrashSummarySceneTest {
         assertTrue(mid in (old + 1) until settled, "mid-open the height is between: $old < $mid < $settled")
         frames(10)
         assertEquals(settled, h(), "settled")
+    }
+
+    @Test
+    fun aSummaryWithNothingToShowLeavesTheListAsItWas() {
+        for (w in widths) {
+            var before = 0f
+            scene(w, crashes, summary = { null }) { before = text("com.example.shop").single().bounds().top }
+            scene(w, crashes, summary = { CrashSummary(null, emptyList()) }) {
+                assertEquals(before, text("com.example.shop").single().bounds().top, "first row's top at $w")
+                assertTrue(nodes().none { it.config.getOrNull(SemanticsProperties.TestTag) == ExitCardTag }, "no card at $w")
+            }
+        }
+    }
+
+    @Test
+    fun cardsThatArriveLateShowAtTheTop() {
+        var current by mutableStateOf<CrashSummary?>(null)
+        scene(700, crashes, summary = { current }) {
+            val rowTop = text("com.example.shop").single().bounds().top
+            current = summary
+            frames(30)
+            val title = text(exitCardTitle(44)).single().bounds()
+            assertTrue(title.top >= 0f && title.top < rowTop, "the cards show above the list at its top: $title")
+            assertTrue(text("com.example.shop").single().bounds().top > rowTop, "the list moved down under them")
+        }
     }
 
     @Test

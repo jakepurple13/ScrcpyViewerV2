@@ -247,6 +247,9 @@ fun CrashesScreen(
     val folds = remember(crashes) { mutableStateMapOf<FoldKey, Boolean>() }
     val reduce = LocalReduceMotion.current
     val windowWidth = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
+    // The cards are a list item only when they have something to show, so a report without them keeps its layout.
+    // Cards that arrive while the list is at its top show above it (CrashSummarySceneTest checks this).
+    val shownSummary = summary?.takeIf { it.hasCards }
     BoxWithConstraints(modifier.fillMaxSize()) {
         val dragging = resizing(maxWidth)
         Column(Modifier.fillMaxSize()) {
@@ -259,10 +262,10 @@ fun CrashesScreen(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                // Always the first item, empty while the summary is read: an item added above the first one later
-                // would open the list scrolled past it.
-                item(key = "summary", contentType = "summary") {
-                    if (summary != null) CrashSummaryCards(summary, summaryOpen, onSummaryOpen, defaultOpen = false)
+                if (shownSummary != null) {
+                    item(key = "summary", contentType = "summary") {
+                        CrashSummaryCards(shownSummary, summaryOpen, onSummaryOpen, defaultOpen = false)
+                    }
                 }
                 items(rows, key = { it.key }, contentType = { it::class }) { row ->
                     // Filtered-out cards fade, the rest glide to their new slots; a window drag places them at once.
