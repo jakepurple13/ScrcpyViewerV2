@@ -49,6 +49,7 @@ fun SettingsScreen(
     val nav by viewModel.nav.collectAsStateWithLifecycle()
     val updates by updateViewModel.state.collectAsStateWithLifecycle()
     var showAiSkillDialog by remember { mutableStateOf(false) }
+    var showAgentAddDialog by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
     var showLicenses by remember { mutableStateOf(false) }
     // The licence list loads the first time the licenses open, then stays for the next time.
@@ -117,7 +118,12 @@ fun SettingsScreen(
         onAgentPortFallback = viewModel::setAgentPortFallback,
         onAgentNewKey = viewModel::newAgentKey,
         onAgentDisconnectAll = viewModel::disconnectAgents,
-        onAgentAddToTools = viewModel::addAgentToTools,
+        onAgentOpenAddTools = { showAgentAddDialog = true },
+        onAgentAddToTools = { tools ->
+            showAgentAddDialog = false
+            viewModel.addAgentToTools(tools)
+        },
+        onAgentUpdateTool = viewModel::updateAgentTool,
         onAgentRemoveFromTool = viewModel::removeAgentFromTool,
         onAgentDismissAdd = viewModel::dismissAgentAddResult,
         onSelectCategory = viewModel::selectCategory,
@@ -132,6 +138,11 @@ fun SettingsScreen(
         )
     }
     state.aiInstallResult?.let { AiInstallResultDialog(it, actions.onDismissAiInstall) }
+    if (showAgentAddDialog) {
+        AgentAddToolsDialog(
+            rows = state.agent.tools, onAdd = actions.onAgentAddToTools, onDismiss = { showAgentAddDialog = false },
+        )
+    }
     state.agent.addResult?.let { AgentAddResultDialog(it, actions.onAgentDismissAdd) }
     AboutDialog(
         visible = showAbout,

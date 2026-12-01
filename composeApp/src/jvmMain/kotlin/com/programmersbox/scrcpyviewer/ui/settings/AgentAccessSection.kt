@@ -77,6 +77,7 @@ import com.programmersbox.scrcpyviewer.ui.common.SegmentOption
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import com.programmersbox.scrcpyviewer.ui.common.rememberCopyAction
 import com.programmersbox.scrcpyviewer.ui.theme.AlertDialog
+import com.programmersbox.scrcpyviewer.ui.theme.Checkbox
 import com.programmersbox.scrcpyviewer.ui.theme.OutlinedButton
 import com.programmersbox.scrcpyviewer.ui.theme.OutlinedTextField
 import com.programmersbox.scrcpyviewer.ui.theme.Switch
@@ -313,6 +314,9 @@ private fun ConnectTools(b: SettingsBindings) {
                         AgentConfigStatus.NeedsUpdate -> Pill(agentToolBadge(row.status), scheme.errorContainer, scheme.onErrorContainer)
                         AgentConfigStatus.NotAdded -> Pill(agentToolBadge(row.status), scheme.surfaceVariant, scheme.onSurfaceVariant)
                     }
+                    if (row.status == AgentConfigStatus.NeedsUpdate) {
+                        TextButton(onClick = { b.actions.onAgentUpdateTool(row.tool) }) { Text("Update", maxLines = 1) }
+                    }
                     if (row.status != AgentConfigStatus.NotAdded) {
                         TextButton(onClick = { b.actions.onAgentRemoveFromTool(row.tool) }) { Text("Remove", maxLines = 1) }
                     }
@@ -331,7 +335,7 @@ private fun ConnectTools(b: SettingsBindings) {
         },
         control = {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = b.actions.onAgentAddToTools) { Text("Add to an AI tool…", maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                OutlinedButton(onClick = b.actions.onAgentOpenAddTools) { Text("Add to an AI tool…", maxLines = 2, overflow = TextOverflow.Ellipsis) }
                 TextButton(onClick = { copy(b.state.agent.snippet) }, enabled = b.state.agent.snippet.isNotEmpty()) {
                     Text("Copy settings", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -687,16 +691,85 @@ private fun ActivityRow(e: ActivityEvent) {
 
 /** After Add to an AI tool…: one line per tool. */
 @Composable
-fun AgentAddResultDialog(results: List<Pair<String, String?>>, onDone: () -> Unit) {
+fun AgentAddResultDialog(results: List<AgentAddLine>, onDone: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDone,
-        title = { Text(if (results.any { it.second != null }) "Some tools weren't changed" else "Added to AI tools") },
+        title = { Text(if (results.any { it.error != null }) "Some tools weren't changed" else "Added to AI tools") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (results.isEmpty()) Text("Every tool already has it.")
-                results.forEach { (label, error) -> Text(installResultLine(label, error)) }
+                results.forEach { Text(agentAddLineText(it)) }
+                if (results.any { it.error == null }) {
+                    Text(
+                        "Restart a tool that was already open.",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         },
         confirmButton = { TextButton(onClick = onDone) { Text("Done") } },
+    )
+}
+
+fun agentAddLineText(line: AgentAddLine): String =
+    installResultLine(line.label, line.error) + (line.note?.takeIf { line.error == null }?.let { " · $it" } ?: "")
+
+/** The settings file each tool reads, as the picker shows it. */
+fun agentConfigPathLabel(tool: AiTool): String = when (tool) {
+    AiTool.Claude -> "~/.claude.json"
+    AiTool.Gemini -> "~/.gemini/settings.json"
+    AiTool.Codex -> "~/.codex/config.toml"
+    AiTool.Grok -> "~/.grok/config.toml"
+}
+
+/** Tools that start checked in the picker: found on this computer and not already pointing at this app. */
+fun agentPreChecked(rows: List<AgentToolRow>): Set<AiTool> =
+    rows.filter { it.found && it.status != AgentConfigStatus.Added }.mapTo(linkedSetOf()) { it.tool }
+
+/** Add to an AI tool…: one checkbox per tool. Only checked tools are written; nothing else is created. */
+@Composable
+fun AgentAddToolsDialog(rows: List<AgentToolRow>, onAdd: (List<AiTool>) -> Unit, onDismiss: () -> Unit) {
+    var checked by remember { mutableStateOf(agentPreChecked(rows)) }
+    val selected = rows.map { it.tool }.filter { it in checked }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Add to AI tools") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Adds the server, with this computer's address and key, to each checked tool's settings. " +
+                        "Uses each tool's default settings folder.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                rows.forEach { row ->
+                    val on = row.tool in checked
+                    Row(
+                        Modifier.fillMaxWidth().toggleable(value = on, role = Role.Checkbox) {
+                            checked = if (it) checked + row.tool else checked - row.tool
+                        },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Checkbox(checked = on, onCheckedChange = null)
+                        Column(Modifier.weight(1f)) {
+                            Text(row.tool.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                agentConfigPathLabel(row.tool),
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        val scheme = MaterialTheme.colorScheme
+                        when {
+                            row.status == AgentConfigStatus.Added -> Pill("Added", scheme.primaryContainer, scheme.onPrimaryContainer)
+                            row.found -> Pill("Found", scheme.surfaceVariant, scheme.onSurfaceVariant)
+                            else -> Pill("Not found", scheme.surfaceVariant, scheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onAdd(selected) }, enabled = selected.isNotEmpty()) { Text(addButtonLabel(selected.size)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }

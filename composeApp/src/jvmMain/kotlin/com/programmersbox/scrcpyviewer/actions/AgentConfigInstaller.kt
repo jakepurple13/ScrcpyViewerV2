@@ -21,7 +21,11 @@ import java.nio.file.attribute.PosixFilePermissions
  * written. The first write backs the file up to `<file>.bak`; writes go through a temp file and a move, keep the
  * file's permissions, and make new files owner-only (they hold the key).
  */
-class AgentConfigInstaller(private val home: Path) : AgentToolConfigs {
+class AgentConfigInstaller(
+    private val home: Path,
+    /** Runs just before the final check and move; tests use it to write the file meanwhile. */
+    private val beforeMove: () -> Unit = {},
+) : AgentToolConfigs {
     fun configFile(tool: AiTool): Path = when (tool) {
         AiTool.Claude -> home.resolve(".claude.json")
         AiTool.Gemini -> home.resolve(".gemini").resolve("settings.json")
@@ -35,21 +39,24 @@ class AgentConfigInstaller(private val home: Path) : AgentToolConfigs {
         return if (entry.url == url && entry.auth == bearer(key) && entry.valid) AgentConfigStatus.Added else AgentConfigStatus.NeedsUpdate
     }
 
-    override fun add(tool: AiTool, url: String, key: String): Result<Unit> = runCatching {
+    override fun add(tool: AiTool, url: String, key: String): Result<String?> = runCatching {
         val file = configFile(tool)
-        val text = read(file) ?: ""
+        val original = read(file)
+        val text = original ?: ""
         val updated = edit(file) { format(tool).upsert(text, url, bearer(key)) }
         // Never write text that doesn't read back as the entry we meant.
         val check = runCatching { format(tool).read(updated) }.getOrNull()
         check(check != null && check.url == url && check.auth == bearer(key)) { "Couldn't update ${file.fileName}. It wasn't changed." }
-        if (updated != text || !Files.exists(file)) write(file, updated)
+        if (updated == text && original != null) return@runCatching null
+        val tightened = write(file, updated, original, ownerOnly = true)
+        if (tightened) "Made ${file.fileName} readable only by you, since it holds the key." else null
     }
 
     override fun remove(tool: AiTool): Result<Unit> = runCatching {
         val file = configFile(tool)
         val text = read(file) ?: return@runCatching
         val updated = edit(file) { format(tool).remove(text) }
-        if (updated != text) write(file, updated)
+        if (updated != text) write(file, updated, text, ownerOnly = false)
     }
 
     override fun snippet(url: String, key: String): String =
@@ -73,7 +80,13 @@ class AgentConfigInstaller(private val home: Path) : AgentToolConfigs {
         throw IllegalStateException("${file.fileName} couldn't be read (${e.message}). It wasn't changed.", e)
     }
 
-    private fun write(file: Path, text: String) {
+    /**
+     * Writes [text] over [file], which held [original] (null: didn't exist) when it was read. Refuses when the file
+     * changed since (a tool wrote it meanwhile). With [ownerOnly], a file others can read loses those bits (it holds
+     * the key); returns true when that happened.
+     */
+    // On Windows the move replaces an explicit ACL on the file with the one its folder passes down.
+    private fun write(file: Path, text: String, original: String?, ownerOnly: Boolean): Boolean {
         val target = if (Files.isSymbolicLink(file)) file.toRealPath() else file
         Files.createDirectories(target.toAbsolutePath().parent)
         val exists = Files.exists(target)
@@ -82,9 +95,15 @@ class AgentConfigInstaller(private val home: Path) : AgentToolConfigs {
             if (!Files.exists(bak)) Files.copy(target, bak, StandardCopyOption.COPY_ATTRIBUTES)
         }
         val posix = "posix" in target.fileSystem.supportedFileAttributeViews()
+        val existing = if (posix && exists) Files.getPosixFilePermissions(target) else null
+        val others = setOf(
+            PosixFilePermission.GROUP_READ, PosixFilePermission.GROUP_WRITE, PosixFilePermission.GROUP_EXECUTE,
+            PosixFilePermission.OTHERS_READ, PosixFilePermission.OTHERS_WRITE, PosixFilePermission.OTHERS_EXECUTE,
+        )
+        val tighten = ownerOnly && existing != null && existing.any { it in others }
         val perms: Set<PosixFilePermission>? = when {
             !posix -> null
-            exists -> Files.getPosixFilePermissions(target)
+            existing != null -> if (tighten) existing - others else existing
             else -> PosixFilePermissions.fromString("rw-------")
         }
         val tmp = if (perms != null) {
@@ -95,6 +114,9 @@ class AgentConfigInstaller(private val home: Path) : AgentToolConfigs {
         try {
             Files.writeString(tmp, text)
             if (perms != null) Files.setPosixFilePermissions(tmp, perms)
+            beforeMove()
+            val now = if (Files.isRegularFile(target)) Files.readString(target) else null
+            if (now != original) throw IllegalStateException("The file changed while saving; try again.")
             try {
                 Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
             } catch (_: AtomicMoveNotSupportedException) {
@@ -103,6 +125,7 @@ class AgentConfigInstaller(private val home: Path) : AgentToolConfigs {
         } finally {
             Files.deleteIfExists(tmp)
         }
+        return tighten
     }
 
     companion object {
@@ -169,21 +192,62 @@ private class JsonFormat(private val urlKey: String, private val withType: Boole
             ?: return insertMember(text, root, SERVERS, mapOf(AgentConfigInstaller.ENTRY to entry(url, auth)), unit, nl)
         val ours = servers.member(AgentConfigInstaller.ENTRY)
             ?: return insertMember(text, servers, AgentConfigInstaller.ENTRY, entry(url, auth), unit, nl)
-        val multiline = text.substring(servers.start, servers.end).contains('\n')
-        val rendered = if (multiline) renderJson(entry(url, auth), lineIndent(text, ours.keyStart), unit, nl) else renderJson(entry(url, auth), "", "", "")
-        return text.replaceRange(ours.value.start, ours.value.end, rendered)
+        val oursValue = ours.value
+        if (oursValue !is JObject) {
+            val multiline = text.substring(servers.start, servers.end).contains('\n')
+            val rendered = if (multiline) renderJson(entry(url, auth), lineIndent(text, ours.keyStart), unit, nl) else renderJson(entry(url, auth), "", "", "")
+            return text.replaceRange(oursValue.start, oursValue.end, rendered)
+        }
+        // Change only our fields; the user's own (trust, timeout, includeTools…) stay as they are.
+        var out = text
+        if (withType) {
+            val type = (oursValue.member("type")?.value as? JString)?.value
+            if (type != "http" && type != "streamable-http") out = setField(out, "type", "http", inHeaders = false, unit, nl)
+        }
+        out = setField(out, urlKey, url, inHeaders = false, unit, nl)
+        return setField(out, "Authorization", auth, inHeaders = true, unit, nl)
     }
 
+    private fun ourObject(text: String): JObject = servers(root(text))!!.member(AgentConfigInstaller.ENTRY)!!.value as JObject
+
+    /** [key] = [value] in our entry (or its `headers`), inserted when missing; nothing else changes. */
+    private fun setField(text: String, key: String, value: String, inHeaders: Boolean, unit: String, nl: String): String {
+        val ours = ourObject(text)
+        val target = if (inHeaders) {
+            val headers = ours.member("headers")
+            val headersValue = headers?.value
+            when {
+                headers == null -> return insertMember(text, ours, "headers", linkedMapOf(key to value), unit, nl)
+                headersValue !is JObject -> return text.replaceRange(
+                    headers.value.start, headers.value.end, renderJson(linkedMapOf(key to value), lineIndent(text, headers.keyStart), unit, nl),
+                )
+                else -> headersValue
+            }
+        } else {
+            ours
+        }
+        val member = target.members.lastOrNull { if (inHeaders) it.key.equals(key, ignoreCase = true) else it.key == key }
+        return when {
+            member == null -> insertMember(text, target, key, value, unit, nl)
+            (member.value as? JString)?.value == value -> text
+            else -> text.replaceRange(member.value.start, member.value.end, jsonQuote(value))
+        }
+    }
+
+    /** Removes every `scrcpy-vwr` member: with duplicates, an earlier copy would become the live one. */
     override fun remove(text: String): String {
         if (text.isBlank()) return text
-        val servers = servers(root(text)) ?: return text
-        val ours = servers.member(AgentConfigInstaller.ENTRY) ?: return text
-        val members = servers.members
-        val index = members.lastIndexOf(ours)
-        return when {
-            members.size == 1 -> text.replaceRange(servers.start + 1, servers.end - 1, "")
-            index > 0 -> text.removeRange(members[index - 1].value.end, ours.value.end)
-            else -> text.removeRange(ours.keyStart, members[1].keyStart)
+        var out = text
+        while (true) {
+            val servers = servers(root(out)) ?: return out
+            val ours = servers.member(AgentConfigInstaller.ENTRY) ?: return out
+            val members = servers.members
+            val index = members.lastIndexOf(ours)
+            out = when {
+                members.size == 1 -> out.replaceRange(servers.start + 1, servers.end - 1, "")
+                index > 0 -> out.removeRange(members[index - 1].value.end, ours.value.end)
+                else -> out.removeRange(ours.keyStart, members[1].keyStart)
+            }
         }
     }
 
@@ -421,20 +485,55 @@ private class TomlFormat(private val headersKey: String) : ConfigFormat {
             "url = ${tomlQuote(url)}$nl" +
             "$headersKey = { \"Authorization\" = ${tomlQuote(auth)} }$nl"
         val ranges = ranges(text)
-        val firstBlock = ranges.firstOrNull { it.isBlock }
-        if (firstBlock != null) {
-            var out = text
-            ranges.sortedByDescending { it.start }.forEach { r ->
-                val replacement = if (r === firstBlock) block + (if (r.ateBlankLines && r.end < text.length) nl else "") else ""
-                out = out.replaceRange(r.start, r.end, replacement)
-            }
-            return out
-        }
+        // Our table is there: change only url and the Authorization header; the user's keys
+        // (enabled, startup_timeout_sec, enabled_tools, other headers…) stay as they are.
+        if (TomlScanner(text).parse().headers.any { it.path == prefix }) return setAuth(setUrl(text, url, nl), auth, nl)
         var out = text
         ranges.sortedByDescending { it.start }.forEach { r -> out = out.removeRange(r.start, r.end) }
         if (out.isNotEmpty() && !out.endsWith("\n")) out += nl
         if (out.isNotEmpty() && !out.endsWith("\n\n") && !out.endsWith("\n\r\n")) out += nl
         return out + block
+    }
+
+    private fun values(doc: TomlDoc) = doc.kvs.flatMap { kv -> flatten(kv.table + kv.key, kv.value) }
+
+    /** Puts [line] right after our table's header line. */
+    private fun insertAfterHeader(text: String, doc: TomlDoc, line: String, nl: String): String {
+        val at = doc.headers.last { it.path == prefix }.lineEnd
+        val lead = if (at == text.length && text.isNotEmpty() && !text.endsWith("\n")) nl else ""
+        return text.substring(0, at) + lead + line + nl + text.substring(at)
+    }
+
+    private fun setUrl(text: String, url: String, nl: String): String {
+        val doc = TomlScanner(text).parse()
+        val current = values(doc).lastOrNull { it.first == prefix + "url" }?.second
+            ?: return insertAfterHeader(text, doc, "url = ${tomlQuote(url)}", nl)
+        return if ((current as? TString)?.value == url) text else text.replaceRange(current.start, current.end, tomlQuote(url))
+    }
+
+    private fun setAuth(text: String, auth: String, nl: String): String {
+        val doc = TomlScanner(text).parse()
+        val current = values(doc).lastOrNull {
+            it.first.size == prefix.size + 2 && it.first.startsWith(prefix + headersKey) && it.first.last().equals("Authorization", ignoreCase = true)
+        }?.second
+        if (current != null) {
+            return if ((current as? TString)?.value == auth) text else text.replaceRange(current.start, current.end, tomlQuote(auth))
+        }
+        val pair = "\"Authorization\" = ${tomlQuote(auth)}"
+        // headers = { … } in our table: add the pair inside it.
+        val inline = doc.kvs.lastOrNull { it.table + it.key == prefix + headersKey }?.value
+        if (inline is TTable) {
+            val last = inline.entries.lastOrNull()?.second
+                ?: return text.replaceRange(inline.start, inline.end, "{ $pair }")
+            return text.substring(0, last.end) + ", " + pair + text.substring(last.end)
+        }
+        // [mcp_servers.scrcpy-vwr.headers] table: add a line under its header.
+        val table = doc.headers.lastOrNull { it.path == prefix + headersKey }
+        if (table != null) {
+            val lead = if (table.lineEnd == text.length && !text.endsWith("\n")) nl else ""
+            return text.substring(0, table.lineEnd) + lead + pair + nl + text.substring(table.lineEnd)
+        }
+        return insertAfterHeader(text, doc, "$headersKey = { $pair }", nl)
     }
 
     override fun remove(text: String): String {
@@ -495,19 +594,23 @@ private fun tomlQuote(s: String): String = buildString {
             '\n' -> append("\\n")
             '\r' -> append("\\r")
             '\t' -> append("\\t")
-            else -> if (c < ' ') append("\\u%04x".format(c.code)) else append(c)
+            else -> if (c < ' ' || c == '\u007F') append("\\u%04x".format(c.code)) else append(c)
         }
     }
     append('"')
 }
 
-private sealed interface TValue
+/** A value and where it sits in the text ([start] until [end]). */
+private sealed class TValue {
+    var start = 0
+    var end = 0
+}
 
-private class TString(val value: String) : TValue
+private class TString(val value: String) : TValue()
 
-private class TTable(val entries: List<Pair<List<String>, TValue>>) : TValue
+private class TTable(val entries: List<Pair<List<String>, TValue>>) : TValue()
 
-private object TOther : TValue
+private class TOther : TValue()
 
 private class THeader(val lineStart: Int, val lineEnd: Int, val path: List<String>)
 
@@ -603,6 +706,14 @@ private class TomlScanner(private val s: String) {
 
     private fun value(): TValue {
         if (i >= s.length) fail("expected a value")
+        val start = i
+        return valueAt().also {
+            it.start = start
+            it.end = i
+        }
+    }
+
+    private fun valueAt(): TValue {
         return when {
             s.startsWith("\"\"\"", i) -> multiline("\"\"\"", escapes = true)
             s.startsWith("'''", i) -> multiline("'''", escapes = false)
@@ -665,7 +776,7 @@ private class TomlScanner(private val s: String) {
             if (s.startsWith(quote, i)) {
                 i += quote.length
                 while (i < s.length && s[i] == quote[0]) i++ // up to two quotes may end the content
-                return TOther
+                return TOther()
             }
             i++
         }
@@ -678,7 +789,7 @@ private class TomlScanner(private val s: String) {
             if (i >= s.length) fail("unclosed array")
             if (s[i] == ']') {
                 i++
-                return TOther
+                return TOther()
             }
             value()
             skipBlank()
@@ -686,7 +797,7 @@ private class TomlScanner(private val s: String) {
                 i < s.length && s[i] == ',' -> i++
                 i < s.length && s[i] == ']' -> {
                     i++
-                    return TOther
+                    return TOther()
                 }
                 else -> fail("expected ',' or ']'")
             }
@@ -736,7 +847,7 @@ private class TomlScanner(private val s: String) {
         }
         val token = s.substring(start, i)
         if (token.isEmpty() || !(token in words || bare.matches(token))) fail("unexpected '${token.ifEmpty { s[start].toString() }}'")
-        return TOther
+        return TOther()
     }
 
     private companion object {

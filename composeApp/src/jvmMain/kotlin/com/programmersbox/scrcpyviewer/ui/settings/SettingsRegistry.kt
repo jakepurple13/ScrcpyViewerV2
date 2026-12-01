@@ -91,7 +91,10 @@ class SettingsActions(
     val onAgentPortFallback: (Boolean) -> Unit = {},
     val onAgentNewKey: () -> Unit = {},
     val onAgentDisconnectAll: () -> Unit = {},
-    val onAgentAddToTools: () -> Unit = {},
+    /** Opens the Add to an AI tool picker. */
+    val onAgentOpenAddTools: () -> Unit = {},
+    val onAgentAddToTools: (List<AiTool>) -> Unit = {},
+    val onAgentUpdateTool: (AiTool) -> Unit = {},
     val onAgentRemoveFromTool: (AiTool) -> Unit = {},
     val onAgentDismissAdd: () -> Unit = {},
     val onSelectCategory: (SettingsCategoryId) -> Unit = {},

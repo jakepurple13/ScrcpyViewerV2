@@ -15,7 +15,8 @@ enum class AgentConfigStatus { NotAdded, Added, NeedsUpdate }
 interface AgentToolConfigs {
     fun status(tool: AiTool, url: String, key: String): AgentConfigStatus
 
-    fun add(tool: AiTool, url: String, key: String): Result<Unit>
+    /** Adds or updates the entry. Success holds a note for the user (e.g. the file was made owner-only), or null. */
+    fun add(tool: AiTool, url: String, key: String): Result<String?>
 
     fun remove(tool: AiTool): Result<Unit>
 
@@ -29,7 +30,7 @@ object StubAgentToolConfigs : AgentToolConfigs {
 
     override fun status(tool: AiTool, url: String, key: String) = AgentConfigStatus.NotAdded
 
-    override fun add(tool: AiTool, url: String, key: String): Result<Unit> = Result.failure(UnsupportedOperationException(NOT_YET))
+    override fun add(tool: AiTool, url: String, key: String): Result<String?> = Result.failure(UnsupportedOperationException(NOT_YET))
 
     override fun remove(tool: AiTool): Result<Unit> = Result.success(Unit)
 

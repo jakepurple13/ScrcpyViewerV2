@@ -50,6 +50,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
@@ -86,7 +88,11 @@ data class SettingsUiState(
 )
 
 /** One AI tool of Connect a tool and whether its settings point at this app. */
-data class AgentToolRow(val tool: AiTool, val status: AgentConfigStatus)
+/** [found]: the tool's folder is on this computer (Add starts checked). */
+data class AgentToolRow(val tool: AiTool, val status: AgentConfigStatus, val found: Boolean = false)
+
+/** One tool's line after Add or Update: [error] when it failed, else an optional [note]. */
+data class AgentAddLine(val label: String, val error: String? = null, val note: String? = null)
 
 /** What Settings › AI shows of the agent server; its settings are in [Settings.agent]. */
 data class AgentUiState(
@@ -97,8 +103,8 @@ data class AgentUiState(
     val tools: List<AgentToolRow> = AiTool.entries.map { AgentToolRow(it, AgentConfigStatus.NotAdded) },
     /** What Copy settings copies; holds the key. Empty while there is no key. */
     val snippet: String = "",
-    /** Label to error (null = added) per tool of the last Add to AI tools; non-null shows the result dialog. */
-    val addResult: List<Pair<String, String?>>? = null,
+    /** One line per tool of the last Add or Update; non-null shows the result dialog. */
+    val addResult: List<AgentAddLine>? = null,
 ) {
     /** Never includes [snippet], which holds the access key. */
     override fun toString(): String =
@@ -180,7 +186,10 @@ class SettingsViewModel(
 ) : ViewModel(scope) {
     private val agentTools = MutableStateFlow(AiTool.entries.map { AgentToolRow(it, AgentConfigStatus.NotAdded) })
     private val agentSnippet = MutableStateFlow("")
-    private val agentAddResult = MutableStateFlow<List<Pair<String, String?>>?>(null)
+    private val agentAddResult = MutableStateFlow<List<AgentAddLine>?>(null)
+
+    /** One config edit at a time: an Add and a Remove on the same file mustn't overlap. */
+    private val agentConfigLock = Mutex()
 
     private val agentState: Flow<AgentUiState> = combine(
         agent.state, agent.sessions, agent.activity.throttleLatest(ACTIVITY_UPDATE_MS), agentTools, agentSnippet,
@@ -228,7 +237,7 @@ class SettingsViewModel(
         val (rows, snippet) = withContext(Dispatchers.IO) {
             val rows = AiTool.entries.map { t ->
                 val status = if (key == null) AgentConfigStatus.NotAdded else runCatching { agent.configs.status(t, url, key) }.getOrDefault(AgentConfigStatus.NotAdded)
-                AgentToolRow(t, status)
+                AgentToolRow(t, status, aiSkill.isFound(t))
             }
             rows to (key?.let { agent.configs.snippet(url, it) } ?: "")
         }
@@ -277,16 +286,22 @@ class SettingsViewModel(
 
     fun disconnectAgents() = agent.disconnectAll()
 
-    /** Adds the server to every tool not already pointing at it, then shows the per-tool results. */
-    fun addAgentToTools() {
+    /** Adds the server to the [tools] the user checked (only those), then shows the per-tool results. */
+    fun addAgentToTools(tools: List<AiTool>) {
         val s = appSettings.settings.value.agent
         val key = s.key ?: return
+        if (tools.isEmpty()) return
         val port = (agent.state.value as? ServerState.Listening)?.port ?: s.port
         viewModelScope.launch {
             val url = agentServerUrl(port)
-            val results = withContext(Dispatchers.IO) {
-                agentTools.value.filter { it.status != AgentConfigStatus.Added }.map { row ->
-                    row.tool.label to agent.configs.add(row.tool, url, key).exceptionOrNull()?.let { it.message ?: "Failed" }
+            val results = agentConfigLock.withLock {
+                withContext(Dispatchers.IO) {
+                    tools.distinct().map { tool ->
+                        agent.configs.add(tool, url, key).fold(
+                            onSuccess = { AgentAddLine(tool.label, note = it) },
+                            onFailure = { AgentAddLine(tool.label, error = it.message ?: "Failed") },
+                        )
+                    }
                 }
             }
             refreshAgentTools(port, key)
@@ -294,14 +309,23 @@ class SettingsViewModel(
         }
     }
 
+    /** Points [tool]'s existing entry at the current address and key; does nothing for a tool without one. */
+    fun updateAgentTool(tool: AiTool) {
+        val row = agentTools.value.firstOrNull { it.tool == tool } ?: return
+        if (row.status == AgentConfigStatus.NotAdded) return
+        addAgentToTools(listOf(tool))
+    }
+
     /** Takes the server out of [tool]'s settings; a failure shows in the result dialog. */
     fun removeAgentFromTool(tool: AiTool) {
         val s = appSettings.settings.value.agent
         val port = (agent.state.value as? ServerState.Listening)?.port ?: s.port
         viewModelScope.launch {
-            val error = withContext(Dispatchers.IO) { agent.configs.remove(tool).exceptionOrNull()?.let { it.message ?: "Failed" } }
+            val error = agentConfigLock.withLock {
+                withContext(Dispatchers.IO) { agent.configs.remove(tool).exceptionOrNull()?.let { it.message ?: "Failed" } }
+            }
             refreshAgentTools(port, s.key)
-            if (error != null) agentAddResult.value = listOf(tool.label to error)
+            if (error != null) agentAddResult.value = listOf(AgentAddLine(tool.label, error = error))
         }
     }
 

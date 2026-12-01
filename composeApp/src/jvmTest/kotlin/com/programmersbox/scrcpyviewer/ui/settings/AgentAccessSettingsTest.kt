@@ -174,12 +174,47 @@ class AgentAccessSettingsTest {
     fun addToToolsReportsEachTool() {
         val vm = vm()
         vm.setAgentEnabled(true)
-        vm.addAgentToTools()
+        vm.addAgentToTools(AiTool.entries)
         val result = assertNotNull(vm.state.await { it.agent.addResult != null }.agent.addResult)
-        assertEquals(AiTool.entries.map { it.label }, result.map { it.first })
-        assertTrue(result.all { it.second == StubAgentToolConfigs.NOT_YET })
+        assertEquals(AiTool.entries.map { it.label }, result.map { it.label })
+        assertTrue(result.all { it.error == StubAgentToolConfigs.NOT_YET })
         vm.dismissAgentAddResult()
         assertNull(vm.state.await { it.agent.addResult == null }.agent.addResult)
+    }
+
+    @Test
+    fun addWritesOnlyTheCheckedToolsAndCreatesNoOtherFolders() {
+        val home = dir.resolve("home")
+        Files.createDirectories(home.resolve(".claude"))
+        val vm = vm(FakeAccess(com.programmersbox.scrcpyviewer.actions.AgentConfigInstaller(home)))
+        vm.setAgentEnabled(true)
+        val rows = vm.state.await { s -> s.agent.tools.any { it.found } }.agent.tools
+        assertEquals(setOf(AiTool.Claude), agentPreChecked(rows))
+        vm.addAgentToTools(listOf(AiTool.Claude))
+        val result = assertNotNull(vm.state.await { it.agent.addResult != null }.agent.addResult)
+        assertEquals(listOf(AgentAddLine("Claude Code")), result)
+        assertTrue(Files.exists(home.resolve(".claude.json")))
+        listOf(".gemini", ".codex", ".grok").forEach { assertFalse(Files.exists(home.resolve(it)), it) }
+        val after = vm.state.await { s -> s.agent.tools.first { it.tool == AiTool.Claude }.status == AgentConfigStatus.Added }.agent.tools
+        assertEquals(emptySet(), agentPreChecked(after), "an added tool starts unchecked")
+    }
+
+    @Test
+    fun updateActsOnlyOnToolsThatHaveTheEntry() {
+        val home = dir.resolve("home")
+        val vm = vm(FakeAccess(com.programmersbox.scrcpyviewer.actions.AgentConfigInstaller(home)))
+        vm.setAgentEnabled(true)
+        vm.state.await { s -> s.settings.agent.key != null }
+        vm.updateAgentTool(AiTool.Gemini)
+        Thread.sleep(200)
+        assertNull(vm.state.value.agent.addResult)
+        assertFalse(Files.exists(home.resolve(".gemini")))
+    }
+
+    @Test
+    fun addLineShowsTheNoteOnlyOnSuccess() {
+        assertEquals("✓ Codex · Made it private", agentAddLineText(AgentAddLine("Codex", note = "Made it private")))
+        assertEquals("✗ Codex: broken", agentAddLineText(AgentAddLine("Codex", error = "broken", note = "x")))
     }
 
     @Test
@@ -187,7 +222,7 @@ class AgentAccessSettingsTest {
         val installer = com.programmersbox.scrcpyviewer.actions.AgentConfigInstaller(dir.resolve("home"))
         val vm = vm(FakeAccess(installer))
         vm.setAgentEnabled(true)
-        vm.addAgentToTools()
+        vm.addAgentToTools(AiTool.entries)
         vm.state.await { it.agent.addResult != null }
         vm.dismissAgentAddResult()
         assertTrue(vm.state.await { it.agent.tools.all { r -> r.status == AgentConfigStatus.Added } }.agent.tools.isNotEmpty())

@@ -109,14 +109,167 @@ class AgentConfigInstallerTest {
     private fun isPosix() = "posix" in home.fileSystem.supportedFileAttributeViews()
 
     @Test
-    fun existingPermissionsAreKept() {
+    fun ownerOnlyPermissionsAreKept() {
         if (!isPosix()) return
         AiTool.entries.forEach { tool ->
             val path = write(tool, if (tool.isToml()) "" else "{}\n")
-            Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rw-r-----"))
-            installer.add(tool, url, key).getOrThrow()
-            assertEquals("rw-r-----", PosixFilePermissions.toString(Files.getPosixFilePermissions(path)), tool.name)
+            Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rw-------"))
+            assertEquals(null, installer.add(tool, url, key).getOrThrow(), tool.name)
+            assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(path)), tool.name)
         }
+    }
+
+    @Test
+    fun addingTheKeyMakesAReadableFileOwnerOnlyAndSaysSo() {
+        if (!isPosix()) return
+        AiTool.entries.forEach { tool ->
+            val path = write(tool, if (tool.isToml()) "" else "{}\n")
+            Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rw-r--r--"))
+            val note = installer.add(tool, url, key).getOrThrow()
+            assertTrue(note!!.contains("readable only by you"), tool.name)
+            assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(path)), tool.name)
+        }
+    }
+
+    @Test
+    fun removeKeepsTheModeOfAReadableFile() {
+        if (!isPosix()) return
+        val path = write(AiTool.Codex, "[mcp_servers.scrcpy-vwr]\nurl = \"x\"\n\n[other]\na = 1\n")
+        Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rw-r--r--"))
+        installer.remove(AiTool.Codex).getOrThrow()
+        assertEquals("rw-r--r--", PosixFilePermissions.toString(Files.getPosixFilePermissions(path)))
+        assertEquals("[other]\na = 1\n", path.readText())
+    }
+
+    @Test
+    fun aFileChangedWhileSavingIsNotOverwritten() {
+        val path = write(AiTool.Claude, claudeFixture)
+        val racing = AgentConfigInstaller(home) { path.writeText("{ \"written\": \"by the tool\" }\n") }
+        val result = racing.add(AiTool.Claude, url, key)
+        assertEquals("The file changed while saving; try again.", result.exceptionOrNull()?.message)
+        assertEquals("{ \"written\": \"by the tool\" }\n", path.readText())
+        assertTrue(home.toFile().walk().none { it.name.endsWith(".tmp") }, "temp file cleaned up")
+    }
+
+    @Test
+    fun aSymlinkedConfigIsWrittenThroughToItsTarget() {
+        val real = home.resolve("dotfiles/claude.json")
+        Files.createDirectories(real.parent)
+        real.writeText(claudeFixture)
+        Files.createSymbolicLink(file(AiTool.Claude), real)
+        installer.add(AiTool.Claude, url, key).getOrThrow()
+        assertTrue(Files.isSymbolicLink(file(AiTool.Claude)))
+        assertTrue(real.readText().contains("scrcpy-vwr"))
+    }
+
+    @Test
+    fun removeDropsEveryDuplicateOfOurEntry() {
+        val text = "{\n  \"mcpServers\": {\n    \"scrcpy-vwr\": { \"url\": \"a\" },\n    \"other\": {},\n    \"scrcpy-vwr\": { \"url\": \"b\" }\n  }\n}\n"
+        val path = write(AiTool.Gemini, text)
+        installer.remove(AiTool.Gemini).getOrThrow()
+        assertFalse(path.readText().contains("scrcpy-vwr"), path.readText())
+        assertTrue(path.readText().contains("\"other\": {}"))
+        assertEquals(AgentConfigStatus.NotAdded, installer.status(AiTool.Gemini, url, key))
+    }
+
+    // --- Update changes only our fields ---
+
+    @Test
+    fun claudeUpdateKeepsTheUsersOtherFields() {
+        val text = """
+            {
+              "mcpServers": {
+                "scrcpy-vwr": {
+                  "type": "http",
+                  "url": "http://127.0.0.1:1111/mcp",
+                  "headers": { "Authorization": "Bearer old", "X-Extra": "1" },
+                  "timeout": 9000
+                }
+              }
+            }
+        """.trimIndent()
+        val path = write(AiTool.Claude, text)
+        installer.add(AiTool.Claude, url, key).getOrThrow()
+        assertEquals(text.replace("http://127.0.0.1:1111/mcp", url).replace("Bearer old", "Bearer $key"), path.readText())
+        assertEquals(AgentConfigStatus.Added, installer.status(AiTool.Claude, url, key))
+    }
+
+    @Test
+    fun claudeUpdateFixesTheTypeAndAddsMissingHeaders() {
+        val path = write(AiTool.Claude, "{\n  \"mcpServers\": {\n    \"scrcpy-vwr\": {\n      \"type\": \"sse\",\n      \"url\": \"x\",\n      \"env\": {}\n    }\n  }\n}\n")
+        installer.add(AiTool.Claude, url, key).getOrThrow()
+        val ours = json(path)["mcpServers"]!!.jsonObject["scrcpy-vwr"]!!.jsonObject
+        assertEquals("http", ours["type"]!!.jsonPrimitive.content)
+        assertEquals("Bearer $key", ours["headers"]!!.jsonObject["Authorization"]!!.jsonPrimitive.content)
+        assertTrue("env" in ours)
+        assertEquals(AgentConfigStatus.Added, installer.status(AiTool.Claude, url, key))
+    }
+
+    @Test
+    fun geminiUpdateKeepsTrustTimeoutAndIncludeTools() {
+        val text = """
+            {
+              "mcpServers": {
+                "scrcpy-vwr": {
+                  // the user's own settings
+                  "httpUrl": "http://127.0.0.1:1111/mcp",
+                  "headers": { "authorization": "Bearer old" },
+                  "trust": true,
+                  "timeout": 5000,
+                  "includeTools": ["list_requests"]
+                }
+              }
+            }
+        """.trimIndent()
+        val path = write(AiTool.Gemini, text)
+        installer.add(AiTool.Gemini, url, key).getOrThrow()
+        assertEquals(text.replace("http://127.0.0.1:1111/mcp", url).replace("Bearer old", "Bearer $key"), path.readText())
+        assertEquals(AgentConfigStatus.Added, installer.status(AiTool.Gemini, url, key))
+    }
+
+    @Test
+    fun codexUpdateKeepsEnabledTimeoutsToolsAndOtherHeaders() {
+        val text = """
+            [mcp_servers.scrcpy-vwr]
+            url = "http://127.0.0.1:1111/mcp" # ours
+            enabled = false
+            startup_timeout_sec = 20
+            enabled_tools = ["list_requests", "get_request"]
+            http_headers = { "X-Extra" = "1", "Authorization" = "Bearer old" }
+
+            [profiles.fast]
+            model = "o4-mini"
+        """.trimIndent() + "\n"
+        val path = write(AiTool.Codex, text)
+        installer.add(AiTool.Codex, url, key).getOrThrow()
+        assertEquals(text.replace("http://127.0.0.1:1111/mcp", url).replace("Bearer old", "Bearer $key"), path.readText())
+        assertEquals(AgentConfigStatus.Added, installer.status(AiTool.Codex, url, key))
+    }
+
+    @Test
+    fun codexUpdateAddsAMissingAuthorizationIntoTheUsersHeaders() {
+        val path = write(AiTool.Codex, "[mcp_servers.scrcpy-vwr]\nurl = \"x\"\nenabled = false\nhttp_headers = { \"X-Extra\" = \"1\" }\n")
+        installer.add(AiTool.Codex, url, key).getOrThrow()
+        assertEquals(
+            "[mcp_servers.scrcpy-vwr]\nurl = \"$url\"\nenabled = false\nhttp_headers = { \"X-Extra\" = \"1\", \"Authorization\" = \"Bearer $key\" }\n",
+            path.readText(),
+        )
+    }
+
+    @Test
+    fun grokUpdateKeepsEnabledAndTheHeadersSubTable() {
+        val text = "[mcp_servers.scrcpy-vwr]\nurl = \"http://127.0.0.1:1111/mcp\"\nenabled = false\n\n" +
+            "[mcp_servers.scrcpy-vwr.headers]\nX-Extra = \"1\"\nAuthorization = \"Bearer old\"\n"
+        val path = write(AiTool.Grok, text)
+        installer.add(AiTool.Grok, url, key).getOrThrow()
+        assertEquals(text.replace("http://127.0.0.1:1111/mcp", url).replace("Bearer old", "Bearer $key"), path.readText())
+        val noAuth = "[mcp_servers.scrcpy-vwr]\nenabled = false\n\n[mcp_servers.scrcpy-vwr.headers]\nX-Extra = \"1\"\n"
+        path.writeText(noAuth)
+        installer.add(AiTool.Grok, url, key).getOrThrow()
+        assertEquals(
+            "[mcp_servers.scrcpy-vwr]\nurl = \"$url\"\nenabled = false\n\n[mcp_servers.scrcpy-vwr.headers]\n\"Authorization\" = \"Bearer $key\"\nX-Extra = \"1\"\n",
+            path.readText(),
+        )
     }
 
     private fun AiTool.isToml() = this == AiTool.Codex || this == AiTool.Grok
