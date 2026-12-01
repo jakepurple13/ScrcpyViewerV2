@@ -69,6 +69,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -303,7 +304,9 @@ private fun WatchPicker(controller: NetworkController, view: NetworkView, motion
  */
 @Composable
 internal fun SharedUidNote(controller: NetworkController, app: DeviceApp?, motion: Boolean) {
-    val count = app?.let { controller.sharedUidCount(it.packageName) } ?: 0
+    // Worked out again only when the app or the phone's uid map changes, not on every recomposition.
+    val pkg = app?.packageName
+    val count by remember(controller, pkg) { derivedStateOf { pkg?.let(controller::sharedUidCount) ?: 0 } }
     PickerNote(if (count > 0) sharedUidText(count) else null, motion)
 }
 
