@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
+import com.programmersbox.scrcpyviewer.bugreport.ReportGroup
 import com.programmersbox.scrcpyviewer.bugreport.ReportSection
 import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
@@ -170,6 +171,7 @@ private fun SectionList(
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         for (s in ReportSection.entries) {
+            if (s.group != ReportSection.entries.getOrNull(s.ordinal - 1)?.group) GroupHeader(s.group)
             val isSelected = s == selected
             Row(
                 Modifier.fillMaxWidth().height(RowHeight)
@@ -189,6 +191,16 @@ private fun SectionList(
             }
         }
     }
+}
+
+/** A group's small uppercase title above its first row (the icon column has none). */
+@Composable
+private fun GroupHeader(group: ReportGroup) {
+    Text(
+        group.label.uppercase(), style = MaterialTheme.typography.labelSmall, letterSpacing = 0.8.sp,
+        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.fillMaxWidth().padding(start = 10.dp, top = 8.dp, bottom = 4.dp),
+    )
 }
 
 /** A section as its icon, centred, with its badge at the top end; its name is the tooltip and description. */
