@@ -3,6 +3,19 @@ package com.programmersbox.scrcpyviewer.ui.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.programmersbox.scrcpyviewer.actions.AiSkillInstaller
+import com.programmersbox.scrcpyviewer.actions.AiTool
+import com.programmersbox.scrcpyviewer.agent.AccessKey
+import com.programmersbox.scrcpyviewer.agent.ActivityEvent
+import com.programmersbox.scrcpyviewer.agent.AgentAccess
+import com.programmersbox.scrcpyviewer.agent.AgentConfigStatus
+import com.programmersbox.scrcpyviewer.agent.AgentControl
+import com.programmersbox.scrcpyviewer.agent.AgentSession
+import com.programmersbox.scrcpyviewer.agent.AgentSettings
+import com.programmersbox.scrcpyviewer.agent.BODY_LIMITS_KB
+import com.programmersbox.scrcpyviewer.agent.SecretMask
+import com.programmersbox.scrcpyviewer.agent.ServerState
+import com.programmersbox.scrcpyviewer.agent.agentServerUrl
+import com.programmersbox.scrcpyviewer.agent.validPort
 import com.programmersbox.scrcpyviewer.actions.SkillStatus
 import com.programmersbox.scrcpyviewer.actions.SkillTarget
 import com.programmersbox.scrcpyviewer.adb.DeviceTracker
@@ -24,7 +37,10 @@ import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -62,7 +78,33 @@ data class SettingsUiState(
     val recent: List<RecentEvent> = emptyList(),
     /** The anonymous install ID; empty while it is being read, and in a build without a key. */
     val installId: String = "",
+    /** The agent server: its state, who is connected, what agents did, and the Connect a tool rows. */
+    val agent: AgentUiState = AgentUiState(),
 )
+
+/** One AI tool of Connect a tool and whether its settings point at this app. */
+data class AgentToolRow(val tool: AiTool, val status: AgentConfigStatus)
+
+/** What Settings › AI shows of the agent server; its settings are in [Settings.agent]. */
+data class AgentUiState(
+    val server: ServerState = ServerState.Off,
+    val sessions: List<AgentSession> = emptyList(),
+    /** Newest last, as [AgentActivity] keeps them. */
+    val activity: List<ActivityEvent> = emptyList(),
+    val tools: List<AgentToolRow> = AiTool.entries.map { AgentToolRow(it, AgentConfigStatus.NotAdded) },
+    /** What Copy settings copies; holds the key. Empty while there is no key. */
+    val snippet: String = "",
+    /** Label to error (null = added) per tool of the last Add to AI tools; non-null shows the result dialog. */
+    val addResult: List<Pair<String, String?>>? = null,
+)
+
+/** The text field's error for a typed port, or null when [text] is a port agents may use. */
+fun agentPortError(text: String): String? =
+    if (text.trim().toIntOrNull()?.let(::validPort) == true) null else "Use a port from 1024 to 65535"
+
+/** A secret name the user typed, cleaned (`?token` → `token`), or null when it can't be one. */
+fun cleanSecretName(raw: String): String? =
+    raw.trim().removePrefix("?").trim().takeIf { it.isNotEmpty() && it.none(Char::isWhitespace) && it.length <= 64 }
 
 /** Error text when [path] cannot be used as the adb executable, else null. */
 fun validateAdbPath(path: Path): String? = when {
@@ -116,8 +158,18 @@ class SettingsViewModel(
     private val aiSkill: AiSkillInstaller,
     // Required (no default): the Koin compiler plugin does not inject a parameter that has one.
     private val telemetry: Telemetry,
+    private val agent: AgentAccess,
     scope: CoroutineScope = defaultViewModelScope(),
 ) : ViewModel(scope) {
+    private val agentTools = MutableStateFlow(AiTool.entries.map { AgentToolRow(it, AgentConfigStatus.NotAdded) })
+    private val agentSnippet = MutableStateFlow("")
+    private val agentAddResult = MutableStateFlow<List<Pair<String, String?>>?>(null)
+
+    private val agentState: Flow<AgentUiState> = combine(
+        agent.state, agent.sessions, agent.activity, agentTools, agentSnippet,
+    ) { server, sessions, activity, tools, snippet ->
+        AgentUiState(server, sessions, activity, tools, snippet)
+    }.combine(agentAddResult) { s, r -> s.copy(addResult = r) }
     private val bundledVersion = MutableStateFlow<String?>(null)
     private val customVersion = MutableStateFlow<String?>(null)
     private val adbError = MutableStateFlow<String?>(null)
@@ -135,6 +187,7 @@ class SettingsViewModel(
         .combine(aiResult) { s, r -> s.copy(aiInstallResult = r) }
         .combine(telemetry.recent) { s, r -> s.copy(telemetryEnabled = telemetry.enabled, recent = r) }
         .combine(installId) { s, id -> s.copy(installId = id) }
+        .combine(agentState) { s, a -> s.copy(agent = a) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, SettingsUiState(telemetryEnabled = telemetry.enabled))
 
     init {
@@ -143,6 +196,89 @@ class SettingsViewModel(
         viewModelScope.launch { refreshAiSkill() }
         // The ID is read from (or, the first time, written to) a file: not on the UI thread.
         viewModelScope.launch { installId.value = withContext(Dispatchers.IO) { telemetry.installId() } }
+        // Connect a tool compares each tool's settings with the address agents reach now (the fallback port while
+        // listening on one) and the key.
+        viewModelScope.launch {
+            combine(appSettings.settings.map { it.agent.port to it.agent.key }, agent.state) { (port, key), server ->
+                ((server as? ServerState.Listening)?.port ?: port) to key
+            }.distinctUntilChanged().collect { (port, key) -> refreshAgentTools(port, key) }
+        }
+    }
+
+    /** The tools' statuses and the settings snippet for [port] and [key], read off the UI thread. */
+    private suspend fun refreshAgentTools(port: Int, key: String?) {
+        val url = agentServerUrl(port)
+        val (rows, snippet) = withContext(Dispatchers.IO) {
+            val rows = AiTool.entries.map { t ->
+                val status = if (key == null) AgentConfigStatus.NotAdded else runCatching { agent.configs.status(t, url, key) }.getOrDefault(AgentConfigStatus.NotAdded)
+                AgentToolRow(t, status)
+            }
+            rows to (key?.let { agent.configs.snippet(url, it) } ?: "")
+        }
+        agentTools.value = rows
+        agentSnippet.value = snippet
+    }
+
+    private fun agentChange(change: (AgentSettings) -> AgentSettings) = appSettings.update { it.copy(agent = change(it.agent)) }
+
+    /** Turning agent access on makes the access key the first time. The server follows the settings. */
+    fun setAgentEnabled(value: Boolean) = agentChange { a -> a.copy(enabled = value, key = a.key ?: if (value) AccessKey.generate() else null) }
+
+    fun setAgentControl(value: AgentControl) = agentChange { it.copy(control = value) }
+
+    fun setAgentAllApps(value: Boolean) = agentChange { it.copy(allApps = value) }
+
+    fun setAgentClearAndSave(value: Boolean) = agentChange { it.copy(clearAndSave = value) }
+
+    fun setAgentHideSecrets(value: Boolean) = agentChange { it.copy(hideSecrets = value) }
+
+    /** Adds [raw] (cleaned by [cleanSecretName]) unless it is already masked; anything else is ignored. */
+    fun addAgentSecretName(raw: String) {
+        val name = cleanSecretName(raw) ?: return
+        val known = (SecretMask.DEFAULT_HEADERS + SecretMask.DEFAULT_QUERY).map { it.lowercase() }
+        agentChange { a ->
+            if (name.lowercase() in known || a.extraSecretNames.any { it.equals(name, ignoreCase = true) }) a
+            else a.copy(extraSecretNames = a.extraSecretNames + name)
+        }
+    }
+
+    fun removeAgentSecretName(name: String) = agentChange { it.copy(extraSecretNames = it.extraSecretNames - name) }
+
+    fun setAgentBodyLimit(kb: Int) {
+        if (kb in BODY_LIMITS_KB) agentChange { it.copy(bodyLimitKb = kb) }
+    }
+
+    /** Applies a valid port (the server restarts on it); anything outside 1024–65535 is ignored. */
+    fun setAgentPort(port: Int) {
+        if (validPort(port)) agentChange { it.copy(port = port) }
+    }
+
+    fun setAgentPortFallback(value: Boolean) = agentChange { it.copy(portFallback = value) }
+
+    /** A new access key: the server restarts and every tool must be added again. */
+    fun newAgentKey() = agentChange { it.copy(key = AccessKey.generate()) }
+
+    fun disconnectAgents() = agent.disconnectAll()
+
+    /** Adds the server to every tool not already pointing at it, then shows the per-tool results. */
+    fun addAgentToTools() {
+        val s = appSettings.settings.value.agent
+        val key = s.key ?: return
+        val port = (agent.state.value as? ServerState.Listening)?.port ?: s.port
+        viewModelScope.launch {
+            val url = agentServerUrl(port)
+            val results = withContext(Dispatchers.IO) {
+                agentTools.value.filter { it.status != AgentConfigStatus.Added }.map { row ->
+                    row.tool.label to agent.configs.add(row.tool, url, key).exceptionOrNull()?.let { it.message ?: "Failed" }
+                }
+            }
+            refreshAgentTools(port, key)
+            agentAddResult.value = results
+        }
+    }
+
+    fun dismissAgentAddResult() {
+        agentAddResult.value = null
     }
 
     private suspend fun refreshAiSkill() {

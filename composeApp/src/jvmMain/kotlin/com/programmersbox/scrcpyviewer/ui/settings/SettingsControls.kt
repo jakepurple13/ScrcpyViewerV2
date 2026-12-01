@@ -240,7 +240,7 @@ internal fun EmulatorHostAccessSwitch(b: SettingsBindings) {
 internal const val KEYLESS_BANNER = "This build has no analytics key, so nothing is sent. Release builds from GitHub include it."
 
 /** Fades on the Privacy page: the dimmed rows, the ID swap, the Show / Hide label, and every change under reduce motion. */
-private const val PRIVACY_FADE_MILLIS = 200
+internal const val PRIVACY_FADE_MILLIS = 200
 private const val PRIVACY_CHEVRON_MILLIS = 300
 
 /** How far a Privacy row fades when its switch can't be used. */
@@ -249,10 +249,10 @@ private const val PRIVACY_DISABLED_ALPHA = 0.5f
 /** The first 8 and last 4 characters of [id] around an ellipsis; a short [id] as it is. */
 internal fun shortInstallId(id: String): String = if (id.length <= 13) id else id.take(8) + "…" + id.takeLast(4)
 
-private fun privacyEnter(reduceMotion: Boolean) =
+internal fun privacyEnter(reduceMotion: Boolean) =
     if (reduceMotion) fadeIn(tween(PRIVACY_FADE_MILLIS)) else expandVertically(layoutSpring()) + fadeIn(tween(PRIVACY_FADE_MILLIS, easing = EmphasizedDecelerate))
 
-private fun privacyExit(reduceMotion: Boolean) =
+internal fun privacyExit(reduceMotion: Boolean) =
     if (reduceMotion) fadeOut(tween(PRIVACY_FADE_MILLIS)) else shrinkVertically(layoutSpring()) + fadeOut(tween(PRIVACY_FADE_MILLIS, easing = EmphasizedAccelerate))
 
 /** The keyless-build banner above the Privacy rows. */

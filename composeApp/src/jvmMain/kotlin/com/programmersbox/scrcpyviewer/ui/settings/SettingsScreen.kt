@@ -105,6 +105,20 @@ fun SettingsScreen(
         onUsageStats = viewModel::setUsageStats,
         onCrashReports = viewModel::setCrashReports,
         onResetInstallId = viewModel::resetInstallId,
+        onAgentEnabled = viewModel::setAgentEnabled,
+        onAgentControl = viewModel::setAgentControl,
+        onAgentAllApps = viewModel::setAgentAllApps,
+        onAgentClearAndSave = viewModel::setAgentClearAndSave,
+        onAgentHideSecrets = viewModel::setAgentHideSecrets,
+        onAgentAddSecretName = viewModel::addAgentSecretName,
+        onAgentRemoveSecretName = viewModel::removeAgentSecretName,
+        onAgentBodyLimit = viewModel::setAgentBodyLimit,
+        onAgentPort = viewModel::setAgentPort,
+        onAgentPortFallback = viewModel::setAgentPortFallback,
+        onAgentNewKey = viewModel::newAgentKey,
+        onAgentDisconnectAll = viewModel::disconnectAgents,
+        onAgentAddToTools = viewModel::addAgentToTools,
+        onAgentDismissAdd = viewModel::dismissAgentAddResult,
         onSelectCategory = viewModel::selectCategory,
         onQuery = viewModel::setQuery,
     )
@@ -117,6 +131,7 @@ fun SettingsScreen(
         )
     }
     state.aiInstallResult?.let { AiInstallResultDialog(it, actions.onDismissAiInstall) }
+    state.agent.addResult?.let { AgentAddResultDialog(it, actions.onAgentDismissAdd) }
     AboutDialog(
         visible = showAbout,
         info = remember(state.bundledAdbVersion) { AboutInfo.current(state.bundledAdbVersion) },

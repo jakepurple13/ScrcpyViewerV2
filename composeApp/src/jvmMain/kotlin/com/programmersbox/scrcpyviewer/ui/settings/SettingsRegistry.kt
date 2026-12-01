@@ -78,6 +78,20 @@ class SettingsActions(
     val onUsageStats: (Boolean) -> Unit = {},
     val onCrashReports: (Boolean) -> Unit = {},
     val onResetInstallId: () -> Unit = {},
+    val onAgentEnabled: (Boolean) -> Unit = {},
+    val onAgentControl: (com.programmersbox.scrcpyviewer.agent.AgentControl) -> Unit = {},
+    val onAgentAllApps: (Boolean) -> Unit = {},
+    val onAgentClearAndSave: (Boolean) -> Unit = {},
+    val onAgentHideSecrets: (Boolean) -> Unit = {},
+    val onAgentAddSecretName: (String) -> Unit = {},
+    val onAgentRemoveSecretName: (String) -> Unit = {},
+    val onAgentBodyLimit: (Int) -> Unit = {},
+    val onAgentPort: (Int) -> Unit = {},
+    val onAgentPortFallback: (Boolean) -> Unit = {},
+    val onAgentNewKey: () -> Unit = {},
+    val onAgentDisconnectAll: () -> Unit = {},
+    val onAgentAddToTools: () -> Unit = {},
+    val onAgentDismissAdd: () -> Unit = {},
     val onSelectCategory: (SettingsCategoryId) -> Unit = {},
     val onQuery: (String) -> Unit = {},
 )
@@ -86,7 +100,8 @@ class SettingsActions(
  * One setting. [keywords] are searched but never shown; [notes] are conditional hints shown under the description;
  * [rowModifier] makes the whole row act as the control (e.g. a switch row toggled by clicking its label). [content] gets
  * the [ControlSize] its Inline row has room for (segmented controls follow it; others ignore it); an Inline row also
- * composes it in hidden probes, so it must have no side effects.
+ * composes it in hidden probes, so it must have no side effects. [below] shows full width under the row (outside
+ * [rowModifier]), for settings that unfold more settings; it pads itself.
  */
 class SettingEntry(
     val id: String,
@@ -97,6 +112,7 @@ class SettingEntry(
     val notes: @Composable (SettingsBindings) -> Unit = {},
     val rowModifier: @Composable (SettingsBindings) -> Modifier = { Modifier },
     val content: @Composable (SettingsBindings, ControlSize) -> Unit = { _, _ -> },
+    val below: @Composable (SettingsBindings) -> Unit = {},
 )
 
 /** A category of the list: its [icon] leads its row. [header] shows between the page title and the rows. */
@@ -229,6 +245,17 @@ val settingsCategories: List<SettingsCategory> = listOf(
                 keywords = listOf("claude", "gemini", "codex", "chatgpt", "grok", "skill", "agent", "llm"),
                 layout = EntryLayout.Block,
                 content = { b, _ -> AiSkillControl(b) },
+            ),
+            SettingEntry(
+                "agent-access", AGENT_ACCESS_TITLE, AGENT_ACCESS_DESCRIPTION,
+                keywords = listOf(
+                    "mcp", "agent", "claude", "codex", "gemini", "grok", "port", "key", "server", "network", "capture",
+                    "access key", "localhost", "127.0.0.1",
+                ),
+                notes = { AgentStatusLine(it) },
+                rowModifier = { agentAccessToggle(it) },
+                content = { b, _ -> AgentAccessSwitch(b) },
+                below = { AgentAccessDetails(it) },
             ),
         ),
     ),

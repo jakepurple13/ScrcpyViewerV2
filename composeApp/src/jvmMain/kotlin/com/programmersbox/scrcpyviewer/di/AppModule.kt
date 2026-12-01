@@ -9,6 +9,10 @@ import com.programmersbox.scrcpyviewer.actions.AiSkillInstaller
 import com.programmersbox.scrcpyviewer.adb.AdbClient
 import com.programmersbox.scrcpyviewer.agent.AgentActivity
 import com.programmersbox.scrcpyviewer.agent.AgentServer
+import com.programmersbox.scrcpyviewer.agent.AgentAccess
+import com.programmersbox.scrcpyviewer.agent.AgentToolConfigs
+import com.programmersbox.scrcpyviewer.agent.AppAgentAccess
+import com.programmersbox.scrcpyviewer.agent.StubAgentToolConfigs
 import com.programmersbox.scrcpyviewer.agent.AgentCaptures
 import com.programmersbox.scrcpyviewer.agent.AgentTools
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl
@@ -388,6 +392,15 @@ class AgentModule {
     @Singleton
     fun agentTools(captures: AgentCaptures, gate: PermissionGate, registry: CaptureRegistry, settings: AppSettings): AgentTools =
         AgentToolsImpl(captures, gate, registry, { settings.settings.value.agent }, APP_VERSION)
+
+    /** Connect a tool: a stub until the installer lands (Task 7 swaps the implementation). */
+    @Singleton
+    fun agentToolConfigs(): AgentToolConfigs = StubAgentToolConfigs
+
+    /** What Settings › AI shows of the agent server. */
+    @Singleton
+    fun agentAccess(server: AgentServer, activity: AgentActivity, configs: AgentToolConfigs): AgentAccess =
+        AppAgentAccess(server, activity, configs)
 
     /** Follows Settings › AI once `main()` calls [AgentServer.followSettings]; stopped by the app's shutdown. */
     @Singleton

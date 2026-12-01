@@ -45,8 +45,10 @@ class SecretMask(private val hide: Boolean, extraNames: List<String>) {
 
     companion object {
         const val MASK = "•••"
-        private val DEFAULT_HEADERS = listOf("Authorization", "Proxy-Authorization", "Cookie", "Set-Cookie")
-        private val DEFAULT_QUERY = listOf("token", "access_token", "api_key", "key", "password")
+        /** Header names always masked while hiding is on (shown in Settings). */
+        val DEFAULT_HEADERS = listOf("Authorization", "Proxy-Authorization", "Cookie", "Set-Cookie")
+        /** Query parameter names always masked while hiding is on (shown in Settings). */
+        val DEFAULT_QUERY = listOf("token", "access_token", "api_key", "key", "password")
 
         /** Headers whose value is a URL: masked like one. */
         private val URL_HEADERS = setOf("referer", "location", "origin", "content-location")

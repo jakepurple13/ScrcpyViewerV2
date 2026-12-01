@@ -1,0 +1,94 @@
+package com.programmersbox.scrcpyviewer.ui.settings
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.WindowInfo
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import com.programmersbox.scrcpyviewer.agent.ActivityEvent
+import com.programmersbox.scrcpyviewer.agent.AgentConfigStatus
+import com.programmersbox.scrcpyviewer.agent.AgentSession
+import com.programmersbox.scrcpyviewer.agent.AgentSettings
+import com.programmersbox.scrcpyviewer.agent.ServerState
+import com.programmersbox.scrcpyviewer.actions.AiTool
+import com.programmersbox.scrcpyviewer.state.Settings
+import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
+import com.programmersbox.scrcpyviewer.ui.onEdt
+import com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme
+import com.programmersbox.scrcpyviewer.ui.theme.ThemeMode
+import com.programmersbox.scrcpyviewer.ui.update.UpdateUiState
+import java.nio.file.Files
+import java.nio.file.Paths
+import java.time.Instant
+import kotlin.test.Test
+
+/** Settings › AI with agent access off and on, at 360, 700 and 1000 dp windows (`build/screenshots/agent-access-*`). */
+class AgentAccessScreenshotTest {
+    private val outDir = Paths.get(System.getProperty("user.dir")).resolve("build/screenshots")
+
+    private val now = Instant.now()
+    private val on = SettingsUiState(
+        settings = Settings(agent = AgentSettings(enabled = true, key = "sv_abcdefghijklmnopqrstuvwxyz3f9a", extraSecretNames = listOf("X-Api-Key"))),
+        agent = AgentUiState(
+            server = ServerState.Listening(47321, fellBack = false),
+            sessions = listOf(AgentSession("1", "claude-code", now, now), AgentSession("2", "codex", now, now.minusSeconds(60))),
+            activity = listOf(
+                ActivityEvent(now.minusSeconds(30), "claude-code", "list_requests", "com.example.shop · status ≥ 400 → 2 requests", false),
+                ActivityEvent(now.minusSeconds(20), "codex", "search", "\"checkout\" in api.example.com → 14 requests", false),
+                ActivityEvent(now.minusSeconds(10), null, "auth", "Refused (wrong key)", true, count = 3),
+                ActivityEvent(now, "claude-code", "start_capture", "com.example.shop on S6003L", false),
+            ),
+            tools = listOf(
+                AgentToolRow(AiTool.Claude, AgentConfigStatus.Added),
+                AgentToolRow(AiTool.Gemini, AgentConfigStatus.NeedsUpdate),
+                AgentToolRow(AiTool.Codex, AgentConfigStatus.Added),
+                AgentToolRow(AiTool.Grok, AgentConfigStatus.NotAdded),
+            ),
+            snippet = "{}",
+        ),
+    )
+
+    private fun shot(name: String, window: Int, height: Int, state: SettingsUiState) = onEdt {
+        val content = window - 61
+        val info = object : WindowInfo {
+            override val isWindowFocused = true
+            override val containerSize get() = IntSize(window, height)
+        }
+        val scene = ImageComposeScene(content, height, Density(1f)) {
+            ScrcpyViewerTheme(ThemeMode.Light) {
+                CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                    Surface {
+                        Box(Modifier.width(content.dp).height(height.dp)) {
+                            SettingsContent(state, UpdateUiState(), SettingsNav(selected = SettingsCategoryId.Ai), SettingsActions())
+                        }
+                    }
+                }
+            }
+        }
+        try {
+            var t = 0L
+            repeat(120) { scene.render(t).close(); t += 16_000_000 }
+            val image = scene.render(t)
+            val out = outDir.resolve(name)
+            Files.createDirectories(out.parent)
+            Files.write(out, image.encodeToData(org.jetbrains.skia.EncodedImageFormat.PNG)!!.bytes)
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun renders() {
+        for ((window, height) in listOf(360 to 4600, 700 to 2900, 1000 to 2200)) {
+            shot("agent-access-$window-off.png", window, 800, SettingsUiState())
+            shot("agent-access-$window-on.png", window, height, on)
+        }
+    }
+}
