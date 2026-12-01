@@ -92,6 +92,35 @@ class RunningTest {
         assertNull(d.focusedPackage)
     }
 
+    // Android 11+: activity, window and notification are dumped at CRITICAL and NORMAL; the facts are in the short
+    // CRITICAL block, the larger NORMAL one lacks them.
+    @Test
+    fun factsComeFromTheCriticalBlock() {
+        val dashes = "-".repeat(79)
+        val text = "== dumpstate: 2026-11-30 11:50:00\n\n" +
+            "------ DUMPSYS CRITICAL (/system/bin/dumpsys) ------\n" +
+            "$dashes\nDUMP OF SERVICE CRITICAL activity:\n" +
+            "    mResumedActivity: ActivityRecord{721ea7c u0 com.gabb.launcherphone/app.lawnchair.LawnchairLauncher t9}\n" +
+            "$dashes\nDUMP OF SERVICE CRITICAL notification:\n" +
+            "    NotificationRecord(0x0a1b: pkg=com.example.a user=UserHandle{0} id=1)\n" +
+            "    NotificationRecord(0x0a1c: pkg=com.example.b user=UserHandle{0} id=2)\n" +
+            "    NotificationRecord(0x0a1d: pkg=com.example.c user=UserHandle{0} id=3)\n" +
+            "------ 2.2s was the duration of 'DUMPSYS CRITICAL' ------\n" +
+            "------ DUMPSYS NORMAL (/system/bin/dumpsys) ------\n" +
+            "$dashes\nDUMP OF SERVICE activity:\n" + "  mLastPausedActivity: null\n".repeat(40) +
+            "$dashes\nDUMP OF SERVICE notification:\n" + "  mSnoozedNotifications:\n".repeat(40) +
+            "------ 100.6s was the duration of 'DUMPSYS NORMAL' ------\n"
+        val zip = writeFixtureZip(dir.resolve("p.zip"), "main_entry.txt" to "m.txt", "m.txt" to text)
+        var data: RunningData? = null
+        runTest { BugReportFile.open(zip, dir.resolve("cache-p")).use { data = readRunning(it) } }
+        val d = assertNotNull(data)
+        assertEquals("com.gabb.launcherphone", d.focusedPackage)
+        assertEquals("app.lawnchair.LawnchairLauncher", d.activity)
+        assertEquals(9, d.taskId)
+        assertTrue(d.resumed)
+        assertEquals(3, d.notifications)
+    }
+
     @Test
     fun nullWithoutAnySource() {
         assertNull(read(service("thermalservice", "Thermal Status: 0")))

@@ -25,20 +25,26 @@ private val focusLine = Regex("mCurrentFocus=Window\\{\\S+ u\\d+ ([^\\s}]+)}")
 /**
  * The report's "What was running": the resumed activity from `dumpsys activity` (or `APP ACTIVITIES`), else the
  * focused window from `dumpsys window`; the `NotificationRecord(` lines of `dumpsys notification`; and every window
- * of `visible_windows.zip`, decoded. Null only when the report has none of these.
+ * of `visible_windows.zip`, decoded. A service dumped at two priorities is searched CRITICAL block first (on Android
+ * 11+ the resumed activity and the notifications may be only there); notifications are the most any block lists.
+ * Null only when the report has none of these.
  */
 fun readRunning(file: BugReportFile): RunningData? {
-    val activitySection = file.dumpsys("activity") ?: file.section("APP ACTIVITIES")
-    val windowSection = file.dumpsys("window")
-    val notificationSection = file.dumpsys("notification")
+    val activitySections = file.dumpsysAll("activity") + listOfNotNull(file.section("APP ACTIVITIES"))
+    val windowSections = file.dumpsysAll("window")
+    val notificationSections = file.dumpsysAll("notification")
     val windows = readVisibleWindows(file)
-    if (activitySection == null && windowSection == null && notificationSection == null && windows.isEmpty()) return null
+    if (activitySections.isEmpty() && windowSections.isEmpty() && notificationSections.isEmpty() && windows.isEmpty()) {
+        return null
+    }
 
-    val resumed = activitySection?.let { s ->
+    val resumed = activitySections.firstNotNullOfOrNull { s ->
         file.useLines(s) { lines -> lines.firstNotNullOfOrNull { resumedLine.find(it) } }
     }
     val focus = if (resumed == null) {
-        windowSection?.let { s -> file.useLines(s) { lines -> lines.firstNotNullOfOrNull { focusLine.find(it) } } }
+        windowSections.firstNotNullOfOrNull { s ->
+            file.useLines(s) { lines -> lines.firstNotNullOfOrNull { focusLine.find(it) } }
+        }
     } else {
         null
     }
@@ -49,7 +55,7 @@ fun readRunning(file: BugReportFile): RunningData? {
         }
         else -> null to null
     }
-    val notifications = notificationSection?.let { s ->
+    val notifications = notificationSections.maxOfOrNull { s ->
         file.useLines(s) { lines -> lines.count { "NotificationRecord(" in it } }
     }
     return RunningData(

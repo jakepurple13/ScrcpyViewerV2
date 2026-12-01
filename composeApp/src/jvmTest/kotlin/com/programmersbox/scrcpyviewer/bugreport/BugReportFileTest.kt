@@ -109,6 +109,10 @@ class BugReportFileTest {
             // A service in two priorities: the longer (full) dump wins.
             assertEquals("full activity", f.linesOf(f.dumpsys("activity")!!).first())
             assertNotNull(f.section("DUMPSYS NORMAL"))
+            // Every block, CRITICAL first.
+            assertEquals(listOf("short activity", "full activity"), f.dumpsysAll("activity").map { f.linesOf(it).first() })
+            assertEquals(listOf("battery body"), f.dumpsysAll("batterystats").map { f.linesOf(it).first() })
+            assertEquals(emptyList(), f.dumpsysAll("wifi"))
         }
     }
 
