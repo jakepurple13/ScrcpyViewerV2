@@ -9,6 +9,7 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.readCpu
 import com.programmersbox.scrcpyviewer.bugreport.sections.readGraphics
 import com.programmersbox.scrcpyviewer.bugreport.sections.readPower
 import com.programmersbox.scrcpyviewer.bugreport.sections.readRadios
+import com.programmersbox.scrcpyviewer.bugreport.sections.readSetup
 import com.programmersbox.scrcpyviewer.bugreport.sections.readBattery
 import com.programmersbox.scrcpyviewer.bugreport.sections.readCrashes
 import com.programmersbox.scrcpyviewer.bugreport.sections.readHeat
@@ -171,6 +172,16 @@ class RealReportProbeTest {
                 )
                 check(radios?.wifi?.rssi != null && radios.bluetooth?.name != null && radios.cell?.voiceState != null) {
                     "No Wi-Fi signal, Bluetooth name or cellular service state"
+                }
+                val setup = timed("setup") { readSetup(f) }
+                // Account types only: the parser never reads account names.
+                say(
+                    "setup: users=${setup?.users} accounts=${setup?.accountTypes} owner=${setup?.deviceOwner} " +
+                        "profileOwners=${setup?.profileOwners} admins=${setup?.admins} launchers=${setup?.launchers} " +
+                        "keyboards=${setup?.keyboards?.size} settings=${setup?.changedSettings?.take(5)}",
+                )
+                check(setup != null && setup.users.isNotEmpty() && setup.accountTypes.isNotEmpty() && setup.keyboards.isNotEmpty()) {
+                    "No users, account types or keyboards"
                 }
                 val running = timed("running") { readRunning(f) }
                 say(

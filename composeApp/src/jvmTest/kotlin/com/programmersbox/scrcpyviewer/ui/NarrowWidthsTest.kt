@@ -894,6 +894,52 @@ class NarrowWidthsTest {
         }
     }
 
+    // Bug report window on Device setup: the facts and the changed-settings card inside at every width, no text squeezed.
+
+    @Test
+    fun `Report window - Device setup at every window width`() {
+        val data = com.programmersbox.scrcpyviewer.bugreport.sections.SetupData(
+            listOf(com.programmersbox.scrcpyviewer.bugreport.sections.UserEntry(0, "Owner", "ADMIN|FULL|PRIMARY", true)),
+            mapOf("com.google.work" to 1), "com.sds.emm.cloud.knox.samsung", emptyList(),
+            listOf("com.sds.emm.cloud.knox.samsung", "com.samsung.android.kgclient"),
+            listOf("com.sec.android.app.launcher", "com.android.settings"),
+            listOf("com.samsung.android.honeyboard", "com.google.android.tts"),
+            listOf("global/adb_enabled" to 5, "system/font_scale" to 2),
+        )
+        for (window in windows) onEdt {
+            val info = object : WindowInfo {
+                override val isWindowFocused = true
+                override val containerSize get() = IntSize(window, 700)
+            }
+            val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                        Surface {
+                            Box(Modifier.width(window.dp).height(700.dp)) {
+                                com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindowContent(
+                                    source = com.programmersbox.scrcpyviewer.bugreport.ReportSource.Imported,
+                                    fileName = "dumpstate-2026-11-30-17-28-24.zip",
+                                    selected = com.programmersbox.scrcpyviewer.bugreport.ReportSection.Setup,
+                                    onSelect = {}, badges = emptyMap(), counts = emptyMap(),
+                                    search = "", onSearch = {}, onEnter = {}, menu = emptyList(),
+                                ) {
+                                    com.programmersbox.scrcpyviewer.ui.bugreport.sections.SetupScreen(data)
+                                }
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                check(d, "com.sds.emm.cloud.knox.samsung", window, "Device setup owner at $window")
+                check(d, "Changed settings", window, "Device setup settings card at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
     // Bug report raw text window: its own window; Open in default app at every width, the jump list folding to a menu.
 
     @Test

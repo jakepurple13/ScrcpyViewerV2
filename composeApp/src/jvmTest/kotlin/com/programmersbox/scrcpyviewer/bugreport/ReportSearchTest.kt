@@ -9,6 +9,8 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.WakeSource
 import com.programmersbox.scrcpyviewer.bugreport.sections.BluetoothInfo
 import com.programmersbox.scrcpyviewer.bugreport.sections.CellInfo
 import com.programmersbox.scrcpyviewer.bugreport.sections.RadiosData
+import com.programmersbox.scrcpyviewer.bugreport.sections.SetupData
+import com.programmersbox.scrcpyviewer.bugreport.sections.UserEntry
 import com.programmersbox.scrcpyviewer.bugreport.sections.WifiInfo
 import com.programmersbox.scrcpyviewer.bugreport.sections.RunningData
 import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineData
@@ -124,10 +126,10 @@ class ReportSearchTest {
             // A closed log can't read its text: Logcat fails, the sections after it still count.
             val log = ReportLog.build(f).also { it.close() }
             val c = searchCounts(f, log, "cartfragment").toList().toMap()
-            // Timeline, What was running, CPU, Graphics, Power & Doze and Radios are counted by the caller.
+            // Timeline, What was running, CPU, Graphics, Power & Doze, Radios and Device setup are counted by the caller.
             assertEquals(
                 ReportSection.entries.toSet() - ReportSection.Timeline - ReportSection.Running - ReportSection.Cpu -
-                    ReportSection.Graphics - ReportSection.Power - ReportSection.Radios,
+                    ReportSection.Graphics - ReportSection.Power - ReportSection.Radios - ReportSection.Setup,
                 c.keys,
             )
             assertEquals(0, c[ReportSection.Logcat])
@@ -233,6 +235,23 @@ class ReportSearchTest {
         for (address in listOf("24:e5", "42:96:96", "192.168", "86.134")) {
             assertEquals(0, radiosMatches(radios, address), "$address is never counted")
         }
+    }
+
+    @Test
+    fun setupCountsPackagesTypesAndKeys() = runTest {
+        assertEquals(null, counts("knox")[ReportSection.Setup], "not emitted: the caller counts it")
+        val setup = SetupData(
+            listOf(UserEntry(0, "Owner", "ADMIN|PRIMARY", true)), mapOf("com.google.work" to 1),
+            "com.sds.emm.cloud.knox.samsung", emptyList(),
+            listOf("com.sds.emm.cloud.knox.samsung", "com.samsung.android.knox.kpu"),
+            listOf("com.sec.android.app.launcher"), listOf("com.samsung.android.honeyboard"),
+            listOf("global/adb_enabled" to 5),
+        )
+        assertEquals(3, setupMatches(setup, "KNOX"), "device owner and admins, ignoring case")
+        assertEquals(1, setupMatches(setup, "google.work"), "account types")
+        assertEquals(1, setupMatches(setup, "adb_enabled"), "changed setting keys")
+        assertEquals(1, setupMatches(setup, "honeyboard"))
+        assertEquals(0, setupMatches(setup, "Owner"), "user roles are not counted")
     }
 
     @Test

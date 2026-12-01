@@ -42,6 +42,9 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.readPower
 import com.programmersbox.scrcpyviewer.bugreport.radiosMatches
 import com.programmersbox.scrcpyviewer.bugreport.sections.RadiosData
 import com.programmersbox.scrcpyviewer.bugreport.sections.readRadios
+import com.programmersbox.scrcpyviewer.bugreport.setupMatches
+import com.programmersbox.scrcpyviewer.bugreport.sections.SetupData
+import com.programmersbox.scrcpyviewer.bugreport.sections.readSetup
 import com.programmersbox.scrcpyviewer.bugreport.sections.readKeptAwake
 import com.programmersbox.scrcpyviewer.bugreport.sections.readKernelLog
 import com.programmersbox.scrcpyviewer.bugreport.sections.readMemory
@@ -243,8 +246,8 @@ class ReportViewModel(
             // The log's own entries once Logcat or Memory has built it; else searchCounts scans the log text.
             val log = synchronized(lock) { builtLog }
             // Each section keeps its last count until its new one arrives, so badges don't blink; searchCounts
-            // counts every section (a failing one as 0) but Timeline, What was running, CPU, Graphics, Power & Doze
-            // and Radios, counted beside it.
+            // counts every section (a failing one as 0) but Timeline, What was running, CPU, Graphics, Power & Doze,
+            // Radios and Device setup, counted beside it.
             coroutineScope {
                 // The Timeline section itself, built once (with the log) the first time a search or the section
                 // asks, so its badge always counts the rows it shows.
@@ -282,6 +285,12 @@ class ReportViewModel(
                     val radios = settled(ReportSection.Radios) as? RadiosData
                     val n = radios?.let { radiosMatches(it, q) } ?: 0
                     _searchCounts.update { it + (ReportSection.Radios to n) }
+                }
+                // Device setup's own packages, types and keys, parsed once; account names are never read.
+                launch {
+                    val setup = settled(ReportSection.Setup) as? SetupData
+                    val n = setup?.let { setupMatches(it, q) } ?: 0
+                    _searchCounts.update { it + (ReportSection.Setup to n) }
                 }
                 searchCounts(ready.file, log, q, ready.crashes).collect { (s, n) -> _searchCounts.update { it + (s to n) } }
             }
@@ -377,6 +386,7 @@ class ReportViewModel(
             ReportSection.Graphics -> readGraphics(f)
             ReportSection.Power -> readPower(f)
             ReportSection.Radios -> readRadios(f, f.header)
+            ReportSection.Setup -> readSetup(f)
             // Its lines, read once as a stream (never the whole section as one string); dumpstate's own
             // "------ … ------" markers are left out.
             ReportSection.KernelLog -> readKernelLog(f)?.let { k ->
