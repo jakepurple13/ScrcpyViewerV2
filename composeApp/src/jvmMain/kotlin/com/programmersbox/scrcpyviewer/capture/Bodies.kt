@@ -25,6 +25,12 @@ class BodyTap(private val cap: Int = 2 * 1024 * 1024) {
     /** Memory this tap holds now: its buffer, which grows ahead of the bytes in it. */
     val heldBytes: Long get() = synchronized(lock) { buf.size.toLong() }
 
+    /** How many bytes are kept (at most the cap). */
+    val captured: Int get() = synchronized(lock) { size }
+
+    /** A copy of the first [n] kept bytes (fewer when fewer are kept): a preview without copying the whole body. */
+    fun head(n: Int): ByteArray = synchronized(lock) { buf.copyOf(minOf(n, size)) }
+
     fun append(src: ByteArray, off: Int, len: Int) {
         synchronized(lock) {
             seen += len

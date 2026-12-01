@@ -47,6 +47,32 @@ class ControlTest {
     }
 
     @Test
+    fun newStartAndStatusFieldsRoundTrip() {
+        val s = ControlMessage.Start(listOf("p"), "c", "t", mode = CaptureMode.All, blockQuic = false, ipv6Upstream = true)
+        assertEquals(s, readControl(ByteArrayInputStream(encode(s))))
+        val st = ControlMessage.Status("capturing", emptyList(), emptyMap(), privateDns = "strict:dns.google", tunnelAvailable = false)
+        assertEquals(st, readControl(ByteArrayInputStream(encode(st))))
+        val watching = ControlMessage.Status("Watching", listOf("p"), emptyMap(), mode = CaptureMode.All)
+        assertEquals(watching, readControl(ByteArrayInputStream(encode(watching))))
+    }
+
+    @Test
+    fun oldJsonDecodesWithDefaults() {
+        val start = readControl(ByteArrayInputStream("""{"type":"Start","packages":["p"],"computerName":"c","token":"t"}
+""".toByteArray()))
+        assertEquals(ControlMessage.Start(listOf("p"), "c", "t"), start)
+        start as ControlMessage.Start
+        assertEquals(CaptureMode.Picked, start.mode)
+        assertEquals(true, start.blockQuic)
+        assertEquals(false, start.ipv6Upstream)
+        val st = readControl(ByteArrayInputStream("""{"type":"Status","state":"capturing","packages":[],"counts":{}}
+""".toByteArray())) as ControlMessage.Status
+        assertNull(st.privateDns)
+        assertEquals(true, st.tunnelAvailable)
+        assertNull(st.mode)
+    }
+
+    @Test
     fun overlongLineThrows() {
         val e = kotlin.test.assertFailsWith<java.io.IOException> {
             readControl(ByteArrayInputStream(ByteArray(MAX_CONTROL_LINE + 1) { 'a'.code.toByte() }))

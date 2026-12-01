@@ -721,6 +721,30 @@ class NarrowWidthsTest {
     }
 
     @Test
+    fun `Network - All apps keeps its app filter at every sheet width`() {
+        for (width in listOf(360, 520, QUICK_ACTIONS_NETWORK_WIDTH.value.toInt(), 700)) onEdt {
+            val rig = com.programmersbox.scrcpyviewer.ui.mirror.network.NetRig().watching()
+            try {
+                rig.controller.requestMode(com.programmersbox.scrcpyviewer.capture.protocol.CaptureMode.All)
+                rig.controller.confirmWholePhone()
+                rig.advance()
+                val all = sheet(width) {
+                    com.programmersbox.scrcpyviewer.ui.mirror.network.NetworkSheetTab(rig.controller, width.dp, motion = false)
+                }
+                try {
+                    all.frames(40)
+                    check(all, "Apps", width, "Network All apps at $width")
+                    all.assertPrimary("Whole phone", width, "Network All apps at $width")
+                } finally {
+                    all.scene.close()
+                }
+            } finally {
+                rig.close()
+            }
+        }
+    }
+
+    @Test
     fun `Network window - Copy as cURL at every window width, and the sheet's card keeps Watch another app`() {
         for (width in listOf(360, 520, 700, 1000)) onEdt {
             val rig = com.programmersbox.scrcpyviewer.ui.mirror.network.NetRig().watching()

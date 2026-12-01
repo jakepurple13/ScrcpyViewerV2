@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.capture
 
+import com.programmersbox.scrcpyviewer.capture.protocol.CaptureMode
 import com.programmersbox.scrcpyviewer.capture.protocol.ControlMessage
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -64,5 +65,21 @@ class CaptureStateTest {
         assertEquals(mapOf("a" to 4, "b" to 1), (s as CaptureState.Watching).counts)
         assertEquals(watching, countRequest(watching, "zzz"))
         assertEquals(CaptureState.Idle, countRequest(CaptureState.Idle, "a"))
+    }
+
+    @Test fun allAppsWantsTheVpnWithNoPackage() {
+        val s = reduce(CaptureState.Idle, ControlMessage.Start(emptyList(), "Mac", mode = CaptureMode.All), now = 1)
+        assertEquals(CaptureMode.All, (s as CaptureState.Watching).mode)
+        assertEquals(true, wantsVpn(s))
+    }
+
+    @Test fun updateKeepsTheMode() {
+        val all = reduce(CaptureState.Idle, ControlMessage.Start(listOf("a"), "Mac", mode = CaptureMode.All), now = 1)
+        assertEquals(CaptureMode.All, (reduce(all, ControlMessage.Update(listOf("b")), now = 2) as CaptureState.Watching).mode)
+    }
+
+    @Test fun allAppsCountsAnyPackage() {
+        val all = CaptureState.Watching(emptyList(), "Mac", emptyMap(), CaptureMode.All)
+        assertEquals(mapOf("zzz" to 1), (countRequest(all, "zzz") as CaptureState.Watching).counts)
     }
 }

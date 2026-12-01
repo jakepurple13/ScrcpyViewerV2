@@ -16,9 +16,10 @@ class LicensesDataTest {
 
     @Test
     fun `the generated list has the bundled tools first, then the libraries`() {
-        assertEquals(BUNDLED_IDS, entries.take(3).map { it.id })
-        assertTrue(entries.take(3).all { it.group == LicenseGroup.Bundled })
-        val rest = entries.drop(3)
+        val n = BUNDLED_IDS.size
+        assertEquals(BUNDLED_IDS, entries.take(n).map { it.id })
+        assertTrue(entries.take(n).all { it.group == LicenseGroup.Bundled })
+        val rest = entries.drop(n)
         assertTrue(rest.size > 20, "only ${rest.size} libraries")
         assertTrue(rest.all { it.group == LicenseGroup.Libraries })
         assertEquals(rest.map { it.name.lowercase() }.sorted(), rest.map { it.name.lowercase() })
@@ -60,6 +61,19 @@ class LicensesDataTest {
         assertEquals("Apache 2.0", server.licenseLabel)
         assertEquals("Genymobile, Romain Vimont", server.developers)
         assertEquals("https://github.com/Genymobile/scrcpy", server.links.single().url)
+    }
+
+    @Test
+    fun `the companion's hev-socks5-tunnel and its parts are listed with their licences`() {
+        val hev = entry("bundled:hev-socks5-tunnel")
+        assertEquals("2.20.0", hev.version, "config/libraries/hev-socks5-tunnel.json is behind companion/src/main/cpp")
+        assertEquals("MIT", hev.licenseLabel)
+        assertEquals("Source (hev-socks5-tunnel 2.20.0)", hev.links.last().label)
+        assertEquals("MIT", entry("bundled:hev-task-system").licenseLabel)
+        assertEquals("MIT", entry("bundled:libyaml").licenseLabel)
+        val lwip = entry("bundled:lwip")
+        assertEquals("BSD 3 Clause", lwip.licenseLabel)
+        assertTrue(lwip.texts.single().content.orEmpty().contains("Redistribution"), "lwIP: no BSD text")
     }
 
     @Test

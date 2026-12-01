@@ -106,6 +106,27 @@ class NetworkNarrowTest {
     }
 
     @Test
+    fun `the private dns note fits at every width`() {
+        for (w in windows) onEdt {
+            val r = NetRig().watching()
+            try {
+                r.capture.privateDns.value = "strict:dns.google"
+                val d = netScene(r, w)
+                d.settle(r)
+                d.assertShown(PRIVATE_DNS_NOTE, w, "note at $w")
+                d.assertShown("Save all as HAR", w, "toolbar under the note at $w")
+                d.assertNoShortTexts("note at $w")
+                r.capture.privateDns.value = "automatic"
+                d.settle(r)
+                assertTrue(!d.shown(PRIVATE_DNS_NOTE, w), "no note for Automatic at $w")
+                d.scene.close()
+            } finally {
+                r.close()
+            }
+        }
+    }
+
+    @Test
     fun `a request pushes over the list under 840 dp and sits beside it at 1000`() {
         for (w in windows) onEdt {
             val r = NetRig().watching()
@@ -152,6 +173,39 @@ class NetworkNarrowTest {
                 d.assertShown("DEBUG BUILDS", w, "picker at $w")
                 d.assertShown("SYSTEM APPS", w, "picker at $w")
                 d.assertNoShortTexts("picker at $w")
+                d.scene.close()
+            } finally {
+                r.close()
+            }
+        }
+    }
+
+    @Test
+    fun `All apps keeps the app filter, its checklist and the kinds inside the window at every width`() {
+        for (w in windows) onEdt {
+            val r = NetRig().watching()
+            try {
+                r.controller.requestMode(com.programmersbox.scrcpyviewer.capture.protocol.CaptureMode.All)
+                r.controller.confirmWholePhone()
+                r.advance()
+                r.capture.onExchange(exchange(20, 10_002, url = "https://news.example.com/item?id=1"))
+                r.advance()
+                r.controller.sheet.appFilter = setOf(CHROME.packageName, NOTES.packageName)
+                val d = netScene(r, w)
+                d.settle(r)
+                d.assertShown("Whole phone", w, "bar at $w")
+                d.assertShown("Apps", w, "filter at $w")
+                d.assertShown("Remove Chrome", w, "chips at $w")
+                d.assertShown("Save all as HAR", w, "bar at $w")
+                d.assertShown("Chrome", w, "App column at $w")
+                if (w >= 460) d.assertShown("APP", w, "App column at $w")
+                if (w >= 640) d.assertShown("MQTT", w, "kind chips at $w") else d.assertShown("All", w, "kind menu at $w")
+                d.assertNoShortTexts("All apps at $w")
+                d.click("Apps")
+                d.settle(r)
+                d.assertShown("Select all", w, "checklist at $w")
+                d.assertShown("SYSTEM AND BACKGROUND", w, "checklist at $w")
+                d.assertNoShortTexts("checklist at $w")
                 d.scene.close()
             } finally {
                 r.close()

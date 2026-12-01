@@ -98,7 +98,11 @@ import com.programmersbox.scrcpyviewer.capture.Kind
 import com.programmersbox.scrcpyviewer.capture.WsMessage
 import com.programmersbox.scrcpyviewer.capture.curlBash
 import com.programmersbox.scrcpyviewer.capture.curlCmd
+import com.programmersbox.scrcpyviewer.capture.dnsRcodeName
+import com.programmersbox.scrcpyviewer.capture.mosquittoPub
+import com.programmersbox.scrcpyviewer.capture.protocol.UidReason
 import com.programmersbox.scrcpyviewer.capture.responseText
+import androidx.compose.material.icons.filled.Info
 import com.programmersbox.scrcpyviewer.ui.common.BackArrowRow
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
 import com.programmersbox.scrcpyviewer.ui.common.SearchField
@@ -137,6 +141,9 @@ internal fun NetworkDetail(
     onClose: () -> Unit,
     actions: DetailActions,
     modifier: Modifier = Modifier,
+    app: AppSeen? = null,
+    /** Who [e] belongs to (its device's controller): exchange ids count per device. */
+    owner: Any = Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     Column(modifier.fillMaxSize().background(colors.surfaceContainerLowest)) {
@@ -161,10 +168,15 @@ internal fun NetworkDetail(
             verticalArrangement = Arrangement.spacedBy(4.dp),
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
+            if (app != null) AppTag(app)
             Text(statusHeadline(e), style = NetMono.copy(fontWeight = FontWeight.Medium), color = statusColor(e), maxLines = 1)
             Text(metaLine(e), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant, maxLines = 1)
             Spacer(Modifier.weight(1f))
-            if (e.kind != Kind.Encrypted) CopyActions(e, actions)
+            when (e.kind) {
+                Kind.Encrypted -> Unit
+                Kind.Http, Kind.WebSocket -> CopyActions(e, actions)
+                Kind.Mqtt, Kind.Dns, Kind.Tcp, Kind.Udp -> FlowCopyActions(e, actions)
+            }
         }
         DetailTabs(tabsFor(e), tab, e, onTab, motion)
         HorizontalDivider(color = colors.outlineVariant)
@@ -188,17 +200,38 @@ internal fun NetworkDetail(
                 DetailTab.Response -> ResponseView(e, bodyDropped, motion)
                 DetailTab.Timing -> Scrolling { TimingView(e, motion) }
                 DetailTab.Messages -> if (bodyDropped) Scrolling { MessagesDroppedNote() } else MessagesView(e.wsMessages, motion)
-                DetailTab.Overview -> Scrolling { OverviewView(e, motion) }
+                DetailTab.Overview -> Scrolling { OverviewView(e, app, motion) }
+                DetailTab.Mqtt -> MqttTimeline(e, bodyDropped, motion, actions, owner)
+                DetailTab.Dns -> Scrolling { DnsView(e, motion) }
+                DetailTab.Data -> RawView(e, bodyDropped, motion)
             }
         }
     }
 }
 
-/** "200 OK", "Pending", "Encrypted", or the failure. */
+/** The app a row belongs to (All apps mode, or a flow of no known app): its dot and label. */
+@Composable
+private fun AppTag(app: AppSeen) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        AppDot(app.pkg, app.label, size = 18.dp)
+        Text(
+            app.label, Modifier.widthIn(max = 220.dp), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            fontStyle = if (isUnknownApp(app.pkg)) androidx.compose.ui.text.font.FontStyle.Italic else null,
+        )
+    }
+}
+
+/**
+ * "200 OK", "Pending", "Encrypted", or the failure. A DNS lookup says its answer code ("NOERROR", "NXDOMAIN") or
+ * "Waiting"; a raw or MQTT flow says "Open" until it closes, then "Closed".
+ */
 internal fun statusHeadline(e: Exchange): String = when {
     e.status != null -> statusLine(e.status)
     e.kind == Kind.Encrypted -> "Encrypted"
+    e.kind == Kind.Dns && e.dns?.rcode != null -> dnsRcodeName(e.dns.rcode)
     e.error != null -> "Failed"
+    e.kind == Kind.Dns -> "Waiting"
+    e.kind == Kind.Tcp || e.kind == Kind.Udp || e.kind == Kind.Mqtt -> if (e.timing.totalMs == null) "Open" else "Closed"
     else -> "Pending"
 }
 
@@ -210,7 +243,7 @@ private fun metaLine(e: Exchange): String = buildString {
 }
 
 @Composable
-private fun Scrolling(content: @Composable () -> Unit) {
+internal fun Scrolling(content: @Composable () -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 16.dp)) {
         content()
     }
@@ -268,6 +301,39 @@ private fun CopyActions(e: Exchange, actions: DetailActions) {
     }
 }
 
+/**
+ * The copy menu of a full-tunnel flow (MQTT, DNS, raw TCP or UDP): no cURL, which only an HTTP request has. It copies
+ * the address, an MQTT connection's last PUBLISH as a mosquitto_pub command, and saves all as HAR.
+ */
+@Composable
+private fun FlowCopyActions(e: Exchange, actions: DetailActions) {
+    var menu by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { menu = true }, Modifier.size(28.dp)) {
+            Icon(Icons.Filled.ContentCopy, contentDescription = "Copy options", Modifier.size(16.dp))
+        }
+        DropdownMenu(menu, { menu = false }) {
+            MenuCopy("Copy address", null) { actions.copy(e.url, "Copied address"); menu = false }
+            val publish = e.mqtt.lastOrNull { it.type == com.programmersbox.scrcpyviewer.capture.MqttType.Publish }
+            if (publish != null) {
+                MenuCopy("Copy last publish as mosquitto_pub", null) {
+                    actions.copy(mosquittoPub(e, publish), "Copied as mosquitto_pub")
+                    menu = false
+                }
+            }
+            HorizontalDivider(Modifier.padding(vertical = 4.dp))
+            DropdownMenuItem(
+                text = { Text("Save all as HAR") },
+                leadingIcon = { Icon(Icons.Filled.Download, null) },
+                onClick = {
+                    menu = false
+                    actions.saveHar()
+                },
+            )
+        }
+    }
+}
+
 @Composable
 private fun MenuCopy(label: String, hint: String?, enabled: Boolean = true, onClick: () -> Unit) {
     DropdownMenuItem(
@@ -302,7 +368,7 @@ private fun DetailTabs(tabs: List<DetailTab>, selected: DetailTab, e: Exchange, 
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp)) {
             for (t in tabs) {
                 val on = t == selected
-                val label = if (t == DetailTab.Messages) "Messages ${e.wsMessages.size}" else t.name
+                val label = tabLabel(t, e)
                 Text(
                     label,
                     Modifier.onPlaced { bounds[t] = it.positionInParent().x to it.size.width.toFloat() }
@@ -325,7 +391,7 @@ private fun DetailTabs(tabs: List<DetailTab>, selected: DetailTab, e: Exchange, 
 
 /** A titled block that folds by its header (the arrow turns; the rows fold away with [layoutSpring]). */
 @Composable
-private fun Section(title: String, count: Int?, motion: Boolean, content: @Composable () -> Unit) {
+internal fun Section(title: String, count: Int?, motion: Boolean, content: @Composable () -> Unit) {
     val colors = MaterialTheme.colorScheme
     var open by remember { mutableStateOf(true) }
     val turn by animateFloatAsState(if (open) 0f else -90f, if (motion) tween(250, easing = EmphasizedDecelerate) else snap())
@@ -352,7 +418,7 @@ private fun Section(title: String, count: Int?, motion: Boolean, content: @Compo
 }
 
 @Composable
-private fun KeyValues(pairs: List<Pair<String, String>>) {
+internal fun KeyValues(pairs: List<Pair<String, String>>) {
     val colors = MaterialTheme.colorScheme
     if (pairs.isEmpty()) {
         Text("none", style = NetMono.copy(fontSize = 11.5.sp), color = colors.onSurfaceVariant)
@@ -401,13 +467,13 @@ private fun HeadersView(e: Exchange, motion: Boolean) {
 private fun List<Pair<String, String>>.header(name: String) = firstOrNull { it.first.equals(name, ignoreCase = true) }?.second
 
 @Composable
-private fun DroppedNote() = Empty("Body dropped to save memory", "Older requests lose their bodies once the captured bodies and messages pass 256 MB. Headers and timing stay.")
+internal fun DroppedNote() = Empty("Body dropped to save memory", "Older requests lose their bodies once the captured bodies and messages pass 256 MB. Headers and timing stay.")
 
 @Composable
 private fun MessagesDroppedNote() = Empty("Messages dropped to save memory", "Older websockets lose their messages once the captured bodies and messages pass 256 MB. Headers and timing stay.")
 
 @Composable
-private fun Empty(title: String, body: String?) {
+internal fun Empty(title: String, body: String?) {
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().padding(vertical = 28.dp, horizontal = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
@@ -473,13 +539,13 @@ private fun BodyList(body: RenderedBody?, motion: Boolean, header: (@Composable 
     }
 }
 
-/** A big body is still being decoded and formatted (off the UI thread). */
+/** A big body (or [what] else) is still being decoded and formatted (off the UI thread). */
 @Composable
-private fun BodyWorking() {
+internal fun BodyWorking(what: String = "Formatting the body…") {
     val colors = MaterialTheme.colorScheme
     Row(Modifier.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-        Text("Formatting the body…", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        Text(what, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
     }
 }
 
@@ -589,7 +655,9 @@ private fun TimingView(e: Exchange, motion: Boolean) {
         }
         add("Connect", t.connectMs, colors.outline)
         add("TLS", t.tlsMs, warn)
-        if (e.kind == Kind.Encrypted) {
+        if (e.kind == Kind.Dns) {
+            add("Answer", t.ttfbMs, p.ok)
+        } else if (e.kind != Kind.Http && e.kind != Kind.WebSocket) {
             add("Transfer", total?.let { (it - at).coerceAtLeast(0) }, colors.primary)
         } else {
             add("Waiting (TTFB)", t.ttfbMs?.let { (it - at).coerceAtLeast(0) }, p.ok)
@@ -665,8 +733,23 @@ private fun MessagesView(messages: List<WsMessage>, motion: Boolean) {
     }
 }
 
+/** The mockup's words for a flow of no known app; [watched] when it came from one of the watched apps (Picked apps). */
+internal fun unknownAppText(watched: Boolean): String =
+    (if (watched) "This connection came from one of the watched apps, but Android didn't say which one."
+    else "This connection came from an app on the phone, but Android didn't say which one.") +
+        " It's usually a multicast or broadcast packet, a very short connection, or a lookup the system made for an app."
+
+/** Why the phone couldn't name the app, as the Overview's card says it. */
+internal fun uidReasonText(reason: UidReason?): String = when (reason) {
+    UidReason.ShortLived -> "The connection closed before Android said which app opened it."
+    UidReason.UnconnectedUdp -> "A multicast, broadcast or unconnected UDP packet: Android doesn't tie those to an app."
+    UidReason.SystemDns -> "A lookup the system made for an app."
+    UidReason.Resolved, UidReason.Unknown, null -> "Android didn't give a reason."
+}
+
+/** A dashed card over the Overview: an [icon], a [title] and its [body] lines. */
 @Composable
-private fun OverviewView(e: Exchange, motion: Boolean) {
+private fun NoticeCard(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, body: List<String>, error: String?) {
     val colors = MaterialTheme.colorScheme
     val dash = remember { PathEffect.dashPathEffect(floatArrayOf(10f, 6f)) }
     Column(
@@ -679,25 +762,54 @@ private fun OverviewView(e: Exchange, motion: Boolean) {
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Filled.Lock, contentDescription = null, Modifier.size(14.dp), tint = colors.onSurfaceVariant)
+            Icon(icon, contentDescription = null, Modifier.size(14.dp), tint = colors.onSurfaceVariant)
             Spacer(Modifier.width(6.dp))
-            Text("This connection is encrypted", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
         }
-        Text(
-            "Only the host, timing, and size are visible. To see headers and bodies, root the phone (certificate installs " +
-                "as a system certificate) or watch a debug build that trusts user certificates.",
-            style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+        for (line in body) Text(line, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.error) }
+    }
+}
+
+/**
+ * The Overview: an encrypted tunnel's "only the host" card, or a flow of no known app's reason ([app] tells whether
+ * it came from a watched app), then the connection's numbers (datagrams for UDP, the attribution when Android gave a
+ * reason other than a plain lookup).
+ */
+@Composable
+private fun OverviewView(e: Exchange, app: AppSeen?, motion: Boolean) {
+    if (e.kind == Kind.Encrypted) {
+        NoticeCard(
+            Icons.Filled.Lock, "This connection is encrypted",
+            listOf(
+                "Only the host, timing, and size are visible. To see headers and bodies, root the phone (certificate installs " +
+                    "as a system certificate) or watch a debug build that trusts user certificates.",
+            ),
+            e.error,
         )
-        e.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.error) }
+    } else if (unattributed(e)) {
+        NoticeCard(
+            Icons.Filled.Info, "Unknown app",
+            listOf(unknownAppText(watched = !e.anyApp && app?.pkg != UNKNOWN_ANY), "Reason: " + uidReasonText(e.uidReason)),
+            e.error,
+        )
+    } else if (e.error != null) {
+        Text(e.error, Modifier.padding(bottom = 12.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
     }
     Section("Connection", null, motion) {
         KeyValues(
-            listOf(
-                "Host" to e.host,
-                "Sent" to sizeText(e.bytesUp),
-                "Received" to sizeText(e.bytesDown),
-                "Duration" to (e.timing.totalMs?.let { "$it ms" } ?: "Still open"),
-            ),
+            buildList {
+                add((if (e.kind == Kind.Encrypted) "Host" else "Address") to (if (e.kind == Kind.Encrypted) e.host else e.url))
+                e.note?.let { add("Note" to it) }
+                add("Sent" to sizeText(e.bytesUp))
+                add("Received" to sizeText(e.bytesDown))
+                e.udp?.let { u ->
+                    add("Datagrams" to "%,d sent · %,d received".format(u.packetsUp, u.packetsDown))
+                    if (u.dropped > 0) add("Dropped" to "%,d".format(u.dropped))
+                }
+                if (e.kind == Kind.Mqtt) add("Packets" to "%,d".format(e.mqtt.size + e.mqttDropped))
+                add("Duration" to (e.timing.totalMs?.let { "$it ms" } ?: "Still open"))
+            },
         )
     }
 }

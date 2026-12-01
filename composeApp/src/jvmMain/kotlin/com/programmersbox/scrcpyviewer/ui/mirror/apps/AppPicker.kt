@@ -363,7 +363,7 @@ private val PICKER_CHROME_HEIGHT = 200.dp
  * itself, never asking the list, which can't answer them.
  */
 @Composable
-private fun FixedIntrinsics(width: Dp, maxHeight: Dp, content: @Composable () -> Unit) {
+internal fun FixedIntrinsics(width: Dp, maxHeight: Dp, content: @Composable () -> Unit) {
     Layout(
         content,
         measurePolicy = object : MeasurePolicy {

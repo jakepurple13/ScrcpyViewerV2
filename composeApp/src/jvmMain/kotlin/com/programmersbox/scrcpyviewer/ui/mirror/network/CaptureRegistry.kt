@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.mirror.network
 
+import com.programmersbox.scrcpyviewer.capture.protocol.CaptureMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -26,6 +27,12 @@ class CaptureRegistry(val scope: CoroutineScope) {
     internal fun unregister(controller: NetworkController) {
         _controllers.update { if (it[controller.serial] === controller) it - controller.serial else it }
     }
+
+    /** [serial]'s capture mode, or null when no mirror window has it open. */
+    fun mode(serial: String): CaptureMode? = _controllers.value[serial]?.mode
+
+    /** The apps with stored exchanges on [serial] ([NetworkController.appsSeen]), or null when none is open. */
+    fun appsSeen(serial: String): List<AppSeen>? = _controllers.value[serial]?.appsSeen()
 
     /**
      * Stops every capture (app quit), waiting at most [timeoutMs]. A phone that doesn't answer never holds the exit:

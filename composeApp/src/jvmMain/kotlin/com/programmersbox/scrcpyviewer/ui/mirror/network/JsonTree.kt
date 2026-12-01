@@ -144,26 +144,109 @@ private fun valueText(v: JsonElement, p: NetPalette, literal: androidx.compose.u
     }
 }
 
-private val JSON_TOKEN = Regex(""""(?:[^"\\]|\\.)*"(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?""")
-
-/** [text] (pretty JSON) colored like the mockup: keys purple, strings amber, numbers blue, literals primary. */
+/**
+ * [text] (pretty JSON) colored like the mockup: keys purple, strings amber, numbers blue, literals primary.
+ *
+ * A linear scan, not a regex: Java's regex recurses once per character of a `(?:a|b)*` loop, so one long string
+ * value (a base64 image, a token) overflowed the stack. It finds the tokens the old regex
+ * `"(?:[^"\\]|\\.)*"(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?` found, on any text (a piece may
+ * start or end inside a string).
+ */
 internal fun highlightJson(text: String, p: NetPalette, literal: androidx.compose.ui.graphics.Color): AnnotatedString = buildAnnotatedString {
+    val n = text.length
     var at = 0
-    for (m in JSON_TOKEN.findAll(text)) {
-        append(text, at, m.range.first)
-        val color = when {
-            m.value.startsWith("\"") -> if (m.groupValues[1].isNotEmpty()) p.key else p.string
-            m.groupValues[2].isNotEmpty() -> literal
-            else -> p.number
-        }
-        if (m.groupValues[1].isNotEmpty()) {
-            val quoted = m.value.substring(0, m.value.length - m.groupValues[1].length)
-            withStyle(SpanStyle(color = color)) { append(quoted) }
-            append(m.groupValues[1])
-        } else {
-            withStyle(SpanStyle(color = color)) { append(m.value) }
-        }
-        at = m.range.last + 1
+    var i = 0
+    fun token(end: Int, color: androidx.compose.ui.graphics.Color) {
+        append(text, at, i)
+        withStyle(SpanStyle(color = color)) { append(text, i, end) }
+        at = end
+        i = end
     }
-    append(text, at, text.length)
+    while (i < n) {
+        val c = text[i]
+        when {
+            c == '"' -> {
+                val close = jsonStringEnd(text, i)
+                if (close < 0) {
+                    i++
+                    continue
+                }
+                // A key: the string, then any whitespace and a colon (both left uncolored).
+                var j = close
+                while (j < n && isRegexSpace(text[j])) j++
+                val key = j < n && text[j] == ':'
+                token(close, if (key) p.key else p.string)
+                if (key) {
+                    append(text, close, j + 1)
+                    at = j + 1
+                    i = j + 1
+                }
+            }
+            c == 't' || c == 'f' || c == 'n' -> {
+                val word = when (c) {
+                    't' -> "true"
+                    'f' -> "false"
+                    else -> "null"
+                }
+                val end = i + word.length
+                if ((i == 0 || !isRegexWord(text[i - 1])) && text.startsWith(word, i) && (end == n || !isRegexWord(text[end]))) {
+                    token(end, literal)
+                } else {
+                    i++
+                }
+            }
+            c == '-' || c in '0'..'9' -> {
+                val end = jsonNumberEnd(text, i)
+                if (end < 0) i++ else token(end, p.number)
+            }
+            else -> i++
+        }
+    }
+    append(text, at, n)
 }
+
+/** The index after the string that opens at [start] (a quote), or -1 when it doesn't close as the old regex required. */
+private fun jsonStringEnd(text: String, start: Int): Int {
+    var j = start + 1
+    while (j < text.length) {
+        when (text[j]) {
+            '"' -> return j + 1
+            // `\\.`: an escape takes any next character but a line terminator.
+            '\\' -> if (j + 1 < text.length && !isLineTerminator(text[j + 1])) j += 2 else return -1
+            else -> j++
+        }
+    }
+    return -1
+}
+
+/** The index after the number at [start] (`-?\d+(\.\d+)?([eE][+-]?\d+)?`), or -1 when there is none. */
+private fun jsonNumberEnd(text: String, start: Int): Int {
+    fun digits(from: Int): Int {
+        var k = from
+        while (k < text.length && text[k] in '0'..'9') k++
+        return k
+    }
+    var j = if (text[start] == '-') start + 1 else start
+    val intEnd = digits(j)
+    if (intEnd == j) return -1
+    j = intEnd
+    if (j + 1 < text.length && text[j] == '.') {
+        val fracEnd = digits(j + 1)
+        if (fracEnd > j + 1) j = fracEnd
+    }
+    if (j < text.length && (text[j] == 'e' || text[j] == 'E')) {
+        val sign = if (j + 1 < text.length && (text[j + 1] == '+' || text[j + 1] == '-')) j + 2 else j + 1
+        val expEnd = digits(sign)
+        if (expEnd > sign) j = expEnd
+    }
+    return j
+}
+
+/** Java regex `\s` (without UNICODE_CHARACTER_CLASS). */
+private fun isRegexSpace(c: Char) = c == ' ' || c == '\t' || c == '\n' || c == '\u000B' || c == '\u000C' || c == '\r'
+
+/** A word character for Java regex `\b`. */
+private fun isRegexWord(c: Char) = c == '_' || Character.isLetterOrDigit(c)
+
+/** What Java regex `.` doesn't match (without DOTALL or UNIX_LINES). */
+private fun isLineTerminator(c: Char) = c == '\n' || c == '\r' || c == '\u0085' || c == ' ' || c == ' '

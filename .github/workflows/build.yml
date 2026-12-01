@@ -23,8 +23,9 @@ jobs:
   test:
     name: ${{ matrix.os }} (jvmTest)
     runs-on: ${{ matrix.os }}
-    # A run takes about 3-4 minutes; a hung test otherwise holds the runner for GitHub's 6-hour default.
-    timeout-minutes: 15
+    # A run takes about 12-15 minutes (macOS is slowest), the NDK install and the companion's native build included;
+    # a hung test otherwise holds the runner for GitHub's 6-hour default.
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -39,7 +40,7 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      # :composeApp:jvmTest builds the :companion APK first (copyCompanionApk), so the tests need the Android SDK.
+      # :composeApp:jvmTest builds the :companion APK first (copyCompanionApk), so the tests need the Android SDK and NDK.
       - uses: ./.github/actions/setup-android-sdk
 
       - name: Install Linux runtime libraries and Xvfb
@@ -101,7 +102,7 @@ jobs:
           java-version: "21"
           node-version: "24"
 
-      # :composeApp:packageDistributionForCurrentOS builds and bundles the :companion APK first.
+      # :composeApp:packageDistributionForCurrentOS builds and bundles the :companion APK first (SDK and NDK).
       - uses: ./.github/actions/setup-android-sdk
 
       - name: Build and package

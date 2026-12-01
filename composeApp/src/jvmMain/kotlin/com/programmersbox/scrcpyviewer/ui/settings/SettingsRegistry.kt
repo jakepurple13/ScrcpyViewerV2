@@ -7,6 +7,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CastConnected
+import androidx.compose.material.icons.outlined.NetworkCheck
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PrivacyTip
 import androidx.compose.material.icons.outlined.SystemUpdateAlt
@@ -27,7 +28,7 @@ import com.programmersbox.scrcpyviewer.ui.update.AutoDownloadSwitch
 import com.programmersbox.scrcpyviewer.ui.update.UpdatesContent
 import com.programmersbox.scrcpyviewer.ui.update.autoDownloadToggle
 
-enum class SettingsCategoryId { Appearance, Mirroring, Adb, Ai, Updates, Privacy, Help }
+enum class SettingsCategoryId { Appearance, Mirroring, Adb, Network, Ai, Updates, Privacy, Help }
 
 /** [Inline] puts the control right of the text; [Block] puts it full-width below. */
 enum class EntryLayout { Inline, Block }
@@ -72,6 +73,8 @@ class SettingsActions(
     val onInstallAiSkill: (List<SkillTarget>) -> Unit = {},
     val onChooseAiSkillFolder: () -> Unit = {},
     val onDismissAiInstall: () -> Unit = {},
+    val onBlockQuic: (Boolean) -> Unit = {},
+    val onEmulatorHostAccess: (Boolean) -> Unit = {},
     val onUsageStats: (Boolean) -> Unit = {},
     val onCrashReports: (Boolean) -> Unit = {},
     val onResetInstallId: () -> Unit = {},
@@ -196,6 +199,24 @@ val settingsCategories: List<SettingsCategory> = listOf(
                 keywords = listOf("android debug bridge", "platform-tools", "binary", "path", "custom"),
                 layout = EntryLayout.Block,
                 content = { b, _ -> AdbPicker(b) },
+            ),
+        ),
+    ),
+    SettingsCategory(
+        SettingsCategoryId.Network, "Network capture", Icons.Outlined.NetworkCheck,
+        listOf(
+            SettingEntry(
+                "block-quic", "Block QUIC", "Apps fall back to HTTPS, which Scrcpy Vwr can read.",
+                keywords = listOf("quic", "http/3", "http3", "udp", "https", "fallback", "network", "capture", "proxy"),
+                rowModifier = { blockQuicToggle(it) },
+                content = { b, _ -> BlockQuicSwitch(b) },
+            ),
+            SettingEntry(
+                "emulator-host-access", "Let emulator apps reach this computer",
+                "Emulator apps can open 10.0.2.2 to reach servers on this computer. Turn on only for your own test servers.",
+                keywords = listOf("emulator", "10.0.2.2", "localhost", "loopback", "host", "avd", "dev server", "network", "capture"),
+                rowModifier = { emulatorHostAccessToggle(it) },
+                content = { b, _ -> EmulatorHostAccessSwitch(b) },
             ),
         ),
     ),
