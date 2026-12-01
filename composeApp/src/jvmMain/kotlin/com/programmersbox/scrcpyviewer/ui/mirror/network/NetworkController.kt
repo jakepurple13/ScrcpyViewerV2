@@ -106,6 +106,7 @@ data class AgentCaptureState(
     val agentApps: Map<String, Set<String>>,
     val companion: CompanionStatus?,
     val companionOutdated: Boolean,
+    val companionNewer: Boolean,
     val tunnelAvailable: Boolean,
     val privateDnsStrict: Boolean,
     val unattributed: Int,
@@ -341,8 +342,12 @@ class NetworkController(
     var unattributed by mutableIntStateOf(0)
         private set
 
-    /** The phone's companion is of another release than this app: the tab asks to update it (Reinstall). */
+    /** The phone's companion is of an older release than this app: the tab asks to update it (Reinstall). */
     var companionOutdated by mutableStateOf(false)
+        private set
+
+    /** The phone's companion is of a newer release than this app: the tab asks to update Scrcpy Vwr (or Reinstall). */
+    var companionNewer by mutableStateOf(false)
         private set
 
     /** Picked apps (the views' apps) or All apps (every app but the companion). Kept for the window's life. */
@@ -505,6 +510,7 @@ class NetworkController(
         scope.launch { capture.state.collect(::onState) }
         scope.launch { capture.rootCaInstalled.collect { rootCaInstalled = it } }
         scope.launch { capture.companionOutdated.collect { companionOutdated = it } }
+        scope.launch { capture.companionNewer.collect { companionNewer = it } }
         scope.launch { capture.privateDns.collect { privateDnsStrict = privateDnsStrict(it) } }
         scope.launch {
             capture.tunnelAvailable.collect { available ->
@@ -837,7 +843,8 @@ class NetworkController(
     suspend fun agentState(): AgentCaptureState = withContext(home) {
         AgentCaptureState(
             session = session, starting = starting, mode = mode, watched = watched(), agentApps = _agentApps.value,
-            companion = companion, companionOutdated = companionOutdated, tunnelAvailable = tunnelAvailable,
+            companion = companion, companionOutdated = companionOutdated, companionNewer = companionNewer,
+            tunnelAvailable = tunnelAvailable,
             privateDnsStrict = privateDnsStrict, unattributed = unattributed, userStarted = userStarted,
             appsSeen = appsSeen(), droppedBodies = droppedBodies.size,
             otherVpn = (confirm as? NetConfirm.OtherVpn)?.name, holdingAll = agentAll.keys.filter(::holdsAll).toSet(),
@@ -1330,7 +1337,10 @@ class NetworkController(
     private suspend fun handleInstall(result: InstallResult) {
         when (result) {
             // The bundled companion is on the phone now; the next start checks again.
-            InstallResult.Ok -> companionOutdated = false
+            InstallResult.Ok -> {
+                companionOutdated = false
+                companionNewer = false
+            }
             InstallResult.SignatureMismatch -> confirm = NetConfirm.Reinstall
             is InstallResult.Failed -> notify("Couldn't install Scrcpy Vwr Capture: ${result.msg}")
         }

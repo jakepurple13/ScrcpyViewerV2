@@ -563,7 +563,10 @@ fun NetworkPanel(
     Box(Modifier.fillMaxSize().background(colors.surfaceContainerLow)) {
         Column(Modifier.fillMaxSize()) {
             StoppedBanner(controller.session == SessionState.StoppedOnPhone, motion, onStart = { controller.start(view.id) })
-            UpdateCompanionBanner(controller.companionOutdated, motion, onReinstall = { controller.requestReinstall(view.id) })
+            UpdateCompanionBanner(
+                controller.companionOutdated, controller.companionNewer, motion,
+                onReinstall = { controller.requestReinstall(view.id) },
+            )
             PrivateDnsNote(controller.privateDnsStrict && controller.session is SessionState.Watching, motion)
             CaptureBar(controller, view, width, motion, onSaveHar = saveHar)
             AgentChips(controller, width, motion, onRemove = { tool, pkg -> scope.launch { controller.removeAgentApp(tool, pkg) } })

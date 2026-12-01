@@ -446,7 +446,10 @@ class AgentCaptures(
             CompanionStatus.Missing -> add("The companion app isn't installed. Ask the user to press Install in the Network tab.")
             CompanionStatus.Outdated -> add("Update the companion: ask the user to press Update in the Network tab.")
             CompanionStatus.Newer -> add("The companion is newer than Scrcpy Vwr. Ask the user to update Scrcpy Vwr.")
-            else -> if (st.companionOutdated) add("Update the companion: ask the user to press Update in the Network tab.")
+            else -> when {
+                st.companionNewer -> add("The companion is newer than Scrcpy Vwr. Ask the user to update Scrcpy Vwr.")
+                st.companionOutdated -> add("Update the companion: ask the user to press Update in the Network tab.")
+            }
         }
         st.otherVpn?.let { add(waitingOnOtherVpn(it)) }
         if (st.privateDnsStrict) {

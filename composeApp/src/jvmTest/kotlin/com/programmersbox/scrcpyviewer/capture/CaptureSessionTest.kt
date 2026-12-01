@@ -472,7 +472,9 @@ class CaptureSessionTest {
     }
 
     @Test
-    fun anOldRelayVersionAsksToUpdateTheCompanion() {
+    fun anOldRelayVersionDoesNotFlagTheCompanion() {
+        // Any app on the phone can reach the relay and write a version byte: only the companion's Hello (over the
+        // adb-only control socket) may raise "Update the companion".
         val companion = FakeCompanion()
         val session = session(companion)
         runBlocking { session.start(setOf("com.android.chrome"), "Mac") }
@@ -489,7 +491,9 @@ class CaptureSessionTest {
             flush()
         }
         assertEquals(-1, runCatching { app.getInputStream().read() }.getOrDefault(-1), "closed")
-        waitFor("companion flagged outdated") { session.companionOutdated.value }
+        Thread.sleep(200)
+        assertEquals(false, session.companionOutdated.value, "an unauthenticated header can't raise the banner")
+        assertEquals(false, session.companionNewer.value)
         assertTrue(exchanges.isEmpty())
         assertEquals(0, session.refused.value, "an old companion isn't another app")
     }
@@ -500,6 +504,16 @@ class CaptureSessionTest {
         runBlocking { session.start(setOf("com.android.chrome"), "Mac") }
         session.awaitState { it is SessionState.Watching }
         assertTrue(session.companionOutdated.value)
+        assertEquals(false, session.companionNewer.value)
+    }
+
+    @Test
+    fun aNewerCompanionSaysSoInsteadOfAskingToUpdateIt() {
+        val session = session(FakeCompanion(version = "999.0.0"))
+        runBlocking { session.start(setOf("com.android.chrome"), "Mac") }
+        session.awaitState { it is SessionState.Watching }
+        assertTrue(session.companionNewer.value)
+        assertEquals(false, session.companionOutdated.value)
     }
 
     @Test
@@ -508,6 +522,45 @@ class CaptureSessionTest {
         runBlocking { session.start(setOf("com.android.chrome"), "Mac") }
         session.awaitState { it is SessionState.Watching }
         assertEquals(false, session.companionOutdated.value)
+        assertEquals(false, session.companionNewer.value)
+    }
+
+    @Test
+    fun refusalLogsCoalesceToOnePerSecondPerReasonButCountExactly() {
+        var now = 0L
+        val logged = mutableListOf<String>()
+        val log = RefusalLog(clock = { now }, sink = { logged += it })
+        repeat(50) { log.refused("unwatched uid 10243") }
+        log.refused("a wrong relay token")
+        assertEquals(listOf("unwatched uid 10243", "a wrong relay token"), logged, "one line per reason within the second")
+        now = 999
+        log.refused("unwatched uid 10243")
+        assertEquals(2, logged.size)
+        now = 1_000
+        log.refused("unwatched uid 10243")
+        assertEquals("unwatched uid 10243 (and 50 more since the last line)", logged.last())
+        now = 2_500
+        log.refused("unwatched uid 10243")
+        assertEquals("unwatched uid 10243", logged.last(), "nothing held back this time")
+    }
+
+    @Test
+    fun aRefusalFloodCountsEveryConnection() {
+        val companion = FakeCompanion()
+        val session = session(companion)
+        runBlocking { session.start(setOf("com.android.chrome"), "Mac") }
+        session.awaitState { it is SessionState.Watching }
+        repeat(20) { assertTrue(relayDrops(session.relayPort!!, RelayHeader(uid = -1, connId = it.toLong(), localPort = 40000, token = companion.token))) }
+        waitFor("every refusal counted") { session.refused.value == 20 }
+    }
+
+    @Test
+    fun companionIsNewerComparesReleases() {
+        assertTrue(companionIsNewer("1.30.0", "1.29.4"))
+        assertFalse(companionIsNewer("1.29.0", "1.29.4"))
+        assertFalse(companionIsNewer("1.29.4", "1.29.4"))
+        // A version we can't read is treated as older: the default banner asks to update the companion.
+        assertFalse(companionIsNewer("dev", "1.29.4"))
     }
 
     @Test

@@ -96,6 +96,12 @@ class NetworkNarrowTest {
                 d.settle(r)
                 d.assertShown("Update the companion", w, "banner at $w")
                 d.assertShown("Reinstall", w, "banner at $w")
+                r.capture.companionOutdated.value = false
+                r.capture.companionNewer.value = true
+                d.settle(r)
+                d.assertShown("Update Scrcpy Vwr", w, "newer banner at $w")
+                d.assertShown("Reinstall", w, "newer banner at $w")
+                d.assertNoShortTexts("newer banner at $w")
                 d.assertShown("12 connections from other apps refused", w, "footer at $w")
                 d.assertNoShortTexts("banner at $w")
                 d.scene.close()

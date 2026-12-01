@@ -13,6 +13,7 @@ import com.programmersbox.scrcpyviewer.capture.protocol.RELAY_UPSTREAM_PORT
 import com.programmersbox.scrcpyviewer.capture.protocol.UnsupportedRelayVersionException
 import com.programmersbox.scrcpyviewer.capture.protocol.readControl
 import com.programmersbox.scrcpyviewer.capture.protocol.CaptureMode
+import com.programmersbox.scrcpyviewer.capture.protocol.companionVersionCode
 import com.programmersbox.scrcpyviewer.capture.protocol.RelayAck
 import com.programmersbox.scrcpyviewer.capture.protocol.RelayHandshake
 import com.programmersbox.scrcpyviewer.capture.protocol.RelayHeaderV3
@@ -78,10 +79,14 @@ interface CaptureControl {
     val refused: StateFlow<Int>
 
     /**
-     * True when this run's companion is of another release than this app (its Hello, or an old relay header), so the
-     * Network tab asks to update it. Cleared at each start.
+     * True when this run's companion is of an older (or unreadable) release than this app, by its Hello on the
+     * adb-only control socket, so the Network tab asks to update it. Never set from a relay header: any app on the
+     * phone can reach the relay. Cleared at each start.
      */
     val companionOutdated: StateFlow<Boolean>
+
+    /** True when this run's companion's Hello names a newer release than this app's. Cleared at each start. */
+    val companionNewer: StateFlow<Boolean>
 
     /**
      * False once the phone said it can't run the full tunnel (no supported ABI): All apps is then unavailable and
@@ -132,7 +137,9 @@ interface CaptureControl {
  * The relay server listens behind `adb reverse`, which every app on the phone can reach. A relayed connection is
  * served only when its header carries the run's token (sent to the companion in `Start` over the adb-only control
  * socket) and its uid is a watched package's; others are closed before the proxy sees them, logged and counted in
- * [refused]. A header of another relay version means an old companion and sets [companionOutdated].
+ * [refused]. A header of another relay version is closed and logged; it can't flag the companion (any app could send
+ * one): only the companion's Hello sets [companionOutdated] or [companionNewer]. Refusal log lines are coalesced
+ * ([RefusalLog]); the count stays exact.
  *
  * Full-tunnel flows (relay header v3) go to a [FlowRouter] instead of the proxy, after the same token check and
  * [tunnelUidAllowed]; every v3 header gets one [RelayAck] byte.
@@ -182,6 +189,12 @@ class CaptureSession(
 
     private val _companionOutdated = MutableStateFlow(false)
     override val companionOutdated: StateFlow<Boolean> = _companionOutdated.asStateFlow()
+
+    private val _companionNewer = MutableStateFlow(false)
+    override val companionNewer: StateFlow<Boolean> = _companionNewer.asStateFlow()
+
+    /** At most one log line a second per refusal reason: an app retrying in a loop can't flood the log. */
+    private val refusalLog = RefusalLog(sink = { log.log(System.Logger.Level.INFO, it) })
 
     private val _tunnelAvailable = MutableStateFlow(true)
     override val tunnelAvailable: StateFlow<Boolean> = _tunnelAvailable.asStateFlow()
@@ -261,6 +274,7 @@ class CaptureSession(
             run?.let { teardown(it, SessionState.Off(), sendStop = true) }
             _state.value = SessionState.Starting
             _companionOutdated.value = false
+            _companionNewer.value = false
             _privateDns.value = null
             val r = Run(root, packages, mode, computerName)
             run = r
@@ -413,13 +427,13 @@ class CaptureSession(
                             proxy.handle(header, socket)
                         } else {
                             // Only the reason: never traffic content.
-                            log.log(System.Logger.Level.INFO, "Refused a relayed connection: $refusal")
+                            refusalLog.refused("Refused a relayed connection: $refusal")
                             _refused.update { it + 1 }
                             socket.close()
                         }
                     } catch (e: UnsupportedRelayVersionException) {
-                        log.log(System.Logger.Level.WARNING, "Refused a relayed connection: relay version ${e.version}; the companion needs an update")
-                        _companionOutdated.value = true
+                        // Unauthenticated: an old companion or any app writing a version byte. The Hello decides.
+                        refusalLog.refused("Refused a relayed connection: relay version ${e.version}")
                         runCatching { socket.close() }
                     } catch (_: Exception) {
                         runCatching { socket.close() }
@@ -444,7 +458,7 @@ class CaptureSession(
         }
         if (refusal == null) return router.route(header, socket, anyApp = mayBeAnyApp(r.mode, r.wantedMode, r.phoneMode))
         // Only the reason: never traffic content or the destination.
-        log.log(System.Logger.Level.INFO, "Refused a tunneled connection: $refusal")
+        refusalLog.refused("Refused a tunneled connection: $refusal")
         _refused.update { it + 1 }
         runCatching { writeRelayAck(socket.getOutputStream(), RelayAck.Refused) }
         runCatching { socket.close() }
@@ -571,7 +585,7 @@ class CaptureSession(
                     if (m !is ControlMessage.Hello) continue
                     if (m.appVersion != APP_VERSION) {
                         log.log(System.Logger.Level.WARNING, "Capture companion is version ${m.appVersion}, this app $APP_VERSION")
-                        _companionOutdated.value = true
+                        if (companionIsNewer(m.appVersion, APP_VERSION)) _companionNewer.value = true else _companionOutdated.value = true
                     }
                     break
                 }
@@ -627,6 +641,61 @@ class CaptureSession(
         const val NOT_INSTALLED = "The app to watch isn't installed on the phone any more"
         const val ADB_SETUP_MS = 10_000L
         const val PHONE_STOPPED = "The phone stopped capture"
+    }
+}
+
+/**
+ * Whether [companion]'s release is newer than [app]'s, by their version codes ([companionVersionCode]). False when
+ * either can't be read: the banner then asks to update the companion, the usual fix.
+ */
+internal fun companionIsNewer(companion: String, app: String): Boolean {
+    val theirs = runCatching { companionVersionCode(companion) }.getOrNull() ?: return false
+    val ours = runCatching { companionVersionCode(app) }.getOrNull() ?: return false
+    return theirs > ours
+}
+
+/**
+ * Logs refusals through [sink], at most once per [intervalMs] per reason (the whole message): an app retrying in a
+ * loop gets one line a second, and the next line says how many were held back. Counting is the caller's, so it
+ * stays exact.
+ */
+internal class RefusalLog(
+    private val intervalMs: Long = 1_000,
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val sink: (String) -> Unit,
+) {
+    private class Seen(var at: Long, var held: Int)
+
+    private val seen = HashMap<String, Seen>()
+
+    fun refused(reason: String) {
+        val now = clock()
+        val line = synchronized(this) {
+            val s = seen[reason]
+            when {
+                s == null -> {
+                    // Reasons carry a uid: keep the map from growing without end.
+                    if (seen.size >= MAX_REASONS) seen.clear()
+                    seen[reason] = Seen(now, 0)
+                    reason
+                }
+                now - s.at < intervalMs -> {
+                    s.held++
+                    null
+                }
+                else -> {
+                    val held = s.held
+                    s.at = now
+                    s.held = 0
+                    if (held > 0) "$reason (and $held more since the last line)" else reason
+                }
+            }
+        }
+        line?.let(sink)
+    }
+
+    private companion object {
+        const val MAX_REASONS = 256
     }
 }
 

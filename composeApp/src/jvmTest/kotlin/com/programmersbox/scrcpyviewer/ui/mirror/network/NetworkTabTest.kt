@@ -291,6 +291,31 @@ class NetworkTabTest {
     }
 
     @Test
+    fun `a newer companion asks to update Scrcpy Vwr and still offers Reinstall`() = onEdt {
+        withRig(NetRig().watching()) { r ->
+            val d = netScene(r, 1000)
+            d.settle(r)
+            r.capture.companionNewer.value = true
+            d.settle(r)
+            assertNull(d.node("Update the companion"), "updating the companion wouldn't help")
+            assertNotNull(d.node("Update Scrcpy Vwr"))
+            assertNotNull(d.node(COMPANION_NEWER_TEXT))
+            assertEquals(
+                "The capture app on the phone is newer than Scrcpy Vwr. Update Scrcpy Vwr, or reinstall the capture app to match.",
+                COMPANION_NEWER_TEXT,
+            )
+            d.click("Reinstall")
+            d.settle(r)
+            assertNotNull(d.node("Reinstall the companion app?"))
+            d.clickLast("Reinstall")
+            d.settle(r)
+            assertEquals(listOf("reinstall"), r.installer.installs)
+            assertFalse(r.controller.companionNewer, "the reinstalled companion is this release's")
+            d.scene.close()
+        }
+    }
+
+    @Test
     fun `a capture stopped on the phone shows the banner`() = onEdt {
         withRig(NetRig().watching()) { r ->
             val d = netScene(r, 1000)

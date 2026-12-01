@@ -34,6 +34,7 @@ internal class FakeCapture(val onExchange: (Exchange) -> Unit) : CaptureControl 
     override val rootCaInstalled = MutableStateFlow(false)
     override val refused = MutableStateFlow(0)
     override val companionOutdated = MutableStateFlow(false)
+    override val companionNewer = MutableStateFlow(false)
     override val tunnelAvailable = MutableStateFlow(true)
     override val privateDns = MutableStateFlow<String?>(null)
     val starts = CopyOnWriteArrayList<Triple<Set<String>, String, RootAccess>>()

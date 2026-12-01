@@ -520,15 +520,25 @@ private fun KindMenu(view: NetworkView, motion: Boolean) {
     }
 }
 
+/** The banner's sentence when the phone's companion is of a newer release than this app. */
+internal const val COMPANION_NEWER_TEXT =
+    "The capture app on the phone is newer than Scrcpy Vwr. Update Scrcpy Vwr, or reinstall the capture app to match."
+
 /**
- * "Update the companion": the phone's companion is of another release than this app. Reinstall asks first (the same
- * confirm as the setup's Reinstall). Folds in and out with [layoutSpring].
+ * "Update the companion" when the phone's companion is [outdated] (an older release than this app), or "Update
+ * Scrcpy Vwr" when it is [newer]. Reinstall asks first (the same confirm as the setup's Reinstall). Folds in and out
+ * with [layoutSpring]; the wording cross-fades when it changes while shown.
  */
 @Composable
-internal fun UpdateCompanionBanner(visible: Boolean, motion: Boolean, onReinstall: () -> Unit) {
+internal fun UpdateCompanionBanner(outdated: Boolean, newer: Boolean, motion: Boolean, onReinstall: () -> Unit) {
     val p = netPalette()
+    // A plain holder (read and written in composition only), kept while the banner folds away so its last words
+    // leave with it.
+    val last = remember { booleanArrayOf(newer) }
+    if (outdated || newer) last[0] = newer && !outdated
+    val shownNewer = last[0]
     AnimatedVisibility(
-        visible,
+        outdated || newer,
         enter = if (motion) expandVertically(layoutSpring()) + fadeIn(tween(200)) else EnterTransition.None,
         exit = if (motion) shrinkVertically(layoutSpring()) + fadeOut(tween(120)) else ExitTransition.None,
     ) {
@@ -536,9 +546,20 @@ internal fun UpdateCompanionBanner(visible: Boolean, motion: Boolean, onReinstal
             Modifier.fillMaxWidth().background(p.warnContainer).padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.weight(1f)) {
-                Text("Update the companion", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = p.onWarnContainer)
-                Text("The companion app on the phone is from another release of Scrcpy Vwr.", style = MaterialTheme.typography.bodySmall, color = p.onWarnContainer)
+            AnimatedContent(
+                shownNewer,
+                Modifier.weight(1f),
+                transitionSpec = {
+                    if (motion) (fadeIn(tween(200)) togetherWith fadeOut(tween(120))).using(SizeTransform { _, _ -> layoutSpring() })
+                    else (fadeIn(snap()) togetherWith fadeOut(snap())).using(SizeTransform { _, _ -> snap() })
+                },
+            ) { isNewer ->
+                Column(Modifier.fillMaxWidth()) {
+                    val title = if (isNewer) "Update Scrcpy Vwr" else "Update the companion"
+                    val text = if (isNewer) COMPANION_NEWER_TEXT else "The companion app on the phone is from an older release of Scrcpy Vwr."
+                    Text(title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = p.onWarnContainer)
+                    Text(text, style = MaterialTheme.typography.bodySmall, color = p.onWarnContainer)
+                }
             }
             TextButton(onClick = onReinstall) { Text("Reinstall") }
         }
