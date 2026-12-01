@@ -489,7 +489,12 @@ class NarrowWidthsTest {
             }
             val d = SceneDriver(ImageComposeScene(1280, 800, Density(1f)) {
                 ScrcpyViewerTheme(ThemeMode.Light) {
-                    CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                    CompositionLocalProvider(
+                        LocalReduceMotion provides true,
+                        LocalWindowInfo provides info,
+                        com.programmersbox.scrcpyviewer.ui.bugreport.LocalElapsedClock provides
+                            com.programmersbox.scrcpyviewer.ui.bugreport.ElapsedClock(now = { 638_000L }),
+                    ) {
                         Surface {
                             Box(Modifier.width(content.dp).height(800.dp)) {
                                 com.programmersbox.scrcpyviewer.ui.bugreport.ReportsScreen(
@@ -505,7 +510,7 @@ class NarrowWidthsTest {
                 d.frames(150)
                 check(d, "Open file…", content, "Reports at $window")
                 d.assertPrimary("Cancel", content, "Reports at $window")
-                d.assertPrimary("Collecting · 42%", content, "Reports at $window")
+                d.assertPrimary("Collecting · 42% · 10:38", content, "Reports at $window")
             } finally {
                 d.scene.close()
             }

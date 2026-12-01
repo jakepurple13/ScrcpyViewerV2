@@ -43,12 +43,16 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalComposeUiApi::class)
 class ReportsScreenSceneTest {
     private val serial = "R5CX12GDWPZ"
-    private fun job(state: JobState) = BugReportJob(serial, "Galaxy A15 5G", state)
+    private fun job(state: JobState) = BugReportJob(serial, "Galaxy A15 5G", state, startedAtMillis = 0L)
+
+    /** The timers' time: 2:41 after a job that started at 0. Tests move it; its ticks wait 1 ms. */
+    private var nowMillis = 161_000L
+    private val clock = ElapsedClock(now = { nowMillis }, tickDelay = { 1L })
 
     private fun scene(width: Int, height: Int = 700, reduceMotion: Boolean = true, content: @androidx.compose.runtime.Composable () -> Unit): SceneDriver =
         SceneDriver(ImageComposeScene(width, height, Density(1f)) {
             ScrcpyViewerTheme(ThemeMode.Light) {
-                CompositionLocalProvider(LocalReduceMotion provides reduceMotion) {
+                CompositionLocalProvider(LocalReduceMotion provides reduceMotion, LocalElapsedClock provides clock) {
                     Surface { content() }
                 }
             }
@@ -92,10 +96,10 @@ class ReportsScreenSceneTest {
     @Test
     fun `a running job's row says its step`() = onEdt {
         val cases = listOf(
-            JobState.Collecting(0.42f) to "Collecting · 42%",
-            JobState.Collecting(null) to "Collecting",
-            JobState.Copying(18_400_000) to "Copying to this computer",
-            JobState.Opening to "Opening",
+            JobState.Collecting(0.42f) to "Collecting · 42% · 2:41",
+            JobState.Collecting(null) to "Collecting · 2:41",
+            JobState.Copying(18_400_000) to "Copying to this computer · 2:41",
+            JobState.Opening to "Opening · 2:41",
         )
         for ((state, label) in cases) {
             val d = scene(700) { screen(mapOf(serial to job(state))) }
@@ -108,6 +112,26 @@ class ReportsScreenSceneTest {
             } finally {
                 d.scene.close()
             }
+        }
+    }
+
+    @Test
+    fun `a running row's timer ticks while the job runs`() = onEdt {
+        val d = scene(360) { screen(mapOf(serial to job(JobState.Collecting(0.42f)))) }
+        try {
+            d.frames(30)
+            assertNotNull(d.text("Collecting · 42% · 2:41"), "${d.texts()}")
+            val cancel = assertNotNull(d.text("Cancel"))
+            assertTrue(cancel.inside(360), "Cancel inside 360")
+            nowMillis = 162_000L
+            val deadline = System.currentTimeMillis() + 3_000
+            while (d.text("Collecting · 42% · 2:42") == null && System.currentTimeMillis() < deadline) {
+                d.frames(5)
+                Thread.sleep(5)
+            }
+            assertNotNull(d.text("Collecting · 42% · 2:42"), "ticked in ${d.texts()}")
+        } finally {
+            d.scene.close()
         }
     }
 
@@ -197,6 +221,25 @@ class ReportsScreenSceneTest {
                     assertTrue(node.inside(360), "$state: \"$label\" inside 360")
                 }
                 assertTrue(d.texts().any { it.startsWith("Copying to this computer") }, "$state: the copy step in ${d.texts()}")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
+    @Test
+    fun `the dialog shows how long the report has been running`() = onEdt {
+        for (width in listOf(360, 700)) {
+            val d = scene(width, 640) {
+                Box(Modifier.width(width.dp).height(640.dp)) {
+                    TakeReportDialog(job(JobState.Collecting(0.42f)), onCancel = {}, onKeepWorking = {})
+                }
+            }
+            try {
+                d.frames(30)
+                val node = assertNotNull(d.text("Elapsed 2:41"), "$width: ${d.texts()}")
+                assertTrue(node.inside(width), "Elapsed inside $width")
+                assertNotNull(d.text("Keep working"))
             } finally {
                 d.scene.close()
             }

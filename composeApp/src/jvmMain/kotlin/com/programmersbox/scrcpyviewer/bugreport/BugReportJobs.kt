@@ -68,6 +68,8 @@ data class BugReportJob(
     val deviceName: String,
     val state: JobState,
     val origin: ReportOrigin = ReportOrigin.MainWindow,
+    /** When the job started (the jobs' clock, epoch millis); set once, so a timer counting from it stays right. */
+    val startedAtMillis: Long = 0L,
 )
 
 /** `bugreportz` arrived in Android 7 (SDK 24). */
@@ -97,6 +99,7 @@ class BugReportJobs(
     private val scope: AppScope,
     private val saveDir: BugReportSaveDir,
     private val telemetry: Telemetry = Telemetry.Noop,
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val lock = Any()
     private val running = mutableMapOf<String, Job>()
@@ -116,7 +119,7 @@ class BugReportJobs(
             if (serial in running) return StartResult.Refused("A bug report is already running on $name")
             val job = scope.launch(start = CoroutineStart.LAZY) { run(serial, name, origin) }
             running[serial] = job
-            _jobs.update { it + (serial to BugReportJob(serial, name, JobState.Collecting(null), origin)) }
+            _jobs.update { it + (serial to BugReportJob(serial, name, JobState.Collecting(null), origin, clock())) }
             job.invokeOnCompletion {
                 synchronized(lock) {
                     if (running[serial] === job) {

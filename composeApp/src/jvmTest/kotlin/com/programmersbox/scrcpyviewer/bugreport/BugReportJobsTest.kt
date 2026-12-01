@@ -43,7 +43,8 @@ class BugReportJobsTest {
     private val adb = FakeBugreportAdb()
     private val scope = AppScope()
     private val telemetry = FakeTelemetry()
-    private val jobs = BugReportJobs(adb, scope, BugReportSaveDir(saveDir), telemetry)
+    private var now = 1_700_000_000_000L
+    private val jobs = BugReportJobs(adb, scope, BugReportSaveDir(saveDir), telemetry, clock = { now })
 
     private val galaxy = device("R5CX12GDWPZ", "Galaxy A15 5G", sdk = 34)
 
@@ -59,6 +60,17 @@ class BugReportJobsTest {
         assertEquals(BugreportzLine.Progress(5, 10), parseBugreportzLine("PROGRESS:5/10\r"))
         assertNull(parseBugreportzLine("junk"))
         assertNull(parseBugreportzLine("PROGRESS:abc"))
+    }
+
+    @Test
+    fun startedAtIsSetOnceFromTheClock() = runBlocking<Unit> {
+        assertEquals(StartResult.Started, jobs.start(galaxy))
+        assertEquals(1_700_000_000_000L, jobs.jobs.value.getValue("R5CX12GDWPZ").startedAtMillis)
+        now += 90_000
+        val stream = adb.stream("R5CX12GDWPZ")
+        stream.send("PROGRESS:10/100\n")
+        awaitState("R5CX12GDWPZ") { it == JobState.Collecting(0.1f) }
+        assertEquals(1_700_000_000_000L, jobs.jobs.value.getValue("R5CX12GDWPZ").startedAtMillis)
     }
 
     @Test
