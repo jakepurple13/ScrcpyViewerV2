@@ -13,7 +13,9 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.programmersbox.scrcpyviewer.bugreport.BugReportJob
 import com.programmersbox.scrcpyviewer.state.AfterScreenshot
+import kotlinx.coroutines.flow.StateFlow
 import com.programmersbox.scrcpyviewer.ui.devices.deviceTitle
 import com.programmersbox.scrcpyviewer.ui.mirror.MirrorController
 import com.programmersbox.scrcpyviewer.ui.mirror.arrange.MirrorWindows
@@ -45,7 +47,8 @@ internal fun nextScreenshotNote(previous: ScreenshotNote?, text: String): Screen
 /** Actions that bring a window forward close the popup; toggles keep it open. */
 internal fun closesPopup(action: TrayAction): Boolean = when (action) {
     TrayAction.Focus, TrayAction.Mirror, TrayAction.OpenMain, TrayAction.Settings, TrayAction.Quit -> true
-    TrayAction.ShowPopup, is TrayAction.Arrange, is TrayAction.KeepTiled -> false
+    // A bug report keeps it open: its ring shows on the bug button.
+    TrayAction.ShowPopup, is TrayAction.Arrange, is TrayAction.KeepTiled, is TrayAction.TakeBugReport -> false
 }
 
 /**
@@ -72,6 +75,9 @@ fun NucleusApplicationScope.TrayPopup(
     arranger: WindowArranger,
     inputFollowing: InputFollowing,
     trayCommands: TrayCommands,
+    /** Bug reports being taken (`BugReportJobs.jobs`) and the popup's own failures ([TrayBugReports.failures]). */
+    reportJobs: StateFlow<Map<String, BugReportJob>>,
+    reportFailures: StateFlow<Map<String, String>>,
 ) {
     val appScope = rememberCoroutineScope()
     val thumbnails = remember {
@@ -84,7 +90,7 @@ fun NucleusApplicationScope.TrayPopup(
     TrayPopupWindow(controller, theme) { maxHeight ->
         TrayPopupBody(
             controller, { currentAfterShot.value }, mirrorController, mirrorWindows, arranger, inputFollowing,
-            trayCommands, thumbnails, maxHeight,
+            trayCommands, thumbnails, maxHeight, reportJobs, reportFailures,
         )
     }
 }
@@ -100,9 +106,13 @@ private fun TrayPopupBody(
     trayCommands: TrayCommands,
     thumbnails: ScreenThumbnails,
     maxHeight: Int,
+    reportJobs: StateFlow<Map<String, BugReportJob>>,
+    reportFailures: StateFlow<Map<String, String>>,
 ) {
     val scope = rememberCoroutineScope()
     val visible by controller.visible.collectAsState()
+    val jobs by reportJobs.collectAsState()
+    val failures by reportFailures.collectAsState()
     val adbDevices by mirrorController.devices.collectAsState()
     val mirrors by mirrorController.open.collectAsState()
     val follow by inputFollowing.state.collectAsState()
@@ -148,6 +158,7 @@ private fun TrayPopupBody(
         arrange = arrange,
         screenshotNote = note,
         follow = follow,
+        bugReports = popupBugReports(jobs, failures),
     )
 
     fun onEvent(event: PopupEvent) {

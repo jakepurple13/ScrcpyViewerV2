@@ -1,0 +1,9 @@
+Current Alarm Manager state:
+  Alarm Stats:
+  u0a216:com.example.shop +400ms running, 12 wakeups:
+    +300ms 5 wakes 5 alarms, last -1h2m:
+      *walarm*:com.example.shop.SYNC
+  com.android.providers.calendar +42ms running, 3 wakeups:
+    +42ms 3 wakes 3 alarms, last -5m:
+      *walarm*:CAL
+  com.example.quiet +1ms running, 0 wakeups:

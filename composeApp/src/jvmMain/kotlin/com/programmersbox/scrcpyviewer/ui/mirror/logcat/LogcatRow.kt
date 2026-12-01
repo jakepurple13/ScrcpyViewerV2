@@ -95,7 +95,8 @@ private val MIN_TRACE_WIDTH = 480.dp
  * Column widths for the header and every row. [ids] animates 1 → 0 as PID-TID and Package hide (compact view or a
  * sheet under 600 dp), [squeeze] 0 → 1 into compact view, [stack] 0 → 1 into two-line rows (under 420 dp, see
  * [LogcatRowShape.Stacked]). Widths and the stack are read in layout, so their animation doesn't recompose rows;
- * [idsShown], [stacked] and [headerShown] flip only at the animation's ends or middle.
+ * [idsShown], [stacked] and [headerShown] flip only at the animation's ends or middle. [pkgs] lets Package hide on
+ * its own first (a saved report's Logcat); by default it goes with [ids].
  */
 @Stable
 internal class LogcatColumns(
@@ -104,8 +105,12 @@ internal class LogcatColumns(
     private val squeeze: State<Float>,
     private val narrow: State<Float>,
     private val stack: State<Float> = mutableFloatStateOf(0f),
+    private val pkgs: State<Float> = ids,
 ) {
     val idsShown: Boolean by derivedStateOf { ids.value > 0.001f }
+
+    /** True while the Package column has any width. */
+    val pkgShown: Boolean by derivedStateOf { idsShown && pkgs.value > 0.001f }
 
     /** True from halfway into two-line rows: the time drops its millis (its place is measured as if it already had). */
     val stacked: Boolean by derivedStateOf { stack.value >= 0.5f }
@@ -126,7 +131,7 @@ internal class LogcatColumns(
     fun time(): Dp = lerp(92f, 62f, squeeze.value) + GAP.dp
     fun pid(): Dp = (86f + GAP).dp * ids.value.coerceAtLeast(0f)
     fun tag(): Dp = lerp(128f, 112f, squeeze.value) + GAP.dp
-    fun pkg(): Dp = (150f + GAP).dp * ids.value.coerceAtLeast(0f)
+    fun pkg(): Dp = (150f + GAP).dp * minOf(ids.value, pkgs.value).coerceAtLeast(0f)
 
     /**
      * Where trace text starts in a row [rowWidth] wide. The mockup's indents (386 dp, 224 dp in compact view, 10 dp
@@ -196,7 +201,7 @@ internal fun LogcatHeader(columns: LogcatColumns) {
         HeaderCell("TIME", columns::time, style)
         if (columns.idsShown) HeaderCell("PID-TID", columns::pid, style)
         HeaderCell("TAG", columns::tag, style)
-        if (columns.idsShown) HeaderCell("PACKAGE", columns::pkg, style)
+        if (columns.pkgShown) HeaderCell("PACKAGE", columns::pkg, style)
         Spacer(Modifier.width((BADGE + GAP).dp))
         Text("MESSAGE", style = style, color = scheme.onSurfaceVariant, maxLines = 1)
     }
@@ -277,7 +282,7 @@ internal fun LogcatLineRow(
                     if (columns.idsShown) {
                         Box(Modifier.clipToBounds()) {
                             val pkg = item.pkg
-                            if (pkg != null) FilterCell(pkg, dim) { exclude -> actions.filter("package", pkg, exclude) }
+                            if (pkg != null && columns.pkgShown) FilterCell(pkg, dim) { exclude -> actions.filter("package", pkg, exclude) }
                         }
                     }
                     LevelBadge(line.level)

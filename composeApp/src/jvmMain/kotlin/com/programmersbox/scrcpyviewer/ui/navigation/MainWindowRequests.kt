@@ -18,4 +18,32 @@ class MainWindowRequests {
     fun show(route: TopLevelRoute? = null) {
         _requests.tryEmit(MainWindowRequest(route))
     }
+
+    private val _bugReportDialogs = MutableSharedFlow<String>(extraBufferCapacity = 8)
+
+    /** Serials of bug reports just started from the main window: App shows their take-report dialog. */
+    val bugReportDialogs: SharedFlow<String> = _bugReportDialogs.asSharedFlow()
+
+    /** Shows the take-report dialog for the job on [serial], started from the main window (device detail, ⋮ menu). */
+    fun showBugReportDialog(serial: String) {
+        _bugReportDialogs.tryEmit(serial)
+    }
+
+    private val _openBugReport = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
+
+    /** The title bar's Open bug report… or ⌘⇧O in the main window: App shows the picker, as its Open file… does. */
+    val openBugReport: SharedFlow<Unit> = _openBugReport.asSharedFlow()
+
+    fun openBugReportFile() {
+        _openBugReport.tryEmit(Unit)
+    }
+
+    private val _notices = MutableSharedFlow<String>(extraBufferCapacity = 8)
+
+    /** Messages for the main window's snackbar from outside App (the title bar menu). */
+    val notices: SharedFlow<String> = _notices.asSharedFlow()
+
+    fun notify(message: String) {
+        _notices.tryEmit(message)
+    }
 }

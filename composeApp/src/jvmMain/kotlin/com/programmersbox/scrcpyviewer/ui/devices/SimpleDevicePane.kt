@@ -66,6 +66,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.adb.Device
 import com.programmersbox.scrcpyviewer.adb.DeviceState
+import com.programmersbox.scrcpyviewer.bugreport.BUG_REPORT_SDK_REASON
+import com.programmersbox.scrcpyviewer.bugreport.BugReportJob
+import com.programmersbox.scrcpyviewer.bugreport.bugReportSdkTooOld
+import com.programmersbox.scrcpyviewer.ui.bugreport.TakeBugReportButton
 import com.programmersbox.scrcpyviewer.options.OptionCatalog
 import com.programmersbox.scrcpyviewer.options.OptionValues
 import com.programmersbox.scrcpyviewer.ui.common.DetailBackButton
@@ -93,6 +97,10 @@ internal fun SimpleDevicePane(
     avdName: String? = null,
     /** Animates the title's change to [avdName] (a crossfade); without it the title changes at once. */
     titleMotion: Boolean = !LocalReduceMotion.current,
+    /** The bug report running on this device, if any: its button shows the step. */
+    reportJob: BugReportJob? = null,
+    /** Take bug report, with the device's serial; null shows no button. */
+    onTakeBugReport: ((String) -> Unit)? = null,
 ) {
     val device = state.devices.firstOrNull { it.serial == state.selectedSerial } ?: return
     Column(modifier.fillMaxSize()) {
@@ -115,6 +123,21 @@ internal fun SimpleDevicePane(
                         Icon(Icons.Filled.PlayArrow, contentDescription = null, Modifier.size(22.dp))
                         Spacer(Modifier.width(8.dp))
                         Text("Mirror", style = MaterialTheme.typography.titleMedium)
+                    }
+                    if (onTakeBugReport != null) {
+                        TakeBugReportButton(
+                            device, reportJob, onClick = { onTakeBugReport(device.serial) },
+                            Modifier.fillMaxWidth().height(44.dp), fill = true,
+                        )
+                        if (reportJob == null && bugReportSdkTooOld(device.info?.sdk)) {
+                            Text(
+                                BUG_REPORT_SDK_REASON,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
                     }
                     // An emulator has no Wi-Fi to switch to: no button and no hint.
                     val wifi = if (isEmulatorSerial(device.serial)) null else wifiButtonState(device, state)

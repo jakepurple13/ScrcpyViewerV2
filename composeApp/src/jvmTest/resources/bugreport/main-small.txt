@@ -1,0 +1,45 @@
+== dumpstate: 2026-11-30 11:42:07
+Build: BP1A.250505.005
+Build fingerprint: 'samsung/a15xx/a15:16/BP1A/A156U1:user/release-keys'
+Uptime: up 0 weeks, 1 day, 2 hours, 3 minutes
+
+------ SYSTEM PROPERTIES (getprop) ------
+[ro.product.model]: [SM-A156U1]
+[ro.build.version.sdk]: [36]
+[ro.build.version.release]: [14]
+[ro.build.version.oneui]: [60100]
+------ 0.012s was the duration of 'SYSTEM PROPERTIES' ------
+
+------ SYSTEM LOG (logcat -v threadtime -v printable -v uid -d *:v) ------
+--------- beginning of main
+11-30 11:41:01.000  1000   100   100 I Tag: main one
+11-30 11:41:02.000  1000   100   100 D Tag: main two
+--------- beginning of system
+11-30 11:41:03.000  1000   200   200 W Sys: system one
+11-30 11:41:04.000  1000   200   200 E Sys: system two
+--------- beginning of crash
+11-30 11:41:05.000  1000   300   300 E AndroidRuntime: FATAL EXCEPTION: main
+11-30 11:41:06.000  1000   300   300 E AndroidRuntime: java.lang.RuntimeException: boom
+------ 0.050s was the duration of 'SYSTEM LOG' ------
+
+------ KERNEL LOG (dmesg) ------
+[    1.000000] Booting
+------ 0.003s was the duration of 'KERNEL LOG' ------
+
+------ DUMPSYS (/system/bin/dumpsys) ------
+-------------------------------------------------------------------------------
+DUMP OF SERVICE battery:
+Current Battery Service state:
+  AC powered: false
+  level: 62
+  scale: 100
+  temperature: 310
+-------------------------------------------------------------------------------
+DUMP OF SERVICE batterystats:
+Battery stats line
+-------------------------------------------------------------------------------
+DUMP OF SERVICE meminfo:
+Total PSS by process:
+    100,000K: system (pid 1)
+-------------------------------------------------------------------------------
+------ 0.500s was the duration of 'DUMPSYS' ------

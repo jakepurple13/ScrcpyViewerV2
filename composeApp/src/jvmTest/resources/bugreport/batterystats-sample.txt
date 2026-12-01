@@ -1,0 +1,27 @@
+Battery History (12% used, 3456 used of 4096KB, 100 strings using 5KB):
+    0 (2) RESET:TIME: 2026-11-30-08-00-00
+    0 (2) 100 status=charging plug=ac health=good temp=290 volt=4400
+   +10m0s0ms (2) 100 status=full
+   +1h0m0s0ms (2) 100 status=discharging plug=none
+   +1h23m45s678ms (2) 097 +running
+   +2h30m0s0ms (2) 081 -running
+
+Statistics since last charge:
+  System starts: 0, currently on battery: true
+  Time on battery: 2h 30m 0s 0ms (100.0%) realtime, 2h 29m 0s 0ms (99.4%) uptime
+  Time on battery screen off: 1h 0m 0s 0ms (40.0%) realtime
+
+  Estimated power use (mAh):
+    Capacity: 5000, Computed drain: 400.0, actual drain: 380-420
+    Screen: 100.0 Excluded from smearing
+    Uid u0a216: 150.0 ( cpu=100.0 wifi=50.0 )
+    Uid 1000: 50.0 ( cpu=50.0 )
+    Uid u0a99: 100.0 ( cpu=100.0 )
+
+  All partial wake locks:
+  Wake lock u0a216 com.example.shop.sync.SyncService.WakeLock.for.a.very.long.name.that.keeps.going.on.and.on.past.eighty.characters: 1m 5s 12ms (3 times) max=40000 actual=65012 realtime
+  Wake lock 1000 *alarm*: 10s 0ms (5 times) max=3000 actual=10000 realtime
+  Wake lock u0a99 Foo: Bar baz: 2h 1m 0s 0ms (1 times) max=7260000 actual=7260000 realtime
+
+  0:
+    Wake lock ignored: 1s 0ms (1 times) realtime

@@ -191,6 +191,12 @@ import com.programmersbox.scrcpyviewer.ui.window.ScreenArea
 import com.programmersbox.scrcpyviewer.ui.window.ScreenGeometry
 import com.programmersbox.scrcpyviewer.ui.common.PcClipboard
 import org.koin.compose.koinInject
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.type
+import com.programmersbox.scrcpyviewer.bugreport.BugReportJobs
+import com.programmersbox.scrcpyviewer.bugreport.BugReportWindows
+import com.programmersbox.scrcpyviewer.ui.bugreport.isOpenReportKey
+import com.programmersbox.scrcpyviewer.ui.bugreport.rememberOpenReportPicker
 import com.programmersbox.scrcpyviewer.ui.common.LocalSnackbarHostState
 import com.programmersbox.scrcpyviewer.ui.common.rememberCopyAction
 import com.programmersbox.scrcpyviewer.ui.devices.deviceTitle
@@ -433,6 +439,10 @@ fun MirrorWindow(
     /** Arrange mirror windows: the title bar's Arrange button applies layouts through it. */
     arranger: WindowArranger = koinInject(),
     telemetry: Telemetry = koinInject(),
+    /** The Actions tab's Bug report tile takes reports through it. */
+    bugReportJobs: BugReportJobs = koinInject(),
+    /** ⌘⇧O opens a picked report through it. */
+    bugReportWindows: BugReportWindows = koinInject(),
 ) {
     val values = session.values
     val e = values.entries
@@ -578,6 +588,13 @@ fun MirrorWindow(
     // Read when a picker closes: a Reconnect meanwhile replaces the transfers (pickAndStart).
     val currentTransfers by rememberUpdatedState(transfers)
     val picker = rememberPickerGuard()
+    // The Actions tab's Bug report tile: this device's job, "Opened" after it, a failure until the next one.
+    val currentDevice by rememberUpdatedState(device)
+    val reportTile = remember(serial) {
+        BugReportTileController(serial, { d, origin -> bugReportJobs.start(d, origin) }, bugReportJobs.finished, device = { currentDevice }, notify = ::notify)
+    }
+    LaunchedEffect(reportTile) { reportTile.watch() }
+    val reportJobs by bugReportJobs.jobs.collectAsState()
     val quickActions = rememberQuickActions(
         serial, session, adb, ::notify, onManage = actionsNavigation::open, onNewAction = actionsNavigation::openNew, title = model,
         followers = {
@@ -585,7 +602,11 @@ fun MirrorWindow(
                 devices.firstOrNull { it.serial == s }?.let(::deviceTitle) ?: s
             }
         },
+        onTakeBugReport = reportTile::take,
+        bugReportTile = { bugReportTile(reportJobs[serial], device?.info?.sdk, reportTile.failure, reportTile.opened) },
     )
+    // ⌘⇧O (Ctrl+Shift+O) opens a report file from this window too; a bad file is said here.
+    val openReport = rememberOpenReportPicker(bugReportWindows, onError = ::notify)
     // Made the first time the Files tab shows, so a window that never opens it never lists a folder. A plain holder.
     val filesWanted = remember { BooleanArray(1) }
     if (quickActions.open && quickActions.shownTab == SheetTab.Files) filesWanted[0] = true
@@ -868,7 +889,15 @@ fun MirrorWindow(
         alwaysOnTop = "always-on-top" in e,
         icon = AppIcon.painter,
         titleBarHeight = 40.dp,
-        onPreviewKeyEvent = keys::onKey,
+        // ⌘⇧O is the window's, never the phone's: its press opens the picker, its release is kept back too.
+        onPreviewKeyEvent = { event ->
+            if (isOpenReportKey(event)) {
+                if (event.type == KeyEventType.KeyDown) openReport()
+                true
+            } else {
+                keys.onKey(event)
+            }
+        },
         titleBar = {
             // The overflow menu's Copy command shows its "Copied" message in the window's snackbar.
             CompositionLocalProvider(LocalSnackbarHostState provides snackbar) { TopStrip(state, followStrip, arrangeStrip, applyZoom) }
@@ -1255,10 +1284,14 @@ fun MirrorWindow(
         }
     }
     // Logcat's own window, while it is out: part of this window's composition, so it closes with it.
-    quickActions.logcat?.let { LogcatWindow(it, model, theme) }
-    quickActions.database?.let { DatabaseWindow(it, model, theme) { quickActions.onEvent(QuickActionEvent.ShowDebuggableApps) } }
+    quickActions.logcat?.let { LogcatWindow(it, model, theme, onOpenReport = openReport) }
+    quickActions.database?.let {
+        DatabaseWindow(it, model, theme, onOpenReport = openReport) { quickActions.onEvent(QuickActionEvent.ShowDebuggableApps) }
+    }
     // Network's own windows, one app each, likewise.
-    quickActions.network?.let { com.programmersbox.scrcpyviewer.ui.mirror.network.NetworkWindows(it, model, theme) }
+    quickActions.network?.let {
+        com.programmersbox.scrcpyviewer.ui.mirror.network.NetworkWindows(it, model, theme, onOpenReport = openReport)
+    }
     // The markup editor's own window, likewise. Its keys are its own window's: none reaches the device.
     MarkupEditorWindow(
         markupEditor, model, theme,
@@ -1275,6 +1308,7 @@ fun MirrorWindow(
         onSave = { shot, marks, say -> saveMarkedShot(shot, marks, thumbnail, ::notify, failed = say) },
         leases = thumbnail,
         screenGeometry = screenGeometry,
+        onOpenReport = openReport,
     )
     // The recordings' Export GIF windows, likewise: they go (exports cancelled) with this window.
     GifExportWindows(
@@ -1289,6 +1323,7 @@ fun MirrorWindow(
         notify = ::notify,
         leases = thumbnail,
         screenGeometry = screenGeometry,
+        onOpenReport = openReport,
     )
 }
 

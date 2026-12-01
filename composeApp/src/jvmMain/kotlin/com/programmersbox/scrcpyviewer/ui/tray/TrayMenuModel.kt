@@ -20,6 +20,9 @@ sealed interface TrayAction {
 
     /** Turns Keep tiled [on] or off. */
     data class KeepTiled(val on: Boolean) : TrayAction
+
+    /** Takes a bug report on [serial] (the popup's bug button); works with the main window closed. */
+    data class TakeBugReport(val serial: String) : TrayAction
 }
 
 /** One row of the tray menu. Plain data, so equal inputs give equal menus. */

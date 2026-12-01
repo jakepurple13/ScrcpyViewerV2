@@ -180,4 +180,23 @@ class LogcatQueryTest {
         assertEquals("tag:x package:mine", withTerm("tag:x package:mine", "package:mine", true))
         assertEquals(listOf("tag:\"a b\"", "level:warn"), queryTerms("tag:\"a b\" | level:warn"))
     }
+
+    @Test
+    fun bufferKeyOnlyInReports() {
+        assertTrue(LogcatQuery.parse("buffer:crash").error!!.startsWith("Unknown key"))
+        val q = LogcatQuery.parse("buffer:crash", reportKeys = true)
+        assertNull(q.error)
+        assertTrue(q.matches(choreo, EntryInfo("p", "p", buffer = "crash"), null, now))
+        assertTrue(!q.matches(choreo, EntryInfo("p", "p", buffer = "main"), null, now))
+        assertTrue(!q.matches(choreo, EntryInfo("p", "p"), null, now))
+        assertEquals("buffer: expects main, system, crash, events or radio.", LogcatQuery.parse("buffer:nope", true).error)
+        assertEquals(
+            "Unknown key “foo:”. Try tag:, package:, message:, level:, age:, is: or buffer:.",
+            LogcatQuery.parse("foo:x", reportKeys = true).error,
+        )
+        assertEquals(
+            "Unknown key “foo:”. Try tag:, package:, message:, level:, age: or is:.",
+            LogcatQuery.parse("foo:x").error,
+        )
+    }
 }

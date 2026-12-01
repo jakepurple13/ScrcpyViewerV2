@@ -374,6 +374,47 @@ class TrayPopupContentTest {
         assertNotNull(nodes().firstOrNull { label in it.texts() }, "no $label; texts ${allTexts()}").boundsInRoot
 
     @Test
+    fun `the stage row takes a bug report`() {
+        val events = mutableListOf<PopupEvent>()
+        scene(state(tablet), events) {
+            clickDescribed("Take bug report")
+            assertEquals(listOf<PopupEvent>(PopupEvent.Act(TrayAction.TakeBugReport("TAB2"), "TAB2")), events)
+        }
+    }
+
+    @Test
+    fun `the bug button needs a ready device, like the device detail`() {
+        fun bugButtonEnabled(device: PopupDevice): Boolean {
+            var enabled = false
+            scene(state(device)) {
+                val button = assertNotNull(
+                    nodes().lastOrNull { n -> SemanticsActions.OnClick in n.config && n.children.any { c -> c.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Take bug report") == true } },
+                    "no bug button",
+                )
+                enabled = SemanticsProperties.Disabled !in button.config
+            }
+            return enabled
+        }
+        assertTrue(bugButtonEnabled(tablet))
+        // A mirror whose phone adb no longer lists as ready (here: unauthorized).
+        assertTrue(!bugButtonEnabled(pixel.copy(rawState = "unauthorized", ready = false)))
+        assertTrue(!bugButtonEnabled(tablet.copy(sdk = 23)), "too old")
+    }
+
+    @Test
+    fun `a running report rings the bug button and says its step`() =
+        scene(state(pixel) { copy(bugReports = mapOf("PIX1" to PopupBugReport.Running("Bug report · 42%", 0.42f))) }) {
+            assertTrue(has("Bug report · 42%"), "texts ${allTexts()}")
+            assertTrue(nodes().any { it.config.getOrNull(SemanticsProperties.ProgressBarRangeInfo) != null }, "a ring")
+        }
+
+    @Test
+    fun `a failed tray report shows its reason in the row`() =
+        scene(state(pixel) { copy(bugReports = mapOf("PIX1" to PopupBugReport.Failed("Pixel 8 Pro disconnected. The bug report stopped."))) }) {
+            assertTrue(has("Pixel 8 Pro disconnected. The bug report stopped."), "texts ${allTexts()}")
+        }
+
+    @Test
     fun `five devices all show in the strip inside the popup`() = scene(state(*fiveDevices)) {
         assertTrue(has("5 connected") && has("Open Scrcpy Vwr"), "texts ${allTexts()}")
         // Five 64 dp items fill the 360 dp strip: every one is placed, none past the popup's edge.

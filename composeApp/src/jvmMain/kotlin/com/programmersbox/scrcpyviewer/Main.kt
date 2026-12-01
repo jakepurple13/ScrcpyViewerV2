@@ -110,6 +110,18 @@ import com.programmersbox.scrcpyviewer.ui.tray.trayIconFiles
 import com.programmersbox.scrcpyviewer.ui.tray.popup.TrayPopup
 import com.programmersbox.scrcpyviewer.ui.tray.popup.TrayPopupController
 import com.programmersbox.scrcpyviewer.ui.mirror.follow.InputFollowing
+import com.programmersbox.scrcpyviewer.bugreport.BugReportCacheDir
+import com.programmersbox.scrcpyviewer.bugreport.BugReportWindows
+import com.programmersbox.scrcpyviewer.bugreport.BugReportJobs
+import com.programmersbox.scrcpyviewer.ui.bugreport.MainMenuButton
+import com.programmersbox.scrcpyviewer.ui.bugreport.isOpenReportKey
+import com.programmersbox.scrcpyviewer.ui.bugreport.takeBugReportInMainWindow
+import com.programmersbox.scrcpyviewer.ui.navigation.TopLevelRoute
+import com.programmersbox.scrcpyviewer.ui.tray.TrayBugReports
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.type
+import com.programmersbox.scrcpyviewer.ui.bugreport.RawTextWindow
+import com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindow
 
 fun main() {
     // First, so a crash anywhere is reported: Telemetry is set below, once Koin has built it.
@@ -131,6 +143,12 @@ fun main() {
     val mirrorWindows = koin.get<MirrorWindows>()
     val arranger = koin.get<WindowArranger>()
     val inputFollowing = koin.get<InputFollowing>()
+    // Now, before any bug report job can finish: it opens finished reports, and those are not replayed.
+    val bugReportWindows = koin.get<BugReportWindows>()
+    val bugReportCacheDir = koin.get<BugReportCacheDir>()
+    val bugReportJobs = koin.get<BugReportJobs>().also { it.installShutdownHook() }
+    // Reports started from the tray popup; their failures show in its rows, since the main window may be closed.
+    val trayBugReports = TrayBugReports({ d, origin -> bugReportJobs.start(d, origin) }, bugReportJobs.finished, koin.get<AppScope>())
     val telemetry = koin.get<Telemetry>().also {
         crashTelemetry.set(it)
         it.start()
@@ -151,6 +169,9 @@ fun main() {
         remember { CrashCapture.markUiThread() }
         val settings by appSettings.settings.collectAsState()
         val mirrors by mirrorController.open.collectAsState()
+        val reports by bugReportWindows.open.collectAsState()
+        val rawWindows by bugReportWindows.raw.collectAsState()
+        val loadedReports by bugReportWindows.loaded.collectAsState()
         // Launch: the settings saved by the last run pick the effect, once.
         // A fade launch stays hidden until its opacity is 0 (macOS), so it never shows one opaque frame first.
         val launch = remember { LaunchHandoff(launchEffectNow(settings, fullscreen = false), hideForFade = Os.isMac) }
@@ -167,7 +188,8 @@ fun main() {
         val shutdown = remember {
             AppShutdown(
                 mirrorController, exit = ::exitApplication, install = updateManager::installPending,
-                animateOut = quit::play, telemetry = telemetry, captures = koin.get<CaptureRegistry>(),
+                animateOut = quit::play, telemetry = telemetry, stopBugReports = bugReportJobs::shutdown,
+                captures = koin.get<CaptureRegistry>(),
             )
         }
         val shutdownState by shutdown.state.collectAsState()
@@ -188,6 +210,9 @@ fun main() {
                     // Focus from the menu bar arranges around the mirror window focused last.
                     arrange = { layout -> arranger.apply(layout, focus = mirrorWindows.lastFocused.value) },
                     keepTiled = arranger::setKeepTiled,
+                    takeBugReport = { serial ->
+                        mirrorController.devices.value.firstOrNull { it.serial == serial }?.let(trayBugReports::start)
+                    },
                 )
             }
             // Left-click opens the popup; the right-click menu is fixed.
@@ -195,7 +220,7 @@ fun main() {
             ScrcpyTray(trayIcons, onAction = { trayCommands.dispatch(it, null) }, onIconClick = popup::iconClicked)
             TrayPopup(
                 popup, settings.appTheme, settings.afterShot, mirrorController, mirrorWindows, arranger,
-                inputFollowing, trayCommands,
+                inputFollowing, trayCommands, bugReportJobs.jobs, trayBugReports.failures,
             )
         }
         // Cmd+Q, the app menu's Quit and the Dock's go through the shutdown too (MacQuitHook).
@@ -254,7 +279,22 @@ fun main() {
             // the fade keeps it until it has faded; otherwise it goes at once, as it always has.
             visible = realVisible && (shuttingDown == null || (quit.keepsWindow && !quit.hidden) || !quit.faded),
             titleBar = { MainTitle() },
+            // The ⋮ menu: Open bug report…, Take bug report on each connected device, Settings….
+            titleBarEnd = {
+                val devices by mirrorController.devices.collectAsState()
+                MainMenuButton(
+                    devices,
+                    onOpenReport = mainWindowRequests::openBugReportFile,
+                    onTakeReport = { takeBugReportInMainWindow(bugReportJobs, it, mainWindowRequests) },
+                    onSettings = { mainWindowRequests.show(TopLevelRoute.Settings) },
+                    modifier = Modifier.padding(horizontal = 6.dp),
+                )
+            },
             minSize = MainWindowMinSize,
+            // ⌘⇧O (Ctrl+Shift+O): App shows the picker, as the title bar menu's Open bug report… does.
+            onPreviewKeyEvent = { event ->
+                isOpenReportKey(event).also { if (it && event.type == KeyEventType.KeyDown) mainWindowRequests.openBugReportFile() }
+            },
         ) {
             SideEffect { mainWindow = nucleusWindow }
             // A background check that finds a release bounces the Dock icon / flashes the taskbar button once;
@@ -351,15 +391,32 @@ fun main() {
                 MirrorWindow(serial, session, mirrorController, settings.appTheme, settings.captureDir, afterScreenshot = settings.afterShot, animate = settings.animateMirrorWindows, adb = adbClient)
             }
         }
+        // One window per open bug report; they close with the app.
+        for (r in reports) {
+            key(r.zip) {
+                ReportWindow(r, r.cascade, settings.appTheme, windows = bugReportWindows, cacheDir = bugReportCacheDir) { bugReportWindows.close(r.zip) }
+            }
+        }
+        // One raw text window per file per report; they close with their report.
+        for (r in rawWindows) {
+            key(r.zip, r.entry) {
+                val device = loadedReports[r.zip]?.deviceName ?: r.zip.fileName.toString()
+                RawTextWindow(r, device, settings.appTheme, windows = bugReportWindows) { bugReportWindows.closeRaw(r.zip, r.entry) }
+            }
+        }
         if (shuttingDown?.finishingRecording == true && !quit.keepsWindow) FinishingRecordingWindow(settings.appTheme)
     }
     // nucleusApplication never returns: the Tao backend calls System.exit once its event loop ends. Shutdown work
     // belongs in AppShutdown, not here.
 }
 
-/** The main window's custom title bar: app icon on Windows (macOS and Linux show none), then the name. */
+/**
+ * The main window's custom title bar: app icon on Windows (macOS and Linux show none), then the name. As wide as its
+ * content, so the bar keeps it where it always was: at the start on macOS and Windows, centred on Linux. The ⋮ menu
+ * goes in the bar's end slot (AppWindow's `titleBarEnd`), outside this.
+ */
 @Composable
-private fun MainTitle() {
+internal fun MainTitle() {
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (Os.isWindows) {
             Image(AppIcon.painter, contentDescription = null, Modifier.padding(start = 12.dp, end = 8.dp).size(16.dp))

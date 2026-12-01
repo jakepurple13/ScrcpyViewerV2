@@ -273,7 +273,7 @@ class LogcatControllerTest {
         runCurrent()
         assertEquals(2, source.psCalls)
         assertEquals("com.example", c.lines().last().pkg)
-        val ctx = c.suggestionContext()
+        val ctx = c.suggestionContext
         assertEquals(setOf("com.example", "com.other"), ctx.packages)
         assertEquals(setOf("com.example:remote", "com.other"), ctx.processes)
         assertEquals(mapOf("Tag" to 4), ctx.tags)
@@ -534,7 +534,7 @@ class LogcatControllerTest {
         runCurrent()
         assertEquals(3, source.psCalls)
         assertEquals(listOf("com.b", "com.c", "com.b", "com.d"), c.lines().map { it.pkg })
-        assertEquals(setOf("com.b", "com.c", "com.d"), c.suggestionContext().processes)
+        assertEquals(setOf("com.b", "com.c", "com.d"), c.suggestionContext.processes)
     }
 
     @Test
@@ -578,7 +578,7 @@ class LogcatControllerTest {
             val visible = c.visible
             val counts = c.levelCounts
             val took = System.nanoTime() - t0
-            c.suggestionContext()
+            c.suggestionContext
             val batchTook = System.nanoTime() - b0
             assertTrue(visible.isNotEmpty() && counts.isNotEmpty())
             // The first 10 warm up the JIT.
@@ -604,7 +604,7 @@ class LogcatControllerTest {
         assertEquals(shown.groupingBy { it.entry.line.level }.eachCount(), levelCounts, "levelCounts after $what")
         val all = items.filterIsInstance<LogcatItem.Line>()
         assertEquals(all.size, totalLines, "totalLines after $what")
-        val ctx = suggestionContext()
+        val ctx = suggestionContext
         assertEquals(all.groupingBy { it.entry.line.tag }.eachCount(), ctx.tags, "tags after $what")
         assertEquals(all.mapNotNullTo(HashSet()) { it.pkg }, ctx.packages, "packages after $what")
         assertEquals(all.mapNotNullTo(HashSet()) { it.process }, ctx.processes, "processes after $what")

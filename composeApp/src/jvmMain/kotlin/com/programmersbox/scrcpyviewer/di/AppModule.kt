@@ -10,6 +10,10 @@ import com.programmersbox.scrcpyviewer.adb.DeviceTracker
 import com.programmersbox.scrcpyviewer.adb.DnsSdDiscovery
 import com.programmersbox.scrcpyviewer.adb.WirelessAdb
 import com.programmersbox.scrcpyviewer.adb.optionsKey
+import com.programmersbox.scrcpyviewer.bugreport.BugReportJobs
+import com.programmersbox.scrcpyviewer.bugreport.BugReportSaveDir
+import com.programmersbox.scrcpyviewer.bugreport.BugReportCacheDir
+import com.programmersbox.scrcpyviewer.bugreport.BugReportWindows
 import com.programmersbox.scrcpyviewer.capture.CertAuthority
 import com.programmersbox.scrcpyviewer.emulator.EmulatorEnvironment
 import com.programmersbox.scrcpyviewer.emulator.EmulatorLauncher
@@ -127,6 +131,15 @@ class StorageModule {
     fun deviceOptions(dataDir: DataDir, presets: PresetStore, scope: AppScope): DeviceOptionsStore =
         DeviceOptionsStore(dataDir.path.resolve("devices.json"), presets, scope)
 
+    /** Where taken bug reports are saved. */
+    @Singleton
+    fun bugReportSaveDir(): BugReportSaveDir =
+        BugReportSaveDir(Path.of(System.getProperty("user.home"), "Downloads", "Scrcpy Vwr", "Bug reports"))
+
+    /** Where opened reports keep their extracted main text. */
+    @Singleton
+    fun bugReportCacheDir(dataDir: DataDir): BugReportCacheDir = BugReportCacheDir(dataDir.path.resolve("bugreports-cache"))
+
     /** The capture CA (network capture); its key never leaves `capture/` in the data dir. */
     @Singleton
     fun certAuthority(dataDir: DataDir): CertAuthority = CertAuthority(dataDir.path.resolve(CertAuthority.DIR_NAME))
@@ -184,6 +197,21 @@ class AdbModule {
         scope = scope,
         telemetry = telemetry,
     )
+
+    /** Bug reports being taken; app-wide so a report carries on whatever window or screen is shown. */
+    @Singleton
+    fun bugReportJobs(client: AdbClient, scope: AppScope, saveDir: BugReportSaveDir, telemetry: Telemetry): BugReportJobs =
+        BugReportJobs(client, scope, saveDir, telemetry)
+
+    /** Open report windows and Recent. Created at start: it must hear every finished job, and those are not replayed. */
+    @Singleton(createdAtStart = true)
+    fun bugReportWindows(
+        settings: AppSettings,
+        jobs: BugReportJobs,
+        scope: AppScope,
+        cacheDir: BugReportCacheDir,
+        telemetry: Telemetry,
+    ): BugReportWindows = BugReportWindows(settings, jobs, scope, cacheDir, telemetry)
 
     @Singleton
     fun wirelessAdb(client: AdbClient, mirrors: Lazy<MirrorController>): WirelessAdb = WirelessAdb(

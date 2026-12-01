@@ -30,11 +30,14 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.rememberWindowState
+import com.programmersbox.scrcpyviewer.ui.bugreport.isOpenReportKey
 import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
 import com.programmersbox.scrcpyviewer.ui.common.systemReducesMotion
 import com.programmersbox.scrcpyviewer.ui.theme.AppTheme
@@ -60,14 +63,20 @@ fun networkWindowTitle(view: NetworkView, deviceName: String): String =
  * closing fade has run. Composed inside the mirror window's composition, so every Network window closes with it.
  */
 @Composable
-fun NetworkWindows(controller: NetworkController, deviceName: String, theme: AppTheme) {
+fun NetworkWindows(
+    controller: NetworkController,
+    deviceName: String,
+    theme: AppTheme,
+    /** ⌘⇧O (Ctrl+Shift+O): opens the bug report picker, as in the mirror window. */
+    onOpenReport: () -> Unit = {},
+) {
     val live = controller.windows
     // Every window opened and not yet faded out; a closed one leaves once its fade has run (onGone).
     var opened by remember { mutableStateOf<List<NetworkView>>(emptyList()) }
     LaunchedEffect(live) { opened = (opened + live).distinct() }
     (opened + live).distinct().sortedBy { it.id }.forEach { view ->
         key(view.id) {
-            NetworkWindow(controller, view, deviceName, theme, onGone = { opened = opened - view })
+            NetworkWindow(controller, view, deviceName, theme, onGone = { opened = opened - view }, onOpenReport = onOpenReport)
         }
     }
 }
@@ -78,7 +87,15 @@ fun NetworkWindows(controller: NetworkController, deviceName: String, theme: App
  * running); [NetworkController.raise] brings it to the front. It fades in and out like Logcat's window.
  */
 @Composable
-fun NetworkWindow(controller: NetworkController, view: NetworkView, deviceName: String, theme: AppTheme, onGone: () -> Unit = {}) {
+fun NetworkWindow(
+    controller: NetworkController,
+    view: NetworkView,
+    deviceName: String,
+    theme: AppTheme,
+    onGone: () -> Unit = {},
+    /** ⌘⇧O (Ctrl+Shift+O): opens the bug report picker, as in the mirror window. */
+    onOpenReport: () -> Unit = {},
+) {
     val open = view in controller.windows
     var up by remember { mutableStateOf(false) }
     if (!open && !up) return
@@ -95,6 +112,15 @@ fun NetworkWindow(controller: NetworkController, view: NetworkView, deviceName: 
         visible = shown,
         minSize = NetworkWindowMinSize,
         reduceMotion = !motion,
+        // ⌘⇧O opens a bug report from here too.
+        onPreviewKeyEvent = { event ->
+            if (isOpenReportKey(event)) {
+                if (event.type == KeyEventType.KeyDown) onOpenReport()
+                true
+            } else {
+                false
+            }
+        },
         titleBar = { NetworkTitleBar(title, controller, view) },
     ) {
         val window = nucleusWindow

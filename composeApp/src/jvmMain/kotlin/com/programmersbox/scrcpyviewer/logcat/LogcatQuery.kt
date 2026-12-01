@@ -1,7 +1,10 @@
 package com.programmersbox.scrcpyviewer.logcat
 
-/** What the caller resolved for an entry's pid: its package and process name, null when unknown. */
-data class EntryInfo(val pkg: String?, val process: String?)
+/**
+ * What the caller resolved for an entry's pid: its package and process name, null when unknown. [buffer] is the
+ * log buffer word (`main`, `crash`, …), known only for saved bug reports.
+ */
+data class EntryInfo(val pkg: String?, val process: String?, val buffer: String? = null)
 
 /** How a [QuerySpan] is drawn in the filter field. */
 enum class SpanKind { Key, Negation, Operator, Quoted, Error }
@@ -42,6 +45,9 @@ class LogcatQuery private constructor(
     /** The distinct `age:` limits in millis: the ages at which an entry's match can change as time passes. */
     internal val ageLimits: List<Long> = groups.flatten().mapNotNull { it.ageMillis }.distinct()
 
+    /** True when a term reads the message or stack trace, so a caller holding lines on disk must load them. */
+    internal val needsText: Boolean = groups.flatten().any { it.key == "text" || it.key == "message" || it.key == "is" }
+
     /** Positive bare and `message:` words worth highlighting in the message text. */
     val highlightWords: List<String> = groups.flatten()
         .filter { !it.neg && it.value.length > 1 && (it.key == "text" || (it.key == "message" && it.op == "")) }
@@ -57,6 +63,7 @@ class LogcatQuery private constructor(
             t.key == "level" -> e.line.level >= t.level!!
             t.key == "age" -> nowMillis - e.receivedAtMillis <= t.ageMillis!!
             t.key == "is" -> if ("crash".startsWith(t.value)) e.isCrash else e.hasTrace
+            t.key == BUFFER_KEY -> info.buffer == t.value
             t.key == "package" && t.value == "mine" && t.op == "" -> mine != null && info.pkg == mine
             // The message line, then each trace line, on its own: no joined copy per entry and check.
             t.key == "message" -> fieldOk(t, e.line.message) || e.trace.any { fieldOk(t, it) }
@@ -90,7 +97,20 @@ class LogcatQuery private constructor(
             "is" to "crash or stacktrace",
         )
 
-        fun parse(text: String): LogcatQuery {
+        /** The `buffer:` key, valid only in saved bug reports. */
+        const val BUFFER_KEY = "buffer"
+
+        /** Description of [BUFFER_KEY] in suggestions. */
+        const val BUFFER_DESCRIPTION = "main, system, crash, events or radio"
+
+        /** Values of [BUFFER_KEY], in order. */
+        val BUFFER_VALUES: List<String> = listOf("main", "system", "crash", "events", "radio")
+
+        /**
+         * Parses [text]. With [reportKeys] (a saved bug report) the `buffer:` key is valid too; without it the
+         * keys are the live tab's.
+         */
+        fun parse(text: String, reportKeys: Boolean = false): LogcatQuery {
             val groups = mutableListOf(mutableListOf<Term>())
             val spans = mutableListOf<QuerySpan>()
             var error: String? = null
@@ -116,15 +136,19 @@ class LogcatQuery private constructor(
                 val key = g[2]!!.value
                 val op = g[3]!!.value
                 val raw = g[4]!!.value
-                val value = unquote(raw)
+                var value = unquote(raw)
                 var bad: String? = null
                 var level: LogLevel? = null
                 var age: Long? = null
                 var regex: Regex? = null
                 if (value.isEmpty()) {
                     // half typed: ignored, no error
-                } else if (key !in KEYS) {
-                    bad = "Unknown key “$key:”. Try tag:, package:, message:, level:, age: or is:."
+                } else if (key !in KEYS && !(reportKeys && key == BUFFER_KEY)) {
+                    bad = if (reportKeys) {
+                        "Unknown key “$key:”. Try tag:, package:, message:, level:, age:, is: or buffer:."
+                    } else {
+                        "Unknown key “$key:”. Try tag:, package:, message:, level:, age: or is:."
+                    }
                 } else {
                     when (key) {
                         "level" -> {
@@ -138,6 +162,11 @@ class LogcatQuery private constructor(
                         }
                         "is" -> if (!"crash".startsWith(value) && !"stacktrace".startsWith(value)) {
                             bad = "is: expects crash or stacktrace."
+                        }
+                        BUFFER_KEY -> {
+                            // A prefix picks the buffer, like level:; the term then holds the full word.
+                            val word = BUFFER_VALUES.firstOrNull { it.startsWith(value.lowercase()) }
+                            if (word == null) bad = "buffer: expects main, system, crash, events or radio." else value = word
                         }
                         else -> if (op == "~") {
                             regex = runCatching { Regex(value, RegexOption.IGNORE_CASE) }.getOrNull()

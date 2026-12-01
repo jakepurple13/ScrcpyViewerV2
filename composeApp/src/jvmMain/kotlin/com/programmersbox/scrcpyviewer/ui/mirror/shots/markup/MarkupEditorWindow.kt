@@ -28,12 +28,15 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.rememberWindowState
+import com.programmersbox.scrcpyviewer.ui.bugreport.isOpenReportKey
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedAccelerate
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
 import com.programmersbox.scrcpyviewer.ui.mirror.LocalMirrorWindowHandle
@@ -348,10 +351,12 @@ fun MarkupEditorWindow(
     onSave: EditorAction,
     leases: ScreenshotThumbnailState,
     screenGeometry: ScreenGeometry,
+    /** ⌘⇧O (Ctrl+Shift+O): opens the bug report picker, as in the mirror window. */
+    onOpenReport: () -> Unit = {},
 ) {
     val shot = editor.shot ?: return
     key(shot.id) {
-        EditorWindow(editor, shot, deviceName, theme, animate, motion, near, thumbnail, onCopy, onSave, leases, screenGeometry)
+        EditorWindow(editor, shot, deviceName, theme, animate, motion, near, thumbnail, onCopy, onSave, leases, screenGeometry, onOpenReport)
     }
 }
 
@@ -369,6 +374,7 @@ private fun EditorWindow(
     onSave: EditorAction,
     leases: ScreenshotThumbnailState,
     screenGeometry: ScreenGeometry,
+    onOpenReport: () -> Unit,
 ) {
     val plan = remember {
         val full = animate && motion
@@ -397,6 +403,15 @@ private fun EditorWindow(
         state = windowState,
         visible = shown,
         reduceMotion = !motion,
+        // ⌘⇧O opens a bug report from here too.
+        onPreviewKeyEvent = { event ->
+            if (isOpenReportKey(event)) {
+                if (event.type == KeyEventType.KeyDown) onOpenReport()
+                true
+            } else {
+                false
+            }
+        },
         titleBar = {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)

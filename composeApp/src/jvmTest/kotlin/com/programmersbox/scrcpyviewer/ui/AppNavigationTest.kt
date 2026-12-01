@@ -21,6 +21,19 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.first
 import org.koin.compose.viewmodel.koinViewModel
+import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import com.programmersbox.scrcpyviewer.adb.DeviceTracker
+import com.programmersbox.scrcpyviewer.bugreport.BugReportJob
+import com.programmersbox.scrcpyviewer.bugreport.BugReportJobs
+import com.programmersbox.scrcpyviewer.bugreport.BugReportWindows
+import com.programmersbox.scrcpyviewer.bugreport.JobState
+import com.programmersbox.scrcpyviewer.ui.bugreport.CANCELLED_MESSAGE
+import com.programmersbox.scrcpyviewer.ui.bugreport.finishedMessage
+import java.nio.file.Files
+import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -147,6 +160,88 @@ class AppNavigationTest {
         } finally {
             onEdt { driver.scene.close() }
         }
+    }
+
+    @Test
+    fun `the Reports rail item sits between Actions and Settings and shows the Bug reports screen`() = withFakeAppKoin {
+        assertEquals(
+            listOf(TopLevelRoute.Devices, TopLevelRoute.Presets, TopLevelRoute.Actions, TopLevelRoute.Reports, TopLevelRoute.Settings),
+            TopLevelRoute.all,
+        )
+        val navigator = TopLevelNavigator()
+        onEdt {
+            val driver = SceneDriver(ImageComposeScene(1280, 800, Density(1f)) { App(navigator = navigator) })
+            try {
+                driver.frames(10)
+                navigator.select(TopLevelRoute.Reports)
+                driver.frames(40)
+                val texts = driver.texts()
+                assertTrue("Bug reports" in texts, "Reports screen in $texts")
+                assertTrue("Open file…" in texts, "Open file… in $texts")
+            } finally {
+                driver.scene.close()
+            }
+        }
+    }
+
+    @Test
+    fun `report open errors and failed jobs show as snackbars on any tab`() = withFakeAppKoin { koin ->
+        val navigator = TopLevelNavigator()
+        val snackbar = SnackbarHostState()
+        lateinit var driver: SceneDriver
+        onEdt {
+            driver = SceneDriver(ImageComposeScene(1280, 800, Density(1f)) { App(navigator = navigator, snackbar = snackbar) })
+            driver.frames(10)
+        }
+        try {
+            val missing = Files.createTempDirectory("reports").resolve("gone.zip")
+            koin.get<BugReportWindows>().open(missing)
+            assertEquals("gone.zip is no longer there.", awaitSnackbar(driver, snackbar) { it.endsWith("no longer there.") })
+            onEdt {
+                snackbar.currentSnackbarData?.dismiss()
+                driver.frames(5)
+            }
+            // The fake adb can't stream, so the job fails at once as a disconnect.
+            val device = koin.get<DeviceTracker>().devices.value.first { it.serial == "39121FDJH004AB" }
+            koin.get<BugReportJobs>().start(device)
+            awaitSnackbar(driver, snackbar) { it.endsWith("disconnected. The bug report stopped.") }
+        } finally {
+            onEdt { driver.scene.close() }
+        }
+    }
+
+    @Test
+    fun `finished jobs say where the report went or why it failed`() {
+        val done = BugReportJob("s", "Galaxy A15 5G", JobState.Done(Path.of("x.zip")))
+        assertEquals("Saved to Downloads › Scrcpy Vwr › Bug reports", finishedMessage(done))
+        val failed = done.copy(state = JobState.Failed("The phone couldn't make a bug report: x"))
+        assertEquals("The phone couldn't make a bug report: x", finishedMessage(failed))
+        assertEquals("Bug report cancelled. Nothing was saved.", CANCELLED_MESSAGE)
+    }
+
+    private fun awaitSnackbar(driver: SceneDriver, snackbar: SnackbarHostState, match: (String) -> Boolean): String = runBlocking {
+        withTimeout(5_000) {
+            var message: String? = null
+            while (message?.let(match) != true) {
+                delay(20)
+                onEdt {
+                    driver.frame()
+                    message = snackbar.currentSnackbarData?.visuals?.message
+                }
+            }
+            message.orEmpty()
+        }
+    }
+
+    @OptIn(InternalComposeUiApi::class)
+    private fun SceneDriver.texts(): List<String> {
+        val out = mutableListOf<String>()
+        fun walk(node: SemanticsNode) {
+            node.config.getOrNull(SemanticsProperties.Text)?.forEach { out += it.text }
+            node.children.forEach(::walk)
+        }
+        scene.semanticsOwners.forEach { walk(it.unmergedRootSemanticsNode) }
+        return out
     }
 
     @Test

@@ -54,11 +54,14 @@ sealed interface TopLevelRoute : NavKey {
     data object Actions : TopLevelRoute
 
     @Serializable
+    data object Reports : TopLevelRoute
+
+    @Serializable
     data object Settings : TopLevelRoute
 
     companion object {
         /** Rail order. */
-        val all: List<TopLevelRoute> get() = listOf(Devices, Presets, Actions, Settings)
+        val all: List<TopLevelRoute> get() = listOf(Devices, Presets, Actions, Reports, Settings)
     }
 }
 

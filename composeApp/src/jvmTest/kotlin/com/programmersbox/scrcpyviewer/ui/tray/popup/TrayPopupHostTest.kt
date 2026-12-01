@@ -33,6 +33,8 @@ class TrayPopupHostTest {
         assertFalse(closesPopup(TrayAction.ShowPopup))
         assertFalse(closesPopup(TrayAction.Arrange(ArrangeLayout.Grid)))
         assertFalse(closesPopup(TrayAction.KeepTiled(true)))
+        // The bug button's ring shows in the popup, so it stays open.
+        assertFalse(closesPopup(TrayAction.TakeBugReport("a")))
     }
 
     @Test

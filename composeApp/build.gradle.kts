@@ -416,6 +416,14 @@ tasks.matching { it.name == "jvmTest" }.configureEach {
         // SceneDriver); a fork of 25 classes now peaks near 1.4 GB, so this is a safety margin.
         forkEvery = 25
     }
+    // RealReportProbeTest runs every bug report reader over a real report zip; local only, never on CI.
+    project.findProperty("realReport")?.let {
+        systemProperty("scrcpyviewer.realReport", it.toString())
+        // The probe deletes the extracted (personal) text after the run unless -PrealReportKeep is set.
+        if (project.hasProperty("realReportKeep")) systemProperty("scrcpyviewer.realReportKeep", "true")
+        testLogging { showStandardStreams = true }
+        outputs.upToDateWhen { false }
+    }
     if (deviceTests) {
         systemProperty("scrcpyviewer.bundledDir", layout.projectDirectory.dir("bundled").asFile.absolutePath)
         project.findProperty("deviceSerials")?.let { systemProperty("scrcpyviewer.deviceSerials", it.toString()) }

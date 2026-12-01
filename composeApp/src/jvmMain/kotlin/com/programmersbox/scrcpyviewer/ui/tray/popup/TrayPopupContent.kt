@@ -16,7 +16,19 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.TooltipArea
+import androidx.compose.material.icons.outlined.BugReport
+import com.programmersbox.scrcpyviewer.bugreport.BUG_REPORT_SDK_REASON
+import com.programmersbox.scrcpyviewer.bugreport.bugReportSdkTooOld
+import com.programmersbox.scrcpyviewer.ui.bugreport.JobRing
+import com.programmersbox.scrcpyviewer.ui.common.CLOSE_MILLIS
+import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
+import com.programmersbox.scrcpyviewer.ui.common.OPEN_MILLIS
+import com.programmersbox.scrcpyviewer.ui.common.OvershootEasing
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -105,6 +117,8 @@ data class TrayPopupUiState(
     val arrange: ArrangeState? = null,
     val screenshotNote: ScreenshotNote? = null,
     val follow: FollowState = FollowState(),
+    /** Each device's bug report: running (the bug button's ring), or a tray report's failure. */
+    val bugReports: Map<String, PopupBugReport> = emptyMap(),
 )
 
 /** The line under the stage actions after a screenshot. Each screenshot gets a new [id], so a repeat flashes again. */
@@ -289,12 +303,40 @@ private fun StageScreen(thumb: ImageBitmap?, landscape: Boolean, flash: () -> Fl
 private fun Details(device: PopupDevice, state: TrayPopupUiState, sendOpen: Boolean, onEvent: (PopupEvent) -> Unit) {
     val serial = device.serial
     val mirroring = device.status == PopupStatus.Mirroring
+    val report = state.bugReports[serial]
     Column {
-        Text(device.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(
-            serial, style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                device.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            BugReportButton(device, report) { onEvent(PopupEvent.Act(TrayAction.TakeBugReport(serial), serial)) }
+        }
+        // The serial, or the bug report's step while one runs, or why the popup's last one failed. Crossfades when the
+        // kind changes; each kind keeps its last value, so a step moving on doesn't crossfade.
+        val kind = when (report) {
+            null -> 0
+            is PopupBugReport.Running -> 1
+            is PopupBugReport.Failed -> 2
+        }
+        val lastByKind = remember { mutableMapOf<Int, PopupBugReport?>() }
+        lastByKind[kind] = report
+        Crossfade(kind, label = "row subtitle") { k ->
+            when (val shown = if (k == kind) report else lastByKind[k]) {
+                null -> Text(
+                    serial, style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                is PopupBugReport.Running -> Text(
+                    shown.step, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                is PopupBugReport.Failed -> Text(
+                    shown.message, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error,
+                    maxLines = 3, overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
         Spacer(Modifier.height(6.dp))
         Tags(device.status, if (mirroring) roleText(state, serial) else null)
         Spacer(Modifier.height(6.dp))
@@ -315,6 +357,36 @@ private fun Details(device: PopupDevice, state: TrayPopupUiState, sendOpen: Bool
                     note, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(start = 12.dp, top = 2.dp),
                 )
+            }
+        }
+    }
+}
+
+/**
+ * The row's bug button: takes a bug report on [device]. While one runs a ring around it fills with its progress (it
+ * scales in and out; fades under reduce motion) and taps do nothing. Off for a device adb doesn't list as ready, and,
+ * with the reason, for a phone older than Android 7.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun BugReportButton(device: PopupDevice, report: PopupBugReport?, onClick: () -> Unit) {
+    val reduce = LocalReduceMotion.current
+    val tooOld = bugReportSdkTooOld(device.sdk)
+    val running = report as? PopupBugReport.Running
+    // The ring keeps its last value while it leaves.
+    val lastProgress = remember { arrayOfNulls<Float>(1) }
+    if (running != null) lastProgress[0] = running.progress
+    TooltipArea(tooltip = { LabelTooltip(if (tooOld) BUG_REPORT_SDK_REASON else "Take bug report") }) {
+        Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
+            AnimatedVisibility(
+                running != null,
+                enter = if (reduce) fadeIn(tween(150)) else scaleIn(tween(OPEN_MILLIS, easing = OvershootEasing)) + fadeIn(tween(150)),
+                exit = if (reduce) fadeOut(tween(100)) else scaleOut(tween(CLOSE_MILLIS)) + fadeOut(tween(100)),
+            ) {
+                JobRing(running?.progress ?: lastProgress[0], size = 32.dp, stroke = 2.dp, color = MaterialTheme.colorScheme.primary)
+            }
+            IconButton(onClick = onClick, enabled = device.canTakeBugReport && running == null, modifier = Modifier.size(32.dp)) {
+                Icon(Icons.Outlined.BugReport, contentDescription = "Take bug report", Modifier.size(18.dp))
             }
         }
     }

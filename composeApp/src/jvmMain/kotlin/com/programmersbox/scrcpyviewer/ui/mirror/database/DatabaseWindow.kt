@@ -16,10 +16,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.rememberWindowState
+import com.programmersbox.scrcpyviewer.ui.bugreport.isOpenReportKey
 import com.programmersbox.scrcpyviewer.ui.common.systemReducesMotion
 import com.programmersbox.scrcpyviewer.ui.theme.AppTheme
 import com.programmersbox.scrcpyviewer.ui.window.AppWindow
@@ -42,7 +45,14 @@ val DatabaseWindowMinSize = DpSize(360.dp, 360.dp)
  * with that window. It fades in and out like Logcat's window.
  */
 @Composable
-fun DatabaseWindow(controller: DatabaseController, deviceName: String, theme: AppTheme, onShowDebuggableApps: () -> Unit) {
+fun DatabaseWindow(
+    controller: DatabaseController,
+    deviceName: String,
+    theme: AppTheme,
+    /** ⌘⇧O (Ctrl+Shift+O): opens the bug report picker, as in the mirror window. */
+    onOpenReport: () -> Unit = {},
+    onShowDebuggableApps: () -> Unit,
+) {
     val popped = controller.popped
     var up by remember { mutableStateOf(false) }
     if (!popped && !up) return
@@ -58,6 +68,15 @@ fun DatabaseWindow(controller: DatabaseController, deviceName: String, theme: Ap
         visible = shown,
         minSize = DatabaseWindowMinSize,
         reduceMotion = !motion,
+        // ⌘⇧O opens a bug report from here too.
+        onPreviewKeyEvent = { event ->
+            if (isOpenReportKey(event)) {
+                if (event.type == KeyEventType.KeyDown) onOpenReport()
+                true
+            } else {
+                false
+            }
+        },
         titleBar = {
             Text(title, Modifier.fillMaxWidth().padding(horizontal = 8.dp), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         },

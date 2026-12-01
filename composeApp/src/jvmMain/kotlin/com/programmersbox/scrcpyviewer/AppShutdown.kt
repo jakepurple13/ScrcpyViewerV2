@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer
 
+import com.programmersbox.scrcpyviewer.bugreport.BugReportJobs
 import com.programmersbox.scrcpyviewer.media.FfmpegRuns
 import com.programmersbox.scrcpyviewer.telemetry.Telemetry
 import com.programmersbox.scrcpyviewer.telemetry.TelemetryEvent
@@ -24,7 +25,8 @@ import java.lang.management.ManagementFactory
  * call [request]. [run] then stops every network capture ([captures], bounded by [captureTimeoutMs]), closes every
  * mirror session, which waits for their recorders to write the trailer
  * (bounded by [timeoutMs]), waits for running FFmpeg exports to stop and delete their temp files (bounded by
- * [ffmpegTimeoutMs], then forced: [FfmpegRuns.forceCleanup]), plays the main window's quit animation ([animateOut],
+ * [ffmpegTimeoutMs], then forced: [FfmpegRuns.forceCleanup]), stops running bug reports ([stopBugReports]), plays
+ * the main window's quit animation ([animateOut],
  * bounded by [animateTimeoutMs]), tracks `app_closed` and sends queued [telemetry] (bounded by [telemetryTimeoutMs]),
  * then runs [install] on [installDispatcher] and only then calls [exit]. While it waits, [state] says whether a
  * recording is being finished, so the UI can say so instead of freezing silently.
@@ -55,6 +57,11 @@ class AppShutdown(
     /** When this run of the app started, for `app_closed`'s session length; read with [clock]. */
     private val startedAtMs: Long = ManagementFactory.getRuntimeMXBean().startTime,
     private val clock: () -> Long = System::currentTimeMillis,
+    /**
+     * Stops running bug reports: kills their pulls and deletes their partial files ([BugReportJobs.shutdown]). Blocks,
+     * bounded by itself; runs on [installDispatcher] after the FFmpeg cleanup.
+     */
+    private val stopBugReports: () -> Unit = {},
     /** Network captures to stop before the windows close, so the phones' VPNs and root CAs go away with the app. */
     private val captures: CaptureRegistry? = null,
     /** The capture stops are cut off after this long; the companion's own watchdog is the backstop. */
@@ -93,6 +100,11 @@ class AppShutdown(
         if (withTimeoutOrNull(ffmpegTimeoutMs) { ffmpegRuns.awaitIdle() } == null) {
             log.log(System.Logger.Level.WARNING, "FFmpeg still running after $ffmpegTimeoutMs ms, killing it")
             withContext(installDispatcher) { ffmpegRuns.forceCleanup() }
+        }
+        // The app exits through System.exit, so a running bug report's own cleanup never runs: stop it here. It blocks
+        // (about 2 s at most), so off the UI thread.
+        withContext(installDispatcher) {
+            runCatching(stopBugReports).onFailure { log.log(System.Logger.Level.WARNING, "Stopping bug reports failed", it) }
         }
         // Before the quit hook lets go, so a second Cmd+Q during the animation is still caught (and ignored).
         try {

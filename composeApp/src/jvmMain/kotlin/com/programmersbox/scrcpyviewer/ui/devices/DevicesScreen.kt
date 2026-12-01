@@ -111,6 +111,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.adb.Device
 import com.programmersbox.scrcpyviewer.adb.DeviceState
+import com.programmersbox.scrcpyviewer.bugreport.BugReportJob
+import com.programmersbox.scrcpyviewer.ui.bugreport.TAKE_BUG_REPORT_LABEL
+import com.programmersbox.scrcpyviewer.ui.bugreport.TakeBugReportButton
+import com.programmersbox.scrcpyviewer.ui.bugreport.canTakeBugReport
 import com.programmersbox.scrcpyviewer.options.OptionCatalog
 import com.programmersbox.scrcpyviewer.options.OptionGroup
 import com.programmersbox.scrcpyviewer.options.OptionSpec
@@ -167,6 +171,8 @@ internal fun DevicesScreen(
     info: DeviceInfoUiState = DeviceInfoUiState(),
     onInfoActive: (Boolean) -> Unit = {},
     onInfoRetry: () -> Unit = {},
+    reportJobs: Map<String, BugReportJob> = emptyMap(),
+    onTakeBugReport: ((String) -> Unit)? = null,
 ) {
     val pageState by viewModel.state.collectAsStateWithLifecycle()
     val query by viewModel.query.collectAsStateWithLifecycle()
@@ -230,6 +236,8 @@ internal fun DevicesScreen(
                 chooseSdkFolder()?.let { emulatorsViewModel.onEvent(EmulatorEvent.SdkChosen(it.toString())) }
             }
         },
+        reportJobs = reportJobs,
+        onTakeBugReport = onTakeBugReport,
     )
     state.restartConfirm?.let { impact ->
         RestartAdbDialog(impact, onConfirm = viewModel::confirmRestartAdb, onDismiss = viewModel::cancelRestartAdb)
@@ -290,6 +298,10 @@ internal fun DevicesContent(
     motion: Boolean = !LocalReduceMotion.current,
     /** The wall clock the emulators' boot timers read (screenshots pass a fixed one). */
     emulatorNow: () -> Long = System::currentTimeMillis,
+    /** Bug reports being taken, by serial: the detail pane's Take bug report button shows its device's. */
+    reportJobs: Map<String, BugReportJob> = emptyMap(),
+    /** Take bug report on a serial; null shows no button. */
+    onTakeBugReport: ((String) -> Unit)? = null,
 ) {
     val rowActions = RowActions(onOpen = onOpen, onConnectWifi = onConnectWifi, onDisconnect = onDisconnect, canMirror = canMirror)
     // The detail pane's view switch has a motion of its own; an emulator's title change follows this one.
@@ -347,7 +359,10 @@ internal fun DevicesContent(
                                             onSimple = { onAdvanced(false) },
                                             modifier = Modifier.weight(1f).advancedContentMotion(motion),
                                         )
-                                        Footer(shown, onSave, onSaveAsNew, onMirror, onPreset, presetMenuOpen, onConnectWifi, motion)
+                                        Footer(
+                                            shown, onSave, onSaveAsNew, onMirror, onPreset, presetMenuOpen, onConnectWifi, motion,
+                                            reportJob = shown.selectedSerial?.let(reportJobs::get), onTakeBugReport = onTakeBugReport,
+                                        )
                                     }
                                 }
                             } else {
@@ -357,6 +372,8 @@ internal fun DevicesContent(
                                     motion = motion,
                                     avdName = emulators?.avdNames?.get(shown.selectedSerial),
                                     titleMotion = titleMotion,
+                                    reportJob = shown.selectedSerial?.let(reportJobs::get),
+                                    onTakeBugReport = onTakeBugReport,
                                 )
                             }
                         }
@@ -916,6 +933,8 @@ private fun Footer(
     presetMenuOpen: Boolean,
     onConnectWifi: (String) -> Unit,
     motion: ViewSwitchMotion? = null,
+    reportJob: BugReportJob? = null,
+    onTakeBugReport: ((String) -> Unit)? = null,
 ) {
     var naming by rememberSaveable { mutableStateOf(false) }
     var presetOpen by remember { mutableStateOf(presetMenuOpen) }
@@ -968,6 +987,15 @@ private fun Footer(
                     Text("Mirror")
                 }
             })
+            // After Mirror; out of room it folds into More right after Save as new preset. Its tooltip (an old phone's
+            // reason) is left out while the bar only measures it.
+            val selected = state.devices.firstOrNull { it.serial == state.selectedSerial }
+            if (onTakeBugReport != null && selected != null) {
+                val take = { onTakeBugReport(selected.serial) }
+                add(BarItem("bugreport", priority = 4, menuLabel = TAKE_BUG_REPORT_LABEL, onMenuClick = take.takeIf { reportJob != null || canTakeBugReport(selected) }) {
+                    TakeBugReportButton(selected, reportJob, onClick = take, tooltip = !LocalBarProbe.current)
+                })
+            }
         }
         Box(Modifier.padding(top = 10.dp)) {
             PriorityBar(items, Modifier.fillMaxWidth(), gap = 10.dp)

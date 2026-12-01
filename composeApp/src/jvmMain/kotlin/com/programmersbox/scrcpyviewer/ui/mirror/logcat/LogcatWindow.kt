@@ -40,6 +40,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -47,6 +49,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.rememberWindowState
+import com.programmersbox.scrcpyviewer.ui.bugreport.isOpenReportKey
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
 import com.programmersbox.scrcpyviewer.ui.common.systemReducesMotion
 import com.programmersbox.scrcpyviewer.ui.theme.AppTheme
@@ -74,7 +77,13 @@ val LogcatWindowMinSize = DpSize(360.dp, 360.dp)
  * stays composed until that fade has run. Keys go to the panel's own handlers; nothing here reaches the device.
  */
 @Composable
-fun LogcatWindow(controller: LogcatController, deviceName: String, theme: AppTheme) {
+fun LogcatWindow(
+    controller: LogcatController,
+    deviceName: String,
+    theme: AppTheme,
+    /** ⌘⇧O (Ctrl+Shift+O): opens the bug report picker, as in the mirror window. */
+    onOpenReport: () -> Unit = {},
+) {
     val popped = controller.popped
     // A window is up: from its first composition until its closing fade has run.
     var up by remember { mutableStateOf(false) }
@@ -93,6 +102,15 @@ fun LogcatWindow(controller: LogcatController, deviceName: String, theme: AppThe
         alwaysOnTop = controller.alwaysOnTop,
         minSize = LogcatWindowMinSize,
         reduceMotion = !motion,
+        // ⌘⇧O opens a bug report from here too.
+        onPreviewKeyEvent = { event ->
+            if (isOpenReportKey(event)) {
+                if (event.type == KeyEventType.KeyDown) onOpenReport()
+                true
+            } else {
+                false
+            }
+        },
         titleBar = { LogcatTitleBar("Logcat · $deviceName", controller, motion) },
     ) {
         val window = nucleusWindow
