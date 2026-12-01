@@ -1,6 +1,6 @@
 ---
 name: scrcpy-vwr-actions
-description: Create or edit Scrcpy Vwr custom quick actions (toggles and run-once adb shell commands) and add them to the running app. Use when the user asks to make, add, write, change, or edit a Scrcpy Vwr action, quick action, toggle, or shell shortcut for the mirror window, such as "make a Scrcpy Vwr toggle for Bluetooth", "add a quick action", or "edit my Scrcpy Vwr action".
+description: Create or edit Scrcpy Vwr custom quick actions (toggles and run-once adb shell commands) and add them to the running app. Use when the user asks to make, add, write, change, or edit a Scrcpy Vwr action, quick action, toggle, or shell shortcut for the mirror window, such as "make a Scrcpy Vwr toggle for Bluetooth", "add a quick action", or "edit my Scrcpy Vwr action". Also use it to debug an Android app's network requests (HTTP, websockets, MQTT, DNS) captured by Scrcpy Vwr through its `scrcpy-vwr` MCP server, such as "why does the login request fail?" or "watch the MQTT topic".
 metadata:
   scrcpy-vwr-skill-version: {{SKILL_VERSION}}
 ---
@@ -155,3 +155,50 @@ You cannot delete actions. When the user wants one removed, tell them to delete 
 - You wrote only to the inbox folder, never to the actions file.
 - The inbox file is gone (accepted), or you fixed the reason in its `.error.txt`.
 - Tell the user what each action does and how you tested it (or that you did not).
+
+## Debug network requests
+
+Use this when the user wants to see or debug what an app on a mirrored phone sends over the network: a failing
+or slow request, a wrong header or body, websocket or MQTT messages, DNS lookups. Scrcpy Vwr captures the traffic
+and serves it through its local MCP server, `scrcpy-vwr` (the user adds it in Scrcpy Vwr: **Settings › AI ›
+Connect a tool**). If you have no `scrcpy-vwr` tools, ask the user to turn on agent access there, press **Add to
+an AI tool**, and restart you.
+
+Tools:
+
+| Tool | What it does |
+|------|--------------|
+| `list_devices` | Phones, their serials, whether a mirror window is open, capture state. Start here. |
+| `capture_status` | One phone's capture: state, mode, watched apps, counts, notices. |
+| `apps_seen` | Apps with captured requests, most first. |
+| `list_requests` | Requests newest first, paged (`cursor`); filters: `apps`, `kinds`, `text`, `method`, `status_min`, `status_max`, `errors_only`, `since`, `since_id`. |
+| `get_request` | One request in full: headers, bodies, timing, websocket/MQTT messages, DNS answers. |
+| `wait_for_request` | Waits (up to 120 s) for the next request matching the filters. A timeout is a normal result. |
+| `export_curl`, `export_mosquitto_pub` | A command that repeats an HTTP request or MQTT publish. |
+| `start_capture`, `stop_capture`, `set_apps`, `set_mode` | Control: which apps are watched, `picked` or `all`. |
+| `clear_capture`, `save_har` | Delete your apps' rows; save a HAR file to Downloads. |
+
+Typical flows:
+
+- **Find a failing request.** `list_devices`, then `list_requests` with `errors_only: true` (add `apps` or
+  `text` to narrow it), then `get_request` on the row's id. Explain the status, the response body and the headers
+  that matter.
+- **Catch a request as it happens.** `start_capture` with the app's package, ask the user to do the action on the
+  phone (or do it yourself if you can), and call `wait_for_request` with a `text` or `method` filter. Then
+  `get_request`. Call `stop_capture` when you are done.
+- **Watch an MQTT topic.** `start_capture` for the app, then `wait_for_request` with `kinds: ["mqtt"]` and the
+  topic as `text`; `get_request` pages the messages. `export_mosquitto_pub` repeats a publish.
+
+Rules:
+
+- Capture needs the phone's mirror window open in Scrcpy Vwr. If it is closed, ask the user to open it.
+- Never install, update or uninstall the companion app (Scrcpy Vwr Capture) yourself, and never ask the user to
+  install it from you: when a tool says it is missing or old, tell the user to press **Install** or **Update** in
+  the mirror window's **Network** tab.
+- Control tools follow the user's choice in **Settings › AI**: **Off** refuses them (tell the user; don't
+  retry); **Ask me** shows the user a prompt in the mirror window and waits up to 60 s (if they say no, don't
+  retry for a minute); **Allow** needs no prompt. Watching every app also needs **Watch every app**, and
+  `clear_capture` and `save_har` need **Clear and save captures**.
+- Your apps go into your own watch list. The user's views never change, and `stop_capture` only lets go of yours.
+- Secrets (Authorization, cookies, tokens in query strings) are masked as `•••`. Don't ask the user to turn
+  masking off unless they offer; never repeat a secret they show you.

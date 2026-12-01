@@ -183,6 +183,21 @@ class AgentAccessSettingsTest {
     }
 
     @Test
+    fun removeFromToolUsesTheRealInstallerInATempHome() {
+        val installer = com.programmersbox.scrcpyviewer.actions.AgentConfigInstaller(dir.resolve("home"))
+        val vm = vm(FakeAccess(installer))
+        vm.setAgentEnabled(true)
+        vm.addAgentToTools()
+        vm.state.await { it.agent.addResult != null }
+        vm.dismissAgentAddResult()
+        assertTrue(vm.state.await { it.agent.tools.all { r -> r.status == AgentConfigStatus.Added } }.agent.tools.isNotEmpty())
+        vm.removeAgentFromTool(AiTool.Codex)
+        val s = vm.state.await { it.agent.tools.first { r -> r.tool == AiTool.Codex }.status == AgentConfigStatus.NotAdded }
+        assertEquals(AgentConfigStatus.Added, s.agent.tools.first { it.tool == AiTool.Claude }.status)
+        assertNull(s.agent.addResult)
+    }
+
+    @Test
     fun statusCopy() {
         assertEquals("Off", agentStatusText(false, ServerState.Listening(1, false), 0, 47321))
         assertEquals("Listening on 127.0.0.1:47321 · 2 tools connected", agentStatusText(true, ServerState.Listening(47321, false), 2, 47321))

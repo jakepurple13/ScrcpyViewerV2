@@ -294,6 +294,17 @@ class SettingsViewModel(
         }
     }
 
+    /** Takes the server out of [tool]'s settings; a failure shows in the result dialog. */
+    fun removeAgentFromTool(tool: AiTool) {
+        val s = appSettings.settings.value.agent
+        val port = (agent.state.value as? ServerState.Listening)?.port ?: s.port
+        viewModelScope.launch {
+            val error = withContext(Dispatchers.IO) { agent.configs.remove(tool).exceptionOrNull()?.let { it.message ?: "Failed" } }
+            refreshAgentTools(port, s.key)
+            if (error != null) agentAddResult.value = listOf(tool.label to error)
+        }
+    }
+
     fun dismissAgentAddResult() {
         agentAddResult.value = null
     }

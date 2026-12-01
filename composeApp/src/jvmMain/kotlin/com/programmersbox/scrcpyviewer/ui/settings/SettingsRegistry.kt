@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import com.programmersbox.scrcpyviewer.ui.common.ControlSize
 import com.programmersbox.scrcpyviewer.APP_VERSION
 import com.programmersbox.scrcpyviewer.Os
+import com.programmersbox.scrcpyviewer.actions.AiTool
 import com.programmersbox.scrcpyviewer.actions.SkillTarget
 import com.programmersbox.scrcpyviewer.ui.theme.CustomNeon
 import com.programmersbox.scrcpyviewer.ui.theme.CustomPalette
@@ -91,6 +92,7 @@ class SettingsActions(
     val onAgentNewKey: () -> Unit = {},
     val onAgentDisconnectAll: () -> Unit = {},
     val onAgentAddToTools: () -> Unit = {},
+    val onAgentRemoveFromTool: (AiTool) -> Unit = {},
     val onAgentDismissAdd: () -> Unit = {},
     val onSelectCategory: (SettingsCategoryId) -> Unit = {},
     val onQuery: (String) -> Unit = {},

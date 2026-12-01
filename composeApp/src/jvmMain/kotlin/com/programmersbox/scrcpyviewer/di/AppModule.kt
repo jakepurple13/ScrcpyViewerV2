@@ -5,6 +5,7 @@ import com.programmersbox.scrcpyviewer.AppDataDir
 import com.programmersbox.scrcpyviewer.Os
 import com.programmersbox.scrcpyviewer.actions.ActionInbox
 import com.programmersbox.scrcpyviewer.actions.ActionStore
+import com.programmersbox.scrcpyviewer.actions.AgentConfigInstaller
 import com.programmersbox.scrcpyviewer.actions.AiSkillInstaller
 import com.programmersbox.scrcpyviewer.adb.AdbClient
 import com.programmersbox.scrcpyviewer.agent.AgentActivity
@@ -12,7 +13,6 @@ import com.programmersbox.scrcpyviewer.agent.AgentServer
 import com.programmersbox.scrcpyviewer.agent.AgentAccess
 import com.programmersbox.scrcpyviewer.agent.AgentToolConfigs
 import com.programmersbox.scrcpyviewer.agent.AppAgentAccess
-import com.programmersbox.scrcpyviewer.agent.StubAgentToolConfigs
 import com.programmersbox.scrcpyviewer.agent.AgentCaptures
 import com.programmersbox.scrcpyviewer.agent.AgentTools
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl
@@ -393,9 +393,9 @@ class AgentModule {
     fun agentTools(captures: AgentCaptures, gate: PermissionGate, registry: CaptureRegistry, settings: AppSettings): AgentTools =
         AgentToolsImpl(captures, gate, registry, { settings.settings.value.agent }, APP_VERSION)
 
-    /** Connect a tool: a stub until the installer lands (Task 7 swaps the implementation). */
+    /** Connect a tool: writes the server into each AI tool's user settings under the home folder. */
     @Singleton
-    fun agentToolConfigs(): AgentToolConfigs = StubAgentToolConfigs
+    fun agentToolConfigs(): AgentToolConfigs = AgentConfigInstaller(Path.of(System.getProperty("user.home")))
 
     /** What Settings › AI shows of the agent server. */
     @Singleton

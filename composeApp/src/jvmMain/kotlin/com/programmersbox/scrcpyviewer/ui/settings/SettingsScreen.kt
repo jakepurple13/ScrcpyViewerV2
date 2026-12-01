@@ -118,6 +118,7 @@ fun SettingsScreen(
         onAgentNewKey = viewModel::newAgentKey,
         onAgentDisconnectAll = viewModel::disconnectAgents,
         onAgentAddToTools = viewModel::addAgentToTools,
+        onAgentRemoveFromTool = viewModel::removeAgentFromTool,
         onAgentDismissAdd = viewModel::dismissAgentAddResult,
         onSelectCategory = viewModel::selectCategory,
         onQuery = viewModel::setQuery,

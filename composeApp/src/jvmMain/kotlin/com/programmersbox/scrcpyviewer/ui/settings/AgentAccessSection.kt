@@ -307,10 +307,15 @@ private fun ConnectTools(b: SettingsBindings) {
             },
             control = {
                 val scheme = MaterialTheme.colorScheme
-                when (row.status) {
-                    AgentConfigStatus.Added -> Pill(agentToolBadge(row.status), scheme.primaryContainer, scheme.onPrimaryContainer)
-                    AgentConfigStatus.NeedsUpdate -> Pill(agentToolBadge(row.status), scheme.errorContainer, scheme.onErrorContainer)
-                    AgentConfigStatus.NotAdded -> Pill(agentToolBadge(row.status), scheme.surfaceVariant, scheme.onSurfaceVariant)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    when (row.status) {
+                        AgentConfigStatus.Added -> Pill(agentToolBadge(row.status), scheme.primaryContainer, scheme.onPrimaryContainer)
+                        AgentConfigStatus.NeedsUpdate -> Pill(agentToolBadge(row.status), scheme.errorContainer, scheme.onErrorContainer)
+                        AgentConfigStatus.NotAdded -> Pill(agentToolBadge(row.status), scheme.surfaceVariant, scheme.onSurfaceVariant)
+                    }
+                    if (row.status != AgentConfigStatus.NotAdded) {
+                        TextButton(onClick = { b.actions.onAgentRemoveFromTool(row.tool) }) { Text("Remove", maxLines = 1) }
+                    }
                 }
             },
             modifier = Modifier.fillMaxWidth(),
