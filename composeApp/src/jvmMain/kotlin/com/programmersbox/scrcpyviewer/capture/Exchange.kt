@@ -19,7 +19,7 @@ enum class Kind {
      */
     Tcp,
 
-    /** An MQTT connection (full tunnel); relayed like [Tcp] until the MQTT decoder records its packets. */
+    /** An MQTT connection (full tunnel): its decoded packets are in [Exchange.mqtt]. */
     Mqtt,
 
     /**
@@ -86,6 +86,15 @@ data class Exchange(
     val udp: UdpStats? = null,
     /** Question and answer; set on [Kind.Dns] exchanges only. */
     val dns: DnsInfo? = null,
+    /**
+     * Decoded MQTT packets of a [Kind.Mqtt] exchange, or of a [Kind.WebSocket] one speaking MQTT: the last
+     * [MaxMqttPackets] (and at most [MaxMqttBytes] of them), oldest first.
+     */
+    val mqtt: List<MqttPacket> = emptyList(),
+    /** Memory [mqtt] holds, in bytes (payloads and text); counts toward the Network tab's body budget. */
+    val mqttBytes: Long = 0,
+    /** MQTT packets dropped from the front of [mqtt] to stay within its caps. */
+    val mqttDropped: Long = 0,
 )
 
 /** Most websocket messages one exchange keeps; later ones are dropped from the capture (not from the connection). */
@@ -96,6 +105,12 @@ const val MaxWsMessages = 5_000
  * dropped from the capture, like past [MaxWsMessages]: a busy socket can't hold 5,000 × 64 KB.
  */
 const val MaxWsTextBytes = 16L * 1024 * 1024
+
+/** Most MQTT packets one exchange keeps; older ones are dropped from the capture (not from the connection). */
+const val MaxMqttPackets = 5_000
+
+/** Most memory one exchange's kept MQTT packets may hold ([MqttPacket.heldBytes]); older packets are dropped past it. */
+const val MaxMqttBytes = 16L * 1024 * 1024
 
 /**
  * Mutable state behind one [Exchange]. [emit] snapshots and reports it; emits for one exchange are serialized, so
@@ -128,6 +143,13 @@ internal class ExchangeRecorder(
     private var messageCount = 0
     private var textBytes = 0L
 
+    /** Live MQTT packets are slots [mqttStart, mqttStart + mqttCount); a full array is copied into a new one, never reused. */
+    private var mqttSlots: Array<MqttPacket?> = arrayOfNulls(0)
+    private var mqttStart = 0
+    private var mqttCount = 0
+    private var mqttBytes = 0L
+    private var mqttDropped = 0L
+
     fun sinceStartMs(): Long = (System.nanoTime() - startNanos) / 1_000_000
 
     /** Applies [change] and reports the result. Ignored once [finish] has run. */
@@ -151,6 +173,33 @@ internal class ExchangeRecorder(
         report()
     }
 
+    /**
+     * Appends [p], first dropping the oldest packets while [MaxMqttPackets] are kept or [MaxMqttBytes] would be
+     * passed. Earlier snapshots keep their packets.
+     */
+    fun addMqtt(p: MqttPacket) = synchronized(this) {
+        if (finished) return
+        val cost = p.heldBytes
+        while (mqttCount > 0 && (mqttCount >= MaxMqttPackets || mqttBytes + cost > MaxMqttBytes)) {
+            mqttBytes -= mqttSlots[mqttStart]!!.heldBytes
+            mqttStart++
+            mqttCount--
+            mqttDropped++
+        }
+        if (mqttStart + mqttCount == mqttSlots.size) {
+            val grown = arrayOfNulls<MqttPacket>(minOf(2 * MaxMqttPackets, maxOf(64, mqttCount * 2)))
+            System.arraycopy(mqttSlots, mqttStart, grown, 0, mqttCount)
+            mqttSlots = grown
+            mqttStart = 0
+        }
+        mqttSlots[mqttStart + mqttCount++] = p
+        mqttBytes += cost
+        snapshot = snapshot.copy(
+            mqtt = SlotsView(mqttSlots, mqttStart, mqttCount), mqttBytes = mqttBytes, mqttDropped = mqttDropped,
+        )
+        report()
+    }
+
     /** Sets [Timing.totalMs] (and [error], unless one is already set) and reports for the last time. */
     fun finish(error: String? = null, change: (Exchange) -> Exchange = { it }) = synchronized(this) {
         if (finished) return
@@ -171,6 +220,14 @@ internal class ExchangeRecorder(
         override fun get(index: Int): WsMessage {
             if (index !in 0 until size) throw IndexOutOfBoundsException("$index of $size")
             return slots[index]!!
+        }
+    }
+
+    /** Slots [start, start + size) of [slots], which are written before the view is made and never again. */
+    private class SlotsView<T : Any>(private val slots: Array<T?>, private val start: Int, override val size: Int) : AbstractList<T>() {
+        override fun get(index: Int): T {
+            if (index !in 0 until size) throw IndexOutOfBoundsException("$index of $size")
+            return slots[start + index]!!
         }
     }
 

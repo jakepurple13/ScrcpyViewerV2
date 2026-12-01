@@ -362,6 +362,27 @@ class NetworkControllerTest {
     }
 
     @Test
+    fun mqttPacketsCountTowardTheBodyBudget() = runTest {
+        val r = rig(bodyBudget = 20_000)
+        r.controller.sheet.app = app("com.a")
+        r.controller.start()
+        advanceUntilIdle()
+        val p = com.programmersbox.scrcpyviewer.capture.MqttPacket(
+            type = com.programmersbox.scrcpyviewer.capture.MqttType.Pingreq, outgoing = true, at = 0,
+        )
+        fun conn(id: Long) = exchange(id, 10_001, url = "mqtt://broker:1883", kind = Kind.Mqtt)
+            .copy(mqtt = List(2) { p }, mqttBytes = 16_000)
+        r.emit(conn(1))
+        flush()
+        assertTrue(r.controller.droppedBodies.isEmpty())
+        r.emit(conn(2))
+        flush()
+        assertEquals(setOf(1L), r.controller.droppedBodies)
+        assertTrue(r.controller.exchange(1)!!.mqtt.isEmpty())
+        assertEquals(2, r.controller.exchange(2)!!.mqtt.size)
+    }
+
+    @Test
     fun clearInterceptsPassedThroughHostsAgain() = runTest {
         val r = rig()
         r.controller.sheet.app = app("com.a")

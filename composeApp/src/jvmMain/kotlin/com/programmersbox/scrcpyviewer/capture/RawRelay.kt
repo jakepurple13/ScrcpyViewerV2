@@ -25,15 +25,10 @@ internal class TcpFlow(
     val tls: Boolean,
 )
 
-/** Relays MQTT flows. Task 7's decoder implements it; until then [PassThroughMqtt] relays them raw. */
+/** Relays MQTT flows ([MqttRelay]). */
 internal fun interface MqttHandler {
     /** Relays [flow] until either side ends; returns when done. */
     fun relay(flow: TcpFlow)
-}
-
-/** Relays an MQTT flow unchanged and records it as a [Kind.Mqtt] exchange with [RawRelay]'s byte capture. */
-internal class PassThroughMqtt(private val raw: RawRelay) : MqttHandler {
-    override fun relay(flow: TcpFlow) = raw.relay(flow, Kind.Mqtt)
 }
 
 /**

@@ -297,10 +297,17 @@ internal class HttpSession(
         val extensions = response.header("Sec-WebSocket-Extensions").orEmpty()
         val deflate = extensions.contains("permessage-deflate", ignoreCase = true)
         val clock = System::currentTimeMillis
+        // MQTT over websocket (`mqtt`, or `mqttv3.1` for 3.1): binary message payloads are MQTT packets.
+        val mqtt = if (websocket && response.header("Sec-WebSocket-Protocol")?.trim()?.startsWith("mqtt", ignoreCase = true) == true) {
+            mqttTaps(rec)
+        } else {
+            null
+        }
         val outTap = if (websocket) {
             WsTap(
                 outgoing = true, clock = clock,
                 noContextTakeover = deflate && extensions.contains("client_no_context_takeover", ignoreCase = true),
+                onBinary = mqtt?.let { it::feedUp },
                 onMessage = rec::addMessage,
             )
         } else {
@@ -310,6 +317,7 @@ internal class HttpSession(
             WsTap(
                 outgoing = false, clock = clock,
                 noContextTakeover = deflate && extensions.contains("server_no_context_takeover", ignoreCase = true),
+                onBinary = mqtt?.let { it::feedDown },
                 onMessage = rec::addMessage,
             )
         } else {

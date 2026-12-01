@@ -695,7 +695,7 @@ class NetworkController(
             return
         }
         s.exchange = e
-        val held = (e.requestBody?.heldBytes ?: 0L) + (e.responseBody?.heldBytes ?: 0L) + e.wsTextBytes
+        val held = (e.requestBody?.heldBytes ?: 0L) + (e.responseBody?.heldBytes ?: 0L) + e.wsTextBytes + e.mqttBytes
         bodyTotal += held - s.bodyBytes
         s.bodyBytes = held
     }
@@ -722,7 +722,7 @@ class NetworkController(
     }
 
     private fun Exchange.withoutBodies() =
-        copy(requestBody = null, responseBody = null, wsMessages = emptyList(), wsTextBytes = 0)
+        copy(requestBody = null, responseBody = null, wsMessages = emptyList(), wsTextBytes = 0, mqtt = emptyList(), mqttBytes = 0)
 
     private fun refreshViews() {
         (listOf(sheet) + windows).forEach { v -> if (!v.paused) v.appRows = rowsFor(v.app) }
@@ -737,7 +737,7 @@ class NetworkController(
         /** Exchanges kept per device. */
         const val CAPACITY = 5_000
 
-        /** Memory all stored request and response bodies and websocket message text of one device may hold. */
+        /** Memory all stored request and response bodies, websocket message text and MQTT packets of one device may hold. */
         const val BODY_BUDGET = 256L * 1024 * 1024
 
         /** The longest exchanges wait before the views show them. */

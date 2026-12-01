@@ -47,7 +47,7 @@ internal class FlowRouter(
     private val serial: String,
     private val emulatorHostAccess: Boolean = false,
     private val raw: RawRelay = RawRelay(proxy),
-    private val mqtt: MqttHandler = PassThroughMqtt(raw),
+    private val mqtt: MqttHandler = MqttRelay(proxy),
     private val sniffMs: Int = SniffMs,
     private val resolver: () -> InetAddress? = ::computerResolver,
     /** This device's DNS answers, which name TCP and UDP flows whose header has none. */

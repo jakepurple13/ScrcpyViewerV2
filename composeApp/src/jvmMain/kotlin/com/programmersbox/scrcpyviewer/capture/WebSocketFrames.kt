@@ -33,11 +33,16 @@ data class WsMessage(
  *
  * Set [noContextTakeover] when the handshake negotiated `*_no_context_takeover` for this direction; the inflater
  * is then reset after each message. Otherwise the inflater is kept across messages.
+ *
+ * [onBinary], when set, gets every binary message's payload bytes (unmasked, and inflated when compressed) as they
+ * arrive, in order, as one stream across frames and messages: MQTT over websocket is decoded from it. The array it
+ * is passed is reused; read it before returning.
  */
 class WsTap(
     private val outgoing: Boolean,
     private val clock: () -> Long,
     private val noContextTakeover: Boolean = false,
+    private val onBinary: ((ByteArray, Int, Int) -> Unit)? = null,
     private val onMessage: (WsMessage) -> Unit,
 ) {
     companion object {
@@ -168,7 +173,17 @@ class WsTap(
             }
             return
         }
-        if (msgOpcode == 2) return
+        if (msgOpcode == 2) {
+            val sink = onBinary ?: return
+            var k = 0
+            while (k < n) {
+                val c = minOf(scratch.size, n - k)
+                for (j in 0 until c) scratch[j] = unmask(bytes[off + k + j], framePos + k + j).toByte()
+                binary(sink, scratch, c)
+                k += c
+            }
+            return
+        }
         val room = MaxTextBytes - msgBytes.size()
         for (k in 0 until minOf(room, n)) msgBytes.write(unmask(bytes[off + k], framePos + k))
     }
@@ -214,6 +229,8 @@ class WsTap(
                 if (msgOpcode == 1) {
                     val room = MaxTextBytes - msgBytes.size()
                     if (room > 0) msgBytes.write(inflated, 0, minOf(room, got))
+                } else if (msgOpcode == 2) {
+                    onBinary?.let { binary(it, inflated, got) }
                 }
             }
         } catch (_: Exception) {
@@ -225,6 +242,13 @@ class WsTap(
     fun close() {
         inert = true
         inflater.end()
+    }
+
+    private fun binary(sink: (ByteArray, Int, Int) -> Unit, b: ByteArray, n: Int) {
+        try {
+            sink(b, 0, n)
+        } catch (_: Throwable) {
+        }
     }
 
     private fun emit(m: WsMessage) {

@@ -38,4 +38,36 @@ class ExchangeRecorderTest {
         assertEquals(4, last.wsMessages.size)
         assertTrue(last.wsTextBytes <= MaxWsTextBytes, "${last.wsTextBytes}")
     }
+
+    private fun mqtt(n: Int, payload: Int = 0) = MqttPacket(
+        type = MqttType.Publish, outgoing = false, at = n.toLong(), topic = "t",
+        payload = BodyTap(payload).also { it.append(ByteArray(payload), 0, payload) },
+    )
+
+    @Test
+    fun mqttKeepsTheLastPacketsAndCountsTheDropped() {
+        val mrec = ExchangeRecorder(2, 10_001, "MQTT", "mqtt://b:1883", "b", Kind.Mqtt) { reports += it }
+        mrec.addMqtt(mqtt(0))
+        val first = reports.last()
+        repeat(MaxMqttPackets + 10) { mrec.addMqtt(mqtt(it + 1)) }
+        val last = reports.last()
+        assertEquals(listOf(0L), first.mqtt.map { it.at }, "earlier snapshots keep their packets")
+        assertEquals(MaxMqttPackets, last.mqtt.size)
+        assertEquals(11L, last.mqttDropped)
+        assertEquals(11L, last.mqtt.first().at)
+        assertEquals((MaxMqttPackets + 10).toLong(), last.mqtt.last().at)
+        assertEquals(last.mqtt.sumOf { it.heldBytes }, last.mqttBytes)
+    }
+
+    @Test
+    fun mqttHoldsAtMostItsByteBudget() {
+        val mrec = ExchangeRecorder(3, 10_001, "MQTT", "mqtt://b:1883", "b", Kind.Mqtt) { reports += it }
+        val big = (MaxMqttBytes / 4).toInt()
+        repeat(6) { mrec.addMqtt(mqtt(it, big)) }
+        val last = reports.last()
+        assertEquals(3, last.mqtt.size)
+        assertEquals(listOf(3L, 4L, 5L), last.mqtt.map { it.at })
+        assertEquals(3L, last.mqttDropped)
+        assertTrue(last.mqttBytes <= MaxMqttBytes)
+    }
 }

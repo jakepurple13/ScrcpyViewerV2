@@ -320,7 +320,7 @@ class FlowRouterTest {
         tls.startHandshake()
         closers += tls
         assertEquals("mqtt", tls.applicationProtocol)
-        val connect = byteArrayOf(0x10, 0x0c, 0, 4, 'M'.code.toByte(), 'Q'.code.toByte(), 'T'.code.toByte(), 'T'.code.toByte(), 5, 2, 0, 60, 0, 0)
+        val connect = byteArrayOf(0x10, 0x0d, 0, 4, 'M'.code.toByte(), 'Q'.code.toByte(), 'T'.code.toByte(), 'T'.code.toByte(), 5, 2, 0, 60, 0, 0, 0)
         tls.outputStream.write(connect)
         val back = ByteArray(connect.size)
         java.io.DataInputStream(tls.inputStream).readFully(back)
@@ -418,5 +418,293 @@ class FlowRouterTest {
         assertEquals(EmulatorMapping.None, emulatorMapping("R5CX", true, hostLoopback, 8080) { resolver })
         assertEquals(EmulatorMapping.None, emulatorMapping("R5CX", true, emulatorDns, 53) { resolver })
         assertEquals(EmulatorMapping.None, emulatorMapping("emulator-5554", true, InetAddress.getByName("10.0.2.15"), 53) { resolver })
+    }
+
+    // ---- MQTT ----
+
+    /** Reads one whole MQTT packet (fixed header included); null at end of stream. */
+    private fun readMqtt(input: java.io.InputStream): ByteArray? {
+        val first = input.read()
+        if (first < 0) return null
+        val out = ByteArrayOutputStream()
+        out.write(first)
+        var len = 0
+        var shift = 0
+        while (true) {
+            val b = input.read()
+            if (b < 0) return null
+            out.write(b)
+            len = len or ((b and 0x7f) shl shift)
+            shift += 7
+            if (b and 0x80 == 0) break
+        }
+        val body = ByteArray(len)
+        java.io.DataInputStream(input).readFully(body)
+        out.write(body)
+        return out.toByteArray()
+    }
+
+    private fun varintSize(p: ByteArray): Int {
+        var n = 1
+        while (p[n].toInt() and 0x80 != 0) n++
+        return n
+    }
+
+    /**
+     * A tiny MQTT 3.1.1 broker for one client: CONNACK to CONNECT, SUBACK (granting what was asked), PUBLISH echoed
+     * back (with a PUBACK first for QoS 1), PINGRESP; ends on DISCONNECT. Everything it reads goes to [received].
+     */
+    private fun broker(s: Socket, received: ByteArrayOutputStream) {
+        val input = BufferedInputStream(s.getInputStream())
+        val out = s.getOutputStream()
+        while (true) {
+            val p = readMqtt(input) ?: break
+            synchronized(received) { received.write(p) }
+            val body = p.copyOfRange(1 + varintSize(p), p.size)
+            when ((p[0].toInt() and 0xff) ushr 4) {
+                1 -> out.write(Mq.bytes(0x20, 2, 0, 0))
+                3 -> {
+                    val qos = (p[0].toInt() shr 1) and 3
+                    if (qos == 1) {
+                        val topicLen = ((body[0].toInt() and 0xff) shl 8) or (body[1].toInt() and 0xff)
+                        out.write(Mq.packet(0x40, body.copyOfRange(2 + topicLen, 4 + topicLen)))
+                    }
+                    out.write(p)
+                }
+                8 -> {
+                    var i = 2
+                    val codes = ByteArrayOutputStream()
+                    while (i < body.size) {
+                        val n = ((body[i].toInt() and 0xff) shl 8) or (body[i + 1].toInt() and 0xff)
+                        i += 2 + n
+                        codes.write(body[i].toInt() and 3)
+                        i++
+                    }
+                    out.write(Mq.packet(0x90, body.copyOfRange(0, 2) + codes.toByteArray()))
+                }
+                12 -> out.write(Mq.bytes(0xD0, 0))
+                14 -> break
+            }
+            out.flush()
+        }
+    }
+
+    /** The client side of a short MQTT session over [input]/[output]; returns every byte the client sent. */
+    private fun mqttSession(input: java.io.InputStream, output: java.io.OutputStream): ByteArray {
+        val sent = ByteArrayOutputStream()
+        fun send(b: ByteArray) {
+            sent.write(b)
+            output.write(b)
+            output.flush()
+        }
+        fun expect(type: Int): ByteArray {
+            val p = assertNotNull(readMqtt(input))
+            assertEquals(type, (p[0].toInt() and 0xff) ushr 4)
+            return p
+        }
+        send(Mq.connect(level = 4, clientId = "phone-1", username = "alice", password = "s3cret"))
+        expect(2)
+        send(Mq.packet(0x82, Mq.u16(1) + Mq.str("sensors/#") + Mq.bytes(1)))
+        expect(9)
+        val publish = Mq.publish("sensors/temp", "21.5".toByteArray(), qos = 1, retain = true, packetId = 5)
+        send(publish)
+        expect(4)
+        assertContentEquals(publish, expect(3))
+        send(Mq.bytes(0xC0, 0))
+        expect(13)
+        send(Mq.bytes(0xE0, 0))
+        return sent.toByteArray()
+    }
+
+    private fun assertMqttSession(e: Exchange) {
+        val types = e.mqtt.map { (if (it.outgoing) ">" else "<") + it.type.name }
+        assertEquals(
+            listOf(">Connect", "<Connack", ">Subscribe", "<Suback", ">Publish", "<Puback", "<Publish", ">Pingreq", "<Pingresp", ">Disconnect"),
+            types,
+        )
+        val connect = e.mqtt.first().connect!!
+        assertEquals("phone-1", connect.clientId)
+        assertEquals("alice", connect.username)
+        assertEquals("•••", connect.password)
+        assertEquals(60, connect.keepAlive)
+        assertTrue(e.mqtt.none { it.toString().contains("s3cret") })
+        val pub = e.mqtt.first { it.type == MqttType.Publish && it.outgoing }
+        assertEquals("sensors/temp", pub.topic)
+        assertEquals(1, pub.qos)
+        assertEquals(true, pub.retain)
+        assertEquals(5, pub.packetId)
+        assertEquals("21.5", String(pub.payload!!.bytes))
+        assertEquals(listOf(1), e.mqtt.first { it.type == MqttType.Suback }.reasonCodes)
+        assertEquals(e.mqtt.sumOf { it.heldBytes }, e.mqttBytes)
+        assertNull(e.note)
+    }
+
+    @Test
+    fun mqttIsRelayedByteForByteAndDecoded() {
+        val received = ByteArrayOutputStream()
+        val (port, _) = server { broker(it, received) }
+        val (app, ack) = open(router(), header(dst(port, name = "broker.test")))
+        assertEquals(RelayAck.Ok, ack)
+        val sent = mqttSession(app.getInputStream(), app.getOutputStream())
+        val e = waitForExchange("mqtt session") { it.kind == Kind.Mqtt && done(it) }
+        assertEquals("mqtt://broker.test:$port", e.url)
+        assertEquals("MQTT", e.method)
+        assertMqttSession(e)
+        assertContentEquals(sent, synchronized(received) { received.toByteArray() }, "the broker got the app's bytes unchanged")
+        assertEquals(sent.size.toLong(), e.bytesUp)
+        assertTrue(e.bytesDown > 0)
+        app.close()
+    }
+
+    @Test
+    fun mqttOverTlsWithAlpnMqttIsDecoded() {
+        val server = originCa.serverContext("localhost").serverSocketFactory.createServerSocket(0, 5, loopback) as javax.net.ssl.SSLServerSocket
+        server.sslParameters = server.sslParameters.apply { applicationProtocols = arrayOf("mqtt") }
+        closers += server
+        val received = ByteArrayOutputStream()
+        thread(isDaemon = true) {
+            val s = server.accept() as SSLSocket
+            closers += s
+            runCatching { broker(s, received) }
+            runCatching { s.close() }
+        }
+        val (app, ack) = open(router(), header(dst(server.localPort, name = "broker.test")))
+        assertEquals(RelayAck.Ok, ack)
+        val ctx = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trustFor(proxyCa.caCert)), null) }
+        val tls = ctx.socketFactory.createSocket(app, "localhost", server.localPort, true) as SSLSocket
+        tls.sslParameters = tls.sslParameters.apply {
+            serverNames = listOf(SNIHostName("localhost"))
+            applicationProtocols = arrayOf("mqtt")
+        }
+        tls.startHandshake()
+        closers += tls
+        val sent = mqttSession(tls.inputStream, tls.outputStream)
+        val e = waitForExchange("mqtts session") { it.kind == Kind.Mqtt && done(it) }
+        assertEquals("mqtts://localhost:${server.localPort}", e.url)
+        assertMqttSession(e)
+        assertContentEquals(sent, synchronized(received) { received.toByteArray() })
+    }
+
+    @Test
+    fun aBrokenMqttStreamIsStillRelayedWithOneNote() {
+        val (port, _) = server(::echo)
+        val (app, ack) = open(router(), header(dst(port, name = "broker.test")))
+        assertEquals(RelayAck.Ok, ack)
+        val connect = Mq.connect(level = 4)
+        val junk = Mq.bytes(0x00, 0x00, 0x30, 0xFF, 0xFF, 0xFF, 0xFF, 0x01)
+        app.getOutputStream().write(connect + junk)
+        assertContentEquals(connect + junk, readAll(app, connect.size + junk.size))
+        app.close()
+        val e = waitForExchange("broken mqtt") { it.kind == Kind.Mqtt && done(it) }
+        assertEquals(MqttType.Connect, e.mqtt.first().type)
+        val note = assertNotNull(e.note)
+        assertTrue(note.startsWith("MQTT decoding stopped"), note)
+    }
+
+    /** One websocket frame carrying [payload] with [opcode] (FIN set unless [fin] is false). */
+    private fun wsFrame(opcode: Int, payload: ByteArray, masked: Boolean, fin: Boolean = true): ByteArray {
+        val out = ByteArrayOutputStream()
+        out.write((if (fin) 0x80 else 0) or opcode)
+        val m = if (masked) 0x80 else 0
+        if (payload.size < 126) {
+            out.write(m or payload.size)
+        } else {
+            out.write(m or 126)
+            out.write(payload.size shr 8)
+            out.write(payload.size and 0xff)
+        }
+        if (masked) {
+            val mask = byteArrayOf(7, 1, 3, 9)
+            out.write(mask)
+            payload.forEachIndexed { i, b -> out.write(b.toInt() xor mask[i % 4].toInt()) }
+        } else {
+            out.write(payload)
+        }
+        return out.toByteArray()
+    }
+
+    /** Reads one websocket frame's payload, unmasked; null at end of stream. */
+    private fun readWsPayload(input: java.io.InputStream): ByteArray? {
+        val b0 = input.read()
+        if (b0 < 0) return null
+        val b1 = input.read()
+        var len = b1 and 0x7f
+        if (len == 126) len = (input.read() shl 8) or input.read()
+        val mask = if (b1 and 0x80 != 0) input.readNBytes(4) else null
+        val payload = input.readNBytes(len)
+        if (mask != null) for (i in payload.indices) payload[i] = (payload[i].toInt() xor mask[i % 4].toInt()).toByte()
+        return payload
+    }
+
+    /** The payloads of the frames [next] reads, as one byte stream (an MQTT packet may span frames). */
+    private class WsPayloadStream(private val next: () -> ByteArray?) : java.io.InputStream() {
+        private var cur = ByteArray(0)
+        private var pos = 0
+        override fun read(): Int {
+            while (pos >= cur.size) {
+                cur = next() ?: return -1
+                pos = 0
+            }
+            return cur[pos++].toInt() and 0xff
+        }
+    }
+
+    @Test
+    fun mqttOverWebsocketShowsMessagesAndPackets() {
+        val (port, _) = server { s ->
+            val input = BufferedInputStream(s.getInputStream())
+            assertNotNull(readHead(input))
+            val out = s.getOutputStream()
+            out.write(
+                ("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+                    "Sec-WebSocket-Accept: x\r\nSec-WebSocket-Protocol: mqtt\r\n\r\n").toByteArray(),
+            )
+            out.flush()
+            val packets = WsPayloadStream { readWsPayload(input) }
+            while (true) {
+                val p = readMqtt(packets) ?: break
+                when ((p[0].toInt() and 0xff) ushr 4) {
+                    1 -> out.write(wsFrame(2, Mq.bytes(0x20, 3, 0, 0, 0), masked = false))
+                    3 -> out.write(wsFrame(2, p, masked = false))
+                    14 -> break
+                }
+                out.flush()
+            }
+        }
+        val (app, ack) = open(router(), header(dst(port, name = "broker.test")))
+        assertEquals(RelayAck.Ok, ack)
+        val out = app.getOutputStream()
+        out.write(
+            ("GET /mqtt HTTP/1.1\r\nHost: broker.test\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+                "Sec-WebSocket-Key: x\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: mqtt\r\n\r\n").toByteArray(),
+        )
+        out.flush()
+        val input = BufferedInputStream(app.getInputStream())
+        assertTrue(assertNotNull(readHead(input)).startLine.startsWith("HTTP/1.1 101"))
+        // The CONNECT spans two frames (one fragmented message); the PUBLISH comes whole.
+        val connect = Mq.connect(level = 5, clientId = "ws-1")
+        out.write(wsFrame(2, connect.copyOfRange(0, 5), masked = true, fin = false))
+        out.write(wsFrame(0, connect.copyOfRange(5, connect.size), masked = true))
+        out.flush()
+        assertContentEquals(Mq.bytes(0x20, 3, 0, 0, 0), readWsPayload(input))
+        val publish = Mq.publish("ws/topic", "over websocket".toByteArray(), v5 = true)
+        out.write(wsFrame(2, publish, masked = true))
+        out.flush()
+        assertContentEquals(publish, readWsPayload(input))
+        out.write(wsFrame(2, Mq.bytes(0xE0, 0), masked = true))
+        out.flush()
+
+        val e = waitForExchange("mqtt over websocket") { it.kind == Kind.WebSocket && it.mqtt.size == 5 }
+        assertEquals(
+            listOf(MqttType.Connect, MqttType.Connack, MqttType.Publish, MqttType.Publish, MqttType.Disconnect),
+            e.mqtt.map { it.type },
+        )
+        assertEquals(listOf(true, false, true, false, true), e.mqtt.map { it.outgoing })
+        assertEquals("ws-1", e.mqtt[0].connect!!.clientId)
+        assertEquals(0, e.mqtt[1].reasonCode, "the server direction is decoded as MQTT 5")
+        assertEquals("ws/topic", e.mqtt[2].topic)
+        assertEquals("over websocket", String(e.mqtt[3].payload!!.bytes))
+        assertTrue(e.wsMessages.size >= 4, "the websocket messages are kept too: ${e.wsMessages.size}")
+        app.close()
     }
 }
