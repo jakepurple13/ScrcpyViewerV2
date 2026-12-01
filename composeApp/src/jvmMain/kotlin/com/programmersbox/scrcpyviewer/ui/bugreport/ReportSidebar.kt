@@ -33,6 +33,7 @@ import androidx.compose.material.icons.automirrored.outlined.ListAlt
 import androidx.compose.material.icons.outlined.BatteryStd
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.DeveloperBoard
@@ -116,6 +117,7 @@ val ReportSection.icon: ImageVector
         ReportSection.Battery -> Icons.Outlined.BatteryStd
         ReportSection.Power -> Icons.Outlined.PowerSettingsNew
         ReportSection.Memory -> Icons.Outlined.Memory
+        ReportSection.Trace -> Icons.Outlined.Insights
         ReportSection.Services -> Icons.AutoMirrored.Outlined.ListAlt
         ReportSection.Properties -> Icons.Outlined.Tune
         ReportSection.Files -> Icons.Outlined.Folder

@@ -940,6 +940,55 @@ class NarrowWidthsTest {
         }
     }
 
+    // Bug report window on Trace: Open in Perfetto UI inside at every width, and the no-trace card's health link.
+
+    @Test
+    fun `Report window - Trace at every window width`() {
+        val trace = com.programmersbox.scrcpyviewer.bugreport.sections.TraceFile(
+            "FS/data/misc/perfetto-traces/bugreport/systrace.pftrace", "systrace.pftrace", 48_200_000,
+        )
+        val cases = listOf(
+            com.programmersbox.scrcpyviewer.bugreport.sections.TraceData(listOf(trace), null) to "Open in Perfetto UI",
+            com.programmersbox.scrcpyviewer.bugreport.sections.TraceData(
+                emptyList(), com.programmersbox.scrcpyviewer.bugreport.sections.NoTraceReason.SaveFailed,
+            ) to "See Report health",
+        )
+        for ((data, primary) in cases) for (window in windows) onEdt {
+            val info = object : WindowInfo {
+                override val isWindowFocused = true
+                override val containerSize get() = IntSize(window, 700)
+            }
+            val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                        Surface {
+                            Box(Modifier.width(window.dp).height(700.dp)) {
+                                com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindowContent(
+                                    source = com.programmersbox.scrcpyviewer.bugreport.ReportSource.Imported,
+                                    fileName = "dumpstate-2026-11-30-17-28-24.zip",
+                                    selected = com.programmersbox.scrcpyviewer.bugreport.ReportSection.Trace,
+                                    onSelect = {}, badges = emptyMap(), counts = emptyMap(),
+                                    search = "", onSearch = {}, onEnter = {}, menu = emptyList(),
+                                ) {
+                                    com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceScreen(
+                                        data, com.programmersbox.scrcpyviewer.ui.bugreport.sections.PerfettoOpen.Idle(),
+                                        onOpen = {}, onReveal = {}, onOpenSite = {}, onOpenHealth = {},
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                check(d, primary, window, "Trace $primary at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
     // Bug report raw text window: its own window; Open in default app at every width, the jump list folding to a menu.
 
     @Test

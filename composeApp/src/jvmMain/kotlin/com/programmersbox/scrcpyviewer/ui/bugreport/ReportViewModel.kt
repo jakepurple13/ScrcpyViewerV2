@@ -5,6 +5,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.programmersbox.scrcpyviewer.bugreport.BugReportFile
 import com.programmersbox.scrcpyviewer.bugreport.NotABugReport
+import com.programmersbox.scrcpyviewer.bugreport.PerfettoUiServer
+import com.programmersbox.scrcpyviewer.bugreport.ServeResult
 import com.programmersbox.scrcpyviewer.bugreport.ReportLog
 import com.programmersbox.scrcpyviewer.bugreport.ReportSection
 import com.programmersbox.scrcpyviewer.bugreport.reportZone
@@ -45,6 +47,8 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.readRadios
 import com.programmersbox.scrcpyviewer.bugreport.setupMatches
 import com.programmersbox.scrcpyviewer.bugreport.sections.SetupData
 import com.programmersbox.scrcpyviewer.bugreport.sections.readSetup
+import com.programmersbox.scrcpyviewer.bugreport.sections.TraceFile
+import com.programmersbox.scrcpyviewer.bugreport.sections.readTraces
 import com.programmersbox.scrcpyviewer.bugreport.sections.readKeptAwake
 import com.programmersbox.scrcpyviewer.bugreport.sections.readKernelLog
 import com.programmersbox.scrcpyviewer.bugreport.sections.readMemory
@@ -56,6 +60,9 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.readReportHealth
 import com.programmersbox.scrcpyviewer.bugreport.sections.readStorage
 import com.programmersbox.scrcpyviewer.bugreport.sections.readUidNames
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.CrashGrouping
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PerfettoOpen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TimedOutNote
+import com.programmersbox.scrcpyviewer.ui.common.openWebUrl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -103,6 +110,8 @@ sealed interface SectionState<out T> {
  * One report window's state, for [zip]: opens the report under [cacheDir] (Overview and Crashes first, then
  * [health]), then parses each other section once, the first time it is asked for ([section]). Created and closed with
  * its window: [close] stops the work and closes the report's files. Runs on a child of [parentScope].
+ * [perfettoServer] makes the one-shot server behind "Open in Perfetto UI"; [openBrowser] opens its URL, false when it
+ * can't.
  */
 class ReportViewModel(
     val zip: Path,
@@ -112,6 +121,8 @@ class ReportViewModel(
     logcatQuery: String? = null,
     private val openFile: suspend (Path, Path) -> BugReportFile = BugReportFile::open,
     private val buildLog: suspend (BugReportFile) -> ReportLog = ReportLog::build,
+    private val perfettoServer: () -> PerfettoUiServer = { PerfettoUiServer() },
+    private val openBrowser: (String) -> Boolean = { openWebUrl(it) },
 ) : AutoCloseable {
     private val scope = CoroutineScope(parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job]))
     private val lock = Any()
@@ -172,6 +183,18 @@ class ReportViewModel(
 
     /** Sections parsing for the first time (a spinner on their sidebar item). */
     val parsing: StateFlow<Set<ReportSection>> = _parsing.asStateFlow()
+
+    private val _perfetto = MutableStateFlow<PerfettoOpen>(PerfettoOpen.Idle())
+
+    /** Where "Open in Perfetto UI" is, for [perfettoTrace]. */
+    val perfettoState: StateFlow<PerfettoOpen> = _perfetto.asStateFlow()
+
+    private val _perfettoTrace = MutableStateFlow<TraceFile?>(null)
+
+    /** The trace last asked to open in Perfetto UI, whose card shows [perfettoState]; null before the first. */
+    val perfettoTrace: StateFlow<TraceFile?> = _perfettoTrace.asStateFlow()
+
+    private var perfettoJob: Job? = null
 
     private val _health = MutableStateFlow<ReportHealth?>(null)
 
@@ -309,6 +332,46 @@ class ReportViewModel(
 
     private fun extractedDir(file: BugReportFile): Path = file.mainPath.parent.resolve("extracted")
 
+    /**
+     * Opens [trace] in Perfetto UI: copies it out ([extract]), serves it once on 127.0.0.1:9001 and sends the browser
+     * to it ([perfettoState] follows along). One server at a time: a call while one is starting or waiting is ignored.
+     * The window closing stops the server and frees the port.
+     */
+    fun openInPerfetto(trace: TraceFile) {
+        synchronized(lock) {
+            if (closed || perfettoJob?.isActive == true) return
+            _perfettoTrace.value = trace
+            _perfetto.value = PerfettoOpen.Starting
+            perfettoJob = scope.launch { _perfetto.value = servePerfetto(trace) }
+        }
+    }
+
+    private suspend fun servePerfetto(trace: TraceFile): PerfettoOpen {
+        val path = try {
+            extract(trace.entry)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return PerfettoOpen.Failed("Couldn't copy ${trace.name} out of the report: ${e.message}")
+        }
+        val result = try {
+            perfettoServer().serveOnce(path) { url ->
+                // The server keeps waiting either way: a URL opened by hand still gets the trace.
+                _perfetto.value = if (openBrowser(url)) PerfettoOpen.Waiting(url) else PerfettoOpen.NoBrowser(url)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            ServeResult.Failed(e.message ?: "Serving the trace failed")
+        }
+        return when (result) {
+            ServeResult.Served -> PerfettoOpen.Opened
+            ServeResult.TimedOut -> PerfettoOpen.Idle(TimedOutNote)
+            ServeResult.PortBusy -> PerfettoOpen.PortBusy(path)
+            is ServeResult.Failed -> PerfettoOpen.Failed(result.message)
+        }
+    }
+
     /** Shows Crashes filtered to [type] (null for all). */
     fun goCrashes(type: CrashType?) {
         crashFilter = type
@@ -387,6 +450,7 @@ class ReportViewModel(
             ReportSection.Power -> readPower(f)
             ReportSection.Radios -> readRadios(f, f.header)
             ReportSection.Setup -> readSetup(f)
+            ReportSection.Trace -> readTraces(f)
             // Its lines, read once as a stream (never the whole section as one string); dumpstate's own
             // "------ … ------" markers are left out.
             ReportSection.KernelLog -> readKernelLog(f)?.let { k ->
@@ -481,8 +545,8 @@ class ReportViewModel(
     }
 
     /**
-     * Stops parsing and closes the report, its log and its main text reader; one still opening closes as soon as it
-     * is open.
+     * Stops parsing and any Perfetto UI server, and closes the report, its log and its main text reader; one still
+     * opening closes as soon as it is open.
      */
     override fun close() {
         val (f, l, lc) = synchronized(lock) {
@@ -490,6 +554,8 @@ class ReportViewModel(
             Triple(file, builtLog, logcatState)
         }
         val text = synchronized(lock) { mainTextState }
+        // A waiting Perfetto UI server closes its socket as it is cancelled.
+        synchronized(lock) { perfettoJob }?.cancel()
         scope.cancel()
         text?.close()
         // The filter stops and is waited for before its log closes under it.
