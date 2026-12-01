@@ -1,6 +1,9 @@
 package com.programmersbox.scrcpyviewer.bugreport
 
+import com.programmersbox.scrcpyviewer.bugreport.sections.CrashEvent
+import com.programmersbox.scrcpyviewer.bugreport.sections.CrashSource
 import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineLane
+import com.programmersbox.scrcpyviewer.bugreport.sections.decodeTombstone
 import com.programmersbox.scrcpyviewer.bugreport.sections.buildTimeline
 import com.programmersbox.scrcpyviewer.bugreport.sections.readApps
 import com.programmersbox.scrcpyviewer.bugreport.sections.readDropbox
@@ -34,6 +37,7 @@ import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.LocalDate
+import java.time.LocalDateTime
 import org.junit.Assume.assumeTrue
 import kotlin.test.Test
 
@@ -78,6 +82,25 @@ class RealReportProbeTest {
 
     private val keep = System.getProperty("scrcpyviewer.realReportKeep") != null
 
+    // Every `.pb` tombstone decodes like its text twin, and no tombstone shows twice in the crash list.
+    private fun probeProtoTombstones(f: BugReportFile, crashes: List<CrashEvent>) {
+        val tombs = crashes.mapNotNull { (it.source as? CrashSource.ZipEntry)?.name?.takeIf { n -> "/tombstones/" in n } }
+        val duplicates = tombs.groupingBy { it.removeSuffix(".pb") }.eachCount().count { it.value > 1 }
+        say("${tombs.size} tombstones listed (${tombs.count { it.endsWith(".pb") }} from .pb), $duplicates shown twice")
+        val fallback = LocalDateTime.of(2000, 1, 1, 0, 0)
+        val protos = f.items.map { it.name }.filter { it.startsWith("FS/data/tombstones/tombstone_") && it.endsWith(".pb") }
+        val decoded = timed("decode .pb") { protos.map { it to f.entryBytes(it)?.let { b -> decodeTombstone(it, b, fallback) } } }
+        val byName = crashes.associateBy { (it.source as? CrashSource.ZipEntry)?.name }
+        var same = 0
+        for ((name, pb) in decoded) {
+            val text = byName[name.removeSuffix(".pb")] ?: continue
+            if (pb != null && pb.message == text.message && pb.pkg == text.pkg && pb.at == text.at &&
+                pb.trace.firstOrNull() == text.trace.firstOrNull()
+            ) same++
+        }
+        say("${protos.size} .pb: ${decoded.count { it.second != null }} decoded, $same match their text twin")
+    }
+
     private suspend fun probe(zip: Path, cache: Path) {
         val first = timed("open (extract)") { BugReportFile.open(zip, cache) }
         first.close()
@@ -100,6 +123,7 @@ class RealReportProbeTest {
             )
             val crashes = timed("crashes") { readCrashes(f, year) }
             say("${crashes.size} crashes: ${crashes.groupingBy { it.type }.eachCount()}")
+            probeProtoTombstones(f, crashes)
             val log = timed("log build") { ReportLog.build(f) }
             log.use { l ->
                 say("${l.size} log entries")
