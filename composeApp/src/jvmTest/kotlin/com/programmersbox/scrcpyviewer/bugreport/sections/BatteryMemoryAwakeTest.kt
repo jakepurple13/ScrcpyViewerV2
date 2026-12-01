@@ -151,6 +151,61 @@ class BatteryMemoryAwakeTest {
     }
 
     @Test
+    fun replugEndsTheStretchWhenTakenWhileCharging() = runTest {
+        // Unplugged at 08:20, replugged at 09:20, report taken at 11:50 on USB.
+        val text = batteryHistory(
+            "+0m0s0ms (3) 100 status=charging plug=usb",
+            "+20m0s0ms (3) 100 status=discharging plug=none +screen",
+            "+50m0s0ms (3) 095 -screen",
+            "+1h10m0s0ms (3) 092 +screen",
+            "+1h20m0s0ms (3) 090 status=charging plug=usb",
+            "+2h0m0s0ms (3) 096 -screen",
+        )
+        BugReportFile.open(zip(wrap(text)), cache).use { f ->
+            val b = assertNotNull(readBattery(f))
+            assertEquals(millis(8, 20), b.unpluggedAtMillis)
+            assertEquals(millis(9, 20), b.repluggedAtMillis)
+            // 30 min, then 10 of the second stretch before the replug; the 40 min on the charger don't count.
+            assertEquals(40 * 60_000L, b.screenOnMillis)
+            val s = batterySummary(b, millis(11, 50))
+            assertEquals(60 * 60_000L, s.onBatteryMillis)
+            // The last reading on battery is 92 (the 90 comes with the replug): 8 % over the hour, not 4 % over 3.5 h.
+            assertEquals(8.0, assertNotNull(s.drainPerHour), 0.001)
+        }
+    }
+
+    @Test
+    fun replugInDataEndsTheStretch() {
+        val data = BatteryData(
+            history = listOf(
+                BatteryLevelPoint(t0, 100, charging = false),
+                BatteryLevelPoint(t0 + 3_600_000L, 94, charging = false),
+                BatteryLevelPoint(t0 + 2 * 3_600_000L, 90, charging = false),
+                BatteryLevelPoint(t0 + 2 * 3_600_000L + 1, 90, charging = true),
+                BatteryLevelPoint(t0 + 4 * 3_600_000L, 100, charging = true),
+            ),
+            unpluggedAtMillis = t0, use = emptyList(), repluggedAtMillis = t0 + 2 * 3_600_000L,
+        )
+        val s = batterySummary(data, t0 + 5 * 3_600_000L)
+        assertEquals(2 * 3_600_000L, s.onBatteryMillis)
+        assertEquals(5.0, assertNotNull(s.drainPerHour), 0.001)
+    }
+
+    @Test
+    fun drainIsNullWhenTheLevelRose() {
+        val data = BatteryData(
+            history = listOf(
+                BatteryLevelPoint(t0, 80, charging = false),
+                BatteryLevelPoint(t0 + 3_600_000L, 83, charging = false),
+            ),
+            unpluggedAtMillis = t0, use = emptyList(),
+        )
+        val s = batterySummary(data, t0 + 3_600_000L)
+        assertEquals(3_600_000L, s.onBatteryMillis)
+        assertNull(s.drainPerHour)
+    }
+
+    @Test
     fun summaryIsNullWhereTheReportHasNoUnplugTime() {
         val s = batterySummary(BatteryData(emptyList(), null, emptyList(), maxTempC = 30.5), t0)
         assertNull(s.onBatteryMillis)
