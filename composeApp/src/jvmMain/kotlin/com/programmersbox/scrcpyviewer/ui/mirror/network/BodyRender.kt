@@ -163,7 +163,28 @@ internal fun rememberRenderedBody(e: Exchange, mode: BodyMode): RenderedBody? {
  * thread and the decoded size to [BodyWork.observer].
  */
 internal fun renderBody(e: Exchange, mode: BodyMode, p: NetPalette, literal: Color): RenderedBody =
-    renderBodyNow(e, mode, p, literal).also { BodyWork.observer?.invoke(it.size, Thread.currentThread()) }
+    formatOrPlain({ renderBodyNow(e, mode, p, literal) }) { plainBody(e, mode, p, literal) }
+        .also { BodyWork.observer?.invoke(it.size, Thread.currentThread()) }
+
+/**
+ * [format], or [plain] when formatting traffic fails in any way (a stack overflow on deeply nested JSON included): a
+ * body that can't be pretty printed shows as text instead of closing the app.
+ */
+internal inline fun <T> formatOrPlain(format: () -> T, plain: () -> T): T = try {
+    format()
+} catch (t: Throwable) {
+    if (t is kotlinx.coroutines.CancellationException) throw t
+    plain()
+}
+
+/** [e]'s body for [mode] as plain UTF-8 text (decoded when that works): what a body that failed to format shows. */
+private fun plainBody(e: Exchange, mode: BodyMode, p: NetPalette, literal: Color): RenderedBody {
+    val tap = requireNotNull(bodyTap(e, mode))
+    val headers = if (mode == BodyMode.Payload) e.requestHeaders else e.responseHeaders
+    val bytes = runCatching { decodeForDisplay(tap.bytes, headers.header("Content-Encoding")).bytes }.getOrDefault(tap.bytes)
+    val text = String(bytes, Charsets.UTF_8)
+    return RenderedBody(headers.header("Content-Type"), null, text.length, false, chunked(text, false, p, literal), text.length > SHOWN_CHARS)
+}
 
 private fun renderBodyNow(e: Exchange, mode: BodyMode, p: NetPalette, literal: Color): RenderedBody {
     val tap = requireNotNull(bodyTap(e, mode))
@@ -217,7 +238,7 @@ internal fun chunked(text: String, json: Boolean, p: NetPalette, literal: Color)
         // A piece's last line break is the gap to the next piece, which starts on its own line.
         val piece = shown.substring(start, if (shown[end - 1] == '\n') end - 1 else end)
         // Pretty JSON never breaks a token across lines, so each piece highlights on its own.
-        out += if (json) highlightJson(piece, p, literal) else AnnotatedString(piece)
+        out += if (json) formatOrPlain({ highlightJson(piece, p, literal) }) { AnnotatedString(piece) } else AnnotatedString(piece)
         start = end
     }
     if (out.isEmpty()) out += AnnotatedString("")
@@ -260,14 +281,16 @@ internal fun renderPayload(tap: BodyTap, p: NetPalette, literal: Color): Rendere
             binary = true, json = false, total = total, captured = bytes.size, chunks = hexChunks(bytes, p, literal),
         )
     } else {
-        val element = parseJsonOrNull(text)
-        val flat = element?.toString() ?: text.replace("\r\n", " ").replace('\n', ' ').replace('\r', ' ')
-        val preview = if (flat.length > PAYLOAD_PREVIEW_CHARS) flat.substring(0, PAYLOAD_PREVIEW_CHARS) + "…" else flat
-        val shown = element?.let(::prettyJson) ?: text
-        RenderedPayload(
-            preview, binary = false, json = element != null, total = total, captured = bytes.size,
-            chunks = chunked(shown, element != null, p, literal),
-        )
+        fun textPayload(element: JsonElement?): RenderedPayload {
+            val flat = element?.toString() ?: text.replace("\r\n", " ").replace('\n', ' ').replace('\r', ' ')
+            val preview = if (flat.length > PAYLOAD_PREVIEW_CHARS) flat.substring(0, PAYLOAD_PREVIEW_CHARS) + "…" else flat
+            val shown = element?.let(::prettyJson) ?: text
+            return RenderedPayload(
+                preview, binary = false, json = element != null, total = total, captured = bytes.size,
+                chunks = chunked(shown, element != null, p, literal),
+            )
+        }
+        formatOrPlain({ textPayload(parseJsonOrNull(text)) }) { textPayload(null) }
     }
     BodyWork.observer?.invoke(bytes.size, Thread.currentThread())
     return out
