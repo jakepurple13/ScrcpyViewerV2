@@ -23,6 +23,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -525,8 +526,6 @@ fun NetworkPanel(
             saveHar = saveHar,
         )
     }
-    val columns = netColumns(width)
-    val compact = width < COMPACT_BAR_UNDER
     val selectedId = view.selected
     val rows = view.rows
     val selected = remember(view.appRows, selectedId) { selectedId?.let { id -> view.appRows.lastOrNull { it.id == id } } }
@@ -561,18 +560,22 @@ fun NetworkPanel(
                 listPreferredWidth = if (selected == null) width else (width * 0.44f).coerceAtLeast(260.dp),
                 hasSelection = selected != null,
                 list = {
-                    NetworkList(
-                        rows, view.appRows, view.app?.label, selectedId, columns, compact, controller.unattributed, motion,
-                        filterKey = Triple(view.query, view.kinds, view.appFilter),
-                        allApps = allApps,
-                        appColumn = appColumnWidth(width),
-                        appLabels = appColumnLabels(width),
-                        appOf = appOf,
-                        onPick = {
-                            view.selected = it.id
-                            panes.push()
-                        },
-                    )
+                    // The columns follow the list pane's own width (44% beside a request), in the same frame as a drag.
+                    BoxWithConstraints(Modifier.fillMaxSize()) {
+                        val fit = listLayout(width, maxWidth, allApps)
+                        NetworkList(
+                            rows, view.appRows, view.app?.label, selectedId, fit.columns, fit.compact, controller.unattributed, motion,
+                            filterKey = Triple(view.query, view.kinds, view.appFilter),
+                            allApps = allApps,
+                            appColumn = fit.appColumn,
+                            appLabels = fit.appLabels,
+                            appOf = appOf,
+                            onPick = {
+                                view.selected = it.id
+                                panes.push()
+                            },
+                        )
+                    }
                 },
                 detail = { onBack ->
                     val e = selected

@@ -81,9 +81,6 @@ fun netColumns(width: Dp): NetColumns = NetColumns(size = width >= 460.dp, time 
 /** Under this panel width the kind chips become one menu button. */
 internal val FILTER_CHIPS_FROM = 640.dp
 
-/** From this panel width the kind chips sit beside the filter field; narrower, on their own row under it. */
-internal val KIND_CHIPS_INLINE_FROM = 800.dp
-
 /** Under this panel width the HTTPS chip leaves the bar and the Watching button says Live. */
 internal val COMPACT_BAR_UNDER = 460.dp
 
@@ -96,6 +93,41 @@ internal fun appColumnWidth(width: Dp): Dp = when {
 
 /** The App column names the app from [COMPACT_BAR_UNDER]; narrower it shows the dot alone. */
 internal fun appColumnLabels(width: Dp): Boolean = width >= COMPACT_BAR_UNDER
+
+/** The PATH column never gets narrower than this while a column is left to drop. */
+internal val PATH_MIN = 120.dp
+
+/** The list's columns as laid out: the optional ones, the compact method badge, the App column's width and labels. */
+internal data class ListLayout(val columns: NetColumns, val compact: Boolean, val appColumn: Dp, val appLabels: Boolean)
+
+/**
+ * The list's columns in a panel [panel] wide whose list pane is [list] wide (narrower beside a request's detail).
+ * The panel's breakpoints pick them first; then, while PATH would get less than [PATH_MIN], Time goes, then Size, then
+ * the App column narrows (150 to 110 dp, then the dot alone), then the method badge gets compact.
+ */
+internal fun listLayout(panel: Dp, list: Dp, allApps: Boolean): ListLayout {
+    var columns = netColumns(panel)
+    var compact = panel < COMPACT_BAR_UNDER
+    var app = appColumnWidth(panel)
+    var labels = appColumnLabels(panel)
+    fun path(): Dp {
+        val cells = listOfNotNull(
+            if (compact) METHOD_COL_COMPACT else METHOD_COL, STATUS_COL,
+            SIZE_COL.takeIf { columns.size }, TIME_COL.takeIf { columns.time },
+        )
+        val appSlot = if (allApps) app + 8.dp else 0.dp
+        return list - 24.dp - appSlot - cells.fold(0.dp) { a, b -> a + b } - 8.dp * cells.size
+    }
+    if (path() < PATH_MIN && columns.time) columns = columns.copy(time = false)
+    if (path() < PATH_MIN && columns.size) columns = columns.copy(size = false)
+    if (allApps && path() < PATH_MIN && app > 110.dp) app = 110.dp
+    if (allApps && path() < PATH_MIN && labels) {
+        app = appColumnWidth(0.dp)
+        labels = false
+    }
+    if (path() < PATH_MIN) compact = true
+    return ListLayout(columns, compact, app, labels)
+}
 
 private val STATUS = mapOf(
     100 to "Continue", 101 to "Switching Protocols", 200 to "OK", 201 to "Created", 202 to "Accepted", 204 to "No Content",

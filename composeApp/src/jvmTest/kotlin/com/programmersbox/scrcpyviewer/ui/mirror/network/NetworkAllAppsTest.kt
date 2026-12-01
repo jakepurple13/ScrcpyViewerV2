@@ -190,16 +190,25 @@ class NetworkAllAppsTest {
                 r.controller.requestMode(CaptureMode.All)
                 r.controller.confirmWholePhone()
                 r.advance()
-                d.frames(3)
-                val chip = assertNotNull(d.node("Whole phone")).boundsInRoot.width
-                val badge = assertNotNull(d.node("METHOD")).positionInRoot.x
+                val badgeBefore = assertNotNull(d.node("METHOD")).positionInRoot.x
+                // The first frame the chip shows at all, and the column's start then.
+                var chip = 0f
+                var badge = badgeBefore
+                repeat(6) {
+                    d.frame()
+                    val c = d.node("Whole phone")?.boundsInRoot?.width ?: 0f
+                    if (chip == 0f && c > 0f) {
+                        chip = c
+                        badge = assertNotNull(d.node("METHOD")).positionInRoot.x
+                    }
+                }
                 d.frames(80)
                 val chipSettled = assertNotNull(d.node("Whole phone")).boundsInRoot.width
                 val badgeSettled = assertNotNull(d.node("METHOD")).positionInRoot.x
                 assertTrue(chipSettled > 0f && badgeSettled > 0f, "motion $motion: chip $chip then $chipSettled, path $badge then $badgeSettled")
                 if (motion) {
-                    assertTrue(chip in 0f..<chipSettled, "the chip opens: $chip of $chipSettled")
-                    assertTrue(badge < badgeSettled, "the rows make room for the App column: $badge then $badgeSettled")
+                    assertTrue(chip > 0f && chip < chipSettled, "the chip opens: $chip of $chipSettled")
+                    assertTrue(badge > badgeBefore && badge < badgeSettled, "the rows make room for the App column: $badgeBefore, $badge, $badgeSettled")
                 } else {
                     assertEquals(chipSettled, chip, "without motion the chip snaps")
                     assertEquals(badgeSettled, badge, "without motion the column snaps")
@@ -254,5 +263,72 @@ class NetworkAllAppsTest {
         assertEquals("Network · 2 apps · A15", networkWindowTitle(view, "A15", allApps = true))
         view.app = NOTES
         assertEquals("Network · Notes · A15", networkWindowTitle(view, "A15"))
+    }
+
+    @Test
+    fun `with a request open beside the list, PATH keeps its width and no column is cut`() = onEdt {
+        for (w in listOf(900, 1000)) withRig(allAppsRig()) { r ->
+            r.controller.sheet.selected = 1
+            val d = netScene(r, w)
+            d.settle(r)
+            assertNotNull(d.node("Copy as cURL"), "two panes at $w")
+            val path = assertNotNull(d.node("PATH"))
+            assertTrue(path.size.width >= PATH_MIN.value, "PATH at $w is ${path.size.width}")
+            for (h in listOf("STATUS", "SIZE", "TIME", "METHOD")) {
+                val n = d.node(h) ?: continue
+                assertTrue(n.boundsInRoot.width >= n.size.width - 0.5f, "$h is cut at $w: ${n.boundsInRoot} of ${n.size}")
+            }
+            d.scene.close()
+        }
+    }
+
+    @Test
+    fun `list columns drop by priority while PATH would get less than its minimum`() {
+        val wide = listLayout(1000.dp, 1000.dp, allApps = true)
+        assertEquals(ListLayout(NetColumns(size = true, time = true), false, 150.dp, true), wide)
+        // A 900 dp window with a request open: the list is 396 dp.
+        val beside = listLayout(900.dp, 396.dp, allApps = true)
+        assertEquals(ListLayout(NetColumns(size = false, time = false), false, 110.dp, true), beside)
+        assertEquals(NetColumns(size = true, time = false), listLayout(900.dp, 396.dp, allApps = false).columns)
+        assertEquals(listLayout(700.dp, 700.dp, allApps = false), ListLayout(netColumns(700.dp), false, 150.dp, true), "room enough: the panel's breakpoints")
+    }
+
+    private fun bigView(n: Int) = NetworkView(0).also { v ->
+        val kinds = listOf(Kind.Http, Kind.WebSocket, Kind.Mqtt, Kind.Dns, Kind.Tcp, Kind.Udp)
+        v.appRows = List(n * kinds.size) { i -> exchange(i.toLong(), 1, kind = kinds[i % kinds.size], status = if (i % 2 == 0) 500 else 200) }
+    }
+
+    private fun filterScene(view: NetworkView, w: Int): SceneDriver =
+        com.programmersbox.scrcpyviewer.ui.settings.helpScene(w, 300) {
+            androidx.compose.runtime.CompositionLocalProvider(com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion provides true) {
+                FilterRow(view, w.dp, motion = false)
+            }
+        }.also { it.frames(10) }
+
+    private fun SceneDriver.field(): SemanticsNode = assertNotNull(nodes().firstOrNull { SemanticsActions.SetText in it.config })
+
+    @Test
+    fun `kind chips sit beside the field only while it keeps 200 dp`() = onEdt {
+        for (w in listOf(800, 1000)) {
+            val d = filterScene(bigView(12_000), w)
+            val field = d.field()
+            // The first chip (All) starts where the field ends; padding 12 and the 6 dp gap before it.
+            val first = assertNotNull(d.node("All")).boundsInRoot
+            if (first.top < field.boundsInRoot.bottom) {
+                assertTrue(first.left - 12f - 6f >= SEARCH_MIN.value, "field beside 5-digit chips at $w: ${first.left - 18f}")
+            } else {
+                assertTrue(field.size.width >= SEARCH_MIN.value - 40f, "the field takes the row at $w")
+            }
+            d.scene.close()
+        }
+        val big = filterScene(bigView(12_000), 800)
+        assertTrue(assertNotNull(big.node("MQTT")).positionInRoot.y > big.field().boundsInRoot.bottom - 1f, "5-digit counts at 800 put the chips under the field")
+        big.scene.close()
+        val small = filterScene(bigView(1), 800)
+        val f = small.field()
+        val all = assertNotNull(small.node("All")).boundsInRoot
+        assertTrue(all.top < f.boundsInRoot.bottom, "1-digit counts at 800 fit beside the field")
+        assertTrue(all.left - 18f >= SEARCH_MIN.value)
+        small.scene.close()
     }
 }

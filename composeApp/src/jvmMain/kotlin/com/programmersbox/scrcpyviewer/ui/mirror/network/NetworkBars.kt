@@ -88,6 +88,15 @@ import com.programmersbox.scrcpyviewer.capture.protocol.CaptureMode
 import com.programmersbox.scrcpyviewer.ui.common.AdaptiveSegmentedButtons
 import com.programmersbox.scrcpyviewer.ui.common.ControlSize
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
+import com.programmersbox.scrcpyviewer.ui.common.FlipNotingPolicy
+import com.programmersbox.scrcpyviewer.ui.common.LayoutFlips
+import com.programmersbox.scrcpyviewer.ui.common.glideOnFlip
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LookaheadScope
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.unit.Constraints
 import com.programmersbox.scrcpyviewer.ui.common.SegmentOption
 import com.programmersbox.scrcpyviewer.ui.common.SearchField
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
@@ -351,23 +360,67 @@ private fun HttpsChip(mode: HttpsMode) {
 }
 
 /**
- * The filter field and the kind chips with counts (any of them together, or All alone): beside the field from
- * [KIND_CHIPS_INLINE_FROM], on their own scrolling row under it from [FILTER_CHIPS_FROM], else one menu button.
+ * The filter field and the kind chips with counts (any of them together, or All alone). From [FILTER_CHIPS_FROM] the
+ * chips sit beside the field when, as measured, they leave it [SEARCH_MIN]; otherwise on their own scrolling row under
+ * it. Narrower, one menu button. The field and chips glide when they switch ([glideOnFlip]); a drag lands at once.
  */
 @Composable
 internal fun FilterRow(view: NetworkView, width: Dp, motion: Boolean) {
-    val inline = width >= KIND_CHIPS_INLINE_FROM
-    val chips = width >= FILTER_CHIPS_FROM
-    Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    val padding = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 8.dp)
+    if (width < FILTER_CHIPS_FROM) {
+        Row(padding, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             SearchField(view.query, { view.query = it }, "Filter by URL or method", Modifier.weight(1f))
-            when {
-                inline -> KindChips(view, motion)
-                !chips -> KindMenu(view, motion)
-            }
+            KindMenu(view, motion)
         }
-        if (chips && !inline) {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) { KindChips(view, motion) }
+        return
+    }
+    val flips = remember { LayoutFlips() }
+    LookaheadScope {
+        Layout(
+            content = {
+                Box(Modifier.glideOnFlip(this@LookaheadScope, flips, enabled = motion)) {
+                    SearchField(view.query, { view.query = it }, "Filter by URL or method", Modifier.fillMaxWidth())
+                }
+                Box(Modifier.glideOnFlip(this@LookaheadScope, flips, enabled = motion)) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) { KindChips(view, motion) }
+                }
+            },
+            modifier = padding,
+            measurePolicy = remember(flips) { SearchAndKindsPolicy(flips) },
+        )
+    }
+}
+
+/** The filter field never gets narrower than this beside the kind chips. */
+internal val SEARCH_MIN = 200.dp
+
+/** Whether chips [chips] wide fit beside a field of [SEARCH_MIN] in [available], 6 dp apart. */
+internal fun kindChipsInline(available: Dp, chips: Dp): Boolean = chips + 6.dp + SEARCH_MIN <= available
+
+/** [FilterRow]'s field and chips: side by side when [kindChipsInline], else the chips under the field. */
+private class SearchAndKindsPolicy(flips: LayoutFlips) : FlipNotingPolicy(flips) {
+    override fun MeasureScope.measure(measurables: List<Measurable>, constraints: Constraints): MeasureResult {
+        val (field, chips) = measurables
+        val gap = 6.dp.roundToPx()
+        val width = constraints.maxWidth
+        val chipsWidth = chips.maxIntrinsicWidth(Constraints.Infinity)
+        val inline = kindChipsInline(width.toDp(), chipsWidth.toDp())
+        noteShape(inline)
+        return if (inline) {
+            val c = chips.measure(Constraints(maxWidth = chipsWidth))
+            val f = field.measure(Constraints.fixedWidth(width - chipsWidth - gap))
+            val h = maxOf(c.height, f.height)
+            layout(width, h) {
+                f.place(0, (h - f.height) / 2)
+                c.place(width - c.width, (h - c.height) / 2)
+            }
+        } else {
+            val f = field.measure(Constraints.fixedWidth(width))
+            val c = chips.measure(Constraints(maxWidth = width))
+            layout(width, f.height + gap + c.height) {
+                f.place(0, 0)
+                c.place(0, f.height + gap)
+            }
         }
     }
 }
