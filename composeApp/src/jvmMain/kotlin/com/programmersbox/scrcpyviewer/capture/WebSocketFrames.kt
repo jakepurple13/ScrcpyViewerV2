@@ -36,13 +36,15 @@ data class WsMessage(
  *
  * [onBinary], when set, gets every binary message's payload bytes (unmasked, and inflated when compressed) as they
  * arrive, in order, as one stream across frames and messages: MQTT over websocket is decoded from it. The array it
- * is passed is reused; read it before returning.
+ * is passed is reused; read it before returning. [onBinaryBroken] is told once, with a reason, when that stream
+ * loses bytes (inflating failed or the framing broke), so a decoder fed from it can stop.
  */
 class WsTap(
     private val outgoing: Boolean,
     private val clock: () -> Long,
     private val noContextTakeover: Boolean = false,
     private val onBinary: ((ByteArray, Int, Int) -> Unit)? = null,
+    private val onBinaryBroken: ((String) -> Unit)? = null,
     private val onMessage: (WsMessage) -> Unit,
 ) {
     companion object {
@@ -50,6 +52,7 @@ class WsTap(
     }
 
     private var inert = false
+    private var binaryStreamBroken = false
 
     private val header = ByteArray(14)
     private var headerLen = 0
@@ -99,6 +102,7 @@ class WsTap(
             }
         } catch (_: Throwable) {
             inert = true
+            binaryBroken("Websocket framing broke")
         }
     }
 
@@ -223,7 +227,7 @@ class WsTap(
             while (!inflater.needsInput()) {
                 val got = inflater.inflate(inflated)
                 if (got == 0) {
-                    if (inflater.finished() || inflater.needsDictionary()) inflateBroken = true
+                    if (inflater.finished() || inflater.needsDictionary()) breakInflate()
                     break
                 }
                 if (msgOpcode == 1) {
@@ -234,7 +238,23 @@ class WsTap(
                 }
             }
         } catch (_: Exception) {
-            inflateBroken = true
+            breakInflate()
+        }
+    }
+
+    private fun breakInflate() {
+        inflateBroken = true
+        binaryBroken("Websocket compression failed")
+    }
+
+    /** Tells [onBinaryBroken] (once) that the binary stream lost bytes and can't be decoded further. */
+    private fun binaryBroken(why: String) {
+        if (binaryStreamBroken) return
+        binaryStreamBroken = true
+        val sink = onBinaryBroken ?: return
+        try {
+            sink(why)
+        } catch (_: Throwable) {
         }
     }
 
@@ -260,6 +280,7 @@ class WsTap(
 
     private fun violation() {
         inert = true
+        binaryBroken("Websocket framing broke")
         msgBytes.reset()
         ctrlBytes.reset()
     }

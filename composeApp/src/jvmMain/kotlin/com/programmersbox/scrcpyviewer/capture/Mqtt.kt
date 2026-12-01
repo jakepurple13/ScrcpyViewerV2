@@ -391,6 +391,9 @@ class MqttTap(
         }
     }
 
+    /** Stops decoding because the byte stream feeding this tap lost bytes; reports [why] like a violation. */
+    fun stop(why: String) = violation(why)
+
     private fun violation(why: String) {
         if (inert) return
         inert = true
@@ -604,5 +607,14 @@ internal class MqttConversation(
             settle()
         }
         down.feed(bytes, off, len)
+    }
+
+    /** The client direction's stream lost bytes ([why], e.g. websocket inflating failed): stop decoding it. */
+    fun breakUp(why: String) = synchronized(lock) { up.stop(why) }
+
+    /** The server direction's stream lost bytes: stop decoding it (what waited for the version is dropped). */
+    fun breakDown(why: String) = synchronized(lock) {
+        pending.reset()
+        down.stop(why)
     }
 }

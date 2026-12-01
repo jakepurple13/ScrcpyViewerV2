@@ -499,4 +499,20 @@ class MqttTest {
         assertEquals(listOf(MqttType.Connect, MqttType.Connack), got.map { it.type })
         assertEquals("auto-1", got[1].properties["Assigned Client Identifier"])
     }
+
+    @Test
+    fun aBrokenStreamStopsItsDirectionWithItsReason() {
+        val got = mutableListOf<MqttPacket>()
+        val notes = mutableListOf<String>()
+        val conv = MqttConversation(clock = { 1L }, onViolation = { notes += it }, onPacket = { got += it })
+        val connect = Mq.connect(level = 4)
+        conv.feedUp(connect, 0, connect.size)
+        conv.breakDown("Websocket compression failed")
+        val ping = Mq.bytes(0xD0, 0)
+        conv.feedDown(ping, 0, ping.size)
+        val req = Mq.bytes(0xC0, 0)
+        conv.feedUp(req, 0, req.size)
+        assertEquals(listOf("Websocket compression failed"), notes)
+        assertEquals(listOf(MqttType.Connect, MqttType.Pingreq), got.map { it.type })
+    }
 }

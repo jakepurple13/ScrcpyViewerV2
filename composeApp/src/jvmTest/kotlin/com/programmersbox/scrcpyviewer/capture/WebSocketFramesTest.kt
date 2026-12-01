@@ -244,4 +244,24 @@ class WebSocketFramesTest {
         kotlin.test.assertContentEquals(a + b, stream.toByteArray())
         assertEquals(listOf(9, 2, 1, 2), got.map { it.opcode })
     }
+
+    @Test
+    fun aFailedInflateTellsTheBinaryStreamOnce() {
+        val broken = mutableListOf<String>()
+        val stream = java.io.ByteArrayOutputStream()
+        val t = WsTap(false, { 42L }, onBinary = { b, off, n -> stream.write(b, off, n) }, onBinaryBroken = { broken += it }) {}
+        t.feed(frame(2, "ok".toByteArray()))
+        t.feed(frame(2, byteArrayOf(0x07, 1, 2, 3), rsv1 = true))
+        t.feed(frame(2, deflate(newDeflater(), "later".toByteArray()), rsv1 = true))
+        assertEquals(1, broken.size)
+        assertEquals("ok", String(stream.toByteArray()))
+    }
+
+    @Test
+    fun brokenFramingTellsTheBinaryStream() {
+        val broken = mutableListOf<String>()
+        val t = WsTap(false, { 42L }, onBinary = { _, _, _ -> }, onBinaryBroken = { broken += it }) {}
+        t.feed(frame(3, "x".toByteArray())) // reserved opcode
+        assertEquals(1, broken.size)
+    }
 }

@@ -308,6 +308,7 @@ internal class HttpSession(
                 outgoing = true, clock = clock,
                 noContextTakeover = deflate && extensions.contains("client_no_context_takeover", ignoreCase = true),
                 onBinary = mqtt?.let { it::feedUp },
+                onBinaryBroken = mqtt?.let { it::breakUp },
                 onMessage = rec::addMessage,
             )
         } else {
@@ -318,6 +319,7 @@ internal class HttpSession(
                 outgoing = false, clock = clock,
                 noContextTakeover = deflate && extensions.contains("server_no_context_takeover", ignoreCase = true),
                 onBinary = mqtt?.let { it::feedDown },
+                onBinaryBroken = mqtt?.let { it::breakDown },
                 onMessage = rec::addMessage,
             )
         } else {

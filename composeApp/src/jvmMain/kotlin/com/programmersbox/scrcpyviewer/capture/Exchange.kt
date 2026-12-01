@@ -150,6 +150,12 @@ internal class ExchangeRecorder(
     private var mqttBytes = 0L
     private var mqttDropped = 0L
 
+    /** Held bytes of dropped packets still in [mqttSlots] (before [mqttStart]). */
+    private var mqttDeadBytes = 0L
+
+    /** Held bytes of every packet [mqttSlots] still references, dropped ones included; for tests. */
+    internal fun mqttReachableBytes(): Long = synchronized(this) { mqttSlots.sumOf { it?.heldBytes ?: 0L } }
+
     fun sinceStartMs(): Long = (System.nanoTime() - startNanos) / 1_000_000
 
     /** Applies [change] and reports the result. Ignored once [finish] has run. */
@@ -181,16 +187,21 @@ internal class ExchangeRecorder(
         if (finished) return
         val cost = p.heldBytes
         while (mqttCount > 0 && (mqttCount >= MaxMqttPackets || mqttBytes + cost > MaxMqttBytes)) {
-            mqttBytes -= mqttSlots[mqttStart]!!.heldBytes
+            val dropped = mqttSlots[mqttStart]!!.heldBytes
+            mqttBytes -= dropped
+            mqttDeadBytes += dropped
             mqttStart++
             mqttCount--
             mqttDropped++
         }
-        if (mqttStart + mqttCount == mqttSlots.size) {
+        // Dropped packets stay in the array (earlier snapshots may still show them) until it is copied: copy it once
+        // they hold more than half the byte cap, so the array never keeps much more than [MaxMqttBytes] reachable.
+        if (mqttStart + mqttCount == mqttSlots.size || mqttDeadBytes > MaxMqttBytes / 2) {
             val grown = arrayOfNulls<MqttPacket>(minOf(2 * MaxMqttPackets, maxOf(64, mqttCount * 2)))
             System.arraycopy(mqttSlots, mqttStart, grown, 0, mqttCount)
             mqttSlots = grown
             mqttStart = 0
+            mqttDeadBytes = 0
         }
         mqttSlots[mqttStart + mqttCount++] = p
         mqttBytes += cost

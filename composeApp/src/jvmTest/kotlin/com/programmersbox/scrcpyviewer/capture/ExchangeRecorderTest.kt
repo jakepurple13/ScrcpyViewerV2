@@ -70,4 +70,17 @@ class ExchangeRecorderTest {
         assertEquals(3L, last.mqttDropped)
         assertTrue(last.mqttBytes <= MaxMqttBytes)
     }
+
+    @Test
+    fun droppedMqttPacketsDoNotStayReachable() {
+        // Keep only the latest report, as the Network tab does.
+        var latest: Exchange? = null
+        val mrec = ExchangeRecorder(4, 10_001, "MQTT", "mqtt://b:1883", "b", Kind.Mqtt) { latest = it }
+        repeat(200) {
+            mrec.addMqtt(mqtt(it, 2 * 1024 * 1024))
+            val reachable = mrec.mqttReachableBytes()
+            assertTrue(reachable <= 2 * MaxMqttBytes, "after ${it + 1} packets the slots hold $reachable bytes")
+        }
+        assertEquals(193L, latest!!.mqttDropped)
+    }
 }
