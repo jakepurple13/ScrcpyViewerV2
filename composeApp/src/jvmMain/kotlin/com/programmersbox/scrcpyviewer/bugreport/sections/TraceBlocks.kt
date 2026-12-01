@@ -25,7 +25,9 @@ fun traceBlocks(e: CrashEvent): List<TraceBlock> {
         CrashType.Crash -> crashBlocks(e, lines)
         CrashType.Anr -> {
             val thread = lines.firstOrNull()?.takeIf { it.startsWith("\"") }
-            listOf(TraceBlock(thread ?: "Main thread", "", e.message, if (thread != null) lines.drop(1) else lines))
+            // The thread line's "| group=… sysTid=…" / "| state=…" details aren't frames.
+            val frames = (if (thread != null) lines.drop(1) else lines).filterNot { it.startsWith("| ") }
+            listOf(TraceBlock(thread ?: "Main thread", "", e.message, frames))
         }
         CrashType.Native -> {
             // Tombstone traces hold only the backtrace; the signal line then lives in the event message.

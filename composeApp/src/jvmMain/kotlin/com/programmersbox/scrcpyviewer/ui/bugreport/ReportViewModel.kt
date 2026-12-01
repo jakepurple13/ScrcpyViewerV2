@@ -24,6 +24,7 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.readOverview
 import com.programmersbox.scrcpyviewer.bugreport.sections.readProperties
 import com.programmersbox.scrcpyviewer.bugreport.sections.readStorage
 import com.programmersbox.scrcpyviewer.bugreport.sections.readUidNames
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.CrashGrouping
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -99,6 +100,9 @@ class ReportViewModel(
 
     /** The crash type Crashes shows, or null for all of them. */
     var crashFilter: CrashType? by mutableStateOf(null)
+
+    /** How Crashes groups its cards: by day (the default) or by app. Not saved between windows. */
+    var crashGrouping by mutableStateOf(CrashGrouping.Time)
 
     /** A query Logcat takes up when it next shows ("Show in Logcat"), then clears. */
     var pendingLogcatQuery by mutableStateOf(logcatQuery)
@@ -178,13 +182,13 @@ class ReportViewModel(
 
     private fun extractedDir(file: BugReportFile): Path = file.mainPath.parent.resolve("extracted")
 
-    /** Shows [section]; with a [logcatQuery], Logcat opens filtered to it. */
     /** Shows Crashes filtered to [type] (null for all). */
     fun goCrashes(type: CrashType?) {
         crashFilter = type
         go(ReportSection.Crashes)
     }
 
+    /** Shows [section]; with a [logcatQuery], Logcat opens filtered to it. */
     fun go(section: ReportSection, logcatQuery: String? = null) {
         if (logcatQuery != null) {
             val shown = synchronized(lock) { logcatState }

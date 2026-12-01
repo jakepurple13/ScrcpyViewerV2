@@ -8,7 +8,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.CrashGrouping
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.CrashGroupingTag
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.crashChipTag
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.dayLabel
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.OverviewFactsTag
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ReportInfo
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.overviewCardTag
@@ -270,11 +275,174 @@ class ReportSectionsSceneTest {
         }
     }
 
+    /** Crashes with its filter and grouping held here, as the window's view model holds them. */
+    @Composable
+    private fun CrashesUnderTest(
+        list: List<CrashEvent>,
+        filter: CrashType? = null,
+        grouping: CrashGrouping = CrashGrouping.Time,
+        search: String = "",
+    ) {
+        var f by remember { mutableStateOf(filter) }
+        var g by remember { mutableStateOf(grouping) }
+        CrashesScreen(
+            list, search, f, { f = it }, g, { g = it },
+            onCopy = {}, onShowInLogcat = {}, onOpen = {},
+        )
+    }
+
+    private fun event(
+        type: CrashType,
+        at: LocalDateTime,
+        pkg: String = "com.example.shop",
+        message: String = "IllegalStateException: Fragment CartFragment not attached to a context.",
+        trace: List<String> = listOf("java.lang.IllegalStateException: Fragment CartFragment not attached", "\tat com.example.shop.CartFragment.onResume(CartFragment.kt:141)"),
+    ) = CrashEvent(type, at, pkg, message, trace, CrashSource.MainText(0))
+
+    @Test
+    fun crashChipsShowCounts() {
+        val mixed = (1..3).map { event(CrashType.Crash, LocalDateTime.of(2026, 11, 30, 10, it), message = "IllegalStateException: shop $it") } +
+            event(CrashType.Anr, LocalDateTime.of(2026, 11, 30, 11, 0), pkg = "com.example.maps", message = "Input dispatching timed out", trace = emptyList())
+        for (w in widths) scene(w, ReportSection.Crashes, { CrashesUnderTest(mixed) }) {
+            assertTrue(text("All 4").any { it.inside(w) }, "$w: All with its count")
+            assertTrue(tagged(crashChipTag(CrashType.Native)).isEmpty(), "$w: no Native chip without native crashes")
+            val crash = tagged(crashChipTag(CrashType.Crash)).single()
+            val anr = tagged(crashChipTag(CrashType.Anr)).single()
+            assertTrue(crash.inside(w) && anr.inside(w), "$w: the type chips inside the window")
+            if (w >= 520) {
+                assertTrue(text("Crash 3").isNotEmpty() && text("ANR 1").isNotEmpty(), "$w: type chips with words")
+            } else {
+                assertTrue(text("Crash 3").isEmpty() && text("ANR 1").isEmpty(), "$w: no words under 520")
+                assertTrue(text("3").isNotEmpty() && text("1").isNotEmpty(), "$w: the counts stay")
+            }
+            val grouping = tagged(CrashGroupingTag)
+            assertTrue(grouping.isNotEmpty() && grouping.all { it.inside(w) }, "$w: the grouping control inside the window")
+            click(anr)
+            assertTrue(textContaining("shop 1").isEmpty(), "$w: the ANR chip hides crashes")
+            assertTrue(textContaining("Input dispatching timed out").isNotEmpty(), "$w: the ANR stays")
+        }
+    }
+
+    @Test
+    fun crashFilterHidesOtherTypes() {
+        val list = listOf(
+            event(CrashType.Crash, LocalDateTime.of(2026, 11, 30, 11, 38)),
+            event(CrashType.Anr, LocalDateTime.of(2026, 11, 30, 11, 40), pkg = "com.example.maps", message = "Input dispatching timed out", trace = emptyList()),
+        )
+        for (w in widths) scene(w, ReportSection.Crashes, { CrashesUnderTest(list, filter = CrashType.Anr) }) {
+            assertTrue(text("com.example.maps").any { it.inside(w) }, "$w: the ANR card shows")
+            assertTrue(text("com.example.shop").isEmpty(), "$w: the crash card hides")
+        }
+    }
+
+    @Test
+    fun noCrashesKeepsMessage() {
+        for (w in widths) scene(w, ReportSection.Crashes, { CrashesUnderTest(emptyList()) }) {
+            assertTrue(text("No crashes, ANRs or native crashes in this report.").any { it.inside(w) }, "$w: the empty message")
+        }
+    }
+
+    @Test
+    fun dayLabelReadsWeekdayMonthDay() {
+        assertEquals("Mon, Nov 30", dayLabel(LocalDateTime.of(2026, 11, 30, 9, 0)))
+    }
+
+    @Test
+    fun byTimeShowsDayHeaders() {
+        val list = listOf(
+            event(CrashType.Crash, LocalDateTime.of(2026, 11, 29, 22, 0), message = "IllegalStateException: older"),
+            event(CrashType.Crash, LocalDateTime.of(2026, 11, 30, 8, 0), message = "IllegalStateException: newer"),
+        )
+        for (w in widths) scene(w, ReportSection.Crashes, { CrashesUnderTest(list) }) {
+            val today = text("Mon, Nov 30").single()
+            val yesterday = text("Sun, Nov 29").single()
+            val newer = textContaining("newer").single()
+            val older = textContaining("older").single()
+            assertTrue(today.bounds().top < newer.bounds().top, "$w: Nov 30 heads its crash")
+            assertTrue(newer.bounds().top < yesterday.bounds().top, "$w: newest day first")
+            assertTrue(yesterday.bounds().top < older.bounds().top, "$w: Nov 29 heads its crash")
+        }
+    }
+
+    @Test
+    fun byAppGroupsUnderHeader() {
+        val list = listOf(
+            event(CrashType.Crash, LocalDateTime.of(2026, 11, 30, 11, 38), message = "IllegalStateException: shop newer"),
+            event(CrashType.Anr, LocalDateTime.of(2026, 11, 30, 11, 40), pkg = "com.example.maps", message = "Input dispatching timed out", trace = emptyList()),
+            event(CrashType.Crash, LocalDateTime.of(2026, 11, 29, 9, 0), message = "IllegalStateException: shop older"),
+        )
+        for (w in widths) scene(w, ReportSection.Crashes, { CrashesUnderTest(list, grouping = CrashGrouping.App) }) {
+            val maps = text("com.example.maps").single()
+            val shop = text("com.example.shop").single()
+            val anr = textContaining("Input dispatching").single()
+            val newer = textContaining("shop newer").single()
+            val older = textContaining("shop older").single()
+            assertTrue(maps.bounds().top < anr.bounds().top && anr.bounds().top < shop.bounds().top, "$w: the newest app first, its card under it")
+            assertTrue(shop.bounds().top < newer.bounds().top && newer.bounds().top < older.bounds().top, "$w: the app's cards under it, newest first")
+            assertTrue(text("2 crash").isNotEmpty() && text("1 ANR").isNotEmpty(), "$w: the headers count by type")
+            assertTrue(listOf(maps, shop, anr, newer, older).all { it.inside(w) }, "$w: headers and cards inside the window")
+        }
+    }
+
+    @Test
+    fun expandedTraceShowsBlocks() {
+        val e = event(
+            CrashType.Crash, LocalDateTime.of(2026, 11, 30, 11, 38),
+            message = "RuntimeException: Unable to start activity",
+            trace = listOf(
+                "Process: com.example.shop, PID: 8812",
+                "java.lang.RuntimeException: Unable to start activity",
+                "\tat android.app.ActivityThread.a(ActivityThread.java:1)",
+                "\tat android.app.ActivityThread.b(ActivityThread.java:2)",
+                "\tat android.os.Handler.dispatch(Handler.java:3)",
+                "Caused by: java.lang.NullPointerException: Attempt to invoke",
+                "\tat com.example.shop.Cart.parse(Cart.kt:41)",
+            ),
+        )
+        for (w in widths) scene(w, ReportSection.Crashes, { CrashesUnderTest(listOf(e)) }) {
+            click(textContaining("Unable to start activity").first())
+            assertTrue(text("Exception").any { it.inside(w) }, "$w: the Exception block")
+            assertTrue(text("Caused by").any { it.inside(w) }, "$w: the Caused by block")
+            assertTrue(textContaining("Cart.kt:41").any { it.inside(w) }, "$w: the own frame shows")
+            assertTrue(textContaining("Handler.java:3").isEmpty(), "$w: framework frames folded")
+            val fold = text("3 framework frames").single()
+            assertTrue(fold.inside(w), "$w: the fold row inside the window")
+            click(fold)
+            assertTrue(textContaining("Handler.java:3").any { it.inside(w) }, "$w: the fold opens")
+        }
+    }
+
+    @Test
+    fun aSearchMatchOpensItsFold() {
+        val e = event(
+            CrashType.Crash, LocalDateTime.of(2026, 11, 30, 11, 38),
+            trace = listOf(
+                "java.lang.IllegalStateException: no",
+                "\tat android.app.A.a(A.java:1)",
+                "\tat android.app.B.b(B.java:2)",
+                "\tat android.os.Handler.dispatch(Handler.java:3)",
+            ),
+        )
+        scene(1000, ReportSection.Crashes, { CrashesUnderTest(listOf(e), search = "Handler.dispatch") }) {
+            click(textContaining("not attached").first())
+            assertTrue(textContaining("Handler.java:3").isNotEmpty(), "the matching run is open")
+        }
+    }
+
+    @Test
+    fun repeatsStaySeparate() {
+        val list = listOf(
+            event(CrashType.Crash, LocalDateTime.of(2026, 11, 30, 11, 38)),
+            event(CrashType.Crash, LocalDateTime.of(2026, 11, 30, 11, 39)),
+        )
+        for (w in widths) scene(w, ReportSection.Crashes, { CrashesUnderTest(list) }) {
+            assertEquals(2, textContaining("not attached to a context").size, "$w: one card per crash")
+        }
+    }
+
     @Test
     fun aCrashCardExpandsToShowItsTrace() {
-        for (w in widths) scene(w, ReportSection.Crashes, {
-            CrashesScreen(crashes, search = "", onCopy = {}, onShowInLogcat = {}, onOpen = {})
-        }) {
+        for (w in widths) scene(w, ReportSection.Crashes, { CrashesUnderTest(crashes) }) {
             assertTrue(textContaining("CartFragment.kt:141").isEmpty(), "$w: collapsed at first")
             val header = textContaining("not attached to a context").first()
             assertTrue(header.inside(w), "$w: the message inside the window")

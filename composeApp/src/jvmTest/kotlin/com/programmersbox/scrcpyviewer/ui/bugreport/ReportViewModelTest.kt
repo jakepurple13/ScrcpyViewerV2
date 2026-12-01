@@ -3,7 +3,9 @@ package com.programmersbox.scrcpyviewer.ui.bugreport
 import com.programmersbox.scrcpyviewer.bugreport.BugReportFile
 import com.programmersbox.scrcpyviewer.bugreport.ReportLog
 import com.programmersbox.scrcpyviewer.bugreport.ReportSection
+import com.programmersbox.scrcpyviewer.bugreport.sections.CrashType
 import com.programmersbox.scrcpyviewer.bugreport.writeFixtureZip
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.CrashGrouping
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -140,6 +142,19 @@ class ReportViewModelTest {
         assertTrue(Files.exists(out))
         vm.close()
         assertFalse(Files.exists(out.parent), "the extracted folder is deleted on close")
+    }
+
+    @Test
+    fun goCrashesSetsFilter() {
+        val vm = ReportViewModel(zip, dir.resolve("cache"), scope)
+        try {
+            vm.goCrashes(CrashType.Anr)
+            assertEquals(ReportSection.Crashes, vm.selected)
+            assertEquals(CrashType.Anr, vm.crashFilter)
+            assertEquals(CrashGrouping.Time, vm.crashGrouping, "crashes start grouped by time")
+        } finally {
+            vm.close()
+        }
     }
 
     @Test

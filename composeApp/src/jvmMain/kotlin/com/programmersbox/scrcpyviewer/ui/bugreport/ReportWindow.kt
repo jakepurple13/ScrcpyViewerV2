@@ -339,6 +339,8 @@ private fun ReadySection(
         }
         ReportSection.Crashes -> CrashesScreen(
             state.crashes, vm.search,
+            filter = vm.crashFilter, onFilter = { vm.crashFilter = it },
+            grouping = vm.crashGrouping, onGrouping = { vm.crashGrouping = it },
             onCopy = { copy(crashCopyText(it)) },
             onShowInLogcat = { vm.go(ReportSection.Logcat, "is:crash") },
             onOpen = { e ->

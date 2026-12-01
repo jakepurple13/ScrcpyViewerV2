@@ -72,6 +72,19 @@ class TraceBlocksTest {
         assertEquals(listOf(own), c.frames)
     }
 
+    // ANR thread dumps put "| group=… sysTid=…" detail lines under the thread line; they aren't frames.
+    @Test
+    fun anrDropsThreadDetailLines() {
+        val trace = listOf(
+            "\"main\" prio=5 tid=1 Blocked",
+            "  | group=\"main\" sCount=1 ucsCount=0 flags=1 obj=0x72c4f000 self=0xb400",
+            "  | sysTid=18244 nice=-10 cgrp=top-app sched=0/0 handle=0x7c1f",
+            "  | state=S schedstat=( 0 0 0 ) utm=812 stm=144 core=4 HZ=100",
+            "  $own",
+        )
+        assertEquals(listOf(own), traceBlocks(ev(CrashType.Anr, trace)).single().frames)
+    }
+
     @Test
     fun nativeUsesSignalLine() {
         val sig = "signal 11 (SIGSEGV), code 1 (SEGV_MAPERR), fault addr 0x10"
