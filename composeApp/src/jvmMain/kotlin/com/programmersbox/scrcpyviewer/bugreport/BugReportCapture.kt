@@ -35,20 +35,27 @@ fun parseBugreportzLine(line: String): BugreportzLine? {
     }
 }
 
-/** Splits shell output chunks into `bugreportz` lines; a line split across chunks is joined first. */
-internal fun Flow<String>.bugreportzLines(): Flow<BugreportzLine> = flow {
+/**
+ * Splits shell output chunks into `bugreportz` lines; a line split across chunks is joined first. Each other non-blank
+ * line (not BEGIN, PROGRESS, OK or FAIL) goes to [onOther], trimmed.
+ */
+internal fun Flow<String>.bugreportzLines(onOther: (String) -> Unit = {}): Flow<BugreportzLine> = flow {
     val pending = StringBuilder()
+    suspend fun line(text: String) {
+        val parsed = parseBugreportzLine(text)
+        if (parsed != null) emit(parsed) else if (text.isNotBlank()) onOther(text.trim())
+    }
     collect { chunk ->
         pending.append(chunk)
         while (true) {
             val end = pending.indexOf("\n")
             if (end < 0) break
-            val line = pending.substring(0, end)
+            val text = pending.substring(0, end)
             pending.delete(0, end + 1)
-            parseBugreportzLine(line)?.let { emit(it) }
+            line(text)
         }
     }
-    parseBugreportzLine(pending.toString())?.let { emit(it) }
+    line(pending.toString())
 }
 
 /** Where taken bug reports are saved: `~/Downloads/Scrcpy Vwr/Bug reports`. */

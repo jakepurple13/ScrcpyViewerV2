@@ -145,7 +145,7 @@ fun main() {
     // Now, before any bug report job can finish: it opens finished reports, and those are not replayed.
     val bugReportWindows = koin.get<BugReportWindows>()
     val bugReportCacheDir = koin.get<BugReportCacheDir>()
-    val bugReportJobs = koin.get<BugReportJobs>()
+    val bugReportJobs = koin.get<BugReportJobs>().also { it.installShutdownHook() }
     // Reports started from the tray popup; their failures show in its rows, since the main window may be closed.
     val trayBugReports = TrayBugReports({ d, origin -> bugReportJobs.start(d, origin) }, bugReportJobs.finished, koin.get<AppScope>())
     val telemetry = koin.get<Telemetry>().also {
@@ -187,7 +187,7 @@ fun main() {
         val shutdown = remember {
             AppShutdown(
                 mirrorController, exit = ::exitApplication, install = updateManager::installPending,
-                animateOut = quit::play, telemetry = telemetry,
+                animateOut = quit::play, telemetry = telemetry, stopBugReports = bugReportJobs::shutdown,
             )
         }
         val shutdownState by shutdown.state.collectAsState()

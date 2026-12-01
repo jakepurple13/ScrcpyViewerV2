@@ -12,6 +12,9 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -34,6 +37,7 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
@@ -141,31 +145,100 @@ class BugReportJobs(
         }
     }
 
+    /**
+     * The app is quitting: stops every job at once, on the calling thread, before the process exits (the app ends
+     * through `System.exit`, so the app scope is never cancelled and no job's `finally` runs). Each `bugreportz` stream
+     * is closed and each running pull killed with its `.part` file deleted. A phone copy whose `OK:` was already seen
+     * is removed best effort, all in parallel and cut off after [SHUTDOWN_RM_TIMEOUT_MS], so quitting waits about 2 s
+     * at most. Jobs stopped here are neither reported on [finished] nor sent as `bugreport_taken`. Only the first call
+     * does anything ([installShutdownHook] calls it again as the JVM ends).
+     */
+    fun shutdown() {
+        val stopping = synchronized(lock) {
+            if (shuttingDown) return
+            shuttingDown = true
+            val snapshot = live.values.toList()
+            // Cancelling closes each bugreportz socket at once, on this thread (closingOnCancel).
+            val toCancel = running.values.toList()
+            running.clear()
+            toCancel.forEach { it.cancel() }
+            _jobs.value = emptyMap()
+            snapshot
+        }
+        for (job in stopping) job.process?.let { p -> runCatching { p.destroyForcibly() } }
+        // Windows can't delete a file still open by the dying process.
+        for (job in stopping) job.process?.let { p -> runCatching { p.waitFor(KILL_WAIT_MS, TimeUnit.MILLISECONDS) } }
+        for (job in stopping) job.part?.let { runCatching { Files.deleteIfExists(it) } }
+        val onPhone = stopping.mapNotNull { job -> job.phonePath?.takeIf { !job.keepOnPhone }?.let { job.serial to it } }
+        if (onPhone.isEmpty()) return
+        runBlocking(Dispatchers.IO) {
+            withTimeoutOrNull(SHUTDOWN_RM_TIMEOUT_MS) {
+                onPhone.map { (serial, path) ->
+                    async { runCatching { adb.shell(serial, "rm -f ${shellQuote(path)}") } }
+                }.awaitAll()
+            }
+        }
+    }
+
+    /** Runs [shutdown] when the JVM ends another way (SIGTERM, logout), as `FfmpegRuns.installShutdownHook` does. */
+    fun installShutdownHook() {
+        Runtime.getRuntime().addShutdownHook(Thread(::shutdown, "bugreport-cleanup"))
+    }
+
+    /** What [shutdown] must clean up for one running job; written by the job as it goes. */
+    private class Live(val serial: String) {
+        /** The phone's zip, once `OK:` named it, until it is removed. */
+        @Volatile var phonePath: String? = null
+
+        /** The pull failed with the phone still connected: its copy stays for the user. */
+        @Volatile var keepOnPhone = false
+
+        @Volatile var process: Process? = null
+
+        @Volatile var part: Path? = null
+    }
+
+    @Volatile
+    private var shuttingDown = false
+
+    // By job, not serial: a cancelled job may still be cleaning up when the next one on its device starts.
+    private val live = ConcurrentHashMap<Job, Live>()
+
     private suspend fun run(serial: String, name: String, origin: ReportOrigin) {
         // The zip once it is (being) moved into the save folder. A cancel from then on deletes it: no Done, no file.
         // Any resume after a cancel can throw (even out of a NonCancellable withContext), so this is caught here.
         val moved = AtomicReference<Path?>(null)
+        val me = currentCoroutineContext()[Job]!!
+        val state = Live(serial)
+        live[me] = state
         val end = try {
-            capture(serial, name, moved).also {
+            capture(serial, name, moved, state).also {
                 // A Done job shows Opening in [jobs] until it leaves; Done itself only goes to [finished].
                 if (it !is JobState.Done) setState(serial, it)
                 // A cancel that lands as the job ends must not report it.
                 currentCoroutineContext().ensureActive()
             }
         } catch (e: CancellationException) {
-            moved.get()?.let { zip -> withContext(NonCancellable + Dispatchers.IO) { runCatching { Files.deleteIfExists(zip) } } }
-            // Cancel (the user) rather than the app scope ending (quit).
-            if (scope.isActive) taken("cancelled", origin)
+            // A quit keeps a zip that is already whole in the save folder.
+            if (!shuttingDown) {
+                moved.get()?.let { zip -> withContext(NonCancellable + Dispatchers.IO) { runCatching { Files.deleteIfExists(zip) } } }
+            }
+            // Cancel (the user) rather than the app quitting.
+            if (scope.isActive && !shuttingDown) taken("cancelled", origin)
             throw e
+        } finally {
+            live.remove(me)
         }
         taken(if (end is JobState.Done) "saved" else "failed", origin)
         _finished.emit(BugReportJob(serial, name, end, origin))
     }
 
-    private suspend fun capture(serial: String, name: String, moved: AtomicReference<Path?>): JobState {
+    private suspend fun capture(serial: String, name: String, moved: AtomicReference<Path?>, state: Live): JobState {
+        // The last line bugreportz printed that wasn't BEGIN, PROGRESS, OK or FAIL: why it stopped, if it said.
+        var said: String? = null
         val last = try {
             adb.shellStream(serial, "bugreportz -p")
-                .bugreportzLines()
+                .bugreportzLines(onOther = { said = it })
                 .onEach { line ->
                     if (line is BugreportzLine.Progress && line.total > 0) {
                         setState(serial, JobState.Collecting((line.done.toFloat() / line.total).coerceIn(0f, 1f)))
@@ -179,15 +252,26 @@ class BugReportJobs(
         }
         return when (last) {
             is BugreportzLine.Ok -> try {
-                pull(serial, name, last.path, moved)
+                state.phonePath = last.path
+                pull(serial, name, last.path, moved, state)
             } finally {
                 // The phone's copy is not needed once the pull ends (or is cancelled); a lost phone just fails the rm.
-                withContext(NonCancellable) {
-                    withTimeoutOrNull(RM_TIMEOUT_MS) { runCatching { adb.shell(serial, "rm -f ${shellQuote(last.path)}") } }
+                // A pull that failed with the phone still there keeps it, so the report isn't lost. On quit,
+                // shutdown() removes it instead (this may never run).
+                if (!state.keepOnPhone && !shuttingDown) {
+                    withContext(NonCancellable) {
+                        withTimeoutOrNull(RM_TIMEOUT_MS) { runCatching { adb.shell(serial, "rm -f ${shellQuote(last.path)}") } }
+                    }
                 }
+                if (!shuttingDown) state.phonePath = null
             }
             is BugreportzLine.Fail -> JobState.Failed("The phone couldn't make a bug report: ${last.reason}")
-            else -> disconnected(name)
+            // The stream ended without an answer: a lost phone, or bugreportz itself gave up.
+            else -> if (stillConnected(serial)) {
+                JobState.Failed("The phone couldn't make a bug report: ${said ?: "it stopped without saying why"}")
+            } else {
+                disconnected(name)
+            }
         }
     }
 
@@ -202,7 +286,7 @@ class BugReportJobs(
             .getOrNull()?.let { it.exitCode == 0 && it.stdout.trim() == "device" }
     } ?: false
 
-    private suspend fun pull(serial: String, name: String, devicePath: String, moved: AtomicReference<Path?>): JobState {
+    private suspend fun pull(serial: String, name: String, devicePath: String, moved: AtomicReference<Path?>, state: Live): JobState {
         setState(serial, JobState.Copying(null))
         val dir = saveDir.path
         var dest: Path? = null
@@ -217,7 +301,9 @@ class BugReportJobs(
                 dest = zip
                 val out = Files.createTempFile("adb-pull", ".txt")
                 output = out
+                state.part = partOf(zip)
                 started = adb.startProcess(out, "-s", serial, "pull", devicePath, partOf(zip).toString())
+                state.process = started
             }.exceptionOrNull()
         }
         val process = started
@@ -235,7 +321,8 @@ class BugReportJobs(
                 if (!stillConnected(serial)) return disconnected(name)
                 val reason = withContext(Dispatchers.IO) { runCatching { Files.readString(output!!) }.getOrDefault("") }
                     .lines().lastOrNull { it.isNotBlank() }?.trim() ?: "adb exited with code $exit"
-                return JobState.Failed("Couldn't copy the bug report to this computer: $reason")
+                state.keepOnPhone = true
+                return JobState.Failed("Couldn't copy the bug report to this computer: ${sentence(reason)} The report is still on the phone.")
             }
             try {
                 // Set first: the move can finish and its resume still throw for a cancel. freeName made [zip] new.
@@ -255,9 +342,14 @@ class BugReportJobs(
                 }
                 dest?.let { runCatching { Files.deleteIfExists(partOf(it)) } }
                 output?.let { runCatching { Files.deleteIfExists(it) } }
+                state.process = null
+                state.part = null
             }
         }
     }
+
+    /** [text] ending as a sentence, so another can follow it. */
+    private fun sentence(text: String) = if (text.endsWith('.') || text.endsWith('!') || text.endsWith('?')) text else "$text."
 
     private fun copyFailed(e: Throwable?) =
         JobState.Failed("Couldn't copy the bug report to this computer: ${e?.message ?: e?.javaClass?.simpleName ?: "unknown error"}")
@@ -287,6 +379,12 @@ class BugReportJobs(
         const val POLL_MS = 250L
         const val RM_TIMEOUT_MS = 10_000L
         const val GET_STATE_TIMEOUT_MS = 5_000L
+
+        /** How long [shutdown] waits for a killed pull to go, so its `.part` file can be deleted. */
+        const val KILL_WAIT_MS = 500L
+
+        /** How long [shutdown] tries to remove phone copies: quitting never waits on a phone for longer. */
+        const val SHUTDOWN_RM_TIMEOUT_MS = 1_500L
     }
 }
 

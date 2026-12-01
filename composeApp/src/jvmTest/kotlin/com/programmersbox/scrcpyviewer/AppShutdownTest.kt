@@ -1,7 +1,13 @@
 package com.programmersbox.scrcpyviewer
 
 import com.programmersbox.scrcpyviewer.adb.Device
+import com.programmersbox.scrcpyviewer.adb.DeviceInfo
 import com.programmersbox.scrcpyviewer.adb.DeviceState
+import com.programmersbox.scrcpyviewer.bugreport.BugReportJobs
+import com.programmersbox.scrcpyviewer.bugreport.BugReportSaveDir
+import com.programmersbox.scrcpyviewer.bugreport.FakeBugreportAdb
+import com.programmersbox.scrcpyviewer.bugreport.JobState
+import com.programmersbox.scrcpyviewer.di.AppScope
 import com.programmersbox.scrcpyviewer.media.FfmpegRuns
 import com.programmersbox.scrcpyviewer.telemetry.Telemetry
 import com.programmersbox.scrcpyviewer.telemetry.TelemetryEvent
@@ -311,5 +317,39 @@ class AppShutdownTest {
         shutdown.request()
         shutdown.run()
         assertEquals(listOf(TelemetryEvent.AppClosed(sessionMinutes = 25, mirrorWindowsOpen = 1), "flush", "exit"), events)
+    }
+
+    @Test
+    fun `run stops a bug report pull and deletes its part file before exiting`() = runBlocking<Unit> {
+        val saveDir = Files.createTempDirectory("shutdown-bugreport").resolve("Bug reports")
+        val adb = FakeBugreportAdb()
+        // Never cancelled, like the real app scope: the app exits through System.exit.
+        val appScope = AppScope()
+        val jobs = BugReportJobs(adb, appScope, BugReportSaveDir(saveDir))
+        try {
+            val galaxy = Device(
+                "R5CX12GDWPZ", DeviceState.Device, "device", "Galaxy_A15_5G", null, 1, false,
+                info = DeviceInfo("Galaxy A15 5G", "14", 34),
+            )
+            jobs.start(galaxy)
+            val stream = adb.stream("R5CX12GDWPZ")
+            stream.send("OK:/bugreports/x.zip\n")
+            stream.close()
+            withTimeout(5_000) { jobs.jobs.first { it["R5CX12GDWPZ"]?.state is JobState.Copying } }
+            val process = withTimeout(5_000) { adb.process.await() }
+            val part = saveDir.resolve("x.zip.part")
+            assertTrue(Files.exists(part))
+            var atExit: Pair<Boolean, Boolean>? = null
+            val shutdown = AppShutdown(
+                controller, exit = { atExit = process.destroyed to Files.exists(part) },
+                stopBugReports = jobs::shutdown,
+            )
+            shutdown.request()
+            withTimeout(5_000) { shutdown.run() }
+            assertEquals(true to false, atExit, "the pull is killed and its part file deleted before exit")
+            assertTrue(adb.shells.any { it.second == "rm -f '/bugreports/x.zip'" }, "the phone's copy is removed: ${adb.shells}")
+        } finally {
+            appScope.cancel()
+        }
     }
 }
