@@ -696,39 +696,56 @@ private fun TimingView(e: Exchange, motion: Boolean) {
     }
 }
 
-/** A websocket's messages, filterable; sent ones tinted, new ones fading in as they arrive. */
+/**
+ * A websocket's messages, newest first and filterable; sent ones tinted, new ones fading in as they arrive. At the top
+ * the list follows new messages; scrolled down it holds its place and a pill counts the messages above
+ * ([rememberNewestFirst]).
+ */
 @Composable
 private fun MessagesView(messages: List<WsMessage>, motion: Boolean) {
     val colors = MaterialTheme.colorScheme
     val p = netPalette()
     var query by remember { mutableStateOf("") }
-    val shown = remember(messages, query) {
-        if (query.isBlank()) messages else messages.filter { it.text?.contains(query, ignoreCase = true) == true }
+    // Positions in [messages], newest first. Messages are only ever appended, so a position keys its row for good.
+    val shown: List<Int> = remember(messages, query) {
+        if (query.isBlank()) {
+            val n = messages.size
+            object : AbstractList<Int>() {
+                override val size = n
+                override fun get(index: Int) = n - 1 - index
+            }
+        } else {
+            messages.indices.filter { messages[it].text?.contains(query, ignoreCase = true) == true }.asReversed()
+        }
     }
+    val follow = rememberNewestFirst(shown, { it }, query, motion)
     Column(Modifier.fillMaxSize().padding(start = 12.dp, end = 12.dp, top = 10.dp)) {
         SearchField(query, { query = it }, "Filter messages", Modifier.fillMaxWidth())
         Spacer(Modifier.height(8.dp))
-        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            items(shown.size, key = { it }) { i ->
-                val m = shown[i]
-                Row(
-                    Modifier.fillMaxWidth().animateItem(fadeInSpec = if (motion) tween(300) else null, placementSpec = null, fadeOutSpec = null)
-                        .background(if (m.outgoing) colors.primaryContainer.copy(alpha = 0.45f) else colors.surfaceContainerLow, RoundedCornerShape(8.dp))
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(
-                        if (m.outgoing) Icons.Filled.ArrowUpward else Icons.Filled.ArrowDownward,
-                        contentDescription = if (m.outgoing) "Sent" else "Received", Modifier.size(16.dp),
-                        tint = if (m.outgoing) colors.primary else p.ws,
-                    )
-                    Text(
-                        m.text ?: "Binary · ${sizeText(m.size)}", Modifier.weight(1f), style = NetMono.copy(fontSize = 11.5.sp),
-                        color = if (m.text == null) colors.onSurfaceVariant else colors.onSurface,
-                    )
-                    Text(WS_CLOCK.format(Instant.ofEpochMilli(m.at)), style = NetMono.copy(fontSize = 10.5.sp), color = colors.onSurfaceVariant, maxLines = 1)
+        Box(Modifier.weight(1f)) {
+            LazyColumn(Modifier.fillMaxSize(), state = follow.state, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                items(shown, key = { it }) { at ->
+                    val m = messages[at]
+                    Row(
+                        Modifier.fillMaxWidth().animateItem(fadeInSpec = if (motion) tween(300) else null, placementSpec = follow.placement, fadeOutSpec = null)
+                            .background(if (m.outgoing) colors.primaryContainer.copy(alpha = 0.45f) else colors.surfaceContainerLow, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            if (m.outgoing) Icons.Filled.ArrowUpward else Icons.Filled.ArrowDownward,
+                            contentDescription = if (m.outgoing) "Sent" else "Received", Modifier.size(16.dp),
+                            tint = if (m.outgoing) colors.primary else p.ws,
+                        )
+                        Text(
+                            m.text ?: "Binary · ${sizeText(m.size)}", Modifier.weight(1f), style = NetMono.copy(fontSize = 11.5.sp),
+                            color = if (m.text == null) colors.onSurfaceVariant else colors.onSurface,
+                        )
+                        Text(WS_CLOCK.format(Instant.ofEpochMilli(m.at)), style = NetMono.copy(fontSize = 10.5.sp), color = colors.onSurfaceVariant, maxLines = 1)
+                    }
                 }
             }
+            NewAbovePill(follow, motion)
         }
     }
 }

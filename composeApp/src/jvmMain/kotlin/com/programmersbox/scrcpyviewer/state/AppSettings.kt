@@ -109,6 +109,8 @@ data class Settings(
     val recentBugReports: List<String> = emptyList(),
     /** The AI agent (MCP server) settings; defaults when absent from older files. */
     val agent: AgentSettings = AgentSettings(),
+    /** Soft wrap for log lines: shared by the live Logcat tab, a bug report's Logcat and its Kernel log. */
+    val logcatWrap: Boolean = false,
 )
 
 /** One AVD's launcher options. [lastBootMillis] is how long its last successful boot took (the progress estimate). */

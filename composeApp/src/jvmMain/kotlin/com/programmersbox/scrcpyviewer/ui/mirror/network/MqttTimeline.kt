@@ -11,6 +11,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -232,12 +233,13 @@ internal fun mqttSummary(p: MqttPacket): String {
 }
 
 /**
- * An MQTT connection's packets, oldest first, like a websocket's Messages: direction, type badge, the topic (PUBLISH)
+ * An MQTT connection's packets, newest first, like a websocket's Messages: direction, type badge, the topic (PUBLISH)
  * with its QoS and retain flag, a payload preview, and the time. Sent packets are tinted; new ones fade in as they
  * arrive. A PUBLISH has "Copy as mosquitto_pub". A row with a payload or MQTT 5 properties opens to show them in full
  * (it unfolds with [layoutSpring] once its payload is rendered; under reduced motion it snaps). Rows are worked out
  * off the UI thread, each packet once ([MqttRowCache], under [owner]: the exchange's controller); while newer packets
- * are worked out the rows shown stay.
+ * are worked out the rows shown stay. At the top the list follows new packets; scrolled down it holds its place and a
+ * pill counts the packets above ([rememberNewestFirst]).
  */
 @Composable
 internal fun MqttTimeline(e: Exchange, bodyDropped: Boolean, motion: Boolean, actions: DetailActions, owner: Any) {
@@ -252,7 +254,11 @@ internal fun MqttTimeline(e: Exchange, bodyDropped: Boolean, motion: Boolean, ac
     var query by remember(e.id) { mutableStateOf("") }
     val open = remember(e.id) { mutableStateMapOf<Long, Boolean>() }
     val all = rows.value
-    val shown = remember(all, query) { all?.filter { it.matches(query) } }
+    // Newest first: without a filter, a reversed view of the rows, so a flush copies nothing.
+    val shown = remember(all, query) {
+        all?.let { rows -> if (query.isBlank()) rows.asReversed() else rows.filter { it.matches(query) }.asReversed() }
+    }
+    val follow = rememberNewestFirst(shown.orEmpty(), { it.index }, query, motion)
     Column(Modifier.fillMaxSize().padding(start = 12.dp, end = 12.dp, top = 10.dp)) {
         SearchField(query, { query = it }, "Filter by topic or payload", Modifier.fillMaxWidth())
         val notes = listOfNotNull(
@@ -265,16 +271,21 @@ internal fun MqttTimeline(e: Exchange, bodyDropped: Boolean, motion: Boolean, ac
             shown == null -> if (packets.isEmpty()) Empty("No packets yet", null) else BodyWorking("Formatting the messages…")
             all.isNullOrEmpty() -> Empty("No packets yet", null)
             shown.isEmpty() -> Empty("No packet matches", "Change the filter.")
-            else -> LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                items(shown, key = { it.index }) { row ->
-                    MqttPacketRow(
-                        row, entry, open[row.index] == true, motion,
-                        onToggle = { open[row.index] = open[row.index] != true },
-                        onCopy = { actions.copy(mosquittoPub(e, row.packet), "Copied as mosquitto_pub") },
-                        modifier = Modifier.animateItem(fadeInSpec = if (motion) tween(300) else null, placementSpec = null, fadeOutSpec = null),
-                    )
+            else -> Box(Modifier.weight(1f)) {
+                LazyColumn(Modifier.fillMaxSize(), state = follow.state, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    items(shown, key = { it.index }) { row ->
+                        MqttPacketRow(
+                            row, entry, open[row.index] == true, motion,
+                            onToggle = { open[row.index] = open[row.index] != true },
+                            onCopy = { actions.copy(mosquittoPub(e, row.packet), "Copied as mosquitto_pub") },
+                            modifier = Modifier.animateItem(
+                                fadeInSpec = if (motion) tween(300) else null, placementSpec = follow.placement, fadeOutSpec = null,
+                            ),
+                        )
+                    }
+                    item(key = "end") { Spacer(Modifier.height(12.dp)) }
                 }
-                item(key = "end") { Spacer(Modifier.height(12.dp)) }
+                NewAbovePill(follow, motion)
             }
         }
     }

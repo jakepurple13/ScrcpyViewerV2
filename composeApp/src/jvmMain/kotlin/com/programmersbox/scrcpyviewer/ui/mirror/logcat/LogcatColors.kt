@@ -4,9 +4,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import com.programmersbox.scrcpyviewer.logcat.LogLevel
 import com.programmersbox.scrcpyviewer.logcat.SpanKind
+import com.programmersbox.scrcpyviewer.ui.theme.isDarkScheme
 
 /**
  * Logcat's fixed colors: level badges and message text, the 8 tag hues and the query syntax colors. Each has a light
@@ -62,7 +62,7 @@ object LogcatColors {
     /** True when the scheme's surface is dark. */
     @Composable
     @ReadOnlyComposable
-    fun isDark(): Boolean = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    fun isDark(): Boolean = isDarkScheme(MaterialTheme.colorScheme)
 
     /** The level badge's background and letter colors. */
     @Composable

@@ -37,6 +37,8 @@ import com.programmersbox.scrcpyviewer.presets.PresetStore
 import com.programmersbox.scrcpyviewer.scrcpy.ScrcpySession
 import com.programmersbox.scrcpyviewer.scrcpy.ServerLauncher
 import com.programmersbox.scrcpyviewer.state.AppSettings
+import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatWrap
+import com.programmersbox.scrcpyviewer.ui.mirror.logcat.SettingsLogcatWrap
 import com.programmersbox.scrcpyviewer.state.DeviceOptionsStore
 import com.programmersbox.scrcpyviewer.telemetry.CrashCapture
 import com.programmersbox.scrcpyviewer.telemetry.PostHogTelemetry
@@ -115,6 +117,10 @@ class StorageModule {
 
     @Singleton
     fun appSettings(dataDir: DataDir): AppSettings = AppSettings(dataDir.path.resolve("settings.json"))
+
+    /** One wrap switch for the whole app, so every window's logcat views share and save it. */
+    @Singleton
+    fun logcatWrap(settings: AppSettings): LogcatWrap = SettingsLogcatWrap(settings)
 
     @Singleton
     fun presetStore(dataDir: DataDir, scope: AppScope, telemetry: Telemetry): PresetStore =

@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.bugreport
 
+import com.programmersbox.scrcpyviewer.ui.mirror.logcat.WithLogcatWrap
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -14,6 +15,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
@@ -22,7 +24,9 @@ import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
 import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
@@ -40,7 +44,9 @@ import com.programmersbox.scrcpyviewer.logcat.LogLevel
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatController
+import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LocalLogcatWrap
 import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatTab
+import com.programmersbox.scrcpyviewer.ui.mirror.logcat.MemoryLogcatWrap
 import com.programmersbox.scrcpyviewer.ui.onEdt
 import com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme
 import com.programmersbox.scrcpyviewer.ui.theme.ThemeMode
@@ -106,11 +112,20 @@ class ReportLogcatSceneTest {
     /** The section on screen; the sidebar changes it. */
     private var selected by mutableStateOf(ReportSection.Logcat)
 
-    private fun scene(width: Int, start: ReportSection = ReportSection.Logcat, block: SceneDriver.() -> Unit) = onEdt {
+    /** The scene's wrap switch; [scene] provides it, so a test can flip it as the status bar would. */
+    private val wrap = MemoryLogcatWrap()
+
+    private fun scene(
+        width: Int,
+        start: ReportSection = ReportSection.Logcat,
+        st: ReportLogcatState = state,
+        motion: Boolean = false,
+        block: SceneDriver.() -> Unit,
+    ) = onEdt {
         selected = start
         val d = SceneDriver(ImageComposeScene(width, 700, Density(1f)) {
             ScrcpyViewerTheme(ThemeMode.Light) {
-                CompositionLocalProvider(LocalReduceMotion provides true) {
+                CompositionLocalProvider(LocalReduceMotion provides !motion, LocalLogcatWrap provides wrap) {
                     Surface {
                         Box(Modifier.width(width.dp).height(700.dp)) {
                             ReportWindowContent(
@@ -118,7 +133,7 @@ class ReportLogcatSceneTest {
                                 fileName = "bugreport.zip",
                                 selected = selected,
                                 onSelect = { selected = it },
-                                crashBadge = 1,
+                                badges = mapOf(ReportSection.Crashes to SectionBadge.Count(1, alert = true)),
                                 counts = emptyMap(),
                                 search = "",
                                 onSearch = {},
@@ -126,7 +141,7 @@ class ReportLogcatSceneTest {
                                 menu = emptyList(),
                             ) { section ->
                                 if (section == ReportSection.Logcat) {
-                                    ReportLogcatScreen(state, toast = { toasts += it }, motion = false)
+                                    ReportLogcatScreen(st, toast = { toasts += it }, motion = motion)
                                 } else {
                                     SectionPlaceholder(section)
                                 }
@@ -212,16 +227,16 @@ class ReportLogcatSceneTest {
     }
 
     /** Renders frames until the filter has settled with [rows] rows (it runs on another thread). */
-    private fun SceneDriver.awaitRows(rows: Int) {
+    private fun SceneDriver.awaitRows(rows: Int, st: ReportLogcatState = state) {
         repeat(400) {
             frames(2)
-            if (state.settled.value && state.shown.value.size == rows) {
+            if (st.settled.value && st.shown.value.size == rows) {
                 frames(20)
                 return
             }
             Thread.sleep(5)
         }
-        error("expected $rows rows, have ${state.shown.value.size} (settled ${state.settled.value})")
+        error("expected $rows rows, have ${st.shown.value.size} (settled ${st.settled.value})")
     }
 
     @Test
@@ -319,7 +334,7 @@ class ReportLogcatSceneTest {
             val controller = LogcatController(null, liveScope, {})
             val d = SceneDriver(ImageComposeScene(700, 600, Density(1f)) {
                 ScrcpyViewerTheme(ThemeMode.Light) {
-                    Surface(Modifier.fillMaxSize()) { LogcatTab(controller, 700.dp, motion = false, isMac = true) }
+                    WithLogcatWrap { Surface(Modifier.fillMaxSize()) { LogcatTab(controller, 700.dp, motion = false, isMac = true) } }
                 }
             })
             try {
@@ -411,5 +426,204 @@ class ReportLogcatSceneTest {
         state.query = "level:error"
         awaitRows(2)
         assertEquals(mapOf(LogLevel.Error to 2), state.levelCounts.value)
+    }
+
+    private fun SceneDriver.described(label: String) =
+        nodes().filter { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(label) == true }
+
+    @Test
+    fun wrapButtonShownWide() {
+        // The section is under 420 dp at a 520 window (376), so only 700 and 1000 keep the button in the bar.
+        for (w in listOf(700, 1000)) scene(w) {
+            awaitRows(8)
+            val button = described("Soft wrap")
+            assertTrue(button.size == 1 && button.single().inside(w), "$w: Soft wrap shown inside the window")
+            assertTrue(described("More status options").isEmpty(), "$w: no ⋮ while the button shows")
+            click(button.single())
+            assertTrue(wrap.wrap, "$w: the button turns wrap on")
+            click(described("Soft wrap").single())
+            assertFalse(wrap.wrap, "$w: and off again")
+        }
+    }
+
+    @Test
+    fun wrapFoldsIntoMenuAt360() {
+        for (w in listOf(360, 520)) scene(w) {
+            awaitRows(8)
+            assertTrue(described("Soft wrap").isEmpty(), "$w: no Soft wrap button")
+            val more = described("More status options")
+            assertTrue(more.size == 1 && more.single().inside(w), "$w: ⋮ inside the window")
+            click(more.single())
+            val item = text("Wrap lines")
+            assertTrue(item.isNotEmpty(), "$w: the menu has Wrap lines")
+            click(item.first())
+            assertTrue(wrap.wrap, "$w: Wrap lines turns wrap on")
+            wrap.toggle()
+            frames(10)
+        }
+    }
+
+    /** A report whose first line is a [chars]-char stack-like message, then a short one. */
+    private fun withLong(chars: Int = 2_000, block: (ReportLogcatState) -> Unit) {
+        val long = buildString {
+            append("java.lang.IllegalStateException: boom")
+            while (length < chars) append(" at com.example.shop.CheckoutFragment.onViewCreated(CheckoutFragment.kt:${length % 97})")
+        }.take(chars)
+        val text = listOf(
+            "== dumpstate: 2026-11-30 11:42:07",
+            "",
+            "------ SYSTEM LOG (logcat -v threadtime -v printable -v uid -d *:v) ------",
+            "--------- beginning of main",
+            "11-30 11:40:00.000 10231 18402 18402 I Shop: $long",
+            "11-30 11:40:01.000 10231 18402 18402 I Shop: after line",
+            "------ 0.050s was the duration of 'SYSTEM LOG' ------",
+        ).joinToString("\n", postfix = "\n")
+        val f = runBlocking {
+            BugReportFile.open(writeFixtureZip(dir.resolve("long.zip"), "main_entry.txt" to "l.txt", "l.txt" to text), dir.resolve("long-cache"))
+        }
+        val l = runBlocking { ReportLog.build(f) }
+        val st = ReportLogcatState(l, scope, initialQuery = null, initialMine = null)
+        try {
+            block(st)
+        } finally {
+            st.close()
+            l.close()
+            f.close()
+        }
+    }
+
+    @Test
+    fun wrapGrowsLongRow() = withLong { st ->
+        for (w in listOf(360, 1000)) scene(w, st = st) {
+            awaitRows(2, st)
+            val message = { textContaining("IllegalStateException: boom").single().bounds() }
+            val off = message().height
+            wrap.toggle()
+            frames(30)
+            val on = message().height
+            assertTrue(on > off * 3, "$w: the wrapped row is taller ($off -> $on)")
+            val out = nodes().filter { it.size.width > 0 && it.bounds().right > w + 0.5f }
+            assertTrue(out.isEmpty(), "$w: nothing past the right edge: ${out.map { it.texts() to it.bounds() }}")
+            wrap.toggle()
+            frames(30)
+        }
+    }
+
+    @Test
+    fun wrapAnimatesHeight() = withLong(chars = 600) { st ->
+        scene(1000, st = st, motion = true) {
+            awaitRows(2, st)
+            frames(60)
+            val below = { text("after line").single().bounds().top }
+            val off = below()
+            wrap.toggle()
+            // The glide starts on the frame after the flip (that one still shows the old height).
+            frames(3)
+            val mid = below()
+            frames(90)
+            val on = below()
+            frames(10)
+            assertEquals(on, below(), "settled")
+            assertTrue(on > off + 100, "the row below moved down ($off -> $on)")
+            assertTrue(mid > off && mid < on, "a few frames in, the row is between ($off < $mid < $on)")
+            wrap.toggle()
+            frames(3)
+            val back = below()
+            frames(90)
+            assertEquals(off, below(), "back to one line")
+            assertTrue(back > off && back < on, "unwrapping glides too ($off < $back < $on)")
+        }
+    }
+
+    /** A report of [lines] info lines, with an error at each row of [errors] and a warning at each of [warns]. */
+    private fun withLines(lines: Int, errors: Set<Int>, warns: Set<Int> = emptySet(), block: (ReportLogcatState) -> Unit) {
+        val rows = (0 until lines).map { r ->
+            val (level, word) = when (r) {
+                in errors -> 'E' to "error"
+                in warns -> 'W' to "warning"
+                else -> 'I' to "line"
+            }
+            "11-30 11:40:%02d.%03d 10231 18402 18402 %s Shop: %s at row %d".format(r / 1000, r % 1000, level, word, r)
+        }
+        val text = (
+            listOf(
+                "== dumpstate: 2026-11-30 11:42:07",
+                "",
+                "------ SYSTEM LOG (logcat -v threadtime -v printable -v uid -d *:v) ------",
+                "--------- beginning of main",
+            ) + rows + "------ 0.050s was the duration of 'SYSTEM LOG' ------"
+            ).joinToString("\n", postfix = "\n")
+        val f = runBlocking {
+            BugReportFile.open(writeFixtureZip(dir.resolve("many.zip"), "main_entry.txt" to "n.txt", "n.txt" to text), dir.resolve("many-cache"))
+        }
+        val l = runBlocking { ReportLog.build(f) }
+        val st = ReportLogcatState(l, scope, initialQuery = null, initialMine = null)
+        try {
+            block(st)
+        } finally {
+            st.close()
+            l.close()
+            f.close()
+        }
+    }
+
+    private fun SceneDriver.strip(): SemanticsNode = described("Error and warning marks").single()
+
+    /** Clicks the marks strip at [fraction] of its height, a pixel below that point (a tick's top). */
+    private fun SceneDriver.clickStrip(fraction: Float) {
+        val b = strip().bounds()
+        val at = Offset(b.center.x, b.top + b.height * fraction + 1f)
+        scene.sendPointerEvent(PointerEventType.Move, at, type = PointerType.Mouse)
+        scene.sendPointerEvent(PointerEventType.Press, at, type = PointerType.Mouse, button = PointerButton.Primary)
+        scene.sendPointerEvent(PointerEventType.Release, at, type = PointerType.Mouse, button = PointerButton.Primary)
+        frames(10)
+    }
+
+    @Test
+    fun marksJumpToError() = withLines(500, errors = setOf(400)) { st ->
+        for (w in listOf(360, 520, 700, 1000)) scene(w, st = st) {
+            awaitRows(500, st)
+            assertFalse(shownText("error at row 400"), "$w: row 400 starts off screen")
+            val b = strip().bounds()
+            assertTrue(b.width == 12f && b.right <= w - 9.5f && b.left > w - 40f, "$w: a 12 dp strip left of the scrollbar ($b)")
+            // The 22 dp gutter (strip + scrollbar) leaves every row's text room: none squeezed under 40 px. As in
+            // NarrowWidthsTest, a short word laid out whole on one line (the "Shop" tag) is not squeezed.
+            val squeezed = nodes().filter { n ->
+                if (n.size.width !in 1..39 || n.size.height <= 0 || n.texts().none { it.length > 3 }) return@filter false
+                val layouts = mutableListOf<TextLayoutResult>()
+                n.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(layouts)
+                layouts.isEmpty() || layouts.any { l -> l.lineCount > 1 || (0 until l.lineCount).any(l::isLineEllipsized) }
+            }
+            assertTrue(squeezed.isEmpty(), "$w: texts squeezed under 40 px: ${squeezed.map { it.texts() to it.size.width }}")
+            clickStrip(400f / 500)
+            assertTrue(shownText("error at row 400"), "$w: clicking the tick shows row 400")
+        }
+    }
+
+    @Test
+    fun clickAwayFromTicksDoesNothing() = withLines(500, errors = setOf(400)) { st ->
+        scene(1000, st = st) {
+            awaitRows(500, st)
+            clickStrip(0.1f)
+            assertTrue(shownText("line at row 0"), "no tick there: the list stays at the top")
+        }
+    }
+
+    @Test
+    fun marksFollowAFilterDownToOneLineAndNone() = withLines(500, errors = setOf(400), warns = setOf(10)) { st ->
+        scene(1000, st = st) {
+            awaitRows(500, st)
+            clickStrip(10f / 500)
+            assertTrue(shownText("warning at row 10"), "the warning's tick jumps to it")
+            st.query = "level:error"
+            awaitRows(1, st)
+            // One line left: its tick sits at the top.
+            clickStrip(0f)
+            assertTrue(shownText("error at row 400"))
+            st.query = "tag:Nothing"
+            awaitRows(0, st)
+            clickStrip(0f)
+            assertTrue(text("No lines match this filter.").isNotEmpty(), "no lines, no ticks, no crash")
+        }
     }
 }
