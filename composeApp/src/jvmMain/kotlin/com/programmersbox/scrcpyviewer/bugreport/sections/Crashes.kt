@@ -33,20 +33,31 @@ fun isOwnLine(line: String, pkg: String): Boolean {
     return pkg.isNotEmpty() && (at == pkg || at.startsWith("$pkg."))
 }
 
-/** Crashes from the crash log buffer, ANRs and text tombstones in the zip, newest first. */
+/**
+ * Crashes from the crash log buffer, ANRs and tombstones in the zip, newest first. A protobuf tombstone
+ * (`tombstone_05.pb`) is decoded only when its text twin (`tombstone_05`) is missing or unreadable, so each native
+ * crash shows once.
+ */
 fun readCrashes(file: BugReportFile, year: Int): List<CrashEvent> {
     val out = mutableListOf<CrashEvent>()
     out += readLogCrashes(file, year, file.header.takenAt)
     val fallback = file.header.takenAt ?: LocalDateTime.of(year, 1, 1, 0, 0)
+    val readText = mutableSetOf<String>()
+    val protos = mutableListOf<String>()
     for (item in file.items) {
         val n = item.name
         val base = n.substringAfterLast('/')
         when {
             n.startsWith(ANR_DIR) && base.isNotEmpty() ->
                 file.entryText(n)?.let { parseAnr(n, it, fallback) }?.let(out::add)
-            n.startsWith(TOMBSTONE_DIR) && base.startsWith("tombstone_") && !n.endsWith(".pb") ->
-                file.entryText(n)?.let { parseTombstone(n, it, fallback) }?.let(out::add)
+            n.startsWith(TOMBSTONE_DIR) && base.startsWith("tombstone_") && n.endsWith(".pb") -> protos += n
+            n.startsWith(TOMBSTONE_DIR) && base.startsWith("tombstone_") ->
+                file.entryText(n)?.let { parseTombstone(n, it, fallback) }?.let { out += it; readText += n }
         }
+    }
+    for (n in protos) {
+        if (n.removeSuffix(".pb") in readText) continue
+        readProtoTombstone(file, n, fallback)?.let(out::add)
     }
     return out.sortedByDescending { it.at }
 }
@@ -134,7 +145,7 @@ private fun timeOf(date: String, time: String, year: Int, takenAt: LocalDateTime
 
 private val stamp = Regex("""(\d{4})-(\d\d)-(\d\d)[ T-](\d\d)[:-](\d\d)[:-](\d\d)(?:[.-](\d+))?""")
 
-private fun parseStamp(text: String): LocalDateTime? {
+internal fun parseStamp(text: String): LocalDateTime? {
     val g = stamp.find(text)?.groupValues ?: return null
     val n = g.subList(1, 7).map { it.toIntOrNull() ?: return null }
     val frac = g[7].take(9).padEnd(9, '0').toIntOrNull() ?: 0

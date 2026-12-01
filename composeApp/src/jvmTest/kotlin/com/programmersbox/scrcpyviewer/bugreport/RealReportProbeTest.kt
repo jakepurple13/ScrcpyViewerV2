@@ -1,9 +1,15 @@
 package com.programmersbox.scrcpyviewer.bugreport
 
+import com.programmersbox.scrcpyviewer.bugreport.sections.CrashEvent
+import com.programmersbox.scrcpyviewer.bugreport.sections.CrashSource
 import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineLane
+import com.programmersbox.scrcpyviewer.bugreport.sections.decodeTombstone
 import com.programmersbox.scrcpyviewer.bugreport.sections.buildTimeline
 import com.programmersbox.scrcpyviewer.bugreport.sections.readApps
+import com.programmersbox.scrcpyviewer.bugreport.sections.readAppOps
+import com.programmersbox.scrcpyviewer.bugreport.sections.readAppPermissions
 import com.programmersbox.scrcpyviewer.bugreport.sections.readDropbox
+import com.programmersbox.scrcpyviewer.bugreport.sections.readCrashSummary
 import com.programmersbox.scrcpyviewer.bugreport.sections.readRunning
 import com.programmersbox.scrcpyviewer.bugreport.sections.readCpu
 import com.programmersbox.scrcpyviewer.bugreport.sections.readGraphics
@@ -17,6 +23,11 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.readCrashes
 import com.programmersbox.scrcpyviewer.bugreport.sections.readHeat
 import com.programmersbox.scrcpyviewer.bugreport.sections.readKeptAwake
 import com.programmersbox.scrcpyviewer.bugreport.sections.readKernelLog
+import com.programmersbox.scrcpyviewer.bugreport.sections.readKernelLogs
+import com.programmersbox.scrcpyviewer.bugreport.sections.FileTree
+import com.programmersbox.scrcpyviewer.bugreport.sections.ProtoNode
+import com.programmersbox.scrcpyviewer.bugreport.sections.isTreeEntry
+import com.programmersbox.scrcpyviewer.bugreport.sections.readFileTree
 import com.programmersbox.scrcpyviewer.bugreport.sections.readMemory
 import com.programmersbox.scrcpyviewer.bugreport.sections.readNetwork
 import com.programmersbox.scrcpyviewer.bugreport.sections.readOverview
@@ -33,6 +44,7 @@ import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.LocalDate
+import java.time.LocalDateTime
 import org.junit.Assume.assumeTrue
 import kotlin.test.Test
 
@@ -77,6 +89,25 @@ class RealReportProbeTest {
 
     private val keep = System.getProperty("scrcpyviewer.realReportKeep") != null
 
+    // Every `.pb` tombstone decodes like its text twin, and no tombstone shows twice in the crash list.
+    private fun probeProtoTombstones(f: BugReportFile, crashes: List<CrashEvent>) {
+        val tombs = crashes.mapNotNull { (it.source as? CrashSource.ZipEntry)?.name?.takeIf { n -> "/tombstones/" in n } }
+        val duplicates = tombs.groupingBy { it.removeSuffix(".pb") }.eachCount().count { it.value > 1 }
+        say("${tombs.size} tombstones listed (${tombs.count { it.endsWith(".pb") }} from .pb), $duplicates shown twice")
+        val fallback = LocalDateTime.of(2000, 1, 1, 0, 0)
+        val protos = f.items.map { it.name }.filter { it.startsWith("FS/data/tombstones/tombstone_") && it.endsWith(".pb") }
+        val decoded = timed("decode .pb") { protos.map { it to f.entryBytes(it)?.let { b -> decodeTombstone(it, b, fallback) } } }
+        val byName = crashes.associateBy { (it.source as? CrashSource.ZipEntry)?.name }
+        var same = 0
+        for ((name, pb) in decoded) {
+            val text = byName[name.removeSuffix(".pb")] ?: continue
+            if (pb != null && pb.message == text.message && pb.pkg == text.pkg && pb.at == text.at &&
+                pb.trace.firstOrNull() == text.trace.firstOrNull()
+            ) same++
+        }
+        say("${protos.size} .pb: ${decoded.count { it.second != null }} decoded, $same match their text twin")
+    }
+
     private suspend fun probe(zip: Path, cache: Path) {
         val first = timed("open (extract)") { BugReportFile.open(zip, cache) }
         first.close()
@@ -92,8 +123,14 @@ class RealReportProbeTest {
                     "patch=${overview.securityPatch != null} uptime=${overview.uptime != null} " +
                     "battery=${overview.batteryLevel != null}/${overview.batteryTempC != null}",
             )
+            say(
+                "kernel=${overview.kernel} baseband=${overview.baseband} bootloader=${overview.bootloader} " +
+                    "carrier=${overview.carrier} boot=${overview.verifiedBoot} reason=${overview.bootReason} " +
+                    "chip=${overview.chip} display=${overview.display} fingerprint=${overview.fingerprint != null}",
+            )
             val crashes = timed("crashes") { readCrashes(f, year) }
             say("${crashes.size} crashes: ${crashes.groupingBy { it.type }.eachCount()}")
+            probeProtoTombstones(f, crashes)
             val log = timed("log build") { ReportLog.build(f) }
             log.use { l ->
                 say("${l.size} log entries")
@@ -122,6 +159,12 @@ class RealReportProbeTest {
                             "updated ${a.count { it.lastUpdate != null }}"
                     } ?: "null",
                 )
+                // An app page's lazy reads, for the first user app: counts only.
+                apps?.firstOrNull { it.system == false }?.let { a ->
+                    val perms = timed("app permissions") { readAppPermissions(f, a.pkg) }
+                    val ops = timed("app ops") { readAppOps(f, a.pkg) }
+                    say("first user app: ${perms.size} permissions (${perms.count { it.granted }} granted), ${ops.size} app ops ${ops.groupingBy { it.mode }.eachCount()}")
+                }
                 val net = timed("network") { readNetwork(f, names) }
                 say(
                     net?.let { n ->
@@ -239,8 +282,32 @@ class RealReportProbeTest {
                         "ended within 2 s of the same process $dupes",
                 )
                 check(timeline.before.none { it.lane == TimelineLane.Battery }) { "Battery points before the start" }
+                val summary = timed("crash summary") { readCrashSummary(f, zone) }
+                val exits = summary.exits
+                say(
+                    "exit info: ${exits?.exits?.size} exits ${exits?.byReason?.take(8)}, " +
+                        "dropbox ${summary.dropbox.size} tags ${summary.dropbox.take(5).map { it.tag to it.count }}",
+                )
+                check(exits != null && exits.exits.isNotEmpty()) { "No exit info" }
+                if ("X6P_S" in zipName) {
+                    check(exits.byReason.toMap()["Not responding"] == 2) { "NUU ANR exits: ${exits.byReason}" }
+                }
                 val kernel = timed("kernel log") { readKernelLog(f) }
                 say(kernel?.let { "${(it.end - it.start) / 1024} KB" } ?: "null")
+                val boots = timed("kernel logs") { readKernelLogs(f) }
+                say("this boot ${boots?.thisBoot?.size} lines, previous boot ${boots?.previousBoot?.size} lines")
+                for (item in f.items.filter { isTreeEntry(it.name) }) {
+                    val tree = timed("tree ${item.name.substringAfterLast('/')}") { readFileTree(f, item.name) }
+                    fun count(n: List<ProtoNode>): Int = n.sumOf { 1 + count(it.children) }
+                    say(
+                        when (tree) {
+                            is FileTree.Proto -> "${item.size} bytes: ${tree.fields.size} top fields, ${count(tree.fields)} nodes"
+                            is FileTree.Windows -> "${tree.windows.size} windows"
+                            FileTree.Empty -> "empty"
+                            is FileTree.Failed -> "failed: ${tree.reason}"
+                        },
+                    )
+                }
                 val counts = timed("search") { searchCounts(f, l, "wifi", crashes).toList() }
                 say(counts.joinToString { "${it.first.name}=${it.second}" })
                 val index = timed("text index") { TextLineIndex.build(f.mainPath) }

@@ -3,6 +3,7 @@ package com.programmersbox.scrcpyviewer.ui.bugreport.sections
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -30,6 +31,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -46,17 +50,26 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
@@ -72,6 +85,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.bugreport.sections.CrashEvent
 import com.programmersbox.scrcpyviewer.bugreport.sections.CrashSource
+import com.programmersbox.scrcpyviewer.bugreport.sections.CrashSummary
 import com.programmersbox.scrcpyviewer.bugreport.sections.CrashType
 import com.programmersbox.scrcpyviewer.bugreport.sections.FrameKind
 import com.programmersbox.scrcpyviewer.bugreport.sections.FramePiece
@@ -93,6 +107,8 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** The badge word for a crash's type. */
 val CrashType.badge: String
@@ -124,16 +140,32 @@ enum class CrashGrouping { Time, App }
 /** The By time / By app control's test tag. */
 const val CrashGroupingTag = "crashGrouping"
 
+/** The test tag on a card while its outline flashes after a jump to it. */
+const val CrashFlashTag = "crashFlash"
+
+/** How long a jump waits for the list to lay out the card's row. */
+private const val JumpWaitMillis = 5_000L
+
+/** A jump to the card at [index] in the crash list; a new one each time, so jumping to the same card again runs again. */
+private class CrashJump(val index: Int)
+
 /** A filter chip's test tag; null is the All chip. */
 fun crashChipTag(type: CrashType?): String = "crashChip:${type?.name ?: "All"}"
 
-/** The card's open action: the main text for a crash from the log, else the ANR file or tombstone. */
-fun openLabel(e: CrashEvent): String = when {
+/**
+ * The card's open action: the main text for a crash from the log, else the ANR file or tombstone. Null for a crash
+ * read only from a protobuf tombstone (`.pb`): the raw text window would show binary, and Copy already has its text.
+ */
+fun openLabel(e: CrashEvent): String? = when {
     e.source is CrashSource.MainText -> "Open in raw text"
+    isProtoSource(e.source) -> null
     e.type == CrashType.Anr -> "Open ANR file"
     e.type == CrashType.Native -> "Open tombstone"
     else -> "Open in raw text"
 }
+
+/** True for a crash decoded from a protobuf tombstone, which has no text to open. */
+fun isProtoSource(source: CrashSource): Boolean = source is CrashSource.ZipEntry && source.name.endsWith(".pb")
 
 private val TimeFormat = DateTimeFormatter.ofPattern("MMM d, HH:mm:ss", Locale.US)
 private val DayFormat = DateTimeFormatter.ofPattern("EEE, MMM d", Locale.US)
@@ -205,7 +237,12 @@ private val GroupingOptions = listOf(
  * a card per crash, newest first. A card (type stripe and badge, package, time, the exception in the type's color)
  * expands with height to its trace as blocks (exception, each Caused by), with runs of framework frames folded and
  * [search] matches highlighted. Its actions: Copy, Show in Logcat, and open the crash where it came from
- * ([openLabel]). [filter] and [grouping] belong to the window, so Overview can pick the filter.
+ * ([openLabel]). [filter] and [grouping] belong to the window, so Overview can pick the filter. Under the controls,
+ * [summary] (null while it is read) adds why processes ended and the system health log ([CrashSummaryCards]): closed
+ * when there are crashes to look at, open when there are none.
+ *
+ * A [focus] (from Timeline or an app page) opens that crash's card, clears a [filter] that hides it, scrolls the list
+ * to it and flashes its outline once (no flash under reduce motion); [onFocusDone] then hands the focus back.
  */
 @Composable
 fun CrashesScreen(
@@ -219,10 +256,22 @@ fun CrashesScreen(
     onShowInLogcat: () -> Unit,
     onOpen: (CrashEvent) -> Unit,
     modifier: Modifier = Modifier,
+    summary: CrashSummary? = null,
+    focus: CrashEvent? = null,
+    onFocusDone: () -> Unit = {},
 ) {
+    // Kept here, not in the cards: a card scrolled out of the list keeps its open state.
+    val summaryOpen = remember(crashes) { mutableStateMapOf<String, Boolean>() }
+    val onSummaryOpen = { tag: String, open: Boolean -> summaryOpen[tag] = open }
     if (crashes.isEmpty()) {
-        Box(modifier.fillMaxSize().padding(16.dp)) {
+        // Nothing to jump to: hand the focus straight back.
+        if (focus != null) LaunchedEffect(focus) { onFocusDone() }
+        Column(
+            modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             Text("No crashes, ANRs or native crashes in this report.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (summary != null) CrashSummaryCards(summary, summaryOpen, onSummaryOpen, defaultOpen = true)
         }
         return
     }
@@ -234,6 +283,57 @@ fun CrashesScreen(
     val folds = remember(crashes) { mutableStateMapOf<FoldKey, Boolean>() }
     val reduce = LocalReduceMotion.current
     val windowWidth = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
+    // The cards are a list item only when they have something to show, so a report without them keeps its layout.
+    // Cards that arrive while the list is at its top show above it (CrashSummarySceneTest checks this).
+    val shownSummary = summary?.takeIf { it.hasCards }
+    val listState = rememberLazyListState()
+    var jump by remember(crashes) { mutableStateOf<CrashJump?>(null) }
+    var flashing by remember(crashes) { mutableStateOf<Int?>(null) }
+    val flash = remember { Animatable(0f) }
+    val focusDone by rememberUpdatedState(onFocusDone)
+    val filterTo by rememberUpdatedState(onFilter)
+    val currentRows by rememberUpdatedState(rows)
+    val currentActive by rememberUpdatedState(active)
+    val summaryItems by rememberUpdatedState(if (shownSummary != null) 1 else 0)
+    LaunchedEffect(focus, crashes) {
+        if (focus == null) return@LaunchedEffect
+        val i = crashes.indexOf(focus)
+        focusDone()
+        if (i < 0) return@LaunchedEffect
+        // Opened before the scroll: the card comes into the list already open, so the scroll lands on its full height.
+        expanded[i] = true
+        jump = CrashJump(i)
+    }
+    LaunchedEffect(jump) {
+        val j = jump ?: return@LaunchedEffect
+        try {
+            // Starts on the next frame: this effect can start while a composition's changes are applied, and a scroll
+            // to a card already laid out then measures the list there (a Compose runtime error).
+            withFrameNanos { }
+            val rowOf = { currentRows.indexOfFirst { it is CrashRow.Card && it.index == j.index } }
+            if (rowOf() < 0 && currentActive != null) filterTo(null)
+            // Waits for the list to lay out the new rows too: a scroll past its old end would stop there.
+            // Cut off after JumpWaitMillis: a list that never lays the row out must not hold the jump forever.
+            val item = withTimeoutOrNull(JumpWaitMillis) {
+                snapshotFlow { rowOf().let { if (it < 0) -1 else it + summaryItems } to listState.layoutInfo.totalItemsCount }
+                    .first { (row, count) -> row in 0 until count }.first
+            }
+            if (item == null) {
+                // Not laid out in time: leave the list where it is.
+            } else if (reduce) {
+                listState.scrollToItem(item)
+            } else {
+                listState.animateScrollToItem(item)
+                flashing = j.index
+                flash.snapTo(0f)
+                flash.animateTo(1f, tween(200))
+                flash.animateTo(0f, tween(450))
+            }
+        } finally {
+            flashing = null
+        }
+        jump = null
+    }
     BoxWithConstraints(modifier.fillMaxSize()) {
         val dragging = resizing(maxWidth)
         Column(Modifier.fillMaxSize()) {
@@ -243,9 +343,15 @@ fun CrashesScreen(
             )
             LazyColumn(
                 Modifier.weight(1f).fillMaxWidth(),
+                state = listState,
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                if (shownSummary != null) {
+                    item(key = "summary", contentType = "summary") {
+                        CrashSummaryCards(shownSummary, summaryOpen, onSummaryOpen, defaultOpen = false)
+                    }
+                }
                 items(rows, key = { it.key }, contentType = { it::class }) { row ->
                     // Filtered-out cards fade, the rest glide to their new slots; a window drag places them at once.
                     val motion = Modifier.animateItem(
@@ -267,6 +373,7 @@ fun CrashesScreen(
                                 },
                                 onFold = { block, fold, open -> folds[FoldKey(i, block, fold.id)] = open },
                                 onCopy = { onCopy(e) }, onShowInLogcat = onShowInLogcat, onOpen = { onOpen(e) },
+                                flash = if (flashing == i) ({ flash.value }) else null,
                                 modifier = motion,
                             )
                         }
@@ -416,6 +523,7 @@ private fun CrashCard(
     onCopy: () -> Unit,
     onShowInLogcat: () -> Unit,
     onOpen: () -> Unit,
+    flash: (() -> Float)? = null,
     modifier: Modifier = Modifier,
 ) {
     val reduce = LocalReduceMotion.current
@@ -437,7 +545,16 @@ private fun CrashCard(
             }
         }.padding(start = indent.coerceAtLeast(0.dp)),
     ) {
-        Surface(Modifier.fillMaxWidth(), shape = CardShape, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        val flashColor = MaterialTheme.colorScheme.primary
+        // After a jump to this card: its outline in primary, read at draw time so the pulse doesn't recompose.
+        val outline = if (flash == null) Modifier else Modifier.testTag(CrashFlashTag).drawWithContent {
+            drawContent()
+            val a = flash().coerceIn(0f, 1f)
+            if (a > 0f) {
+                drawOutline(CardShape.createOutline(size, layoutDirection, this), flashColor.copy(alpha = a), style = Stroke(3.dp.toPx()))
+            }
+        }
+        Surface(Modifier.fillMaxWidth().then(outline), shape = CardShape, color = MaterialTheme.colorScheme.surfaceContainerLow) {
             Column(Modifier.startBar(colors.accent, 4.dp)) {
                 Column(
                     Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(start = 14.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
@@ -490,8 +607,11 @@ private fun CrashCard(
                                 BarItem("logcat", priority = 1, menuLabel = "Show in Logcat", onMenuClick = onShowInLogcat) {
                                     Action("Show in Logcat", Icons.AutoMirrored.Outlined.Article, onShowInLogcat)
                                 },
-                                BarItem("open", priority = 0, menuLabel = openLabel(e), onMenuClick = onOpen) {
-                                    Action(openLabel(e), Icons.Outlined.Description, onOpen)
+                            ) + listOfNotNull(
+                                openLabel(e)?.let { label ->
+                                    BarItem("open", priority = 0, menuLabel = label, onMenuClick = onOpen) {
+                                        Action(label, Icons.Outlined.Description, onOpen)
+                                    }
                                 },
                             ),
                             Modifier.fillMaxWidth().padding(top = 4.dp),

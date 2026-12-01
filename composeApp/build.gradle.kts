@@ -15,6 +15,7 @@ plugins {
     alias(libs.plugins.koinCompiler)
     alias(libs.plugins.nucleus)
     alias(libs.plugins.aboutLibraries)
+    alias(libs.plugins.wire)
 }
 
 // Single source of truth: feeds packageVersion and the generated APP_VERSION constant shown in the window title.
@@ -135,6 +136,10 @@ kotlin {
     jvm()
 
     sourceSets {
+        // The Wire plugin generates the protobuf classes into commonMain (the only target is jvm).
+        commonMain.dependencies {
+            implementation(libs.wire.runtime)
+        }
         jvmMain {
             kotlin.srcDir(generateAppVersion)
             resources.srcDir(files(licensesResourceDir).builtBy(exportLicenses))
@@ -188,6 +193,27 @@ kotlin {
             implementation(libs.kotlinx.coroutines.swing)
         }
     }
+}
+
+// Protobuf schemas vendored from AOSP (src/jvmMain/proto), decoded by the bug report viewer. Only what the viewer reads
+// is generated: the pruned fields are skipped as unknown fields when a message is decoded.
+wire {
+    sourcePath {
+        srcDir("src/jvmMain/proto")
+    }
+    root("Tombstone")
+    prune("Tombstone#guest_arch")
+    prune("Tombstone#guest_threads")
+    prune("Tombstone#crash_details")
+    prune("Tombstone#causes")
+    prune("Tombstone#memory_mappings")
+    prune("Tombstone#log_buffers")
+    prune("Tombstone#open_fds")
+    prune("Tombstone#stack_history_buffer")
+    prune("Thread#registers")
+    prune("Thread#memory_dump")
+    prune("Signal#fault_adjacent_metadata")
+    kotlin {}
 }
 
 // Packaging is Nucleus' (a fork of Compose Desktop's that packages through electron-builder, so it needs Node.js).

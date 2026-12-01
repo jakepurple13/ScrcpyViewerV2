@@ -9,6 +9,8 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.SetupData
 import com.programmersbox.scrcpyviewer.bugreport.sections.RunningData
 import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineData
 import com.programmersbox.scrcpyviewer.bugreport.sections.readCrashes
+import com.programmersbox.scrcpyviewer.bugreport.sections.readKernelLog
+import com.programmersbox.scrcpyviewer.bugreport.sections.readLastKmsg
 import com.programmersbox.scrcpyviewer.bugreport.sections.readOverview
 import com.programmersbox.scrcpyviewer.bugreport.sections.readProperties
 import com.programmersbox.scrcpyviewer.bugreport.sections.readReportEntries
@@ -143,7 +145,7 @@ private fun sourcesOf(file: BugReportFile, s: ReportSection): List<Section> = wh
         listOfNotNull(file.section("CHECKIN NETSTATS"))
     ReportSection.Storage -> listOfNotNull(file.dumpsys("diskstats"))
     ReportSection.Heat -> listOfNotNull(file.dumpsys("thermalservice"))
-    ReportSection.KernelLog -> listOfNotNull(file.section("KERNEL LOG"))
+    ReportSection.KernelLog -> listOfNotNull(readKernelLog(file), readLastKmsg(file))
     else -> emptyList()
 }
 

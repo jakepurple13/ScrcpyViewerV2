@@ -12,7 +12,14 @@ import com.programmersbox.scrcpyviewer.bugreport.ReportSection
 import com.programmersbox.scrcpyviewer.bugreport.reportZone
 import com.programmersbox.scrcpyviewer.bugreport.searchCounts
 import com.programmersbox.scrcpyviewer.bugreport.timelineMatches
+import com.programmersbox.scrcpyviewer.bugreport.sections.AppDetail
+import com.programmersbox.scrcpyviewer.bugreport.sections.AppInfo
 import com.programmersbox.scrcpyviewer.bugreport.sections.BatteryData
+import com.programmersbox.scrcpyviewer.bugreport.sections.KeptAwakeData
+import com.programmersbox.scrcpyviewer.bugreport.sections.NetworkData
+import com.programmersbox.scrcpyviewer.bugreport.sections.buildAppDetail
+import com.programmersbox.scrcpyviewer.bugreport.sections.readAppOps
+import com.programmersbox.scrcpyviewer.bugreport.sections.readAppPermissions
 import com.programmersbox.scrcpyviewer.bugreport.sections.CrashEvent
 import com.programmersbox.scrcpyviewer.bugreport.sections.MemoryData
 import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineData
@@ -28,6 +35,8 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.isBinaryEntry
 import com.programmersbox.scrcpyviewer.bugreport.sections.readApps
 import com.programmersbox.scrcpyviewer.bugreport.sections.readBattery
 import com.programmersbox.scrcpyviewer.bugreport.sections.readCrashes
+import com.programmersbox.scrcpyviewer.bugreport.sections.readCrashSummary
+import com.programmersbox.scrcpyviewer.bugreport.sections.CrashSummary
 import com.programmersbox.scrcpyviewer.bugreport.sections.readHeat
 import com.programmersbox.scrcpyviewer.bugreport.sections.readRunning
 import com.programmersbox.scrcpyviewer.bugreport.sections.readCpu
@@ -50,7 +59,9 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.readSetup
 import com.programmersbox.scrcpyviewer.bugreport.sections.TraceFile
 import com.programmersbox.scrcpyviewer.bugreport.sections.readTraces
 import com.programmersbox.scrcpyviewer.bugreport.sections.readKeptAwake
-import com.programmersbox.scrcpyviewer.bugreport.sections.readKernelLog
+import com.programmersbox.scrcpyviewer.bugreport.sections.readKernelLogs
+import com.programmersbox.scrcpyviewer.bugreport.sections.FileTree
+import com.programmersbox.scrcpyviewer.bugreport.sections.readFileTree
 import com.programmersbox.scrcpyviewer.bugreport.sections.readMemory
 import com.programmersbox.scrcpyviewer.bugreport.sections.readNetwork
 import com.programmersbox.scrcpyviewer.bugreport.sections.readOverview
@@ -73,6 +84,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -135,6 +148,8 @@ class ReportViewModel(
     private var log: Deferred<ReportLog>? = null
     private val sections = HashMap<ReportSection, MutableStateFlow<SectionState<*>>>()
     private var uidNames: UidNames? = null
+    private var crashSummaryFlow: MutableStateFlow<CrashSummary?>? = null
+    private val appDetails = HashMap<String, MutableStateFlow<SectionState<AppDetail>>>()
     private var mainTextState: RawTextState? = null
 
     private val _state = MutableStateFlow<ReportState>(ReportState.Loading)
@@ -149,6 +164,12 @@ class ReportViewModel(
 
     /** How Crashes groups its cards: by day (the default) or by app. Not saved between windows. */
     var crashGrouping by mutableStateOf(CrashGrouping.Time)
+
+    /** The crash Crashes scrolls to, opens and flashes next; the screen sets it back to null once it has. */
+    var crashFocus: CrashEvent? by mutableStateOf(null)
+
+    /** The package Apps shows a page for, or null; kept while switching sections in this window, never saved. */
+    var selectedApp: String? by mutableStateOf(null)
 
     /**
      * Whether Radios shows its private details (Wi-Fi network name and addresses, Bluetooth name, paired device
@@ -333,6 +354,24 @@ class ReportViewModel(
     private fun extractedDir(file: BugReportFile): Path = file.mainPath.parent.resolve("extracted")
 
     /**
+     * The last file Files opened as a tree, kept so going back and forth doesn't decode it again. Dropped when the
+     * window shows another section.
+     */
+    @Volatile
+    private var lastTree: Pair<String, FileTree>? = null
+
+    /** Zip entry [name] read as a tree ([readFileTree]) on the IO dispatcher. */
+    suspend fun fileTree(name: String): FileTree {
+        lastTree?.let { (n, t) -> if (n == name) return t }
+        val ready = _state.first { it !is ReportState.Loading } as? ReportState.Ready
+            ?: return FileTree.Failed("The report couldn't be opened")
+        return withContext(Dispatchers.IO) {
+            val job = coroutineContext.job
+            readFileTree(ready.file, name) { job.ensureActive() }
+        }.also { if (selected == ReportSection.Files) lastTree = name to it }
+    }
+
+    /**
      * Opens [trace] in Perfetto UI: copies it out ([extract]), serves it once on 127.0.0.1:9001 and sends the browser
      * to it ([perfettoState] follows along). One server at a time: a call while one is starting or waiting is ignored.
      * The window closing stops the server and frees the port.
@@ -378,12 +417,21 @@ class ReportViewModel(
         go(ReportSection.Crashes)
     }
 
+    /** Shows Crashes on [e]: scrolled to it, open, with a flash. A filter on another type clears so [e] shows. */
+    fun goCrash(e: CrashEvent) {
+        if (crashFilter != null && crashFilter != e.type) crashFilter = null
+        crashFocus = e
+        go(ReportSection.Crashes)
+    }
+
     /** Shows [section]; with a [logcatQuery], Logcat opens filtered to it. */
     fun go(section: ReportSection, logcatQuery: String? = null) {
         if (logcatQuery != null) {
             val shown = synchronized(lock) { logcatState }
             if (shown != null) shown.query = logcatQuery else pendingLogcatQuery = logcatQuery
         }
+        // The kept tree only saves a decode while Files is on screen; elsewhere it is just memory.
+        if (section != ReportSection.Files) lastTree = null
         selected = section
     }
 
@@ -451,11 +499,9 @@ class ReportViewModel(
             ReportSection.Radios -> readRadios(f, f.header)
             ReportSection.Setup -> readSetup(f)
             ReportSection.Trace -> readTraces(f)
-            // Its lines, read once as a stream (never the whole section as one string); dumpstate's own
-            // "------ … ------" markers are left out.
-            ReportSection.KernelLog -> readKernelLog(f)?.let { k ->
-                f.useLines(k) { lines -> lines.filterNot { it.startsWith("------ ") && it.endsWith(" ------") }.toList() }
-            }
+            // This boot's and the previous boot's lines, each read once as a stream (never the whole section as one
+            // string).
+            ReportSection.KernelLog -> readKernelLogs(f)
         }
         return if (data == null) SectionState.Missing else SectionState.Ready(data)
     }
@@ -479,6 +525,82 @@ class ReportViewModel(
         val zone = reportZone()
         val taken = f.header.takenAt?.atZone(zone)?.toInstant()?.toEpochMilli()
         return buildTimeline(log, r.crashes, kills, battery, readDropbox(f, zone), taken, zone)
+    }
+
+    /**
+     * Crashes' summary cards (why processes ended, the system health log), read in the background the first time
+     * Crashes asks, never while the report opens. Null until read; a report whose parts can't be read gets an empty
+     * summary.
+     */
+    fun crashSummary(): StateFlow<CrashSummary?> = synchronized(lock) {
+        crashSummaryFlow?.let { return it }
+        val flow = MutableStateFlow<CrashSummary?>(null)
+        crashSummaryFlow = flow
+        scope.launch {
+            val ready = _state.first { it !is ReportState.Loading } as? ReportState.Ready
+            flow.value = try {
+                if (ready == null) CrashSummary(null, emptyList()) else withContext(Dispatchers.IO) { readCrashSummary(ready.file, reportZone()) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logger.log(System.Logger.Level.WARNING, "Couldn't read the crash summary from ${zip.fileName}", e)
+                CrashSummary(null, emptyList())
+            }
+        }
+        flow
+    }
+
+    /**
+     * [pkg]'s app page, built in the background the first time it is asked for and kept with the window: the data
+     * Graphics, Memory, Battery, Kept awake, Network, Crashes and the exit info already parsed (asked for if not yet,
+     * never parsed twice), plus its permissions and app ops, read for this package only. Missing when the report
+     * failed to open; a part that can't be read is left empty.
+     */
+    fun appDetail(pkg: String): StateFlow<SectionState<AppDetail>> = synchronized(lock) {
+        appDetails[pkg]?.let { return it }
+        val flow = MutableStateFlow<SectionState<AppDetail>>(SectionState.Loading)
+        appDetails[pkg] = flow
+        scope.launch {
+            val ready = _state.first { it !is ReportState.Loading } as? ReportState.Ready
+            flow.value = try {
+                if (ready == null) SectionState.Missing else SectionState.Ready(buildDetail(ready, pkg))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logger.log(System.Logger.Level.WARNING, "Couldn't gather $pkg's page from ${zip.fileName}", e)
+                SectionState.Missing
+            }
+        }
+        flow
+    }
+
+    private suspend fun buildDetail(r: ReportState.Ready, pkg: String): AppDetail = coroutineScope {
+        // The five sections are asked for at once, so their parses run side by side.
+        val graphics = async { settled(ReportSection.Graphics) }
+        val memory = async { settled(ReportSection.Memory) }
+        val battery = async { settled(ReportSection.Battery) }
+        val keptAwake = async { settled(ReportSection.KeptAwake) }
+        val network = async { settled(ReportSection.Network) }
+        @Suppress("UNCHECKED_CAST")
+        val app = (settled(ReportSection.Apps) as? List<AppInfo>)?.firstOrNull { it.pkg == pkg }
+            ?: AppInfo(pkg, null, null, null, null, null, null)
+        val exits = crashSummary().first { it != null }?.exits?.exits.orEmpty()
+        val (permissions, ops) = withContext(Dispatchers.IO) {
+            val f = r.file
+            val p = try { readAppPermissions(f, pkg) } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() }
+            val o = try { readAppOps(f, pkg) } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() }
+            p to o
+        }
+        buildAppDetail(
+            app, r.crashes, exits,
+            graphics = graphics.await() as? GraphicsData,
+            memory = memory.await() as? MemoryData,
+            battery = battery.await() as? BatteryData,
+            keptAwake = keptAwake.await() as? KeptAwakeData,
+            network = network.await() as? NetworkData,
+            permissions = permissions,
+            appOps = ops,
+        )
     }
 
     /** [s]'s data once it has parsed, or null when it is not in this report. */

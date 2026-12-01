@@ -17,6 +17,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.bugreport.sections.AppJank
 import com.programmersbox.scrcpyviewer.bugreport.sections.DisplayInfo
+import com.programmersbox.scrcpyviewer.bugreport.sections.formatHz
 import com.programmersbox.scrcpyviewer.bugreport.sections.GraphicsData
 import com.programmersbox.scrcpyviewer.ui.common.AdaptiveRow
 import com.programmersbox.scrcpyviewer.ui.theme.warnColor
@@ -73,12 +74,9 @@ internal fun fewFramesLine(apps: List<AppJank>): String? {
 /** "60 Hz only", "60, 90, 120 Hz"; null without any rate. */
 internal fun refreshRates(rates: List<Double>): String? = when (rates.size) {
     0 -> null
-    1 -> "${hz(rates[0])} Hz only"
-    else -> rates.joinToString(", ", postfix = " Hz") { hz(it) }
+    1 -> "${formatHz(rates[0])} Hz only"
+    else -> rates.joinToString(", ", postfix = " Hz") { formatHz(it) }
 }
-
-/** [v] with at most two decimals and no trailing zeros: 60, 59.94. */
-private fun hz(v: Double): String = String.format(Locale.US, "%.2f", v).trimEnd('0').trimEnd('.')
 
 @Composable
 private fun JankCard(apps: List<AppJank>, stacked: Boolean, grow: State<Float>) {

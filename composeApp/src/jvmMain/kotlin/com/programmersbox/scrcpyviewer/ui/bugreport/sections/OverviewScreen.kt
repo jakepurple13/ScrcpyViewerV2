@@ -87,6 +87,7 @@ private data class FoundCard(
  * found" cards (app crashes, app not responding, native crashes, apps closed for memory). A crash card opens Crashes
  * filtered to its type through [onCrashes]; the memory card jumps through [onGo]. [memoryKills] is null while
  * [memoryLoading] or when the report has no memory data. Both grids reflow by width; a change of column count glides.
+ * Under the cards, a "[missing] parts missing" pill opens Report health through [onOpenHealth]; it is hidden at 0.
  */
 @Composable
 fun OverviewScreen(
@@ -95,8 +96,10 @@ fun OverviewScreen(
     crashes: List<CrashEvent>,
     memoryKills: Int?,
     memoryLoading: Boolean,
+    missing: Int,
     onGo: (ReportSection) -> Unit,
     onCrashes: (CrashType) -> Unit,
+    onOpenHealth: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val reduce = LocalReduceMotion.current
@@ -120,7 +123,7 @@ fun OverviewScreen(
                         0 -> DeviceCard(overview, m)
                         1 -> SoftwareCard(overview, info, m)
                         2 -> BatteryCard(overview, m)
-                        else -> ReportCard(info, m)
+                        else -> ReportCard(overview, info, m)
                     }
                 }
                 Text(
@@ -130,6 +133,7 @@ fun OverviewScreen(
                 ReflowGrid(cards.size, flips, ::cardColumns, ::overviewShape, Modifier.fillMaxWidth()) { i, m ->
                     Card(cards[i], onGo, onCrashes, m)
                 }
+                MissingPartsPill(missing, onOpenHealth, glide)
             }
         }
     }
@@ -152,6 +156,9 @@ private val TakenFormat = DateTimeFormatter.ofPattern("MMM d, HH:mm", Locale.US)
 private fun DeviceCard(o: Overview, modifier: Modifier) = FactCard("Device", Icons.Outlined.PhoneAndroid, o.model, modifier) {
     FactRow("Uptime", o.uptime)
     FactRow("SDK", o.sdk?.toString())
+    FactRow("Chip", o.chip)
+    FactRow("Display", o.display)
+    FactRow("Carrier", o.carrier)
 }
 
 @Composable
@@ -161,6 +168,11 @@ private fun SoftwareCard(o: Overview, info: ReportInfo, modifier: Modifier) =
         FactRow("Security patch", o.securityPatch) {
             patchAgeMonths(o.securityPatch, info.takenAt)?.let { AgeChip(it) }
         }
+        FactRow("Fingerprint", o.fingerprint, monospace = true, stacked = true)
+        FactRow("Kernel", o.kernel, monospace = true)
+        FactRow("Baseband", o.baseband, monospace = true)
+        FactRow("Bootloader", o.bootloader, monospace = true)
+        FactRow("Verified boot", o.verifiedBoot)
     }
 
 @Composable
@@ -177,10 +189,11 @@ private fun BatteryCard(o: Overview, modifier: Modifier) =
     }
 
 @Composable
-private fun ReportCard(info: ReportInfo, modifier: Modifier) =
+private fun ReportCard(o: Overview, info: ReportInfo, modifier: Modifier) =
     FactCard("This report", Icons.Outlined.Description, info.takenAt?.let(TakenFormat::format), modifier) {
         FactRow("File", info.fileName)
         FactRow("Size", info.sizeBytes?.let(::formatBytes))
+        FactRow("Last boot reason", o.bootReason)
     }
 
 private val FactCardShape = RoundedCornerShape(16.dp)
@@ -224,9 +237,30 @@ private fun FactCard(
     }
 }
 
-/** A [label] and its [value] (or [NotInReport]) at the row's end, followed by an optional [trailing] chip. */
+/**
+ * A [label] and its [value] (or [NotInReport]) at the row's end, followed by an optional [trailing] chip. A [stacked]
+ * row puts a long value (the fingerprint) under its label, at the start, wrapping over the card's full width.
+ */
 @Composable
-private fun FactRow(label: String, value: String?, monospace: Boolean = false, trailing: @Composable () -> Unit = {}) {
+private fun FactRow(
+    label: String,
+    value: String?,
+    monospace: Boolean = false,
+    stacked: Boolean = false,
+    trailing: @Composable () -> Unit = {},
+) {
+    if (stacked) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                value ?: NotInReport,
+                style = MaterialTheme.typography.bodySmall,
+                fontFamily = if (monospace && value != null) FontFamily.Monospace else null,
+                color = if (value == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+            )
+        }
+        return
+    }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(
             label, Modifier.padding(end = 12.dp),

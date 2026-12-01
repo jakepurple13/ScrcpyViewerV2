@@ -85,6 +85,7 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.BatteryData
 import com.programmersbox.scrcpyviewer.bugreport.sections.CrashSource
 import com.programmersbox.scrcpyviewer.bugreport.sections.HeatData
 import com.programmersbox.scrcpyviewer.bugreport.sections.KeptAwakeData
+import com.programmersbox.scrcpyviewer.bugreport.sections.KernelLog
 import com.programmersbox.scrcpyviewer.bugreport.sections.MemoryData
 import com.programmersbox.scrcpyviewer.bugreport.sections.NetworkData
 import com.programmersbox.scrcpyviewer.bugreport.sections.Overview
@@ -103,6 +104,7 @@ import com.programmersbox.scrcpyviewer.ui.bugreport.sections.AllServicesScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.AppsScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.BatteryScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.CrashesScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.isProtoSource
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.FilesScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.HeatScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.KeptAwakeScreen
@@ -372,6 +374,7 @@ private fun ReadySection(
     when (section) {
         ReportSection.Overview -> {
             val memory by remember { vm.section(ReportSection.Memory) }.collectAsState()
+            val health by vm.health.collectAsState()
             val info = remember(report.zip, state.file) {
                 ReportInfo(
                     state.file.header.takenAt,
@@ -383,8 +386,10 @@ private fun ReadySection(
                 state.overview, info, state.crashes,
                 memoryKills = ((memory as? SectionState.Ready<*>)?.data as? MemoryData)?.kills?.size,
                 memoryLoading = memory is SectionState.Loading,
+                missing = health?.problems ?: 0,
                 onGo = { vm.go(it) },
                 onCrashes = vm::goCrashes,
+                onOpenHealth = { vm.go(ReportSection.Health) },
             )
         }
         ReportSection.Health -> {
@@ -402,7 +407,7 @@ private fun ReadySection(
             } else {
                 TimelineScreen(
                     (sectionState as? SectionState.Ready<*>)?.data as? TimelineData, vm.search,
-                    onOpenCrash = { vm.goCrashes(null) },
+                    onOpenCrash = vm::goCrash,
                 )
             }
         }
@@ -480,23 +485,30 @@ private fun ReadySection(
                 )
             }
         }
-        ReportSection.Crashes -> CrashesScreen(
-            state.crashes, vm.search,
-            filter = vm.crashFilter, onFilter = { vm.crashFilter = it },
-            grouping = vm.crashGrouping, onGrouping = { vm.crashGrouping = it },
-            onCopy = { copy(crashCopyText(it)) },
-            onShowInLogcat = { vm.go(ReportSection.Logcat, "is:crash") },
-            onOpen = { e ->
-                when (val s = e.source) {
-                    is CrashSource.MainText -> windows.openRaw(report.zip, state.file.mainName, RawTarget.Byte(s.byteOffset))
-                    is CrashSource.ZipEntry -> windows.openRaw(report.zip, s.name, RawTarget.Top)
-                }
-            },
-        )
+        ReportSection.Crashes -> {
+            val summary by remember { vm.crashSummary() }.collectAsState()
+            CrashesScreen(
+                state.crashes, vm.search,
+                filter = vm.crashFilter, onFilter = { vm.crashFilter = it },
+                grouping = vm.crashGrouping, onGrouping = { vm.crashGrouping = it },
+                onCopy = { copy(crashCopyText(it)) },
+                onShowInLogcat = { vm.go(ReportSection.Logcat, "is:crash") },
+                onOpen = { e ->
+                    when (val s = e.source) {
+                        is CrashSource.MainText -> windows.openRaw(report.zip, state.file.mainName, RawTarget.Byte(s.byteOffset))
+                        // A protobuf tombstone has no text to show; its card offers no open action.
+                        is CrashSource.ZipEntry -> if (!isProtoSource(s)) windows.openRaw(report.zip, s.name, RawTarget.Top)
+                    }
+                },
+                summary = summary,
+                focus = vm.crashFocus, onFocusDone = { vm.crashFocus = null },
+            )
+        }
         ReportSection.Files -> FilesScreen(
             state.file.items, vm.search, revealLabel(platform),
             onOpen = { windows.openRaw(report.zip, it.name, RawTarget.Top) },
             onReveal = { reveal(it.name) },
+            treeFor = vm::fileTree,
         )
         ReportSection.Services -> {
             val sectionState by remember(section) { vm.section(section) }.collectAsState()
@@ -566,11 +578,17 @@ private fun SystemSection(section: ReportSection, vm: ReportViewModel, takenAt: 
         )
         ReportSection.Memory -> MemoryScreen(data as? MemoryData)
         ReportSection.KeptAwake -> KeptAwakeScreen(data as? KeptAwakeData)
-        ReportSection.Apps -> AppsScreen(data as? List<AppInfo>, vm.search)
+        ReportSection.Apps -> AppsScreen(
+            data as? List<AppInfo>, vm.search,
+            selected = vm.selectedApp, onSelect = { vm.selectedApp = it },
+            detailFor = vm::appDetail,
+            onOpenCrash = vm::goCrash,
+            onGo = { vm.go(it) },
+        )
         ReportSection.Network -> NetworkScreen(data as? NetworkData)
         ReportSection.Storage -> StorageScreen(data as? StorageData)
         ReportSection.Heat -> HeatScreen(data as? HeatData)
-        ReportSection.KernelLog -> KernelLogScreen(data as? List<String>, vm.search)
+        ReportSection.KernelLog -> KernelLogScreen(data as? KernelLog, vm.search)
         else -> SectionPlaceholder(section, state)
     }
 }

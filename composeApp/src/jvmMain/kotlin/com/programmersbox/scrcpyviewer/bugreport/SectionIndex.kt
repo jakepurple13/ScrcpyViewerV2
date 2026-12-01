@@ -14,7 +14,10 @@ data class Section(val title: String, val command: String?, val start: Long, val
 
 /**
  * Facts from the top of the main report text; any of them can be missing. [network] is the `Network:` line's carrier
- * names (comma-separated per SIM, empty ones dropped), null when it lists none (`Network: ,`).
+ * names (comma-separated per SIM, empty ones dropped), null when it lists none (`Network: ,`). [kernel] is the release
+ * from `Kernel: Linux version 4.19.191 (…)`; [radio] the `Radio:` line's distinct basebands; [bootloader] the
+ * `Bootloader:` line, null when `unknown`. [boot] holds the [BootKeys] found on the `Command line:` (`key=value`) or in
+ * the Android 12+ `Bootconfig:` block (`key = "value"`, one per line); the bootconfig wins when both have a key.
  */
 data class ReportHeader(
     val takenAt: LocalDateTime?,
@@ -22,6 +25,20 @@ data class ReportHeader(
     val fingerprint: String?,
     val uptime: String?,
     val network: String? = null,
+    val kernel: String? = null,
+    val radio: String? = null,
+    val bootloader: String? = null,
+    val boot: Map<String, String> = emptyMap(),
+)
+
+/** The kernel command line and bootconfig keys [ReportHeader.boot] keeps; the rest (serial numbers among them) is dropped. */
+internal val BootKeys = setOf(
+    "androidboot.verifiedbootstate",
+    "androidboot.vbmeta.device_state",
+    "androidboot.bootreason",
+    "androidboot.hardware",
+    "maxcpus",
+    "nr_cpus",
 )
 
 /** One entry in the report zip. */
@@ -34,6 +51,11 @@ private val serviceOpen = Regex("^DUMP OF SERVICE (?:(?:CRITICAL|HIGH|NORMAL) )?
 private val dashLine = Regex("^-{20,}$")
 private val dumpstateTime = Regex("^== dumpstate: (\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d)")
 private val dumpstateFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+private val kernelVersion = Regex("^Linux version (\\S+)")
+
+// `androidboot.verifiedbootstate = "green"`; a list value (`"a", "b"`) keeps its first item.
+private val bootconfigLine = Regex("^([\\w.-]+) = (.*)$")
+private val quoted = Regex("\"([^\"]*)\"")
 
 private const val DUMPSYS = "DUMPSYS"
 
@@ -53,6 +75,11 @@ fun buildSectionIndex(input: InputStream): Pair<ReportHeader, List<Section>> {
     var fingerprint: String? = null
     var uptime: String? = null
     var network: String? = null
+    var kernel: String? = null
+    var radio: String? = null
+    var bootloader: String? = null
+    val boot = mutableMapOf<String, String>()
+    var inBootconfig = false
 
     var seenSection = false
     var openTitle: String? = null
@@ -98,6 +125,29 @@ fun buildSectionIndex(input: InputStream): Pair<ReportHeader, List<Section>> {
                 line.removePrefixOrNull("Network: ")?.let { n ->
                     network = n.split(',').map { it.trim() }.filter { it.isNotEmpty() }.joinToString(", ").ifEmpty { null }
                 }
+                line.removePrefixOrNull("Kernel: ")?.let { kernel = kernelVersion.find(it)?.groupValues?.get(1) }
+                line.removePrefixOrNull("Radio: ")?.let { r ->
+                    radio = r.split(',').map { it.trim() }.filter { it.isNotEmpty() && it != "unknown" }.distinct()
+                        .joinToString(", ").ifEmpty { null }
+                }
+                line.removePrefixOrNull("Bootloader: ")?.let { b -> bootloader = b.trim().takeIf { it.isNotEmpty() && it != "unknown" } }
+                line.removePrefixOrNull("Command line: ")?.let { cmdline ->
+                    for (arg in cmdline.split(' ', '\t')) {
+                        val key = arg.substringBefore('=', "")
+                        if (key in BootKeys) boot.putIfAbsent(key, arg.substringAfter('='))
+                    }
+                }
+                val config = line.removePrefixOrNull("Bootconfig: ")
+                if (config != null) inBootconfig = true
+                if (inBootconfig) {
+                    val kv = bootconfigLine.matchEntire(config ?: line)
+                    if (kv == null) {
+                        inBootconfig = false
+                    } else if (kv.groupValues[1] in BootKeys) {
+                        val raw = kv.groupValues[2]
+                        boot[kv.groupValues[1]] = quoted.find(raw)?.groupValues?.get(1) ?: raw.trim()
+                    }
+                }
             }
             isDumpsys(openTitle) -> {
                 val svc = serviceOpen.matchEntire(line)
@@ -129,7 +179,7 @@ fun buildSectionIndex(input: InputStream): Pair<ReportHeader, List<Section>> {
     closeSection(offset, offset)
 
     // Children close before their parent; order by start so a parent comes first.
-    return ReportHeader(takenAt, build, fingerprint, uptime, network) to sections.sortedBy { it.start }
+    return ReportHeader(takenAt, build, fingerprint, uptime, network, kernel, radio, bootloader, boot) to sections.sortedBy { it.start }
 }
 
 private fun String.removePrefixOrNull(prefix: String): String? =

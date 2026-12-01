@@ -145,7 +145,8 @@ enum class PaneMode {
 /**
  * Two panes when the window is at least [TwoPaneMinWindowWidth] wide (Material 3's expanded width class) and
  * [contentWidth] fits the list's minimum, the divider and [detailMinWidth]; the dragged width does not count, so
- * dragging never flips modes. Otherwise [pushed] picks the view.
+ * dragging never flips modes. Otherwise [pushed] picks the view. [listOnly] (a screen whose detail shows only while
+ * something is open, with nothing open) keeps the list alone at every width.
  */
 fun paneMode(
     contentWidth: Dp,
@@ -154,7 +155,9 @@ fun paneMode(
     windowWidth: Dp,
     detailMinWidth: Dp = DetailMinWidth,
     divider: Dp = DividerWidth,
+    listOnly: Boolean = false,
 ): PaneMode = when {
+    listOnly -> PaneMode.ListView
     windowWidth >= TwoPaneMinWindowWidth && contentWidth >= listMinWidth + divider + detailMinWidth -> PaneMode.TwoPane
     pushed -> PaneMode.ItemView
     else -> PaneMode.ListView
@@ -214,6 +217,11 @@ private class PushMotion(var mode: PaneMode, var target: Float, var fullWidth: B
  * (Ctrl+[ elsewhere) go back too, and Back hands keyboard focus to the row the item was opened from. Losing the
  * selection clears the push. The covered list takes no pointer input or focus and leaves the semantics tree; the
  * detail leaving after Back takes none either.
+ *
+ * [twoPaneOnlyWithSelection]: with nothing selected the list fills the width even in a wide window, and two panes
+ * open (the list narrowing as the detail slides in beside it) only once [hasSelection]. Esc and ⌘[ (Ctrl+[) then also
+ * go back from two panes, calling [ListDetailPanes.back]: the screen drops its selection when [ListDetailPanes.pushed]
+ * clears, and the list widens back. Off (the default), two panes show whenever the window is wide enough.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -226,12 +234,16 @@ fun AdaptiveListDetail(
     detail: @Composable (onBack: (() -> Unit)?) -> Unit,
     modifier: Modifier = Modifier,
     resizable: Boolean = true,
+    twoPaneOnlyWithSelection: Boolean = false,
 ) {
     BoxWithConstraints(modifier.fillMaxSize()) {
         val contentWidth = maxWidth
         val density = LocalDensity.current
         val windowWidth = with(density) { LocalWindowInfo.current.containerSize.width.toDp() }
-        val mode = paneMode(contentWidth, listMinWidth, panes.pushed && hasSelection, windowWidth)
+        val mode = paneMode(
+            contentWidth, listMinWidth, panes.pushed && hasSelection, windowWidth,
+            listOnly = twoPaneOnlyWithSelection && !hasSelection,
+        )
         val reduceMotion = LocalReduceMotion.current
         val maxListWidth = maxOf(listMinWidth, contentWidth - DividerWidth - DetailMinWidth)
         SideEffect {
@@ -457,7 +469,9 @@ fun AdaptiveListDetail(
                         .then(if (detailOpaque) Modifier.background(pushedBackground) else Modifier)
                         .then(if (detailLeaving) Modifier.blockInput() else Modifier)
                         .onKeyEvent { event ->
-                            val back = itemView && event.type == KeyEventType.KeyDown &&
+                            // A detail that only shows while open also closes from two panes.
+                            val closable = itemView || (twoPaneOnlyWithSelection && mode == PaneMode.TwoPane)
+                            val back = closable && event.type == KeyEventType.KeyDown &&
                                 isBackShortcut(event.key, meta = event.isMetaPressed, ctrl = event.isCtrlPressed) &&
                                 // A text field keeps Esc; ⌘[ (Ctrl+[) still goes back from it.
                                 !(event.key == Key.Escape && textInputs[0] > 0)
