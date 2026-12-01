@@ -58,6 +58,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -107,6 +108,7 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** The badge word for a crash's type. */
 val CrashType.badge: String
@@ -141,19 +143,29 @@ const val CrashGroupingTag = "crashGrouping"
 /** The test tag on a card while its outline flashes after a jump to it. */
 const val CrashFlashTag = "crashFlash"
 
+/** How long a jump waits for the list to lay out the card's row. */
+private const val JumpWaitMillis = 5_000L
+
 /** A jump to the card at [index] in the crash list; a new one each time, so jumping to the same card again runs again. */
 private class CrashJump(val index: Int)
 
 /** A filter chip's test tag; null is the All chip. */
 fun crashChipTag(type: CrashType?): String = "crashChip:${type?.name ?: "All"}"
 
-/** The card's open action: the main text for a crash from the log, else the ANR file or tombstone. */
-fun openLabel(e: CrashEvent): String = when {
+/**
+ * The card's open action: the main text for a crash from the log, else the ANR file or tombstone. Null for a crash
+ * read only from a protobuf tombstone (`.pb`): the raw text window would show binary, and Copy already has its text.
+ */
+fun openLabel(e: CrashEvent): String? = when {
     e.source is CrashSource.MainText -> "Open in raw text"
+    isProtoSource(e.source) -> null
     e.type == CrashType.Anr -> "Open ANR file"
     e.type == CrashType.Native -> "Open tombstone"
     else -> "Open in raw text"
 }
+
+/** True for a crash decoded from a protobuf tombstone, which has no text to open. */
+fun isProtoSource(source: CrashSource): Boolean = source is CrashSource.ZipEntry && source.name.endsWith(".pb")
 
 private val TimeFormat = DateTimeFormatter.ofPattern("MMM d, HH:mm:ss", Locale.US)
 private val DayFormat = DateTimeFormatter.ofPattern("EEE, MMM d", Locale.US)
@@ -252,6 +264,8 @@ fun CrashesScreen(
     val summaryOpen = remember(crashes) { mutableStateMapOf<String, Boolean>() }
     val onSummaryOpen = { tag: String, open: Boolean -> summaryOpen[tag] = open }
     if (crashes.isEmpty()) {
+        // Nothing to jump to: hand the focus straight back.
+        if (focus != null) LaunchedEffect(focus) { onFocusDone() }
         Column(
             modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -293,12 +307,20 @@ fun CrashesScreen(
     LaunchedEffect(jump) {
         val j = jump ?: return@LaunchedEffect
         try {
+            // Starts on the next frame: this effect can start while a composition's changes are applied, and a scroll
+            // to a card already laid out then measures the list there (a Compose runtime error).
+            withFrameNanos { }
             val rowOf = { currentRows.indexOfFirst { it is CrashRow.Card && it.index == j.index } }
             if (rowOf() < 0 && currentActive != null) filterTo(null)
             // Waits for the list to lay out the new rows too: a scroll past its old end would stop there.
-            val item = snapshotFlow { rowOf().let { if (it < 0) -1 else it + summaryItems } to listState.layoutInfo.totalItemsCount }
-                .first { (row, count) -> row in 0 until count }.first
-            if (reduce) {
+            // Cut off after JumpWaitMillis: a list that never lays the row out must not hold the jump forever.
+            val item = withTimeoutOrNull(JumpWaitMillis) {
+                snapshotFlow { rowOf().let { if (it < 0) -1 else it + summaryItems } to listState.layoutInfo.totalItemsCount }
+                    .first { (row, count) -> row in 0 until count }.first
+            }
+            if (item == null) {
+                // Not laid out in time: leave the list where it is.
+            } else if (reduce) {
                 listState.scrollToItem(item)
             } else {
                 listState.animateScrollToItem(item)
@@ -585,8 +607,11 @@ private fun CrashCard(
                                 BarItem("logcat", priority = 1, menuLabel = "Show in Logcat", onMenuClick = onShowInLogcat) {
                                     Action("Show in Logcat", Icons.AutoMirrored.Outlined.Article, onShowInLogcat)
                                 },
-                                BarItem("open", priority = 0, menuLabel = openLabel(e), onMenuClick = onOpen) {
-                                    Action(openLabel(e), Icons.Outlined.Description, onOpen)
+                            ) + listOfNotNull(
+                                openLabel(e)?.let { label ->
+                                    BarItem("open", priority = 0, menuLabel = label, onMenuClick = onOpen) {
+                                        Action(label, Icons.Outlined.Description, onOpen)
+                                    }
                                 },
                             ),
                             Modifier.fillMaxWidth().padding(top = 4.dp),

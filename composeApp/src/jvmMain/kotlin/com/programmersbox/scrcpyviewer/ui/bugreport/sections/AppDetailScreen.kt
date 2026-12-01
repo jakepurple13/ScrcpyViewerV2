@@ -47,6 +47,7 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.AppInfo
 import com.programmersbox.scrcpyviewer.bugreport.sections.AppOp
 import com.programmersbox.scrcpyviewer.bugreport.sections.AppPermission
 import com.programmersbox.scrcpyviewer.bugreport.sections.CrashEvent
+import com.programmersbox.scrcpyviewer.bugreport.sections.ProcessExit
 import com.programmersbox.scrcpyviewer.ui.bugreport.SectionState
 import com.programmersbox.scrcpyviewer.ui.common.BackArrowRow
 import com.programmersbox.scrcpyviewer.ui.common.LayoutFlips
@@ -66,18 +67,44 @@ const val PickAnAppText = "Pick an app to see everything the report knows about 
 /** An app page's line when no section has anything about [pkg]. */
 fun noActivityText(pkg: String) = "This report has no activity for $pkg."
 
-/** Permissions shown before "Show all". */
+/** Permissions (and app ops) shown before "Show all". */
 internal const val PermissionsShown = 12
 
-/** One card at the top of an app page: [value] of [label], with a [hint]; [onClick] jumps to where it came from. */
-private data class AppFound(val value: String, val label: String, val hint: String?, val alert: Boolean, val onClick: (() -> Unit)?)
+/** The crashes card's test tag key, whatever its count makes its label. */
+const val CrashesFoundKey = "crashes · ANRs"
+
+/** The crashes card's label for [count]: "crash · ANR" for one, else "crashes · ANRs". */
+internal fun crashesFoundLabel(count: Int) = if (count == 1) "crash · ANR" else CrashesFoundKey
+
+/** The note on an exit of [pkg]'s page that other packages of its uid listed too; null when none did. */
+internal fun sharedExitNote(e: ProcessExit, pkg: String): String? {
+    val others = (listOf(e.pkg) + e.sharedWith).distinct().count { it != pkg }
+    return when (others) {
+        0 -> null
+        1 -> "Shared with 1 app"
+        else -> "Shared with $others apps"
+    }
+}
+
+/**
+ * One card at the top of an app page: [value] of [label], with a [hint]; [onClick] jumps to where it came from. [tag]
+ * names it for tests ([appFoundTag]).
+ */
+private data class AppFound(
+    val value: String,
+    val label: String,
+    val hint: String?,
+    val alert: Boolean,
+    val tag: String = label,
+    val onClick: (() -> Unit)?,
+)
 
 /**
  * The page of [pkg] ([state] while it is gathered): its letter tile, package and version (with Back to list while
  * [onBack] is set), then "found" cards (crashes and ANRs, opening the newest through [onOpenCrash]; janky frames,
  * jumping to Graphics, and the last exit, to the Timeline, through [onGo]), what the other sections hold about it,
- * its permissions (runtime first, folded after [PermissionsShown]) and its non-default app ops. An app no section
- * mentions says so plainly. [pkg] null: a hint to pick one.
+ * its permissions (runtime first, folded after [PermissionsShown]) and its non-default app ops (folded the same
+ * way). An app no section mentions says so plainly. [pkg] null: a hint to pick one.
  */
 @Composable
 internal fun AppDetailPane(
@@ -153,13 +180,17 @@ private fun foundColumns(width: Int, density: Float) = (width / (FoundMinDp * de
 
 private fun foundCards(d: AppDetail, onOpenCrash: (CrashEvent) -> Unit, onGo: (ReportSection) -> Unit): List<AppFound> = listOfNotNull(
     d.crashes.maxByOrNull { it.at }.let { newest ->
-        AppFound(d.crashes.size.toString(), "crashes · ANRs", newest?.let { "Newest opens in Crashes" }, alert = newest != null, onClick = newest?.let { { onOpenCrash(it) } })
+        AppFound(
+            d.crashes.size.toString(), crashesFoundLabel(d.crashes.size), newest?.let { "Newest opens in Crashes" },
+            alert = newest != null, tag = CrashesFoundKey, onClick = newest?.let { { onOpenCrash(it) } },
+        )
     },
     d.jank?.let { j ->
         AppFound(String.format(Locale.US, "%.0f%%", j.percent), "janky frames", "${j.janky} of ${j.frames} frames", alert = j.percent >= 20.0) { onGo(ReportSection.Graphics) }
     },
     d.exits.firstOrNull()?.let { e ->
-        AppFound(e.atMillis?.let(::clockMinute) ?: "—", "last exit: ${e.reason.lowercase(Locale.US)}", e.description ?: e.subreason, alert = false) { onGo(ReportSection.Timeline) }
+        val hint = listOfNotNull(e.description ?: e.subreason, sharedExitNote(e, d.app.pkg)).joinToString(" · ").ifEmpty { null }
+        AppFound(e.atMillis?.let(::clockMinute) ?: "—", "last exit: ${e.reason.lowercase(Locale.US)}", hint, alert = false) { onGo(ReportSection.Timeline) }
     },
 )
 
@@ -175,7 +206,7 @@ private fun FoundTile(f: AppFound, modifier: Modifier) {
         Text(f.label, style = MaterialTheme.typography.bodyMedium)
         f.hint?.let { Text(it, style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis) }
     }
-    val tagged = modifier.testTag(appFoundTag(f.label))
+    val tagged = modifier.testTag(appFoundTag(f.tag))
     if (f.onClick != null) {
         Surface(onClick = f.onClick, modifier = tagged, shape = TileShape, color = container, contentColor = content) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp), content = body)
@@ -203,7 +234,10 @@ private fun PageCard(title: String, sub: String?, content: @Composable ColumnSco
 @Composable
 private fun FromTheReport(d: AppDetail) {
     val rows = listOfNotNull(
-        d.exits.takeIf { it.isNotEmpty() }?.let { "Process exits" to "${it.size} · last: ${it.first().reason}" },
+        d.exits.takeIf { it.isNotEmpty() }?.let { exits ->
+            val shared = exits.count { sharedExitNote(it, d.app.pkg) != null }
+            "Process exits" to "${exits.size} · last: ${exits.first().reason}" + if (shared > 0) " · $shared shared with other apps" else ""
+        },
         d.wakeLocks.takeIf { it.isNotEmpty() }?.let { w -> "Wake locks" to "${w.size} · held ${formatDuration(w.sumOf { it.heldMillis })}" },
         d.alarms?.let { "Alarm wakeups" to it.toString() },
         d.dataBytes?.let { "Data use" to formatBytes(it) },
@@ -230,24 +264,30 @@ internal fun permissionLabel(name: String) = name.removePrefix("android.permissi
 
 @Composable
 private fun Permissions(perms: List<AppPermission>) {
-    val reduce = LocalReduceMotion.current
-    var all by remember { mutableStateOf(false) }
     val granted = perms.count { it.granted }
     val sub = "$granted granted · ${perms.size - granted} denied"
     PageCard("Permissions · ${perms.size}", sub) {
-        perms.take(PermissionsShown).forEach { PermissionRow(it) }
-        if (perms.size > PermissionsShown) {
-            AnimatedVisibility(
-                all,
-                enter = if (reduce) fadeIn(tween(150)) else fadeIn(tween(150)) + expandVertically(layoutSpring()),
-                exit = if (reduce) fadeOut(tween(150)) else fadeOut(tween(120)) + shrinkVertically(layoutSpring()),
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    perms.drop(PermissionsShown).forEach { PermissionRow(it) }
-                }
+        FoldedRows(perms) { PermissionRow(it) }
+    }
+}
+
+/** [items]' rows, folded after [PermissionsShown] behind "Show all N", which opens them with height. */
+@Composable
+private fun <T> ColumnScope.FoldedRows(items: List<T>, row: @Composable (T) -> Unit) {
+    val reduce = LocalReduceMotion.current
+    var all by remember { mutableStateOf(false) }
+    items.take(PermissionsShown).forEach { row(it) }
+    if (items.size > PermissionsShown) {
+        AnimatedVisibility(
+            all,
+            enter = if (reduce) fadeIn(tween(150)) else fadeIn(tween(150)) + expandVertically(layoutSpring()),
+            exit = if (reduce) fadeOut(tween(150)) else fadeOut(tween(120)) + shrinkVertically(layoutSpring()),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                items.drop(PermissionsShown).forEach { row(it) }
             }
-            TextButton(onClick = { all = !all }) { Text(if (all) "Show fewer" else "Show all ${perms.size}") }
         }
+        TextButton(onClick = { all = !all }) { Text(if (all) "Show fewer" else "Show all ${items.size}") }
     }
 }
 
@@ -266,7 +306,7 @@ private fun PermissionRow(p: AppPermission) {
 private fun AppOps(ops: List<AppOp>) {
     val scheme = MaterialTheme.colorScheme
     PageCard("App ops · ${ops.size}", "Only ops set away from their default") {
-        for (op in ops) {
+        FoldedRows(ops) { op ->
             val (bg, fg) = when (op.mode) {
                 "allow" -> scheme.secondaryContainer to scheme.onSecondaryContainer
                 "ignore", "deny", "errored" -> scheme.errorContainer to scheme.onErrorContainer

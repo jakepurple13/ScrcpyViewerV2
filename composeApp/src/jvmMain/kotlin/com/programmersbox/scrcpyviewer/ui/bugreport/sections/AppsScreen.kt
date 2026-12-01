@@ -36,7 +36,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.Role
 import com.programmersbox.scrcpyviewer.bugreport.ReportSection
 import com.programmersbox.scrcpyviewer.bugreport.sections.AppDetail
 import com.programmersbox.scrcpyviewer.bugreport.sections.AppInfo
@@ -195,7 +194,7 @@ private fun AppList(apps: List<AppInfo>, search: String, picked: String?, onPick
                 Row(
                     Modifier.fillMaxWidth()
                         .then(if (material) Modifier.selectionHighlightTarget(highlight, isPicked).clip(rowShape) else Modifier.listRow(isPicked, rowShape))
-                        .selectable(selected = isPicked, role = Role.Button) { onPick(a.pkg) }
+                        .selectable(selected = isPicked) { onPick(a.pkg) }
                         .testTag(appRowTag(a.pkg))
                         .padding(horizontal = 4.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),

@@ -64,7 +64,8 @@ fun buildAppDetail(
     return AppDetail(
         app = app,
         crashes = crashes.filter { mine(it.pkg) },
-        exits = exits.filter { it.pkg == pkg || mine(it.process) }.sortedByDescending { it.atMillis ?: Long.MIN_VALUE },
+        exits = exits.filter { it.pkg == pkg || pkg in it.sharedWith || mine(it.process) }
+            .sortedByDescending { it.atMillis ?: Long.MIN_VALUE },
         jank = graphics?.apps.orEmpty().filter { mine(it.pkg) }.maxByOrNull { it.frames },
         pssKb = pss.takeIf { it.isNotEmpty() }?.sumOf { it.pssKb },
         memoryKills = memory?.kills.orEmpty().count { mine(it.process) },
@@ -167,7 +168,8 @@ internal fun parseAppOps(lines: Sequence<String>, pkg: String): List<AppOp>? {
     }
     val uidModes = uid ?: return null
     val merged = LinkedHashMap(own)
-    for ((op, mode) in uidModes) if (op !in merged || mode != "allow") merged[op] = mode
+    // A uid-level op in its default mode says nothing: it must not hide the package's own mode.
+    for ((op, mode) in uidModes) if (mode != "default" && (op !in merged || mode != "allow")) merged[op] = mode
     return merged.filterValues { it != "default" }.map { (op, mode) -> AppOp(op, mode) }
 }
 

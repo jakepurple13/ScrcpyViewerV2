@@ -104,6 +104,7 @@ import com.programmersbox.scrcpyviewer.ui.bugreport.sections.AllServicesScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.AppsScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.BatteryScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.CrashesScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.isProtoSource
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.FilesScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.HeatScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.KeptAwakeScreen
@@ -495,7 +496,8 @@ private fun ReadySection(
                 onOpen = { e ->
                     when (val s = e.source) {
                         is CrashSource.MainText -> windows.openRaw(report.zip, state.file.mainName, RawTarget.Byte(s.byteOffset))
-                        is CrashSource.ZipEntry -> windows.openRaw(report.zip, s.name, RawTarget.Top)
+                        // A protobuf tombstone has no text to show; its card offers no open action.
+                        is CrashSource.ZipEntry -> if (!isProtoSource(s)) windows.openRaw(report.zip, s.name, RawTarget.Top)
                     }
                 },
                 summary = summary,

@@ -269,4 +269,43 @@ class ReportViewModelTest {
         assertEquals("Bug report · Galaxy A15 5G · Nov 30, 11:42", reportTitle("Galaxy A15 5G", taken, "r.zip", Locale.US))
         assertEquals("Bug report · r.zip", reportTitle(null, null, "r.zip", Locale.US))
     }
+
+    @Test
+    fun anAppPageIsGatheredOnceAndKept() = runBlocking<Unit> {
+        val vm = ReportViewModel(zip, dir.resolve("cache-app"), scope)
+        val first = vm.appDetail("com.example.shop")
+        assertTrue(first === vm.appDetail("com.example.shop"), "the same state for the same app")
+        val ready = withTimeout(30_000) { first.first { it !is SectionState.Loading } }
+        assertIs<SectionState.Ready<*>>(ready)
+        vm.close()
+    }
+
+    @Test
+    fun anAppPageIsMissingWhenTheReportFailsToOpen() = runBlocking<Unit> {
+        val vm = ReportViewModel(zip, dir.resolve("cache-fail"), scope, openFile = { _, _ -> throw java.io.IOException("unreadable") })
+        val state = withTimeout(30_000) { vm.appDetail("com.example.shop").first { it !is SectionState.Loading } }
+        assertEquals(SectionState.Missing, state)
+        vm.close()
+    }
+
+    @Test
+    fun theKeptTreeIsDroppedAwayFromFiles() = runBlocking<Unit> {
+        // Field 1 = "hello".
+        val withProto = writeFixtureZip(
+            dir.resolve("p.zip"),
+            "main_entry.txt" to "bugreport-x.txt",
+            "bugreport-x.txt" to "== dumpstate: 2026-11-30 11:42:07\n",
+            "proto/activity.proto" to "\n\u0005hello",
+        )
+        val vm = ReportViewModel(withProto, dir.resolve("cache-tree"), scope, start = ReportSection.Files)
+        val first = vm.fileTree("proto/activity.proto")
+        assertIs<com.programmersbox.scrcpyviewer.bugreport.sections.FileTree.Proto>(first)
+        assertTrue(first === vm.fileTree("proto/activity.proto"), "kept while Files shows")
+        vm.go(ReportSection.Overview)
+        vm.go(ReportSection.Files)
+        val again = vm.fileTree("proto/activity.proto")
+        assertEquals(first, again)
+        assertFalse(first === again, "read again after another section showed")
+        vm.close()
+    }
 }

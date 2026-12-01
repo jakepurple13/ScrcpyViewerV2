@@ -90,9 +90,12 @@ class BugReportFile private constructor(
     /** Text of a small zip entry such as an ANR or tombstone; null if there is no such entry. */
     fun entryText(name: String): String? = entryBytes(name)?.toString(Charsets.UTF_8)
 
-    /** Bytes of a small zip entry such as a protobuf tombstone; null if there is no such entry. */
-    fun entryBytes(name: String): ByteArray? = ZipFile(zipPath.toFile()).use { zip ->
-        zip.getEntry(name)?.let { zip.getInputStream(it).readBytes() }
+    /**
+     * Bytes of a small zip entry such as a protobuf tombstone; null if there is no such entry. At most [max] + 1 bytes
+     * are read, so a caller can tell an entry over [max] by its size.
+     */
+    fun entryBytes(name: String, max: Int = Int.MAX_VALUE - 1): ByteArray? = ZipFile(zipPath.toFile()).use { zip ->
+        zip.getEntry(name)?.let { e -> zip.getInputStream(e).use { it.readNBytes(max + 1) } }
     }
 
     /** At most [max] bytes from the start of zip entry [name] (to tell text from binary); null if there is no such entry. */

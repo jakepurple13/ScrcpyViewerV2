@@ -3,9 +3,26 @@ package com.programmersbox.scrcpyviewer.bugreport.sections
 import com.android.server.os.Architecture
 import com.android.server.os.BacktraceFrame
 import com.android.server.os.Tombstone
+import com.programmersbox.scrcpyviewer.bugreport.BugReportFile
 import java.time.LocalDateTime
 
 private val log = System.getLogger("scrcpyviewer.ProtoTombstone")
+
+/** The largest protobuf tombstone read; a bigger one is skipped (real ones are tens of KB). */
+internal const val MaxTombstoneBytes = 8 * 1024 * 1024
+
+/**
+ * Zip entry [name] of [file] read through [decodeTombstone]. Null, with a logged warning, when it is over
+ * [MaxTombstoneBytes]: only that much (plus one byte) is ever read.
+ */
+internal fun readProtoTombstone(file: BugReportFile, name: String, fallback: LocalDateTime): CrashEvent? {
+    val bytes = file.entryBytes(name, MaxTombstoneBytes) ?: return null
+    if (bytes.size > MaxTombstoneBytes) {
+        log.log(System.Logger.Level.WARNING, "Skipping protobuf tombstone $name: larger than ${MaxTombstoneBytes / (1024 * 1024)} MB")
+        return null
+    }
+    return decodeTombstone(name, bytes, fallback)
+}
 
 /**
  * A protobuf tombstone (`FS/data/tombstones/tombstone_NN.pb`) as a native [CrashEvent], worded like its text twin:

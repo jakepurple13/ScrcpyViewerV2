@@ -57,7 +57,7 @@ fun readCrashes(file: BugReportFile, year: Int): List<CrashEvent> {
     }
     for (n in protos) {
         if (n.removeSuffix(".pb") in readText) continue
-        file.entryBytes(n)?.let { decodeTombstone(n, it, fallback) }?.let(out::add)
+        readProtoTombstone(file, n, fallback)?.let(out::add)
     }
     return out.sortedByDescending { it.at }
 }

@@ -9,6 +9,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
@@ -590,6 +591,47 @@ class ReportSystemSectionsSceneTest {
             assertTrue(text(previous[0]).isNotEmpty(), "the previous boot's lines")
             assertTrue(text(kernel[1]).isEmpty(), "this boot's lines gone")
             assertTrue(text("3 lines from the boot before this one").isNotEmpty(), "the subtitle follows")
+        }
+    }
+
+    private fun SceneDriver.tap(label: String) {
+        val c = nodes().first { n -> n.texts().any { it.startsWith(label) } }.bounds().center
+        scene.sendPointerEvent(PointerEventType.Move, c, type = PointerType.Mouse)
+        scene.sendPointerEvent(PointerEventType.Press, c, type = PointerType.Mouse, button = PointerButton.Primary)
+        scene.sendPointerEvent(PointerEventType.Release, c, type = PointerType.Mouse, button = PointerButton.Primary)
+        frames(60)
+    }
+
+    @Test
+    fun searchingShowsEachBootsMatchCount() {
+        scene(1000, { KernelLogScreen(KernelLog(kernel, previous), search = "session") }) {
+            val expectedThis = kernel.count { it.contains("session", ignoreCase = true) }
+            assertTrue(text("This boot · $expectedThis").isNotEmpty(), "this boot's count (${nodes().flatMap { it.texts() }})")
+            assertTrue(text("Previous boot · 1").isNotEmpty(), "the previous boot's count")
+        }
+        scene(1000, { KernelLogScreen(KernelLog(kernel, previous), search = "") }) {
+            assertTrue(text("This boot").isNotEmpty() && text("Previous boot").isNotEmpty(), "no counts without a search")
+        }
+    }
+
+    @Test
+    fun eachBootKeepsItsScroll() {
+        val many = List(400) { "<6>[ $it.0] line $it" }
+        scene(1000, { KernelLogScreen(KernelLog(many, previous), search = "") }) {
+            fun firstShown() = nodes().filter { n -> n.texts().any { it.startsWith("<6>[") } && n.bounds().bottom > 0f }
+                .minBy { it.bounds().top }.texts().first()
+            val box = nodes().first { n -> n.texts().contains(many[0]) }.bounds().center
+            repeat(10) {
+                scene.sendPointerEvent(PointerEventType.Scroll, box, scrollDelta = Offset(0f, 10f), type = PointerType.Mouse)
+                frames(5)
+            }
+            frames(30)
+            val scrolled = firstShown()
+            assertTrue(scrolled != many[0], "scrolled down ($scrolled)")
+            tap("Previous boot")
+            assertTrue(text(previous[0]).isNotEmpty(), "the previous boot shows")
+            tap("This boot")
+            assertEquals(scrolled, firstShown(), "this boot is where it was left")
         }
     }
 

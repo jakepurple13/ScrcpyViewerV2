@@ -20,8 +20,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -56,8 +58,11 @@ import kotlinx.coroutines.CancellationException
 /** The file tree's list test tag. */
 const val FileTreeTag = "fileTree"
 
-/** What the Files detail says with no file picked. */
-const val PickATreeText = "Open a protobuf dump or visible_windows.zip as a tree to read it here."
+/** The caption over a protobuf tree: it is read without its `.proto` schema. */
+const val ProtoSchemaCaption = "Read without its schema: field numbers, not names."
+
+/** The tree header's close button, shown when the tree sits beside the list. */
+const val CloseTreeLabel = "Close tree"
 
 /** The row a file that can't be decoded shows. */
 const val CouldNotReadFile = "Couldn't read this file"
@@ -81,16 +86,15 @@ internal fun protoLines(fields: List<ProtoNode>, open: Set<String>): List<ProtoL
 
 /**
  * Files' detail: entry [name] read as a tree through [treeFor] (asked once per name, off the UI thread by its
- * caller), with its name in a header (Back to list while [onBack] is set). A protobuf dump shows its fields; a nested
- * message opens into its own; `visible_windows.zip` shows a card per window that opens into its view tree, as What
- * was running does. An empty file, or one that can't be read, says so. Rows open and close on the layout spring
- * (fades under reduced motion). [name] null: a hint to open one.
+ * caller), with its name in a header: Back to list while [onBack] is set (pushed over the list), else a close button
+ * ([onClose]) beside the list. A protobuf dump shows its fields under a caption that says it is read without its
+ * schema; a nested message opens into its own; `visible_windows.zip` shows a card per window that opens into its view
+ * tree, as What was running does. An empty file, or one that can't be read, says so. Rows open and close on the layout
+ * spring (fades under reduced motion). [name] null: nothing (the list shows alone).
  */
 @Composable
-internal fun FileTreeDetail(name: String?, treeFor: suspend (String) -> FileTree, onBack: (() -> Unit)?) {
-    if (name == null) {
-        return Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) { EmptyLine(PickATreeText) }
-    }
+internal fun FileTreeDetail(name: String?, treeFor: suspend (String) -> FileTree, onBack: (() -> Unit)?, onClose: () -> Unit) {
+    if (name == null) return
     val tree by produceState<FileTree?>(null, name) {
         value = null
         value = try {
@@ -103,15 +107,21 @@ internal fun FileTreeDetail(name: String?, treeFor: suspend (String) -> FileTree
     }
     val reduce = LocalReduceMotion.current
     Column(Modifier.fillMaxSize()) {
-        Box(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)) {
-            BackArrowRow(onBack) { m ->
-                Column(m, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(name.substringAfterLast('/'), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(
-                        name, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
+        Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) {
+                BackArrowRow(onBack) { m ->
+                    Column(m, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(name.substringAfterLast('/'), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            name, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
+            }
+            // Pushed over the list, Back closes it; beside the list, this does.
+            if (onBack == null) {
+                IconButton(onClick = onClose) { Icon(Icons.Outlined.Close, contentDescription = CloseTreeLabel) }
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -136,20 +146,30 @@ private fun FailedRow(reason: String) {
     }
 }
 
-/** A protobuf tree: each field a row; a nested message opens into its fields. Deep rows scroll sideways together. */
+/**
+ * A protobuf tree under [ProtoSchemaCaption]: each field a row; a nested message opens into its fields. Deep rows
+ * scroll sideways together.
+ */
 @Composable
 private fun ProtoTreeList(fields: List<ProtoNode>) {
     var open by remember(fields) { mutableStateOf(emptySet<String>()) }
     val reduce = LocalReduceMotion.current
     val scroll = remember(fields) { ScrollState(0) }
+    // Flattened once per open or close, not on every frame of a window resize.
+    val lines = remember(fields, open) { protoLines(fields, open) }
+    val deepest = remember(lines) { lines.maxOfOrNull { it.depth } ?: 0 }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val placement = if (reduce || resizing(maxWidth)) null else layoutSpring<IntOffset>()
         val fadeIn = if (reduce) null else tween<Float>(150)
         val fadeOut = if (reduce) null else tween<Float>(120)
-        val lines = protoLines(fields, open)
-        val deepest = lines.maxOfOrNull { it.depth } ?: 0
         val rowWidth = maxOf(maxWidth - 16.dp, TreeIndent * deepest + TreeRowContent)
         LazyColumn(Modifier.fillMaxSize().testTag(FileTreeTag), contentPadding = PaddingValues(8.dp)) {
+            item(key = "caption") {
+                Text(
+                    ProtoSchemaCaption, Modifier.padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 6.dp),
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             if (fields.isEmpty()) item(key = "none") { EmptyLine("This message has no fields") }
             items(lines, key = { it.path }) { line ->
                 TreeFrame(rowWidth, scroll, Modifier.animateItem(fadeInSpec = fadeIn, fadeOutSpec = fadeOut, placementSpec = placement)) {

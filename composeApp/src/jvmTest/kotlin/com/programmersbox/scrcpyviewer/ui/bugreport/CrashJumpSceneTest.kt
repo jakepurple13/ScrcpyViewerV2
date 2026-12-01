@@ -60,6 +60,7 @@ class CrashJumpSceneTest {
         jump: Jump,
         grouping: CrashGrouping = CrashGrouping.Time,
         reduce: Boolean = true,
+        list: List<CrashEvent> = crashes,
         block: SceneDriver.() -> Unit,
     ) = onEdt {
         val d = SceneDriver(ImageComposeScene(width, height, Density(1f)) {
@@ -68,7 +69,7 @@ class CrashJumpSceneTest {
                     Surface {
                         Box(Modifier.width(width.dp).height(height.dp)) {
                             CrashesScreen(
-                                crashes, "", jump.filter, { jump.filter = it }, grouping, {},
+                                list, "", jump.filter, { jump.filter = it }, grouping, {},
                                 onCopy = {}, onShowInLogcat = {}, onOpen = {},
                                 focus = jump.focus, onFocusDone = { jump.focus = null },
                             )
@@ -186,6 +187,38 @@ class CrashJumpSceneTest {
                 assertEquals(false, flashing(), "no flash under reduce motion")
             }
             assertOpenOnScreen(0, 1000)
+        }
+    }
+
+    @Test
+    fun withNoCrashesTheFocusIsHandedBack() {
+        val jump = Jump(crashes[0], null)
+        scene(700, jump, list = emptyList()) {
+            frames(10)
+            assertNull(jump.focus, "nothing to jump to: focus handed back")
+        }
+    }
+
+    @Test
+    fun aProtobufTombstoneHasNoOpenAction() {
+        val pb = CrashEvent(
+            CrashType.Native, LocalDateTime.of(2026, 11, 30, 11, 41), "com.example.native", "signal 11 (SIGSEGV)",
+            listOf("#00 pc 0000 /system/lib64/libfoo.so"), CrashSource.ZipEntry("FS/data/tombstones/tombstone_05.pb"),
+        )
+        val text = pb.copy(at = pb.at.minusHours(1), source = CrashSource.ZipEntry("FS/data/tombstones/tombstone_04"))
+        assertNull(com.programmersbox.scrcpyviewer.ui.bugreport.sections.openLabel(pb))
+        assertEquals("Open tombstone", com.programmersbox.scrcpyviewer.ui.bugreport.sections.openLabel(text))
+        fun SceneDriver.labelled(label: String) = nodes().count { n ->
+            label in n.texts() || n.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(label) == true
+        }
+        val jump = Jump(pb, null)
+        scene(1000, jump, list = listOf(pb, text)) {
+            frames(60)
+            assertTrue(containing("libfoo.so").isNotEmpty(), "the .pb card is open")
+            assertEquals(0, labelled("Open tombstone"), "no open action on the open .pb card")
+            jump.focus = text
+            frames(60)
+            assertTrue(labelled("Open tombstone") > 0, "the text tombstone keeps its open action")
         }
     }
 }

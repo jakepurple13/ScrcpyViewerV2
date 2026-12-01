@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -56,10 +57,15 @@ enum class KernelBoot { This, Previous }
 /** The This boot / Previous boot control's test tag. */
 const val KernelBootTag = "kernelBoot"
 
-private val BootOptions = listOf(
-    SegmentOption(KernelBoot.This, "This boot", Icons.Outlined.PowerSettingsNew),
-    SegmentOption(KernelBoot.Previous, "Previous boot", Icons.Outlined.History),
+/** The boot control's options; while searching each label ends with its boot's matching line count. */
+internal fun bootOptions(thisMatches: Int?, previousMatches: Int?) = listOf(
+    SegmentOption(KernelBoot.This, "This boot" + (thisMatches?.let { " · $it" } ?: ""), Icons.Outlined.PowerSettingsNew),
+    SegmentOption(KernelBoot.Previous, "Previous boot" + (previousMatches?.let { " · $it" } ?: ""), Icons.Outlined.History),
 )
+
+/** How many of [lines] contain [search] (case-insensitive), as the highlight matches; null with no search. */
+internal fun matchingLines(lines: List<String>?, search: String): Int? =
+    if (search.isEmpty()) null else lines.orEmpty().count { it.contains(search, ignoreCase = true) }
 
 private val LogShape = RoundedCornerShape(12.dp)
 
@@ -67,8 +73,8 @@ private val LogShape = RoundedCornerShape(12.dp)
  * The report's kernel log in the logcat line style: monospaced, one row per line, errors and warnings colored (errors
  * red, warnings amber), matches of the window's [search] highlighted. This boot's lines (`dmesg`) are colored by their
  * `<N>` priority; the previous boot's (`LAST KMSG`), which mostly have none, by level words ([kernelLevel]). A report
- * with both shows a This boot / Previous boot control; with one, just that one. The two cross-fade (they snap under
- * reduced motion). [log] null: "Not in this report". The list is lazy, so a log of several MB scrolls without
+ * with both shows a This boot / Previous boot control (while searching, each with its count of matching lines); with
+ * one, just that one. The two cross-fade (they snap under reduced motion) and each keeps its own scroll position. [log] null: "Not in this report". The list is lazy, so a log of several MB scrolls without
  * composing every line.
  */
 @Composable
@@ -78,6 +84,12 @@ fun KernelLogScreen(log: KernelLog?, search: String, modifier: Modifier = Modifi
     val wrap = LocalLogcatWrap.current
     val motion = !LocalReduceMotion.current
     val shown = (if (boot == KernelBoot.This) log.thisBoot else log.previousBoot).orEmpty()
+    // One scroll position per boot: switching back lands where that boot was left.
+    val thisState = remember(log) { LazyListState() }
+    val previousState = remember(log) { LazyListState() }
+    val options = remember(log, search) {
+        bootOptions(matchingLines(log.thisBoot, search), matchingLines(log.previousBoot, search))
+    }
     Column(modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             val sub = if (boot == KernelBoot.This) "%,d lines of dmesg" else "%,d lines from the boot before this one"
@@ -86,12 +98,13 @@ fun KernelLogScreen(log: KernelLog?, search: String, modifier: Modifier = Modifi
         }
         if (log.thisBoot != null && log.previousBoot != null) {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
+                // The counts make the labels longer.
                 val size = when {
-                    maxWidth >= 280.dp -> ControlSize.Full
+                    maxWidth >= (if (search.isEmpty()) 280.dp else 340.dp) -> ControlSize.Full
                     maxWidth >= 140.dp -> ControlSize.Icons
                     else -> ControlSize.Menu
                 }
-                AdaptiveSegmentedButtons(BootOptions, boot, { boot = it }, size, Modifier.testTag(KernelBootTag))
+                AdaptiveSegmentedButtons(options, boot, { boot = it }, size, Modifier.testTag(KernelBootTag))
             }
         }
         Crossfade(boot, Modifier.fillMaxWidth().weight(1f), animationSpec = if (motion) tween(150) else snap(), label = "boot") { b ->
@@ -99,7 +112,7 @@ fun KernelLogScreen(log: KernelLog?, search: String, modifier: Modifier = Modifi
             if (lines.isEmpty()) {
                 EmptyLine(if (b == KernelBoot.This) "The kernel log is empty" else "The previous boot's log is empty")
             } else {
-                LogLines(lines, words = b == KernelBoot.Previous, search)
+                LogLines(lines, words = b == KernelBoot.Previous, search, if (b == KernelBoot.This) thisState else previousState)
             }
         }
     }
@@ -107,7 +120,7 @@ fun KernelLogScreen(log: KernelLog?, search: String, modifier: Modifier = Modifi
 
 /** [lines] in the bordered, lazily composed log box; [words]: color lines without a priority by level words. */
 @Composable
-private fun LogLines(lines: List<String>, words: Boolean, search: String) {
+private fun LogLines(lines: List<String>, words: Boolean, search: String, state: LazyListState) {
     val colors = MaterialTheme.colorScheme
     val match = matchBackground()
     val warn = warnColor()
@@ -120,7 +133,8 @@ private fun LogLines(lines: List<String>, words: Boolean, search: String) {
         val dragging = resizing(maxWidth)
         val glide = motion && !dragging
         LazyColumn(
-            Modifier.fillMaxSize().clip(LogShape)
+            state = state,
+            modifier = Modifier.fillMaxSize().clip(LogShape)
                 .border(1.dp, colors.outlineVariant, LogShape)
                 .background(colors.surfaceContainerLowest)
                 .then(if (wrap.wrap) Modifier else Modifier.horizontalScroll(sideways)),

@@ -47,7 +47,8 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.decodeProtoTree
 import com.programmersbox.scrcpyviewer.bugreport.sections.protoTree
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.CouldNotReadFile
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.OpenAsTree
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PickATreeText
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.CloseTreeLabel
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ProtoSchemaCaption
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.MissingPartsTag
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.NotInReport
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.OverviewScreen
@@ -682,24 +683,57 @@ class ReportSectionsSceneTest {
                     if (name.endsWith("bad.proto")) protoTree(byteArrayOf(0x0A, 0x7F)) else FileTree.Proto(decodeProtoTree(protoBytes))
                 })
             }) {
-                if (w < 840) assertTrue(text(PickATreeText).isEmpty(), "$w: one pane, the list first")
+                assertTrue(labelled(CloseTreeLabel).isEmpty() && labelled("Back to list").isEmpty(), "$w: the list alone")
                 click(labelled(OpenAsTree).first { it.inside(w) })
                 assertEquals(listOf("proto/activity.proto"), asked, "$w: asks for the file once")
                 val hello = text("\"hello\"").single()
                 assertTrue(hello.inside(w), "$w: the first field's value is inside the window")
+                assertTrue(text(ProtoSchemaCaption).single().inside(w), "$w: the schema caption")
                 assertTrue(text("field 2").single().inside(w), "$w: the message row")
                 assertTrue(text("\"inner\"").isEmpty(), "$w: a message starts closed")
-                if (w < 840) assertTrue(labelled("Back to list").any { it.inside(w) }, "$w: pushed over the list, with Back")
+                if (w < 840) {
+                    assertTrue(labelled("Back to list").any { it.inside(w) }, "$w: pushed over the list, with Back")
+                    assertTrue(labelled(CloseTreeLabel).isEmpty(), "$w: Back closes it, no close button")
+                } else {
+                    assertTrue(labelled(CloseTreeLabel).any { it.inside(w) }, "$w: beside the list, with a close button")
+                }
                 click(text("field 2").single())
                 assertTrue(text("\"inner\"").single().inside(w), "$w: the open message shows its fields")
                 assertTextsSqueezedNone(w)
-                if (w < 840) {
-                    click(labelled("Back to list").first { it.inside(w) })
-                    frames(60)
-                }
+                click(labelled(if (w < 840) "Back to list" else CloseTreeLabel).first { it.inside(w) })
+                frames(60)
+                assertTrue(text("\"hello\"").isEmpty(), "$w: closed, the tree is gone")
                 click(labelled(OpenAsTree).last { it.inside(w) })
                 assertTrue(text(CouldNotReadFile).single().inside(w), "$w: a corrupt file says it can't be read")
             }
+        }
+    }
+
+    @Test
+    fun filesFillTheWidthUntilATreeOpens() {
+        val items = listOf(ZipItem("proto/activity.proto", 4096), ZipItem("proto/power.proto", 4096))
+        fun SceneDriver.treeButtonRight() = labelled(OpenAsTree).filter { it.inside(1000) }.maxOf { it.bounds().right }
+        scene(1000, ReportSection.Files, {
+            FilesScreen(items, search = "", revealLabel = "Show in Finder", onOpen = {}, onReveal = {}, treeFor = { FileTree.Proto(decodeProtoTree(protoBytes)) })
+        }) {
+            frames(30)
+            val full = treeButtonRight()
+            assertTrue(full > 800f, "no tree open: the list spans the section ($full)")
+            assertTrue(text("\"hello\"").isEmpty(), "no tree beside it")
+            click(labelled(OpenAsTree).first { it.inside(1000) })
+            frames(60)
+            assertTrue(text("\"hello\"").single().inside(1000), "the tree opens")
+            val narrowed = treeButtonRight()
+            assertTrue(narrowed < 600f, "two panes: the list narrows beside the tree ($narrowed)")
+            assertTrue(labelled("Back to list").isEmpty(), "two panes: no Back")
+            click(labelled(CloseTreeLabel).first { it.inside(1000) })
+            frames(60)
+            assertTrue(text("\"hello\"").isEmpty(), "closed")
+            assertEquals(full, treeButtonRight(), 0.5f, "the list spans the section again")
+            // Open again: the tree comes back beside the list.
+            click(labelled(OpenAsTree).last { it.inside(1000) })
+            frames(60)
+            assertTrue(text("\"hello\"").single().inside(1000), "opens again")
         }
     }
 

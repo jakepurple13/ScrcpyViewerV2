@@ -84,6 +84,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -351,7 +353,10 @@ class ReportViewModel(
 
     private fun extractedDir(file: BugReportFile): Path = file.mainPath.parent.resolve("extracted")
 
-    /** The last file Files opened as a tree, kept so going back and forth doesn't decode it again. */
+    /**
+     * The last file Files opened as a tree, kept so going back and forth doesn't decode it again. Dropped when the
+     * window shows another section.
+     */
     @Volatile
     private var lastTree: Pair<String, FileTree>? = null
 
@@ -360,7 +365,10 @@ class ReportViewModel(
         lastTree?.let { (n, t) -> if (n == name) return t }
         val ready = _state.first { it !is ReportState.Loading } as? ReportState.Ready
             ?: return FileTree.Failed("The report couldn't be opened")
-        return withContext(Dispatchers.IO) { readFileTree(ready.file, name) }.also { lastTree = name to it }
+        return withContext(Dispatchers.IO) {
+            val job = coroutineContext.job
+            readFileTree(ready.file, name) { job.ensureActive() }
+        }.also { if (selected == ReportSection.Files) lastTree = name to it }
     }
 
     /**
@@ -422,6 +430,8 @@ class ReportViewModel(
             val shown = synchronized(lock) { logcatState }
             if (shown != null) shown.query = logcatQuery else pendingLogcatQuery = logcatQuery
         }
+        // The kept tree only saves a decode while Files is on screen; elsewhere it is just memory.
+        if (section != ReportSection.Files) lastTree = null
         selected = section
     }
 
@@ -564,7 +574,13 @@ class ReportViewModel(
         flow
     }
 
-    private suspend fun buildDetail(r: ReportState.Ready, pkg: String): AppDetail {
+    private suspend fun buildDetail(r: ReportState.Ready, pkg: String): AppDetail = coroutineScope {
+        // The five sections are asked for at once, so their parses run side by side.
+        val graphics = async { settled(ReportSection.Graphics) }
+        val memory = async { settled(ReportSection.Memory) }
+        val battery = async { settled(ReportSection.Battery) }
+        val keptAwake = async { settled(ReportSection.KeptAwake) }
+        val network = async { settled(ReportSection.Network) }
         @Suppress("UNCHECKED_CAST")
         val app = (settled(ReportSection.Apps) as? List<AppInfo>)?.firstOrNull { it.pkg == pkg }
             ?: AppInfo(pkg, null, null, null, null, null, null)
@@ -575,13 +591,13 @@ class ReportViewModel(
             val o = try { readAppOps(f, pkg) } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() }
             p to o
         }
-        return buildAppDetail(
+        buildAppDetail(
             app, r.crashes, exits,
-            graphics = settled(ReportSection.Graphics) as? GraphicsData,
-            memory = settled(ReportSection.Memory) as? MemoryData,
-            battery = settled(ReportSection.Battery) as? BatteryData,
-            keptAwake = settled(ReportSection.KeptAwake) as? KeptAwakeData,
-            network = settled(ReportSection.Network) as? NetworkData,
+            graphics = graphics.await() as? GraphicsData,
+            memory = memory.await() as? MemoryData,
+            battery = battery.await() as? BatteryData,
+            keptAwake = keptAwake.await() as? KeptAwakeData,
+            network = network.await() as? NetworkData,
             permissions = permissions,
             appOps = ops,
         )

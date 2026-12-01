@@ -19,6 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,9 +50,11 @@ fun isTextEntry(name: String): Boolean {
 /**
  * Every entry of the report zip with its size, the window's [search] highlighted in the names. A text entry
  * ([isTextEntry]) has Open ([onOpen], the raw text window); a protobuf dump under `proto/` or `visible_windows.zip`
- * ([isTreeEntry]) has Open as tree, which shows it as a tree read through [treeFor] beside the list in two panes or
- * pushed over it in a narrower window (Back to list, Esc or ⌘[ return); any other has [revealLabel] ([onReveal]:
- * extract it and show it in Finder). The button moves under the name, then drops its label, as the window narrows.
+ * ([isTreeEntry]) has Open as tree, which shows it as a tree read through [treeFor]; any other has [revealLabel]
+ * ([onReveal]: extract it and show it in Finder). The button moves under the name, then drops its label, as the window
+ * narrows. The list fills the width at every size until a tree is open; then the tree shows beside it from an 840 dp
+ * window, else pushed over it. Back to list, Esc, ⌘[ (Ctrl+[) or the tree's close button (beside the list) close the
+ * tree and the list fills the width again.
  */
 @Composable
 fun FilesScreen(
@@ -64,7 +67,11 @@ fun FilesScreen(
     modifier: Modifier = Modifier,
 ) {
     var tree by remember { mutableStateOf<String?>(null) }
+    // The tree last open: the detail keeps showing it while it slides away after a close.
+    var shown by remember { mutableStateOf<String?>(null) }
     val panes = rememberListDetailPanes()
+    // Back (the arrow, Esc, ⌘[) clears the push: that closes the tree.
+    LaunchedEffect(panes.pushed) { if (!panes.pushed) tree = null }
     AdaptiveListDetail(
         panes = panes,
         listMinWidth = 300.dp,
@@ -73,11 +80,13 @@ fun FilesScreen(
         list = {
             FileList(items, search, revealLabel, onOpen, onReveal, onTree = {
                 tree = it.name
+                shown = it.name
                 panes.push()
             })
         },
-        detail = { onBack -> FileTreeDetail(tree, treeFor, onBack) },
+        detail = { onBack -> FileTreeDetail(shown, treeFor, onBack, onClose = { panes.back() }) },
         modifier = modifier,
+        twoPaneOnlyWithSelection = true,
     )
 }
 

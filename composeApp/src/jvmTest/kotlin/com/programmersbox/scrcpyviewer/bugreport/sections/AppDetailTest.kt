@@ -253,4 +253,39 @@ class AppDetailTest {
         assertTrue(perms.isEmpty())
         assertTrue(appOps.isEmpty())
     }
+
+    @Test
+    fun anExitSharedByTheUidShowsOnEachPackagesPage() {
+        val shared = ProcessExit("com.gabb.first", "com.gabb.shared", 1_000L, "Other", null, null, null, sharedWith = listOf(pkg))
+        val d = detail(exits = listOf(shared, ProcessExit("com.other", "com.other", 2_000L, "Crashed", null, null, null)))
+        assertEquals(listOf(shared), d.exits)
+    }
+
+    @Test
+    fun aUidOpInItsDefaultModeKeepsThePackagesMode() {
+        val dump = """
+            Current AppOps Service state:
+              Uid u0a291:
+                  READ_CONTACTS: mode=default
+                  CAMERA: mode=default
+                Package $pkg:
+                  READ_CONTACTS (ignore):
+        """.trimIndent()
+        assertEquals(listOf(AppOp("READ_CONTACTS", "ignore")), parseAppOps(dump.lineSequence(), pkg))
+    }
+
+    @Test
+    fun theLastBlockThatListsTheAppWins() {
+        val oldPerms = "Packages:\n  Package [$pkg] (1):\n    install permissions:\n      android.permission.INTERNET: granted=false\n"
+        val newPerms = "Packages:\n  Package [$pkg] (1):\n    install permissions:\n      android.permission.INTERNET: granted=true\n"
+        val otherPerms = "Packages:\n  Package [com.other] (2):\n    install permissions:\n      android.permission.CAMERA: granted=true\n"
+        val oldOps = "Current AppOps Service state:\n  Uid u0a1:\n    Package $pkg:\n      CAMERA: mode=ignore\n"
+        val newOps = "Current AppOps Service state:\n  Uid u0a1:\n    Package $pkg:\n      CAMERA: mode=allow\n"
+        val otherOps = "Current AppOps Service state:\n  Uid u0a2:\n    Package com.other:\n      CAMERA: mode=ignore\n"
+        val services = service("package", oldPerms) + service("package", newPerms) + service("package", otherPerms) +
+            service("appops", oldOps) + service("appops", newOps) + service("appops", otherOps)
+        val (perms, ops) = read(services) { readAppPermissions(it, pkg) to readAppOps(it, pkg) }
+        assertEquals(listOf(AppPermission("android.permission.INTERNET", true)), perms, "the later block; one without the app doesn't count")
+        assertEquals(listOf(AppOp("CAMERA", "allow")), ops, "the later block; one without the app doesn't count")
+    }
 }

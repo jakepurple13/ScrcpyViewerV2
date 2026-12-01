@@ -37,9 +37,10 @@ fun isTreeEntry(name: String): Boolean {
 /**
  * Reads zip entry [name] of [file] as a tree: `visible_windows.zip` through [readVisibleWindows], any other entry as a
  * schema-less protobuf ([decodeProtoTree]). Never throws for bad input: a missing, too large or corrupt file gives
- * [FileTree.Failed]. Reads the zip, so call it off the UI thread.
+ * [FileTree.Failed]. Reads the zip, so call it off the UI thread. [check] runs every few thousand fields of a protobuf
+ * decode; a cancelled caller passes its job's `ensureActive` so a long decode stops.
  */
-fun readFileTree(file: BugReportFile, name: String): FileTree {
+fun readFileTree(file: BugReportFile, name: String, check: () -> Unit = {}): FileTree {
     if (name.substringAfterLast('/') == VISIBLE_WINDOWS) return FileTree.Windows(readVisibleWindows(file))
     val bytes = try {
         ZipFile(file.zipPath.toFile()).use { zip ->
@@ -49,15 +50,15 @@ fun readFileTree(file: BugReportFile, name: String): FileTree {
     } catch (e: IOException) {
         return FileTree.Failed(e.message ?: "The zip can't be read")
     }
-    return protoTree(bytes)
+    return protoTree(bytes, check)
 }
 
 /** [bytes] as a [FileTree]: empty, too large, decoded, or failed with the decoder's reason. */
-fun protoTree(bytes: ByteArray): FileTree = when {
+fun protoTree(bytes: ByteArray, check: () -> Unit = {}): FileTree = when {
     bytes.isEmpty() -> FileTree.Empty
     bytes.size > MaxTreeBytes -> FileTree.Failed("It is larger than ${MaxTreeBytes / (1024 * 1024)} MB")
     else -> try {
-        FileTree.Proto(decodeProtoTree(bytes))
+        FileTree.Proto(decodeProtoTree(bytes, check))
     } catch (e: IllegalArgumentException) {
         FileTree.Failed(e.message ?: "It isn't a protobuf message")
     }

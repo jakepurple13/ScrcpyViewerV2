@@ -137,4 +137,37 @@ class ProtoTombstoneTest {
             assertTrue(readCrashes(f, 2026).isEmpty())
         }
     }
+
+    @Test
+    fun aTombstoneOverTheCapIsSkipped() = runTest {
+        // A valid tombstone padded with an unknown field 99 to one byte past the cap.
+        val good = Tombstone.ADAPTER.encode(tombstone())
+        fun varint(v: Int): ByteArray {
+            val out = java.io.ByteArrayOutputStream()
+            var x = v
+            while (x >= 0x80) {
+                out.write((x and 0x7F) or 0x80)
+                x = x ushr 7
+            }
+            out.write(x)
+            return out.toByteArray()
+        }
+        val tag = varint((99 shl 3) or 2)
+        fun padded(total: Int): ByteArray {
+            // The length varint is 4 bytes for any pad near the cap.
+            val pad = total - good.size - tag.size - 4
+            return good + tag + varint(pad) + ByteArray(pad)
+        }
+        val over = padded(MaxTombstoneBytes + 1)
+        val at = padded(MaxTombstoneBytes)
+        assertEquals(MaxTombstoneBytes + 1, over.size)
+        val entries = arrayOf(
+            "FS/data/tombstones/tombstone_01.pb" to over,
+            "FS/data/tombstones/tombstone_02.pb" to at,
+        )
+        BugReportFile.open(zip(*entries), cache).use { f ->
+            val c = readCrashes(f, 2026).single()
+            assertEquals(CrashSource.ZipEntry("FS/data/tombstones/tombstone_02.pb"), c.source, "only the one at the cap is read")
+        }
+    }
 }

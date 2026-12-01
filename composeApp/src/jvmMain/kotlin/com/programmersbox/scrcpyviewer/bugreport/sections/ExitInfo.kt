@@ -10,7 +10,8 @@ import java.util.Locale
 /**
  * One `ApplicationExitInfo` record: the [process] of [pkg] that ended at [atMillis] (null when its time can't be read),
  * why ([reason], in plain words, and the system's own [subreason] word when there is one), the system's [description]
- * and the process's memory ([pssKb]) when it ended.
+ * and the process's memory ([pssKb]) when it ended. A shared uid lists one exit under each of its packages: it is
+ * kept once, under the first, and [sharedWith] names the other packages that listed it.
  */
 data class ProcessExit(
     val pkg: String,
@@ -20,6 +21,7 @@ data class ProcessExit(
     val subreason: String?,
     val description: String?,
     val pssKb: Long?,
+    val sharedWith: List<String> = emptyList(),
 )
 
 /** Every process exit the report records, and how many ended for each reason, most first. */
@@ -59,18 +61,21 @@ private val reasonWords = mapOf(
     13 to "Trimmed by the system",
 )
 
-/** [raw] (`13 (OTHER KILLS BY SYSTEM)`) in plain words: a known code's label, else its name title-cased. */
+/**
+ * [raw] (`13 (OTHER KILLS BY SYSTEM)`) in plain words: a known code's label, else its name in sentence case like the
+ * known labels (`16 (PACKAGE UPDATED)` is "Package updated").
+ */
 internal fun exitReasonLabel(raw: String): String {
-    val m = codeAndName.find(raw.trim()) ?: return titleCase(raw)
+    val m = codeAndName.find(raw.trim()) ?: return sentenceCase(raw).ifEmpty { "Other" }
     val code = m.groupValues[1].toIntOrNull()
     reasonWords[code]?.let { return it }
     val name = m.groupValues[2]
-    return if (name.isBlank()) "Other" else titleCase(name)
+    return if (name.isBlank()) "Other" else sentenceCase(name)
 }
 
-private fun titleCase(s: String): String =
+private fun sentenceCase(s: String): String =
     s.trim().replace('_', ' ').lowercase(Locale.US).split(' ').filter { it.isNotEmpty() }
-        .joinToString(" ") { w -> w.replaceFirstChar { it.titlecase(Locale.US) } }
+        .joinToString(" ").replaceFirstChar { it.titlecase(Locale.US) }
 
 /** `251MB`, `0.00`, `1.2GB`, `512KB` as KB; null when unreadable or 0. */
 private fun memoryKb(raw: String): Long? {
@@ -100,7 +105,9 @@ fun readExitInfo(file: BugReportFile, zone: ZoneId): ExitSummary? {
 
 private fun exitsIn(file: BugReportFile, s: Section, zone: ZoneId): List<ProcessExit> = file.useLines(s) { lines ->
     val out = ArrayList<ProcessExit>()
-    val seen = HashSet<Triple<String?, String?, String?>>()
+    // Where each exit is in [out], so a repeat under another package of the uid adds that package to it.
+    val seen = HashMap<Triple<String?, String?, String?>, Int>()
+    val shared = HashMap<Int, LinkedHashSet<String>>()
     var inside = false
     var pkg = ""
     var fields: MutableMap<String, String>? = null
@@ -110,7 +117,13 @@ private fun exitsIn(file: BugReportFile, s: Section, zone: ZoneId): List<Process
         fields = null
         // A record with neither pid nor time can't be told apart from another: each one counts.
         if (f["pid"] != null || f["timestamp"] != null) {
-            if (!seen.add(Triple(f["pid"], f["timestamp"], f["process"]))) return
+            val key = Triple(f["pid"], f["timestamp"], f["process"])
+            val first = seen[key]
+            if (first != null) {
+                if (pkg != out[first].pkg) shared.getOrPut(first) { LinkedHashSet() } += pkg
+                return
+            }
+            seen[key] = out.size
         }
         val at = f["timestamp"]?.let { t ->
             runCatching { LocalDateTime.parse(t, exitTime).atZone(zone).toInstant().toEpochMilli() }.getOrNull()
@@ -154,7 +167,7 @@ private fun exitsIn(file: BugReportFile, s: Section, zone: ZoneId): List<Process
         }
     }
     flush()
-    out
+    if (shared.isEmpty()) out else out.mapIndexed { i, e -> shared[i]?.let { e.copy(sharedWith = it.toList()) } ?: e }
 }
 
 /** [entries] by tag: count and newest time, most entries first (then newest). */

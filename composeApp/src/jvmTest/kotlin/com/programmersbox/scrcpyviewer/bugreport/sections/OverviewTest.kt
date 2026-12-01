@@ -153,6 +153,27 @@ class OverviewTest {
     }
 
     @Test
+    fun theBootconfigWinsOverTheCommandLine() = runTest {
+        // The same keys in both, with different values; the bootconfig's are kept whichever comes first.
+        val cmdlineFirst = "== dumpstate: 2026-11-30 17:28:24\n" +
+            "Command line: androidboot.bootreason=kernel_panic androidboot.verifiedbootstate=orange\n" +
+            "Bootconfig: androidboot.bootreason = \"reboot\"\n" +
+            "androidboot.verifiedbootstate = \"green\"\n" +
+            "Uptime: up 0 weeks, 0 days, 1 hours, 0 minutes\n"
+        val bootconfigFirst = "== dumpstate: 2026-11-30 17:28:24\n" +
+            "Bootconfig: androidboot.bootreason = \"reboot\"\n" +
+            "androidboot.verifiedbootstate = \"green\"\n" +
+            "Command line: androidboot.bootreason=kernel_panic androidboot.verifiedbootstate=orange\n" +
+            "Uptime: up 0 weeks, 0 days, 1 hours, 0 minutes\n"
+        for ((i, header) in listOf(cmdlineFirst, bootconfigFirst).withIndex()) {
+            BugReportFile.open(zipOf(header, "boot$i.zip"), cache).use { f ->
+                assertEquals("reboot", f.header.boot["androidboot.bootreason"], "case $i")
+                assertEquals("green", f.header.boot["androidboot.verifiedbootstate"], "case $i")
+            }
+        }
+    }
+
+    @Test
     fun a15BootconfigFacts() = runTest {
         BugReportFile.open(zipOf(a15Header, "a15.zip"), cache).use { f ->
             val o = readOverview(f, emptyMap())

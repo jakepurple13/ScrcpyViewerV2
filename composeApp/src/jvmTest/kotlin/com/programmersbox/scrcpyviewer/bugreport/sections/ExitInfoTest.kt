@@ -89,12 +89,15 @@ class ExitInfoTest {
         assertEquals(7, s.exits.size)
         assertEquals(
             listOf(
-                "Trimmed by the system" to 2, "Crashed" to 1, "Excessive Resource Usage" to 1, "Low memory" to 1,
+                "Trimmed by the system" to 2, "Crashed" to 1, "Excessive resource usage" to 1, "Low memory" to 1,
                 "Not responding" to 1, "Other" to 1,
             ),
             s.byReason,
         )
         assertEquals(listOf("com.programmersbox.animeworld", "com.android.settings", "android"), s.exits.map { it.pkg }.distinct())
+        // The system crash listed under both packages of uid 1000 is kept under the first and names the other.
+        assertEquals(listOf(listOf("android")), s.exits.filter { it.sharedWith.isNotEmpty() }.map { it.sharedWith })
+        assertEquals("com.android.settings", s.exits.single { it.sharedWith.isNotEmpty() }.pkg)
     }
 
     @Test
@@ -171,8 +174,10 @@ class ExitInfoTest {
         assertEquals("Not responding", exitReasonLabel("6 (ANR)"))
         assertEquals("Stopped by the user", exitReasonLabel("10 (USER REQUESTED)"))
         assertEquals("Trimmed by the system", exitReasonLabel("13 (OTHER KILLS BY SYSTEM)"))
-        assertEquals("Package Updated", exitReasonLabel("16 (PACKAGE UPDATED)"))
-        assertEquals("Freezer Binder Transaction", exitReasonLabel("20 (FREEZER BINDER TRANSACTION)"))
+        assertEquals("Package updated", exitReasonLabel("16 (PACKAGE UPDATED)"))
+        assertEquals("Freezer binder transaction", exitReasonLabel("20 (FREEZER BINDER TRANSACTION)"))
+        assertEquals("Excessive resource usage", exitReasonLabel("9 (EXCESSIVE RESOURCE USAGE)"))
+        assertEquals("Dependency died", exitReasonLabel("DEPENDENCY_DIED"))
     }
 
     @Test

@@ -65,10 +65,10 @@ class AppDetailSceneTest {
         return if (pkg == busy) {
             AppDetail(
                 app, listOf(crash),
-                listOf(ProcessExit(busy, busy, 1_000L, "Other", null, "remove task", 42_000)),
+                listOf(ProcessExit(busy, busy, 1_000L, "Other", null, "remove task", 42_000, sharedWith = listOf("com.gabb.other"))),
                 AppJank(busy, 12, 216, 78, 36.11), 50_000, 0, null,
                 listOf(WakeLock(busy, "*job*/x", 60_000)), null, null,
-                permissions, listOf(AppOp("RUN_IN_BACKGROUND", "ignore")),
+                permissions, listOf(AppOp("RUN_IN_BACKGROUND", "ignore")) + (1..14).map { AppOp("OP_$it", "allow") },
             )
         } else {
             AppDetail(app, emptyList(), emptyList(), null, null, 0, null, emptyList(), null, null, emptyList(), emptyList())
@@ -183,6 +183,8 @@ class AppDetailSceneTest {
         val went = mutableListOf<ReportSection>()
         scene(1000, opened, went) {
             clickTag(appRowTag(busy), 1000)
+            assertTrue(shownText("crash · ANR", 1000), "one crash: singular (${allTexts()})")
+            assertTrue(shownText("remove task · Shared with 1 app", 1000), "the exit other apps listed too (${allTexts()})")
             clickTag(appFoundTag("crashes · ANRs"), 1000)
             assertEquals(listOf(crash), opened)
             clickTag(appFoundTag("janky frames"), 1000)
@@ -201,6 +203,19 @@ class AppDetailSceneTest {
             click(nodes().last { SemanticsActions.OnClick in it.config && it.has("Show all 14") })
             assertTrue(allTexts().any { it == "PERM_13" }, "Show all unfolds them")
             assertTrue("RUN_IN_BACKGROUND" in allTexts(), "app ops listed")
+            assertTrue("OP_11" in allTexts() && "OP_12" !in allTexts(), "app ops fold after twelve too")
+            click(nodes().last { SemanticsActions.OnClick in it.config && it.has("Show all 15") })
+            assertTrue("OP_14" in allTexts(), "Show all unfolds the app ops")
+        }
+    }
+
+    @Test
+    fun appRowsAreSelectableNotButtons() {
+        scene(1000) {
+            clickTag(appRowTag(busy), 1000)
+            val row = nodes().first { it.tag() == appRowTag(busy) }
+            assertEquals(null, row.config.getOrNull(SemanticsProperties.Role), "no button role")
+            assertEquals(true, row.config.getOrNull(SemanticsProperties.Selected), "selected")
         }
     }
 }

@@ -13,6 +13,13 @@ class PaneModeTest {
     }
 
     @Test
+    fun `list only keeps the list alone at every width, and is off by default`() {
+        assertEquals(PaneMode.ListView, paneMode(1000.dp, 240.dp, pushed = false, windowWidth = 1200.dp, listOnly = true))
+        assertEquals(PaneMode.ListView, paneMode(300.dp, 240.dp, pushed = false, windowWidth = 360.dp, listOnly = true))
+        assertEquals(PaneMode.TwoPane, paneMode(1000.dp, 240.dp, pushed = false, windowWidth = 1200.dp))
+    }
+
+    @Test
     fun `one dp short shows the list alone when nothing is pushed`() {
         assertEquals(PaneMode.ListView, paneMode(675.dp, 240.dp, pushed = false, windowWidth = 1000.dp))
     }

@@ -72,6 +72,87 @@ class FileTreeTest {
         assertIs<FileTree.Proto>(protoTree(fixture))
     }
 
+    private fun varint(v: Int): ByteArray {
+        val out = ByteArrayOutputStream()
+        var x = v
+        while (x >= 0x80) {
+            out.write((x and 0x7F) or 0x80)
+            x = x ushr 7
+        }
+        out.write(x)
+        return out.toByteArray()
+    }
+
+    /** [count] varint fields `field 1 = 1`. */
+    private fun varints(count: Int): ByteArray = ByteArray(count * 2) { if (it % 2 == 0) 0x08 else 0x01 }
+
+    @Test
+    fun pastTheNodeCapAMoreNodeCountsTheRest() {
+        val fields = decodeProtoTree(varints(MaxProtoNodes + 2))
+        assertEquals(MaxProtoNodes + 1, fields.size)
+        assertEquals(ProtoNode(0, ProtoKind.More, "2 more fields not shown"), fields.last())
+    }
+
+    @Test
+    fun aMessageIsCountedBeforeItsFields() {
+        // One message holding exactly the cap's worth of fields: the message itself takes one, so one field is left
+        // out inside it, and nothing at the top.
+        val inner = varints(MaxProtoNodes)
+        val message = decodeProtoTree(byteArrayOf(0x0A) + varint(inner.size) + inner).single()
+        assertEquals(ProtoKind.Message, message.kind)
+        assertEquals(MaxProtoNodes - 1, message.children.count { it.kind == ProtoKind.Varint })
+        assertEquals(ProtoNode(0, ProtoKind.More, "1 more field not shown"), message.children.last())
+    }
+
+    @Test
+    fun deepNestingStopsAsBytes() {
+        var bytes = byteArrayOf(0x08, 0x01)
+        repeat(60) { bytes = byteArrayOf(0x0A) + varint(bytes.size) + bytes }
+        var nodes = decodeProtoTree(bytes)
+        var messages = 0
+        while (nodes.single().kind == ProtoKind.Message) {
+            messages++
+            nodes = nodes.single().children
+        }
+        assertEquals(48, messages)
+        assertEquals(ProtoKind.Bytes, nodes.single().kind)
+    }
+
+    @Test
+    fun anOverlongVarintFails() {
+        assertIs<FileTree.Failed>(protoTree(byteArrayOf(0x08) + ByteArray(10) { 0xFF.toByte() }), "a value of ten 0xff bytes")
+        assertIs<FileTree.Failed>(protoTree(ByteArray(10) { 0xFF.toByte() }), "a tag of ten 0xff bytes")
+    }
+
+    @Test
+    fun aLongStringIsCutBeforeItIsEscaped() {
+        val text = "line\n".repeat(400)
+        val node = decodeProtoTree(byteArrayOf(0x0A) + varint(text.length) + text.toByteArray()).single()
+        assertEquals(ProtoKind.Text, node.kind)
+        assertEquals("\"" + text.replace("\n", "\\n").take(300) + "…\"", node.value)
+    }
+
+    @Test
+    fun aLongMessageIsReadAsAMessage() {
+        // 200 fields `field 4 = "aaa…"` (37 a's): tag 0x22 is `"` and length 37 is `%`, so every byte is printable too.
+        // Over the text-first size and starting with a tag, it is read as the message, not as one long string.
+        val one = byteArrayOf(0x22, 37) + ByteArray(37) { 'a'.code.toByte() }
+        val inner = ByteArray(one.size * 200) { one[it % one.size] }
+        val node = decodeProtoTree(byteArrayOf(0x12) + varint(inner.size) + inner).single()
+        assertEquals(ProtoKind.Message, node.kind)
+        assertEquals(200, node.children.size)
+    }
+
+    @Test
+    fun theCheckStopsALongDecode() {
+        var calls = 0
+        val e = runCatching {
+            decodeProtoTree(varints(100_000)) { if (++calls == 3) throw kotlinx.coroutines.CancellationException("stop") }
+        }.exceptionOrNull()
+        assertIs<kotlinx.coroutines.CancellationException>(e)
+        assertEquals(3, calls)
+    }
+
     @Test
     fun treeEntries() {
         assertTrue(isTreeEntry("proto/activity.proto"))
