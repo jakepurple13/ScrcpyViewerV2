@@ -43,8 +43,12 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.ensureActive
@@ -83,6 +87,30 @@ fun uidPackage(uid: Int): String = "$UID_PREFIX$uid"
 
 /** One app with stored exchanges: its package, label, how many it has and whether it is a system app. */
 data class AppSeen(val pkg: String, val label: String, val count: Int, val system: Boolean)
+
+/**
+ * One stored exchange as an AI agent reads it: a copy of the store entry, never the entry itself. [pkgs] are the
+ * packages it is stored under, [seq] its place in the store (counts up for the controller's life), and [bodyDropped]
+ * says its bodies were let go to save memory.
+ */
+data class StoredExchange(val exchange: Exchange, val pkgs: Set<String>, val seq: Long, val bodyDropped: Boolean)
+
+/** The capture as an AI agent sees it, read in one step on the controller's dispatcher ([NetworkController.agentState]). */
+data class AgentCaptureState(
+    val session: SessionState,
+    val starting: Boolean,
+    val mode: CaptureMode,
+    val watched: Set<String>,
+    val agentApps: Map<String, Set<String>>,
+    val companion: CompanionStatus?,
+    val companionOutdated: Boolean,
+    val tunnelAvailable: Boolean,
+    val privateDnsStrict: Boolean,
+    val unattributed: Int,
+    val userStarted: Boolean,
+    val appsSeen: List<AppSeen>,
+    val droppedBodies: Int,
+)
 
 /**
  * A question the Network tab asks before going on: the dialog's [title], [message], optional [bullets] under it, and
@@ -345,6 +373,9 @@ class NetworkController(
         var bodyBytes = 0L
         var bodyDropped = false
 
+        /** True once [appended] carried this exchange. */
+        var announced = false
+
         /** Strips this exchange's MQTT payloads once its bodies are dropped; reused across its later reports. */
         val mqtt by lazy { MqttStripper() }
 
@@ -502,6 +533,35 @@ class NetworkController(
         refreshViews()
         gone.size
     }
+
+    private val _appended = MutableSharedFlow<StoredExchange>(
+        extraBufferCapacity = APPENDED_BUFFER, onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+
+    /**
+     * Each stored exchange once, after the flush that stored it finished ([com.programmersbox.scrcpyviewer.capture.Timing.totalMs]
+     * set), or at once for a websocket or MQTT connection, which may stay open for the whole capture. Emitted on the
+     * controller's dispatcher; a slow collector loses the oldest, never blocks the flush.
+     */
+    val appended: SharedFlow<StoredExchange> = _appended.asSharedFlow()
+
+    /** A copy of every stored exchange, oldest first. Runs on [home], like the agent API. */
+    suspend fun snapshot(): List<StoredExchange> = withContext(home) { store.values.map { it.copyOut() } }
+
+    /** A copy of exchange [id] as stored, or null when it isn't. */
+    suspend fun storedExchange(id: Long): StoredExchange? = withContext(home) { store[id]?.copyOut() }
+
+    /** The capture's state for an agent, read in one step on [home]. */
+    suspend fun agentState(): AgentCaptureState = withContext(home) {
+        AgentCaptureState(
+            session = session, starting = starting, mode = mode, watched = watched(), agentApps = _agentApps.value,
+            companion = companion, companionOutdated = companionOutdated, tunnelAvailable = tunnelAvailable,
+            privateDnsStrict = privateDnsStrict, unattributed = unattributed, userStarted = userStarted,
+            appsSeen = appsSeen(), droppedBodies = droppedBodies.size,
+        )
+    }
+
+    private fun Stored.copyOut() = StoredExchange(exchange, pkgs.toSet(), seq, bodyDropped)
 
     /** True while [tool]'s All apps is in effect: its last window is still open. */
     private fun holdsAll(tool: String): Boolean = agentAll[tool]?.lastOrNull()?.let { it.end == null } == true
@@ -1047,10 +1107,12 @@ class NetworkController(
 
     private fun applyBatch(batch: List<Exchange>) {
         var lost = 0
+        val touched = LinkedHashSet<Long>()
         for (e in batch) {
             val stored = store[e.id]
             if (stored != null) {
                 setExchange(stored, e)
+                touched += e.id
                 continue
             }
             if (e.id in dropped) continue
@@ -1062,11 +1124,25 @@ class NetworkController(
                 continue
             }
             store[e.id] = Stored(pkgs, e, nextSeq++).also { setExchange(it, e) }
+            touched += e.id
             if (store.size > capacity) forget(store.keys.first())
         }
         if (lost > 0) unattributed += lost
         dropBodiesOverBudget()
         refreshViews()
+        announce(touched)
+    }
+
+    /** Emits on [appended] each of [ids] still stored that is ready and wasn't emitted yet. */
+    private fun announce(ids: Collection<Long>) {
+        for (id in ids) {
+            val s = store[id] ?: continue
+            if (s.announced) continue
+            val e = s.exchange
+            if (e.timing.totalMs == null && e.kind != Kind.WebSocket && e.kind != Kind.Mqtt) continue
+            s.announced = true
+            _appended.tryEmit(s.copyOut())
+        }
     }
 
     /**
@@ -1170,6 +1246,9 @@ class NetworkController(
 
         /** Memory all stored request and response bodies, websocket message text and MQTT packets of one device may hold. */
         const val BODY_BUDGET = 256L * 1024 * 1024
+
+        /** Exchanges [appended] keeps for a slow collector before dropping the oldest. */
+        private const val APPENDED_BUFFER = 1_024
 
         /** The longest exchanges wait before the views show them. */
         const val FLUSH_MS = 100L
