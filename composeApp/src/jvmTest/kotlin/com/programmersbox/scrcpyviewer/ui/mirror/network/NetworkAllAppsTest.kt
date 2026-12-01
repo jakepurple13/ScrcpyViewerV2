@@ -331,4 +331,35 @@ class NetworkAllAppsTest {
         assertTrue(all.left - 18f >= SEARCH_MIN.value)
         small.scene.close()
     }
+
+    @Test
+    fun `the filter row's height glides when the chips move under the field, and snaps without motion`() = onEdt {
+        for (motion in listOf(true, false)) {
+            val view = bigView(1)
+            val d = com.programmersbox.scrcpyviewer.ui.settings.helpScene(800, 300) {
+                androidx.compose.runtime.CompositionLocalProvider(com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion provides !motion) {
+                    androidx.compose.foundation.layout.Column {
+                        FilterRow(view, 800.dp, motion = motion)
+                        androidx.compose.material3.Text("below the row")
+                    }
+                }
+            }
+            d.frames(10)
+            val before = assertNotNull(d.node("below the row")).positionInRoot.y
+            // 5-digit counts no longer fit beside the field: the chips flip under it.
+            view.appRows = bigView(12_000).appRows
+            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+            d.frames(4)
+            val mid = assertNotNull(d.node("below the row")).positionInRoot.y
+            d.frames(80)
+            val settled = assertNotNull(d.node("below the row")).positionInRoot.y
+            assertTrue(settled > before, "the row grows: $before then $settled")
+            if (motion) {
+                assertTrue(mid > before && mid < settled, "strictly between: $before, $mid, $settled")
+            } else {
+                assertEquals(settled, mid, "without motion the height snaps")
+            }
+            d.scene.close()
+        }
+    }
 }

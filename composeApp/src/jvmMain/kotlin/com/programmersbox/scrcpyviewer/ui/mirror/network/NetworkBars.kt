@@ -75,10 +75,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LookaheadScope
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
@@ -91,12 +99,6 @@ import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
 import com.programmersbox.scrcpyviewer.ui.common.FlipNotingPolicy
 import com.programmersbox.scrcpyviewer.ui.common.LayoutFlips
 import com.programmersbox.scrcpyviewer.ui.common.glideOnFlip
-import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.LookaheadScope
-import androidx.compose.ui.layout.Measurable
-import androidx.compose.ui.layout.MeasureResult
-import androidx.compose.ui.layout.MeasureScope
-import androidx.compose.ui.unit.Constraints
 import com.programmersbox.scrcpyviewer.ui.common.SegmentOption
 import com.programmersbox.scrcpyviewer.ui.common.SearchField
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
@@ -362,7 +364,8 @@ private fun HttpsChip(mode: HttpsMode) {
 /**
  * The filter field and the kind chips with counts (any of them together, or All alone). From [FILTER_CHIPS_FROM] the
  * chips sit beside the field when, as measured, they leave it [SEARCH_MIN]; otherwise on their own scrolling row under
- * it. Narrower, one menu button. The field and chips glide when they switch ([glideOnFlip]); a drag lands at once.
+ * it. Narrower, one menu button. The field, the chips and the row's height glide when they switch ([glideOnFlip]);
+ * a drag lands at once.
  */
 @Composable
 internal fun FilterRow(view: NetworkView, width: Dp, motion: Boolean) {
@@ -385,7 +388,8 @@ internal fun FilterRow(view: NetworkView, width: Dp, motion: Boolean) {
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) { KindChips(view, motion) }
                 }
             },
-            modifier = padding,
+            // The row's own height glides with its children on a flip (clipped meanwhile); a drag lands at once.
+            modifier = padding.glideOnFlip(this@LookaheadScope, flips, enabled = motion).clipToBounds(),
             measurePolicy = remember(flips) { SearchAndKindsPolicy(flips) },
         )
     }
@@ -410,14 +414,15 @@ private class SearchAndKindsPolicy(flips: LayoutFlips) : FlipNotingPolicy(flips)
             val c = chips.measure(Constraints(maxWidth = chipsWidth))
             val f = field.measure(Constraints.fixedWidth(width - chipsWidth - gap))
             val h = maxOf(c.height, f.height)
-            layout(width, h) {
+            layout(width, constraints.constrainHeight(h)) {
                 f.place(0, (h - f.height) / 2)
                 c.place(width - c.width, (h - c.height) / 2)
             }
         } else {
             val f = field.measure(Constraints.fixedWidth(width))
             val c = chips.measure(Constraints(maxWidth = width))
-            layout(width, f.height + gap + c.height) {
+            // Constrained: while the height glides the row is measured at it, and the chips stay top-placed under the clip.
+            layout(width, constraints.constrainHeight(f.height + gap + c.height)) {
                 f.place(0, 0)
                 c.place(0, f.height + gap)
             }
