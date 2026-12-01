@@ -28,6 +28,7 @@ data class SheetWidths(
     val links: Dp = QUICK_ACTIONS_LINKS_WIDTH,
     val logcat: Dp = QUICK_ACTIONS_LOGCAT_WIDTH,
     val database: Dp = QUICK_ACTIONS_DATABASE_WIDTH,
+    val network: Dp = QUICK_ACTIONS_NETWORK_WIDTH,
 ) {
     operator fun get(tab: SheetTab): Dp = when (tab) {
         SheetTab.Actions -> actions
@@ -35,6 +36,7 @@ data class SheetWidths(
         SheetTab.Shell -> shell
         SheetTab.Files -> files
         SheetTab.Database -> database
+        SheetTab.Network -> network
         SheetTab.Links -> links
         SheetTab.Logcat -> logcat
     }
@@ -45,6 +47,7 @@ data class SheetWidths(
         SheetTab.Shell -> copy(shell = width)
         SheetTab.Files -> copy(files = width)
         SheetTab.Database -> copy(database = width)
+        SheetTab.Network -> copy(network = width)
         SheetTab.Links -> copy(links = width)
         SheetTab.Logcat -> copy(logcat = width)
     }
@@ -62,7 +65,9 @@ data class SheetWidths(
             logcat: Int = QUICK_ACTIONS_LOGCAT_WIDTH.value.toInt(),
             links: Int = QUICK_ACTIONS_LINKS_WIDTH.value.toInt(),
             database: Int = QUICK_ACTIONS_DATABASE_WIDTH.value.toInt(),
+            network: Int = QUICK_ACTIONS_NETWORK_WIDTH.value.toInt(),
         ): SheetWidths = SheetWidths(
+            network = network.dp.coerceIn(default(SheetTab.Network), SHEET_MAX_WIDTH),
             database = database.dp.coerceIn(default(SheetTab.Database), SHEET_MAX_WIDTH),
             actions = actions.dp.coerceIn(default(SheetTab.Actions), SHEET_MAX_WIDTH),
             shell = shell.dp.coerceIn(default(SheetTab.Shell), SHEET_MAX_WIDTH),

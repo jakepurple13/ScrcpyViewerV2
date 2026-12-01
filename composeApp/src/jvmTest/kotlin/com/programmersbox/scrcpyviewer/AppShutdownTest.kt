@@ -16,6 +16,13 @@ import com.programmersbox.scrcpyviewer.scrcpy.LocalPairLauncher
 import com.programmersbox.scrcpyviewer.scrcpy.ScrcpySession
 import com.programmersbox.scrcpyviewer.scrcpy.SessionStatus
 import com.programmersbox.scrcpyviewer.ui.mirror.MirrorController
+import com.programmersbox.scrcpyviewer.capture.SessionState
+import com.programmersbox.scrcpyviewer.ui.mirror.network.CaptureRegistry
+import com.programmersbox.scrcpyviewer.ui.mirror.network.FakeCapture
+import com.programmersbox.scrcpyviewer.ui.mirror.network.FakeInstaller
+import com.programmersbox.scrcpyviewer.ui.mirror.network.FakeProbe
+import com.programmersbox.scrcpyviewer.ui.mirror.network.FakeSetup
+import com.programmersbox.scrcpyviewer.ui.mirror.network.NetworkController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -351,5 +358,45 @@ class AppShutdownTest {
         } finally {
             appScope.cancel()
         }
+    }
+
+    private fun captureRegistry(): Pair<CaptureRegistry, FakeCapture> {
+        val registry = CaptureRegistry(scope)
+        lateinit var capture: FakeCapture
+        NetworkController(
+            serial = "A", installer = FakeInstaller(), setup = FakeSetup(),
+            sessionFactory = { sink -> FakeCapture(sink).also { capture = it } }, probe = FakeProbe(),
+            apps = { null }, parentScope = scope, registry = registry, notify = {}, telemetry = Telemetry.Noop,
+            autoStart = false, saveAutoStart = {},
+        )
+        capture.state.value = SessionState.Watching(setOf("com.a"))
+        return registry to capture
+    }
+
+    @Test
+    fun run_stopsNetworkCaptureBeforeExit() = runBlocking<Unit> {
+        val (registry, capture) = captureRegistry()
+        val events = java.util.Collections.synchronizedList(ArrayList<String>())
+        capture.events.clear()
+        val shutdown = AppShutdown(controller, exit = { events += "exit:" + capture.events.joinToString() }, captures = registry)
+        shutdown.request()
+        withTimeout(5_000) { shutdown.run() }
+        assertEquals(listOf("exit:stop"), events)
+        assertEquals(3_000L, AppShutdown.DEFAULT_CAPTURE_TIMEOUT_MS)
+    }
+
+    @Test
+    fun run_aHungCaptureStopDoesNotHoldTheExit() = runBlocking<Unit> {
+        val (registry, capture) = captureRegistry()
+        capture.hangStop = true
+        val exits = AtomicInteger()
+        val shutdown = AppShutdown(controller, exit = { exits.incrementAndGet() }, captures = registry, captureTimeoutMs = 300)
+        shutdown.request()
+        val began = System.nanoTime()
+        withTimeout(5_000) { shutdown.run() }
+        val tookMs = (System.nanoTime() - began) / 1_000_000
+        assertEquals(1, exits.get())
+        assertEquals(1, capture.stops)
+        assertTrue(tookMs < 2_500, "took $tookMs ms")
     }
 }

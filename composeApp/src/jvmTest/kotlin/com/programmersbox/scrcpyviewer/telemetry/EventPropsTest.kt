@@ -45,6 +45,8 @@ class EventPropsTest {
         TelemetryEvent.SettingsOpened(SettingsCategoryId.Privacy.name) to setOf("category"),
         TelemetryEvent.BugReportTaken("saved", ReportOrigin.MirrorTile.name) to setOf("result", "origin"),
         TelemetryEvent.BugReportOpened(ReportSource.FromDevice.name) to setOf("source"),
+        TelemetryEvent.NetworkCaptureStarted(true, 3) to setOf("rooted", "apps_watched"),
+        TelemetryEvent.NetworkCaptureStopped(12, "WindowClosed") to setOf("minutes", "reason"),
     )
 
     /** error_class is a Java class's simple name, sent as it is so it matches the stack trace. */

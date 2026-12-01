@@ -165,6 +165,9 @@ open class DeviceApps(
         private const val VERSIONS_COMMAND =
             "dumpsys package packages | grep -E '^  Package \\[|versionName=|versionCode=|pkgFlags='"
 
+        /** Only each package's flags, for [AppListParser.versions]' `debuggable` of every installed package. */
+        const val FLAGS_COMMAND = "dumpsys package packages | grep -E '^  Package \\[|pkgFlags='"
+
         /** [value] in single quotes for the device shell. */
         fun quote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
     }

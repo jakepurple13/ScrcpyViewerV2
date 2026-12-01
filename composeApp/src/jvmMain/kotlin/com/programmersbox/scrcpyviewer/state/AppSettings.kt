@@ -42,6 +42,10 @@ data class Settings(
     val linksWidth: Int = 400,
     /** The sheet's width (dp) on the Data tab. */
     val databaseWidth: Int = 620,
+    /** The sheet's width (dp) on the Network tab. */
+    val networkWidth: Int = 560,
+    /** The Network tab's "Start watching when I open this tab" switch. Off by default: nothing captures unasked. */
+    val autoStartNetwork: Boolean = false,
     /** How the Files tab sorts a folder: "name", "size" or "mtime". A string so an unknown value never corrupts the file. */
     val filesSort: String = "name",
     /** Whether the Files tab sorts descending. */

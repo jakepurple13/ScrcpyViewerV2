@@ -23,5 +23,8 @@ val SECOND_EDGES: List<Long> = listOf(1, 5, 30, 120, 600)
 /** Durations in milliseconds: <100, 100-500, 500-2000, 2000-10000, >=10000. */
 val MS_EDGES: List<Long> = listOf(100, 500, 2_000, 10_000)
 
+/** How many apps one capture watches: <1, 1-2, 2-4, >=4. */
+val APP_COUNT_EDGES: List<Long> = listOf(1, 2, 4)
+
 /** Sizes in bytes: <1 KiB, 1 KiB-100 KiB, 100 KiB-1 MiB, 1-10 MiB, 10-100 MiB, >=100 MiB. */
 val BYTE_EDGES: List<Long> = listOf(1_024, 102_400, 1_048_576, 10_485_760, 104_857_600)

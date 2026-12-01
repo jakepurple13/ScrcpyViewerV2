@@ -18,8 +18,16 @@ plugins {
 }
 
 // Single source of truth: feeds packageVersion and the generated APP_VERSION constant shown in the window title.
-// Local update tests only: -PappVersion=1.6.1 builds a "newer" package.
-val appVersion = (findProperty("appVersion") as String?) ?: "1.28.0"
+// Lives in the root gradle.properties, shared with :companion. Local update tests only: -PappVersion=1.6.1 builds a
+// "newer" package.
+val appVersion = findProperty("appVersion") as String? ?: error("appVersion missing from gradle.properties")
+
+// The capture companion's identity. The versionCode formula repeats companionVersionCode() in :capture-protocol
+// (and companion/build.gradle.kts); CompanionInstallerTest asserts they agree.
+val companionPackage = "com.programmersbox.scrcpyviewer.capture"
+val companionVersionCode = appVersion.split('.').map { it.toInt() }.let { (major, minor, patch) ->
+    major * 1_000_000 + minor * 1_000 + patch
+}
 
 // The scrcpy-server release the app bundles (downloadBundledTools); Settings › Help › About shows it.
 val scrcpyServerVersion = "5.0"
@@ -30,6 +38,8 @@ val buildInfo = mapOf(
     "FFMPEG_VERSION" to libs.versions.ffmpeg.get().substringBefore('-'),
     "JAVACPP_VERSION" to libs.versions.javacpp.get(),
     "COMPOSE_VERSION" to libs.versions.compose.multiplatform.get(),
+    "COMPANION_VERSION_CODE" to companionVersionCode.toString(),
+    "COMPANION_PACKAGE" to companionPackage,
 )
 
 // PostHog telemetry config: Gradle properties first (CI passes -Pposthog.*), then the VCS-ignored local.properties.
@@ -141,6 +151,8 @@ kotlin {
             implementation(libs.androidx.navigation3.ui)
             implementation(libs.lifecycle.runtime.compose)
             implementation(libs.qrose)
+            implementation(libs.bouncycastle.bcpkix)
+            implementation(project(":capture-protocol"))
             implementation(project.dependencies.platform(libs.koin.bom))
             implementation(libs.koin.core)
             implementation(libs.koin.annotations)
@@ -334,7 +346,16 @@ val downloadBundledTools = tasks.register("downloadBundledTools") {
     }
 }
 
-tasks.matching { it.name == "prepareAppResources" }.configureEach { dependsOn(downloadBundledTools) }
+// The :companion release APK, bundled next to scrcpy-server (BundledTools.companionApk).
+val copyCompanionApk = tasks.register<Copy>("copyCompanionApk") {
+    description = "Builds the capture companion and copies its APK into composeApp/bundled/common."
+    dependsOn(":companion:assembleRelease")
+    from(rootProject.layout.projectDirectory.file("companion/build/outputs/apk/release/companion-release.apk"))
+    into(bundledDir.dir("common"))
+    rename { "scrcpy-vwr-capture.apk" }
+}
+
+tasks.matching { it.name == "prepareAppResources" }.configureEach { dependsOn(downloadBundledTools, copyCompanionApk) }
 
 // Explicit as well as through the resource dir's builtBy: resources are processed after the licence export.
 tasks.matching { it.name == "jvmProcessResources" }.configureEach { dependsOn(exportLicenses) }
@@ -349,24 +370,29 @@ tasks.withType<AbstractElectronBuilderPackageTask>().configureEach {
 
 // Every JavaExec task (run, hot-reload, IDE-generated run tasks) gets the tools and the dev lookup dir.
 tasks.withType<JavaExec>().configureEach {
-    dependsOn(downloadBundledTools)
+    dependsOn(downloadBundledTools, copyCompanionApk)
     systemProperty("scrcpyviewer.bundledDir", bundledDir.asFile.absolutePath)
 }
 
 // Offscreen screenshot tests are slow; run them only with -Pscreenshots.
 // Real-device tests (*DeviceTest) need attached devices; run them only with -PdeviceTests.
 // The macOS cursor smoke (*MacSmokeTest) moves the real pointer; run it only with -PmacCursorSmoke.
+// Frame-time benchmarks (*PerfTest) take minutes; run them only with -PperfTests.
 tasks.matching { it.name == "jvmTest" }.configureEach {
+    dependsOn(copyCompanionApk)
     val screenshots = project.hasProperty("screenshots")
     val deviceTests = project.hasProperty("deviceTests")
     val macCursorSmoke = project.hasProperty("macCursorSmoke")
+    val perfTests = project.hasProperty("perfTests")
     (this as Test).filter {
         if (screenshots) includeTestsMatching("*ScreenshotTest")
         if (deviceTests) includeTestsMatching("*DeviceTest")
         if (macCursorSmoke) includeTestsMatching("*MacSmokeTest")
+        if (perfTests) includeTestsMatching("*PerfTest")
         if (!screenshots) excludeTestsMatching("*ScreenshotTest")
         if (!deviceTests) excludeTestsMatching("*DeviceTest")
         if (!macCursorSmoke) excludeTestsMatching("*MacSmokeTest")
+        if (!perfTests) excludeTestsMatching("*PerfTest")
     }
     // LeakedCoroutineReporter (jvmTest) writes each coroutine exception that escaped its test to stderr, tagged.
     // Print those in the build log with the test that was running: runTest later fails some other test with

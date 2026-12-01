@@ -5,6 +5,7 @@ import com.programmersbox.scrcpyviewer.media.FfmpegRuns
 import com.programmersbox.scrcpyviewer.telemetry.Telemetry
 import com.programmersbox.scrcpyviewer.telemetry.TelemetryEvent
 import com.programmersbox.scrcpyviewer.ui.mirror.MirrorController
+import com.programmersbox.scrcpyviewer.ui.mirror.network.CaptureRegistry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -21,9 +22,11 @@ import java.lang.management.ManagementFactory
 
 /**
  * The one way the app quits: the main window's close button and the macOS Quit command (Cmd+Q, Dock, menu) both
- * call [request]. [run] then closes every mirror session, which waits for their recorders to write the trailer
+ * call [request]. [run] then stops every network capture ([captures], bounded by [captureTimeoutMs]), closes every
+ * mirror session, which waits for their recorders to write the trailer
  * (bounded by [timeoutMs]), waits for running FFmpeg exports to stop and delete their temp files (bounded by
- * [ffmpegTimeoutMs], then forced: [FfmpegRuns.forceCleanup]), stops running bug reports ([stopBugReports]), plays the main window's quit animation ([animateOut],
+ * [ffmpegTimeoutMs], then forced: [FfmpegRuns.forceCleanup]), stops running bug reports ([stopBugReports]), plays
+ * the main window's quit animation ([animateOut],
  * bounded by [animateTimeoutMs]), tracks `app_closed` and sends queued [telemetry] (bounded by [telemetryTimeoutMs]),
  * then runs [install] on [installDispatcher] and only then calls [exit]. While it waits, [state] says whether a
  * recording is being finished, so the UI can say so instead of freezing silently.
@@ -59,6 +62,10 @@ class AppShutdown(
      * bounded by itself; runs on [installDispatcher] after the FFmpeg cleanup.
      */
     private val stopBugReports: () -> Unit = {},
+    /** Network captures to stop before the windows close, so the phones' VPNs and root CAs go away with the app. */
+    private val captures: CaptureRegistry? = null,
+    /** The capture stops are cut off after this long; the companion's own watchdog is the backstop. */
+    private val captureTimeoutMs: Long = DEFAULT_CAPTURE_TIMEOUT_MS,
 ) {
     sealed interface State {
         data object Running : State
@@ -84,6 +91,8 @@ class AppShutdown(
     /** Once [request] was called: closes the sessions (at most [timeoutMs]), installs a pending update and exits. */
     suspend fun run() {
         state.value as? State.ShuttingDown ?: return
+        // Before the windows close, so each capture ends as app_quit rather than window_closed.
+        captures?.stopAll(captureTimeoutMs)
         if (withTimeoutOrNull(timeoutMs) { controller.closeAll() } == null) {
             log.log(System.Logger.Level.WARNING, "Sessions still closing after $timeoutMs ms, exiting anyway")
         }
@@ -132,6 +141,9 @@ class AppShutdown(
 
         /** The longest quit animation is 420 ms; this is only a backstop. */
         const val DEFAULT_ANIMATE_TIMEOUT_MS = 1_000L
+
+        /** Stopping capture sends Stop and removes the tunnels and root CA: quick unless a phone stopped answering. */
+        const val DEFAULT_CAPTURE_TIMEOUT_MS = 3_000L
 
         /** An export's cancel kills FFmpeg and deletes two files: normally well under this. */
         const val DEFAULT_FFMPEG_TIMEOUT_MS = 2_000L

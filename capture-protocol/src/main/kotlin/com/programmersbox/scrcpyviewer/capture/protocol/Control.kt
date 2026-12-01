@@ -1,0 +1,61 @@
+package com.programmersbox.scrcpyviewer.capture.protocol
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+
+@Serializable
+sealed interface ControlMessage {
+    @Serializable @SerialName("Hello")
+    data class Hello(val appVersion: String) : ControlMessage
+
+    /**
+     * Starts watching [packages]. [token] is the run's relay secret: the companion puts it in every [RelayHeader], and
+     * the desktop drops relayed connections without it, so other apps on the phone can't use the desktop's relay port.
+     */
+    @Serializable @SerialName("Start")
+    data class Start(val packages: List<String>, val computerName: String, val token: String = "") : ControlMessage
+
+    @Serializable @SerialName("Update")
+    data class Update(val packages: List<String>) : ControlMessage
+
+    @Serializable @SerialName("Stop")
+    data object Stop : ControlMessage
+
+    @Serializable @SerialName("Heartbeat")
+    data class Heartbeat(val at: Long) : ControlMessage
+
+    @Serializable @SerialName("Status")
+    data class Status(val state: String, val packages: List<String>, val counts: Map<String, Int>) : ControlMessage
+
+    @Serializable @SerialName("StoppedOnPhone")
+    data object StoppedOnPhone : ControlMessage
+}
+
+// Default discriminator key is "type"; encodeToString emits it first.
+private val json = Json { ignoreUnknownKeys = true }
+
+/** Writes one JSON object per line and flushes. */
+fun writeControl(out: OutputStream, m: ControlMessage) {
+    out.write((json.encodeToString(ControlMessage.serializer(), m) + "\n").toByteArray(Charsets.UTF_8))
+    out.flush()
+}
+
+/** Reads one line (byte-wise, no read-ahead so streams can be shared); null at EOF. */
+fun readControl(input: InputStream): ControlMessage? {
+    val buf = java.io.ByteArrayOutputStream()
+    while (true) {
+        val b = input.read()
+        if (b < 0) {
+            if (buf.size() == 0) return null
+            break
+        }
+        if (b == '\n'.code) break
+        if (buf.size() >= MAX_CONTROL_LINE) throw IOException("control line too long")
+        buf.write(b)
+    }
+    return json.decodeFromString(ControlMessage.serializer(), buf.toString("UTF-8"))
+}

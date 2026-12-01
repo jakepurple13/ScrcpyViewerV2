@@ -1,0 +1,16 @@
+name: Set up the Android SDK for :companion
+description: >
+  Installs the platform and build-tools :companion compiles against. Every job that runs a :composeApp task needs it,
+  because copyCompanionApk builds the companion APK first. Keep the versions equal to compileSdk in
+  companion/build.gradle.kts. The runners ship an SDK (ANDROID_HOME) but not this platform.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        set -eo pipefail
+        SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+        if [[ "$RUNNER_OS" == "Windows" ]]; then SDKMANAGER="$SDKMANAGER.bat"; fi
+        # `yes` ends with SIGPIPE once sdkmanager stops reading; that is not a failure.
+        yes | "$SDKMANAGER" --licenses > /dev/null || true
+        "$SDKMANAGER" "platforms;android-37.2" "build-tools;37.0.0"

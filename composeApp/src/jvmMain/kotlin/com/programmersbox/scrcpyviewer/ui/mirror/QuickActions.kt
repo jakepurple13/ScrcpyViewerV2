@@ -40,6 +40,15 @@ import com.programmersbox.scrcpyviewer.links.LinkStore
 import com.programmersbox.scrcpyviewer.ui.mirror.links.LinksEvent
 import com.programmersbox.scrcpyviewer.ui.mirror.links.LinksState
 import com.programmersbox.scrcpyviewer.ui.mirror.database.DatabaseController
+import com.programmersbox.scrcpyviewer.ui.mirror.network.CaptureRegistry
+import com.programmersbox.scrcpyviewer.ui.mirror.network.NetworkController
+import com.programmersbox.scrcpyviewer.BuildInfo
+import com.programmersbox.scrcpyviewer.capture.CaptureSession
+import com.programmersbox.scrcpyviewer.capture.CertAuthority
+import com.programmersbox.scrcpyviewer.capture.CompanionInstaller
+import com.programmersbox.scrcpyviewer.capture.PhoneSetup
+import com.programmersbox.scrcpyviewer.ui.mirror.apps.InstalledApps
+import com.programmersbox.scrcpyviewer.capture.SessionState
 import com.programmersbox.scrcpyviewer.ui.mirror.files.FilesLocation
 import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatController
 import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatRun
@@ -55,7 +64,9 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlin.math.roundToInt
+import org.koin.compose.getKoin
 import org.koin.compose.koinInject
+import org.koin.core.Koin
 
 /** Device settings the quick actions sheet switches on and off over `adb shell`. */
 enum class QuickToggle(val label: String, val readCommand: String) {
@@ -184,7 +195,7 @@ open class DeviceQuickActions(
 }
 
 /** The sheet's tabs, in the order the segmented control shows them. */
-enum class SheetTab { Actions, Apps, Files, Database, Shell, Links, Logcat }
+enum class SheetTab { Actions, Apps, Files, Database, Network, Logcat, Links, Shell }
 
 /** The tab's name on its segment: "Data" for [SheetTab.Database] (it fits), the enum name for the rest. */
 fun SheetTab.label(): String = if (this == SheetTab.Database) "Data" else name
@@ -263,6 +274,10 @@ data class QuickActionsUiState(
     val root: RootState = RootState.Unknown,
     /** The built-in Bug report tile. */
     val bugReport: BugReportTileState = BugReportTileState(),
+    /** Network capture is running (the Network segment shows a blinking green dot). */
+    val networkLive: Boolean = false,
+    /** A Network view is in its own window (the Network segment shows a window icon). */
+    val networkPopped: Boolean = false,
 )
 
 /** A window following this one's input: its device title (for the result line), shell runner and serial. */
@@ -368,6 +383,8 @@ class QuickActions internal constructor(
     val links: LinksState? = null,
     /** The Data tab; null without adb. It can also be in its own window. */
     val database: DatabaseController? = null,
+    /** The Network tab; null without adb. Capture outlives the tab: it runs until stopped or the window closes. */
+    val network: NetworkController? = null,
     /** Gets `sheet_tab_opened` and `quick_action_run` (a built-in's name, or `custom`: never a custom action's own). */
     private val telemetry: Telemetry = Telemetry.Noop,
     /** The Bug report tile was tapped. */
@@ -413,7 +430,11 @@ class QuickActions internal constructor(
     init {
         logcat?.onDock = ::showLogcatTab
         database?.onDock = ::showDatabaseTab
+        network?.onDock = ::showNetworkTab
     }
+
+    /** Whether the Network tab shows in the open sheet, as last told to [NetworkController.onTabVisible]. */
+    private var networkVisible = false
 
     val uiState: QuickActionsUiState
         get() {
@@ -426,6 +447,8 @@ class QuickActions internal constructor(
                 databasePopped = database?.popped == true,
                 root = root,
                 bugReport = bugReportTile(),
+                networkLive = network?.session is SessionState.Watching,
+                networkPopped = network?.windows?.isNotEmpty() == true,
             )
         }
 
@@ -434,9 +457,10 @@ class QuickActions internal constructor(
             tab = memory.tab
             open = true
             refresh()
-            if (tab == SheetTab.Apps || tab == SheetTab.Links || tab == SheetTab.Database) apps?.ensureLoaded()
+            if (tab == SheetTab.Apps || tab == SheetTab.Links || tab == SheetTab.Database || tab == SheetTab.Network) apps?.ensureLoaded()
             if (tab == SheetTab.Logcat) nudgeIfStopped()
             database?.ensureRoot()
+            syncNetworkVisible()
         }
     }
 
@@ -449,6 +473,7 @@ class QuickActions internal constructor(
         prompt = null
         console?.stop()
         logcat?.takeUnless { it.popped }?.stopForLeaving()
+        syncNetworkVisible()
     }
 
     /**
@@ -473,9 +498,18 @@ class QuickActions internal constructor(
         if (from == SheetTab.Logcat && to != SheetTab.Logcat) logcat?.takeUnless { it.popped }?.stopForLeaving()
         tab = to
         memory.tab = to
-        // Links' "Open with" and the Data tab's app picker list the same apps.
-        if (to == SheetTab.Apps || to == SheetTab.Links || to == SheetTab.Database) apps?.ensureLoaded()
+        // Links' "Open with" and the Data and Network tabs' app pickers list the same apps.
+        if (to == SheetTab.Apps || to == SheetTab.Links || to == SheetTab.Database || to == SheetTab.Network) apps?.ensureLoaded()
         if (to == SheetTab.Logcat && from != to) nudgeIfStopped()
+        syncNetworkVisible()
+    }
+
+    /** Tells the Network controller when its tab starts or stops showing (auto-start starts and stops capture by it). */
+    private fun syncNetworkVisible() {
+        val visible = open && tab == SheetTab.Network
+        if (visible == networkVisible) return
+        networkVisible = visible
+        network?.onTabVisible(visible)
     }
 
     private fun nudgeIfStopped() {
@@ -497,6 +531,7 @@ class QuickActions internal constructor(
         } else if (!open) {
             logcat?.stopForLeaving()
         }
+        syncNetworkVisible()
     }
 
     /** Databases came back from its own window: shows the Data tab, opening the sheet when it can. */
@@ -507,6 +542,18 @@ class QuickActions internal constructor(
             open = true
             refresh()
         }
+        syncNetworkVisible()
+    }
+
+    /** Network came back from its own window: shows the Network tab, opening the sheet when it can. */
+    private fun showNetworkTab() {
+        tab = SheetTab.Network
+        memory.tab = SheetTab.Network
+        if (!open && enabled) {
+            open = true
+            refresh()
+        }
+        syncNetworkVisible()
     }
 
     /** Opens [app]'s databases: in the own window when Databases is there, else on the Data tab. */
@@ -915,6 +962,9 @@ fun rememberQuickActions(
     dataDir: DataDir = koinInject(),
     linkStore: LinkStore = koinInject(),
     telemetry: Telemetry = koinInject(),
+    // Not the CA itself: building it (an RSA key, or reading ca.p12) waits until a capture starts, off the UI thread.
+    koin: Koin = getKoin(),
+    captures: CaptureRegistry = koinInject(),
 ): QuickActions {
     val currentNotify by rememberUpdatedState(notify)
     val currentOnManage by rememberUpdatedState(onManage)
@@ -931,6 +981,9 @@ fun rememberQuickActions(
             iconLoader = adb?.let { AppIconLoader(it, serial, dataDir.path.resolve("app-icons")) },
             scope = scope,
         ) { currentNotify(it) }
+        val setup = runner?.let { PhoneSetup(it, serial) }
+        // One read of the installed packages per window, shared by the Network and Data tabs' app pickers.
+        val installed = setup?.let { InstalledApps(it::installedPackages, scope) }
         QuickActions(
             device = adb?.let { DeviceQuickActions(it, serial) },
             scope = scope,
@@ -944,6 +997,7 @@ fun rememberQuickActions(
             widths = settings.settings.value.let {
                 SheetWidths.fromSettings(
                     it.quickActionsWidth, it.shellWidth, it.appsWidth, it.filesWidth, it.logcatWidth, it.linksWidth, it.databaseWidth,
+                    it.networkWidth,
                 )
             },
             // Only the tab that changed: another mirror window may have saved the others since this one opened.
@@ -958,6 +1012,7 @@ fun rememberQuickActions(
                         SheetTab.Database -> it.copy(databaseWidth = dp)
                         SheetTab.Links -> it.copy(linksWidth = dp)
                         SheetTab.Logcat -> it.copy(logcatWidth = dp)
+                        SheetTab.Network -> it.copy(networkWidth = dp)
                     }
                 }
             },
@@ -975,6 +1030,29 @@ fun rememberQuickActions(
                     parentScope = scope,
                     notify = { msg -> currentNotify(msg) },
                     launch = { app -> apps.onEvent(AppsEvent.Launch(app)) },
+                    installedApps = installed,
+                )
+            } else {
+                null
+            },
+            network = if (adb != null && runner != null && setup != null) {
+                NetworkController(
+                    serial = serial,
+                    installer = CompanionInstaller(
+                        adb, runner, serial, tools.companionApkOrNull ?: java.nio.file.Path.of("scrcpy-vwr-capture.apk"),
+                        BuildInfo.COMPANION_VERSION_CODE.toInt(), setup,
+                    ),
+                    setup = setup,
+                    sessionFactory = { sink -> CaptureSession(serial, adb, setup, { koin.get<CertAuthority>() }, captures.scope, sink) },
+                    probe = RootProbe(runner),
+                    apps = { apps.listed },
+                    parentScope = scope,
+                    registry = captures,
+                    notify = { msg -> currentNotify(msg) },
+                    telemetry = telemetry,
+                    autoStart = settings.settings.value.autoStartNetwork,
+                    saveAutoStart = { on -> settings.update { it.copy(autoStartNetwork = on) } },
+                    installedApps = installed,
                 )
             } else {
                 null
@@ -984,7 +1062,12 @@ fun rememberQuickActions(
             bugReportTile = { currentBugReportTile() },
         ) { currentNotify(it) }
     }
-    DisposableEffect(actions) { onDispose { actions.database?.close() } }
+    DisposableEffect(actions) {
+        onDispose {
+            actions.database?.close()
+            actions.network?.close()
+        }
+    }
     LaunchedEffect(actions) { actions.watchActions() }
     LaunchedEffect(actions) { actions.links?.watch() }
     LaunchedEffect(actions, session) {

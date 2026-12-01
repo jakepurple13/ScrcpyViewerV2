@@ -36,7 +36,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Storage
@@ -88,6 +87,9 @@ import com.programmersbox.scrcpyviewer.ui.common.rememberListDetailPanes
 import com.programmersbox.scrcpyviewer.ui.common.rememberSelectionHighlight
 import com.programmersbox.scrcpyviewer.ui.common.selectionHighlight
 import com.programmersbox.scrcpyviewer.ui.common.selectionHighlightTarget
+import com.programmersbox.scrcpyviewer.ui.mirror.apps.AppPicker
+import com.programmersbox.scrcpyviewer.ui.mirror.apps.DebugChip
+import com.programmersbox.scrcpyviewer.ui.mirror.apps.PickerChip
 import java.time.format.DateTimeFormatter
 
 private val Mono = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp)
@@ -193,7 +195,7 @@ private fun TopBar(controller: DatabaseController, motion: Boolean, onPopOut: ((
         verticalArrangement = Arrangement.spacedBy(6.dp),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        AppPicker(controller)
+        DataAppPicker(controller, motion)
         controller.access?.let { access ->
             Surface(color = if (access is com.programmersbox.scrcpyviewer.database.AppDataAccess.RunAs) colors.tertiaryContainer else colors.secondaryContainer,
                 shape = RoundedCornerShape(6.dp)) {
@@ -213,39 +215,35 @@ private fun TopBar(controller: DatabaseController, motion: Boolean, onPopOut: ((
     }
 }
 
+/**
+ * The shared all-apps picker ([com.programmersbox.scrcpyviewer.ui.mirror.apps.AppPicker]): every installed package in
+ * its four groups. Rows the Data tab can't open (release builds on a phone without root) show disabled with the Apps
+ * tab's reason; debug builds carry DEBUG (run-as), release builds ROOT when root opens them.
+ */
 @Composable
-private fun AppPicker(controller: DatabaseController) {
+private fun DataAppPicker(controller: DatabaseController, motion: Boolean) {
     val colors = MaterialTheme.colorScheme
-    var open by remember { mutableStateOf(false) }
-    Box {
-        OutlinedButton(onClick = { open = true }, contentPadding = ButtonDefaults.TextButtonContentPadding, modifier = Modifier.widthIn(max = 280.dp)) {
-            Text(
-                controller.app?.let { "${it.label} · ${it.packageName}" } ?: "Choose an app",
-                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
-            )
-            Icon(Icons.Filled.ArrowDropDown, contentDescription = null)
-        }
-        DropdownMenu(open, { open = false }) {
-            val apps = controller.apps().orEmpty()
-            if (apps.isEmpty()) DropdownMenuItem(text = { Text("Loading apps…") }, onClick = {}, enabled = false)
-            val root = controller.root == RootState.Rooted || controller.root == RootState.AdbRoot || controller.root == RootState.Available
-            for ((title, group) in listOf("Debuggable" to apps.filter { it.debuggable }, (if (root) "Release builds · through root" else "Release builds · need root") to apps.filter { !it.debuggable })) {
-                if (group.isEmpty()) continue
-                Text(title.uppercase(), Modifier.padding(horizontal = 12.dp, vertical = 6.dp), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-                for (app in group) {
-                    DropdownMenuItem(
-                        text = { Column { Text(app.label); Text(app.packageName, style = Mono, color = colors.onSurfaceVariant) } },
-                        leadingIcon = { Icon(if (app.debuggable) Icons.Filled.BugReport else if (root) Icons.Filled.Storage else Icons.Filled.Lock, null) },
-                        enabled = app.debuggable || root,
-                        onClick = {
-                            open = false
-                            controller.pick(app)
-                        },
-                    )
-                }
+    AppPicker(
+        selected = controller.app,
+        launchable = controller.apps(),
+        installed = controller.installed,
+        loading = controller.loadingInstalled || controller.apps() == null,
+        motion = motion,
+        onOpen = controller::loadInstalled,
+        onPick = controller::pick,
+        modifier = Modifier.widthIn(max = 280.dp),
+        placeholder = "Choose an app",
+        clickLabel = "Choose the app whose databases to browse",
+        selectedDescription = "Open",
+        disabledReason = controller::disabledReason,
+        badge = { app ->
+            when {
+                app.debuggable -> DebugChip()
+                controller.disabledReason(app) == null -> PickerChip("ROOT", colors.secondaryContainer, colors.onSecondaryContainer)
+                else -> Icon(Icons.Filled.Lock, contentDescription = null, Modifier.size(16.dp), tint = colors.onSurfaceVariant)
             }
-        }
-    }
+        },
+    )
 }
 
 @Composable
