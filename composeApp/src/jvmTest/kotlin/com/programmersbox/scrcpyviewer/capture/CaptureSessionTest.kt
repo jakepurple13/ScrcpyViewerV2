@@ -5,6 +5,7 @@ import com.programmersbox.scrcpyviewer.APP_VERSION
 import kotlinx.coroutines.awaitCancellation
 import com.programmersbox.scrcpyviewer.adb.AdbClient
 import com.programmersbox.scrcpyviewer.adb.ProcessResult
+import com.programmersbox.scrcpyviewer.capture.protocol.CaptureMode
 import com.programmersbox.scrcpyviewer.capture.protocol.ControlMessage
 import com.programmersbox.scrcpyviewer.capture.protocol.RelayHeader
 import com.programmersbox.scrcpyviewer.capture.protocol.Destination
@@ -634,5 +635,64 @@ class CaptureSessionTest {
         assertEquals(0, accepted.get())
         assertTrue(exchanges.isEmpty())
         waitFor("refused counted") { session.refused.value == 1 }
+    }
+
+    // ---- All apps mode (task 10) ----
+
+    @Test
+    fun allModeStartsInAllAndAcceptsAnyUidOnlyOnTheTunnel() {
+        val (echo, accepted) = echoServer()
+        val companion = FakeCompanion()
+        val session = session(companion)
+        runBlocking { session.start(setOf("com.android.chrome"), "Mac", RootAccess.None, CaptureMode.All) }
+        session.awaitState { it is SessionState.Watching }
+        assertEquals(CaptureMode.All, companion.received.filterIsInstance<ControlMessage.Start>().single().mode)
+        // v3: an app nobody picked is served, since every app is watched.
+        val (app, ack) = relayV3(session.relayPort!!, v3Header(companion.token, 10999, echo))
+        assertEquals(RelayAck.Ok, ack)
+        app.close()
+        waitFor("upstream connection") { accepted.get() == 1 }
+        // v2 (proxy relay) keeps phase 1's rules.
+        assertTrue(relayDrops(session.relayPort!!, RelayHeader(uid = 10999, connId = 2, localPort = 40000, token = companion.token)))
+        waitFor("refused counted") { session.refused.value == 1 }
+    }
+
+    @Test
+    fun quickModeChangesReestablishOnce() {
+        val (echo, _) = echoServer()
+        val companion = FakeCompanion()
+        val session = session(companion)
+        runBlocking { session.start(setOf("com.android.chrome"), "Mac") }
+        session.awaitState { it is SessionState.Watching }
+        val token = companion.token
+        session.setMode(CaptureMode.All)
+        Thread.sleep(100)
+        session.setMode(CaptureMode.Picked)
+        Thread.sleep(100)
+        session.setMode(CaptureMode.All)
+        waitFor("a second start") { companion.received.filterIsInstance<ControlMessage.Start>().size == 2 }
+        Thread.sleep(800)
+        val starts = companion.received.filterIsInstance<ControlMessage.Start>()
+        assertEquals(listOf(CaptureMode.Picked, CaptureMode.All), starts.map { it.mode })
+        assertEquals(token, starts.last().token, "the same run keeps its token")
+        assertEquals(listOf("com.android.chrome"), starts.last().packages)
+        val (_, ack) = relayV3(session.relayPort!!, v3Header(companion.token, 10999, echo))
+        assertEquals(RelayAck.Ok, ack, "the desktop follows the new mode")
+        // Back to picked apps: one more start; the same mode again sends nothing.
+        session.setMode(CaptureMode.Picked)
+        waitFor("a third start") { companion.received.filterIsInstance<ControlMessage.Start>().size == 3 }
+        session.setMode(CaptureMode.Picked)
+        Thread.sleep(800)
+        assertEquals(3, companion.received.filterIsInstance<ControlMessage.Start>().size)
+        val (_, refused) = relayV3(session.relayPort!!, v3Header(companion.token, 10999, echo))
+        assertEquals(RelayAck.Refused, refused)
+    }
+
+    @Test
+    fun statusTellsWhetherTheTunnelIsAvailable() {
+        val (companion, session) = watching()
+        assertTrue(session.tunnelAvailable.value)
+        companion.send(ControlMessage.Status("Watching", listOf("com.android.chrome"), emptyMap(), tunnelAvailable = false))
+        waitFor("tunnel unavailable") { !session.tunnelAvailable.value }
     }
 }

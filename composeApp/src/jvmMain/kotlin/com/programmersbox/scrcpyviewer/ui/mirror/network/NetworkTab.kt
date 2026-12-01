@@ -162,6 +162,7 @@ fun NetworkConfirmDialog(controller: NetworkController) {
                 onClick = {
                     when (c) {
                         is NetConfirm.OtherVpn -> controller.confirmOtherVpn()
+                        is NetConfirm.WholePhone -> controller.confirmWholePhone()
                         NetConfirm.Uninstall -> controller.uninstall()
                         NetConfirm.Reinstall -> controller.reinstall()
                     }

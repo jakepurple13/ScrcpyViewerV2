@@ -16,6 +16,8 @@ import com.programmersbox.scrcpyviewer.capture.RootAccess
 import com.programmersbox.scrcpyviewer.capture.RootCaCleanup
 import com.programmersbox.scrcpyviewer.capture.SessionState
 import com.programmersbox.scrcpyviewer.capture.Timing
+import com.programmersbox.scrcpyviewer.capture.protocol.CaptureMode
+import com.programmersbox.scrcpyviewer.capture.protocol.UidReason
 import com.programmersbox.scrcpyviewer.database.RootProbe
 import com.programmersbox.scrcpyviewer.database.RootState
 import com.programmersbox.scrcpyviewer.database.SuStyle
@@ -32,7 +34,14 @@ internal class FakeCapture(val onExchange: (Exchange) -> Unit) : CaptureControl 
     override val rootCaInstalled = MutableStateFlow(false)
     override val refused = MutableStateFlow(0)
     override val companionOutdated = MutableStateFlow(false)
+    override val tunnelAvailable = MutableStateFlow(true)
     val starts = CopyOnWriteArrayList<Triple<Set<String>, String, RootAccess>>()
+
+    /** The mode of each [start], in order. */
+    val startModes = CopyOnWriteArrayList<CaptureMode>()
+
+    /** Every [setMode] call while running, in order. */
+    val modeSets = CopyOnWriteArrayList<CaptureMode>()
     val packageSets = CopyOnWriteArrayList<Set<String>>()
     val events = CopyOnWriteArrayList<String>()
 
@@ -41,13 +50,18 @@ internal class FakeCapture(val onExchange: (Exchange) -> Unit) : CaptureControl 
     /** When true, [stop] never returns (a phone that stopped answering). */
     @Volatile var hangStop = false
 
-    override suspend fun start(packages: Set<String>, computerName: String, root: RootAccess) {
+    override suspend fun start(packages: Set<String>, computerName: String, root: RootAccess, mode: CaptureMode) {
         starts += Triple(packages, computerName, root)
+        startModes += mode
         state.value = SessionState.Watching(packages)
     }
 
     override fun setPackages(packages: Set<String>) {
         packageSets += packages
+    }
+
+    override fun setMode(mode: CaptureMode) {
+        modeSets += mode
     }
 
     @Volatile var passThroughForgets = 0
@@ -159,9 +173,10 @@ internal fun exchange(
     kind: Kind = Kind.Http,
     status: Int? = 200,
     error: String? = null,
+    uidReason: UidReason? = null,
 ) = Exchange(
     id = id, uid = uid, method = "GET", url = url, host = URI(url).host ?: url, status = status, kind = kind,
     requestHeaders = emptyList(), responseHeaders = emptyList(), requestBody = null, responseBody = null,
     wsMessages = emptyList(), startedAt = 0, timing = Timing(null, null, null, null), bytesUp = 0, bytesDown = 0,
-    error = error,
+    error = error, uidReason = uidReason,
 )

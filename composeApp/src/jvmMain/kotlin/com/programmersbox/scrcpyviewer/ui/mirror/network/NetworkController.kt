@@ -23,6 +23,7 @@ import com.programmersbox.scrcpyviewer.capture.PhoneSetup
 import com.programmersbox.scrcpyviewer.capture.RootAccess
 import com.programmersbox.scrcpyviewer.capture.RootCaCleanup
 import com.programmersbox.scrcpyviewer.capture.SessionState
+import com.programmersbox.scrcpyviewer.capture.protocol.CaptureMode
 import com.programmersbox.scrcpyviewer.database.RootProbe
 import com.programmersbox.scrcpyviewer.database.RootState
 import com.programmersbox.scrcpyviewer.database.SuStyle
@@ -48,11 +49,41 @@ import java.net.InetAddress
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.CoroutineContext
 
-/** A question the Network tab asks before going on: the dialog's [title], [message] and confirm button ([action]). */
+/**
+ * The pseudo-package of full-tunnel flows the phone couldn't tie to an app (uid -1; the exchange keeps the reason in
+ * [Exchange.uidReason]). Not a valid Android package name, so it never clashes with one.
+ */
+const val UNKNOWN_APP = ":unknown"
+
+/** [UNKNOWN_APP]'s label in the app filter. */
+const val UNKNOWN_APP_LABEL = "Unknown app (one of your watched apps)"
+
+/** One app with stored exchanges: its package, label, how many it has and whether it is a system app. */
+data class AppSeen(val pkg: String, val label: String, val count: Int, val system: Boolean)
+
+/**
+ * A question the Network tab asks before going on: the dialog's [title], [message], optional [bullets] under it, and
+ * the confirm button ([action]).
+ */
 sealed interface NetConfirm {
     val title: String
     val message: String
     val action: String
+    val bullets: List<String> get() = emptyList()
+
+    /** Switching to All apps: every app's traffic goes through this computer. Asked on each switch. */
+    data class WholePhone(val device: String) : NetConfirm {
+        override val title: String get() = "Watch every app?"
+        override val message: String
+            get() = "Every app on $device sends its traffic through this computer while watching."
+        override val bullets: List<String>
+            get() = listOf(
+                "If Scrcpy Vwr closes or the cable comes out, apps reconnect within 5 seconds.",
+                "Banking and other pinned apps show host names only.",
+                "Nothing leaves this computer.",
+            )
+        override val action: String get() = "Watch all apps"
+    }
 
     /** Another app's VPN is on; capture would turn it off for the whole phone. */
     data class OtherVpn(val name: String) : NetConfirm {
@@ -92,8 +123,11 @@ enum class StopReason { User, WindowClosed, AppQuit, Disconnected, Phone, Error,
  * (the sheet's tab and own windows) that show them. Everything works without the UI, so other front ends can drive it.
  *
  * Capture runs from [start] until [stop], [close] (the mirror window closing), the phone going away, or (with
- * [autoStart] on) no view watching any more. The watched set is the union of the views' apps. Only exchanges of a
- * watched app are stored (up to [capacity], oldest dropped first); the rest are counted in [unattributed]. Their
+ * [autoStart] on) no view watching any more. In [CaptureMode.Picked] ([mode]) the watched set is the union of the
+ * views' apps, and only exchanges of a watched app are stored (up to [capacity], oldest dropped first); the rest are
+ * counted in [unattributed]. In [CaptureMode.All] every app's are stored, and each view narrows them by its
+ * [NetworkView.appFilter]. Full-tunnel flows the phone couldn't tie to an app are stored under [UNKNOWN_APP] in either
+ * mode. Their
  * bodies, raw TCP and UDP captures, websocket message text, MQTT packets and DNS answers share [bodyBudget] bytes:
  * past it, the oldest exchanges lose them (listed in [droppedBodies]) but stay, keeping their metadata (the last
  * [MqttStripper.MaxKept] MQTT packets without payloads, the DNS question and rcode, UDP counts, bytes and timing).
@@ -116,6 +150,8 @@ class NetworkController(
     private val telemetry: Telemetry,
     autoStart: Boolean,
     private val saveAutoStart: (Boolean) -> Unit,
+    /** The phone's name for the All apps question ("Every app on Galaxy A15 ..."). */
+    private val deviceName: () -> String = { serial },
     private val io: CoroutineContext = Dispatchers.IO,
     private val computerName: () -> String = ::localComputerName,
     private val clock: () -> Long = System::currentTimeMillis,
@@ -178,6 +214,20 @@ class NetworkController(
     /** The phone's companion is of another release than this app: the tab asks to update it (Reinstall). */
     var companionOutdated by mutableStateOf(false)
         private set
+
+    /** Picked apps (the views' apps) or All apps (every app but the companion). Kept for the window's life. */
+    var mode by mutableStateOf(CaptureMode.Picked)
+        private set
+
+    /**
+     * False once the phone said it can't run the full tunnel: All apps is then refused ([NO_TUNNEL]) and picked apps
+     * go through the phase-1 proxy.
+     */
+    var tunnelAvailable by mutableStateOf(true)
+        private set
+
+    /** Stored exchanges per package ([UNKNOWN_APP] included), refreshed with the views; [appsSeen] reads it. */
+    private var seenCounts by mutableStateOf<Map<String, Int>>(emptyMap())
 
     private var autoStartState by mutableStateOf(autoStart)
 
@@ -269,6 +319,16 @@ class NetworkController(
         scope.launch { capture.rootCaInstalled.collect { rootCaInstalled = it } }
         scope.launch { capture.companionOutdated.collect { companionOutdated = it } }
         scope.launch {
+            capture.tunnelAvailable.collect { available ->
+                tunnelAvailable = available
+                if (!available && mode == CaptureMode.All) {
+                    mode = CaptureMode.Picked
+                    notify(NO_TUNNEL)
+                    refreshViews()
+                }
+            }
+        }
+        scope.launch {
             var counted = capture.refused.value
             capture.refused.collect { n ->
                 if (n > counted) unattributed += n - counted
@@ -282,6 +342,56 @@ class NetworkController(
     fun watched(): Set<String> = buildSet {
         if (!sheetAway) sheet.app?.let { add(it.packageName) }
         windows.forEach { w -> w.app?.let { add(it.packageName) } }
+    }
+
+    /**
+     * Asks to switch to [m]. All apps asks first ([NetConfirm.WholePhone], in view [host]'s window) and is refused with
+     * a note when the phone can't run the full tunnel; Picked apps switches at once. A running capture follows
+     * ([CaptureControl.setMode]: the phone re-establishes its VPN once); a stopped one starts in [mode].
+     */
+    fun requestMode(m: CaptureMode, host: Int = 0) {
+        if (m == mode) return
+        when (m) {
+            CaptureMode.Picked -> applyMode(CaptureMode.Picked)
+            CaptureMode.All -> if (!tunnelAvailable) {
+                notify(NO_TUNNEL)
+            } else {
+                confirmHost = host
+                confirm = NetConfirm.WholePhone(deviceName())
+            }
+        }
+    }
+
+    /** The answer to [NetConfirm.WholePhone]: switches to All apps. */
+    fun confirmWholePhone() {
+        confirm = null
+        if (!tunnelAvailable) return notify(NO_TUNNEL)
+        applyMode(CaptureMode.All)
+    }
+
+    private fun applyMode(m: CaptureMode) {
+        if (m == mode) return
+        mode = m
+        capture.setMode(m)
+        refreshViews()
+    }
+
+    /**
+     * The apps with stored exchanges, most first then by label: system apps too, and [UNKNOWN_APP] when it has any.
+     * Labels come from the Apps tab's list, else the package name.
+     */
+    fun appsSeen(): List<AppSeen> {
+        val counts = seenCounts
+        if (counts.isEmpty()) return emptyList()
+        val listed = apps().orEmpty().associateBy { it.packageName }
+        val systemPkgs = installed.orEmpty().filter { it.system }.mapTo(HashSet()) { it.name }
+        return counts.map { (pkg, n) ->
+            val app = listed[pkg]
+            when (pkg) {
+                UNKNOWN_APP -> AppSeen(pkg, UNKNOWN_APP_LABEL, n, system = false)
+                else -> AppSeen(pkg, app?.label ?: pkg, n, system = app?.system ?: (pkg in systemPkgs))
+            }
+        }.sortedWith(compareByDescending<AppSeen> { it.count }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.label })
     }
 
     /** The latest snapshot of exchange [id], or null when it isn't stored. */
@@ -371,6 +481,8 @@ class NetworkController(
     private fun launchStart(checkVpn: Boolean) {
         if (running()) return
         starting = true
+        // A new session: every view's app filter starts with every app again.
+        allViews().forEach { it.appFilter = emptySet() }
         // ATOMIC: the body (and its finally) runs even when a stop cancels the job before it is dispatched, so
         // starting can't stay true. A cancelled job throws at startNow's first suspension.
         startJob = scope.launch(start = CoroutineStart.ATOMIC) {
@@ -463,7 +575,7 @@ class NetworkController(
         sheet.copyFrom(w)
         sheetAway = false
         windows = windows - w
-        if (!sheet.paused) sheet.appRows = rowsFor(sheet.app)
+        if (!sheet.paused) sheet.appRows = rowsFor(sheet)
         watchedChanged()
         onDock()
     }
@@ -479,24 +591,28 @@ class NetworkController(
     }
 
     /**
-     * Removes the stored exchanges of [view]'s app (every exchange when it has none) and shows the result. An
-     * exchange on a shared uid that another view's package also shows stays for that view: only [view]'s package
-     * leaves it.
+     * Removes the stored exchanges [view] shows and shows the result. Picked apps: its app's (every exchange when it
+     * has none) and [UNKNOWN_APP]'s, which it shows too. All apps: its [NetworkView.appFilter]'s apps (every exchange
+     * when the filter is empty). An exchange on a shared uid that another package also shows stays for it: only the
+     * cleared packages leave it.
      */
     fun clear(view: NetworkView) {
-        val pkg = view.app?.packageName
+        val pkgs: Set<String>? = when (mode) {
+            CaptureMode.Picked -> view.app?.packageName?.let { setOf(it, UNKNOWN_APP) }
+            CaptureMode.All -> view.appFilter.ifEmpty { null }
+        }
         val gone = mutableListOf<Long>()
         for ((id, s) in store) {
             when {
-                pkg == null || s.pkgs == setOf(pkg) -> gone += id
-                pkg in s.pkgs -> s.pkgs -= pkg
+                pkgs == null || pkgs.containsAll(s.pkgs) -> gone += id
+                s.pkgs.any { it in pkgs } -> s.pkgs -= pkgs
             }
         }
         gone.forEach(::forget)
         // Hosts passed through after a rejected certificate get another chance at being read.
         capture.forgetPassThrough()
         view.selected = null
-        view.appRows = rowsFor(view.app)
+        view.appRows = rowsFor(view)
         refreshViews()
     }
 
@@ -545,10 +661,11 @@ class NetworkController(
 
     private fun hook(view: NetworkView) {
         view.onAppChange = { v ->
-            if (!v.paused) v.appRows = rowsFor(v.app)
+            if (!v.paused) v.appRows = rowsFor(v)
             watchedChanged()
         }
-        view.onPauseChange = { v -> if (!v.paused) v.appRows = rowsFor(v.app) }
+        view.onPauseChange = { v -> if (!v.paused) v.appRows = rowsFor(v) }
+        view.onAppFilterChange = { v -> if (!v.paused && mode == CaptureMode.All) v.appRows = rowsFor(v) }
     }
 
     private fun watchedChanged() {
@@ -619,12 +736,14 @@ class NetworkController(
         fetchUids()
         // Started from the setup screen, which has no app picker: watch a likely app rather than none. With the app
         // list not loaded yet, capture starts watching nothing and the panel's picker sets the app.
-        if (!sheetAway && watched().isEmpty()) suggestedApp()?.let { sheet.app = it }
+        // All apps needs no picked app.
+        if (mode == CaptureMode.Picked && !sheetAway && watched().isEmpty()) suggestedApp()?.let { sheet.app = it }
         val packages = watched().also { watchedNow = it }
         val name = withContext(io) { computerName() }
         // A stop during the checks cancelled this job: never start after it.
         currentCoroutineContext().ensureActive()
-        withContext(io) { capture.start(packages, name, access) }
+        val startMode = mode
+        withContext(io) { capture.start(packages, name, access, startMode) }
     }
 
     /** Detects root once, silently; with [ask], runs `su` once (the phone may prompt). */
@@ -691,8 +810,7 @@ class NetworkController(
                 continue
             }
             if (e.id in dropped) continue
-            // A shared uid's traffic belongs to whichever of its packages the views watch.
-            val pkgs = packagesOf(e.uid).filterTo(LinkedHashSet()) { it in watchedNow }
+            val pkgs = ownersOf(e)
             if (pkgs.isEmpty()) {
                 dropped += e.id
                 if (dropped.size > capacity) dropped.remove(dropped.first())
@@ -705,6 +823,20 @@ class NetworkController(
         if (lost > 0) unattributed += lost
         dropBodiesOverBudget()
         refreshViews()
+    }
+
+    /**
+     * The packages [e] is stored under; empty drops it. A full-tunnel flow without an owner (uid -1, with its reason)
+     * goes under [UNKNOWN_APP] in either mode. All apps: every package on the uid ([UNKNOWN_APP] when none is known).
+     * Picked apps: a shared uid's traffic belongs to whichever of its packages the views watch.
+     */
+    private fun ownersOf(e: Exchange): Set<String> {
+        if (e.uid < 0) return if (mode == CaptureMode.All || e.uidReason != null) setOf(UNKNOWN_APP) else emptySet()
+        val all = packagesOf(e.uid)
+        return when (mode) {
+            CaptureMode.All -> if (all.isEmpty()) setOf(UNKNOWN_APP) else all.toCollection(LinkedHashSet())
+            CaptureMode.Picked -> all.filterTo(LinkedHashSet()) { it in watchedNow }
+        }
     }
 
     /** Stores [e] in [s], keeping its bodies out once they were dropped, and keeps [bodyTotal] up to date. */
@@ -741,13 +873,37 @@ class NetworkController(
         droppedBodies = droppedBodies + stripped
     }
 
+    private fun allViews(): List<NetworkView> = listOf(sheet) + windows
+
+    /** Shows the store in every view that isn't paused and recounts [seenCounts]: one pass over the store each. */
     private fun refreshViews() {
-        (listOf(sheet) + windows).forEach { v -> if (!v.paused) v.appRows = rowsFor(v.app) }
+        allViews().forEach { v -> if (!v.paused) v.appRows = rowsFor(v) }
+        val counts = HashMap<String, Int>()
+        for (s in store.values) for (p in s.pkgs) counts[p] = (counts[p] ?: 0) + 1
+        seenCounts = counts
     }
 
-    private fun rowsFor(app: DeviceApp?): List<Exchange> {
-        val pkg = app?.packageName ?: return emptyList()
-        return store.values.mapNotNull { if (pkg in it.pkgs) it.exchange else null }
+    /**
+     * [view]'s rows, oldest first. Picked apps: its app's and [UNKNOWN_APP]'s (one of the watched apps). All apps:
+     * those of its [NetworkView.appFilter]'s apps, every app's when it is empty.
+     */
+    private fun rowsFor(view: NetworkView): List<Exchange> = when (mode) {
+        CaptureMode.Picked -> {
+            val pkg = view.app?.packageName
+            if (pkg == null) {
+                emptyList()
+            } else {
+                store.values.mapNotNull { if (pkg in it.pkgs || UNKNOWN_APP in it.pkgs) it.exchange else null }
+            }
+        }
+        CaptureMode.All -> {
+            val f = view.appFilter
+            if (f.isEmpty()) {
+                store.values.map { it.exchange }
+            } else {
+                store.values.mapNotNull { s -> if (s.pkgs.any { it in f }) s.exchange else null }
+            }
+        }
     }
 
     companion object {
@@ -761,6 +917,9 @@ class NetworkController(
         const val FLUSH_MS = 100L
 
         const val CA_MAY_REMAIN = "The certificate may stay trusted until the phone restarts."
+
+        /** Shown when All apps is asked for (or lost) on a phone that can't run the full tunnel. */
+        const val NO_TUNNEL = "This phone can't run the full tunnel; watching picked apps only"
 
         private val log: System.Logger = System.getLogger("scrcpyviewer.NetworkController")
 
