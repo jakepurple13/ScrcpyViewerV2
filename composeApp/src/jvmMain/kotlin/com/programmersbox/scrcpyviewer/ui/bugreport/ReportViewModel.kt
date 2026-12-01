@@ -12,7 +12,14 @@ import com.programmersbox.scrcpyviewer.bugreport.ReportSection
 import com.programmersbox.scrcpyviewer.bugreport.reportZone
 import com.programmersbox.scrcpyviewer.bugreport.searchCounts
 import com.programmersbox.scrcpyviewer.bugreport.timelineMatches
+import com.programmersbox.scrcpyviewer.bugreport.sections.AppDetail
+import com.programmersbox.scrcpyviewer.bugreport.sections.AppInfo
 import com.programmersbox.scrcpyviewer.bugreport.sections.BatteryData
+import com.programmersbox.scrcpyviewer.bugreport.sections.KeptAwakeData
+import com.programmersbox.scrcpyviewer.bugreport.sections.NetworkData
+import com.programmersbox.scrcpyviewer.bugreport.sections.buildAppDetail
+import com.programmersbox.scrcpyviewer.bugreport.sections.readAppOps
+import com.programmersbox.scrcpyviewer.bugreport.sections.readAppPermissions
 import com.programmersbox.scrcpyviewer.bugreport.sections.CrashEvent
 import com.programmersbox.scrcpyviewer.bugreport.sections.MemoryData
 import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineData
@@ -138,6 +145,7 @@ class ReportViewModel(
     private val sections = HashMap<ReportSection, MutableStateFlow<SectionState<*>>>()
     private var uidNames: UidNames? = null
     private var crashSummaryFlow: MutableStateFlow<CrashSummary?>? = null
+    private val appDetails = HashMap<String, MutableStateFlow<SectionState<AppDetail>>>()
     private var mainTextState: RawTextState? = null
 
     private val _state = MutableStateFlow<ReportState>(ReportState.Loading)
@@ -155,6 +163,9 @@ class ReportViewModel(
 
     /** The crash Crashes scrolls to, opens and flashes next; the screen sets it back to null once it has. */
     var crashFocus: CrashEvent? by mutableStateOf(null)
+
+    /** The package Apps shows a page for, or null; kept while switching sections in this window, never saved. */
+    var selectedApp: String? by mutableStateOf(null)
 
     /**
      * Whether Radios shows its private details (Wi-Fi network name and addresses, Bluetooth name, paired device
@@ -515,6 +526,53 @@ class ReportViewModel(
             }
         }
         flow
+    }
+
+    /**
+     * [pkg]'s app page, built in the background the first time it is asked for and kept with the window: the data
+     * Graphics, Memory, Battery, Kept awake, Network, Crashes and the exit info already parsed (asked for if not yet,
+     * never parsed twice), plus its permissions and app ops, read for this package only. Missing when the report
+     * failed to open; a part that can't be read is left empty.
+     */
+    fun appDetail(pkg: String): StateFlow<SectionState<AppDetail>> = synchronized(lock) {
+        appDetails[pkg]?.let { return it }
+        val flow = MutableStateFlow<SectionState<AppDetail>>(SectionState.Loading)
+        appDetails[pkg] = flow
+        scope.launch {
+            val ready = _state.first { it !is ReportState.Loading } as? ReportState.Ready
+            flow.value = try {
+                if (ready == null) SectionState.Missing else SectionState.Ready(buildDetail(ready, pkg))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logger.log(System.Logger.Level.WARNING, "Couldn't gather $pkg's page from ${zip.fileName}", e)
+                SectionState.Missing
+            }
+        }
+        flow
+    }
+
+    private suspend fun buildDetail(r: ReportState.Ready, pkg: String): AppDetail {
+        @Suppress("UNCHECKED_CAST")
+        val app = (settled(ReportSection.Apps) as? List<AppInfo>)?.firstOrNull { it.pkg == pkg }
+            ?: AppInfo(pkg, null, null, null, null, null, null)
+        val exits = crashSummary().first { it != null }?.exits?.exits.orEmpty()
+        val (permissions, ops) = withContext(Dispatchers.IO) {
+            val f = r.file
+            val p = try { readAppPermissions(f, pkg) } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() }
+            val o = try { readAppOps(f, pkg) } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() }
+            p to o
+        }
+        return buildAppDetail(
+            app, r.crashes, exits,
+            graphics = settled(ReportSection.Graphics) as? GraphicsData,
+            memory = settled(ReportSection.Memory) as? MemoryData,
+            battery = settled(ReportSection.Battery) as? BatteryData,
+            keptAwake = settled(ReportSection.KeptAwake) as? KeptAwakeData,
+            network = settled(ReportSection.Network) as? NetworkData,
+            permissions = permissions,
+            appOps = ops,
+        )
     }
 
     /** [s]'s data once it has parsed, or null when it is not in this report. */

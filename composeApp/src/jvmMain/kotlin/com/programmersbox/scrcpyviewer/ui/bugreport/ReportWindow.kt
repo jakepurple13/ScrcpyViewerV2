@@ -574,7 +574,13 @@ private fun SystemSection(section: ReportSection, vm: ReportViewModel, takenAt: 
         )
         ReportSection.Memory -> MemoryScreen(data as? MemoryData)
         ReportSection.KeptAwake -> KeptAwakeScreen(data as? KeptAwakeData)
-        ReportSection.Apps -> AppsScreen(data as? List<AppInfo>, vm.search)
+        ReportSection.Apps -> AppsScreen(
+            data as? List<AppInfo>, vm.search,
+            selected = vm.selectedApp, onSelect = { vm.selectedApp = it },
+            detailFor = vm::appDetail,
+            onOpenCrash = vm::goCrash,
+            onGo = { vm.go(it) },
+        )
         ReportSection.Network -> NetworkScreen(data as? NetworkData)
         ReportSection.Storage -> StorageScreen(data as? StorageData)
         ReportSection.Heat -> HeatScreen(data as? HeatData)

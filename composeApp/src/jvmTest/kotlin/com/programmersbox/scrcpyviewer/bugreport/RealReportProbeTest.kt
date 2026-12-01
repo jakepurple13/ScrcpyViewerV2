@@ -6,6 +6,8 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineLane
 import com.programmersbox.scrcpyviewer.bugreport.sections.decodeTombstone
 import com.programmersbox.scrcpyviewer.bugreport.sections.buildTimeline
 import com.programmersbox.scrcpyviewer.bugreport.sections.readApps
+import com.programmersbox.scrcpyviewer.bugreport.sections.readAppOps
+import com.programmersbox.scrcpyviewer.bugreport.sections.readAppPermissions
 import com.programmersbox.scrcpyviewer.bugreport.sections.readDropbox
 import com.programmersbox.scrcpyviewer.bugreport.sections.readCrashSummary
 import com.programmersbox.scrcpyviewer.bugreport.sections.readRunning
@@ -152,6 +154,12 @@ class RealReportProbeTest {
                             "updated ${a.count { it.lastUpdate != null }}"
                     } ?: "null",
                 )
+                // An app page's lazy reads, for the first user app: counts only.
+                apps?.firstOrNull { it.system == false }?.let { a ->
+                    val perms = timed("app permissions") { readAppPermissions(f, a.pkg) }
+                    val ops = timed("app ops") { readAppOps(f, a.pkg) }
+                    say("first user app: ${perms.size} permissions (${perms.count { it.granted }} granted), ${ops.size} app ops ${ops.groupingBy { it.mode }.eachCount()}")
+                }
                 val net = timed("network") { readNetwork(f, names) }
                 say(
                     net?.let { n ->
