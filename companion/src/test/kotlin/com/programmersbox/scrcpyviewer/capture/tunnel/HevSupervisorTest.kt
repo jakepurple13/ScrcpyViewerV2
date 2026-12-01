@@ -2,6 +2,7 @@ package com.programmersbox.scrcpyviewer.capture.tunnel
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -57,6 +58,33 @@ class HevSupervisorTest {
         hev.running = false // died after the settle
         assertTrue(s.ensureRunning(5, 1080, "pw"))
         assertEquals(listOf(5, 5), hev.fds)
+    }
+
+    @Test
+    fun `a hung start is not retried and not stopped`() {
+        // A wedged native layer: a retry or a reaping stop would block again. The owner thread must hear at once.
+        val hung = object : HevControl {
+            var calls = 0
+            override val running = false
+            override fun start(tunFd: Int, socksPort: Int, mtu: Int, password: String) {
+                calls++
+                throw HevHungException("start")
+            }
+            override fun stop() {
+                calls++
+            }
+        }
+        assertFailsWith<HevHungException> { HevSupervisor(hung, settleMs = 200, sleep = {}, log = {}).start(5, 1080, "pw") }
+        assertEquals(1, hung.calls)
+    }
+
+    @Test
+    fun `stop goes to hev`() {
+        val hev = FakeHev { true }
+        val s = supervisor(hev)
+        s.start(5, 1080, "pw")
+        s.stop()
+        assertFalse(hev.running)
     }
 
     @Test

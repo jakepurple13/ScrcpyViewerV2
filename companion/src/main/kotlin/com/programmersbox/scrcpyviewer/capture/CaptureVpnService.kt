@@ -3,6 +3,7 @@ package com.programmersbox.scrcpyviewer.capture
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
@@ -10,19 +11,25 @@ import android.net.ProxyInfo
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.Process
 import android.util.Log
 import com.programmersbox.scrcpyviewer.capture.protocol.CaptureMode
 import com.programmersbox.scrcpyviewer.capture.protocol.ControlMessage
 import com.programmersbox.scrcpyviewer.capture.protocol.HEARTBEAT_MS
 import com.programmersbox.scrcpyviewer.capture.protocol.HEARTBEAT_TIMEOUT_MS
 import com.programmersbox.scrcpyviewer.capture.protocol.RELAY_DEVICE_PORT
+import com.programmersbox.scrcpyviewer.capture.tunnel.DEBUG_HANG_HEV_STOP_FILE
+import com.programmersbox.scrcpyviewer.capture.tunnel.DebugHangingHev
 import com.programmersbox.scrcpyviewer.capture.tunnel.FullTunnel
+import com.programmersbox.scrcpyviewer.capture.tunnel.HevControl
 import com.programmersbox.scrcpyviewer.capture.tunnel.HevTunnel
 import com.programmersbox.scrcpyviewer.capture.tunnel.TunnelRun
+import com.programmersbox.scrcpyviewer.capture.tunnel.afterHevHung
 import com.programmersbox.scrcpyviewer.capture.tunnel.privateDnsLabel
 import com.programmersbox.scrcpyviewer.capture.ui.CAPTURE_NOTIFICATION_ID
 import com.programmersbox.scrcpyviewer.capture.ui.captureNotification
 import com.programmersbox.scrcpyviewer.capture.ui.ensureCaptureChannel
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
@@ -63,7 +70,9 @@ class CaptureVpnService : VpnService() {
         scheduler = Executors.newSingleThreadScheduledExecutor { Thread(it, "capture-tick").apply { isDaemon = true } }
         ensureCaptureChannel(this)
         startInForeground(captureNotification(this, CaptureStateHolder.state.value))
-        if (HevTunnel.available) tunnel = FullTunnel(this, ::onRequest) { scheduler.execute(::onTunnelDied) }
+        if (HevTunnel.available) {
+            tunnel = FullTunnel(this, ::onRequest, { scheduler.execute(::onTunnelDied) }, ::onTunnelHung, hevNative())
+        }
         try {
             control = ControlLink(::onControl).also { it.start() }
         } catch (e: IOException) {
@@ -164,6 +173,48 @@ class CaptureVpnService : VpnService() {
         sendStatusIfChanged()
     }
 
+    /**
+     * A hev start or stop hung past its bound; the tunnel already closed its tun fd. On its own thread (the scheduler
+     * may be shut down by now, and the exit must still happen): VPN down, tell the desktop why ([reason], so it says
+     * the capture app stopped), stop the service, and end the process if hev is still stuck ([afterHevHung]), all
+     * within the 5 s watchdog.
+     */
+    private fun onTunnelHung(reason: String) {
+        Thread({
+            var packages = emptyList<String>()
+            afterHevHung(
+                closeVpn = {
+                    synchronized(lock) {
+                        packages = (CaptureStateHolder.state.value as? CaptureState.Watching)?.packages.orEmpty()
+                        teardown()
+                        CaptureStateHolder.update { CaptureState.Idle }
+                    }
+                },
+                report = {
+                    Log.e(TAG, "hev hung ($reason); the VPN is down")
+                    sendStatus("Error", packages, reason = reason)
+                    lastSent = CaptureStateHolder.state.value
+                    stopSelf()
+                },
+                awaitUnstuck = { ms -> tunnel?.awaitHevUnstuck(ms) ?: true },
+                exit = {
+                    Log.e(TAG, "hev is still stuck; ending the process so the phone gets its network back")
+                    Process.killProcess(Process.myPid())
+                },
+            )
+        }, "capture-hev-hung").start()
+    }
+
+    /**
+     * hev itself, or in a debuggable build with [DEBUG_HANG_HEV_STOP_FILE] in the app's external files dir, a hev
+     * whose stop hangs (to check the hang handling on a device: `adb shell touch` the file).
+     */
+    private fun hevNative(): HevControl {
+        val debuggable = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+        val flag = if (debuggable) getExternalFilesDir(null)?.let { File(it, DEBUG_HANG_HEV_STOP_FILE) } else null
+        return if (flag != null) DebugHangingHev(HevTunnel, flag::exists) else HevTunnel
+    }
+
     /** Notification Stop or a revoked VPN: stop locally and tell the desktop. */
     private fun stopOnPhone() {
         synchronized(lock) {
@@ -217,9 +268,13 @@ class CaptureVpnService : VpnService() {
     }
 
     private fun sendStatus(
-        state: String, packages: List<String>, counts: Map<String, Int> = emptyMap(), mode: CaptureMode? = null,
+        state: String,
+        packages: List<String>,
+        counts: Map<String, Int> = emptyMap(),
+        mode: CaptureMode? = null,
+        reason: String? = null,
     ) {
-        control?.send(ControlMessage.Status(state, packages, counts, privateDns(), HevTunnel.available, mode))
+        control?.send(ControlMessage.Status(state, packages, counts, privateDns(), HevTunnel.available, mode, reason))
     }
 
     /**
@@ -253,7 +308,7 @@ class CaptureVpnService : VpnService() {
             ),
         )
         if (failure != null) {
-            sendStatus(failure, w.packages)
+            sendStatus(failure.state, w.packages, reason = failure.reason)
             return false
         }
         return true
