@@ -101,13 +101,14 @@ class LogcatListTest {
     private val toasts = mutableListOf<String>()
     private val controller = LogcatController(source, scope, { toasts += it }, clock = { CLOCK }, io = EmptyCoroutineContext)
     private val clipboard = FakeClipboard()
+    private val wrap = MemoryLogcatWrap()
 
     private fun withScene(width: Int = 900, height: Int = 600, sheetWidth: Dp = width.dp, block: SceneDriver.() -> Unit) {
         val driver = SceneDriver(
             ImageComposeScene(width, height, Density(1f)) {
                 ScrcpyViewerTheme(ThemeMode.Light) {
                     CompositionLocalProvider(LocalClipboard provides clipboard) {
-                        WithLogcatWrap { Surface(Modifier.fillMaxSize()) { LogcatTab(controller, sheetWidth, motion = true) } }
+                        WithLogcatWrap(wrap) { Surface(Modifier.fillMaxSize()) { LogcatTab(controller, sheetWidth, motion = true) } }
                     }
                 }
             },
@@ -176,6 +177,36 @@ class LogcatListTest {
 
     private fun hostTime(): String =
         DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(CLOCK))
+
+    @Test
+    fun `wrap glides row height`() = onEdt {
+        withScene(width = 1000) {
+            started()
+            send(line("long " + "word ".repeat(120)), line("after line"))
+            frames(60)
+            val below = { text("after line")!!.boundsInRoot.top }
+            val off = below()
+            wrap.toggle()
+            // The glide starts on the frame after the flip (that one still shows the old height).
+            frames(3)
+            val mid = below()
+            // The wrapped row grows with the row below it: it never spills over it mid-glide.
+            val longBottom = containing("long word")!!.boundsInRoot.bottom
+            assertTrue(longBottom <= mid + 1f, "the long row ends above the next one ($longBottom <= $mid)")
+            frames(90)
+            val on = below()
+            frames(10)
+            assertEquals(on, below(), "settled")
+            assertTrue(on > off + 20, "the row below moved down ($off -> $on)")
+            assertTrue(mid > off && mid < on, "a few frames in, the row is between ($off < $mid < $on)")
+            wrap.toggle()
+            frames(3)
+            val back = below()
+            frames(90)
+            assertEquals(off, below(), "back to one line")
+            assertTrue(back > off && back < on, "unwrapping glides too ($off < $back < $on)")
+        }
+    }
 
     @Test
     fun `start card shows before play and leaves after`() = onEdt {

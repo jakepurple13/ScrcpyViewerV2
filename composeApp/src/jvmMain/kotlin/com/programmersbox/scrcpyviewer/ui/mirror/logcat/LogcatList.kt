@@ -65,6 +65,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import com.programmersbox.scrcpyviewer.ui.common.resizing
+import com.programmersbox.scrcpyviewer.ui.common.wrapGlide
 import com.programmersbox.scrcpyviewer.ui.common.flipGliding
 
 /** A batch with more new lines than this (the `-T 1000` backlog, a resume's read-back) appears without growing. */
@@ -309,9 +310,10 @@ fun LogcatList(controller: LogcatController, sheetWidth: Dp, motion: Boolean, mo
     val barAdapter = rememberScrollbarAdapter(listState)
     // A resize re-wraps the rows: while the width changes, rows land at their new places at once, so the list follows
     // a window drag; a frame after it stops, list changes glide again. Placement also stays off while the rows glide
-    // to a new shape (LogcatRow's layout fractions), so the rows below follow a growing row instead of chasing it.
+    // to a new shape (LogcatRow's layout fractions) or to a new wrap (wrapGlide), so the rows below follow a growing row
+    // instead of chasing it.
     val resizing = resizing(sheetWidth)
-    val reshaping = flipGliding(logcatRowShape(sheetWidth) to controller.compact)
+    val reshaping = flipGliding(Triple(logcatRowShape(sheetWidth), controller.compact, wrap))
     val placementOff = resizing || reshaping
     val scrollbar = remember(follow, barAdapter) { follow.scrollbar(barAdapter) }
 
@@ -340,7 +342,9 @@ fun LogcatList(controller: LogcatController, sheetWidth: Dp, motion: Boolean, mo
                                 val crash = item.entry.isCrash
                                 val expanded = if (flipped[item.key] == true) !crash else crash
                                 val row = @Composable {
-                                    LogcatLineRow(item, columns, words, wrap, expanded, mine, flash, motion, actions)
+                                    Box(Modifier.wrapGlide(wrap, motion && !resizing)) {
+                                        LogcatLineRow(item, columns, words, wrap, expanded, mine, flash, motion, actions)
+                                    }
                                 }
                                 if (motion && isNew) GrowIn(row) else row()
                             }
