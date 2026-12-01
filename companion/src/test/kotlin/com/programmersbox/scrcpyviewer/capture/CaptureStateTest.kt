@@ -58,6 +58,8 @@ class CaptureStateTest {
     @Test fun expiryDisconnectsKeepingPackages() {
         assertEquals(CaptureState.Disconnected(42, listOf("a", "b")), expire(watching, now = 42))
         assertEquals(CaptureState.Idle, expire(CaptureState.Idle, now = 42))
+        val all = CaptureState.Watching(emptyList(), "Mac", emptyMap(), CaptureMode.All)
+        assertEquals(CaptureState.Disconnected(42, emptyList(), CaptureMode.All), expire(all, now = 42))
     }
 
     @Test fun countsOnlyWatchedPackages() {

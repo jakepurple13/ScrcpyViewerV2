@@ -24,8 +24,8 @@ sealed interface CaptureState {
         val mode: CaptureMode = CaptureMode.Picked,
     ) : CaptureState
 
-    /** The desktop's heartbeats stopped at [at]; the VPN is down until a new Start. */
-    data class Disconnected(val at: Long, val packages: List<String>) : CaptureState
+    /** The desktop's heartbeats stopped at [at]; the VPN is down until a new Start. [mode] is what was watched. */
+    data class Disconnected(val at: Long, val packages: List<String>, val mode: CaptureMode = CaptureMode.Picked) : CaptureState
 }
 
 /** The state name sent in [ControlMessage.Status]. */
@@ -56,7 +56,7 @@ fun wantsVpn(s: CaptureState): Boolean =
 
 /** The heartbeat watchdog expired: stop watching but remember what was watched. */
 fun expire(s: CaptureState, now: Long): CaptureState = when (s) {
-    is CaptureState.Watching -> CaptureState.Disconnected(now, s.packages)
+    is CaptureState.Watching -> CaptureState.Disconnected(now, s.packages, s.mode)
     else -> s
 }
 
