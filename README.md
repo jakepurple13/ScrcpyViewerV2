@@ -174,6 +174,75 @@ room, so the mirrored image keeps its size. Drag the sheet's edge to resize it. 
 - **AI skill.** Settings › AI installs a skill into Claude Code, Gemini CLI, Codex, Grok CLI or a folder you pick.
   The AI tool can then write actions that appear in the app within about 2 seconds, in a "Made by AI" group.
 
+### AI agents
+An AI agent on your computer (Claude Code, Gemini CLI, Codex or Grok CLI) can look at what the Network tab captures
+and, if you let it, start and stop watching. Ask it things like "why did checkout fail?", "did login send the right
+token?" or "start watching the shop app, I'll tap Buy, then tell me what the API returned". The agent reads the same
+requests you see: devices, capture state, requests of every kind with headers, bodies and timing, and the apps seen.
+It can search, and it can wait for the next request that matches. Under the hood this is a small MCP server inside
+the running app.
+
+- **Turn it on:** Settings › AI › **Let AI agents use network captures**. It is off until you turn it on. The status
+  line under the switch says where it listens (`127.0.0.1:47321` by default) and how many tools are connected. Agents
+  can only reach it while Scrcpy Vwr is running.
+- **Add it to a tool:** **Add to an AI tool…** lists the tools. Tools found on this computer start checked, the
+  others unchecked; only the checked ones get the server's address and access key in their own user settings, and
+  nothing is written for the rest. Each tool shows **Added**, **Update** (its settings have an old port or key) or **Not added**, and
+  **Remove** takes the entry out again. Only the `scrcpy-vwr` entry changes; everything else in the file stays as it
+  was, and the first change saves a copy next to it as `.bak`. The files are:
+  - Claude Code: `~/.claude.json`
+  - Gemini CLI: `~/.gemini/settings.json`
+  - Codex: `~/.codex/config.toml`
+  - Grok CLI: `~/.grok/config.toml`
+
+  For any other tool that speaks MCP over HTTP, **Copy settings** copies the address and key as JSON to paste in.
+  Restart the tool (or start a new session) after adding it.
+- **What agents can do** (Settings › AI):
+  - **Read captures** is always allowed while agent access is on.
+  - **Start, stop and pick apps:** **Off** (agents only read), **Ask me** (the default: the first time a tool wants
+    control, the mirror window asks you; **Allow** lasts until you close the window or press Stop, **Don't allow** keeps it from
+    asking again for a minute) or **Allow** (no question).
+  - **Watch every app (All apps)** (off by default): lets an agent switch the capture to the whole phone. Under Ask me
+    you confirm it. An agent that has no control yet and asks for All apps gets one prompt, not two: allowing it
+    gives control and the whole phone together.
+    Under Allow it switches without asking, for hands-off test runs.
+  - **Clear and save captures** (on by default): lets an agent clear its list and save a HAR file to Downloads.
+    Clearing only hides rows from that agent; your Network tab keeps them.
+
+  Letting go is always allowed, even with control Off or right after you pressed Don't allow: an agent can always
+  stop, drop apps from its list or switch back to Picked apps, and **Take back** always works.
+
+  An agent's apps are its own list. Your windows, filters and picked apps never change. The Network tab shows
+  "Claude Code is watching: shop ×", and × removes that app. When the agent stops, only its apps go; the capture
+  keeps running if you or another tool still watch something.
+- **You always see it:** while an agent controls or reads a phone's capture, its mirror window shows a banner with
+  **Take back**, which ends the agent's control there and drops its apps. Settings › AI lists recent agent activity
+  (what each tool did, never header values or bodies) and has **Disconnect all**.
+- **Privacy:**
+  - Only this computer can connect. The server listens on `127.0.0.1` only and refuses web pages in your browser.
+  - Every call needs the access key. **New key** replaces it and disconnects every tool until you add them again.
+    The key is saved with the app's settings, and in each tool's settings file you add it to (new files are made
+    readable by you only).
+  - **Hide secrets from agents** (on by default) shows these as `•••`: the headers `Authorization`,
+    `Proxy-Authorization`, `Cookie` and `Set-Cookie`, and the query values `token`, `access_token`, `api_key`, `key`
+    and `password`. Add your own header or query names to the list. JSON fields inside bodies are not masked. MQTT
+    passwords are always hidden. The cURL and `mosquitto_pub` commands agents ask for are masked the same way.
+  - **Largest body an agent reads:** 16, 64 (default) or 256 KB per body. Longer bodies are cut with a note.
+  - The activity list stays in memory and is gone when you quit. Nothing is sent anywhere: agents read from the app on
+    your computer, and what they do with it is up to the tool you use.
+- **Port:** 47321 by default; change it in Settings › AI (1024 to 65535) and press **Apply**, which restarts the
+  server. **Use a free port if this one is taken** (on
+  by default) starts on another port when another app holds this one, and the status line says which. Tools set up
+  for the old port then show **Update**: press it so they get the new address. With the switch off, agent access
+  stays off until you pick a free port.
+- **Troubleshooting:**
+  - "Port 47321 is in use by another app": pick another port, or turn on **Use a free port if this one is taken**.
+  - The agent says to open the mirror window: capture runs in a phone's mirror window, so open it first.
+  - The agent asks you to install the companion: agents never install, update or remove **Scrcpy Vwr Capture**.
+    Press **Install** (or **Update**) in the mirror window's Network tab yourself.
+  - A tool shows **Update**, or can't connect after **New key**: press **Update** (or **Add to an AI tool…** again),
+    then restart the tool.
+
 ### Bug reports
 When something goes wrong on a phone, a bug report captures what it was doing. Scrcpy Vwr takes one in a click and
 shows it in a readable window, so you don't have to unzip and scroll a huge text file.
@@ -235,6 +304,9 @@ Network captures stay in memory on your computer until you press **Clear** or cl
 after a cable pull, so you can still look at what happened. The app never writes them to disk unless you save a HAR
 file, and it never sends them anywhere. In the Network tab's **All apps** mode, every app on the phone sends its
 traffic through your computer while you watch; Scrcpy Vwr asks before it switches.
+
+AI agent access (Settings › AI) is off by default. When you turn it on, only tools on this computer that have the
+access key can read captures, with secrets hidden unless you turn that off. See [AI agents](#ai-agents).
 
 **Defaults.** Crash reports are on from the first launch, before you are asked. Usage statistics are off. In builds
 with an analytics key, the first-run welcome guide asks about both; if you finished the guide before this was added,
@@ -333,6 +405,9 @@ Packaging also needs Node.js (24 in CI): the Nucleus plugin builds the installer
 
 # Real-device tests (needs attached devices)
 ./gradlew :composeApp:jvmTest -PdeviceTests -PdeviceSerials=<serial1,serial2>
+
+# AI agent access end to end on one phone (maintainers: needs a probe app that is not in this repo; see AgentEndToEndTest)
+./gradlew :composeApp:jvmTest -PdeviceTests --tests '*AgentEndToEndTest' -PdeviceSerials=<serial> -PprobeDir=<dir>
 
 # Frame-time benchmarks (*PerfTest, several minutes)
 ./gradlew :composeApp:jvmTest -PperfTests
@@ -455,6 +530,8 @@ Set the `scrcpyviewer.dataDir` system property to use a different folder.
   FFmpeg is LGPL v3 or later; the app ships its notice as `FFMPEG-NOTICE.txt` (from `composeApp/bundled/common/`), and
   the binaries are built from [javacpp-presets 1.5.14](https://github.com/bytedeco/javacpp-presets/tree/1.5.14/ffmpeg).
 - [BouncyCastle](https://www.bouncycastle.org/) for the certificates the Network tab makes (MIT-style license).
+- The [MCP Kotlin SDK](https://github.com/modelcontextprotocol/kotlin-sdk) (MIT) and [Ktor](https://ktor.io)
+  (Apache 2.0) for the AI agent server.
 - [hev-socks5-tunnel](https://github.com/heiher/hev-socks5-tunnel) by hev (MIT), with hev-socks5-core and
   [hev-task-system](https://github.com/heiher/hev-task-system) (MIT), [lwIP](https://savannah.nongnu.org/projects/lwip/)
   (BSD 3-Clause) and [LibYAML](https://pyyaml.org/wiki/LibYAML) (MIT), for the phone companion's full tunnel. The

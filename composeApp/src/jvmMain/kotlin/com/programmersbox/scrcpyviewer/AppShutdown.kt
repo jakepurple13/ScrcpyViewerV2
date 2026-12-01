@@ -22,7 +22,7 @@ import java.lang.management.ManagementFactory
 
 /**
  * The one way the app quits: the main window's close button and the macOS Quit command (Cmd+Q, Dock, menu) both
- * call [request]. [run] then stops every network capture ([captures], bounded by [captureTimeoutMs]), closes every
+ * call [request]. [run] then stops the AI agent server ([stopAgentServer], bounded by [agentTimeoutMs]), stops every network capture ([captures], bounded by [captureTimeoutMs]), closes every
  * mirror session, which waits for their recorders to write the trailer
  * (bounded by [timeoutMs]), waits for running FFmpeg exports to stop and delete their temp files (bounded by
  * [ffmpegTimeoutMs], then forced: [FfmpegRuns.forceCleanup]), stops running bug reports ([stopBugReports]), plays
@@ -66,6 +66,10 @@ class AppShutdown(
     private val captures: CaptureRegistry? = null,
     /** The capture stops are cut off after this long; the companion's own watchdog is the backstop. */
     private val captureTimeoutMs: Long = DEFAULT_CAPTURE_TIMEOUT_MS,
+    /** Stops the local MCP server for AI agents: ends their sessions and pending calls and frees its port. */
+    private val stopAgentServer: suspend () -> Unit = {},
+    /** [stopAgentServer] is cut off after this long; the process exit closes the socket anyway. */
+    private val agentTimeoutMs: Long = DEFAULT_AGENT_TIMEOUT_MS,
 ) {
     sealed interface State {
         data object Running : State
@@ -91,6 +95,16 @@ class AppShutdown(
     /** Once [request] was called: closes the sessions (at most [timeoutMs]), installs a pending update and exits. */
     suspend fun run() {
         state.value as? State.ShuttingDown ?: return
+        // First, so no agent starts or reads a capture that is going away.
+        try {
+            if (withTimeoutOrNull(agentTimeoutMs) { stopAgentServer() } == null) {
+                log.log(System.Logger.Level.WARNING, "Agent server still stopping after $agentTimeoutMs ms, exiting anyway")
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            log.log(System.Logger.Level.WARNING, "Stopping the agent server failed", t)
+        }
         // Before the windows close, so each capture ends as app_quit rather than window_closed.
         captures?.stopAll(captureTimeoutMs)
         if (withTimeoutOrNull(timeoutMs) { controller.closeAll() } == null) {
@@ -144,6 +158,9 @@ class AppShutdown(
 
         /** Stopping capture sends Stop and removes the tunnels and root CA: quick unless a phone stopped answering. */
         const val DEFAULT_CAPTURE_TIMEOUT_MS = 3_000L
+
+        /** Closing agent sessions and the server's engine: normally milliseconds. */
+        const val DEFAULT_AGENT_TIMEOUT_MS = 3_000L
 
         /** An export's cancel kills FFmpeg and deletes two files: normally well under this. */
         const val DEFAULT_FFMPEG_TIMEOUT_MS = 2_000L

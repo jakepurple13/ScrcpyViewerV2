@@ -12,6 +12,7 @@ import com.programmersbox.scrcpyviewer.capture.COMPANION_PACKAGE
 import com.programmersbox.scrcpyviewer.capture.CaptureControl
 import com.programmersbox.scrcpyviewer.capture.CompanionInstaller
 import com.programmersbox.scrcpyviewer.capture.CompanionStatus
+import com.programmersbox.scrcpyviewer.capture.CompanionMismatch
 import com.programmersbox.scrcpyviewer.capture.Exchange
 import com.programmersbox.scrcpyviewer.capture.InstallResult
 import com.programmersbox.scrcpyviewer.capture.InstalledPackage
@@ -32,6 +33,8 @@ import com.programmersbox.scrcpyviewer.database.SuStyle
 import com.programmersbox.scrcpyviewer.telemetry.Telemetry
 import com.programmersbox.scrcpyviewer.telemetry.TelemetryEvent
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -43,13 +46,23 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.net.InetAddress
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 
 /**
  * The pseudo-package of full-tunnel flows the phone couldn't tie to an app (uid -1; the exchange keeps the reason in
@@ -79,6 +92,42 @@ fun uidPackage(uid: Int): String = "$UID_PREFIX$uid"
 data class AppSeen(val pkg: String, val label: String, val count: Int, val system: Boolean)
 
 /**
+ * One stored exchange as an AI agent reads it: a copy of the store entry, never the entry itself. [pkgs] are the
+ * packages it is stored under, [seq] its place in the store (counts up for the controller's life), and [bodyDropped]
+ * says its bodies were let go to save memory.
+ */
+data class StoredExchange(val exchange: Exchange, val pkgs: Set<String>, val seq: Long, val bodyDropped: Boolean)
+
+/** The capture as an AI agent sees it, read in one step on the controller's dispatcher ([NetworkController.agentState]). */
+data class AgentCaptureState(
+    val session: SessionState,
+    val starting: Boolean,
+    val mode: CaptureMode,
+    val watched: Set<String>,
+    val agentApps: Map<String, Set<String>>,
+    val companion: CompanionStatus?,
+    val companionMismatch: CompanionMismatch?,
+    val tunnelAvailable: Boolean,
+    val privateDnsStrict: Boolean,
+    val unattributed: Int,
+    val userStarted: Boolean,
+    val appsSeen: List<AppSeen>,
+    val droppedBodies: Int,
+    /** The other VPN's name while the start waits for the user to confirm turning it off ([NetConfirm.OtherVpn]). */
+    val otherVpn: String? = null,
+    /** The tools holding All apps ([NetworkController.setAgentMode]). */
+    val holdingAll: Set<String> = emptySet(),
+    /** The mode the user chose; [mode] differs from it while a tool holds All apps. */
+    val userMode: CaptureMode = CaptureMode.Picked,
+)
+
+/**
+ * What an agent's clear did ([NetworkController.clearAgentRows]): [removed] exchanges deleted; [kept] when some of the
+ * agent's rows stayed because something else watches their app; [lastId] the newest stored id after it.
+ */
+data class AgentClear(val removed: Int, val kept: Boolean, val lastId: Long)
+
+/**
  * A question the Network tab asks before going on: the dialog's [title], [message], optional [bullets] under it, and
  * the confirm button ([action]).
  */
@@ -88,9 +137,15 @@ sealed interface NetConfirm {
     val action: String
     val bullets: List<String> get() = emptyList()
 
-    /** Switching to All apps: every app's traffic goes through this computer. Asked on each switch. */
-    data class WholePhone(val device: String) : NetConfirm {
-        override val title: String get() = "Watch every app?"
+    /** The dismiss button's label. */
+    val dismiss: String get() = "Cancel"
+
+    /**
+     * Switching to All apps: every app's traffic goes through this computer. Asked on each switch. [tool] (its friendly
+     * name) when an AI agent asks: the question names it, and dismissing is Don't allow (a minute's refusal).
+     */
+    data class WholePhone(val device: String, val tool: String? = null) : NetConfirm {
+        override val title: String get() = if (tool != null) "Let $tool watch every app?" else "Watch every app?"
         override val message: String
             get() = "Every app on $device sends its traffic through this computer while watching."
         override val bullets: List<String>
@@ -100,6 +155,7 @@ sealed interface NetConfirm {
                 "Nothing leaves this computer.",
             )
         override val action: String get() = "Watch all apps"
+        override val dismiss: String get() = if (tool != null) "Don't allow" else "Cancel"
     }
 
     /** Another app's VPN is on; capture would turn it off for the whole phone. */
@@ -110,6 +166,31 @@ sealed interface NetConfirm {
         override val action: String get() = "Start watching"
     }
 
+    /**
+     * An AI agent ([tool], its friendly name) asks to control capture on [device] under "Ask me": to [action] ("start
+     * watching", "watch every app"), on [app] when it names one. Allow lets it control this mirror window until it
+     * closes.
+     */
+    data class AgentControl(val tool: String, val verb: String, val app: String?, val device: String) : NetConfirm {
+        /** Asking for All apps ([WHOLE_PHONE_VERB]): the prompt names the whole phone and carries its warnings. */
+        val wholePhone: Boolean get() = verb == WHOLE_PHONE_VERB
+
+        override val title: String
+            get() = if (wholePhone) "Let $tool watch the whole phone?" else "Let $tool control capture?"
+        override val message: String
+            get() = "$tool wants to $verb${app?.let { " $it" } ?: ""} on $device. " +
+                (if (wholePhone) WholePhone(device).message + " " else "") +
+                "It can then start, stop and change apps in this window until you close it."
+        override val bullets: List<String> get() = if (wholePhone) WholePhone(device).bullets else emptyList()
+        override val action: String get() = "Allow"
+        override val dismiss: String get() = "Don't allow"
+
+        companion object {
+            /** The action of an agent asking for All apps: its one prompt covers control and the whole phone. */
+            const val WHOLE_PHONE_VERB = "watch every app"
+        }
+    }
+
     data object Uninstall : NetConfirm {
         override val title: String = "Uninstall the companion app?"
         override val message: String =
@@ -117,6 +198,15 @@ sealed interface NetConfirm {
                 "phone without root, remove the user certificate by hand in Settings (Encryption & credentials, User " +
                 "credentials). You can install it again any time from this tab."
         override val action: String = "Uninstall"
+    }
+
+    /** The user asked to replace the installed companion with this app's (a release that doesn't match). */
+    data object ReinstallToMatch : NetConfirm {
+        override val title: String = "Reinstall the companion app?"
+        override val message: String =
+            "Scrcpy Vwr Capture is uninstalled from this phone and this Scrcpy Vwr's version installed in its place. " +
+                "Its VPN permission and the HTTPS certificate are lost; you may need to install the certificate again."
+        override val action: String = "Reinstall"
     }
 
     /** The installed companion was signed with another key, so it must be removed before the bundled one installs. */
@@ -129,11 +219,25 @@ sealed interface NetConfirm {
     }
 }
 
+/** The user's answer to an agent's question ([NetworkController.askAgent]). */
+enum class AgentAnswer {
+    Allowed,
+
+    /** Don't allow: the tool is refused for a minute. */
+    Denied,
+
+    /** Esc or a click outside: refused this once. */
+    Dismissed,
+
+    /** The mirror window closed first. */
+    Closed,
+}
+
 /**
  * Why a capture ended, for `network_capture_stopped` (sent snake_case). [Autostart]: the auto-start switch stopped it
- * because no tab or window was watching.
+ * because no tab or window was watching. [Agent]: the last AI agent let go of a capture agents started.
  */
-enum class StopReason { User, WindowClosed, AppQuit, Disconnected, Phone, Error, Autostart }
+enum class StopReason { User, WindowClosed, AppQuit, Disconnected, Phone, Error, Autostart, Agent }
 
 /**
  * The Network tab of one mirror window: the companion's lifecycle, one capture, the exchanges it saw and the views
@@ -141,7 +245,7 @@ enum class StopReason { User, WindowClosed, AppQuit, Disconnected, Phone, Error,
  *
  * Capture runs from [start] until [stop], [close] (the mirror window closing), the phone going away, or (with
  * [autoStart] on) no view watching any more. In [CaptureMode.Picked] ([mode]) the watched set is the union of the
- * views' apps, and only exchanges of a watched app are stored (up to [capacity], oldest dropped first); the rest are
+ * views' apps and the AI agents' ([agentApps]), and only exchanges of a watched app are stored (up to [capacity], oldest dropped first); the rest are
  * counted in [unattributed]. In [CaptureMode.All] every app's are stored, and each view narrows them by its
  * [NetworkView.appFilter]. Flows the phone couldn't tie to an app are stored under [UNKNOWN_APP] (Picked apps) or
  * [UNKNOWN_ANY] (All apps), and uids with no known package under `uid:<n>`. Their
@@ -177,11 +281,19 @@ class NetworkController(
     private val bodyBudget: Long = BODY_BUDGET,
     /** The mirror window's installed packages, shared with the Data tab; null reads them through [setup] alone. */
     installedApps: InstalledApps? = null,
+    /**
+     * The banner's Take back for [tool]: ends its Ask me grant on this window
+     * ([com.programmersbox.scrcpyviewer.agent.PermissionGate.takeBack]) before [takeBackAgent] drops its watch list.
+     */
+    private val agentTakeBack: (tool: String) -> Unit = {},
 ) {
     private val scope = CoroutineScope(
         parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job]) +
             CoroutineExceptionHandler { _, e -> notify(e.message ?: e.toString()) },
     )
+
+    /** [parentScope]'s dispatcher, where every piece of this controller's state changes; the agent API hops onto it. */
+    private val home: CoroutineContext = parentScope.coroutineContext[ContinuationInterceptor] ?: EmptyCoroutineContext
 
     private val installedApps = installedApps ?: InstalledApps(setup::installedPackages, scope, io)
 
@@ -198,8 +310,19 @@ class NetworkController(
     /** True while an install, update, reinstall or uninstall runs. */
     var companionBusy by mutableStateOf(false)
         private set
-    var confirm by mutableStateOf<NetConfirm?>(null)
-        private set
+    private var confirmState by mutableStateOf<NetConfirm?>(null)
+
+    /**
+     * The question showing, if any. Clearing it shows the next queued agent question ([askAgent]), so a user's dialog
+     * that covered one gives it back once answered.
+     */
+    var confirm: NetConfirm?
+        get() = confirmState
+        private set(value) {
+            val next = value ?: agentAsks.firstOrNull()?.question
+            if (value == null && next != null) confirmHost = sheet.id
+            confirmState = next
+        }
 
     /**
      * The view whose window shows [confirm]: the one whose button asked ([NetworkView.id]; the sheet's is 0). Only that
@@ -228,9 +351,15 @@ class NetworkController(
     var unattributed by mutableIntStateOf(0)
         private set
 
-    /** The phone's companion is of another release than this app: the tab asks to update it (Reinstall). */
-    var companionOutdated by mutableStateOf(false)
+    /** How the phone's companion's release differs from this app's (null: the same); the tab's banner says so. */
+    var companionMismatch by mutableStateOf<CompanionMismatch?>(null)
         private set
+
+    /** The phone's companion is of an older release than this app: the tab asks to update it (Reinstall). */
+    val companionOutdated: Boolean get() = companionMismatch == CompanionMismatch.Older
+
+    /** The phone's companion is of a newer release than this app: the tab asks to update Scrcpy Vwr (or Reinstall). */
+    val companionNewer: Boolean get() = companionMismatch == CompanionMismatch.Newer
 
     /** Picked apps (the views' apps) or All apps (every app but the companion). Kept for the window's life. */
     var mode by mutableStateOf(CaptureMode.Picked)
@@ -276,6 +405,46 @@ class NetworkController(
     /** Runs after every [dock]; the sheet sets it to show the Network tab again. */
     var onDock: () -> Unit = {}
 
+    private val _agentApps = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
+
+    /**
+     * Each AI agent's own watch list, by tool id (its MCP client name, "claude-code"): joined with the views' apps in
+     * [watched], never written into a view. A tool with an empty list keeps its entry until [removeAgent].
+     */
+    val agentApps: StateFlow<Map<String, Set<String>>> = _agentApps.asStateFlow()
+
+    /**
+     * One stretch of a tool's All apps: the [Stored.seq]s from [start] up to [end] (exclusive), null while it lasts.
+     */
+    private class AllWindow(val start: Long, var end: Long? = null) {
+        fun covers(seq: Long): Boolean = seq >= start && (end?.let { seq < it } ?: true)
+    }
+
+    /**
+     * The tools that switched to All apps ([setAgentMode]) and the stretches it was in effect for them, oldest first;
+     * the last is open while the tool holds All apps. Touched only on [home].
+     */
+    private val agentAll = HashMap<String, MutableList<AllWindow>>()
+
+    /** The mode the user last chose ([requestMode], [confirmWholePhone]); restored when no agent holds All apps. */
+    private var userMode = CaptureMode.Picked
+
+    /**
+     * True when the running capture was started by the user (Start, or auto-start on showing the tab) rather than by
+     * an agent; false once it stops. An agent never stops a capture the user started.
+     */
+    var userStarted by mutableStateOf(false)
+        private set
+
+    /** A question an agent waits on ([askAgent]) and the user's answer. */
+    private class AgentAsk(val question: NetConfirm, val answer: CompletableDeferred<AgentAnswer>)
+
+    /** Agent questions in the order asked; the first shows whenever no other question does. Touched only on [home]. */
+    private val agentAsks = ArrayDeque<AgentAsk>()
+
+    /** Whether the start waiting on [NetConfirm.OtherVpn] came from an agent, so its confirm starts it the same way. */
+    private var pendingAgentStart = false
+
     private var tabVisible = false
     @Volatile
     private var startJob: Job? = null
@@ -297,10 +466,17 @@ class NetworkController(
      * [pkgs]: the watched packages on the exchange's uid (several when they share it); a view of any one shows it.
      * Clear in one view takes its package out; the exchange is forgotten once none is left.
      */
-    private class Stored(var pkgs: Set<String>, var exchange: Exchange) {
+    private class Stored(var pkgs: Set<String>, var exchange: Exchange, val seq: Long) {
         /** Bytes [exchange]'s body taps (raw TCP and UDP captures too), websocket text and MQTT packets hold; 0 once dropped. */
         var bodyBytes = 0L
         var bodyDropped = false
+
+        /** True once [appended] carried this exchange finished; nothing more is emitted for it. */
+        var finishSent = false
+
+        /** True for [EMIT_THROTTLE_MS] after an open flow's emit; [emitPending] then waits for the window's end. */
+        var throttled = false
+        var emitPending = false
 
         /** Strips this exchange's MQTT payloads once its bodies are dropped; reused across its later reports. */
         val mqtt by lazy { MqttStripper() }
@@ -318,6 +494,9 @@ class NetworkController(
             )
         }
     }
+
+    /** The [Stored.seq] the next stored exchange gets: counts up for the controller's life. */
+    private var nextSeq = 0L
 
     /** Sum of [Stored.bodyBytes]. */
     private var bodyTotal = 0L
@@ -341,7 +520,7 @@ class NetworkController(
         this.installedApps.onLoaded { uids = uidMap(it) }
         scope.launch { capture.state.collect(::onState) }
         scope.launch { capture.rootCaInstalled.collect { rootCaInstalled = it } }
-        scope.launch { capture.companionOutdated.collect { companionOutdated = it } }
+        scope.launch { capture.companionMismatch.collect { companionMismatch = it } }
         scope.launch { capture.privateDns.collect { privateDnsStrict = privateDnsStrict(it) } }
         scope.launch {
             capture.tunnelAvailable.collect { available ->
@@ -362,11 +541,371 @@ class NetworkController(
         scope.launch { flushLoop() }
     }
 
-    /** The packages every view watches: the sheet's app (unless it moved into a window) and each window's. */
+    /**
+     * The packages captured in Picked apps: every view's (the sheet's app unless it moved into a window, and each
+     * window's) and every agent's ([agentApps]).
+     */
     fun watched(): Set<String> = buildSet {
         if (!sheetAway) sheet.app?.let { add(it.packageName) }
         windows.forEach { w -> w.app?.let { add(it.packageName) } }
+        _agentApps.value.values.forEach(::addAll)
     }
+
+    /*
+     * The agent API below is suspending and runs on [home], the dispatcher where this controller's state lives (the
+     * store, the snapshot state, the watch lists): a tool call from any thread (the MCP server's) is safe, and each
+     * call is one step the exchange flush can't interleave with.
+     */
+
+    /**
+     * Replaces [tool]'s watch list with [apps]. Starts capture when it isn't running and [apps] has any (unless
+     * [start] is false: a release, which only lets go of apps), without touching any view (no picked app, no app
+     * filter reset). An empty list may stop a capture nothing watches any more ([stopIfIdle]).
+     */
+    suspend fun setAgentApps(tool: String, apps: Set<String>, start: Boolean = true, epoch: Long? = null): Boolean = withContext(home) {
+        if (closed) return@withContext false
+        if (epoch != null && epoch != epochOf(tool)) return@withContext false
+        _agentApps.update { it + (tool to apps) }
+        watchedChanged()
+        if (apps.isEmpty()) stopIfIdle() else if (start && !running()) launchStart(checkVpn = true, byUser = false)
+        true
+    }
+
+    /** The chip's ×: [tool] stops watching [pkg] ([setAgentApps] with the rest, never starting capture). */
+    suspend fun removeAgentApp(tool: String, pkg: String): Unit = withContext(home) {
+        val apps = _agentApps.value[tool] ?: return@withContext
+        if (pkg in apps) setAgentApps(tool, apps - pkg, start = false)
+    }
+
+    /**
+     * The tools that called a tool on this device in the last [AGENT_RECENT_MS] ([noteAgentCall]), the latest last.
+     * The agent banner shows while any has.
+     */
+    var agentRecent by mutableStateOf<List<String>>(emptyList())
+        private set
+
+    /** Each recent tool's timer: it leaves [agentRecent] [AGENT_RECENT_MS] after its last call. Touched only on [home]. */
+    private val recentTimers = HashMap<String, Job>()
+
+    /** [tool] read or controlled this device's capture just now: it shows in the agent banner for [AGENT_RECENT_MS]. */
+    suspend fun noteAgentCall(tool: String): Unit = withContext(home) {
+        if (closed) return@withContext
+        agentRecent = agentRecent - tool + tool
+        recentTimers.remove(tool)?.cancel()
+        recentTimers[tool] = scope.launch {
+            delay(AGENT_RECENT_MS)
+            recentTimers.remove(tool)
+            agentRecent = agentRecent - tool
+        }
+    }
+
+    /**
+     * The banner's Take back: [tool] loses its Ask me grant (its next control call asks again), leaves the banner, and
+     * stops watching, as `stop_capture` ([removeAgent]).
+     */
+    suspend fun takeBackAgent(tool: String) {
+        withContext(home) {
+            agentTakeBack(tool)
+            takeBacks[tool] = (takeBacks[tool] ?: 0) + 1
+            agentsGranted = agentsGranted - tool
+            recentTimers.remove(tool)?.cancel()
+            agentRecent = agentRecent - tool
+        }
+        removeAgent(tool)
+    }
+
+    /**
+     * The tools holding an Ask me grant on this window ([noteAgentGranted]), until Take back, the user's Stop or the
+     * window closing. The banner stays while any does, so Take back stays reachable.
+     */
+    var agentsGranted by mutableStateOf<List<String>>(emptyList())
+        private set
+
+    /** The user allowed [tool] to control this window ([com.programmersbox.scrcpyviewer.agent.PermissionGate]). */
+    suspend fun noteAgentGranted(tool: String): Unit = withContext(home) {
+        if (!closed && tool !in agentsGranted) agentsGranted = agentsGranted + tool
+    }
+
+    /** How many times the user took [tool] back on this window. Touched only on [home]. */
+    private val takeBacks = HashMap<String, Int>()
+
+    /**
+     * A stamp of the user's say over [tool] on this window: it changes when the user takes it back ([takeBackAgent])
+     * or presses Stop. An agent call reads it before asking the gate and passes it to [setAgentApps] and
+     * [setAgentMode], which do nothing once it moved on, so a call in flight can't undo a Take back.
+     */
+    suspend fun agentEpoch(tool: String): Long = withContext(home) { epochOf(tool) }
+
+    private fun epochOf(tool: String): Long = (userStops.toLong() shl 32) + (takeBacks[tool] ?: 0)
+
+    /** The tools holding All apps ([setAgentMode]), for the "Whole phone · <tool>" chip. */
+    var agentsHoldingAll by mutableStateOf<List<String>>(emptyList())
+        private set
+
+    /**
+     * The AI tools this window holds: a watch list with apps, an Ask me grant, or All apps. They count toward the agent
+     * server's limit on distinct tools ([com.programmersbox.scrcpyviewer.agent.AgentServer.MAX_TOOL_NAMES]).
+     */
+    fun agentToolsInUse(): Set<String> =
+        _agentApps.value.filterValues { it.isNotEmpty() }.keys + agentsGranted + agentsHoldingAll
+
+    private fun syncHolders() {
+        val now = agentAll.keys.filter(::holdsAll).sorted()
+        if (now != agentsHoldingAll) agentsHoldingAll = now
+    }
+
+    /** True while [confirm] is an agent's question ([askAgent]): the mirror window shows it whatever tab is open. */
+    val agentAsking: Boolean
+        get() = confirm?.let { c -> agentAsks.any { it.question === c } } == true
+
+    /** [pkg]'s name from the Apps tab's list, else [pkg]. */
+    fun appLabel(pkg: String): String = apps().orEmpty().firstOrNull { it.packageName == pkg }?.label ?: pkg
+
+    /**
+     * Drops [tool]'s watch list and its hold on All apps: the mode returns to the user's once no tool holds it. Capture
+     * stops only when nothing is watched, no other tool holds All apps and the user didn't start it (or auto-start
+     * started it and the tab is hidden).
+     */
+    suspend fun removeAgent(tool: String): Unit = withContext(home) {
+        if (tool !in _agentApps.value && tool !in agentAll) return@withContext
+        _agentApps.update { it - tool }
+        // Watched set first: a flush in Picked apps must never store the removed tool's apps under a stale set.
+        watchedChanged()
+        releaseAll(tool)
+        agentAll.remove(tool)
+        syncHolders()
+        stopIfIdle()
+    }
+
+    /**
+     * [tool] asks for [m]. All apps switches at once, without [NetConfirm.WholePhone] (the agent permission gate has
+     * decided already; [requestMode] still asks the user), and starts capture when it isn't running; refused with
+     * [NO_TUNNEL] when the phone can't run the full tunnel. Picked apps lets go of [tool]'s All apps: the mode returns
+     * to the user's choice once no tool holds it.
+     */
+    suspend fun setAgentMode(tool: String, m: CaptureMode, epoch: Long? = null): Boolean = withContext(home) {
+        if (closed) return@withContext false
+        if (epoch != null && epoch != epochOf(tool)) return@withContext false
+        when (m) {
+            CaptureMode.All -> {
+                if (!tunnelAvailable) {
+                    notify(NO_TUNNEL)
+                    return@withContext true
+                }
+                applyMode(CaptureMode.All)
+                if (!holdsAll(tool)) agentAll.getOrPut(tool) { mutableListOf() } += AllWindow(nextSeq)
+                syncHolders()
+                if (!running()) launchStart(checkVpn = true, byUser = false)
+            }
+            CaptureMode.Picked -> {
+                releaseAll(tool)
+                stopIfIdle()
+            }
+        }
+        true
+    }
+
+    /**
+     * Removes the stored exchanges of [tool]'s apps that nothing else watches: an app a view or another tool also
+     * watches keeps its rows (the result says so, with the newest id, so the agent's reads can skip them instead);
+     * other packages on a shared uid keep theirs. With an empty list: the exchanges stored while [tool]'s All apps was
+     * in effect (from its switch until it let go, or the mode left All apps), except those of an app something else
+     * watches. Neither kind is removed while the user chose All apps with a view showing every app (the result says
+     * kept, so the agent's reads skip them instead). Never touches anything else.
+     */
+    suspend fun clearAgentRows(tool: String): AgentClear = withContext(home) {
+        val apps = _agentApps.value[tool].orEmpty()
+        val windows = agentAll[tool].orEmpty()
+        val shared = sharedApps(tool)
+        val everything = userMode == CaptureMode.All && mode == CaptureMode.All && allViews().any { it.appFilter.isEmpty() }
+        val gone = mutableListOf<Long>()
+        var kept = false
+        when {
+            apps.isNotEmpty() -> for ((id, s) in store) {
+                val mine = s.pkgs.filter { it in apps }
+                if (mine.isEmpty()) continue
+                // The user's All apps with a view showing every app sees these rows too: keep them all.
+                val removable = if (everything) emptySet() else mine.filterNot { it in shared }.toSet()
+                if (removable.size < mine.size) kept = true
+                when {
+                    removable.isEmpty() -> Unit
+                    removable.containsAll(s.pkgs) -> gone += id
+                    else -> s.pkgs -= removable
+                }
+            }
+            windows.isNotEmpty() -> for ((id, s) in store) {
+                if (windows.none { it.covers(s.seq) }) continue
+                if (everything || s.pkgs.any { it in shared }) kept = true else gone += id
+            }
+            else -> return@withContext AgentClear(0, kept = false, lastId = store.keys.maxOrNull() ?: 0L)
+        }
+        gone.forEach(::forget)
+        val goneIds = gone.toHashSet()
+        allViews().forEach { v -> if (v.selected in goneIds) v.selected = null }
+        refreshViews()
+        AgentClear(gone.size, kept, store.keys.maxOrNull() ?: 0L)
+    }
+
+    /** Apps something other than [tool] watches: a view's app (or app filter in All apps) or another tool's list. */
+    private fun sharedApps(tool: String): Set<String> = buildSet {
+        if (!sheetAway) sheet.app?.let { add(it.packageName) }
+        windows.forEach { w -> w.app?.let { add(it.packageName) } }
+        if (mode == CaptureMode.All) allViews().forEach { addAll(it.appFilter) }
+        _agentApps.value.forEach { (t, apps) -> if (t != tool) addAll(apps) }
+    }
+
+    /**
+     * Shows [question] (in the mirror window, after any question already showing) and waits for the user's
+     * [AgentAnswer]; [AgentAnswer.Closed] when the mirror window closed. Cancelling the wait (a timeout) takes the
+     * question away.
+     */
+    suspend fun askAgent(question: NetConfirm): AgentAnswer {
+        val ask = withContext(home) {
+            if (closed) return@withContext null
+            AgentAsk(question, CompletableDeferred()).also {
+                agentAsks += it
+                if (confirm == null) {
+                    confirmHost = sheet.id
+                    confirm = question
+                }
+            }
+        } ?: return AgentAnswer.Closed
+        try {
+            return ask.answer.await()
+        } finally {
+            withContext(NonCancellable + home) {
+                if (agentAsks.remove(ask) && confirm === ask.question) confirm = null
+            }
+        }
+    }
+
+    /** [askAgent] with "Let [tool] watch every app?" for this phone. */
+    suspend fun askAgentWholePhone(tool: String): AgentAnswer = askAgent(NetConfirm.WholePhone(deviceName(), tool))
+
+    /** [askAgent] with "Let [tool] control capture?" for this phone. */
+    suspend fun askAgentControl(tool: String, action: String, app: String?): AgentAnswer =
+        askAgent(NetConfirm.AgentControl(tool, action, app, deviceName()))
+
+    /**
+     * The user's Allow on the agent question [shown] (the instance the dialog composed). Ignored unless [shown] is
+     * still the question showing: a late or double click never answers a question that replaced it.
+     */
+    fun allowAgentControl(shown: NetConfirm) {
+        answerAgent(AgentAnswer.Allowed, shown)
+    }
+
+    /** The user's Don't allow on the agent question [shown]; ignored unless it is still showing. */
+    fun denyAgentControl(shown: NetConfirm) {
+        answerAgent(AgentAnswer.Denied, shown)
+    }
+
+    /**
+     * Answers the agent question [shown] when it is the one showing (the same instance); false when it isn't, or the
+     * question showing is the user's own.
+     */
+    private fun answerAgent(answer: AgentAnswer, shown: NetConfirm): Boolean {
+        val current = confirm ?: return false
+        if (current !== shown) return false
+        val ask = agentAsks.firstOrNull { it.question === current } ?: return false
+        agentAsks.remove(ask)
+        confirm = null
+        ask.answer.complete(answer)
+        return true
+    }
+
+    private val _appended = MutableSharedFlow<StoredExchange>(
+        extraBufferCapacity = APPENDED_BUFFER, onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+
+    /**
+     * Stored exchanges as they change, for waiters: each once when it finishes
+     * ([com.programmersbox.scrcpyviewer.capture.Timing.totalMs] set), and an open [LIVE_KINDS] flow (websocket, MQTT,
+     * TCP, UDP, encrypted tunnel) also when it opens and on its updates, at most every [EMIT_THROTTLE_MS]. An exchange
+     * may come several times; collectors dedupe. Emitted on the controller's dispatcher; a slow collector loses the
+     * oldest, never blocks the flush.
+     */
+    val appended: SharedFlow<StoredExchange> = _appended.asSharedFlow()
+
+    /**
+     * A copy of every stored exchange, oldest first. Runs on [home], like the agent API. Copied once per store change
+     * ([storeChanged]): agent reads between two flushes share one list, so polling agents cost the UI thread at most
+     * one copy per flush.
+     */
+    suspend fun snapshot(): List<StoredExchange> = withContext(home) {
+        snapshotCache ?: store.values.map { it.copyOut() }.also {
+            snapshotCopies++
+            snapshotCache = it
+        }
+    }
+
+    /** The last [snapshot], until the store changes. */
+    private var snapshotCache: List<StoredExchange>? = null
+
+    /** How many times [snapshot] copied the store; for tests. */
+    internal var snapshotCopies = 0
+        private set
+
+    /** The stored exchanges (or their packages) changed: the next [snapshot] copies them again. */
+    private fun storeChanged() {
+        snapshotCache = null
+    }
+
+    /** A copy of exchange [id] as stored, or null when it isn't. */
+    suspend fun storedExchange(id: Long): StoredExchange? = withContext(home) { store[id]?.copyOut() }
+
+    /** The [StoredExchange.seq] the next stored exchange will get. */
+    suspend fun nextSeq(): Long = withContext(home) { nextSeq }
+
+    /** The capture's state for an agent, read in one step on [home]. */
+    suspend fun agentState(): AgentCaptureState = withContext(home) {
+        AgentCaptureState(
+            session = session, starting = starting, mode = mode, watched = watched(), agentApps = _agentApps.value,
+            companion = companion, companionMismatch = companionMismatch,
+            tunnelAvailable = tunnelAvailable,
+            privateDnsStrict = privateDnsStrict, unattributed = unattributed, userStarted = userStarted,
+            appsSeen = appsSeen(), droppedBodies = droppedBodies.size,
+            otherVpn = (confirm as? NetConfirm.OtherVpn)?.name, holdingAll = agentAll.keys.filter(::holdsAll).toSet(),
+            userMode = userMode,
+        )
+    }
+
+    private fun Stored.copyOut() = StoredExchange(exchange, pkgs.toSet(), seq, bodyDropped)
+
+    /** True while [tool]'s All apps is in effect: its last window is still open. */
+    private fun holdsAll(tool: String): Boolean = agentAll[tool]?.lastOrNull()?.let { it.end == null } == true
+
+    private fun anyHoldsAll(): Boolean = agentAll.keys.any(::holdsAll)
+
+    /** Ends every open All apps window at the next stored exchange: the mode is leaving All apps. */
+    private fun closeAllWindows() {
+        agentAll.values.forEach { ws -> ws.lastOrNull()?.let { if (it.end == null) it.end = nextSeq } }
+        syncHolders()
+    }
+
+    /** Lets go of [tool]'s All apps; the last one out puts back the user's mode. */
+    private fun releaseAll(tool: String) {
+        if (!holdsAll(tool)) return
+        agentAll.getValue(tool).last().end = nextSeq
+        syncHolders()
+        if (!anyHoldsAll()) applyMode(if (tunnelAvailable) userMode else CaptureMode.Picked)
+    }
+
+    /** True while an agent watches an app or holds All apps. */
+    private fun agentsWatching(): Boolean = anyHoldsAll() || _agentApps.value.values.any { it.isNotEmpty() }
+
+    /**
+     * After an agent let go: auto-start's stop when the tab is hidden and no window or agent watches, else the stop of
+     * a capture only agents kept.
+     */
+    private fun stopIfIdle() {
+        if (autoStartIdle()) stopNow(StopReason.Autostart) else stopIfAgentsLeft()
+    }
+
+    /** Stops a capture the agents started once nothing is watched any more and no tool holds All apps. */
+    private fun stopIfAgentsLeft() {
+        if (running() && !userStarted && !anyHoldsAll() && watched().isEmpty()) stopNow(StopReason.Agent)
+    }
+
 
     /**
      * Asks to switch to [m]. All apps asks first ([NetConfirm.WholePhone], in view [host]'s window) and is refused with
@@ -376,7 +915,10 @@ class NetworkController(
     fun requestMode(m: CaptureMode, host: Int = 0) {
         if (m == mode) return
         when (m) {
-            CaptureMode.Picked -> applyMode(CaptureMode.Picked)
+            CaptureMode.Picked -> {
+                userMode = CaptureMode.Picked
+                applyMode(CaptureMode.Picked)
+            }
             CaptureMode.All -> if (!tunnelAvailable) {
                 notify(NO_TUNNEL)
             } else {
@@ -387,14 +929,20 @@ class NetworkController(
     }
 
     /** The answer to [NetConfirm.WholePhone]: switches to All apps. */
-    fun confirmWholePhone() {
+    fun confirmWholePhone(shown: NetConfirm? = confirm) {
+        // A click for a question that has since gone (or been replaced) does nothing.
+        if (shown == null || confirm !== shown) return
+        if (answerAgent(AgentAnswer.Allowed, shown)) return
         confirm = null
         if (!tunnelAvailable) return notify(NO_TUNNEL)
+        userMode = CaptureMode.All
         applyMode(CaptureMode.All)
     }
 
     private fun applyMode(m: CaptureMode) {
         if (m == mode) return
+        // Leaving All apps (the user, a lost tunnel or the last agent letting go) ends every agent's hold on it.
+        if (m == CaptureMode.Picked) closeAllWindows()
         mode = m
         capture.setMode(m)
         refreshViews()
@@ -468,7 +1016,7 @@ class NetworkController(
     /** Asks before [reinstall] (a companion newer than this app's, say), in view [host]'s window. */
     fun requestReinstall(host: Int = 0) {
         confirmHost = host
-        confirm = NetConfirm.Reinstall
+        confirm = NetConfirm.ReinstallToMatch
     }
 
     /** Stops capture, uninstalls the companion (removing the root CA) and installs the bundled one. */
@@ -503,7 +1051,20 @@ class NetworkController(
         }
     }
 
-    fun dismissConfirm() {
+    /** The dialog's Cancel, or an agent question's Don't allow (which refuses the tool for a minute). */
+    fun dismissConfirm(shown: NetConfirm? = confirm) {
+        if (shown == null || confirm !== shown) return
+        if (answerAgent(AgentAnswer.Denied, shown)) return
+        confirm = null
+    }
+
+    /**
+     * Esc or a click outside the dialog: [dismissConfirm] for the user's own questions; an agent's question is
+     * answered [AgentAnswer.Dismissed], refused for this call only (no minute's lock).
+     */
+    fun escapeConfirm(shown: NetConfirm? = confirm) {
+        if (shown == null || confirm !== shown) return
+        if (answerAgent(AgentAnswer.Dismissed, shown)) return
         confirm = null
     }
 
@@ -513,29 +1074,59 @@ class NetworkController(
      */
     fun start(host: Int = 0) {
         confirmHost = host
-        launchStart(checkVpn = true)
+        launchStart(checkVpn = true, byUser = true)
     }
 
     fun confirmOtherVpn() {
         confirm = null
-        launchStart(checkVpn = false)
+        launchStart(checkVpn = false, byUser = !pendingAgentStart)
     }
 
+    /**
+     * The user's Stop. It takes back All apps from the agents too: the next start asks the user again.
+     *
+     * Called from a click, on the UI thread: that is [home] (the mirror window's composition scope runs on the Swing
+     * thread), so its writes to the agents' lists never interleave with an agent call's step on [home].
+     */
     fun stop() {
+        applyMode(if (tunnelAvailable) userMode else CaptureMode.Picked)
+        closeAllWindows()
+        // The user is in charge: every agent lets go of this phone and must ask again to start.
+        userStops++
+        agentsGranted = emptyList()
+        if (_agentApps.value.isNotEmpty()) {
+            _agentApps.value = emptyMap()
+            watchedChanged()
+        }
         stopNow(StopReason.User)
     }
 
+    /**
+     * How many times the user pressed Stop in this window; agent grants made before a Stop no longer count
+     * ([com.programmersbox.scrcpyviewer.agent.PermissionGate]).
+     */
+    @Volatile
+    var userStops = 0
+        private set
+
     @OptIn(DelicateCoroutinesApi::class)
-    private fun launchStart(checkVpn: Boolean) {
-        if (running()) return
+    private fun launchStart(checkVpn: Boolean, byUser: Boolean) {
+        if (running()) {
+            // Start on a capture an agent began: the user owns it from now on.
+            if (byUser) userStarted = true
+            return
+        }
         starting = true
-        // A new session: every view's app filter starts with every app again.
-        allViews().forEach { it.appFilter = emptySet() }
+        userStarted = byUser
+        pendingAgentStart = !byUser
+        // A new session the user started: every view's app filter starts with every app again. An agent's start
+        // never touches the user's views.
+        if (byUser) allViews().forEach { it.appFilter = emptySet() }
         // ATOMIC: the body (and its finally) runs even when a stop cancels the job before it is dispatched, so
         // starting can't stay true. A cancelled job throws at startNow's first suspension.
         startJob = scope.launch(start = CoroutineStart.ATOMIC) {
             try {
-                startNow(checkVpn)
+                startNow(checkVpn, byUser)
             } finally {
                 starting = false
             }
@@ -683,7 +1274,11 @@ class NetworkController(
         if (closed) return
         closed = true
         registry.unregister(this)
+        val asks = agentAsks.toList()
+        agentAsks.clear()
+        asks.forEach { it.answer.complete(AgentAnswer.Closed) }
         store.keys.forEach { MqttRowCache.forget(this, it) }
+        store.values.forEach { BodyCache.forget(it.exchange) }
         registry.scope.launch { stopFor(StopReason.WindowClosed) }
         scope.cancel()
     }
@@ -705,8 +1300,12 @@ class NetworkController(
     private fun running() = starting || session is SessionState.Starting || session is SessionState.Watching
 
     private fun stopIfUnwatched() {
-        if (autoStart && !tabVisible && windows.isEmpty() && running()) stopNow(StopReason.Autostart)
+        if (autoStartIdle()) stopNow(StopReason.Autostart)
     }
+
+    /** Auto-start's capture with nothing watching: the tab hidden, no window, no agent. */
+    private fun autoStartIdle(): Boolean =
+        autoStart && !tabVisible && windows.isEmpty() && running() && !agentsWatching()
 
     private fun hook(view: NetworkView) {
         view.onAppChange = { v ->
@@ -755,7 +1354,7 @@ class NetworkController(
     private suspend fun handleInstall(result: InstallResult) {
         when (result) {
             // The bundled companion is on the phone now; the next start checks again.
-            InstallResult.Ok -> companionOutdated = false
+            InstallResult.Ok -> companionMismatch = null
             InstallResult.SignatureMismatch -> confirm = NetConfirm.Reinstall
             is InstallResult.Failed -> notify("Couldn't install Scrcpy Vwr Capture: ${result.msg}")
         }
@@ -771,7 +1370,7 @@ class NetworkController(
         }
     }
 
-    private suspend fun startNow(checkVpn: Boolean) {
+    private suspend fun startNow(checkVpn: Boolean, byUser: Boolean) {
         if (checkCompanion() != CompanionStatus.Current) return
         if (checkVpn) {
             val other = withContext(io) { setup.otherVpn() }
@@ -786,7 +1385,10 @@ class NetworkController(
         // Started from the setup screen, which has no app picker: watch a likely app rather than none. With the app
         // list not loaded yet, capture starts watching nothing and the panel's picker sets the app.
         // All apps needs no picked app.
-        if (mode == CaptureMode.Picked && !sheetAway && watched().isEmpty()) suggestedApp()?.let { sheet.app = it }
+        // An agent's start never picks an app for the user.
+        if (byUser && mode == CaptureMode.Picked && !sheetAway && watched().isEmpty()) {
+            suggestedApp()?.let { sheet.app = it }
+        }
         val packages = watched().also { watchedNow = it }
         val name = withContext(io) { computerName() }
         // A stop during the checks cancelled this job: never start after it.
@@ -826,6 +1428,7 @@ class NetworkController(
 
     private fun onState(s: SessionState) {
         session = s
+        if (s is SessionState.Off || s is SessionState.Failed || s == SessionState.StoppedOnPhone) userStarted = false
         when (s) {
             is SessionState.Watching -> if (runStartedAt.compareAndSet(-1, clock())) {
                 telemetry.track(TelemetryEvent.NetworkCaptureStarted(rooted = rootUsed, appsWatched = s.packages.size))
@@ -835,6 +1438,8 @@ class NetworkController(
             is SessionState.Off -> trackStop(if (s.reason != null) StopReason.Disconnected else stopReason ?: StopReason.User)
             SessionState.Starting -> Unit
         }
+        // The phone went away: its rendered bodies (up to six taps of 2 MB) go; showing one again renders it again.
+        if (s is SessionState.Off && s.reason != null) store.values.forEach { BodyCache.forget(it.exchange) }
     }
 
     private fun trackStop(reason: StopReason) {
@@ -854,10 +1459,12 @@ class NetworkController(
 
     private fun applyBatch(batch: List<Exchange>) {
         var lost = 0
+        val touched = LinkedHashSet<Long>()
         for (e in batch) {
             val stored = store[e.id]
             if (stored != null) {
                 setExchange(stored, e)
+                touched += e.id
                 continue
             }
             if (e.id in dropped) continue
@@ -868,12 +1475,48 @@ class NetworkController(
                 lost++
                 continue
             }
-            store[e.id] = Stored(pkgs, e).also { setExchange(it, e) }
+            store[e.id] = Stored(pkgs, e, nextSeq++).also { setExchange(it, e) }
+            touched += e.id
             if (store.size > capacity) forget(store.keys.first())
         }
         if (lost > 0) unattributed += lost
         dropBodiesOverBudget()
         refreshViews()
+        announce(touched)
+    }
+
+    /**
+     * Emits on [appended] each of [ids] still stored: once when it finishes, and while a [LIVE_KINDS] flow is open, on
+     * its updates at most every [EMIT_THROTTLE_MS] (the last update in a window goes out when the window ends). Does
+     * nothing while nobody listens.
+     */
+    private fun announce(ids: Collection<Long>) {
+        if (_appended.subscriptionCount.value == 0) return
+        for (id in ids) {
+            val s = store[id] ?: continue
+            if (s.finishSent) continue
+            if (s.exchange.timing.totalMs != null) {
+                s.finishSent = true
+                s.emitPending = false
+                _appended.tryEmit(s.copyOut())
+            } else if (s.exchange.kind in LIVE_KINDS) {
+                if (s.throttled) s.emitPending = true else emitThrottled(id, s)
+            }
+        }
+    }
+
+    /** Emits [s] now and holds its next update back for [EMIT_THROTTLE_MS]. */
+    private fun emitThrottled(id: Long, s: Stored) {
+        _appended.tryEmit(s.copyOut())
+        s.throttled = true
+        scope.launch {
+            delay(EMIT_THROTTLE_MS)
+            s.throttled = false
+            if (s.emitPending && !s.finishSent && store[id] === s) {
+                s.emitPending = false
+                emitThrottled(id, s)
+            }
+        }
     }
 
     /**
@@ -882,7 +1525,8 @@ class NetworkController(
      * (any app). In Picked apps, one accepted while the phone could still tunnel every app ([Exchange.anyApp]: during a
      * switch from All apps) is dropped: it may be an unpicked app's. All apps: every package on the uid, `uid:<n>`
      * ([uidPackage]) when none is known. Picked apps: a shared uid's traffic belongs to whichever of its packages the
-     * views watch; a uid with no known package is dropped (never record an unpicked app's traffic).
+     * views or agents watch; a uid with no known package is dropped (never record the traffic of an app neither a
+     * view nor an agent watches).
      */
     private fun ownersOf(e: Exchange): Set<String> {
         if (e.uid < 0) {
@@ -915,9 +1559,11 @@ class NetworkController(
 
     private fun forget(id: Long) {
         val s = store.remove(id) ?: return
+        storeChanged()
         bodyTotal -= s.bodyBytes
         if (s.bodyDropped) droppedBodies = droppedBodies - id
         MqttRowCache.forget(this, id)
+        BodyCache.forget(s.exchange)
     }
 
     private fun dropBodiesOverBudget() {
@@ -929,6 +1575,7 @@ class NetworkController(
             bodyTotal -= s.bodyBytes
             s.bodyBytes = 0
             s.bodyDropped = true
+            BodyCache.forget(s.exchange)
             s.exchange = s.withoutBodies(s.exchange)
             // The timeline's cached rows hold the packets with their payloads.
             MqttRowCache.forget(this, id)
@@ -941,6 +1588,7 @@ class NetworkController(
 
     /** Shows the store in every view that isn't paused and recounts [seenCounts]: one pass over the store each. */
     private fun refreshViews() {
+        storeChanged()
         allViews().forEach { v -> if (!v.paused) v.appRows = rowsFor(v) }
         val counts = HashMap<String, Int>()
         for (s in store.values) for (p in s.pkgs) counts[p] = (counts[p] ?: 0) + 1
@@ -977,6 +1625,15 @@ class NetworkController(
         /** Memory all stored request and response bodies, websocket message text and MQTT packets of one device may hold. */
         const val BODY_BUDGET = 256L * 1024 * 1024
 
+        /** Exchanges [appended] keeps for a slow collector before dropping the oldest. */
+        private const val APPENDED_BUFFER = 1_024
+
+        /** Shortest gap between two [appended] emits of one open flow. */
+        const val EMIT_THROTTLE_MS = 250L
+
+        /** Kinds that may stay open for long: [appended] carries them while open, not only once finished. */
+        val LIVE_KINDS: Set<Kind> = setOf(Kind.WebSocket, Kind.Mqtt, Kind.Tcp, Kind.Udp, Kind.Encrypted)
+
         /** The longest exchanges wait before the views show them. */
         const val FLUSH_MS = 100L
 
@@ -984,6 +1641,9 @@ class NetworkController(
 
         /** Shown when All apps is asked for (or lost) on a phone that can't run the full tunnel. */
         const val NO_TUNNEL = "This phone can't run the full tunnel; watching picked apps only"
+
+        /** How long after an agent's last call on a device the mirror window's agent banner stays. */
+        const val AGENT_RECENT_MS = 30_000L
 
         private val log: System.Logger = System.getLogger("scrcpyviewer.NetworkController")
 

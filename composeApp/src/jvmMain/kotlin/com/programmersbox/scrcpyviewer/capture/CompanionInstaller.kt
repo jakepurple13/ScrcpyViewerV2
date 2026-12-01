@@ -52,20 +52,25 @@ open class CompanionInstaller(
      * Compares the installed versionCode with [bundledCode]. It reads `cmd package list packages --show-versioncode`,
      * about 0.1 s on a Galaxy A15, where `dumpsys package <pkg>` takes 0.7 s of the phone's system_server. The listing
      * filters by substring, so only the companion's own line counts. A phone whose listing has no version code falls
-     * back to `dumpsys package`.
+     * back to `dumpsys package`, as does one whose `cmd package` rejects the flag (an error, not an empty listing).
      */
     open suspend fun status(): CompanionStatus {
-        val listed = runner.run("cmd package list packages --show-versioncode $COMPANION_PACKAGE").output
+        val listing = runner.run("cmd package list packages --show-versioncode $COMPANION_PACKAGE")
+        val listed = listing.output
+        val rejected = (listing.exitCode ?: 0) != 0 || listed.lineSequence().any { it.trim().startsWith("Error:") }
+        if (rejected) return compare(dumpsysVersionCode() ?: return CompanionStatus.Missing)
         val line = listed.lineSequence().map { it.trim() }
             .firstOrNull { it == "package:$COMPANION_PACKAGE" || it.startsWith("package:$COMPANION_PACKAGE ") }
             ?: return CompanionStatus.Missing
         val installed = LISTED_VERSION_CODE.find(line)?.groupValues?.get(1)?.toLongOrNull() ?: dumpsysVersionCode()
             ?: return CompanionStatus.Missing
-        return when {
-            installed < bundledCode -> CompanionStatus.Outdated
-            installed > bundledCode -> CompanionStatus.Newer
-            else -> CompanionStatus.Current
-        }
+        return compare(installed)
+    }
+
+    private fun compare(installed: Long): CompanionStatus = when {
+        installed < bundledCode -> CompanionStatus.Outdated
+        installed > bundledCode -> CompanionStatus.Newer
+        else -> CompanionStatus.Current
     }
 
     /** `adb install -r`: installs, or updates in place keeping the companion's data. */

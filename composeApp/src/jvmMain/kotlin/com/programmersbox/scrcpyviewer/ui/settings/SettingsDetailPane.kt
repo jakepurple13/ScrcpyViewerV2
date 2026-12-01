@@ -82,12 +82,15 @@ private fun SettingRow(entry: SettingEntry, query: String, bindings: SettingsBin
     val padding = Modifier.fillMaxWidth().then(entry.rowModifier(bindings)).padding(horizontal = 16.dp, vertical = 12.dp)
     when (entry.layout) {
         // The text keeps 160 dp beside the control, else the control goes under it, at the size that fits.
-        EntryLayout.Inline -> AdaptiveRow(
-            text = { Column(verticalArrangement = Arrangement.spacedBy(2.dp)) { text() } },
-            control = { size -> entry.content(bindings, size) },
-            modifier = padding,
-            textMin = 160.dp,
-        )
+        EntryLayout.Inline -> Column(Modifier.fillMaxWidth()) {
+            AdaptiveRow(
+                text = { Column(verticalArrangement = Arrangement.spacedBy(2.dp)) { text() } },
+                control = { size -> entry.content(bindings, size) },
+                modifier = padding,
+                textMin = 160.dp,
+            )
+            entry.below(bindings)
+        }
         EntryLayout.Block -> Column(padding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) { text() }
             entry.content(bindings, ControlSize.Full)

@@ -11,7 +11,8 @@ interface HevControl {
  * Starts hev and keeps it alive. A start counts only if hev is still running [settleMs] later (a stale stop bit can
  * end it at once), with one retry. [ensureRunning] is the periodic health check: a hev that died later is restarted
  * once on the same fd; false means it will not come back and the VPN must go down (apps would have no network).
- * Call only from the tunnel's owner thread.
+ * Call only from the tunnel's owner thread. A [HevHungException] from hev (see [BoundedHev]) is never retried or
+ * swallowed: it goes to the caller at once.
  */
 class HevSupervisor(
     private val hev: HevControl,
@@ -23,6 +24,9 @@ class HevSupervisor(
 
     fun start(fd: Int, port: Int, password: String): Boolean = startOnce(fd, port, password, 1) ||
         startOnce(fd, port, password, 2)
+
+    /** Stops hev and waits for it to end. */
+    fun stop() = hev.stop()
 
     fun ensureRunning(fd: Int, port: Int, password: String): Boolean {
         if (hev.running) return true
@@ -39,8 +43,12 @@ class HevSupervisor(
         } catch (e: IllegalStateException) {
             log("hev start failed (attempt $attempt): ${e.message}")
         }
-        // Reaps an ended worker so the next start is accepted.
-        hev.stop()
+        // Reaps an ended worker so the next start is accepted. A hang here is part of the start, and reported as one.
+        try {
+            hev.stop()
+        } catch (_: HevHungException) {
+            throw HevHungException("start")
+        }
         return false
     }
 }

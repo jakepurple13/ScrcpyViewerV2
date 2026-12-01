@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * Every live [NetworkController], by device serial: each registers when its mirror window builds it and unregisters
@@ -23,10 +24,28 @@ class CaptureRegistry(val scope: CoroutineScope) {
         _controllers.update { it + (controller.serial to controller) }
     }
 
+    private val closedListeners = CopyOnWriteArrayList<(String) -> Unit>()
+
+    /** Calls [listener] with the serial each time a mirror window's controller closes (agent bookkeeping ends). */
+    fun onClosed(listener: (serial: String) -> Unit) {
+        closedListeners += listener
+    }
+
     /** Removes [controller], unless another one has registered for its serial since. */
     internal fun unregister(controller: NetworkController) {
-        _controllers.update { if (it[controller.serial] === controller) it - controller.serial else it }
+        var removed = false
+        _controllers.update {
+            removed = it[controller.serial] === controller
+            if (removed) it - controller.serial else it
+        }
+        if (removed) closedListeners.forEach { it(controller.serial) }
     }
+
+    /** [serial]'s controller, or null when no mirror window has it open. */
+    fun controller(serial: String): NetworkController? = _controllers.value[serial]
+
+    /** The AI tools any open mirror window holds ([NetworkController.agentToolsInUse]). */
+    fun agentToolsInUse(): Set<String> = _controllers.value.values.flatMapTo(HashSet()) { it.agentToolsInUse() }
 
     /** [serial]'s capture mode, or null when no mirror window has it open. */
     fun mode(serial: String): CaptureMode? = _controllers.value[serial]?.mode

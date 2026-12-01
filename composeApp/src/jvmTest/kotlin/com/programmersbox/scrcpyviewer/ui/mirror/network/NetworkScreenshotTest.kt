@@ -17,6 +17,7 @@ import com.programmersbox.scrcpyviewer.ui.renderToPng
 import com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme
 import com.programmersbox.scrcpyviewer.ui.theme.ThemeMode
 import java.nio.file.Paths
+import kotlinx.coroutines.launch
 import kotlin.test.Test
 
 /**
@@ -112,6 +113,59 @@ class NetworkScreenshotTest {
             shot("list-dark", 1000, ThemeMode.Dark) { NetworkSheetTab(r.controller, 1000.dp, motion = false) }
         } finally {
             r.close()
+        }
+    }
+
+    @Test
+    fun `agent prompt, banner and chips`() {
+        for (w in widths) {
+            val r = NetRig().watching()
+            try {
+                r.scope.launch {
+                    r.controller.setAgentApps("claude-code", linkedSetOf(MAPS.packageName, CHROME.packageName))
+                    r.controller.setAgentApps("codex", setOf(CHROME.packageName))
+                    r.controller.noteAgentCall("codex")
+                    r.controller.noteAgentCall("claude-code")
+                }
+                r.advance()
+                shot("agent-banner", w) { withWindowBanner(r, w) }
+                val ask = r.scope.launch { r.controller.askAgentControl("Gemini CLI", "start watching", "com.example.shop") }
+                r.advance()
+                shot("agent-prompt", w) {
+                    withWindowBanner(r, w)
+                    AgentPromptDialog(r.controller)
+                }
+                ask.cancel()
+                r.advance()
+                r.scope.launch { r.controller.askAgentControl("Gemini CLI", NetConfirm.AgentControl.WHOLE_PHONE_VERB, null) }
+                r.advance()
+                shot("agent-prompt-whole-phone", w) {
+                    withWindowBanner(r, w)
+                    AgentPromptDialog(r.controller)
+                }
+            } finally {
+                r.close()
+            }
+        }
+        val r = NetRig().watching()
+        try {
+            r.scope.launch {
+                r.controller.setAgentMode("claude-code", com.programmersbox.scrcpyviewer.capture.protocol.CaptureMode.All)
+                r.controller.noteAgentCall("claude-code")
+            }
+            r.advance()
+            shot("agent-all", 1000) { withWindowBanner(r, 1000) }
+        } finally {
+            r.close()
+        }
+    }
+
+    /** The Network tab over the mirror window's agent banner, as the window stacks them. */
+    @Composable
+    private fun withWindowBanner(r: NetRig, w: Int) {
+        androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
+            Box(Modifier.weight(1f)) { NetworkSheetTab(r.controller, w.dp, motion = false) }
+            AgentWindowBanner(r.controller)
         }
     }
 

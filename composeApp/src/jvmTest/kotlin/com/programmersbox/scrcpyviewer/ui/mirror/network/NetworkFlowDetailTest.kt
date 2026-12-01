@@ -253,14 +253,67 @@ class NetworkFlowDetailTest {
             Snapshot.sendApplyNotifications()
             d.frames(2)
             Thread.sleep(100)
-            if (shownAt < 0 && d.nodeContaining("sensors/1") != null) shownAt = i
+            if (shownAt < 0 && d.nodeContaining("sensors/") != null) shownAt = i
         }
         assertTrue(shownAt in 0 until 40, "rows appear while packets stream (at packet $shownAt)")
         assertNull(d.node("Formatting the messages…"))
-        // Opening a row renders its whole payload.
-        d.until("the first row shows") { d.nodeContaining("""{"n":0}""") != null }
-        d.click(assertNotNull(d.nodeContaining("""{"n":0}""")).boundsInRoot.center)
-        d.until("the opened payload shows") { d.nodeContaining("\"n\": 0") != null }
+        // Opening a row renders its whole payload. The newest packet is on top.
+        d.until("the newest row shows") { d.nodeContaining("""{"n":149}""") != null }
+        d.click(assertNotNull(d.nodeContaining("""{"n":149}""")).boundsInRoot.center)
+        d.until("the opened payload shows") { d.nodeContaining("\"n\": 149") != null }
+        d.scene.close()
+    }
+
+    @Test
+    fun `the timeline puts the newest packet on top, follows it at the top, and holds its place when scrolled`() = onEdt {
+        fun publish(i: Int) = MqttPacket(
+            MqttType.Publish, outgoing = false, at = t0 + i, topic = "sensors/$i", qos = 0, retain = false,
+            payload = tap("""{"n":$i}"""),
+        )
+        val e = mqtt().copy(mqtt = List(60) { publish(it) })
+        val s = detail(e)
+        val d = s.scene
+        fun top(topic: String) = assertNotNull(d.nodeContaining("$topic ·"), "no $topic").boundsInRoot.top
+        d.until("the newest row shows") { d.nodeContaining("sensors/59 ·") != null }
+        assertNull(d.nodeContaining("sensors/0 ·"), "the oldest packet is at the bottom, out of view")
+
+        // At the top: a new packet pushes in above, and the list stays at the top.
+        var packets = e.mqtt + publish(60)
+        s.exchange.value = e.copy(mqtt = packets)
+        Snapshot.sendApplyNotifications()
+        d.until("the new packet shows") { d.nodeContaining("sensors/60 ·") != null }
+        assertTrue(top("sensors/60") < top("sensors/59"), "the new packet is above the one before it")
+        assertNull(d.nodeContaining(" new"), "no pill at the top")
+
+        // Scrolled down: new packets land above, the rows in view hold still, and the pill counts them.
+        // A semantics scroll, not the wheel: the wheel's smooth scroll runs on the real clock and can land after the pill's.
+        val row = assertNotNull(d.nodeContaining("sensors/59 ·")).boundsInRoot.center
+        val list = assertNotNull(
+            d.nodes().lastOrNull { it.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange) != null && it.boundsInRoot.contains(row) },
+            "the list",
+        )
+        assertNotNull(list.config.getOrNull(SemanticsActions.ScrollBy)?.action, "the list scrolls")(0f, 300f)
+        d.until("the list scrolls") { d.nodeContaining("sensors/60 ·") == null }
+        d.frames(60) // the scroll animates; let it settle
+        val reading = assertNotNull(d.nodes().firstOrNull { n -> n.texts().any { it.startsWith("sensors/5") } }, "a row in view")
+        val readingText = reading.texts().first { it.startsWith("sensors/5") }
+        val readingTop = reading.boundsInRoot.top
+        packets = packets + publish(61) + publish(62)
+        s.exchange.value = e.copy(mqtt = packets)
+        Snapshot.sendApplyNotifications()
+        d.until("the pill counts the new packets") { d.node("2 new") != null }
+        assertEquals(readingTop, assertNotNull(d.nodeContaining(readingText)).boundsInRoot.top, 0.5f, "the row being read holds still")
+        assertNull(d.nodeContaining("sensors/62 ·"), "the new packets are above, out of view")
+
+        // The pill goes back to the top, where the list follows the newest again.
+        d.click("2 new")
+        d.until("the list is back at the top") { d.nodeContaining("sensors/62 ·") != null }
+        d.until("the pill goes") { d.node("2 new") == null }
+        packets = packets + publish(63)
+        s.exchange.value = e.copy(mqtt = packets)
+        Snapshot.sendApplyNotifications()
+        d.until("the next packet shows on top") { d.nodeContaining("sensors/63 ·") != null }
+        assertNull(d.nodeContaining(" new"))
         d.scene.close()
     }
 
@@ -281,7 +334,7 @@ class NetworkFlowDetailTest {
         assertNull(d.node("Copy as cURL"), "cURL is for HTTP only")
         val copy = d.nodes().filter { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Copy as mosquitto_pub") == true }
         assertEquals(2, copy.size, "each PUBLISH has the copy")
-        d.click(copy.first().boundsInRoot.center)
+        d.click(copy.last().boundsInRoot.center)
         assertEquals(listOf(mosquittoPub(e, publishOut) to "Copied as mosquitto_pub"), s.copies.toList())
         val payloads = renders.filter { it.first in 1..64 }
         assertTrue(payloads.isNotEmpty() && payloads.none { it.second === ui }, "payloads are worked out off the UI thread: $payloads")
@@ -328,13 +381,13 @@ class NetworkFlowDetailTest {
             val d = s.scene
             d.until("the payloads show") { d.nodeContaining("""{"c":21.5,"rh":41}""") != null }
             d.frames(40)
-            val before = assertNotNull(d.node("PUBACK")).positionInRoot.y
+            val before = assertNotNull(d.node("SUBACK")).positionInRoot.y
             d.click(assertNotNull(d.nodeContaining("""{"c":21.5,"rh":41}""")).boundsInRoot.center)
             // The payload is rendered off the UI thread, then the row opens: sample until it has settled.
             val ys = ArrayList<Float>()
             repeat(120) {
                 d.frame()
-                ys += assertNotNull(d.node("PUBACK")).positionInRoot.y
+                ys += assertNotNull(d.node("SUBACK")).positionInRoot.y
                 if (it % 10 == 0) Thread.sleep(5)
             }
             val settled = ys.last()

@@ -1280,6 +1280,8 @@ fun MirrorWindow(
                     }
                 }
                 SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 80.dp, bottom = 44.dp))
+                // An AI agent's "Let <tool> control capture?": in this window whatever tab is open, sheet or not.
+                quickActions.network?.let { com.programmersbox.scrcpyviewer.ui.mirror.network.AgentPromptDialog(it) }
             }
         }
     }
@@ -1689,6 +1691,8 @@ fun MirrorContent(
                 }
             }
         }
+        // While an AI agent controls or reads this phone's capture: who, and Take back. On any tab, sheet open or not.
+        network?.let { com.programmersbox.scrcpyviewer.ui.mirror.network.AgentWindowBanner(it) }
         HorizontalDivider(color = colors.outlineVariant)
         StatusLine(state, readouts)
     }

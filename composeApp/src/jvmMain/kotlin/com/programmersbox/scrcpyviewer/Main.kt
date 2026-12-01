@@ -120,6 +120,7 @@ import com.programmersbox.scrcpyviewer.ui.bugreport.isOpenReportKey
 import com.programmersbox.scrcpyviewer.ui.bugreport.takeBugReportInMainWindow
 import com.programmersbox.scrcpyviewer.ui.navigation.TopLevelRoute
 import com.programmersbox.scrcpyviewer.ui.tray.TrayBugReports
+import com.programmersbox.scrcpyviewer.agent.AgentServer
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.type
 import com.programmersbox.scrcpyviewer.ui.bugreport.RawTextWindow
@@ -133,6 +134,8 @@ fun main() {
     thread(name = "drag-cache-sweep", isDaemon = true) { DragCache().sweep() }
     val koin = startAppKoin()
     koin.get<ActionInbox>().start(koin.get<AppScope>())
+    // The AI agent server: listens while Settings › AI has it on (off by default), restarts when its settings change.
+    koin.get<AgentServer>().followSettings(koin.get<AppScope>())
     val appSettings = koin.get<AppSettings>()
     val mirrorController = koin.get<MirrorController>()
     val adbClient = koin.get<AdbClient>()
@@ -191,7 +194,7 @@ fun main() {
             AppShutdown(
                 mirrorController, exit = ::exitApplication, install = updateManager::installPending,
                 animateOut = quit::play, telemetry = telemetry, stopBugReports = bugReportJobs::shutdown,
-                captures = koin.get<CaptureRegistry>(),
+                captures = koin.get<CaptureRegistry>(), stopAgentServer = koin.get<AgentServer>()::stop,
             )
         }
         val shutdownState by shutdown.state.collectAsState()

@@ -69,6 +69,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import com.programmersbox.scrcpyviewer.capture.CompanionMismatch
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -92,7 +94,22 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandIn
+import androidx.compose.animation.shrinkOut
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import com.programmersbox.scrcpyviewer.agent.AgentLabels
+import kotlinx.coroutines.launch
 import com.programmersbox.scrcpyviewer.apps.DeviceApp
+import com.programmersbox.scrcpyviewer.ui.common.resizing
+import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.capture.protocol.CaptureMode
 import com.programmersbox.scrcpyviewer.ui.common.AdaptiveSegmentedButtons
 import com.programmersbox.scrcpyviewer.ui.common.ControlSize
@@ -181,7 +198,7 @@ internal fun CaptureBar(
                     enter = if (motion) fadeIn(tween(200)) + scaleIn(tween(280), initialScale = 0.8f) + expandHorizontally(layoutSpring(), expandFrom = Alignment.Start) else EnterTransition.None,
                     exit = if (motion) fadeOut(tween(120)) + scaleOut(tween(200), targetScale = 0.8f) + shrinkHorizontally(layoutSpring(), shrinkTowards = Alignment.Start) else ExitTransition.None,
                 ) {
-                    WholePhoneChip()
+                    WholePhoneChip(controller.agentsHoldingAll)
                 }
                 if (!compact) HttpsChip(controller.httpsMode(view))
             }
@@ -219,10 +236,13 @@ private val MODE_OPTIONS = listOf(
     SegmentOption(CaptureMode.All, "All apps", Icons.Filled.Apps),
 )
 
-/** "Whole phone": every app's traffic goes through this computer while All apps is on. */
+/**
+ * "Whole phone": every app's traffic goes through this computer while All apps is on; "Whole phone · <tool>" while an
+ * AI agent ([holders], tool ids) holds it.
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun WholePhoneChip() {
+private fun WholePhoneChip(holders: List<String>) {
     val p = netPalette()
     val colors = MaterialTheme.colorScheme
     TooltipArea(
@@ -238,15 +258,22 @@ private fun WholePhoneChip() {
         tooltipPlacement = TooltipPlacement.ComponentRect(anchor = Alignment.BottomStart, alignment = Alignment.BottomEnd, offset = DpOffset(0.dp, 4.dp)),
     ) {
         Row(
-            Modifier.background(p.warnContainer, RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 3.dp),
+            Modifier.widthIn(max = WHOLE_PHONE_MAX).background(p.warnContainer, RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Icon(Icons.Filled.Warning, contentDescription = null, Modifier.size(12.dp), tint = p.onWarnContainer)
-            Text("Whole phone", style = MaterialTheme.typography.labelSmall, color = p.onWarnContainer, maxLines = 1, softWrap = false)
+            // Agents' names make it long: it ends in … rather than leave a narrow window.
+            Text(
+                wholePhoneLabel(holders), Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelSmall,
+                color = p.onWarnContainer, maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
         }
     }
 }
+
+/** The Whole phone chip's widest: room for "Whole phone · " and one agent's name; longer lists end in …. */
+private val WHOLE_PHONE_MAX = 220.dp
 
 /** The app picker never gets narrower than this; the Watching button wraps under it first. */
 private val PICKER_MIN = 140.dp
@@ -278,7 +305,9 @@ private fun WatchPicker(controller: NetworkController, view: NetworkView, motion
  */
 @Composable
 internal fun SharedUidNote(controller: NetworkController, app: DeviceApp?, motion: Boolean) {
-    val count = app?.let { controller.sharedUidCount(it.packageName) } ?: 0
+    // Worked out again only when the app or the phone's uid map changes, not on every recomposition.
+    val pkg = app?.packageName
+    val count by remember(controller, pkg) { derivedStateOf { pkg?.let(controller::sharedUidCount) ?: 0 } }
     PickerNote(if (count > 0) sharedUidText(count) else null, motion)
 }
 
@@ -492,15 +521,28 @@ private fun KindMenu(view: NetworkView, motion: Boolean) {
     }
 }
 
+/** The banner's sentence when the phone's companion is of a newer release than this app. */
+internal const val COMPANION_NEWER_TEXT =
+    "The capture app on the phone is newer than Scrcpy Vwr. Update Scrcpy Vwr, or reinstall the capture app to match."
+
+/** The banner's sentence when the companion's release can't be compared with this app's. */
+internal const val COMPANION_UNMATCHED_TEXT = "The capture app on the phone doesn't match this Scrcpy Vwr. Reinstall it to match."
+
 /**
- * "Update the companion": the phone's companion is of another release than this app. Reinstall asks first (the same
- * confirm as the setup's Reinstall). Folds in and out with [layoutSpring].
+ * Shown while the phone's companion is of another release ([mismatch]): "Update the companion" (older), "Update
+ * Scrcpy Vwr" (newer), or a neutral "Reinstall the capture app" when the versions can't be compared. Reinstall asks
+ * first. Folds in and out with [layoutSpring]; the wording cross-fades when it changes while shown.
  */
 @Composable
-internal fun UpdateCompanionBanner(visible: Boolean, motion: Boolean, onReinstall: () -> Unit) {
+internal fun UpdateCompanionBanner(mismatch: CompanionMismatch?, motion: Boolean, onReinstall: () -> Unit) {
     val p = netPalette()
+    // A plain holder (read and written in composition only), kept while the banner folds away so its last words
+    // leave with it.
+    val last = remember { arrayOf(mismatch ?: CompanionMismatch.Older) }
+    if (mismatch != null) last[0] = mismatch
+    val shown = last[0]
     AnimatedVisibility(
-        visible,
+        mismatch != null,
         enter = if (motion) expandVertically(layoutSpring()) + fadeIn(tween(200)) else EnterTransition.None,
         exit = if (motion) shrinkVertically(layoutSpring()) + fadeOut(tween(120)) else ExitTransition.None,
     ) {
@@ -508,9 +550,23 @@ internal fun UpdateCompanionBanner(visible: Boolean, motion: Boolean, onReinstal
             Modifier.fillMaxWidth().background(p.warnContainer).padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.weight(1f)) {
-                Text("Update the companion", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = p.onWarnContainer)
-                Text("The companion app on the phone is from another release of Scrcpy Vwr.", style = MaterialTheme.typography.bodySmall, color = p.onWarnContainer)
+            AnimatedContent(
+                shown,
+                Modifier.weight(1f),
+                transitionSpec = {
+                    if (motion) (fadeIn(tween(200)) togetherWith fadeOut(tween(120))).using(SizeTransform { _, _ -> layoutSpring() })
+                    else (fadeIn(snap()) togetherWith fadeOut(snap())).using(SizeTransform { _, _ -> snap() })
+                },
+            ) { m ->
+                Column(Modifier.fillMaxWidth()) {
+                    val (title, text) = when (m) {
+                        CompanionMismatch.Older -> "Update the companion" to "The companion app on the phone is from an older release of Scrcpy Vwr."
+                        CompanionMismatch.Newer -> "Update Scrcpy Vwr" to COMPANION_NEWER_TEXT
+                        CompanionMismatch.Unknown -> "Reinstall the capture app" to COMPANION_UNMATCHED_TEXT
+                    }
+                    Text(title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = p.onWarnContainer)
+                    Text(text, style = MaterialTheme.typography.bodySmall, color = p.onWarnContainer)
+                }
             }
             TextButton(onClick = onReinstall) { Text("Reinstall") }
         }
@@ -583,4 +639,194 @@ internal fun PanelToast(message: String?, motion: Boolean, modifier: Modifier = 
             )
         }
     }
+}
+
+/** The Whole phone chip's words: "Whole phone", or "Whole phone · Claude Code" while agents ([holders]) hold All apps. */
+internal fun wholePhoneLabel(holders: List<String>): String =
+    if (holders.isEmpty()) "Whole phone" else "Whole phone · " + holders.joinToString(", ") { AgentLabels.label(it) }
+
+/** What the agent banner says: [tool] (an id) is the one named, and Take back takes it back. */
+internal data class AgentBannerText(val tool: String, val label: String, val rest: String)
+
+/**
+ * The agent banner's words. [recent]: the tools that called in the last 30 s, latest last; [granted]: the tools holding
+ * an Ask me grant on this window. The tool named is the latest recent one that watches something, else any watching
+ * tool, else the latest reader, else a granted tool: "<tool> started watching <app>" (its newest app, or every app while
+ * it holds All apps), "<tool> is reading captures" or "<tool> can control capture"; then "· N agents reading" (the
+ * recent tools; left out when none, or for one reader alone). Null when no tool is recent, watching or granted.
+ */
+internal fun agentBannerText(
+    recent: List<String>,
+    granted: List<String>,
+    agentApps: Map<String, Set<String>>,
+    holdingAll: List<String>,
+    appLabel: (String) -> String,
+): AgentBannerText? {
+    fun watches(t: String) = t in holdingAll || agentApps[t].orEmpty().isNotEmpty()
+    val watching = holdingAll + agentApps.filterValues { it.isNotEmpty() }.keys
+    val tool = recent.lastOrNull(::watches) ?: watching.lastOrNull() ?: recent.lastOrNull() ?: granted.lastOrNull()
+        ?: return null
+    val what = when {
+        tool in holdingAll -> "started watching every app"
+        agentApps[tool].orEmpty().isNotEmpty() -> "started watching ${appLabel(agentApps.getValue(tool).last())}"
+        tool in recent -> "is reading captures"
+        else -> "can control capture"
+    }
+    val n = recent.size
+    val rest = when {
+        n == 0 || (n == 1 && what == "is reading captures") -> what
+        n == 1 -> "$what · 1 agent reading"
+        else -> "$what · $n agents reading"
+    }
+    return AgentBannerText(tool, AgentLabels.label(tool), rest)
+}
+
+/**
+ * The mirror window's agent strip, over its status line, whatever sheet tab shows and with the sheet closed: "<tool>
+ * started watching <app> · N agents reading" with Take back. It stays while an AI agent controls this phone (holds an
+ * Ask me grant, watches apps or holds All apps) or read or controlled its capture in the last 30 s
+ * ([NetworkController.agentRecent]). Take back ends that tool's grant and its watch list
+ * ([NetworkController.takeBackAgent]). Folds in and out with [layoutSpring]; under reduce motion it fades in place.
+ */
+@Composable
+fun AgentWindowBanner(controller: NetworkController) {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    AgentBanner(controller, !LocalReduceMotion.current) { tool -> scope.launch { controller.takeBackAgent(tool) } }
+}
+
+@Composable
+internal fun AgentBanner(controller: NetworkController, motion: Boolean, onTakeBack: (String) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val agentApps by controller.agentApps.collectAsState()
+    val text = agentBannerText(controller.agentRecent, controller.agentsGranted, agentApps, controller.agentsHoldingAll, controller::appLabel)
+    // Kept while the banner folds away, so it leaves with its words.
+    val last = remember { arrayOf<AgentBannerText?>(null) }
+    if (text != null) last[0] = text
+    AnimatedVisibility(
+        text != null,
+        enter = if (motion) expandVertically(layoutSpring()) + fadeIn(tween(200)) else fadeIn(tween(150)),
+        exit = if (motion) shrinkVertically(layoutSpring()) + fadeOut(tween(120)) else fadeOut(tween(120)),
+    ) {
+        val shown = last[0] ?: return@AnimatedVisibility
+        Row(
+            Modifier.fillMaxWidth().background(colors.tertiaryContainer).padding(start = 16.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Filled.AutoAwesome, contentDescription = null, Modifier.size(16.dp), tint = colors.onTertiaryContainer)
+            Spacer(Modifier.width(10.dp))
+            Text(
+                buildAnnotatedString {
+                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(shown.label) }
+                    append(" ")
+                    append(shown.rest)
+                },
+                Modifier.weight(1f).padding(vertical = 4.dp),
+                style = MaterialTheme.typography.labelMedium, color = colors.onTertiaryContainer,
+                maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+            TextButton(onClick = { onTakeBack(shown.tool) }) { Text("Take back") }
+        }
+    }
+}
+
+/** One item of the agent chip row: a tool's "<tool> is watching:" (no [pkg]) or one of its apps. */
+private data class AgentChipKey(val tool: String, val pkg: String?)
+
+/**
+ * "<tool> is watching: <app> ×" for each AI agent's watch list ([NetworkController.agentApps]); × ([onRemove]) takes
+ * that app off the tool's list. The row wraps at narrow widths; chips fade and grow in and out, the row's height
+ * following them (not a window drag, which it follows at once). Under reduce motion they fade.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun AgentChips(controller: NetworkController, width: Dp, motion: Boolean, onRemove: (tool: String, pkg: String) -> Unit) {
+    val agentApps by controller.agentApps.collectAsState()
+    val keys = agentApps.flatMap { (tool, apps) ->
+        if (apps.isEmpty()) emptyList() else listOf(AgentChipKey(tool, null)) + apps.map { AgentChipKey(tool, it) }
+    }
+    val items = rememberLeaving(keys)
+    val dragging = resizing(width)
+    AnimatedVisibility(
+        keys.isNotEmpty(),
+        enter = if (motion) expandVertically(layoutSpring()) + fadeIn(tween(200)) else fadeIn(tween(150)),
+        exit = if (motion) shrinkVertically(layoutSpring()) + fadeOut(tween(120)) else fadeOut(tween(120)),
+    ) {
+        FlowRow(
+            Modifier.fillMaxWidth()
+                .then(if (motion && !dragging) Modifier.animateContentSize(layoutSpring()) else Modifier)
+                .padding(start = 12.dp, end = 12.dp, bottom = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            for ((key, state) in items) {
+                androidx.compose.runtime.key(key) {
+                    AnimatedVisibility(
+                        state,
+                        enter = if (motion) fadeIn(tween(200)) + expandIn(layoutSpring(), expandFrom = Alignment.CenterStart) else fadeIn(tween(150)),
+                        exit = if (motion) fadeOut(tween(120)) + shrinkOut(layoutSpring(), shrinkTowards = Alignment.CenterStart) else fadeOut(tween(120)),
+                    ) {
+                        val label = AgentLabels.label(key.tool)
+                        if (key.pkg == null) {
+                            Text(
+                                "$label is watching:", Modifier.padding(vertical = 4.dp),
+                                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1, softWrap = false,
+                            )
+                        } else {
+                            AgentAppChip(label, controller.appLabel(key.pkg)) { onRemove(key.tool, key.pkg) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** One app an agent watches, with × to stop it. */
+@Composable
+private fun AgentAppChip(tool: String, app: String, onRemove: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier.height(28.dp).background(colors.tertiaryContainer, RoundedCornerShape(8.dp)).padding(start = 10.dp, end = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            app, Modifier.widthIn(max = 220.dp), style = MaterialTheme.typography.labelMedium, color = colors.onTertiaryContainer,
+            maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+        )
+        IconButton(onClick = onRemove, Modifier.size(24.dp)) {
+            Icon(Icons.Filled.Close, contentDescription = "Stop $tool watching $app", Modifier.size(14.dp), tint = colors.onTertiaryContainer)
+        }
+    }
+}
+
+/**
+ * [current] plus the items that just left it, each with its visibility: a new item grows in (an item there on the
+ * first composition starts shown), a removed one stays, hidden, until its exit animation ends. Order: [current]'s,
+ * a leaving item keeping its place.
+ */
+@Composable
+private fun <K> rememberLeaving(current: List<K>): List<Pair<K, MutableTransitionState<Boolean>>> {
+    val states = remember { HashMap<K, MutableTransitionState<Boolean>>() }
+    val order = remember { mutableListOf<K>() }
+    val first = remember { booleanArrayOf(true) }
+    // Reading currentState here recomposes once an exit ends, dropping the item then.
+    order.removeAll { k ->
+        val st = states.getValue(k)
+        (k !in current && !st.currentState && !st.targetState && st.isIdle).also { gone -> if (gone) states.remove(k) }
+    }
+    current.forEachIndexed { i, k ->
+        if (k !in states) {
+            states[k] = MutableTransitionState(first[0]).apply { targetState = true }
+            val after = if (i == 0) -1 else order.indexOf(current[i - 1])
+            order.add(after + 1, k)
+        }
+    }
+    first[0] = false
+    val shown = order.map { it to states.getValue(it) }
+    SideEffect {
+        for ((k, st) in shown) st.targetState = k in current
+    }
+    return shown
 }

@@ -166,7 +166,7 @@ sealed class TelemetryEvent(val name: String) {
         override fun props() = mapOf("rooted" to rooted, "apps_watched" to bucket(appsWatched.toLong(), APP_COUNT_EDGES))
     }
 
-    /** [reason]: user, window_closed, app_quit, disconnected, phone or error. */
+    /** [reason]: user, window_closed, app_quit, disconnected, phone, error, autostart or agent. */
     data class NetworkCaptureStopped(val minutes: Long, val reason: String) : TelemetryEvent("network_capture_stopped") {
         override fun props() = mapOf("minutes" to bucket(minutes, MINUTE_EDGES), "reason" to reason.snakeCase())
     }

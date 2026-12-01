@@ -73,10 +73,17 @@ internal class FakeDevice(private val fixtureDir: Path, vararg schema: String) :
     }
 }
 
-internal class FakeProbe(private val detected: RootState, private val asked: Pair<RootState, SuStyle?> = RootState.Denied to null) :
-    RootProbe(ShellRunner(NO_ADB, "s")) {
+/** [gate], when given, holds [detect] until it completes: root stays Unknown until then. */
+internal class FakeProbe(
+    private val detected: RootState,
+    private val asked: Pair<RootState, SuStyle?> = RootState.Denied to null,
+    private val gate: kotlinx.coroutines.CompletableDeferred<Unit>? = null,
+) : RootProbe(ShellRunner(NO_ADB, "s")) {
     var asks = 0
-    override suspend fun detect() = detected
+    override suspend fun detect(): RootState {
+        gate?.await()
+        return detected
+    }
     override suspend fun ask(): Pair<RootState, SuStyle?> {
         asks++
         return asked

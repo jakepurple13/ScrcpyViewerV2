@@ -1185,6 +1185,55 @@ class NarrowWidthsTest {
         }
     }
 
+    // Settings › AI: agent access turned on, with tools connected, a secret name of the user's and some activity.
+
+    @Test
+    fun `Settings - AI agent access at every window width`() {
+        val agent = com.programmersbox.scrcpyviewer.agent.AgentSettings(
+            enabled = true, key = "sv_abcdefghijklmnopqrstuvwxyz3f9a", extraSecretNames = listOf("X-Api-Key"),
+        )
+        val state = SettingsUiState(
+            settings = Settings(agent = agent),
+            agent = AgentUiState(
+                server = com.programmersbox.scrcpyviewer.agent.ServerState.Listening(50000, fellBack = true),
+                sessions = listOf(com.programmersbox.scrcpyviewer.agent.AgentSession("1", "claude-code", java.time.Instant.now(), java.time.Instant.now())),
+                activity = listOf(
+                    com.programmersbox.scrcpyviewer.agent.ActivityEvent(java.time.Instant.now(), "claude-code", "list_requests", "com.example.shop → 2 requests", false),
+                    com.programmersbox.scrcpyviewer.agent.ActivityEvent(java.time.Instant.now(), null, "auth", "Refused (wrong key)", true, count = 3),
+                ),
+                snippet = "{}",
+            ),
+        )
+        for (window in windows) onEdt {
+            val content = window - RAIL
+            val info = object : WindowInfo {
+                override val isWindowFocused = true
+                override val containerSize get() = IntSize(window, 5000)
+            }
+            // Tall enough that the whole section is on screen without scrolling.
+            val d = SceneDriver(ImageComposeScene(1280, 5000, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                        Surface {
+                            Box(Modifier.width(content.dp).height(5000.dp)) {
+                                SettingsContent(state, UpdateUiState(), SettingsNav(selected = SettingsCategoryId.Ai), SettingsActions())
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                check(d, AGENT_ACCESS_TITLE, content, "AI at $window")
+                for (label in listOf("Add to an AI tool…", "Apply", "New key", "Disconnect all", "Tools set up for 47321 need Update.")) {
+                    d.assertPrimary(label, content, "AI at $window")
+                }
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
     // The nav rail.
 
     private fun railTexts(window: Int): List<String> {

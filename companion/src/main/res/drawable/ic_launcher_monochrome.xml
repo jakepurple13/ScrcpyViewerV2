@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Themed-icon layer: the foreground's phones in one color, the front phone's screen cut out. -->
+<!--
+  Themed-icon layer: the foreground's phones in one color, the front phone's screen cut out. The back phone's outline
+  is open where it passes behind the front phone: drawn whole, it showed through the cut-out screen. Both ends sit
+  under the front phone's opaque frame, so the butt caps stay hidden.
+-->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
@@ -12,7 +16,7 @@
         android:scaleY="0.75"
         android:translateY="4">
         <path
-            android:pathData="M234,128 H324 A30,30 0 0 1 354,158 V368 A30,30 0 0 1 324,398 H234 A30,30 0 0 1 204,368 V158 A30,30 0 0 1 234,128 Z"
+            android:pathData="M300,128 H324 A30,30 0 0 1 354,158 V368 A30,30 0 0 1 324,398 H234 A30,30 0 0 1 204,368 V360"
             android:strokeWidth="14"
             android:strokeColor="#FFFFFFFF"
             android:strokeAlpha="0.55" />

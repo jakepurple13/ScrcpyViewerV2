@@ -31,7 +31,20 @@ class AiSkillTest {
         assertTrue(rendered.startsWith("---\nname: scrcpy-vwr-actions\n"))
         val frontmatter = rendered.substringAfter("---\n").substringBefore("\n---\n")
         assertTrue(frontmatter.lines().any { it.startsWith("description: ") })
-        assertTrue("scrcpy-vwr-skill-version: 1" in frontmatter)
+        assertTrue("scrcpy-vwr-skill-version: 2" in frontmatter)
+        assertTrue("network" in frontmatter.lines().first { it.startsWith("description: ") })
+    }
+
+    @Test
+    fun `network section names every agent tool and the permission model`() {
+        val section = rendered.substringAfter("## Debug network requests")
+        assertTrue(section != rendered, "section missing")
+        listOf(
+            "list_devices", "capture_status", "apps_seen", "list_requests", "get_request", "wait_for_request",
+            "export_curl", "export_mosquitto_pub", "start_capture", "stop_capture", "set_apps", "set_mode",
+            "clear_capture", "save_har",
+        ).forEach { assertTrue("`$it`" in section, it) }
+        listOf("Off", "Ask me", "Allow", "mirror window", "Never install", "masked").forEach { assertTrue(it in section, it) }
     }
 
     @Test

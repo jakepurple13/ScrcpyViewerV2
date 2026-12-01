@@ -1,11 +1,22 @@
 package com.programmersbox.scrcpyviewer.di
 
+import com.programmersbox.scrcpyviewer.APP_VERSION
 import com.programmersbox.scrcpyviewer.AppDataDir
 import com.programmersbox.scrcpyviewer.Os
 import com.programmersbox.scrcpyviewer.actions.ActionInbox
 import com.programmersbox.scrcpyviewer.actions.ActionStore
+import com.programmersbox.scrcpyviewer.actions.AgentConfigInstaller
 import com.programmersbox.scrcpyviewer.actions.AiSkillInstaller
 import com.programmersbox.scrcpyviewer.adb.AdbClient
+import com.programmersbox.scrcpyviewer.agent.AgentActivity
+import com.programmersbox.scrcpyviewer.agent.AgentServer
+import com.programmersbox.scrcpyviewer.agent.AgentAccess
+import com.programmersbox.scrcpyviewer.agent.AgentToolConfigs
+import com.programmersbox.scrcpyviewer.agent.AppAgentAccess
+import com.programmersbox.scrcpyviewer.agent.AgentCaptures
+import com.programmersbox.scrcpyviewer.agent.AgentTools
+import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl
+import com.programmersbox.scrcpyviewer.agent.PermissionGate
 import com.programmersbox.scrcpyviewer.adb.DeviceTracker
 import com.programmersbox.scrcpyviewer.adb.DnsSdDiscovery
 import com.programmersbox.scrcpyviewer.adb.WirelessAdb
@@ -93,7 +104,7 @@ fun interface AdbClientFactory {
 class AppScope : CoroutineScope by CoroutineScope(SupervisorJob() + Dispatchers.Default + CrashCapture.coroutineExceptionHandler)
 
 /** Discovery root: the modules below, plus the `@KoinViewModel`s and `@Singleton`s under `ui`. */
-@Module(includes = [StorageModule::class, AdbModule::class, MirrorModule::class, UpdateModule::class])
+@Module(includes = [StorageModule::class, AdbModule::class, MirrorModule::class, UpdateModule::class, AgentModule::class])
 @Configuration
 @ComponentScan("com.programmersbox.scrcpyviewer.ui")
 class AppModule
@@ -365,6 +376,57 @@ class UpdateModule {
     private companion object {
         const val LEGACY_UPDATES_DIR = "updates"
     }
+}
+
+/** The local MCP server AI agents connect to (Settings › AI), and what they did. */
+@Module
+class AgentModule {
+    /** In memory only: cleared on quit. */
+    @Singleton
+    fun agentActivity(): AgentActivity = AgentActivity()
+
+    /** What agents read of the captures. */
+    @Singleton
+    fun agentCaptures(registry: CaptureRegistry, tracker: DeviceTracker, settings: AppSettings): AgentCaptures =
+        AgentCaptures(registry, { tracker.devices.value }, { settings.settings.value.agent }, Dispatchers.IO)
+
+    /** Off / Ask me / Allow for agent control; the mirror window's banner takes grants back through it. */
+    @Singleton
+    fun permissionGate(registry: CaptureRegistry, settings: AppSettings): PermissionGate =
+        PermissionGate({ settings.settings.value.agent }, registry)
+
+    @Singleton
+    fun agentTools(captures: AgentCaptures, gate: PermissionGate, registry: CaptureRegistry, settings: AppSettings): AgentTools =
+        AgentToolsImpl(captures, gate, registry, { settings.settings.value.agent }, APP_VERSION)
+
+    /** Connect a tool: writes the server into each AI tool's user settings under the home folder. */
+    @Singleton
+    fun agentToolConfigs(): AgentToolConfigs = AgentConfigInstaller(
+        Path.of(System.getProperty("user.home")),
+        codexHome = System.getenv("CODEX_HOME")?.takeIf { it.isNotBlank() }?.let { Path.of(it) },
+    )
+
+    /** What Settings › AI shows of the agent server. */
+    @Singleton
+    fun agentAccess(server: AgentServer, activity: AgentActivity, configs: AgentToolConfigs): AgentAccess =
+        AppAgentAccess(server, activity, configs)
+
+    /** Follows Settings › AI once `main()` calls [AgentServer.followSettings]; stopped by the app's shutdown. */
+    @Singleton
+    fun agentServer(
+        settings: AppSettings,
+        tools: AgentTools,
+        activity: AgentActivity,
+        scope: AppScope,
+        registry: CaptureRegistry,
+    ): AgentServer =
+        AgentServer(
+            settings = settings.settings.map { it.agent }.stateIn(scope, SharingStarted.Eagerly, settings.settings.value.agent),
+            tools = tools,
+            activity = activity,
+            appVersion = APP_VERSION,
+            toolsInUse = registry::agentToolsInUse,
+        )
 }
 
 /** Where Nucleus keeps the last downloaded installer, the base for the next differential download. */

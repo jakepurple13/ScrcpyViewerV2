@@ -1,6 +1,7 @@
 package com.programmersbox.scrcpyviewer.state
 
 import com.programmersbox.scrcpyviewer.Os
+import com.programmersbox.scrcpyviewer.agent.AgentSettings
 import com.programmersbox.scrcpyviewer.ui.devices.info.DetailTab
 import com.programmersbox.scrcpyviewer.ui.theme.AppTheme
 import com.programmersbox.scrcpyviewer.ui.theme.CustomNeon
@@ -106,6 +107,8 @@ data class Settings(
     val privacyPromptSeen: Boolean = false,
     /** Bug report files opened last (absolute paths), newest first, at most 10. */
     val recentBugReports: List<String> = emptyList(),
+    /** The AI agent (MCP server) settings; defaults when absent from older files. */
+    val agent: AgentSettings = AgentSettings(),
     /** Soft wrap for log lines: shared by the live Logcat tab, a bug report's Logcat and its Kernel log. */
     val logcatWrap: Boolean = false,
 )
@@ -132,7 +135,8 @@ internal fun defaultCaptureDir(): String {
 
 /** App settings persisted to [file] (`settings.json`); defaults when the file is missing or corrupt. */
 class AppSettings(file: Path) {
-    private val store = JsonFile(file, Settings.serializer()) { Settings() }
+    // Owner-only: it holds the AI access key.
+    private val store = JsonFile(file, Settings.serializer(), ownerOnly = true) { Settings() }
     private val lock = Any()
 
     /** True when `settings.json` did not exist when this was created: the app's first launch on this machine. */
@@ -140,7 +144,7 @@ class AppSettings(file: Path) {
 
     // No file yet means a first launch: show the guide. Not persisted until the guide closes.
     private val _settings = MutableStateFlow(
-        if (!firstLaunch) store.load() else store.load().copy(onboardingSeen = false),
+        store.load().let { l -> l.copy(agent = l.agent.normalized()) }.let { if (!firstLaunch) it else it.copy(onboardingSeen = false) },
     )
 
     val settings: StateFlow<Settings> get() = _settings

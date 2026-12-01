@@ -12,6 +12,7 @@ import com.programmersbox.scrcpyviewer.capture.protocol.Destination
 import com.programmersbox.scrcpyviewer.capture.protocol.Proto
 import com.programmersbox.scrcpyviewer.capture.protocol.RelayAck
 import com.programmersbox.scrcpyviewer.capture.protocol.RelayHeaderV3
+import com.programmersbox.scrcpyviewer.capture.protocol.StatusReason
 import com.programmersbox.scrcpyviewer.capture.protocol.UidReason
 import com.programmersbox.scrcpyviewer.capture.protocol.readRelayAck
 import com.programmersbox.scrcpyviewer.capture.protocol.readControl
@@ -38,6 +39,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class CaptureSessionTest {
@@ -118,6 +120,7 @@ class CaptureSessionTest {
         blockQuic: () -> Boolean = { true },
         ipv6Upstream: () -> Boolean = { false },
         debounceMs: Long = 500,
+        refusalSink: (String) -> Unit = {},
     ): CaptureSession {
         val runner = FakeShell(log) { cmd ->
             when {
@@ -138,6 +141,7 @@ class CaptureSessionTest {
             blockQuic = blockQuic,
             ipv6Upstream = ipv6Upstream,
             debounceMs = debounceMs,
+            refusalSink = refusalSink,
             // The test origins listen on loopback.
             upstreamPolicy = UpstreamPolicy.AllowAll,
         ).also { closers += AutoCloseable { runBlocking { it.stop() } } }
@@ -283,6 +287,31 @@ class CaptureSessionTest {
         assertIs<SessionState.Failed>(failed)
         assertTrue("VPN" in failed.message, failed.message)
         waitFor("reverse removed") { log.lines.any { it.startsWith("adb -s R5CX reverse --remove tcp:8898") } }
+    }
+
+    @Test
+    fun aHungTunnelSaysTheCaptureAppStopped() {
+        val companion = FakeCompanion()
+        val session = session(companion)
+        runBlocking { session.start(setOf("com.android.chrome"), "Mac") }
+        session.awaitState { it is SessionState.Watching }
+        companion.send(
+            ControlMessage.Status("Error", listOf("com.android.chrome"), emptyMap(), reason = StatusReason.TUNNEL_STOP_TIMEOUT),
+        )
+        val failed = assertIs<SessionState.Failed>(session.awaitState { it is SessionState.Failed })
+        assertTrue(failed.message.startsWith("The capture app stopped"), failed.message)
+    }
+
+    @Test
+    fun aTunnelThatWouldNotStartSaysSo() {
+        val companion = FakeCompanion(onStart = {
+            ControlMessage.Status("Error", it.packages, emptyMap(), reason = StatusReason.TUNNEL_START_TIMEOUT)
+        })
+        val session = session(companion)
+        runBlocking { session.start(setOf("com.android.chrome"), "Mac") }
+        val failed = assertIs<SessionState.Failed>(session.awaitState { it is SessionState.Failed })
+        assertEquals(CaptureSession.TUNNEL_START_TIMEOUT, failed.message)
+        assertTrue("didn't start" in failed.message, failed.message)
     }
 
     @Test
@@ -468,16 +497,18 @@ class CaptureSessionTest {
         Thread.sleep(200)
         assertTrue(exchanges.isEmpty(), "never reaches the proxy: ${exchanges.values}")
         waitFor("refused counted") { session.refused.value == 1 }
-        assertEquals(false, session.companionOutdated.value)
+        assertNull(session.companionMismatch.value)
     }
 
     @Test
-    fun anOldRelayVersionAsksToUpdateTheCompanion() {
+    fun anOldRelayVersionDoesNotFlagTheCompanion() {
+        // Any app on the phone can reach the relay and write a version byte: only the companion's Hello (over the
+        // adb-only control socket) may raise "Update the companion".
         val companion = FakeCompanion()
         val session = session(companion)
         runBlocking { session.start(setOf("com.android.chrome"), "Mac") }
         session.awaitState { it is SessionState.Watching }
-        assertEquals(false, session.companionOutdated.value)
+        assertNull(session.companionMismatch.value)
         val app = Socket(loopback, session.relayPort!!).also { closers += it }
         app.soTimeout = 5_000
         java.io.DataOutputStream(app.getOutputStream()).apply {
@@ -489,7 +520,8 @@ class CaptureSessionTest {
             flush()
         }
         assertEquals(-1, runCatching { app.getInputStream().read() }.getOrDefault(-1), "closed")
-        waitFor("companion flagged outdated") { session.companionOutdated.value }
+        Thread.sleep(200)
+        assertNull(session.companionMismatch.value, "an unauthenticated header can't raise the banner")
         assertTrue(exchanges.isEmpty())
         assertEquals(0, session.refused.value, "an old companion isn't another app")
     }
@@ -499,7 +531,15 @@ class CaptureSessionTest {
         val session = session(FakeCompanion(version = "0.0.1"))
         runBlocking { session.start(setOf("com.android.chrome"), "Mac") }
         session.awaitState { it is SessionState.Watching }
-        assertTrue(session.companionOutdated.value)
+        assertEquals(CompanionMismatch.Older, session.companionMismatch.value)
+    }
+
+    @Test
+    fun aNewerCompanionSaysSoInsteadOfAskingToUpdateIt() {
+        val session = session(FakeCompanion(version = "999.0.0"))
+        runBlocking { session.start(setOf("com.android.chrome"), "Mac") }
+        session.awaitState { it is SessionState.Watching }
+        assertEquals(CompanionMismatch.Newer, session.companionMismatch.value)
     }
 
     @Test
@@ -507,7 +547,87 @@ class CaptureSessionTest {
         val session = session(FakeCompanion())
         runBlocking { session.start(setOf("com.android.chrome"), "Mac") }
         session.awaitState { it is SessionState.Watching }
-        assertEquals(false, session.companionOutdated.value)
+        assertNull(session.companionMismatch.value)
+    }
+
+    @Test
+    fun refusalLogsCoalesceToOnePerSecondPerReasonButCountExactly() {
+        var now = 0L
+        val logged = mutableListOf<String>()
+        val log = RefusalLog(clock = { now }, sink = { logged += it })
+        repeat(50) { log.refused("unwatched uid 10243") }
+        log.refused("a wrong relay token")
+        assertEquals(listOf("unwatched uid 10243", "a wrong relay token"), logged, "one line per reason within the second")
+        now = 999
+        log.refused("unwatched uid 10243")
+        assertEquals(2, logged.size)
+        now = 1_000
+        log.refused("unwatched uid 10243")
+        assertEquals("unwatched uid 10243 (and 50 more since the last line)", logged.last())
+        now = 2_500
+        log.refused("unwatched uid 10243")
+        assertEquals("unwatched uid 10243", logged.last(), "nothing held back this time")
+    }
+
+    @Test
+    fun refusalLogEvictsTheEldestAndKeepsHeldCounts() {
+        val now = 0L
+        val logged = mutableListOf<String>()
+        val log = RefusalLog(clock = { now }, maxReasons = 2, sink = { logged += it })
+        log.refused("a")
+        repeat(3) { log.refused("a") }
+        log.refused("b")
+        log.refused("b")
+        log.refused("c") // evicts "a", the eldest, logging what it held back
+        assertEquals(listOf("a", "b", "a (and 3 more since the last line)", "c"), logged)
+        log.refused("b")
+        assertEquals(4, logged.size, "b is still coalesced: eviction took only the eldest")
+        log.flush()
+        assertEquals("b (and 2 more since the last line)", logged.last(), "the run's end logs what was held back")
+        assertEquals(5, logged.size)
+    }
+
+    @Test
+    fun cyclingRelayVersionBytesStaysCoalesced() {
+        val lines = CopyOnWriteArrayList<String>()
+        val session = session(FakeCompanion(), refusalSink = { lines += it })
+        runBlocking { session.start(setOf("com.android.chrome"), "Mac") }
+        session.awaitState { it is SessionState.Watching }
+        for (version in 4..60) {
+            val app = Socket(loopback, session.relayPort!!).also { closers += it }
+            app.soTimeout = 5_000
+            java.io.DataOutputStream(app.getOutputStream()).apply {
+                write("SVR1".toByteArray(Charsets.US_ASCII))
+                writeByte(version)
+                flush()
+            }
+            runCatching { app.getInputStream().read() }
+        }
+        Thread.sleep(200)
+        val versionLines = lines.filter { it.startsWith(CaptureSession.UNSUPPORTED_RELAY_REFUSAL) }
+        assertEquals(1, versionLines.size, lines.toString())
+        assertTrue(lines.none { "version 4" in it || "version 60" in it }, "no line per version byte: $lines")
+    }
+
+    @Test
+    fun aRefusalFloodCountsEveryConnection() {
+        val companion = FakeCompanion()
+        val session = session(companion)
+        runBlocking { session.start(setOf("com.android.chrome"), "Mac") }
+        session.awaitState { it is SessionState.Watching }
+        repeat(20) { assertTrue(relayDrops(session.relayPort!!, RelayHeader(uid = -1, connId = it.toLong(), localPort = 40000, token = companion.token))) }
+        waitFor("every refusal counted") { session.refused.value == 20 }
+    }
+
+    @Test
+    fun companionMismatchComparesReleases() {
+        assertEquals(CompanionMismatch.Newer, companionMismatch("1.30.0", "1.29.4"))
+        assertEquals(CompanionMismatch.Older, companionMismatch("1.29.0", "1.29.4"))
+        assertNull(companionMismatch("1.29.4", "1.29.4"))
+        // A version we can't read or order gets the neutral "reinstall to match", not a guess.
+        assertEquals(CompanionMismatch.Unknown, companionMismatch("dev", "1.29.4"))
+        assertEquals(CompanionMismatch.Unknown, companionMismatch("1.29.4", "dev"))
+        assertEquals(CompanionMismatch.Unknown, companionMismatch("01.29.4", "1.29.4"))
     }
 
     @Test
@@ -744,5 +864,149 @@ class CaptureSessionTest {
         assertEquals(listOf(CaptureMode.All, CaptureMode.Picked), starts.map { it.mode })
         assertEquals(listOf("com.android.chrome"), starts.last().packages)
         assertEquals(starts.first().token, starts.last().token, "the same run keeps its token")
+    }
+
+    @Test
+    fun aFastPickedAllPickedSwitchKeepsFlowsOfTheAllWindowAnyApp() {
+        val (echo, _) = echoServer()
+        val startsSeen = AtomicInteger()
+        // The phone answers only the first Start by itself; the test plays its later statuses.
+        val companion = FakeCompanion(onStart = { s ->
+            if (startsSeen.incrementAndGet() == 1) ControlMessage.Status("Watching", s.packages, emptyMap(), mode = s.mode) else null
+        })
+        val session = session(companion, debounceMs = 50)
+        runBlocking { session.start(setOf("com.android.chrome"), "Mac") }
+        session.awaitState { it is SessionState.Watching }
+        fun starts() = companion.received.filterIsInstance<ControlMessage.Start>()
+        fun status(mode: CaptureMode) = ControlMessage.Status("Watching", listOf("com.android.chrome"), emptyMap(), mode = mode)
+        fun flowIsAnyApp(): Boolean {
+            val before = exchanges.size
+            val (app, ack) = relayV3(session.relayPort!!, v3Header(companion.token, 10243, echo))
+            assertEquals(RelayAck.Ok, ack)
+            app.getOutputStream().write(byteArrayOf(1))
+            assertEquals(1, app.getInputStream().read())
+            app.close()
+            waitFor("flow recorded") { exchanges.size > before }
+            return exchanges.values.maxBy { it.id }.anyApp
+        }
+
+        session.setMode(CaptureMode.All)
+        waitFor("the All start") { starts().size == 2 }
+        // A Picked status the phone sent before it applied the All Start.
+        companion.send(status(CaptureMode.Picked))
+        session.setMode(CaptureMode.Picked)
+        waitFor("the Picked start") { starts().size == 3 }
+        Thread.sleep(200)
+        assertTrue(flowIsAnyApp(), "the phone may still tunnel every app")
+
+        companion.send(status(CaptureMode.All))
+        Thread.sleep(200)
+        assertTrue(flowIsAnyApp(), "the phone applied the All Start, not yet the Picked one")
+
+        companion.send(status(CaptureMode.Picked))
+        Thread.sleep(200)
+        assertFalse(flowIsAnyApp(), "the phone applied the Picked Start")
+    }
+
+    @Test
+    fun repeatedStaleAllStatusesKeepTheSecondAllWindowAnyApp() {
+        val (echo, _) = echoServer()
+        val startsSeen = AtomicInteger()
+        val companion = FakeCompanion(onStart = { s ->
+            if (startsSeen.incrementAndGet() == 1) {
+                ControlMessage.Status("Watching", s.packages, emptyMap(), mode = s.mode, seq = s.seq)
+            } else {
+                null
+            }
+        })
+        val session = session(companion, debounceMs = 50)
+        runBlocking { session.start(setOf("com.android.chrome"), "Mac", RootAccess.None, CaptureMode.All) }
+        session.awaitState { it is SessionState.Watching }
+        fun starts() = companion.received.filterIsInstance<ControlMessage.Start>()
+        fun status(mode: CaptureMode, seq: Long?) =
+            ControlMessage.Status("Watching", listOf("com.android.chrome"), emptyMap(), mode = mode, seq = seq)
+        fun flowIsAnyApp(): Boolean {
+            val before = exchanges.size
+            val (app, ack) = relayV3(session.relayPort!!, v3Header(companion.token, 10243, echo))
+            assertEquals(RelayAck.Ok, ack)
+            app.getOutputStream().write(byteArrayOf(1))
+            assertEquals(1, app.getInputStream().read())
+            app.close()
+            waitFor("flow recorded") { exchanges.size > before }
+            return exchanges.values.maxBy { it.id }.anyApp
+        }
+
+        val all1 = starts().single().seq
+        assertNotNull(all1)
+        session.setMode(CaptureMode.Picked)
+        waitFor("Picked#1") { starts().size == 2 }
+        session.setMode(CaptureMode.All)
+        waitFor("All#2") { starts().size == 3 }
+        // Count updates from All#1's window.
+        companion.send(status(CaptureMode.All, all1))
+        companion.send(status(CaptureMode.All, all1))
+        session.setMode(CaptureMode.Picked)
+        waitFor("Picked#2") { starts().size == 4 }
+        val (_, picked1, all2, picked2) = starts().map { it.seq!! }
+        assertTrue(all1 < picked1 && picked1 < all2 && all2 < picked2, "increasing seqs: ${starts().map { it.seq }}")
+        companion.send(status(CaptureMode.Picked, picked1))
+        Thread.sleep(200)
+        assertTrue(flowIsAnyApp(), "All#2 is not applied yet")
+        companion.send(status(CaptureMode.All, all2))
+        Thread.sleep(200)
+        assertTrue(flowIsAnyApp(), "All#2 applied, Picked#2 not yet")
+        companion.send(status(CaptureMode.Picked, picked2))
+        Thread.sleep(200)
+        assertFalse(flowIsAnyApp(), "Picked#2 applied")
+    }
+
+    @Test
+    fun aNewRunWithinTheWatchdogIsNotConfirmedByTheLastRunsSeq() {
+        val (echo, _) = echoServer()
+        val startsSeen = AtomicInteger()
+        // The phone answers the first Start of each run (Start #1 and #4) with its seq; the test plays the rest.
+        val companion = FakeCompanion(onStart = { s ->
+            if (startsSeen.incrementAndGet() in setOf(1, 4)) {
+                ControlMessage.Status("Watching", s.packages, emptyMap(), mode = s.mode, seq = s.seq)
+            } else {
+                null
+            }
+        })
+        fun starts() = companion.received.filterIsInstance<ControlMessage.Start>()
+
+        // Run 1 is an earlier desktop launch. The fake plays a phone that still watches under run 1's seq afterwards,
+        // as one does for up to 5 s when the run ends without Stop.
+        val first = session(companion, debounceMs = 50)
+        runBlocking { first.start(setOf("com.android.chrome"), "Mac") }
+        first.awaitState { it is SessionState.Watching }
+        first.setMode(CaptureMode.All)
+        waitFor("run 1's All") { starts().size == 2 }
+        first.setMode(CaptureMode.Picked)
+        waitFor("run 1's Picked") { starts().size == 3 }
+        val oldSeq = starts().last().seq!!
+        runBlocking { first.stop() }
+        first.awaitState { it is SessionState.Off }
+
+        // Run 2, a new desktop launch, within the watchdog.
+        val second = session(companion, debounceMs = 50)
+        runBlocking { second.start(setOf("com.android.chrome"), "Mac") }
+        second.awaitState { it is SessionState.Watching }
+        val runTwo = starts().drop(3)
+        assertTrue(runTwo.all { it.seq!! > oldSeq }, "run 2's seqs ${runTwo.map { it.seq }} stay above run 1's $oldSeq")
+        second.setMode(CaptureMode.All)
+        waitFor("run 2's All") { starts().size == 5 }
+        second.setMode(CaptureMode.Picked)
+        waitFor("run 2's Picked") { starts().size == 6 }
+        // A count change from the old run's Picked window: it must not confirm run 2's Picked.
+        companion.send(ControlMessage.Status("Watching", listOf("com.android.chrome"), mapOf("com.android.chrome" to 1), mode = CaptureMode.Picked, seq = oldSeq))
+        Thread.sleep(200)
+        val before = exchanges.size
+        val (app, ack) = relayV3(second.relayPort!!, v3Header(companion.token, 10243, echo))
+        assertEquals(RelayAck.Ok, ack)
+        app.getOutputStream().write(byteArrayOf(1))
+        assertEquals(1, app.getInputStream().read())
+        app.close()
+        waitFor("flow recorded") { exchanges.size > before }
+        assertTrue(exchanges.values.maxBy { it.id }.anyApp, "run 2's All may still be in effect on the phone")
     }
 }

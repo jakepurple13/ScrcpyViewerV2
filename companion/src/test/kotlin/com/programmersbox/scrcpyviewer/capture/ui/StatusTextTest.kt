@@ -1,6 +1,7 @@
 package com.programmersbox.scrcpyviewer.capture.ui
 
 import com.programmersbox.scrcpyviewer.capture.CaptureState
+import com.programmersbox.scrcpyviewer.capture.protocol.CaptureMode
 import java.time.ZoneOffset
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -65,6 +66,23 @@ class StatusTextTest {
         val s = CaptureState.Disconnected(0, listOf("a", "b", "c"))
         assertEquals(
             "Lost Scrcpy Vwr at 12:00. Watching stopped, so a, b and c use the network normally again.",
+            statusText(s, CertState.Missing, zone = utc).body,
+        )
+    }
+
+    @Test fun disconnectedWithNoAppSaysNothingWasWatched() {
+        // M18: "so apps use the network normally again" read as if something had been watched.
+        val s = CaptureState.Disconnected(0, emptyList())
+        assertEquals(
+            StatusText("Computer disconnected", "Lost Scrcpy Vwr at 12:00. No app was being watched."),
+            statusText(s, CertState.Missing, zone = utc),
+        )
+    }
+
+    @Test fun disconnectedFromTheWholePhoneSaysEveryApp() {
+        val s = CaptureState.Disconnected(0, emptyList(), CaptureMode.All)
+        assertEquals(
+            "Lost Scrcpy Vwr at 12:00. Watching stopped, so every app uses the network normally again.",
             statusText(s, CertState.Missing, zone = utc).body,
         )
     }

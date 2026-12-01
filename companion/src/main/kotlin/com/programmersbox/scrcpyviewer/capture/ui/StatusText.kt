@@ -1,6 +1,7 @@
 package com.programmersbox.scrcpyviewer.capture.ui
 
 import com.programmersbox.scrcpyviewer.capture.CaptureState
+import com.programmersbox.scrcpyviewer.capture.protocol.CaptureMode
 import java.io.File
 import java.security.KeyStore
 import java.security.MessageDigest
@@ -39,12 +40,16 @@ fun statusText(
         StatusText("Watching ${apps(s.packages.size)}", "Sending to Scrcpy Vwr on ${s.computer} over USB")
     }
     is CaptureState.Disconnected -> {
-        val names = joinNames(s.packages.map(label))
-        val verb = if (s.packages.size == 1) "uses" else "use"
-        StatusText(
-            "Computer disconnected",
-            "Lost Scrcpy Vwr at ${clock(s.at, zone)}. Watching stopped, so $names $verb the network normally again.",
-        )
+        val lost = "Lost Scrcpy Vwr at ${clock(s.at, zone)}."
+        val body = when {
+            s.mode == CaptureMode.All -> "$lost Watching stopped, so every app uses the network normally again."
+            s.packages.isEmpty() -> "$lost No app was being watched."
+            else -> {
+                val verb = if (s.packages.size == 1) "uses" else "use"
+                "$lost Watching stopped, so ${joinNames(s.packages.map(label))} $verb the network normally again."
+            }
+        }
+        StatusText("Computer disconnected", body)
     }
 }
 
@@ -59,7 +64,6 @@ fun notificationTitle(s: CaptureState, text: StatusText): String = when (s) {
 fun apps(n: Int): String = "$n app${if (n == 1) "" else "s"}"
 
 private fun joinNames(names: List<String>): String = when (names.size) {
-    0 -> "apps"
     1 -> names[0]
     else -> names.dropLast(1).joinToString(", ") + " and " + names.last()
 }

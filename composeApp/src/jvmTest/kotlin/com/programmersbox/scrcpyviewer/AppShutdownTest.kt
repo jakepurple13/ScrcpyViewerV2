@@ -399,4 +399,31 @@ class AppShutdownTest {
         assertEquals(1, capture.stops)
         assertTrue(tookMs < 2_500, "took $tookMs ms")
     }
+    @Test
+    fun run_stopsTheAgentServerFirst() = runBlocking<Unit> {
+        val (registry, capture) = captureRegistry()
+        val events = java.util.Collections.synchronizedList(ArrayList<String>())
+        capture.events.clear()
+        val shutdown = AppShutdown(
+            controller, exit = { events += "exit" }, captures = registry,
+            stopAgentServer = { events += "agent:" + capture.events.joinToString() },
+        )
+        shutdown.request()
+        withTimeout(5_000) { shutdown.run() }
+        // Before the captures stop, so no agent acts on a capture that is going away.
+        assertEquals(listOf("agent:", "exit"), events)
+    }
+
+    @Test
+    fun run_aHungAgentServerStopDoesNotHoldTheExit() = runBlocking<Unit> {
+        val exits = AtomicInteger()
+        val shutdown = AppShutdown(
+            controller, exit = { exits.incrementAndGet() },
+            stopAgentServer = { kotlinx.coroutines.awaitCancellation() }, agentTimeoutMs = 300,
+        )
+        shutdown.request()
+        withTimeout(5_000) { shutdown.run() }
+        assertEquals(1, exits.get())
+        assertEquals(3_000L, AppShutdown.DEFAULT_AGENT_TIMEOUT_MS)
+    }
 }
