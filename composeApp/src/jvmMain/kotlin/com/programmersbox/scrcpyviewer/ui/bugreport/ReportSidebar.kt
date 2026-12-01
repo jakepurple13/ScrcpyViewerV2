@@ -254,9 +254,9 @@ private fun itemColor(selected: Boolean) = animateColorAsState(
 private fun ItemBadge(s: ReportSection, badges: SidebarBadges, modifier: Modifier = Modifier, small: Boolean = false) {
     val reduceMotion = LocalReduceMotion.current
     val badge = badges.badge(s)
-    // The last badge stays while it leaves.
-    var last by remember { mutableStateOf(badge) }
-    if (badge != null) last = badge
+    // The last badge stays while it leaves, in the colors it had: a search starting or ending doesn't repaint it.
+    var last by remember { mutableStateOf(badge to badges.searching) }
+    if (badge != null) last = badge to badges.searching
     Box(modifier) {
         if (s in badges.parsing && badge == null) {
             CircularProgressIndicator(Modifier.size(if (small) 10.dp else 12.dp), strokeWidth = 1.5.dp)
@@ -267,11 +267,12 @@ private fun ItemBadge(s: ReportSection, badges: SidebarBadges, modifier: Modifie
             exit = if (reduceMotion) fadeOut(tween(BadgeMillis)) else fadeOut(tween(BadgeMillis)) + scaleOut(tween(BadgeMillis), targetScale = 0.6f),
         ) {
             val scheme = MaterialTheme.colorScheme
-            when (val shown = last) {
+            val (shown, wasSearching) = last
+            when (shown) {
                 is SectionBadge.Count -> {
                     val crash = crashTypeColors(CrashType.Crash)
                     val (container, content) = when {
-                        badges.searching -> scheme.primary to scheme.onPrimary
+                        wasSearching -> scheme.primary to scheme.onPrimary
                         shown.alert -> crash.container to crash.onContainer
                         else -> scheme.surfaceContainerHighest to scheme.onSurfaceVariant
                     }

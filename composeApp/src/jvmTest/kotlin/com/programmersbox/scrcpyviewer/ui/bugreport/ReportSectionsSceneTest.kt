@@ -45,6 +45,7 @@ import com.programmersbox.scrcpyviewer.ui.bugreport.sections.FilesScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.NotInReport
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.OverviewScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PropertiesScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.exceptionHead
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.propertyKeyText
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.onEdt
@@ -384,6 +385,28 @@ class ReportSectionsSceneTest {
             assertTrue(text("2 crash").isNotEmpty() && text("1 ANR").isNotEmpty(), "$w: the headers count by type")
             assertTrue(listOf(maps, shop, anr, newer, older).all { it.inside(w) }, "$w: headers and cards inside the window")
         }
+    }
+
+    @Test
+    fun byAppHeaderHighlightsTheSearch() {
+        val list = listOf(
+            event(CrashType.Crash, LocalDateTime.of(2026, 11, 30, 11, 38)),
+            event(CrashType.Anr, LocalDateTime.of(2026, 11, 30, 11, 40), pkg = "com.example.maps", message = "Input dispatching timed out", trace = emptyList()),
+        )
+        for (w in widths) scene(w, ReportSection.Crashes, { CrashesUnderTest(list, grouping = CrashGrouping.App, search = "maps") }) {
+            val header = text("com.example.maps").single().config[SemanticsProperties.Text].single()
+            val hits = header.spanStyles.filter { it.item.background != Color.Unspecified }
+            assertEquals(listOf(12 to 16), hits.map { it.start to it.end }, "$w: the match in the package is highlighted")
+        }
+    }
+
+    @Test
+    fun bareExceptionNameIsTheHead() {
+        assertEquals("NullPointerException", exceptionHead("NullPointerException"))
+        assertEquals("java.lang.NullPointerException", exceptionHead("java.lang.NullPointerException"))
+        assertEquals("IllegalStateException", exceptionHead("IllegalStateException: not attached"))
+        assertEquals(null, exceptionHead("Input dispatching timed out"))
+        assertEquals(null, exceptionHead(""))
     }
 
     @Test

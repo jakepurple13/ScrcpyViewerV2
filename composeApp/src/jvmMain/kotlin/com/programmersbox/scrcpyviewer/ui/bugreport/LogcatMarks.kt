@@ -36,6 +36,7 @@ import com.programmersbox.scrcpyviewer.logcat.LogLevel
 import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
 import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatColors
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /** What a mark beside the logcat scrollbar stands for: an error, assert or crash line, or a warning. */
@@ -44,13 +45,17 @@ enum class MarkKind { Error, Warn }
 /** One tick on the marks strip: its strip row ([bucket]), its [kind] and the first such line's position in `shown`. */
 data class LogcatMark(val bucket: Int, val kind: MarkKind, val firstRow: Int)
 
+/** How many rows [logcatMarks] goes through between calls to its check. */
+internal const val MarksCheckEvery = 4096
+
 /**
  * The marks for [shown] (log indexes in list order) on a strip of [buckets] rows: row `r` falls in bucket
  * `r * buckets / shown.size`, and each bucket holding an error or a warning gets one mark. Errors win over warnings in
  * a bucket; [LogcatMark.firstRow] is the first row of the winning kind. Empty when [shown] is empty or [buckets] <= 0.
- * [kindOf] gets a log index.
+ * [kindOf] gets a log index. [check] runs every [MarksCheckEvery] rows; the strip passes `ensureActive()`, so a newer
+ * pass (a drag, a new filter) cancels a stale one partway through a long log.
  */
-fun logcatMarks(shown: IntArray, buckets: Int, kindOf: (Int) -> MarkKind?): List<LogcatMark> {
+fun logcatMarks(shown: IntArray, buckets: Int, kindOf: (Int) -> MarkKind?, check: () -> Unit = {}): List<LogcatMark> {
     if (shown.isEmpty() || buckets <= 0) return emptyList()
     val out = ArrayList<LogcatMark>()
     var bucket = -1
@@ -64,6 +69,7 @@ fun logcatMarks(shown: IntArray, buckets: Int, kindOf: (Int) -> MarkKind?): List
     }
     val n = shown.size.toLong()
     for (r in shown.indices) {
+        if (r > 0 && r % MarksCheckEvery == 0) check()
         val b = (r.toLong() * buckets / n).toInt()
         if (b != bucket) {
             flush()
@@ -133,7 +139,7 @@ internal fun LogcatMarksStrip(
     val latestKind by rememberUpdatedState(kindOf)
     // Keeps the last marks while new ones are worked out, so a resize doesn't blank the strip.
     val result by produceState<MarksFor?>(null, shown, buckets) {
-        value = withContext(Dispatchers.Default) { MarksFor(shown, buckets, logcatMarks(shown, buckets, latestKind)) }
+        value = withContext(Dispatchers.Default) { MarksFor(shown, buckets, logcatMarks(shown, buckets, latestKind, check = { ensureActive() })) }
     }
     // With motion off ticks show on the first frame; with it they start hidden and fade in.
     val alpha = remember { Animatable(if (motion) 0f else 1f) }

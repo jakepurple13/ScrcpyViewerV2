@@ -175,6 +175,17 @@ HAL Thermal Thresholds:
     }
 
     @Test
+    fun heatLevelBoundaries() {
+        assertEquals(HeatLevel.Near, heatLevel(36.0, 41.0))
+        assertEquals(HeatLevel.Ok, heatLevel(35.99, 41.0))
+        // No real throttle point: judged like a sensor without one, as the bar and tick are.
+        assertEquals(HeatLevel.Ok, heatLevel(40.0, 0.0))
+        assertEquals(HeatLevel.Near, heatLevel(46.0, -1.0))
+        assertEquals(HeatLevel.Ok, heatLevel(-5.0, 41.0))
+        assertEquals(HeatLevel.Ok, heatLevel(-5.0, null))
+    }
+
+    @Test
     fun heatFillPutsTheThrottlePointAt85PercentOfTheTrack() {
         assertEquals(0.85f, heatFill(55.0, 55.0))
         assertEquals(0.425f, heatFill(27.5, 55.0), 0.0001f)

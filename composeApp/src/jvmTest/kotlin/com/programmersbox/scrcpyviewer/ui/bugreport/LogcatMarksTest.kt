@@ -1,8 +1,10 @@
 package com.programmersbox.scrcpyviewer.ui.bugreport
 
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /** [logcatMarks] buckets the shown rows' errors and warnings into strip rows; [markNear] finds one from a click. */
@@ -14,6 +16,25 @@ class LogcatMarksTest {
             in warns -> MarkKind.Warn
             else -> null
         }
+    }
+
+    @Test
+    fun checkRunsEvery4096Rows() {
+        var calls = 0
+        val marks = logcatMarks(IntArray(10_000) { it }, 100, kinds(errors = setOf(9_999)), check = { calls++ })
+        assertEquals(2, calls, "at rows 4096 and 8192")
+        assertEquals(1, marks.size)
+    }
+
+    @Test
+    fun aThrowingCheckStopsThePass() {
+        val stop = CancellationException("stale")
+        var looked = 0
+        val thrown = runCatching {
+            logcatMarks(IntArray(10_000) { it }, 100, kindOf = { looked++; null }, check = { throw stop })
+        }.exceptionOrNull()
+        assertSame(stop, thrown)
+        assertEquals(MarksCheckEvery, looked, "stopped at the first check")
     }
 
     @Test

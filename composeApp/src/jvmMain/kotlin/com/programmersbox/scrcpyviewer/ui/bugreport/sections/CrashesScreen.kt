@@ -254,7 +254,7 @@ fun CrashesScreen(
                     )
                     when (row) {
                         is CrashRow.Day -> DayHeader(row.date, motion)
-                        is CrashRow.App -> AppHeader(row.pkg, row.counts, motion)
+                        is CrashRow.App -> AppHeader(row.pkg, row.counts, search, motion)
                         is CrashRow.Card -> {
                             val i = row.index
                             val e = crashes[i]
@@ -348,9 +348,10 @@ private fun DayHeader(date: LocalDate, modifier: Modifier = Modifier) {
     )
 }
 
-/** By app: a letter tile, the package, and a count chip per type in the type's colors. */
+/** By app: a letter tile, the package (with [search] highlighted), and a count chip per type in the type's colors. */
 @Composable
-private fun AppHeader(pkg: String, counts: List<Pair<CrashType, Int>>, modifier: Modifier = Modifier) {
+private fun AppHeader(pkg: String, counts: List<Pair<CrashType, Int>>, search: String, modifier: Modifier = Modifier) {
+    val match = matchBackground()
     AdaptiveRow(
         text = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -364,7 +365,7 @@ private fun AppHeader(pkg: String, counts: List<Pair<CrashType, Int>>, modifier:
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                     )
                 }
-                Text(pkg, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(highlighted(pkg, search, match), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         },
         control = {
@@ -396,9 +397,12 @@ private fun Modifier.startBar(color: Color, width: Dp): Modifier = drawBehind {
     drawRect(color, topLeft = Offset(x, 0f), size = Size(w, size.height))
 }
 
-/** The exception's simple name at the head of [message] ("IllegalStateException: …"), or null when there is none. */
-private fun exceptionHead(message: String): String? =
-    message.substringBefore(": ", "").takeIf { it.isNotEmpty() && it.none(Char::isWhitespace) }
+/**
+ * The exception's simple name at the head of [message] ("IllegalStateException: …"), the whole message when it is a
+ * bare name ("NullPointerException"), or null when there is none.
+ */
+internal fun exceptionHead(message: String): String? =
+    (if (": " in message) message.substringBefore(": ") else message).takeIf { it.isNotEmpty() && it.none(Char::isWhitespace) }
 
 @Composable
 private fun CrashCard(
