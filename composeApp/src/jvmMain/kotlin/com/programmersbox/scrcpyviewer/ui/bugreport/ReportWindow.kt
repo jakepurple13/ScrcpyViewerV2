@@ -276,6 +276,7 @@ private fun ReportWindowBody(report: OpenReport, vm: ReportViewModel, state: Rep
     val ready = state as? ReportState.Ready
     val counts by vm.searchCounts.collectAsState()
     val parsing by vm.parsing.collectAsState()
+    val badges by vm.badges.collectAsState()
     val copy = rememberCopyAction()
     val platform = remember { OpenPlatform.current() }
     val menu = remember(ready, platform) {
@@ -290,7 +291,7 @@ private fun ReportWindowBody(report: OpenReport, vm: ReportViewModel, state: Rep
         fileName = report.zip.fileName.toString(),
         selected = vm.selected,
         onSelect = { vm.go(it) },
-        crashBadge = ready?.crashes?.size ?: 0,
+        badges = badges,
         counts = counts,
         search = vm.search,
         onSearch = { vm.search = it },
@@ -439,7 +440,7 @@ fun ReportWindowContent(
     fileName: String,
     selected: ReportSection,
     onSelect: (ReportSection) -> Unit,
-    crashBadge: Int,
+    badges: Map<ReportSection, SectionBadge>,
     counts: Map<ReportSection, Int>,
     search: String,
     onSearch: (String) -> Unit,
@@ -457,7 +458,7 @@ fun ReportWindowContent(
             ReportToolbar(source, fileName, search, onSearch, onEnter, menu, width)
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Row(Modifier.weight(1f).fillMaxWidth()) {
-                ReportSidebar(selected, counts, crashBadge, onSelect, width, parsing = parsing)
+                ReportSidebar(selected, counts, badges, onSelect, width, parsing = parsing)
                 // Hairline so the divider reads in the light theme too.
                 Box(Modifier.width(1.dp).fillMaxHeight().background(MaterialTheme.colorScheme.outlineVariant))
                 val enterOffset = with(density) { SectionEnterOffset.roundToPx() }

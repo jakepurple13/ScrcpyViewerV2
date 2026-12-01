@@ -133,7 +133,7 @@ class ReportSystemSectionsSceneTest {
                                 fileName = "bugreport.zip",
                                 selected = ReportSection.Battery,
                                 onSelect = {},
-                                crashBadge = 0,
+                                badges = emptyMap(),
                                 counts = emptyMap(),
                                 search = "",
                                 onSearch = {},

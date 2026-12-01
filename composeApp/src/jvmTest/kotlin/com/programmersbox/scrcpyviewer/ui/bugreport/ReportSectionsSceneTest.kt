@@ -95,7 +95,7 @@ class ReportSectionsSceneTest {
                                 fileName = "bugreport.zip",
                                 selected = section,
                                 onSelect = {},
-                                crashBadge = 2,
+                                badges = mapOf(ReportSection.Crashes to SectionBadge.Count(2, alert = true)),
                                 counts = emptyMap(),
                                 search = "",
                                 onSearch = {},

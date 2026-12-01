@@ -133,7 +133,7 @@ class ReportLogcatSceneTest {
                                 fileName = "bugreport.zip",
                                 selected = selected,
                                 onSelect = { selected = it },
-                                crashBadge = 1,
+                                badges = mapOf(ReportSection.Crashes to SectionBadge.Count(1, alert = true)),
                                 counts = emptyMap(),
                                 search = "",
                                 onSearch = {},

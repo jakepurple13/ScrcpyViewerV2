@@ -533,7 +533,7 @@ class NarrowWidthsTest {
                                 com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindowContent(
                                     source = com.programmersbox.scrcpyviewer.bugreport.ReportSource.Imported,
                                     fileName = "bugreport-a15xus-UP1A.231005.007-2026-11-30-11-42-07.zip",
-                                    selected = selected, onSelect = { selected = it }, crashBadge = 3, counts = emptyMap(),
+                                    selected = selected, onSelect = { selected = it }, badges = mapOf(com.programmersbox.scrcpyviewer.bugreport.ReportSection.Crashes to com.programmersbox.scrcpyviewer.ui.bugreport.SectionBadge.Count(3, alert = true)), counts = emptyMap(),
                                     search = "", onSearch = {}, onEnter = {},
                                     menu = listOf(com.programmersbox.scrcpyviewer.ui.bugreport.ReportMenuItem("Show in Finder", toolbar = true) {}),
                                 )
