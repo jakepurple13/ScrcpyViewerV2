@@ -53,7 +53,9 @@ import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.net.InetAddress
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 
 /**
  * The pseudo-package of full-tunnel flows the phone couldn't tie to an app (uid -1; the exchange keeps the reason in
@@ -187,6 +189,9 @@ class NetworkController(
             CoroutineExceptionHandler { _, e -> notify(e.message ?: e.toString()) },
     )
 
+    /** [parentScope]'s dispatcher, where every piece of this controller's state changes; the agent API hops onto it. */
+    private val home: CoroutineContext = parentScope.coroutineContext[ContinuationInterceptor] ?: EmptyCoroutineContext
+
     private val installedApps = installedApps ?: InstalledApps(setup::installedPackages, scope, io)
 
     /** Exchanges from the proxy threads, waiting for the next batch. Never blocks the sender. */
@@ -288,8 +293,18 @@ class NetworkController(
      */
     val agentApps: StateFlow<Map<String, Set<String>>> = _agentApps.asStateFlow()
 
-    /** The tools that switched to All apps ([setAgentMode]), with the [Stored.seq] the store was at when they did. */
-    private var agentAll: Map<String, Long> = emptyMap()
+    /**
+     * One stretch of a tool's All apps: the [Stored.seq]s from [start] up to [end] (exclusive), null while it lasts.
+     */
+    private class AllWindow(val start: Long, var end: Long? = null) {
+        fun covers(seq: Long): Boolean = seq >= start && (end?.let { seq < it } ?: true)
+    }
+
+    /**
+     * The tools that switched to All apps ([setAgentMode]) and the stretches it was in effect for them, oldest first;
+     * the last is open while the tool holds All apps. Touched only on [home].
+     */
+    private val agentAll = HashMap<String, MutableList<AllWindow>>()
 
     /** The mode the user last chose ([requestMode], [confirmWholePhone]); restored when no agent holds All apps. */
     private var userMode = CaptureMode.Picked
@@ -403,31 +418,41 @@ class NetworkController(
         _agentApps.value.values.forEach(::addAll)
     }
 
+    /*
+     * The agent API below is suspending and runs on [home], the dispatcher where this controller's state lives (the
+     * store, the snapshot state, the watch lists): a tool call from any thread (the MCP server's) is safe, and each
+     * call is one step the exchange flush can't interleave with.
+     */
+
     /**
      * Replaces [tool]'s watch list with [apps]. Starts capture when it isn't running and [apps] has any, without
-     * touching any view (no picked app, no app filter reset). An empty list may stop a capture only agents kept
-     * ([stopIfAgentsLeft]).
+     * touching any view (no picked app, no app filter reset). An empty list may stop a capture nothing watches any
+     * more ([stopIfIdle]).
      */
-    fun setAgentApps(tool: String, apps: Set<String>) {
+    suspend fun setAgentApps(tool: String, apps: Set<String>): Unit = withContext(home) {
+        if (closed) return@withContext
         _agentApps.update { it + (tool to apps) }
         watchedChanged()
         if (apps.isNotEmpty()) {
             if (!running()) launchStart(checkVpn = true, byUser = false)
         } else {
-            stopIfAgentsLeft()
+            stopIfIdle()
         }
     }
 
     /**
      * Drops [tool]'s watch list and its hold on All apps: the mode returns to the user's once no tool holds it. Capture
-     * stops only when nothing is watched, no other tool holds All apps and the user didn't start it.
+     * stops only when nothing is watched, no other tool holds All apps and the user didn't start it (or auto-start
+     * started it and the tab is hidden).
      */
-    fun removeAgent(tool: String) {
-        if (tool !in _agentApps.value && tool !in agentAll) return
+    suspend fun removeAgent(tool: String): Unit = withContext(home) {
+        if (tool !in _agentApps.value && tool !in agentAll) return@withContext
         _agentApps.update { it - tool }
-        releaseAll(tool)
+        // Watched set first: a flush in Picked apps must never store the removed tool's apps under a stale set.
         watchedChanged()
-        stopIfAgentsLeft()
+        releaseAll(tool)
+        agentAll.remove(tool)
+        stopIfIdle()
     }
 
     /**
@@ -436,29 +461,30 @@ class NetworkController(
      * [NO_TUNNEL] when the phone can't run the full tunnel. Picked apps lets go of [tool]'s All apps: the mode returns
      * to the user's choice once no tool holds it.
      */
-    fun setAgentMode(tool: String, m: CaptureMode) {
+    suspend fun setAgentMode(tool: String, m: CaptureMode): Unit = withContext(home) {
+        if (closed) return@withContext
         when (m) {
             CaptureMode.All -> {
-                if (!tunnelAvailable) return notify(NO_TUNNEL)
-                if (tool !in agentAll) agentAll = agentAll + (tool to nextSeq)
+                if (!tunnelAvailable) return@withContext notify(NO_TUNNEL)
                 applyMode(CaptureMode.All)
+                if (!holdsAll(tool)) agentAll.getOrPut(tool) { mutableListOf() } += AllWindow(nextSeq)
                 if (!running()) launchStart(checkVpn = true, byUser = false)
             }
             CaptureMode.Picked -> {
                 releaseAll(tool)
-                stopIfAgentsLeft()
+                stopIfIdle()
             }
         }
     }
 
     /**
-     * Removes the stored exchanges of [tool]'s apps; other packages on a shared uid keep theirs. With an empty list
-     * while [tool] holds All apps: every exchange stored since it switched. Never touches anything else. Returns how
-     * many exchanges were removed.
+     * Removes the stored exchanges of [tool]'s apps; other packages on a shared uid keep theirs. With an empty list:
+     * the exchanges stored while [tool]'s All apps was in effect (from its switch until it let go, or the mode left All
+     * apps). Never touches anything else. Returns how many exchanges were removed.
      */
-    fun clearAgentRows(tool: String): Int {
+    suspend fun clearAgentRows(tool: String): Int = withContext(home) {
         val apps = _agentApps.value[tool].orEmpty()
-        val since = agentAll[tool]
+        val windows = agentAll[tool].orEmpty()
         val gone = mutableListOf<Long>()
         when {
             apps.isNotEmpty() -> for ((id, s) in store) {
@@ -467,30 +493,49 @@ class NetworkController(
                     s.pkgs.any { it in apps } -> s.pkgs -= apps
                 }
             }
-            since != null -> for ((id, s) in store) if (s.seq >= since) gone += id
-            else -> return 0
+            windows.isNotEmpty() -> for ((id, s) in store) if (windows.any { it.covers(s.seq) }) gone += id
+            else -> return@withContext 0
         }
         gone.forEach(::forget)
         val goneIds = gone.toHashSet()
         allViews().forEach { v -> if (v.selected in goneIds) v.selected = null }
         refreshViews()
-        return gone.size
+        gone.size
+    }
+
+    /** True while [tool]'s All apps is in effect: its last window is still open. */
+    private fun holdsAll(tool: String): Boolean = agentAll[tool]?.lastOrNull()?.let { it.end == null } == true
+
+    private fun anyHoldsAll(): Boolean = agentAll.keys.any(::holdsAll)
+
+    /** Ends every open All apps window at the next stored exchange: the mode is leaving All apps. */
+    private fun closeAllWindows() {
+        agentAll.values.forEach { ws -> ws.lastOrNull()?.let { if (it.end == null) it.end = nextSeq } }
     }
 
     /** Lets go of [tool]'s All apps; the last one out puts back the user's mode. */
     private fun releaseAll(tool: String) {
-        if (tool !in agentAll) return
-        agentAll = agentAll - tool
-        if (agentAll.isEmpty()) applyMode(if (tunnelAvailable) userMode else CaptureMode.Picked)
+        if (!holdsAll(tool)) return
+        agentAll.getValue(tool).last().end = nextSeq
+        if (!anyHoldsAll()) applyMode(if (tunnelAvailable) userMode else CaptureMode.Picked)
     }
 
     /** True while an agent watches an app or holds All apps. */
-    private fun agentsWatching(): Boolean = agentAll.isNotEmpty() || _agentApps.value.values.any { it.isNotEmpty() }
+    private fun agentsWatching(): Boolean = anyHoldsAll() || _agentApps.value.values.any { it.isNotEmpty() }
+
+    /**
+     * After an agent let go: auto-start's stop when the tab is hidden and no window or agent watches, else the stop of
+     * a capture only agents kept.
+     */
+    private fun stopIfIdle() {
+        if (autoStartIdle()) stopNow(StopReason.Autostart) else stopIfAgentsLeft()
+    }
 
     /** Stops a capture the agents started once nothing is watched any more and no tool holds All apps. */
     private fun stopIfAgentsLeft() {
-        if (running() && !userStarted && agentAll.isEmpty() && watched().isEmpty()) stopNow(StopReason.Agent)
+        if (running() && !userStarted && !anyHoldsAll() && watched().isEmpty()) stopNow(StopReason.Agent)
     }
+
 
     /**
      * Asks to switch to [m]. All apps asks first ([NetConfirm.WholePhone], in view [host]'s window) and is refused with
@@ -523,6 +568,8 @@ class NetworkController(
 
     private fun applyMode(m: CaptureMode) {
         if (m == mode) return
+        // Leaving All apps (the user, a lost tunnel or the last agent letting go) ends every agent's hold on it.
+        if (m == CaptureMode.Picked) closeAllWindows()
         mode = m
         capture.setMode(m)
         refreshViews()
@@ -649,7 +696,10 @@ class NetworkController(
         launchStart(checkVpn = false, byUser = !pendingAgentStart)
     }
 
+    /** The user's Stop. It takes back All apps from the agents too: the next start asks the user again. */
     fun stop() {
+        applyMode(if (tunnelAvailable) userMode else CaptureMode.Picked)
+        closeAllWindows()
         stopNow(StopReason.User)
     }
 
@@ -840,10 +890,12 @@ class NetworkController(
     private fun running() = starting || session is SessionState.Starting || session is SessionState.Watching
 
     private fun stopIfUnwatched() {
-        if (autoStart && !tabVisible && windows.isEmpty() && running() && !agentsWatching()) {
-            stopNow(StopReason.Autostart)
-        }
+        if (autoStartIdle()) stopNow(StopReason.Autostart)
     }
+
+    /** Auto-start's capture with nothing watching: the tab hidden, no window, no agent. */
+    private fun autoStartIdle(): Boolean =
+        autoStart && !tabVisible && windows.isEmpty() && running() && !agentsWatching()
 
     private fun hook(view: NetworkView) {
         view.onAppChange = { v ->
