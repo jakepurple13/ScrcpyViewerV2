@@ -63,6 +63,18 @@ class LogcatMarksTest {
     }
 
     @Test
+    fun marksForAnOldShownAreNotClickable() {
+        val old = IntArray(500) { it }
+        val marks = logcatMarks(old, 100, kinds(errors = setOf(400)))
+        assertEquals(marks, clickableMarks(old, marks, old), "marks for the shown lines are clickable")
+        // A new filter's lines arrived before the marks were redone: the old rows would scroll to the wrong line.
+        val now = intArrayOf(400)
+        assertTrue(clickableMarks(old, marks, now).isEmpty(), "stale marks are not clickable")
+        assertTrue(clickableMarks(old.copyOf(), marks, old).isEmpty(), "an equal but different array is still stale")
+        assertTrue(clickableMarks(null, marks, old).isEmpty())
+    }
+
+    @Test
     fun markNearFindsTheClosestWithinReach() {
         val marks = listOf(LogcatMark(10, MarkKind.Warn, 3), LogcatMark(14, MarkKind.Error, 9))
         assertEquals(marks[0], markNear(marks, 10, reach = 2))

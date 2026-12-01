@@ -24,7 +24,9 @@ import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
 import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
@@ -584,6 +586,15 @@ class ReportLogcatSceneTest {
             assertFalse(shownText("error at row 400"), "$w: row 400 starts off screen")
             val b = strip().bounds()
             assertTrue(b.width == 12f && b.right <= w - 9.5f && b.left > w - 40f, "$w: a 12 dp strip left of the scrollbar ($b)")
+            // The 22 dp gutter (strip + scrollbar) leaves every row's text room: none squeezed under 40 px. As in
+            // NarrowWidthsTest, a short word laid out whole on one line (the "Shop" tag) is not squeezed.
+            val squeezed = nodes().filter { n ->
+                if (n.size.width !in 1..39 || n.size.height <= 0 || n.texts().none { it.length > 3 }) return@filter false
+                val layouts = mutableListOf<TextLayoutResult>()
+                n.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(layouts)
+                layouts.isEmpty() || layouts.any { l -> l.lineCount > 1 || (0 until l.lineCount).any(l::isLineEllipsized) }
+            }
+            assertTrue(squeezed.isEmpty(), "$w: texts squeezed under 40 px: ${squeezed.map { it.texts() to it.size.width }}")
             clickStrip(400f / 500)
             assertTrue(shownText("error at row 400"), "$w: clicking the tick shows row 400")
         }

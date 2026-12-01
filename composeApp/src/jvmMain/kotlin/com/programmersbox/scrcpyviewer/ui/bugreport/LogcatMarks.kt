@@ -91,6 +91,13 @@ fun markNear(marks: List<LogcatMark>, bucket: Int, reach: Int): LogcatMark? {
     return best
 }
 
+/**
+ * The marks a click may use: [marks] when they were worked out for [current] itself (the same array), else none. While
+ * a new filter's marks are worked out the old ones still show, but their rows index the old `shown`.
+ */
+fun clickableMarks(computedFor: IntArray?, marks: List<LogcatMark>, current: IntArray): List<LogcatMark> =
+    if (computedFor != null && computedFor === current) marks else emptyList()
+
 /** The strip's width; the list leaves it free beside the scrollbar. */
 internal val MarkStripWidth = 12.dp
 
@@ -128,7 +135,8 @@ internal fun LogcatMarksStrip(
     val result by produceState<MarksFor?>(null, shown, buckets) {
         value = withContext(Dispatchers.Default) { MarksFor(shown, buckets, logcatMarks(shown, buckets, latestKind)) }
     }
-    val alpha = remember { Animatable(0f) }
+    // With motion off ticks show on the first frame; with it they start hidden and fade in.
+    val alpha = remember { Animatable(if (motion) 0f else 1f) }
     val forShown = result?.shown
     LaunchedEffect(forShown) {
         if (forShown == null) return@LaunchedEffect
@@ -140,6 +148,8 @@ internal fun LogcatMarksStrip(
         }
     }
     val current by rememberUpdatedState(result)
+    // pointerInput(Unit) keeps its first lambda, so it reads the newest shown through this.
+    val latestShown by rememberUpdatedState(shown)
     val jump by rememberUpdatedState(onJump)
     var hoverY by remember { mutableStateOf<Float?>(null) }
 
@@ -148,7 +158,7 @@ internal fun LogcatMarksStrip(
         val r = current ?: return null
         if (heightPx <= 0 || r.buckets <= 0) return null
         val bucket = (y / heightPx * r.buckets).toInt().coerceIn(0, r.buckets - 1)
-        return markNear(r.marks, bucket, TickReach)
+        return markNear(clickableMarks(r.shown, r.marks, latestShown), bucket, TickReach)
     }
     val hovered = hoverY?.let { markAt(it) }
     val error = LogcatColors.level(LogLevel.Error).first
