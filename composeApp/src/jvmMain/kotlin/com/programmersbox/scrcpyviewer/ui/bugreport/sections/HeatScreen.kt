@@ -22,6 +22,7 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.ThermalSensor
 import com.programmersbox.scrcpyviewer.bugreport.sections.heatFill
 import com.programmersbox.scrcpyviewer.bugreport.sections.heatLevel
 import com.programmersbox.scrcpyviewer.bugreport.sections.heatTickAt
+import com.programmersbox.scrcpyviewer.ui.theme.goodColor
 import com.programmersbox.scrcpyviewer.ui.theme.warnColor
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -99,8 +100,6 @@ const val HeatBarTag = "heatBar"
 
 private val HeatBarHeight = 8.dp
 private val TickWidth = 2.dp
-private val GreenLight = Color(0xFF2F6B2B)
-private val GreenDark = Color(0xFF9DD893)
 
 /**
  * A sensor's bar: 0 °C to the throttle point at 85% of the track, with a tick there. The bar is drawn from its own
@@ -111,7 +110,7 @@ private val GreenDark = Color(0xFF9DD893)
 private fun HeatBar(sensor: ThermalSensor, growth: State<Float>, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
     val target = when (heatLevel(sensor.celsius, sensor.throttleAt)) {
-        HeatLevel.Ok -> if (isDarkScheme(scheme)) GreenDark else GreenLight
+        HeatLevel.Ok -> goodColor(scheme)
         HeatLevel.Near -> warnColor()
         HeatLevel.Over -> scheme.error
     }

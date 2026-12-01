@@ -17,28 +17,27 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.bugreport.sections.CrashType
+import com.programmersbox.scrcpyviewer.ui.theme.isDarkScheme
+import com.programmersbox.scrcpyviewer.ui.theme.warnColor
 
 /** Colors for one crash type: [accent] for marks and text, [container]/[onContainer] for badges and chips. */
 data class CrashTypeColors(val accent: Color, val container: Color, val onContainer: Color)
 
-private val AnrLight = CrashTypeColors(Color(0xFF8A5100), Color(0xFFFFDDB8), Color(0xFF2C1600))
-private val AnrDark = CrashTypeColors(Color(0xFFFFB870), Color(0xFF5A3B00), Color(0xFFFFDDB8))
+// ANR's accent is the shared warnColor; these are its container and on-container.
+private val AnrLight = Color(0xFFFFDDB8) to Color(0xFF2C1600)
+private val AnrDark = Color(0xFF5A3B00) to Color(0xFFFFDDB8)
 private val NativeLight = CrashTypeColors(Color(0xFF7B3FA3), Color(0xFFF2DAFF), Color(0xFF2C0A45))
 private val NativeDark = CrashTypeColors(Color(0xFFDDB4FF), Color(0xFF4E2A6B), Color(0xFFF2DAFF))
-
-/** True when [scheme] is a dark scheme (its surface is darker than mid-gray). */
-fun isDarkScheme(scheme: ColorScheme): Boolean = scheme.surface.luminance() < 0.5f
 
 fun crashTypeColors(type: CrashType, scheme: ColorScheme): CrashTypeColors {
     val dark = isDarkScheme(scheme)
     return when (type) {
         CrashType.Crash -> CrashTypeColors(scheme.error, scheme.errorContainer, scheme.onErrorContainer)
-        CrashType.Anr -> if (dark) AnrDark else AnrLight
+        CrashType.Anr -> (if (dark) AnrDark else AnrLight).let { (c, on) -> CrashTypeColors(warnColor(scheme), c, on) }
         CrashType.Native -> if (dark) NativeDark else NativeLight
     }
 }

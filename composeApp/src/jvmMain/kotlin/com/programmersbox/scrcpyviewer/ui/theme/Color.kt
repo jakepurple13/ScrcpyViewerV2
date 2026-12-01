@@ -84,10 +84,25 @@ val DarkColors: ColorScheme = darkColorScheme(
     surfaceContainerHighest = Color(0xFF2F3636),
 )
 
+/** True when [scheme] is a dark scheme (its surface is darker than mid-gray). */
+fun isDarkScheme(scheme: ColorScheme): Boolean = scheme.surface.luminance() < 0.5f
+
 private val LightWarn = Color(0xFF8A5100)
 private val DarkWarn = Color(0xFFFFB870)
 
+/** Amber for "needs attention" states (Material 3 has no warning role) in [scheme]. */
+fun warnColor(scheme: ColorScheme): Color = if (isDarkScheme(scheme)) DarkWarn else LightWarn
+
 /** Amber for "needs attention" states (Material 3 has no warning role). */
 @androidx.compose.runtime.Composable
-fun warnColor(): Color =
-    if (androidx.compose.material3.MaterialTheme.colorScheme.surface.luminance() < 0.5f) DarkWarn else LightWarn
+fun warnColor(): Color = warnColor(androidx.compose.material3.MaterialTheme.colorScheme)
+
+private val LightGood = Color(0xFF2F6B2B)
+private val DarkGood = Color(0xFF9DD893)
+
+/** Green for "all good" states (Material 3 has no success role) in [scheme]. */
+fun goodColor(scheme: ColorScheme): Color = if (isDarkScheme(scheme)) DarkGood else LightGood
+
+/** Green for "all good" states (Material 3 has no success role). */
+@androidx.compose.runtime.Composable
+fun goodColor(): Color = goodColor(androidx.compose.material3.MaterialTheme.colorScheme)

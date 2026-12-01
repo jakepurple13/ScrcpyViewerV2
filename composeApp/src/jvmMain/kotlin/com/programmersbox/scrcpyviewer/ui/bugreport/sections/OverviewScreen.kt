@@ -36,7 +36,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.LookaheadScope
 import androidx.compose.ui.platform.testTag
@@ -53,6 +52,8 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.patchAgeMonths
 import com.programmersbox.scrcpyviewer.ui.common.LayoutFlips
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.common.glideOnFlip
+import com.programmersbox.scrcpyviewer.ui.theme.goodColor
+import com.programmersbox.scrcpyviewer.ui.theme.isDarkScheme
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -244,14 +245,16 @@ private fun FactRow(label: String, value: String?, monospace: Boolean = false, t
     }
 }
 
-private val FreshLight = Color(0xFF2F6B2B) to Color(0xFFC8F0BF)
-private val FreshDark = Color(0xFF9DD893) to Color(0xFF1F4D1B)
+// The fresh chip's container; its text is the shared goodColor.
+private val FreshContainerLight = Color(0xFFC8F0BF)
+private val FreshContainerDark = Color(0xFF1F4D1B)
 
 /** The security patch's age: green under 6 months, amber (ANR colors) from 6. */
 @Composable
 private fun AgeChip(months: Int) {
     val (content, container) = if (months < 6) {
-        if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) FreshDark else FreshLight
+        val scheme = MaterialTheme.colorScheme
+        goodColor(scheme) to if (isDarkScheme(scheme)) FreshContainerDark else FreshContainerLight
     } else {
         crashTypeColors(CrashType.Anr).let { it.onContainer to it.container }
     }

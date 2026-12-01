@@ -27,6 +27,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.programmersbox.scrcpyviewer.bugreport.sections.NetworkData
+import com.programmersbox.scrcpyviewer.ui.theme.goodColor
+import com.programmersbox.scrcpyviewer.ui.theme.isDarkScheme
 
 /** How many connectivity events the Network screen shows, newest first. */
 const val NetworkEventsShown = 50
@@ -76,8 +78,6 @@ private val DotSize = 10.dp
 private val LineWidth = 2.dp
 private val RowGap = 8.dp
 
-private val UpLight = Color(0xFF2F6B2B)
-private val UpDark = Color(0xFF9DD893)
 private val InfoLight = Color(0xFF2F6F9F)
 private val InfoDark = Color(0xFF9CCBFF)
 
@@ -87,7 +87,7 @@ private fun netEventColor(kind: NetEventKind): Color {
     val scheme = MaterialTheme.colorScheme
     val dark = isDarkScheme(scheme)
     return when (kind) {
-        NetEventKind.Up -> if (dark) UpDark else UpLight
+        NetEventKind.Up -> goodColor(scheme)
         NetEventKind.Down -> scheme.error
         NetEventKind.Other -> if (dark) InfoDark else InfoLight
     }
