@@ -28,6 +28,9 @@ class CaptureRegistry(val scope: CoroutineScope) {
         _controllers.update { if (it[controller.serial] === controller) it - controller.serial else it }
     }
 
+    /** [serial]'s controller, or null when no mirror window has it open. */
+    fun controller(serial: String): NetworkController? = _controllers.value[serial]
+
     /** [serial]'s capture mode, or null when no mirror window has it open. */
     fun mode(serial: String): CaptureMode? = _controllers.value[serial]?.mode
 

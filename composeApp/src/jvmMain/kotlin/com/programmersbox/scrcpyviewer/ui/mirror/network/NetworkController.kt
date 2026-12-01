@@ -43,6 +43,10 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -131,9 +135,9 @@ sealed interface NetConfirm {
 
 /**
  * Why a capture ended, for `network_capture_stopped` (sent snake_case). [Autostart]: the auto-start switch stopped it
- * because no tab or window was watching.
+ * because no tab or window was watching. [Agent]: the last AI agent let go of a capture agents started.
  */
-enum class StopReason { User, WindowClosed, AppQuit, Disconnected, Phone, Error, Autostart }
+enum class StopReason { User, WindowClosed, AppQuit, Disconnected, Phone, Error, Autostart, Agent }
 
 /**
  * The Network tab of one mirror window: the companion's lifecycle, one capture, the exchanges it saw and the views
@@ -141,7 +145,7 @@ enum class StopReason { User, WindowClosed, AppQuit, Disconnected, Phone, Error,
  *
  * Capture runs from [start] until [stop], [close] (the mirror window closing), the phone going away, or (with
  * [autoStart] on) no view watching any more. In [CaptureMode.Picked] ([mode]) the watched set is the union of the
- * views' apps, and only exchanges of a watched app are stored (up to [capacity], oldest dropped first); the rest are
+ * views' apps and the AI agents' ([agentApps]), and only exchanges of a watched app are stored (up to [capacity], oldest dropped first); the rest are
  * counted in [unattributed]. In [CaptureMode.All] every app's are stored, and each view narrows them by its
  * [NetworkView.appFilter]. Flows the phone couldn't tie to an app are stored under [UNKNOWN_APP] (Picked apps) or
  * [UNKNOWN_ANY] (All apps), and uids with no known package under `uid:<n>`. Their
@@ -276,6 +280,30 @@ class NetworkController(
     /** Runs after every [dock]; the sheet sets it to show the Network tab again. */
     var onDock: () -> Unit = {}
 
+    private val _agentApps = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
+
+    /**
+     * Each AI agent's own watch list, by tool id (its MCP client name, "claude-code"): joined with the views' apps in
+     * [watched], never written into a view. A tool with an empty list keeps its entry until [removeAgent].
+     */
+    val agentApps: StateFlow<Map<String, Set<String>>> = _agentApps.asStateFlow()
+
+    /** The tools that switched to All apps ([setAgentMode]), with the [Stored.seq] the store was at when they did. */
+    private var agentAll: Map<String, Long> = emptyMap()
+
+    /** The mode the user last chose ([requestMode], [confirmWholePhone]); restored when no agent holds All apps. */
+    private var userMode = CaptureMode.Picked
+
+    /**
+     * True when the running capture was started by the user (Start, or auto-start on showing the tab) rather than by
+     * an agent; false once it stops. An agent never stops a capture the user started.
+     */
+    var userStarted by mutableStateOf(false)
+        private set
+
+    /** Whether the start waiting on [NetConfirm.OtherVpn] came from an agent, so its confirm starts it the same way. */
+    private var pendingAgentStart = false
+
     private var tabVisible = false
     @Volatile
     private var startJob: Job? = null
@@ -297,7 +325,7 @@ class NetworkController(
      * [pkgs]: the watched packages on the exchange's uid (several when they share it); a view of any one shows it.
      * Clear in one view takes its package out; the exchange is forgotten once none is left.
      */
-    private class Stored(var pkgs: Set<String>, var exchange: Exchange) {
+    private class Stored(var pkgs: Set<String>, var exchange: Exchange, val seq: Long) {
         /** Bytes [exchange]'s body taps (raw TCP and UDP captures too), websocket text and MQTT packets hold; 0 once dropped. */
         var bodyBytes = 0L
         var bodyDropped = false
@@ -318,6 +346,9 @@ class NetworkController(
             )
         }
     }
+
+    /** The [Stored.seq] the next stored exchange gets: counts up for the controller's life. */
+    private var nextSeq = 0L
 
     /** Sum of [Stored.bodyBytes]. */
     private var bodyTotal = 0L
@@ -362,10 +393,103 @@ class NetworkController(
         scope.launch { flushLoop() }
     }
 
-    /** The packages every view watches: the sheet's app (unless it moved into a window) and each window's. */
+    /**
+     * The packages captured in Picked apps: every view's (the sheet's app unless it moved into a window, and each
+     * window's) and every agent's ([agentApps]).
+     */
     fun watched(): Set<String> = buildSet {
         if (!sheetAway) sheet.app?.let { add(it.packageName) }
         windows.forEach { w -> w.app?.let { add(it.packageName) } }
+        _agentApps.value.values.forEach(::addAll)
+    }
+
+    /**
+     * Replaces [tool]'s watch list with [apps]. Starts capture when it isn't running and [apps] has any, without
+     * touching any view (no picked app, no app filter reset). An empty list may stop a capture only agents kept
+     * ([stopIfAgentsLeft]).
+     */
+    fun setAgentApps(tool: String, apps: Set<String>) {
+        _agentApps.update { it + (tool to apps) }
+        watchedChanged()
+        if (apps.isNotEmpty()) {
+            if (!running()) launchStart(checkVpn = true, byUser = false)
+        } else {
+            stopIfAgentsLeft()
+        }
+    }
+
+    /**
+     * Drops [tool]'s watch list and its hold on All apps: the mode returns to the user's once no tool holds it. Capture
+     * stops only when nothing is watched, no other tool holds All apps and the user didn't start it.
+     */
+    fun removeAgent(tool: String) {
+        if (tool !in _agentApps.value && tool !in agentAll) return
+        _agentApps.update { it - tool }
+        releaseAll(tool)
+        watchedChanged()
+        stopIfAgentsLeft()
+    }
+
+    /**
+     * [tool] asks for [m]. All apps switches at once, without [NetConfirm.WholePhone] (the agent permission gate has
+     * decided already; [requestMode] still asks the user), and starts capture when it isn't running; refused with
+     * [NO_TUNNEL] when the phone can't run the full tunnel. Picked apps lets go of [tool]'s All apps: the mode returns
+     * to the user's choice once no tool holds it.
+     */
+    fun setAgentMode(tool: String, m: CaptureMode) {
+        when (m) {
+            CaptureMode.All -> {
+                if (!tunnelAvailable) return notify(NO_TUNNEL)
+                if (tool !in agentAll) agentAll = agentAll + (tool to nextSeq)
+                applyMode(CaptureMode.All)
+                if (!running()) launchStart(checkVpn = true, byUser = false)
+            }
+            CaptureMode.Picked -> {
+                releaseAll(tool)
+                stopIfAgentsLeft()
+            }
+        }
+    }
+
+    /**
+     * Removes the stored exchanges of [tool]'s apps; other packages on a shared uid keep theirs. With an empty list
+     * while [tool] holds All apps: every exchange stored since it switched. Never touches anything else. Returns how
+     * many exchanges were removed.
+     */
+    fun clearAgentRows(tool: String): Int {
+        val apps = _agentApps.value[tool].orEmpty()
+        val since = agentAll[tool]
+        val gone = mutableListOf<Long>()
+        when {
+            apps.isNotEmpty() -> for ((id, s) in store) {
+                when {
+                    apps.containsAll(s.pkgs) -> gone += id
+                    s.pkgs.any { it in apps } -> s.pkgs -= apps
+                }
+            }
+            since != null -> for ((id, s) in store) if (s.seq >= since) gone += id
+            else -> return 0
+        }
+        gone.forEach(::forget)
+        val goneIds = gone.toHashSet()
+        allViews().forEach { v -> if (v.selected in goneIds) v.selected = null }
+        refreshViews()
+        return gone.size
+    }
+
+    /** Lets go of [tool]'s All apps; the last one out puts back the user's mode. */
+    private fun releaseAll(tool: String) {
+        if (tool !in agentAll) return
+        agentAll = agentAll - tool
+        if (agentAll.isEmpty()) applyMode(if (tunnelAvailable) userMode else CaptureMode.Picked)
+    }
+
+    /** True while an agent watches an app or holds All apps. */
+    private fun agentsWatching(): Boolean = agentAll.isNotEmpty() || _agentApps.value.values.any { it.isNotEmpty() }
+
+    /** Stops a capture the agents started once nothing is watched any more and no tool holds All apps. */
+    private fun stopIfAgentsLeft() {
+        if (running() && !userStarted && agentAll.isEmpty() && watched().isEmpty()) stopNow(StopReason.Agent)
     }
 
     /**
@@ -376,7 +500,10 @@ class NetworkController(
     fun requestMode(m: CaptureMode, host: Int = 0) {
         if (m == mode) return
         when (m) {
-            CaptureMode.Picked -> applyMode(CaptureMode.Picked)
+            CaptureMode.Picked -> {
+                userMode = CaptureMode.Picked
+                applyMode(CaptureMode.Picked)
+            }
             CaptureMode.All -> if (!tunnelAvailable) {
                 notify(NO_TUNNEL)
             } else {
@@ -390,6 +517,7 @@ class NetworkController(
     fun confirmWholePhone() {
         confirm = null
         if (!tunnelAvailable) return notify(NO_TUNNEL)
+        userMode = CaptureMode.All
         applyMode(CaptureMode.All)
     }
 
@@ -513,12 +641,12 @@ class NetworkController(
      */
     fun start(host: Int = 0) {
         confirmHost = host
-        launchStart(checkVpn = true)
+        launchStart(checkVpn = true, byUser = true)
     }
 
     fun confirmOtherVpn() {
         confirm = null
-        launchStart(checkVpn = false)
+        launchStart(checkVpn = false, byUser = !pendingAgentStart)
     }
 
     fun stop() {
@@ -526,16 +654,23 @@ class NetworkController(
     }
 
     @OptIn(DelicateCoroutinesApi::class)
-    private fun launchStart(checkVpn: Boolean) {
-        if (running()) return
+    private fun launchStart(checkVpn: Boolean, byUser: Boolean) {
+        if (running()) {
+            // Start on a capture an agent began: the user owns it from now on.
+            if (byUser) userStarted = true
+            return
+        }
         starting = true
-        // A new session: every view's app filter starts with every app again.
-        allViews().forEach { it.appFilter = emptySet() }
+        userStarted = byUser
+        pendingAgentStart = !byUser
+        // A new session the user started: every view's app filter starts with every app again. An agent's start
+        // never touches the user's views.
+        if (byUser) allViews().forEach { it.appFilter = emptySet() }
         // ATOMIC: the body (and its finally) runs even when a stop cancels the job before it is dispatched, so
         // starting can't stay true. A cancelled job throws at startNow's first suspension.
         startJob = scope.launch(start = CoroutineStart.ATOMIC) {
             try {
-                startNow(checkVpn)
+                startNow(checkVpn, byUser)
             } finally {
                 starting = false
             }
@@ -705,7 +840,9 @@ class NetworkController(
     private fun running() = starting || session is SessionState.Starting || session is SessionState.Watching
 
     private fun stopIfUnwatched() {
-        if (autoStart && !tabVisible && windows.isEmpty() && running()) stopNow(StopReason.Autostart)
+        if (autoStart && !tabVisible && windows.isEmpty() && running() && !agentsWatching()) {
+            stopNow(StopReason.Autostart)
+        }
     }
 
     private fun hook(view: NetworkView) {
@@ -771,7 +908,7 @@ class NetworkController(
         }
     }
 
-    private suspend fun startNow(checkVpn: Boolean) {
+    private suspend fun startNow(checkVpn: Boolean, byUser: Boolean) {
         if (checkCompanion() != CompanionStatus.Current) return
         if (checkVpn) {
             val other = withContext(io) { setup.otherVpn() }
@@ -786,7 +923,10 @@ class NetworkController(
         // Started from the setup screen, which has no app picker: watch a likely app rather than none. With the app
         // list not loaded yet, capture starts watching nothing and the panel's picker sets the app.
         // All apps needs no picked app.
-        if (mode == CaptureMode.Picked && !sheetAway && watched().isEmpty()) suggestedApp()?.let { sheet.app = it }
+        // An agent's start never picks an app for the user.
+        if (byUser && mode == CaptureMode.Picked && !sheetAway && watched().isEmpty()) {
+            suggestedApp()?.let { sheet.app = it }
+        }
         val packages = watched().also { watchedNow = it }
         val name = withContext(io) { computerName() }
         // A stop during the checks cancelled this job: never start after it.
@@ -826,6 +966,7 @@ class NetworkController(
 
     private fun onState(s: SessionState) {
         session = s
+        if (s is SessionState.Off || s is SessionState.Failed || s == SessionState.StoppedOnPhone) userStarted = false
         when (s) {
             is SessionState.Watching -> if (runStartedAt.compareAndSet(-1, clock())) {
                 telemetry.track(TelemetryEvent.NetworkCaptureStarted(rooted = rootUsed, appsWatched = s.packages.size))
@@ -868,7 +1009,7 @@ class NetworkController(
                 lost++
                 continue
             }
-            store[e.id] = Stored(pkgs, e).also { setExchange(it, e) }
+            store[e.id] = Stored(pkgs, e, nextSeq++).also { setExchange(it, e) }
             if (store.size > capacity) forget(store.keys.first())
         }
         if (lost > 0) unattributed += lost
@@ -882,7 +1023,8 @@ class NetworkController(
      * (any app). In Picked apps, one accepted while the phone could still tunnel every app ([Exchange.anyApp]: during a
      * switch from All apps) is dropped: it may be an unpicked app's. All apps: every package on the uid, `uid:<n>`
      * ([uidPackage]) when none is known. Picked apps: a shared uid's traffic belongs to whichever of its packages the
-     * views watch; a uid with no known package is dropped (never record an unpicked app's traffic).
+     * views or agents watch; a uid with no known package is dropped (never record the traffic of an app neither a
+     * view nor an agent watches).
      */
     private fun ownersOf(e: Exchange): Set<String> {
         if (e.uid < 0) {
