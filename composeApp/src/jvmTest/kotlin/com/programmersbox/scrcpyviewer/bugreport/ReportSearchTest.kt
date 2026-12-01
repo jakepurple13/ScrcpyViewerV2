@@ -122,14 +122,20 @@ class ReportSearchTest {
 
     @Test
     fun timelineCountsEventsByTitleOrDetail() = runTest {
-        // The crash's event: its package is the title, its message the detail.
-        assertEquals(1, counts("not attached to a context")[ReportSection.Timeline], "the crash's detail")
-        // The crash and the ANR file both have the package as their title.
-        assertEquals(2, counts("com.example.shop", withLog = false)[ReportSection.Timeline], "titles, without a log")
+        // Never built here: without a timeline it counts 0, however much the report holds.
+        assertEquals(0, counts("not attached to a context")[ReportSection.Timeline], "no timeline given")
         BugReportFile.open(zip(), dir.resolve("cache")).use { f ->
-            val given = TimelineData(listOf(TimelineEvent(0, TimelineLane.Screen, "Screen on", "")), 0, 0, emptyList())
-            val c = searchCounts(f, null, "screen on", timeline = given).toList().toMap()
-            assertEquals(1, c[ReportSection.Timeline], "an already built timeline is counted")
+            val given = TimelineData(
+                listOf(
+                    TimelineEvent(0, TimelineLane.Screen, "Screen on", ""),
+                    TimelineEvent(1, TimelineLane.AppsEnded, "com.example.notes", "Killed (screen off)"),
+                    TimelineEvent(2, TimelineLane.Battery, "Battery 80%", "On battery"),
+                ),
+                0, 2, emptyList(),
+            )
+            val c = searchCounts(f, null, "SCREEN", timeline = given).toList().toMap()
+            assertEquals(2, c[ReportSection.Timeline], "the given timeline's titles and details, ignoring case")
+            assertEquals(2, timelineMatches(given, "screen"))
         }
     }
 

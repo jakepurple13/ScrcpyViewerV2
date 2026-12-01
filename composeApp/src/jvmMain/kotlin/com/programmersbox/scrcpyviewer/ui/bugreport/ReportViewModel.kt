@@ -9,6 +9,7 @@ import com.programmersbox.scrcpyviewer.bugreport.ReportLog
 import com.programmersbox.scrcpyviewer.bugreport.ReportSection
 import com.programmersbox.scrcpyviewer.bugreport.reportZone
 import com.programmersbox.scrcpyviewer.bugreport.searchCounts
+import com.programmersbox.scrcpyviewer.bugreport.timelineMatches
 import com.programmersbox.scrcpyviewer.bugreport.sections.BatteryData
 import com.programmersbox.scrcpyviewer.bugreport.sections.CrashEvent
 import com.programmersbox.scrcpyviewer.bugreport.sections.MemoryData
@@ -43,6 +44,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -187,12 +189,20 @@ class ReportViewModel(
             val ready = _state.first { it !is ReportState.Loading } as? ReportState.Ready ?: return@collectLatest
             // The log's own entries once Logcat or Memory has built it; else searchCounts scans the log text.
             val log = synchronized(lock) { builtLog }
-            // The Timeline's events once it has been shown; else searchCounts builds them from what it has.
-            val timeline = (synchronized(lock) { sections[ReportSection.Timeline] }?.value as? SectionState.Ready<*>)
-                ?.data as? TimelineData
             // Each section keeps its last count until its new one arrives, so badges don't blink; searchCounts
-            // counts every section (a failing one as 0).
-            searchCounts(ready.file, log, q, ready.crashes, timeline).collect { (s, n) -> _searchCounts.update { it + (s to n) } }
+            // counts every section (a failing one as 0) but Timeline, counted beside it.
+            coroutineScope {
+                // The Timeline section itself, built once (with the log) the first time a search or the section
+                // asks, so its badge always counts the rows it shows.
+                launch {
+                    val timeline = settled(ReportSection.Timeline) as? TimelineData
+                    val n = timeline?.let { timelineMatches(it, q) } ?: 0
+                    _searchCounts.update { it + (ReportSection.Timeline to n) }
+                }
+                searchCounts(ready.file, log, q, ready.crashes).collect { (s, n) ->
+                    if (s != ReportSection.Timeline) _searchCounts.update { it + (s to n) }
+                }
+            }
         }
     }
 
