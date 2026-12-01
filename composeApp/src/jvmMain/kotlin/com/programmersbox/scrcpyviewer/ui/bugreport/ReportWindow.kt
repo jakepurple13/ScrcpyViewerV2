@@ -468,6 +468,10 @@ private fun ReadySection(
                     (sectionState as? SectionState.Ready<*>)?.data as? TraceData, perfetto,
                     onOpen = vm::openInPerfetto,
                     onReveal = { reveal(it.entry) },
+                    // Port busy: the trace is already copied out, at [path].
+                    onRevealPath = { path ->
+                        if (!revealInFolder(path)) scope.launch { snackbar?.showSnackbar("Couldn't show ${path.fileName}") }
+                    },
                     onOpenSite = {
                         if (!openWebUrl(PerfettoSite)) scope.launch { snackbar?.showSnackbar("Couldn't open a browser") }
                     },

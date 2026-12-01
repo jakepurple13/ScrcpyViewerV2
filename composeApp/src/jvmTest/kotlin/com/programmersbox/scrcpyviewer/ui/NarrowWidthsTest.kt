@@ -972,7 +972,7 @@ class NarrowWidthsTest {
                                 ) {
                                     com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceScreen(
                                         data, com.programmersbox.scrcpyviewer.ui.bugreport.sections.PerfettoOpen.Idle(),
-                                        onOpen = {}, onReveal = {}, onOpenSite = {}, onOpenHealth = {},
+                                        onOpen = {}, onReveal = {}, onRevealPath = {}, onOpenSite = {}, onOpenHealth = {},
                                     )
                                 }
                             }

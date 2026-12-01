@@ -70,6 +70,7 @@ class TraceSceneTest {
     private class Calls {
         var open = mutableListOf<TraceFile>()
         var reveal = mutableListOf<TraceFile>()
+        var revealPath = mutableListOf<Path>()
         var site = 0
         var health = 0
     }
@@ -80,6 +81,7 @@ class TraceSceneTest {
         state: MutableState<PerfettoOpen> = mutableStateOf(PerfettoOpen.Idle()),
         reduce: Boolean = true,
         calls: Calls = Calls(),
+        onOpen: (TraceFile) -> Unit = {},
         block: SceneDriver.() -> Unit,
     ) = onEdt {
         val info = object : WindowInfo {
@@ -105,8 +107,9 @@ class TraceSceneTest {
                             ) {
                                 TraceScreen(
                                     data, state.value,
-                                    onOpen = { calls.open += it },
+                                    onOpen = { calls.open += it; onOpen(it) },
                                     onReveal = { calls.reveal += it },
+                                    onRevealPath = { calls.revealPath.add(it) },
                                     onOpenSite = { calls.site++ },
                                     onOpenHealth = { calls.health++ },
                                 )
@@ -153,8 +156,11 @@ class TraceSceneTest {
         }.minBy { it.bounds().width * it.bounds().height }
     }
 
+    /** Clicks the button as a pointer would: a disabled one ignores it (its semantics action would still run). */
     private fun SceneDriver.click(label: String, index: Int = 0) {
-        button(label, index).config[SemanticsActions.OnClick].action?.invoke()
+        val node = button(label, index)
+        if (SemanticsProperties.Disabled in node.config) return
+        node.config[SemanticsActions.OnClick].action?.invoke()
     }
 
     private fun SemanticsNode.layout(): TextLayoutResult {
@@ -247,12 +253,45 @@ class TraceSceneTest {
     @Test
     fun aDoubleClickOpensOnce() {
         val calls = Calls()
-        scene(700, traces, calls = calls) {
+        val state = mutableStateOf<PerfettoOpen>(PerfettoOpen.Idle())
+        // As the view model does: Starting at once, so the button is off for the second click.
+        scene(700, traces, state, calls = calls, onOpen = { state.value = PerfettoOpen.Starting }) {
             click("Open in Perfetto UI")
+            frames(1)
             click("Open in Perfetto UI")
             frames(2)
         }
         assertEquals(1, calls.open.size)
+    }
+
+    @Test
+    fun opensAgainAfterEachOpen() {
+        val calls = Calls()
+        val state = mutableStateOf<PerfettoOpen>(PerfettoOpen.Idle())
+        scene(700, traces, state, calls = calls, onOpen = { state.value = PerfettoOpen.Starting }) {
+            repeat(3) {
+                click("Open in Perfetto UI")
+                frames(1)
+                state.value = PerfettoOpen.Opened
+                frames(2)
+            }
+        }
+        assertEquals(listOf(systrace, systrace, systrace), calls.open)
+    }
+
+    @Test
+    fun opensTheOtherTraceAfterOpeningOneTwice() {
+        val calls = Calls()
+        val state = mutableStateOf<PerfettoOpen>(PerfettoOpen.Idle())
+        scene(1000, traces, state, calls = calls, onOpen = { state.value = PerfettoOpen.Starting }) {
+            for (i in listOf(0, 0, 1)) {
+                click("Open in Perfetto UI", i)
+                frames(1)
+                state.value = PerfettoOpen.Opened
+                frames(2)
+            }
+        }
+        assertEquals(listOf(systrace, systrace, older), calls.open)
     }
 
     @Test
@@ -296,7 +335,8 @@ class TraceSceneTest {
             click("Open ui.perfetto.dev")
             frames(2)
         }
-        assertEquals(listOf(systrace), calls.reveal)
+        assertEquals(listOf(Path.of("/tmp/systrace.pftrace")), calls.revealPath, "the copied-out file, not a new copy")
+        assertEquals(listOf<TraceFile>(), calls.reveal)
         assertEquals(1, calls.site)
     }
 

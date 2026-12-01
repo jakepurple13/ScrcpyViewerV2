@@ -22,6 +22,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -122,8 +126,9 @@ private const val StackButtonsWindowDp = 520
 /**
  * The report's Perfetto traces, one card each (name, size, entry) with **Open in Perfetto UI** ([onOpen]) and Show in
  * Finder ([onReveal]); the card of [activeTrace] (else the first) shows [state]'s status line, sliding in and out.
+ * When the port is busy the status line's own Show in Finder shows the copied-out file ([onRevealPath]).
  * Without traces: one card saying why ([TraceData.reason]; [onOpenHealth] for a failed save) and how to record one.
- * [data] null: "Not in this report". A click while [state] is busy, or a second click before it changes, does nothing.
+ * [data] null: "Not in this report". Open is off while [state] is busy (starting, or a server waiting).
  */
 @Composable
 fun TraceScreen(
@@ -131,6 +136,7 @@ fun TraceScreen(
     state: PerfettoOpen,
     onOpen: (TraceFile) -> Unit,
     onReveal: (TraceFile) -> Unit,
+    onRevealPath: (Path) -> Unit,
     onOpenSite: () -> Unit,
     onOpenHealth: () -> Unit,
     modifier: Modifier = Modifier,
@@ -140,15 +146,8 @@ fun TraceScreen(
     val window = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
     val stacked = window < StackButtonsWindowDp.dp
     val reveal = remember { revealLabel(OpenPlatform.current()) }
-    // The state a click was made in: a second click in that same state is a double click, not a new try.
-    val clickedIn = remember { arrayOfNulls<PerfettoOpen>(1) }
+    // The view model ignores a call while a server runs; the button is off then too.
     val busy = state is PerfettoOpen.Starting || state is PerfettoOpen.Waiting || state is PerfettoOpen.NoBrowser
-    val open: (TraceFile) -> Unit = { t ->
-        if (!busy && clickedIn[0] !== state) {
-            clickedIn[0] = state
-            onOpen(t)
-        }
-    }
     val active = activeTrace?.takeIf { it in data.traces } ?: data.traces.firstOrNull()
     SectionList(TraceTitle, TraceSub, modifier) { _ ->
         val reason = data.reason
@@ -160,7 +159,7 @@ fun TraceScreen(
             item(key = t.entry) {
                 TraceCard(
                     t, state, showStatus = t == active, stacked, reveal, busy,
-                    onOpen = { open(t) }, onReveal = { onReveal(t) }, onOpenSite,
+                    onOpen = { onOpen(t) }, onReveal = { onReveal(t) }, onRevealPath, onOpenSite,
                     Modifier.padding(top = CardGap),
                 )
             }
@@ -186,6 +185,7 @@ private fun TraceCard(
     busy: Boolean,
     onOpen: () -> Unit,
     onReveal: () -> Unit,
+    onRevealPath: (Path) -> Unit,
     onOpenSite: () -> Unit,
     modifier: Modifier,
 ) {
@@ -203,7 +203,7 @@ private fun TraceCard(
             Button(onClick = onOpen, modifier = m, enabled = !busy) { Text("Open in Perfetto UI") }
             OutlinedButton(onClick = onReveal, modifier = m) { Text(reveal) }
         }
-        StatusLine(state, showStatus, stacked, reveal, onReveal, onOpenSite)
+        StatusLine(state, showStatus, stacked, reveal, onRevealPath, onOpenSite)
     }
 }
 
@@ -232,17 +232,18 @@ private fun StatusLine(
     show: Boolean,
     stacked: Boolean,
     reveal: String,
-    onReveal: () -> Unit,
+    onRevealPath: (Path) -> Unit,
     onOpenSite: () -> Unit,
 ) {
     val reduce = LocalReduceMotion.current
     val visible = show && state.hasStatus
-    // While it slides shut, the last status stays on it.
-    val last = remember { arrayOfNulls<PerfettoOpen>(1) }
-    if (visible) last[0] = state
-    val shown = last[0]
-    // The first status composed is at its target at once (screenshots); later ones fade in.
-    val first = remember { booleanArrayOf(true) }
+    // While it slides shut, the last status shown stays on it.
+    var last by remember { mutableStateOf<PerfettoOpen?>(null) }
+    SideEffect { if (visible) last = state }
+    val shown = if (visible) state else last
+    // The status on screen at the first composition is at its target at once (screenshots); later ones fade in.
+    var settled by remember { mutableStateOf(false) }
+    SideEffect { settled = true }
     AnimatedVisibility(
         visible,
         Modifier.testTag(TraceStatusTag),
@@ -252,11 +253,10 @@ private fun StatusLine(
         if (shown == null) return@AnimatedVisibility
         Box(Modifier.wrapGlide(shown, !reduce)) {
             key(shown) {
-                val alpha = remember { Animatable(if (first[0]) 1f else 0f) }
-                first[0] = false
+                val alpha = remember { Animatable(if (settled) 0f else 1f) }
                 LaunchedEffect(Unit) { alpha.animateTo(1f, tween(150)) }
                 Box(Modifier.graphicsLayer { this.alpha = alpha.value }) {
-                    StatusContent(shown, stacked, reveal, onReveal, onOpenSite)
+                    StatusContent(shown, stacked, reveal, onRevealPath, onOpenSite)
                 }
             }
         }
@@ -268,7 +268,7 @@ private fun StatusContent(
     state: PerfettoOpen,
     stacked: Boolean,
     reveal: String,
-    onReveal: () -> Unit,
+    onRevealPath: (Path) -> Unit,
     onOpenSite: () -> Unit,
 ) {
     val body = MaterialTheme.typography.bodyMedium
@@ -284,7 +284,7 @@ private fun StatusContent(
         is PerfettoOpen.PortBusy -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(PortBusyText, style = body, color = warnColor())
             Buttons(stacked) { m ->
-                OutlinedButton(onClick = onReveal, modifier = m) { Text(reveal) }
+                OutlinedButton(onClick = { onRevealPath(state.path) }, modifier = m) { Text(reveal) }
                 TextButton(onClick = onOpenSite, modifier = m) { Text("Open ui.perfetto.dev") }
             }
         }
