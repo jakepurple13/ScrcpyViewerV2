@@ -269,6 +269,25 @@ class AgentWatchTest {
     }
 
     @Test
+    fun clearAgentRowsKeepsItsAppsWhileTheUserWatchesAllApps() = runTest {
+        val r = rig()
+        r.controller.requestMode(CaptureMode.All)
+        r.controller.confirmWholePhone()
+        r.controller.start()
+        advanceUntilIdle()
+        r.controller.setAgentApps("claude", setOf("com.b"))
+        advanceUntilIdle()
+        r.capture.onExchange(exchange(1, 10_001))
+        r.capture.onExchange(exchange(2, 10_002))
+        flush()
+        val result = r.controller.clearAgentRows("claude")
+        assertEquals(0, result.removed)
+        assertTrue(result.kept)
+        assertEquals(2L, result.lastId)
+        assertEquals(setOf(1L, 2L), r.controller.sheet.appRows.map { it.id }.toSet())
+    }
+
+    @Test
     fun hidingTheTabKeepsAnAgentsCapture() = runTest {
         val r = rig(autoStart = true)
         r.controller.onTabVisible(true)

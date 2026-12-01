@@ -683,7 +683,8 @@ class NetworkController(
      * watches keeps its rows (the result says so, with the newest id, so the agent's reads can skip them instead);
      * other packages on a shared uid keep theirs. With an empty list: the exchanges stored while [tool]'s All apps was
      * in effect (from its switch until it let go, or the mode left All apps), except those of an app something else
-     * watches, and none while the user chose All apps with a view showing every app. Never touches anything else.
+     * watches. Neither kind is removed while the user chose All apps with a view showing every app (the result says
+     * kept, so the agent's reads skip them instead). Never touches anything else.
      */
     suspend fun clearAgentRows(tool: String): AgentClear = withContext(home) {
         val apps = _agentApps.value[tool].orEmpty()
@@ -696,7 +697,8 @@ class NetworkController(
             apps.isNotEmpty() -> for ((id, s) in store) {
                 val mine = s.pkgs.filter { it in apps }
                 if (mine.isEmpty()) continue
-                val removable = mine.filterNot { it in shared }.toSet()
+                // The user's All apps with a view showing every app sees these rows too: keep them all.
+                val removable = if (everything) emptySet() else mine.filterNot { it in shared }.toSet()
                 if (removable.size < mine.size) kept = true
                 when {
                     removable.isEmpty() -> Unit
