@@ -551,9 +551,10 @@ private fun properties(r: Reader, budget: PropertyBudget): Map<String, String> {
 
 /**
  * Both directions of one MQTT connection: [feedUp] (client to server) and [feedDown] (server to client) taps whose
- * packets go to [onPacket]. The server direction is decoded with the version the client's CONNECT gives; bytes
- * from the server that arrive before the client's first packet is decoded (the relay taps after forwarding, so a
- * CONNACK can race its CONNECT) wait, up to [MaxPendingBytes], then decode as 3.1.1. Thread-safe; never throws.
+ * packets go to [onPacket]. The server direction is decoded with the version the client's CONNECT gives. The relay
+ * taps each chunk before forwarding it, so a CONNACK normally comes after its CONNECT; server bytes that still arrive
+ * before the client's first packet is decoded (a server that speaks first, or a client stream that isn't MQTT) wait,
+ * up to [MaxPendingBytes], then decode as 3.1.1. Thread-safe; never throws.
  * [onViolation] gets at most one note a direction.
  */
 internal class MqttConversation(

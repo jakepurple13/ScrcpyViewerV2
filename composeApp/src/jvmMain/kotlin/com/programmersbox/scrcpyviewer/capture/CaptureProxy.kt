@@ -379,8 +379,9 @@ class CaptureProxy(
         runCatching { app.soTimeout = 0 }
         runCatching { origin.soTimeout = 0 }
         val firstEnd = AtomicReference<Boolean?>(null)
-        fun copy(input: InputStream, output: OutputStream, tap: ((ByteArray, Int, Int) -> Unit)?) {
+        fun copy(input: InputStream, output: OutputStream, firstTap: ((ByteArray, Int, Int) -> Unit)?) {
             var clean = false
+            var tap = firstTap
             try {
                 val buf = ByteArray(16 * 1024)
                 while (true) {
@@ -391,8 +392,13 @@ class CaptureProxy(
                     }
                     // Tapped before it is forwarded: what the other side sends in answer is recorded after it, so
                     // the two directions' records keep the conversation's order (a reply never shows before its
-                    // request).
-                    tap?.invoke(buf, 0, n)
+                    // request). A tap that throws stops recording this direction; the chunk is still forwarded.
+                    try {
+                        tap?.invoke(buf, 0, n)
+                    } catch (e: Exception) {
+                        tap = null
+                        log.log(System.Logger.Level.WARNING, "Stopped recording a relayed flow: its decoder failed", e)
+                    }
                     output.write(buf, 0, n)
                     output.flush()
                 }
@@ -439,6 +445,8 @@ class CaptureProxy(
     }
 
     companion object {
+        private val log: System.Logger = System.getLogger("scrcpyviewer.CaptureProxy")
+
         private fun defaultTrust(): X509TrustManager {
             val tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
             tmf.init(null as KeyStore?)
