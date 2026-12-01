@@ -125,13 +125,14 @@ room, so the mirrored image keeps its size. Drag the sheet's edge to resize it. 
   - **Settings › Network capture:**
     - **Block QUIC** (on by default): many apps use QUIC (HTTP/3), which can't be read. Blocking it makes them fall
       back to regular HTTPS, which Scrcpy Vwr can read. Turn it off to see the app exactly as it behaves normally;
-      its QUIC traffic then shows as UDP.
+      its QUIC traffic then shows as UDP. A change applies from the next **Start watching**.
     - **Let emulator apps reach this computer** (off by default, emulators only): inside an emulator, `10.0.2.2` is
       your computer. Turn this on when an app in the emulator talks to a test server on your computer. It never
       applies to real phones.
   - **Private DNS:** with Android's Private DNS on **Automatic**, the phone falls back to regular DNS while you
-    watch, so lookups show. With a fixed Private DNS provider, lookups are encrypted and show as an encrypted
-    connection instead.
+    watch, so lookups show. With a specific Private DNS provider, lookups stay encrypted: the tab says so, they show
+    as encrypted connections to the provider (port 853) under **Unknown app**, and other rows show addresses instead
+    of names. Lookups keep working either way.
   - **What still can't be read:** QUIC (HTTP/3) when **Block QUIC** is off, and apps that pin their certificates
     (banking apps often do): those show the host name only. Phones that can only run 32-bit apps see web requests
     only (HTTP, HTTPS and WebSockets from apps that use the proxy setting), and **All apps** is not available there.
