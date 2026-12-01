@@ -380,7 +380,7 @@ tasks.withType<JavaExec>().configureEach {
 }
 
 // Offscreen screenshot tests are slow; run them only with -Pscreenshots.
-// Real-device tests (*DeviceTest) need attached devices; run them only with -PdeviceTests.
+// Real-device tests (*DeviceTest, *EndToEndTest) need attached devices; run them only with -PdeviceTests.
 // The macOS cursor smoke (*MacSmokeTest) moves the real pointer; run it only with -PmacCursorSmoke.
 // Frame-time benchmarks (*PerfTest) take minutes; run them only with -PperfTests.
 tasks.matching { it.name == "jvmTest" }.configureEach {
@@ -391,11 +391,17 @@ tasks.matching { it.name == "jvmTest" }.configureEach {
     val perfTests = project.hasProperty("perfTests")
     (this as Test).filter {
         if (screenshots) includeTestsMatching("*ScreenshotTest")
-        if (deviceTests) includeTestsMatching("*DeviceTest")
+        if (deviceTests) {
+            includeTestsMatching("*DeviceTest")
+            includeTestsMatching("*EndToEndTest")
+        }
         if (macCursorSmoke) includeTestsMatching("*MacSmokeTest")
         if (perfTests) includeTestsMatching("*PerfTest")
         if (!screenshots) excludeTestsMatching("*ScreenshotTest")
-        if (!deviceTests) excludeTestsMatching("*DeviceTest")
+        if (!deviceTests) {
+            excludeTestsMatching("*DeviceTest")
+            excludeTestsMatching("*EndToEndTest")
+        }
         if (!macCursorSmoke) excludeTestsMatching("*MacSmokeTest")
         if (!perfTests) excludeTestsMatching("*PerfTest")
     }
@@ -430,6 +436,7 @@ tasks.matching { it.name == "jvmTest" }.configureEach {
         outputs.upToDateWhen { false }
     }
     if (deviceTests) {
+        systemProperty("scrcpyviewer.deviceTests", "true")
         systemProperty("scrcpyviewer.bundledDir", layout.projectDirectory.dir("bundled").asFile.absolutePath)
         project.findProperty("deviceSerials")?.let { systemProperty("scrcpyviewer.deviceSerials", it.toString()) }
         project.findProperty("audioSeconds")?.let { systemProperty("scrcpyviewer.audioSeconds", it.toString()) }
