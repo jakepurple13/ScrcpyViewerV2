@@ -36,6 +36,7 @@ enum class ReportGroup(val label: String) {
 enum class ReportSection(val label: String, val group: ReportGroup) {
     Overview("Overview", ReportGroup.Report),
     Health("Report health", ReportGroup.Report),
+    Timeline("Timeline", ReportGroup.Report),
     Crashes("Crashes & ANRs", ReportGroup.Problems),
     Logcat("Logcat", ReportGroup.Problems),
     KernelLog("Kernel log", ReportGroup.Problems),

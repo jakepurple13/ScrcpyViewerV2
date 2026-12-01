@@ -3,6 +3,7 @@ package com.programmersbox.scrcpyviewer.ui.bugreport
 import com.programmersbox.scrcpyviewer.bugreport.BugReportFile
 import com.programmersbox.scrcpyviewer.bugreport.ReportLog
 import com.programmersbox.scrcpyviewer.bugreport.ReportSection
+import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineData
 import com.programmersbox.scrcpyviewer.bugreport.writeFixtureZip
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -102,6 +103,29 @@ class ReportViewModelTest {
         assertEquals("ShopApp", log.line(0).tag)
         vm.close()
         awaitClosed { log.line(0) }
+    }
+
+    @Test
+    fun timelineMergesTheLogWithMemoryAndBattery() = runBlocking<Unit> {
+        val events = writeFixtureZip(
+            dir.resolve("events.zip"),
+            "main_entry.txt" to "bugreport-x.txt",
+            "bugreport-x.txt" to "== dumpstate: 2026-11-30 11:42:07\n" +
+                "------ EVENT LOG (logcat -b events -v threadtime -v printable -v uid -d *:v) ------\n" +
+                "11-30 11:30:00.000  1000  1202  4154 I screen_toggled: 1\n" +
+                "------ 0.010s was the duration of 'EVENT LOG' ------\n",
+        )
+        val vm = ReportViewModel(events, dir.resolve("cache-events"), scope)
+        try {
+            val state = withTimeout(30_000) { vm.section(ReportSection.Timeline).first { it !is SectionState.Loading } }
+            val data = assertIs<TimelineData>(assertIs<SectionState.Ready<*>>(state).data)
+            assertEquals(listOf("Screen on", "Report taken"), data.events.map { it.title })
+            // Memory and Battery were asked for (and settled) on the way, not parsed again later.
+            assertTrue(vm.section(ReportSection.Memory).value !is SectionState.Loading, "Memory settled")
+            assertTrue(vm.section(ReportSection.Battery).value !is SectionState.Loading, "Battery settled")
+        } finally {
+            vm.close()
+        }
     }
 
     @Test

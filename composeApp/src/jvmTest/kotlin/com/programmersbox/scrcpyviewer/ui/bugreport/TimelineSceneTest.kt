@@ -1,0 +1,332 @@
+package com.programmersbox.scrcpyviewer.ui.bugreport
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.WindowInfo
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toSize
+import com.programmersbox.scrcpyviewer.bugreport.ReportSection
+import com.programmersbox.scrcpyviewer.bugreport.ReportSource
+import com.programmersbox.scrcpyviewer.bugreport.sections.CrashEvent
+import com.programmersbox.scrcpyviewer.bugreport.sections.CrashSource
+import com.programmersbox.scrcpyviewer.bugreport.sections.CrashType
+import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineData
+import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineEvent
+import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineLane
+import com.programmersbox.scrcpyviewer.ui.SceneDriver
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TimelineLaneHeight
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TimelineListTag
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TimelinePlotPad
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TimelineScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TimelineStripTag
+import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
+import com.programmersbox.scrcpyviewer.ui.onEdt
+import com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme
+import com.programmersbox.scrcpyviewer.ui.theme.ThemeMode
+import java.time.LocalDateTime
+import java.time.ZoneId
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+/**
+ * The Timeline section inside a report window at 360, 520, 700 and 1000 dp, one scene per width (with a matching
+ * window size), read off the semantics tree. Motion is off: CI runners report reduce motion on.
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+class TimelineSceneTest {
+    private val widths = listOf(360, 520, 700, 1000)
+    private val zone = ZoneId.systemDefault()
+    private fun at(h: Int, m: Int): LocalDateTime = LocalDateTime.of(2026, 12, 1, h, m)
+    private fun ms(t: LocalDateTime) = t.atZone(zone).toInstant().toEpochMilli()
+
+    private val crash = CrashEvent(
+        CrashType.Crash, at(3, 30), "com.example.shop", "IllegalStateException: not attached", emptyList(),
+        CrashSource.MainText(0),
+    )
+
+    /** One hour, 03:00 to 04:00; the middle third (03:20 to 03:40) holds Low memory, the crash and Battery 80%. */
+    private val data = TimelineData(
+        events = listOf(
+            TimelineEvent(ms(at(3, 0)), TimelineLane.Screen, "Screen on", ""),
+            TimelineEvent(ms(at(3, 15)), TimelineLane.AppsEnded, "com.example.notes", "Killed (empty #17)"),
+            TimelineEvent(ms(at(3, 25)), TimelineLane.Warnings, "Low memory", "12 processes running", hot = true),
+            TimelineEvent(ms(at(3, 30)), TimelineLane.Crashes, crash.pkg, crash.message, hot = true, crash = crash),
+            TimelineEvent(ms(at(3, 35)), TimelineLane.Battery, "Battery 80%", "On battery"),
+            TimelineEvent(ms(at(3, 45)), TimelineLane.Screen, "Screen off", ""),
+            TimelineEvent(ms(at(4, 0)), TimelineLane.Report, "Report taken", ""),
+        ),
+        startMillis = ms(at(3, 0)),
+        endMillis = ms(at(4, 0)),
+        before = emptyList(),
+    )
+
+    private fun scene(
+        width: Int,
+        data: TimelineData? = this.data,
+        onOpenCrash: (CrashEvent) -> Unit = {},
+        reduceMotion: Boolean = true,
+        block: SceneDriver.() -> Unit,
+    ) = onEdt {
+        val info = object : WindowInfo {
+            override val isWindowFocused = true
+            override val containerSize get() = IntSize(width, 700)
+        }
+        val d = SceneDriver(ImageComposeScene(width, 700, Density(1f)) {
+            ScrcpyViewerTheme(ThemeMode.Light) {
+                CompositionLocalProvider(LocalReduceMotion provides reduceMotion, LocalWindowInfo provides info) {
+                    Surface {
+                        Box(Modifier.width(width.dp).height(700.dp)) {
+                            ReportWindowContent(
+                                source = ReportSource.FromDevice,
+                                fileName = "bugreport.zip",
+                                selected = ReportSection.Timeline,
+                                onSelect = {},
+                                crashBadge = 0,
+                                counts = emptyMap(),
+                                search = "",
+                                onSearch = {},
+                                onEnter = {},
+                                menu = emptyList(),
+                            ) { TimelineScreen(data, "", onOpenCrash) }
+                        }
+                    }
+                }
+            }
+        })
+        try {
+            d.frames(120)
+            d.block()
+        } finally {
+            d.scene.close()
+        }
+    }
+
+    private fun SceneDriver.nodes(): List<SemanticsNode> {
+        val out = mutableListOf<SemanticsNode>()
+        fun walk(node: SemanticsNode) {
+            out += node
+            node.children.forEach(::walk)
+        }
+        scene.semanticsOwners.forEach { walk(it.unmergedRootSemanticsNode) }
+        return out.filter { it.layoutInfo.isPlaced }
+    }
+
+    private fun SemanticsNode.texts() = config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text }
+    private fun SemanticsNode.bounds() = Rect(positionInRoot, size.toSize())
+    private fun SemanticsNode.tag() = config.getOrNull(SemanticsProperties.TestTag)
+    private fun SemanticsNode.allTexts(): List<String> = texts() + children.flatMap { it.allTexts() }
+    private fun SceneDriver.text(label: String) = nodes().filter { n -> n.texts().any { it == label } }
+    private fun SceneDriver.strip() = nodes().singleOrNull { it.tag() == TimelineStripTag }
+    private fun SceneDriver.list() = nodes().single { it.tag() == TimelineListTag }
+    private fun SemanticsNode.layout(): TextLayoutResult {
+        val out = mutableListOf<TextLayoutResult>()
+        config[SemanticsActions.GetTextLayoutResult].action?.invoke(out)
+        return out.single()
+    }
+
+    /** The clickable node (a row or a chip) whose texts include one starting with [prefix]. */
+    private fun SceneDriver.clickable(prefix: String) =
+        nodes().filter { SemanticsActions.OnClick in it.config && it.allTexts().any { t -> t.startsWith(prefix) } }
+
+    private fun SceneDriver.click(prefix: String) {
+        clickable(prefix).last().config[SemanticsActions.OnClick].action!!.invoke()
+        frames(60)
+    }
+
+    /** Every visible text of six or more characters is inside the window and at least 40 px wide, or shown whole. */
+    private fun SceneDriver.assertTextsFit(w: Int) {
+        for (n in nodes()) {
+            val t = n.texts().firstOrNull() ?: continue
+            val b = n.bounds()
+            if (t.length < 6 || b.top > 700 || b.bottom < 0) continue
+            assertTrue(b.left >= -0.5f && b.right <= w + 0.5f, "$w: \"$t\" inside the window ($b)")
+            if (b.width >= 40f) continue
+            val layout = n.layout()
+            val natural = layout.multiParagraph.intrinsics.maxIntrinsicWidth
+            assertTrue(
+                layout.lineCount == 1 && !layout.isLineEllipsized(0) && b.width >= natural - 0.5f,
+                "$w: \"$t\" not squeezed (${b.width} px, needs $natural)",
+            )
+        }
+    }
+
+    /** The plot's x for [millis]: the strip node is the plot, inset by [TimelinePlotPad] on each side. */
+    private fun SceneDriver.xOf(millis: Long): Float {
+        val b = assertNotNull(strip()).bounds()
+        val pad = TimelinePlotPad.value
+        return b.left + pad + (b.width - 2 * pad) * (millis - data.startMillis) / (data.endMillis - data.startMillis)
+    }
+
+    /** The y of [lane]'s centre; every lane of [data] has events, so they are all shown, in order. */
+    private fun SceneDriver.yOf(lane: TimelineLane): Float =
+        assertNotNull(strip()).bounds().top + TimelineLaneHeight.value * (lane.ordinal + 0.5f)
+
+    /** Rows in the list, by their title, top to bottom. */
+    private fun SceneDriver.rowTitles(): List<String> {
+        val listBounds = list().bounds()
+        val titles = data.events.map { it.title }.toSet()
+        return nodes().filter { n -> n.texts().any { it in titles } && n.bounds().top >= listBounds.top }
+            .sortedBy { it.bounds().top }.map { it.texts().first() }
+    }
+
+    @Test
+    fun stripAndListAt360To1000() {
+        for (w in widths) scene(w) {
+            val strip = assertNotNull(strip(), "$w: the strip").bounds()
+            assertTrue(strip.left >= -0.5f && strip.right <= w + 0.5f, "$w: the strip inside the window ($strip)")
+            assertTrue(strip.width >= 200f, "$w: the plot keeps 200 dp (${strip.width})")
+            assertEquals("Report taken", rowTitles().firstOrNull(), "$w: the newest event first")
+            assertTrue(text("7 of 7 events").isNotEmpty(), "$w: the list header")
+            assertTextsFit(w)
+        }
+    }
+
+    @Test
+    fun laneLabelsBecomeDotsUnder520() {
+        scene(360) { assertTrue(text("App processes ended").none { it.bounds().width > 0f }, "no lane labels at 360") }
+        for (w in listOf(520, 1000)) scene(w) {
+            val strip = assertNotNull(strip()).bounds()
+            val label = text("App processes ended").singleOrNull { it.bounds().right <= strip.left + 0.5f }
+            assertNotNull(label, "$w: the lane label beside the plot")
+        }
+    }
+
+    @Test
+    fun laneChipHidesItsEvents() {
+        scene(1000) {
+            assertTrue(text("Screen on").isNotEmpty(), "Screen on to start")
+            click("Screen 2")
+            assertTrue(text("Screen on").isEmpty(), "Screen rows hidden")
+            assertTrue(text("5 of 7 events").isNotEmpty(), "the header counts them out")
+            click("Screen 2")
+            assertTrue(text("Screen on").isNotEmpty(), "Screen rows back")
+        }
+    }
+
+    private fun SceneDriver.dragMiddleThird() {
+        val b = assertNotNull(strip()).bounds()
+        val pad = TimelinePlotPad.value
+        val inner = b.width - 2 * pad
+        drag(b.left + pad + inner / 3f, b.left + pad + inner * 2f / 3f, y = b.top + TimelineLaneHeight.value * 0.5f)
+    }
+
+    private fun SceneDriver.assertMiddleThirdSelected(w: Int) {
+        assertTrue(text("3 of 7 events").isNotEmpty(), "$w: header (${nodes().flatMap { it.texts() }.filter { "events" in it }})")
+        assertTrue(text("Clear range").isNotEmpty(), "$w: Clear range shown")
+        // Newest first; a narrow window may show only the first of them without scrolling.
+        val rows = rowTitles()
+        assertTrue(rows.size >= 2, "$w: rows shown ($rows)")
+        assertEquals(listOf("Battery 80%", crash.pkg, "Low memory").take(rows.size), rows, "$w: only rows inside the range")
+    }
+
+    @Test
+    fun dragSelectsRangeAndFiltersList() {
+        scene(1000) {
+            assertTrue(text("Clear range").isEmpty(), "no Clear range before a drag")
+            dragMiddleThird()
+            assertMiddleThirdSelected(1000)
+            click("Clear range")
+            assertTrue(text("7 of 7 events").isNotEmpty(), "every event again")
+            assertTrue(text("Clear range").isEmpty(), "Clear range gone")
+        }
+    }
+
+    @Test
+    fun dragWithMotionFadesRowsAndSettles() {
+        scene(1000, reduceMotion = false) {
+            dragMiddleThird()
+            frames(60)
+            assertMiddleThirdSelected(1000)
+            assertTrue(text("Screen on").isEmpty(), "rows outside the range faded out")
+        }
+    }
+
+    @Test
+    fun dragAt360MapsToTimes() {
+        scene(360) {
+            dragMiddleThird()
+            assertMiddleThirdSelected(360)
+        }
+    }
+
+    @Test
+    fun hoverDotHighlightsRow() {
+        scene(1000) {
+            fun highlighted() = nodes().filter {
+                it.config.getOrNull(SemanticsProperties.Selected) == true && crash.pkg in it.allTexts()
+            }
+            assertTrue(highlighted().isEmpty(), "no row lit before hovering")
+            val dot = Offset(xOf(data.events[3].atMillis), yOf(TimelineLane.Crashes))
+            scene.sendPointerEvent(PointerEventType.Move, dot, type = PointerType.Mouse)
+            frames(30)
+            assertEquals(1, highlighted().size, "the crash row lit")
+            scene.sendPointerEvent(PointerEventType.Move, Offset(dot.x, 690f), type = PointerType.Mouse)
+            frames(30)
+            assertTrue(highlighted().isEmpty(), "unlit when the pointer leaves the dot")
+        }
+    }
+
+    @Test
+    fun crashRowOpensCrashes() {
+        var opened: CrashEvent? = null
+        scene(1000, onOpenCrash = { opened = it }) {
+            click(crash.pkg)
+        }
+        assertEquals(crash, opened)
+    }
+
+    @Test
+    fun beforeNoteShown() {
+        val tombstone = TimelineEvent(
+            ms(LocalDateTime.of(2026, 11, 30, 6, 46)), TimelineLane.Warnings, "SYSTEM_TOMBSTONE_PROTO", "",
+        )
+        for (w in widths) scene(w, data.copy(before = listOf(tombstone))) {
+            assertTrue(
+                text("Before the log starts: 1 SYSTEM_TOMBSTONE_PROTO at Nov 30 06:46").isNotEmpty(),
+                "$w: the note (${nodes().flatMap { it.texts() }.filter { "Before" in it }})",
+            )
+            assertTextsFit(w)
+        }
+    }
+
+    @Test
+    fun emptyTimelineExplains() {
+        val only = TimelineData(
+            listOf(TimelineEvent(ms(at(4, 0)), TimelineLane.Report, "Report taken", "")),
+            ms(at(4, 0)), ms(at(4, 0)), emptyList(),
+        )
+        for (w in widths) scene(w, only) {
+            assertTrue(
+                nodes().any { n -> n.texts().any { it.startsWith("Only the report time is known") } },
+                "$w: the explanation",
+            )
+            assertTrue(strip() == null, "$w: no empty strip")
+            assertTextsFit(w)
+        }
+    }
+
+    @Test
+    fun missingTimelineSaysNotInReport() {
+        scene(700, data = null) { assertTrue(text("Not in this report").isNotEmpty()) }
+    }
+}

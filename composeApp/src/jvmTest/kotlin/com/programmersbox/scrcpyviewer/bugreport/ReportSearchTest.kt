@@ -1,5 +1,8 @@
 package com.programmersbox.scrcpyviewer.bugreport
 
+import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineData
+import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineEvent
+import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineLane
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import java.nio.file.Path
@@ -114,6 +117,19 @@ class ReportSearchTest {
             assertEquals(0, c[ReportSection.Logcat])
             assertEquals(1, c[ReportSection.Memory])
             assertEquals(1, c[ReportSection.Files])
+        }
+    }
+
+    @Test
+    fun timelineCountsEventsByTitleOrDetail() = runTest {
+        // The crash's event: its package is the title, its message the detail.
+        assertEquals(1, counts("not attached to a context")[ReportSection.Timeline], "the crash's detail")
+        // The crash and the ANR file both have the package as their title.
+        assertEquals(2, counts("com.example.shop", withLog = false)[ReportSection.Timeline], "titles, without a log")
+        BugReportFile.open(zip(), dir.resolve("cache")).use { f ->
+            val given = TimelineData(listOf(TimelineEvent(0, TimelineLane.Screen, "Screen on", "")), 0, 0, emptyList())
+            val c = searchCounts(f, null, "screen on", timeline = given).toList().toMap()
+            assertEquals(1, c[ReportSection.Timeline], "an already built timeline is counted")
         }
     }
 

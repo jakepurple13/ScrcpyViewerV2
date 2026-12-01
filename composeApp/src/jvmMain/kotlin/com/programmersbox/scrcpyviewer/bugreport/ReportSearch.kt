@@ -1,7 +1,12 @@
 package com.programmersbox.scrcpyviewer.bugreport
 
 import com.programmersbox.scrcpyviewer.bugreport.sections.CrashEvent
+import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineData
+import com.programmersbox.scrcpyviewer.bugreport.sections.buildTimeline
+import com.programmersbox.scrcpyviewer.bugreport.sections.readBattery
 import com.programmersbox.scrcpyviewer.bugreport.sections.readCrashes
+import com.programmersbox.scrcpyviewer.bugreport.sections.readDropbox
+import com.programmersbox.scrcpyviewer.bugreport.sections.readMemory
 import com.programmersbox.scrcpyviewer.bugreport.sections.readOverview
 import com.programmersbox.scrcpyviewer.bugreport.sections.readProperties
 import com.programmersbox.scrcpyviewer.bugreport.sections.readReportEntries
@@ -24,6 +29,8 @@ import java.time.LocalDate
  * services); text in other dumpsys sections is not searched. Counts are rows: health rows, crash cards, log entries,
  * properties, files, All services entries, and lines of the dumpsys text behind the other sections. Logcat counts
  * [log]'s entries when it is built, else the lines of the log sections.
+ * Timeline counts events whose title or detail holds the query: [timeline]'s when already built, else one built
+ * here from [log] (when given), the crashes, Memory's kills, the battery history and dropbox.
  * [crashes], when already parsed, saves reading the crash log again. A section that fails to read counts 0 and the
  * rest go on. Runs on the IO dispatcher and stops with its collector; an empty query emits nothing.
  */
@@ -32,12 +39,14 @@ fun searchCounts(
     log: ReportLog?,
     query: String,
     crashes: List<CrashEvent>? = null,
+    timeline: TimelineData? = null,
 ): Flow<Pair<ReportSection, Int>> = flow {
     if (query.isEmpty()) return@flow
     val job = currentCoroutineContext().job
     // Line counts per source section: one source behind two sections (batterystats) is read once.
     val lineCounts = HashMap<Section, Int>()
     val props by lazy { readProperties(file) }
+    val crashList by lazy { crashes ?: readCrashes(file, file.header.takenAt?.year ?: LocalDate.now().year) }
     for (s in ReportSection.entries) {
         currentCoroutineContext().ensureActive()
         // One section that can't be read counts 0; the others still count.
@@ -50,8 +59,10 @@ fun searchCounts(
                     val rows = h.items.map { it.title to it.detail } + listOfNotNull(h.slowestRow)
                     rows.count { (title, detail) -> title.has(query) || detail.has(query) }
                 }
-                ReportSection.Crashes -> (crashes ?: readCrashes(file, file.header.takenAt?.year ?: LocalDate.now().year))
-                    .count { e -> e.pkg.has(query) || e.message.has(query) || e.trace.any { it.has(query) } }
+                ReportSection.Crashes ->
+                    crashList.count { e -> e.pkg.has(query) || e.message.has(query) || e.trace.any { it.has(query) } }
+                ReportSection.Timeline -> (timeline ?: timelineOf(file, log, crashList)).events
+                    .count { it.title.has(query) || it.detail.has(query) }
                 ReportSection.Logcat -> log?.filter(LogcatQuery.parse(""), null, query)?.size
                     ?: LOG_SECTIONS.mapNotNull(file::section).sumOf { countLines(file, it, query, job, lineCounts) }
                 ReportSection.Properties -> props.count { (k, v) -> k.has(query) || v.has(query) }
@@ -71,6 +82,14 @@ fun searchCounts(
 }.flowOn(Dispatchers.IO)
 
 private fun String.has(query: String) = contains(query, ignoreCase = true)
+
+/** The Timeline of [file] for a search before the section has been shown: as its view model builds it. */
+private fun timelineOf(file: BugReportFile, log: ReportLog?, crashes: List<CrashEvent>): TimelineData {
+    val zone = reportZone()
+    val kills = log?.let { readMemory(file, it)?.kills }.orEmpty()
+    val taken = file.header.takenAt?.atZone(zone)?.toInstant()?.toEpochMilli()
+    return buildTimeline(log, crashes, kills, readBattery(file)?.history.orEmpty(), readDropbox(file, zone), taken, zone)
+}
 
 private val LOG_SECTIONS = listOf("SYSTEM LOG", "EVENT LOG", "RADIO LOG")
 

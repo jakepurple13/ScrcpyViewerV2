@@ -78,6 +78,9 @@ import com.programmersbox.scrcpyviewer.adb.ShellResult
 import com.programmersbox.scrcpyviewer.adb.ShellRunner
 import com.programmersbox.scrcpyviewer.apps.DeviceApp
 import com.programmersbox.scrcpyviewer.bugreport.sections.EntryKind
+import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineData
+import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineEvent
+import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineLane
 import com.programmersbox.scrcpyviewer.bugreport.sections.ReportEntry
 import com.programmersbox.scrcpyviewer.files.DeviceEntry
 import com.programmersbox.scrcpyviewer.files.DeviceFiles
@@ -592,6 +595,61 @@ class NarrowWidthsTest {
                 check(d, "battery", window, "All services at $window")
                 d.clickText("FS/data/anr/anr_1", window)
                 check(d, "Open in raw text window", window, "All services file at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
+    // Bug report window on Timeline: the strip inside at every width; a drag across it shows Clear range.
+
+    @Test
+    fun `Report window - Timeline Clear range at every window width`() {
+        val zone = java.time.ZoneId.systemDefault()
+        fun at(h: Int, m: Int) = java.time.LocalDateTime.of(2026, 12, 1, h, m).atZone(zone).toInstant().toEpochMilli()
+        val data = TimelineData(
+            listOf(
+                TimelineEvent(at(3, 0), TimelineLane.Screen, "Screen on", ""),
+                TimelineEvent(at(3, 20), TimelineLane.AppsEnded, "com.example.notes", ""),
+                TimelineEvent(at(3, 40), TimelineLane.Battery, "Battery 80%", ""),
+                TimelineEvent(at(4, 0), TimelineLane.Report, "Report taken", ""),
+            ),
+            at(3, 0), at(4, 0), emptyList(),
+        )
+        for (window in windows) onEdt {
+            val info = object : WindowInfo {
+                override val isWindowFocused = true
+                override val containerSize get() = IntSize(window, 700)
+            }
+            val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                        Surface {
+                            Box(Modifier.width(window.dp).height(700.dp)) {
+                                com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindowContent(
+                                    source = com.programmersbox.scrcpyviewer.bugreport.ReportSource.Imported,
+                                    fileName = "bugreport-a15xus-UP1A.231005.007-2026-11-30-11-42-07.zip",
+                                    selected = com.programmersbox.scrcpyviewer.bugreport.ReportSection.Timeline,
+                                    onSelect = {}, crashBadge = 0, counts = emptyMap(),
+                                    search = "", onSearch = {}, onEnter = {}, menu = emptyList(),
+                                ) {
+                                    com.programmersbox.scrcpyviewer.ui.bugreport.sections.TimelineScreen(data, "", onOpenCrash = {})
+                                }
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                val strip = d.nodes().single {
+                    it.config.getOrNull(SemanticsProperties.TestTag) ==
+                        com.programmersbox.scrcpyviewer.ui.bugreport.sections.TimelineStripTag
+                }
+                assertTrue(strip.displayed(window), "Timeline at $window: the strip inside the window")
+                val b = strip.unclipped()
+                d.drag(b.left + b.width / 3f, b.left + b.width * 2f / 3f, y = b.top + 10f)
+                check(d, "Clear range", window, "Timeline at $window")
             } finally {
                 d.scene.close()
             }
