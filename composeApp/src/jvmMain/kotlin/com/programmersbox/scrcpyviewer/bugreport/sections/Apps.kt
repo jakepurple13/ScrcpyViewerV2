@@ -11,9 +11,14 @@ data class AppInfo(
     val versionCode: Long?,
     val lastUpdate: String?,
     val targetSdk: Int?,
-    val debuggable: Boolean,
-    val system: Boolean,
+    /** Null when the report doesn't say (apps read from `CHECKIN PACKAGE`). */
+    val debuggable: Boolean?,
+    /** Null when the report doesn't say. */
+    val system: Boolean?,
 )
+
+// Yours, then unknown, then the system's; each by package.
+private val appOrder = compareBy<AppInfo>({ when (it.system) { false -> 0; null -> 1; true -> 2 } }, { it.pkg })
 
 private val packageHeader = Regex("^\\s{2}Package \\[([^\\]]+)]")
 private val versionCodeRe = Regex("\\bversionCode=(\\d+)")
@@ -72,7 +77,7 @@ fun readApps(file: BugReportFile): List<AppInfo>? {
         }
         cur?.let { apps += it.build() }
     }
-    return apps.sortedWith(compareBy<AppInfo>({ it.system }, { it.pkg }))
+    return apps.sortedWith(appOrder)
 }
 
 /** One `pkg,` line of `dumpsys package --checkin`: `pkg,<name>,<appId>,<versionCode>,<lastUpdateMs>,…`. */
@@ -114,24 +119,27 @@ internal fun readCheckinPackages(file: BugReportFile): List<CheckinPackage>? = r
 private val updateFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
 
 /**
- * Apps from `CHECKIN PACKAGE`: package, version code and last update only. It has no flags, so an app counts as the
- * system's when its uid is below 10000, it updates a system app, or (where the report lists /data/app) it is not
- * installed there.
+ * Apps from `CHECKIN PACKAGE`: package, version code and last update only. It has no flags: debuggable is unknown, and
+ * an app is the system's when its uid is below 10000 or it updates a system app. Where the report lists /data/app
+ * (Samsung), an app outside it is the system's and one inside it is yours; elsewhere the rest stay unknown.
  */
 private fun readCheckinApps(file: BugReportFile): List<AppInfo>? {
     val list = readCheckinList(file)?.takeIf { it.packages.isNotEmpty() } ?: return null
     val zone = ZoneId.systemDefault()
     return list.packages.map { p ->
-        val system = p.appId < 10_000 || p.pkg in list.updatedSystem ||
-            (list.dataPackages != null && p.pkg !in list.dataPackages)
+        val system = when {
+            p.appId < 10_000 || p.pkg in list.updatedSystem -> true
+            list.dataPackages == null -> null
+            else -> p.pkg !in list.dataPackages
+        }
         AppInfo(
             pkg = p.pkg,
             versionName = null,
             versionCode = p.versionCode,
             lastUpdate = p.lastUpdateMillis?.let { Instant.ofEpochMilli(it).atZone(zone).format(updateFormat) },
             targetSdk = null,
-            debuggable = false,
+            debuggable = null,
             system = system,
         )
-    }.sortedWith(compareBy<AppInfo>({ it.system }, { it.pkg }))
+    }.sortedWith(appOrder)
 }

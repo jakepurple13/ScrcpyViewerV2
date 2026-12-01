@@ -393,6 +393,8 @@ tasks.matching { it.name == "jvmTest" }.configureEach {
     // RealReportProbeTest runs every bug report reader over a real report zip; local only, never on CI.
     project.findProperty("realReport")?.let {
         systemProperty("scrcpyviewer.realReport", it.toString())
+        // The probe deletes the extracted (personal) text after the run unless -PrealReportKeep is set.
+        if (project.hasProperty("realReportKeep")) systemProperty("scrcpyviewer.realReportKeep", "true")
         testLogging { showStandardStreams = true }
         outputs.upToDateWhen { false }
     }

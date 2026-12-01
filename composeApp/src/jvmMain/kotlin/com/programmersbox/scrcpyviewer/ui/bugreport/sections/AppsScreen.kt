@@ -21,6 +21,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.programmersbox.scrcpyviewer.bugreport.sections.AppInfo
 
+/** Shown above the list when the report leaves out some apps' flags. */
+internal const val AppsPartialNote = "Some details aren't in this report."
+
 /** An app's version, last update and target SDK on one line; parts the report lacks are left out. */
 internal fun appDetails(a: AppInfo): String = listOfNotNull(
     when {
@@ -33,14 +36,19 @@ internal fun appDetails(a: AppInfo): String = listOfNotNull(
 
 /**
  * The installed apps, yours first then the system's: package, version, last update and target SDK, with DEBUG and
- * SYSTEM badges. Matches of the window's [search] are highlighted in package names. [apps] null: "Not in this report".
+ * SYSTEM badges. A badge shows only where the report says so; when it leaves flags out (apps from the short checkin
+ * list), a note says some details are missing. Matches of the window's [search] are highlighted in package names.
+ * [apps] null: "Not in this report".
  */
 @Composable
 fun AppsScreen(apps: List<AppInfo>?, search: String, modifier: Modifier = Modifier) {
     if (apps == null) return NotInReportScreen("Apps", modifier)
-    val yours = apps.count { !it.system }
+    val yours = apps.count { it.system == false }
+    val partial = apps.any { it.system == null || it.debuggable == null }
     val match = matchBackground()
-    SectionList("Apps", "${apps.size} packages · $yours you installed", modifier) {
+    val sub = if (partial && apps.any { it.system == null }) "${apps.size} packages" else "${apps.size} packages · $yours you installed"
+    SectionList("Apps", sub, modifier) {
+        if (partial) item(key = "partial") { EmptyLine(AppsPartialNote) }
         if (apps.isEmpty()) item(key = "none") { EmptyLine("No packages in this report") }
         // Index keys: a package can be listed twice, and a repeated key crashes a lazy list.
         itemsIndexed(apps, key = { i, _ -> "app:$i" }) { _, a ->
@@ -64,8 +72,8 @@ fun AppsScreen(apps: List<AppInfo>?, search: String, modifier: Modifier = Modifi
                             )
                         }
                     }
-                    if (a.debuggable) Badge("DEBUG", MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer)
-                    if (a.system) Badge("SYSTEM", MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (a.debuggable == true) Badge("DEBUG", MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer)
+                    if (a.system == true) Badge("SYSTEM", MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
             }

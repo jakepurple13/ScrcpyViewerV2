@@ -17,13 +17,15 @@ import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.LocalDate
+import org.junit.Assume.assumeTrue
 import kotlin.test.Test
 
 /**
  * Runs every section reader over a real bug report and prints a summary with timings. Local only: skipped unless
  * `-PrealReport=PATH` (system property `scrcpyviewer.realReport`) names a report zip. A real report is personal data,
- * so the summary prints counts and shapes, never names, addresses or ids. The extracted main text stays in
- * `java.io.tmpdir/scrcpyvwr-real-report-probe` for format checks; delete it when done.
+ * so the summary prints counts and shapes, never names, addresses or ids. The main text is extracted to
+ * `java.io.tmpdir/scrcpyvwr-real-report-probe` and deleted after the run; `-PrealReportKeep` keeps it for format
+ * checks (delete it yourself then).
  */
 class RealReportProbeTest {
     private val zip: Path? = System.getProperty("scrcpyviewer.realReport")?.let(Path::of)?.takeIf(Files::exists)
@@ -40,10 +42,21 @@ class RealReportProbeTest {
     private val rawUid = Regex("^(u\\d+[a-z]?\\d*|uid \\d+|\\d+)$")
 
     @Test
-    fun `every reader runs over the real report`() = runBlocking<Unit> {
-        val zip = zip ?: return@runBlocking println("[probe] skipped: no -PrealReport")
+    fun `every reader runs over the real report`() {
+        val zip = zip
+        assumeTrue("no -PrealReport", zip != null)
         val cache = Path.of(System.getProperty("java.io.tmpdir"), "scrcpyvwr-real-report-probe")
-        say("cache $cache")
+        try {
+            runBlocking { probe(zip!!, cache) }
+        } finally {
+            // The extracted text is personal data: gone after the run unless -PrealReportKeep asks to keep it.
+            if (keep) say("kept the extracted text in $cache") else cache.toFile().deleteRecursively()
+        }
+    }
+
+    private val keep = System.getProperty("scrcpyviewer.realReportKeep") != null
+
+    private suspend fun probe(zip: Path, cache: Path) {
         val first = timed("open (extract)") { BugReportFile.open(zip, cache) }
         first.close()
         val file = timed("open (index)") { BugReportFile.open(zip, cache) }
@@ -83,7 +96,7 @@ class RealReportProbeTest {
                 val apps = timed("apps") { readApps(f) }
                 say(
                     apps?.let { a ->
-                        "${a.size} apps: system ${a.count { it.system }}, debuggable ${a.count { it.debuggable }}, " +
+                        "${a.size} apps: system ${a.count { it.system == true }} (unknown ${a.count { it.system == null }}), debuggable ${a.count { it.debuggable == true }} (unknown ${a.count { it.debuggable == null }}), " +
                             "with version ${a.count { it.versionName != null }}, target ${a.count { it.targetSdk != null }}, " +
                             "updated ${a.count { it.lastUpdate != null }}"
                     } ?: "null",

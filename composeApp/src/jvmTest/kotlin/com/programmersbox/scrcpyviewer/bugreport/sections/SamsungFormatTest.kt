@@ -138,11 +138,12 @@ Latest newbatterystats:
             val shop = apps.first { it.pkg == "com.example.shop" }
             assertEquals(4120L, shop.versionCode)
             assertEquals(false, shop.system)
+            assertEquals(null, shop.debuggable, "checkin has no flags")
             val updated = LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(1795000000000), ZoneId.systemDefault())
             assertEquals(updated.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")), shop.lastUpdate)
             // An updated system app sits in /data/app too; its "dis" line marks it as the system's.
-            assertTrue(apps.first { it.pkg == "com.example.store" }.system)
-            assertTrue(apps.first { it.pkg == "com.example.systemui" }.system)
+            assertEquals(true, apps.first { it.pkg == "com.example.store" }.system)
+            assertEquals(true, apps.first { it.pkg == "com.example.systemui" }.system)
         }
     }
 

@@ -35,6 +35,7 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.StorageData
 import com.programmersbox.scrcpyviewer.bugreport.sections.ThermalSensor
 import com.programmersbox.scrcpyviewer.bugreport.sections.WakeLock
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.AppsPartialNote
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.AppsScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.BatteryChartTag
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.BatteryScreen
@@ -233,7 +234,24 @@ class ReportSystemSectionsSceneTest {
             assertTrue(text("DEBUG").isNotEmpty(), "$w: DEBUG badge")
             assertTrue(text("SYSTEM").isNotEmpty(), "$w: SYSTEM badge")
             assertTrue(text("com.example.shop").isNotEmpty(), "$w: the package")
+            assertTrue(text(AppsPartialNote).isEmpty(), "$w: no note when every flag is known")
             assertTextsFit(w, "apps")
+        }
+    }
+
+    @Test
+    fun appsWithoutFlagsShowANoteNotBadges() {
+        // From the checkin list: debuggable unknown, system known for one app only.
+        val partial = listOf(
+            AppInfo("com.example.shop", null, 4120, "2026-11-30 09:02:11", null, debuggable = null, system = null),
+            AppInfo("android", null, 36, null, null, debuggable = null, system = true),
+        )
+        for (w in widths) scene(w, { AppsScreen(partial, search = "") }) {
+            assertTrue(text(AppsPartialNote).isNotEmpty(), "$w: the note")
+            assertTrue(text("DEBUG").isEmpty(), "$w: no DEBUG badge")
+            assertTrue(text("SYSTEM").isNotEmpty(), "$w: a known SYSTEM badge stays")
+            assertTrue(text("2 packages").isNotEmpty(), "$w: no 'you installed' count")
+            assertTextsFit(w, "partial apps")
         }
     }
 

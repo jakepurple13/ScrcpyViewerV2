@@ -103,9 +103,9 @@ HAL Thermal Thresholds:
             assertEquals(4120L, shop.versionCode)
             assertEquals(34, shop.targetSdk)
             assertEquals("2026-11-30 09:02:11", shop.lastUpdate)
-            assertTrue(shop.debuggable)
+            assertEquals(true, shop.debuggable)
             assertEquals(false, shop.system)
-            assertTrue(apps.first { it.pkg == "android" }.system)
+            assertEquals(true, apps.first { it.pkg == "android" }.system)
         }
     }
 
