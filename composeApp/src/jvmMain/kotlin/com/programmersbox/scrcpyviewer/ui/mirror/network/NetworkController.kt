@@ -17,6 +17,7 @@ import com.programmersbox.scrcpyviewer.ui.mirror.apps.InstalledApps
 import com.programmersbox.scrcpyviewer.ui.mirror.apps.PickerSection
 import com.programmersbox.scrcpyviewer.ui.mirror.apps.pickerSections
 import com.programmersbox.scrcpyviewer.capture.Kind
+import com.programmersbox.scrcpyviewer.capture.MqttStripper
 import com.programmersbox.scrcpyviewer.capture.PhoneSetup
 import com.programmersbox.scrcpyviewer.capture.RootAccess
 import com.programmersbox.scrcpyviewer.capture.RootCaCleanup
@@ -92,8 +93,9 @@ enum class StopReason { User, WindowClosed, AppQuit, Disconnected, Phone, Error,
  * Capture runs from [start] until [stop], [close] (the mirror window closing), the phone going away, or (with
  * [autoStart] on) no view watching any more. The watched set is the union of the views' apps. Only exchanges of a
  * watched app are stored (up to [capacity], oldest dropped first); the rest are counted in [unattributed]. Their
- * bodies and websocket message text share [bodyBudget] bytes: past it, the oldest exchanges lose them (listed in
- * [droppedBodies]) but stay.
+ * bodies, raw TCP and UDP captures, websocket message text and MQTT packets share [bodyBudget] bytes (DNS holds
+ * next to nothing and is not counted): past it, the oldest exchanges lose them (listed in [droppedBodies]) but stay,
+ * keeping their metadata (MQTT packets without payloads, DNS answers, UDP counts, bytes and timing).
  *
  * Snapshot state changes only on [parentScope]'s dispatcher; exchanges arrive on proxy threads and are applied in
  * batches at most every [flushMs].
@@ -221,9 +223,18 @@ class NetworkController(
      * Clear in one view takes its package out; the exchange is forgotten once none is left.
      */
     private class Stored(var pkgs: Set<String>, var exchange: Exchange) {
-        /** Bytes [exchange]'s body taps and websocket message text hold; 0 once dropped. */
+        /** Bytes [exchange]'s body taps (raw TCP and UDP captures too), websocket text and MQTT packets hold; 0 once dropped. */
         var bodyBytes = 0L
         var bodyDropped = false
+
+        /** Strips this exchange's MQTT payloads once its bodies are dropped; reused across its later reports. */
+        val mqtt by lazy { MqttStripper() }
+
+        /** [e] without what counts toward the budget; packet metadata (MQTT, DNS, UDP counts, bytes) stays. */
+        fun withoutBodies(e: Exchange) = e.copy(
+            requestBody = null, responseBody = null, wsMessages = emptyList(), wsTextBytes = 0,
+            mqtt = mqtt.strip(e.mqtt, e.mqttDropped), mqttBytes = 0,
+        )
     }
 
     /** Sum of [Stored.bodyBytes]. */
@@ -691,7 +702,7 @@ class NetworkController(
     /** Stores [e] in [s], keeping its bodies out once they were dropped, and keeps [bodyTotal] up to date. */
     private fun setExchange(s: Stored, e: Exchange) {
         if (s.bodyDropped) {
-            s.exchange = e.withoutBodies()
+            s.exchange = s.withoutBodies(e)
             return
         }
         s.exchange = e
@@ -715,14 +726,11 @@ class NetworkController(
             bodyTotal -= s.bodyBytes
             s.bodyBytes = 0
             s.bodyDropped = true
-            s.exchange = s.exchange.withoutBodies()
+            s.exchange = s.withoutBodies(s.exchange)
             stripped += id
         }
         droppedBodies = droppedBodies + stripped
     }
-
-    private fun Exchange.withoutBodies() =
-        copy(requestBody = null, responseBody = null, wsMessages = emptyList(), wsTextBytes = 0, mqtt = emptyList(), mqttBytes = 0)
 
     private fun refreshViews() {
         (listOf(sheet) + windows).forEach { v -> if (!v.paused) v.appRows = rowsFor(v.app) }

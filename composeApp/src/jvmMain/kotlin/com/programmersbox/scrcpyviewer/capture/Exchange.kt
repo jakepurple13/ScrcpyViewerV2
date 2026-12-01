@@ -234,19 +234,88 @@ internal class ExchangeRecorder(
         }
     }
 
-    /** Slots [start, start + size) of [slots], which are written before the view is made and never again. */
-    private class SlotsView<T : Any>(private val slots: Array<T?>, private val start: Int, override val size: Int) : AbstractList<T>() {
-        override fun get(index: Int): T {
-            if (index !in 0 until size) throw IndexOutOfBoundsException("$index of $size")
-            return slots[start + index]!!
-        }
-    }
-
     private fun report() {
         try {
             listener(snapshot)
         } catch (_: Throwable) {
             // A failing listener must not break the connection.
         }
+    }
+}
+
+/** Slots [start, start + size) of [slots], which are written before the view is made and never again. */
+private class SlotsView<T : Any>(private val slots: Array<T?>, private val start: Int, override val size: Int) : AbstractList<T>() {
+    override fun get(index: Int): T {
+        if (index !in 0 until size) throw IndexOutOfBoundsException("$index of $size")
+        return slots[start + index]!!
+    }
+}
+
+/**
+ * [this] without what costs memory, for an exchange whose bodies were dropped to stay under the Network tab's
+ * budget: no payloads (nor the will's), no properties, and strings cut to [MqttStripper.MaxChars] (at most
+ * [MqttStripper.MaxItems] subscriptions and reason codes). Type, direction, time, topic, QoS, retain, ids, size and
+ * reason codes stay.
+ */
+internal fun MqttPacket.withoutPayload(): MqttPacket {
+    val n = MqttStripper.MaxChars
+    return copy(
+        topic = topic?.take(n),
+        payload = null,
+        properties = emptyMap(),
+        reasonCodes = reasonCodes.take(MqttStripper.MaxItems),
+        subscriptions = subscriptions.take(MqttStripper.MaxItems).map { it.copy(filter = it.filter.take(n)) },
+        connect = connect?.copy(
+            clientId = connect.clientId.take(n), username = connect.username?.take(n), willTopic = connect.willTopic?.take(n),
+            willPayload = null, willProperties = emptyMap(),
+        ),
+    )
+}
+
+/**
+ * Strips ([withoutPayload]) the successive [Exchange.mqtt] snapshots of one exchange. A snapshot is a window of the
+ * connection's packets that loses packets at the front and gains them at the back, so each call strips only the
+ * packets it has not seen; [strip] is given the window and the count of packets dropped before it
+ * ([Exchange.mqttDropped]). Returned lists never change afterwards.
+ */
+internal class MqttStripper {
+    private var slots: Array<MqttPacket?> = arrayOfNulls(0)
+    private var start = 0
+    private var count = 0
+
+    /** Packets dropped before slot [start]. */
+    private var dropped = 0L
+
+    fun strip(window: List<MqttPacket>, droppedBefore: Long): List<MqttPacket> {
+        if (window.isEmpty()) return emptyList()
+        val skip = droppedBefore - dropped
+        if (skip < 0 || skip > count || window.size < count - skip) {
+            // Not a continuation of what was kept: start over in a new array, so earlier lists keep their slots.
+            slots = arrayOfNulls(0)
+            start = 0
+            count = 0
+        } else {
+            start += skip.toInt()
+            count -= skip.toInt()
+        }
+        dropped = droppedBefore
+        val added = window.size - count
+        if (start + count + added > slots.size) {
+            val grown = arrayOfNulls<MqttPacket>(maxOf(64, (count + added) * 2))
+            System.arraycopy(slots, start, grown, 0, count)
+            slots = grown
+            start = 0
+        }
+        for (i in count until window.size) slots[start + i] = window[i].withoutPayload()
+        count = window.size
+        return SlotsView(slots, start, count)
+    }
+
+    companion object {
+        /** Longest string a stripped packet keeps. */
+        const val MaxChars = 256
+
+        /** Most subscriptions and reason codes a stripped packet keeps. */
+        const val MaxItems = 16
     }
 }

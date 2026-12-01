@@ -367,19 +367,79 @@ class NetworkControllerTest {
         r.controller.sheet.app = app("com.a")
         r.controller.start()
         advanceUntilIdle()
-        val p = com.programmersbox.scrcpyviewer.capture.MqttPacket(
-            type = com.programmersbox.scrcpyviewer.capture.MqttType.Pingreq, outgoing = true, at = 0,
+        fun pub(i: Int) = com.programmersbox.scrcpyviewer.capture.MqttPacket(
+            type = com.programmersbox.scrcpyviewer.capture.MqttType.Publish, outgoing = true, at = i.toLong(),
+            topic = "t/$i", qos = 1, packetId = i, payload = BodyTap().apply { append(ByteArray(4_000), 0, 4_000) },
         )
-        fun conn(id: Long) = exchange(id, 10_001, url = "mqtt://broker:1883", kind = Kind.Mqtt)
-            .copy(mqtt = List(2) { p }, mqttBytes = 16_000)
+        fun conn(id: Long, packets: List<com.programmersbox.scrcpyviewer.capture.MqttPacket> = List(2, ::pub), dropped: Long = 0) =
+            exchange(id, 10_001, url = "mqtt://broker:1883", kind = Kind.Mqtt)
+                .copy(mqtt = packets, mqttBytes = 16_000, mqttDropped = dropped, bytesUp = 9_000)
         r.emit(conn(1))
         flush()
         assertTrue(r.controller.droppedBodies.isEmpty())
         r.emit(conn(2))
         flush()
         assertEquals(setOf(1L), r.controller.droppedBodies)
-        assertTrue(r.controller.exchange(1)!!.mqtt.isEmpty())
+        // Dropping keeps the packets' metadata, not their payloads.
+        val stripped = r.controller.exchange(1)!!
+        assertEquals(listOf("t/0", "t/1"), stripped.mqtt.map { it.topic })
+        assertTrue(stripped.mqtt.all { it.payload == null })
+        assertEquals(0L, stripped.mqttBytes)
+        assertEquals(9_000L, stripped.bytesUp)
         assertEquals(2, r.controller.exchange(2)!!.mqtt.size)
+        assertTrue(r.controller.exchange(2)!!.mqtt.all { it.payload != null })
+        // A live connection's next report stays stripped and follows the packet window.
+        r.emit(conn(1, packets = (1..3).map(::pub), dropped = 1))
+        flush()
+        assertEquals(listOf("t/1", "t/2", "t/3"), r.controller.exchange(1)!!.mqtt.map { it.topic })
+        assertTrue(r.controller.exchange(1)!!.mqtt.all { it.payload == null })
+    }
+
+    @Test
+    fun rawTcpAndUdpTapsCountTowardTheBodyBudget() = runTest {
+        for (kind in listOf(Kind.Tcp, Kind.Udp)) {
+            val r = rig(bodyBudget = 20_000)
+            r.controller.sheet.app = app("com.a")
+            r.controller.start()
+            advanceUntilIdle()
+            fun raw(n: Int) = BodyTap(com.programmersbox.scrcpyviewer.capture.RawCaptureBytes).apply { append(ByteArray(n), 0, n) }
+            fun flow(id: Long) = exchange(id, 10_001, url = "${kind.name.lowercase()}://host:9", kind = kind).copy(
+                requestBody = raw(6_000), responseBody = raw(6_000), bytesUp = 6_000, bytesDown = 6_000,
+                udp = if (kind == Kind.Udp) com.programmersbox.scrcpyviewer.capture.UdpStats(3, 4, 0) else null,
+            )
+            r.emit(flow(1))
+            flush()
+            assertTrue(r.controller.droppedBodies.isEmpty(), kind.name)
+            r.emit(flow(2))
+            flush()
+            assertEquals(setOf(1L), r.controller.droppedBodies, kind.name)
+            val stripped = r.controller.exchange(1)!!
+            assertNull(stripped.requestBody)
+            assertNull(stripped.responseBody)
+            assertEquals(6_000L, stripped.bytesUp)
+            assertEquals(6_000L, stripped.bytesDown)
+            if (kind == Kind.Udp) assertEquals(com.programmersbox.scrcpyviewer.capture.UdpStats(3, 4, 0), stripped.udp)
+            assertTrue(r.controller.exchange(2)!!.requestBody != null)
+            r.controller.close()
+        }
+    }
+
+    @Test
+    fun dnsCostsNothingAndKeepsItsAnswerWhenStripped() = runTest {
+        val r = rig(bodyBudget = 20_000)
+        r.controller.sheet.app = app("com.a")
+        r.controller.start()
+        advanceUntilIdle()
+        val info = com.programmersbox.scrcpyviewer.capture.DnsInfo(
+            com.programmersbox.scrcpyviewer.capture.DnsQuestion("example.com", 1), emptyList(), rcode = 3, server = "10.0.2.3:53",
+        )
+        repeat(50) { r.emit(exchange(it + 1L, 10_001, url = "dns://10.0.2.3/example.com", kind = Kind.Dns).copy(dns = info)) }
+        flush()
+        assertTrue(r.controller.droppedBodies.isEmpty())
+        r.emit(exchange(100, 10_001).copy(responseBody = BodyTap().apply { append(ByteArray(30_000), 0, 30_000) }))
+        flush()
+        assertEquals(setOf(100L), r.controller.droppedBodies, "only the body that holds memory is dropped")
+        assertEquals(info, r.controller.exchange(1)!!.dns)
     }
 
     @Test
