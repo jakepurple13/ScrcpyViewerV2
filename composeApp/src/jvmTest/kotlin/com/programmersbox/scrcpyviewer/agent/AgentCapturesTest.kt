@@ -127,6 +127,23 @@ class AgentCapturesTest {
     }
 
     @Test
+    fun concurrentReadsShareOneCopyOfTheStorePerChange() = runTest {
+        val r = rig()
+        watching(r)
+        feed(r, *(1L..5_000L).map { ex(it, if (it % 2 == 0L) A else B, "https://api.example.com/v1/$it") }.toTypedArray())
+        val before = r.controller.snapshotCopies
+        val calls = (1..50).map { async { r.agent.listRequests("claude", "serial", RequestFilter(), limit = 10, cursor = null) } }
+        advanceUntilIdle()
+        calls.forEach { assertEquals(10, it.await().ok().rows.size) }
+        assertEquals(before + 1, r.controller.snapshotCopies)
+        feed(r, ex(5_001, A, "https://api.example.com/v1/new"))
+        val more = (1..50).map { async { r.agent.listRequests("claude", "serial", RequestFilter(), limit = 1, cursor = null) } }
+        advanceUntilIdle()
+        more.forEach { assertEquals(listOf(5_001L), it.await().ok().rows.map { row -> row.id }) }
+        assertEquals(before + 2, r.controller.snapshotCopies)
+    }
+
+    @Test
     fun pagingNeverRepeatsARow() = runTest {
         val r = rig()
         watching(r)

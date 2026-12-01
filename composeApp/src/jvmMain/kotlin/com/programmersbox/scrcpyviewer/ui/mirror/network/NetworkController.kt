@@ -799,8 +799,29 @@ class NetworkController(
      */
     val appended: SharedFlow<StoredExchange> = _appended.asSharedFlow()
 
-    /** A copy of every stored exchange, oldest first. Runs on [home], like the agent API. */
-    suspend fun snapshot(): List<StoredExchange> = withContext(home) { store.values.map { it.copyOut() } }
+    /**
+     * A copy of every stored exchange, oldest first. Runs on [home], like the agent API. Copied once per store change
+     * ([storeChanged]): agent reads between two flushes share one list, so polling agents cost the UI thread at most
+     * one copy per flush.
+     */
+    suspend fun snapshot(): List<StoredExchange> = withContext(home) {
+        snapshotCache ?: store.values.map { it.copyOut() }.also {
+            snapshotCopies++
+            snapshotCache = it
+        }
+    }
+
+    /** The last [snapshot], until the store changes. */
+    private var snapshotCache: List<StoredExchange>? = null
+
+    /** How many times [snapshot] copied the store; for tests. */
+    internal var snapshotCopies = 0
+        private set
+
+    /** The stored exchanges (or their packages) changed: the next [snapshot] copies them again. */
+    private fun storeChanged() {
+        snapshotCache = null
+    }
 
     /** A copy of exchange [id] as stored, or null when it isn't. */
     suspend fun storedExchange(id: Long): StoredExchange? = withContext(home) { store[id]?.copyOut() }
@@ -1507,6 +1528,7 @@ class NetworkController(
 
     private fun forget(id: Long) {
         val s = store.remove(id) ?: return
+        storeChanged()
         bodyTotal -= s.bodyBytes
         if (s.bodyDropped) droppedBodies = droppedBodies - id
         MqttRowCache.forget(this, id)
@@ -1533,6 +1555,7 @@ class NetworkController(
 
     /** Shows the store in every view that isn't paused and recounts [seenCounts]: one pass over the store each. */
     private fun refreshViews() {
+        storeChanged()
         allViews().forEach { v -> if (!v.paused) v.appRows = rowsFor(v) }
         val counts = HashMap<String, Int>()
         for (s in store.values) for (p in s.pkgs) counts[p] = (counts[p] ?: 0) + 1

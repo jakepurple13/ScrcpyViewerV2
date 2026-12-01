@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -78,6 +79,12 @@ class AgentSessionContext internal constructor(private val activity: AgentActivi
     internal val calls: MutableSet<Job> = ConcurrentHashMap.newKeySet()
 
     internal fun cancelCalls() = calls.toList().forEach { it.cancel() }
+
+    /** At most [AgentServer.MAX_CALLS_PER_SESSION] calls of this session run at once. */
+    internal val callSlots = Semaphore(AgentServer.MAX_CALLS_PER_SESSION)
+
+    /** At most [AgentServer.MAX_WAITS_PER_SESSION] `wait_for_request` calls of this session run at once. */
+    internal val waitSlots = Semaphore(AgentServer.MAX_WAITS_PER_SESSION)
 
     /** Logs a call; [summary] must be short and never hold a secret or a body. */
     fun record(call: String, summary: String, refused: Boolean = false) =
@@ -197,6 +204,14 @@ class AgentServer(
         }
         if (!s.portFallback) {
             _state.value = ServerState.Failed(portInUse(wanted))
+            return@withContext
+        }
+        // A stable fallback first (the next few ports, in order), so the tools' configs stay valid across restarts.
+        for (port in fallbackPorts(wanted)) {
+            if (portTaken(port)) continue
+            val run = attempt { listen(port) }.getOrNull() ?: continue
+            running = run
+            _state.value = ServerState.Listening(run.port, fellBack = true)
             return@withContext
         }
         attempt { listen(0) }
@@ -324,27 +339,52 @@ class AgentServer(
         return server
     }
 
-    /** Every tool call: off the UI thread on [toolDispatcher], and stamped as the session's last call. */
+    /**
+     * Every tool call: off the UI thread on [toolDispatcher], and stamped as the session's last call. A session runs at
+     * most [MAX_CALLS_PER_SESSION] calls and [MAX_WAITS_PER_SESSION] waits at once (more are refused with [TOO_MANY]),
+     * and one `save_har` runs at a time across sessions (the others queue): a misbehaving agent can't flood the app.
+     */
     private fun wrapTools(server: Server, context: AgentSessionContext) {
         server.tools.values.forEach { registered ->
-            server.removeTool(registered.tool.name)
+            val name = registered.tool.name
+            val isWait = name == WAIT_TOOL
+            server.removeTool(name)
             server.addTool(registered.tool) { request ->
                 val id = context.sessionId
                 val now = clock()
                 _sessions.update { list -> list.map { if (it.id == id) it.copy(lastCallAt = now) else it } }
-                withContext(toolDispatcher) {
-                    val job = coroutineContext[Job]
-                    if (job != null) context.calls += job
-                    liveCalls.incrementAndGet()
+                if (!context.callSlots.tryAcquire()) return@addTool tooMany(context, name)
+                try {
+                    if (isWait && !context.waitSlots.tryAcquire()) return@addTool tooMany(context, name)
                     try {
-                        registered.handler(this@addTool, request)
+                        withContext(toolDispatcher) {
+                            val job = coroutineContext[Job]
+                            if (job != null) context.calls += job
+                            liveCalls.incrementAndGet()
+                            try {
+                                if (name == HAR_TOOL) harLock.withLock { registered.handler(this@addTool, request) }
+                                else registered.handler(this@addTool, request)
+                            } finally {
+                                liveCalls.decrementAndGet()
+                                if (job != null) context.calls -= job
+                            }
+                        }
                     } finally {
-                        liveCalls.decrementAndGet()
-                        if (job != null) context.calls -= job
+                        if (isWait) context.waitSlots.release()
                     }
+                } finally {
+                    context.callSlots.release()
                 }
             }
         }
+    }
+
+    /** One `save_har` at a time: each can build a large file in memory. */
+    private val harLock = Mutex()
+
+    private fun tooMany(context: AgentSessionContext, call: String): CallToolResult {
+        context.record(call, "too many calls at once", refused = true)
+        return CallToolResult(content = listOf(TextContent(text = TOO_MANY)), isError = true)
     }
 
     private suspend fun closeQuietly(server: Server) {
@@ -400,6 +440,22 @@ class AgentServer(
         /** Longest a whole stop takes (sessions, then engine): under app quit's 3 s. */
         const val STOP_BUDGET_MS = 2_500L
         const val MAX_SESSIONS = 32
+
+        /** Calls one session may run at once; more are refused with [TOO_MANY]. */
+        const val MAX_CALLS_PER_SESSION = 4
+
+        /** `wait_for_request` calls one session may run at once. */
+        const val MAX_WAITS_PER_SESSION = 2
+
+        const val WAIT_TOOL = "wait_for_request"
+        const val HAR_TOOL = "save_har"
+        const val TOO_MANY = "Too many calls at once; try again when one of your calls finishes."
+
+        /** How many ports after the chosen one a taken port falls back to, in order, before any free port. */
+        const val FALLBACK_SPAN = 10
+
+        /** The ports tried, in order, when [wanted] is taken: wanted+1 to wanted+[FALLBACK_SPAN], within range. */
+        fun fallbackPorts(wanted: Int): List<Int> = (wanted + 1..wanted + FALLBACK_SPAN).filter { it <= 65_535 }
 
         fun portInUse(port: Int) = "Port $port is in use by another app. Pick another port."
 

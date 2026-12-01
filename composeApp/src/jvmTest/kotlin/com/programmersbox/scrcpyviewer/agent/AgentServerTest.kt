@@ -21,6 +21,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.io.IOException
@@ -44,6 +45,7 @@ class AgentServerTest {
     private val key = AccessKey.generate()
     private val activity = AgentActivity()
     private val toolStarted = CompletableDeferred<Unit>()
+    private val hanging = MutableStateFlow(0)
     private val cleanup = mutableListOf<suspend () -> Unit>()
 
     /** The stub ping tool, plus a `hang` tool that never returns, for the pending-call test. */
@@ -52,6 +54,11 @@ class AgentServerTest {
             PingTools.register(server, session)
             server.addTool(name = "hang", description = "Never returns") {
                 toolStarted.complete(Unit)
+                hanging.update { it + 1 }
+                awaitCancellation()
+            }
+            server.addTool(name = AgentServer.WAIT_TOOL, description = "Never returns either") {
+                hanging.update { it + 1 }
                 awaitCancellation()
             }
         }
@@ -191,6 +198,61 @@ class AgentServerTest {
             val client = connectClient(state.port)
             assertTrue(client.listTools().tools.isNotEmpty())
         }
+    }
+
+    @Test
+    fun `a taken port falls back to the next free port in order`(): Unit = runBlocking {
+        // Two taken ports in a row, then a free one: the fallback is wanted+2, the same on every launch.
+        var held: List<ServerSocket>? = null
+        var wanted = 0
+        for (i in 0 until 50) {
+            val p = freePort()
+            if (p + 2 > 65_535) continue
+            val sockets = runCatching {
+                listOf(p, p + 1).map { ServerSocket(it, 0, InetAddress.getByName("127.0.0.1")) }
+            }.getOrNull() ?: continue
+            if (runCatching { ServerSocket(p + 2, 0, InetAddress.getByName("127.0.0.1")).close() }.isFailure) {
+                sockets.forEach { it.close() }
+                continue
+            }
+            held = sockets
+            wanted = p
+            break
+        }
+        val sockets = checkNotNull(held) { "no three free ports in a row" }
+        try {
+            val (server, _) = startServer(AgentSettings(enabled = true, port = wanted, key = key))
+            assertEquals(ServerState.Listening(wanted + 2, fellBack = true), server.state.value)
+        } finally {
+            sockets.forEach { it.close() }
+        }
+    }
+
+    @Test
+    fun `the fallback ports stay in range`() {
+        assertEquals((47_322..47_331).toList(), AgentServer.fallbackPorts(47_321))
+        assertEquals(listOf(65_534, 65_535), AgentServer.fallbackPorts(65_533))
+    }
+
+    @Test
+    fun `a session runs at most four calls and two waits at once`(): Unit = runBlocking {
+        val (server, _) = startServer()
+        val client = connectClient(listeningPort(server.state))
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        cleanup += { scope.cancel() }
+        repeat(2) { scope.async { client.callTool(AgentServer.WAIT_TOOL, emptyMap()) } }
+        withTimeout(10_000) { hanging.first { it == 2 } }
+        val thirdWait = withTimeout(10_000) { client.callTool(AgentServer.WAIT_TOOL, emptyMap()) }
+        assertEquals(true, thirdWait.isError)
+        assertEquals(AgentServer.TOO_MANY, (thirdWait.content.single() as TextContent).text)
+        repeat(2) { scope.async { client.callTool("hang", emptyMap()) } }
+        withTimeout(10_000) { hanging.first { it == 4 } }
+        val fifth = withTimeout(10_000) { client.callTool("ping", emptyMap()) }
+        assertEquals(true, fifth.isError)
+        assertEquals(AgentServer.TOO_MANY, (fifth.content.single() as TextContent).text)
+        // Another session has its own slots.
+        val other = connectClient(listeningPort(server.state), name = "Codex")
+        assertEquals(false, withTimeout(10_000) { other.callTool("ping", emptyMap()) }.isError ?: false)
     }
 
     @Test
