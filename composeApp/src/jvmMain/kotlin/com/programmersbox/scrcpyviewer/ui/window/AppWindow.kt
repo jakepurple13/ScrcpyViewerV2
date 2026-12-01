@@ -10,6 +10,8 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -152,6 +154,9 @@ fun NucleusApplicationScope.AppWindow(
             ) {
                 // Tao windows run their own Compose scene: the theme, the reveal origin and the clipboard are provided
                 // again here (Nucleus bridges the outer locals, but the theme must follow `shown` inside the window too).
+                val self = nucleusWindow
+                LaunchedEffect(self) { self.focusFlow.collect { if (it) LastActiveWindow.focused(self) } }
+                DisposableEffect(self) { onDispose { LastActiveWindow.closed(self) } }
                 CompositionLocalProvider(
                     LocalThemeRevealOrigin provides reveal.origin,
                     LocalReduceMotion provides reduceMotion,
