@@ -88,6 +88,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.programmersbox.scrcpyviewer.Os
+import com.programmersbox.scrcpyviewer.bugreport.LogBuffer
 import com.programmersbox.scrcpyviewer.bugreport.ReportLog
 import com.programmersbox.scrcpyviewer.bugreport.sections.CrashEvent
 import com.programmersbox.scrcpyviewer.logcat.LogLevel
@@ -280,6 +281,19 @@ class ReportLogcatState(
         return row
     }
 
+    /**
+     * The scrollbar mark entry [i] gets: [MarkKind.Error] for an error, assert or crash-buffer line, [MarkKind.Warn]
+     * for a warning, else null. Reads only the in-memory index, never the disk.
+     */
+    internal fun markKind(i: Int): MarkKind? = when {
+        log.buffer(i) == LogBuffer.Crash -> MarkKind.Error
+        else -> when (log.level(i)) {
+            LogLevel.Error, LogLevel.Assert -> MarkKind.Error
+            LogLevel.Warn -> MarkKind.Warn
+            else -> null
+        }
+    }
+
     private fun countLevels(indexes: IntArray): Map<LogLevel, Int> {
         val counts = IntArray(LogLevel.entries.size)
         for (i in indexes) counts[log.level(i).ordinal]++
@@ -433,6 +447,7 @@ private fun ReportLogList(
     val dragging = resizing(sectionWidth)
     val placementOff = dragging || flipGliding(shape to wrap)
     val wrapGlide = motion && !LocalReduceMotion.current && !dragging
+    val jumpGlide = motion && !LocalReduceMotion.current
     val onSurface = scheme.onSurface
     val barStyle = LocalScrollbarStyle.current.copy(
         thickness = 10.dp,
@@ -442,7 +457,8 @@ private fun ReportLogList(
     Column(modifier.background(scheme.surfaceContainerLowest)) {
         LogcatHeader(columns)
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            SelectionContainer(Modifier.fillMaxSize()) {
+            // Rows end where the marks strip starts; the scrollbar sits past it at the edge.
+            SelectionContainer(Modifier.fillMaxSize().padding(end = MarkStripWidth + barStyle.thickness)) {
                 LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(vertical = 4.dp)) {
                     items(shown.size, key = { shown[it] }, contentType = { 0 }) { k ->
                         val i = shown[k]
@@ -463,6 +479,13 @@ private fun ReportLogList(
                     }
                 }
             }
+            LogcatMarksStrip(
+                shown,
+                kindOf = state::markKind,
+                motion = jumpGlide,
+                onJump = { row -> scope.launch { if (jumpGlide) listState.animateScrollToItem(row) else listState.scrollToItem(row) } },
+                modifier = Modifier.align(Alignment.CenterEnd).padding(end = barStyle.thickness).width(MarkStripWidth).fillMaxHeight(),
+            )
             VerticalScrollbar(rememberScrollbarAdapter(listState), Modifier.align(Alignment.CenterEnd).fillMaxHeight(), style = barStyle)
             val error by state.error.collectAsState()
             EmptyMessage(error, settled && shown.isEmpty() && (error != null || state.query.isNotBlank() || search.isNotEmpty()), motion)

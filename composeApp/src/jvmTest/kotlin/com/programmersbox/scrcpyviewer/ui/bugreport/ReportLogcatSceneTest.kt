@@ -15,6 +15,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
@@ -529,6 +530,89 @@ class ReportLogcatSceneTest {
             frames(90)
             assertEquals(off, below(), "back to one line")
             assertTrue(back > off && back < on, "unwrapping glides too ($off < $back < $on)")
+        }
+    }
+
+    /** A report of [lines] info lines, with an error at each row of [errors] and a warning at each of [warns]. */
+    private fun withLines(lines: Int, errors: Set<Int>, warns: Set<Int> = emptySet(), block: (ReportLogcatState) -> Unit) {
+        val rows = (0 until lines).map { r ->
+            val (level, word) = when (r) {
+                in errors -> 'E' to "error"
+                in warns -> 'W' to "warning"
+                else -> 'I' to "line"
+            }
+            "11-30 11:40:%02d.%03d 10231 18402 18402 %s Shop: %s at row %d".format(r / 1000, r % 1000, level, word, r)
+        }
+        val text = (
+            listOf(
+                "== dumpstate: 2026-11-30 11:42:07",
+                "",
+                "------ SYSTEM LOG (logcat -v threadtime -v printable -v uid -d *:v) ------",
+                "--------- beginning of main",
+            ) + rows + "------ 0.050s was the duration of 'SYSTEM LOG' ------"
+            ).joinToString("\n", postfix = "\n")
+        val f = runBlocking {
+            BugReportFile.open(writeFixtureZip(dir.resolve("many.zip"), "main_entry.txt" to "n.txt", "n.txt" to text), dir.resolve("many-cache"))
+        }
+        val l = runBlocking { ReportLog.build(f) }
+        val st = ReportLogcatState(l, scope, initialQuery = null, initialMine = null)
+        try {
+            block(st)
+        } finally {
+            st.close()
+            l.close()
+            f.close()
+        }
+    }
+
+    private fun SceneDriver.strip(): SemanticsNode = described("Error and warning marks").single()
+
+    /** Clicks the marks strip at [fraction] of its height, a pixel below that point (a tick's top). */
+    private fun SceneDriver.clickStrip(fraction: Float) {
+        val b = strip().bounds()
+        val at = Offset(b.center.x, b.top + b.height * fraction + 1f)
+        scene.sendPointerEvent(PointerEventType.Move, at, type = PointerType.Mouse)
+        scene.sendPointerEvent(PointerEventType.Press, at, type = PointerType.Mouse, button = PointerButton.Primary)
+        scene.sendPointerEvent(PointerEventType.Release, at, type = PointerType.Mouse, button = PointerButton.Primary)
+        frames(10)
+    }
+
+    @Test
+    fun marksJumpToError() = withLines(500, errors = setOf(400)) { st ->
+        for (w in listOf(360, 520, 700, 1000)) scene(w, st = st) {
+            awaitRows(500, st)
+            assertFalse(shownText("error at row 400"), "$w: row 400 starts off screen")
+            val b = strip().bounds()
+            assertTrue(b.width == 12f && b.right <= w - 9.5f && b.left > w - 40f, "$w: a 12 dp strip left of the scrollbar ($b)")
+            clickStrip(400f / 500)
+            assertTrue(shownText("error at row 400"), "$w: clicking the tick shows row 400")
+        }
+    }
+
+    @Test
+    fun clickAwayFromTicksDoesNothing() = withLines(500, errors = setOf(400)) { st ->
+        scene(1000, st = st) {
+            awaitRows(500, st)
+            clickStrip(0.1f)
+            assertTrue(shownText("line at row 0"), "no tick there: the list stays at the top")
+        }
+    }
+
+    @Test
+    fun marksFollowAFilterDownToOneLineAndNone() = withLines(500, errors = setOf(400), warns = setOf(10)) { st ->
+        scene(1000, st = st) {
+            awaitRows(500, st)
+            clickStrip(10f / 500)
+            assertTrue(shownText("warning at row 10"), "the warning's tick jumps to it")
+            st.query = "level:error"
+            awaitRows(1, st)
+            // One line left: its tick sits at the top.
+            clickStrip(0f)
+            assertTrue(shownText("error at row 400"))
+            st.query = "tag:Nothing"
+            awaitRows(0, st)
+            clickStrip(0f)
+            assertTrue(text("No lines match this filter.").isNotEmpty(), "no lines, no ticks, no crash")
         }
     }
 }
