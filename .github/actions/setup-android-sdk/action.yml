@@ -13,10 +13,12 @@ runs:
         SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
         if [[ "$RUNNER_OS" == "Windows" ]]; then SDKMANAGER="$SDKMANAGER.bat"; fi
         ROOT=()
-        if [[ "$RUNNER_OS" == "Windows" && "$ANDROID_HOME" == *" "* ]]; then
-          # ndk-build refuses an NDK path with spaces ("NDK path cannot contain spaces"), and the Windows image keeps
-          # its SDK under "C:\Program Files (x86)". A junction doesn't help (AGP resolves it back), so the packages
-          # below go into a new SDK at C:\android-sdk, which later steps (Gradle) use through ANDROID_HOME.
+        if [[ "$RUNNER_OS" == "Windows" ]]; then
+          # ndk-build refuses an NDK path with spaces ("NDK path cannot contain spaces"). The Windows image's
+          # ANDROID_HOME (C:\Android\android-sdk) links to "C:\Program Files (x86)\Android\android-sdk", and AGP
+          # resolves the link, so the packages below go into a new SDK at C:\android-sdk, a real folder, which later
+          # steps (Gradle) use through ANDROID_HOME.
+          echo "Image SDK: $ANDROID_HOME -> $(cd "$ANDROID_HOME" && pwd -P)"
           ANDROID_HOME='C:\android-sdk'
           mkdir -p /c/android-sdk
           ROOT=(--sdk_root="$ANDROID_HOME")
