@@ -114,7 +114,8 @@ class ReportSearchTest {
             // A closed log can't read its text: Logcat fails, the sections after it still count.
             val log = ReportLog.build(f).also { it.close() }
             val c = searchCounts(f, log, "cartfragment").toList().toMap()
-            assertEquals(ReportSection.entries.toSet(), c.keys)
+            // Timeline and What was running are counted by the caller.
+            assertEquals(ReportSection.entries.toSet() - ReportSection.Timeline - ReportSection.Running, c.keys)
             assertEquals(0, c[ReportSection.Logcat])
             assertEquals(1, c[ReportSection.Memory])
             assertEquals(1, c[ReportSection.Files])
@@ -123,21 +124,19 @@ class ReportSearchTest {
 
     @Test
     fun timelineCountsEventsByTitleOrDetail() = runTest {
-        // Never built here: without a timeline it counts 0, however much the report holds.
-        assertEquals(0, counts("not attached to a context")[ReportSection.Timeline], "no timeline given")
-        BugReportFile.open(zip(), dir.resolve("cache")).use { f ->
-            val given = TimelineData(
-                listOf(
-                    TimelineEvent(0, TimelineLane.Screen, "Screen on", ""),
-                    TimelineEvent(1, TimelineLane.AppsEnded, "com.example.notes", "Killed (screen off)"),
-                    TimelineEvent(2, TimelineLane.Battery, "Battery 80%", "On battery"),
-                ),
-                0, 2, emptyList(),
-            )
-            val c = searchCounts(f, null, "SCREEN", timeline = given).toList().toMap()
-            assertEquals(2, c[ReportSection.Timeline], "the given timeline's titles and details, ignoring case")
-            assertEquals(2, timelineMatches(given, "screen"))
-        }
+        // Never counted by searchCounts: the caller counts the timeline it built once.
+        assertEquals(null, counts("not attached to a context")[ReportSection.Timeline], "not emitted")
+        val given = TimelineData(
+            listOf(
+                TimelineEvent(0, TimelineLane.Screen, "Screen on", ""),
+                TimelineEvent(1, TimelineLane.AppsEnded, "com.example.notes", "Killed (screen off)"),
+                TimelineEvent(2, TimelineLane.Battery, "Battery 80%", "On battery"),
+            ),
+            0, 2, emptyList(),
+        )
+        assertEquals(2, timelineMatches(given, "SCREEN"), "titles and details, ignoring case")
+        assertEquals(1, timelineMatches(given, "battery 80"))
+        assertEquals(0, timelineMatches(given, "crash"))
     }
 
     @Test
@@ -148,7 +147,7 @@ class ReportSearchTest {
 
     @Test
     fun runningCountsFactsAndWindowNames() = runTest {
-        assertEquals(0, counts("launcher")[ReportSection.Running], "no running data given")
+        assertEquals(null, counts("launcher")[ReportSection.Running], "not emitted: the caller counts it")
         val running = RunningData(
             "com.gabb.launcherphone", "app.lawnchair.LawnchairLauncher", 9, true, 3,
             listOf(
@@ -156,11 +155,9 @@ class ReportSearchTest {
                 WindowDump("c96de9d com.android.systemui.ImageWallpaper", null, "Empty window dump"),
             ),
         )
-        BugReportFile.open(zip(), dir.resolve("cache")).use { f ->
-            val c = searchCounts(f, null, "LAUNCHER", running = running).toList().toMap()
-            assertEquals(3, c[ReportSection.Running], "the package, the activity and one window name, ignoring case")
-            assertEquals(1, runningMatches(running, "wallpaper"))
-        }
+        assertEquals(3, runningMatches(running, "LAUNCHER"), "the package, the activity and one window name, ignoring case")
+        assertEquals(1, runningMatches(running, "wallpaper"))
+        assertEquals(0, runningMatches(running, "settings"))
     }
 
     @Test

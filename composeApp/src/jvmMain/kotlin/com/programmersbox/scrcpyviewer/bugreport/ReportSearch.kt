@@ -26,9 +26,8 @@ import java.time.LocalDate
  * services); text in other dumpsys sections is not searched. Counts are rows: health rows, crash cards, log entries,
  * properties, files, All services entries, and lines of the dumpsys text behind the other sections. Logcat counts
  * [log]'s entries when it is built, else the lines of the log sections.
- * Timeline counts [timeline]'s matching events ([timelineMatches]), 0 without one: it is built once, by the caller.
- * What was running counts [running]'s matching facts and window names ([runningMatches]), 0 without it: its windows
- * are decoded once, by the caller.
+ * Timeline and What was running are not emitted: the caller counts them over the data it built once
+ * ([timelineMatches], [runningMatches]).
  * [crashes], when already parsed, saves reading the crash log again. A section that fails to read counts 0 and the
  * rest go on. Runs on the IO dispatcher and stops with its collector; an empty query emits nothing.
  */
@@ -37,8 +36,6 @@ fun searchCounts(
     log: ReportLog?,
     query: String,
     crashes: List<CrashEvent>? = null,
-    timeline: TimelineData? = null,
-    running: RunningData? = null,
 ): Flow<Pair<ReportSection, Int>> = flow {
     if (query.isEmpty()) return@flow
     val job = currentCoroutineContext().job
@@ -46,6 +43,7 @@ fun searchCounts(
     val lineCounts = HashMap<Section, Int>()
     val props by lazy { readProperties(file) }
     for (s in ReportSection.entries) {
+        if (s == ReportSection.Timeline || s == ReportSection.Running) continue
         currentCoroutineContext().ensureActive()
         // One section that can't be read counts 0; the others still count.
         val n = try {
@@ -59,8 +57,6 @@ fun searchCounts(
                 }
                 ReportSection.Crashes -> (crashes ?: readCrashes(file, file.header.takenAt?.year ?: LocalDate.now().year))
                     .count { e -> e.pkg.has(query) || e.message.has(query) || e.trace.any { it.has(query) } }
-                ReportSection.Timeline -> timeline?.let { timelineMatches(it, query) } ?: 0
-                ReportSection.Running -> running?.let { runningMatches(it, query) } ?: 0
                 ReportSection.Logcat -> log?.filter(LogcatQuery.parse(""), null, query)?.size
                     ?: LOG_SECTIONS.mapNotNull(file::section).sumOf { countLines(file, it, query, job, lineCounts) }
                 ReportSection.Properties -> props.count { (k, v) -> k.has(query) || v.has(query) }

@@ -208,9 +208,7 @@ class ReportViewModel(
                     val n = running?.let { runningMatches(it, q) } ?: 0
                     _searchCounts.update { it + (ReportSection.Running to n) }
                 }
-                searchCounts(ready.file, log, q, ready.crashes).collect { (s, n) ->
-                    if (s != ReportSection.Timeline && s != ReportSection.Running) _searchCounts.update { it + (s to n) }
-                }
+                searchCounts(ready.file, log, q, ready.crashes).collect { (s, n) -> _searchCounts.update { it + (s to n) } }
             }
         }
     }
