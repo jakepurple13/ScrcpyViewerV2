@@ -30,6 +30,7 @@ import androidx.compose.foundation.TooltipArea
 import androidx.compose.foundation.TooltipPlacement
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -437,6 +438,10 @@ private fun KindChips(view: NetworkView, motion: Boolean) {
     for (k in KindChip.entries) FilterChip(k.label(), counts[k] ?: 0, k in kinds, motion) { view.toggleKind(k) }
 }
 
+/**
+ * A kind chip: a checkbox to screen readers (several can be on at once), or, with [trailing] (the kinds menu's
+ * button), a dropdown.
+ */
 @Composable
 private fun FilterChip(label: String, count: Int?, selected: Boolean, motion: Boolean, trailing: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
@@ -445,7 +450,11 @@ private fun FilterChip(label: String, count: Int?, selected: Boolean, motion: Bo
     val fg = if (selected) colors.onSecondaryContainer else colors.onSurface
     Row(
         Modifier.height(30.dp).clip(RoundedCornerShape(8.dp)).background(bg).border(1.dp, border, RoundedCornerShape(8.dp))
-            .clickable(role = Role.Tab, onClick = onClick).padding(horizontal = 9.dp),
+            .then(
+                if (trailing == null) Modifier.toggleable(selected, role = Role.Checkbox) { onClick() }
+                else Modifier.clickable(role = Role.DropdownList, onClick = onClick),
+            )
+            .padding(horizontal = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {

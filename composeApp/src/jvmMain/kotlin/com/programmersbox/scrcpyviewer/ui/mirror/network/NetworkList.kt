@@ -57,8 +57,10 @@ import androidx.compose.ui.unit.sp
 import com.programmersbox.scrcpyviewer.apps.DeviceApp
 import com.programmersbox.scrcpyviewer.capture.Exchange
 import com.programmersbox.scrcpyviewer.capture.Kind
+import com.programmersbox.scrcpyviewer.capture.dnsRcodeName
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
 import com.programmersbox.scrcpyviewer.ui.common.flipGliding
+import com.programmersbox.scrcpyviewer.ui.common.layoutDp
 import com.programmersbox.scrcpyviewer.ui.common.layoutFraction
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import com.programmersbox.scrcpyviewer.ui.common.resizing
@@ -183,6 +185,21 @@ internal fun hostLine(e: Exchange): String = if (e.kind == Kind.Encrypted) "Encr
 /** No response and not over yet: the row shows a spinner. */
 internal fun Exchange.pending(): Boolean = status == null && error == null && timing.totalMs == null && kind != Kind.Encrypted
 
+/**
+ * The Status cell: the HTTP status; "OK" for a DNS answer of NOERROR, else its code's name; "ERR" for a failure; "—"
+ * for an encrypted tunnel or a raw or MQTT flow that closed cleanly.
+ */
+internal fun statusCellText(e: Exchange): String {
+    val rcode = e.dns?.rcode
+    return when {
+        e.status != null -> e.status.toString()
+        e.kind == Kind.Dns && rcode != null -> if (rcode == 0) "OK" else dnsRcodeName(rcode)
+        e.error != null -> "ERR"
+        e.kind == Kind.Http || e.kind == Kind.WebSocket -> "ERR"
+        else -> "—"
+    }
+}
+
 /** The Size cell: messages for a websocket, else the bytes the app got. */
 internal fun sizeCell(e: Exchange): String = when (e.kind) {
     Kind.WebSocket -> if (e.wsMessages.size == 1) "1 msg" else "${e.wsMessages.size} msgs"
@@ -194,6 +211,7 @@ internal class NetPalette(val dark: Boolean) {
     val ok = if (dark) Color(0xFF7FD99A) else Color(0xFF1C7A3A)
     val redirect = if (dark) Color(0xFF8CC4FF) else Color(0xFF0B5CAD)
     val ws = if (dark) Color(0xFFC4B0FF) else Color(0xFF6A4BB0)
+    val mqtt = if (dark) Color(0xFFFFB36B) else Color(0xFF9A4A00)
     val warnContainer = if (dark) Color(0xFF5C3F00) else Color(0xFFFFDDB0)
     val onWarnContainer = if (dark) Color(0xFFFFDDB0) else Color(0xFF2B1700)
     val key = if (dark) Color(0xFFD7A6F0) else Color(0xFF7A2E9C)
@@ -216,6 +234,9 @@ internal fun MethodBadge(e: Exchange, modifier: Modifier = Modifier) {
     val (bg, fg) = when {
         e.kind == Kind.Encrypted -> colors.surfaceContainerHighest to colors.onSurfaceVariant
         e.kind == Kind.WebSocket -> p.ws.copy(alpha = 0.22f) to p.ws
+        e.kind == Kind.Mqtt -> p.mqtt.copy(alpha = 0.22f) to p.mqtt
+        e.kind == Kind.Dns -> colors.secondaryContainer to colors.onSecondaryContainer
+        e.kind == Kind.Tcp || e.kind == Kind.Udp -> colors.surfaceContainerHighest to colors.onSurfaceVariant
         label == "GET" -> colors.tertiaryContainer to colors.onTertiaryContainer
         label == "POST" || label == "PUT" || label == "PATCH" -> p.warnContainer to p.onWarnContainer
         label == "DELETE" -> colors.errorContainer to colors.onErrorContainer
@@ -234,7 +255,9 @@ internal fun statusColor(e: Exchange): Color {
     val p = netPalette()
     val colors = MaterialTheme.colorScheme
     val s = e.status
+    val rcode = e.dns?.rcode
     return when {
+        e.kind == Kind.Dns && rcode != null -> if (rcode == 0) p.ok else colors.error
         e.error != null && s == null -> colors.error
         s == null -> colors.onSurfaceVariant
         s == 101 -> p.ws
@@ -305,7 +328,11 @@ internal fun NetworkList(
         lastFilter[0] = filterKey
     }
     val appShown by layoutFraction(allApps, glide = motion)
-    val app = AppColumn((appColumn * appShown).coerceAtLeast(0.dp), appColumn, appLabels, appOf)
+    // The column's width steps (150, 110, 28 dp) glide when the list pane changes shape (a request opens beside it),
+    // but follow a window drag in the same frame.
+    val resizingWindow = resizing(with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() })
+    val appStep by layoutDp(appColumn, glide = motion && !resizingWindow)
+    val app = AppColumn((appStep * appShown).coerceAtLeast(0.dp), appColumn, appLabels, appOf)
     Column(modifier.fillMaxSize().background(colors.surfaceContainerLow)) {
         if (rows.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
@@ -552,7 +579,7 @@ private fun StatusCell(e: Exchange, selected: Boolean, onSelected: Color) {
         when {
             e.pending() -> CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 2.dp)
             else -> Text(
-                e.status?.toString() ?: if (e.kind == Kind.Encrypted) "—" else "ERR",
+                statusCellText(e),
                 style = NetMono.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Medium),
                 color = if (selected) onSelected else statusColor(e), maxLines = 1, softWrap = false,
             )

@@ -1,6 +1,8 @@
 package com.programmersbox.scrcpyviewer.ui.mirror.network
 
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -390,12 +392,24 @@ class NetworkController(
         refreshViews()
     }
 
+    /** How many times [appsSeen] worked the list out; for tests. */
+    @Volatile
+    internal var appsSeenRuns = 0
+        private set
+
+    /**
+     * [appsSeen] for composition: worked out again only when the counts, the Apps tab's list or the installed packages
+     * change, never on a recomposition alone. Every view of this controller shares it.
+     */
+    val appsSeenNow: State<List<AppSeen>> = derivedStateOf { appsSeen() }
+
     /**
      * The apps with stored exchanges, most first then by label: system apps too, and [UNKNOWN_APP], [UNKNOWN_ANY] and
      * `uid:<n>` buckets when they have any (`uid:<n>` counts as system). Labels come from the Apps tab's list, else the
      * package name.
      */
     fun appsSeen(): List<AppSeen> {
+        appsSeenRuns++
         val counts = seenCounts
         if (counts.isEmpty()) return emptyList()
         val listed = apps().orEmpty().associateBy { it.packageName }

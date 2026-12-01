@@ -530,7 +530,7 @@ fun NetworkPanel(
     val rows = view.rows
     val selected = remember(view.appRows, selectedId) { selectedId?.let { id -> view.appRows.lastOrNull { it.id == id } } }
     val allApps = controller.mode == CaptureMode.All
-    val seen = controller.appsSeen()
+    val seen = controller.appsSeenNow.value
     val byPkg = remember(seen) { seen.associateBy { it.pkg } }
     val appFilter = view.appFilter
     val appOf = remember(byPkg, appFilter) {
@@ -591,6 +591,8 @@ fun NetworkPanel(
                                 view.selected = null
                             },
                             actions = actions,
+                            // The row's app in All apps mode, and the bucket of a flow of no known app in either mode.
+                            app = if (allApps || unattributed(e)) appOf(e) else null,
                         )
                     }
                 },

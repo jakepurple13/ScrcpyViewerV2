@@ -150,7 +150,7 @@ internal fun AppDot(pkg: String, label: String, size: Dp = 20.dp, modifier: Modi
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AppFilterRow(controller: NetworkController, view: NetworkView, motion: Boolean) {
-    val seen = controller.appsSeen()
+    val seen = controller.appsSeenNow.value
     val byPkg = remember(seen) { seen.associateBy { it.pkg } }
     var open by remember { mutableStateOf(false) }
     val filter = view.appFilter
@@ -292,7 +292,8 @@ internal fun AppFilterMenu(open: Boolean, onDismiss: () -> Unit, seen: List<AppS
     DropdownMenu(open, onDismiss, Modifier.widthIn(min = MENU_WIDTH)) {
         SearchField(query, { query = it }, "Search apps or packages", Modifier.padding(horizontal = 10.dp, vertical = 6.dp).width(MENU_WIDTH - 20.dp))
         Row(Modifier.width(MENU_WIDTH).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { view.appFilter = seen.mapTo(LinkedHashSet()) { it.pkg } }) { Text("Select all") }
+            // Every app, including apps whose traffic shows up later: the empty filter, not a frozen set of today's apps.
+            TextButton(onClick = { view.appFilter = emptySet() }) { Text("Select all") }
             TextButton(onClick = { view.appFilter = emptySet() }) { Text("None") }
             Spacer(Modifier.weight(1f))
             Text(appFilterSummary(view.appFilter), Modifier.padding(end = 8.dp), style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant, maxLines = 1)

@@ -5,6 +5,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.capture.DnsInfo
 import com.programmersbox.scrcpyviewer.capture.DnsQuestion
@@ -43,17 +44,15 @@ class NetworkAllAppsTest {
         click(assertNotNull(nodes().lastOrNull { SemanticsActions.OnClick in it.config && it.has() }, "no $text to click").boundsInRoot.center)
     }
 
-    /** The kind chip [text] (chips are tabs; a row's badge may say the same). */
-    private fun SceneDriver.clickChip(text: String) = click(
-        assertNotNull(
-            nodes().lastOrNull { n ->
-                n.config.getOrNull(SemanticsProperties.Role) == Role.Tab &&
-                    (n.config.getOrNull(SemanticsProperties.Text)?.any { it.text == text } == true ||
-                        n.children.any { c -> c.config.getOrNull(SemanticsProperties.Text)?.any { it.text == text } == true })
-            },
-            "no $text chip",
-        ).boundsInRoot.center,
-    )
+    /** The kind chip [text] (chips are checkboxes; a row's badge may say the same). */
+    private fun SceneDriver.clickChip(text: String) = click(assertNotNull(chip(text), "no $text chip").boundsInRoot.center)
+
+    private fun SceneDriver.chip(text: String): SemanticsNode? =
+        nodes().lastOrNull { n ->
+            n.config.getOrNull(SemanticsProperties.Role) == Role.Checkbox &&
+                (n.config.getOrNull(SemanticsProperties.Text)?.any { it.text == text } == true ||
+                    n.children.any { c -> c.config.getOrNull(SemanticsProperties.Text)?.any { it.text == text } == true })
+        }
 
     private fun SceneDriver.described(label: String): SemanticsNode? =
         nodes().firstOrNull { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(label) == true }
@@ -154,9 +153,12 @@ class NetworkAllAppsTest {
             val d = netScene(r, 1000)
             d.settle(r)
             val view = r.controller.sheet
+            assertEquals(ToggleableState.On, d.chip("All")?.config?.getOrNull(SemanticsProperties.ToggleableState), "chips are checkboxes")
             d.clickChip("DNS")
             d.settle(r)
             assertEquals(setOf(KindChip.Dns), view.kinds)
+            assertEquals(ToggleableState.On, d.chip("DNS")?.config?.getOrNull(SemanticsProperties.ToggleableState))
+            assertEquals(ToggleableState.Off, d.chip("All")?.config?.getOrNull(SemanticsProperties.ToggleableState))
             assertEquals(listOf(23L), view.rows.map { it.id })
             d.clickChip("Errors")
             d.settle(r)
@@ -165,6 +167,73 @@ class NetworkAllAppsTest {
             d.clickChip("All")
             d.settle(r)
             assertEquals(setOf(KindChip.All), view.kinds)
+            d.scene.close()
+        }
+    }
+
+    @Test
+    fun `Select all is every app, including apps whose traffic shows up later`() = onEdt {
+        withRig(allAppsRig()) { r ->
+            val d = netScene(r, 1000)
+            d.settle(r)
+            d.clickLast("Apps")
+            d.settle(r)
+            d.clickLast("Chrome")
+            d.settle(r)
+            assertEquals(setOf(CHROME.packageName), r.controller.sheet.appFilter)
+            d.clickLast("Select all")
+            d.settle(r)
+            assertEquals(emptySet(), r.controller.sheet.appFilter, "Select all is the empty filter, not today's apps")
+            r.capture.onExchange(exchange(40, 20_000, url = "https://late.example.com/hello"))
+            d.settle(r)
+            assertTrue(40L in r.controller.sheet.rows.map { it.id }, "an app seen after Select all shows too")
+            d.scene.close()
+        }
+    }
+
+    @Test
+    fun `the apps seen are worked out when the counts change, not on every recomposition`() = onEdt {
+        withRig(allAppsRig()) { r ->
+            val d = netScene(r, 1000)
+            d.settle(r)
+            val runs = r.controller.appsSeenRuns
+            // Selecting rows and switching kinds recompose the panel and the filter row; the counts stay.
+            for (id in listOf(20L, 21L, 23L)) {
+                r.controller.sheet.selected = id
+                d.settle(r)
+            }
+            d.clickChip("DNS")
+            d.settle(r)
+            d.clickChip("All")
+            d.settle(r)
+            assertEquals(runs, r.controller.appsSeenRuns, "no recount without new traffic")
+            r.capture.onExchange(exchange(41, 20_000, url = "https://late.example.com/hello"))
+            d.settle(r)
+            assertTrue(r.controller.appsSeenRuns > runs, "new traffic recounts")
+            assertNotNull(d.node("Android uid 20000"), "the new app shows in its rows")
+            d.scene.close()
+        }
+    }
+
+    @Test
+    fun `the App column's width steps glide when a request opens beside the list, and snap without motion`() = onEdt {
+        for (motion in listOf(true, false)) withRig(allAppsRig()) { r ->
+            // At 900 the list is 150 dp wide for apps alone, and 110 beside a request.
+            val d = netScene(r, 900, motion = motion)
+            d.settle(r)
+            val before = assertNotNull(d.node("METHOD")).positionInRoot.x
+            r.controller.sheet.selected = 20
+            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+            // The list pane may glide to its new width first; the column's step comes when it passes the breakpoint.
+            val xs = List(90) {
+                d.frame()
+                assertNotNull(d.node("METHOD")).positionInRoot.x
+            }
+            val settled = xs.last()
+            assertEquals(40f, before - settled, 1f, "motion $motion: 150 to 110 dp, $before then $settled")
+            val between = xs.filter { it < before - 0.5f && it > settled + 0.5f }
+            if (motion) assertTrue(between.isNotEmpty(), "strictly between $before and $settled: $xs")
+            else assertTrue(between.isEmpty(), "without motion the column snaps: $xs")
             d.scene.close()
         }
     }

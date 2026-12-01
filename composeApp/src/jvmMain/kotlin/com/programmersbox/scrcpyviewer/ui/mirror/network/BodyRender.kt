@@ -223,3 +223,61 @@ internal fun chunked(text: String, json: Boolean, p: NetPalette, literal: Color)
     if (out.isEmpty()) out += AnnotatedString("")
     return out
 }
+
+/** Most characters a payload's one-line preview keeps. */
+internal const val PAYLOAD_PREVIEW_CHARS = 300
+
+/**
+ * A message payload (an MQTT PUBLISH's) as a timeline row shows it, worked out off the UI thread ([renderPayload]):
+ * a one-line [preview] (JSON compacted, other text with its line breaks as spaces, at most [PAYLOAD_PREVIEW_CHARS];
+ * binary as its size and first bytes in hex), and the whole text for the expanded row ([chunks]: pretty and
+ * highlighted when [json]; null when [binary]). [total] counts every byte the payload had; [captured] is what was kept.
+ */
+internal class RenderedPayload(
+    val preview: String,
+    val binary: Boolean,
+    val json: Boolean,
+    val total: Long,
+    val captured: Int,
+    val chunks: List<AnnotatedString>?,
+)
+
+/**
+ * Works out [tap] for a timeline row: decodes it as UTF-8 (binary when it isn't, or holds control characters other
+ * than tabs and line breaks), parses JSON, compacts the preview and pretty-prints the rest. Reports its thread and
+ * the captured size to [BodyWork.observer].
+ */
+internal fun renderPayload(tap: BodyTap, p: NetPalette, literal: Color): RenderedPayload {
+    val bytes = tap.bytes
+    val total = tap.total
+    val text = utf8OrNull(bytes)
+    val out = if (text == null) {
+        val head = bytes.take(16).joinToString(" ") { "%02x".format(it) }
+        val more = if (bytes.size > 16) " …" else ""
+        RenderedPayload(
+            "Binary · ${sizeText(total)}" + (if (head.isEmpty()) "" else " · $head$more"),
+            binary = true, json = false, total = total, captured = bytes.size, chunks = null,
+        )
+    } else {
+        val element = parseJsonOrNull(text)
+        val flat = element?.toString() ?: text.replace("\r\n", " ").replace('\n', ' ').replace('\r', ' ')
+        val preview = if (flat.length > PAYLOAD_PREVIEW_CHARS) flat.substring(0, PAYLOAD_PREVIEW_CHARS) + "…" else flat
+        val shown = element?.let(::prettyJson) ?: text
+        RenderedPayload(
+            preview, binary = false, json = element != null, total = total, captured = bytes.size,
+            chunks = chunked(shown, element != null, p, literal),
+        )
+    }
+    BodyWork.observer?.invoke(bytes.size, Thread.currentThread())
+    return out
+}
+
+/** [bytes] as text when they are UTF-8 with no control characters but tabs and line breaks; else null. */
+private fun utf8OrNull(bytes: ByteArray): String? {
+    val text = try {
+        Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+    } catch (_: java.nio.charset.CharacterCodingException) {
+        return null
+    }
+    return text.takeIf { t -> t.none { (it < ' ' && it != '\t' && it != '\n' && it != '\r') || it == '\u007f' } }
+}

@@ -36,8 +36,11 @@ fun Set<KindChip>.matches(e: Exchange): Boolean = KindChip.All in this || any { 
 private fun normalized(kinds: Set<KindChip>): Set<KindChip> =
     if (kinds.isEmpty() || KindChip.All in kinds) setOf(KindChip.All) else kinds
 
-/** The detail pane's tabs; [tabsFor] picks the ones an exchange has. */
-enum class DetailTab { Headers, Payload, Preview, Response, Timing, Messages, Overview }
+/**
+ * The detail pane's tabs; [tabsFor] picks the ones an exchange has. [Mqtt] is the MQTT packet timeline, [Dns] the
+ * question and its answers, [Data] the hex and text of a raw TCP or UDP flow.
+ */
+enum class DetailTab { Headers, Payload, Preview, Response, Timing, Messages, Overview, Mqtt, Dns, Data }
 
 /** What the HTTPS chip says for a view. */
 enum class HttpsMode {
@@ -51,18 +54,40 @@ enum class HttpsMode {
     HostOnly,
 }
 
-/** Encrypted: Overview, Timing. Websocket: Messages, Headers, Timing. Otherwise the HTTP tabs, Payload only with a body. */
-fun tabsFor(e: Exchange): List<DetailTab> = when (e.kind) {
-    // Raw TCP and MQTT get their own views later (full tunnel tasks 8 and 12); until then, like a tunnel.
-    Kind.Encrypted, Kind.Tcp, Kind.Mqtt, Kind.Udp, Kind.Dns -> listOf(DetailTab.Overview, DetailTab.Timing)
-    Kind.WebSocket -> listOf(DetailTab.Messages, DetailTab.Headers, DetailTab.Timing)
-    Kind.Http -> buildList {
-        add(DetailTab.Headers)
-        if (e.requestBody != null) add(DetailTab.Payload)
-        add(DetailTab.Preview)
-        add(DetailTab.Response)
-        add(DetailTab.Timing)
+/**
+ * Encrypted: Overview, Timing. Websocket: Messages (and MQTT when it speaks MQTT), Headers, Timing. MQTT: its packets,
+ * Overview, Timing. DNS: the lookup, Overview, Timing. Raw TCP and UDP: Data, Overview, Timing. Otherwise the HTTP
+ * tabs, Payload only with a body. A flow Android tied to no app ([unattributed]) opens on Overview, which says why.
+ */
+fun tabsFor(e: Exchange): List<DetailTab> {
+    val tabs = when (e.kind) {
+        Kind.Encrypted -> listOf(DetailTab.Overview, DetailTab.Timing)
+        Kind.Mqtt -> listOf(DetailTab.Mqtt, DetailTab.Overview, DetailTab.Timing)
+        Kind.Dns -> listOf(DetailTab.Dns, DetailTab.Overview, DetailTab.Timing)
+        Kind.Tcp, Kind.Udp -> listOf(DetailTab.Data, DetailTab.Overview, DetailTab.Timing)
+        Kind.WebSocket -> listOfNotNull(
+            DetailTab.Messages, DetailTab.Mqtt.takeIf { e.mqtt.isNotEmpty() }, DetailTab.Headers, DetailTab.Timing,
+        )
+        Kind.Http -> buildList {
+            add(DetailTab.Headers)
+            if (e.requestBody != null) add(DetailTab.Payload)
+            add(DetailTab.Preview)
+            add(DetailTab.Response)
+            add(DetailTab.Timing)
+        }
     }
+    return if (unattributed(e) && DetailTab.Overview in tabs) listOf(DetailTab.Overview) + (tabs - DetailTab.Overview) else tabs
+}
+
+/** A full-tunnel flow the phone couldn't tie to an app (stored under [UNKNOWN_APP] or [UNKNOWN_ANY]). */
+internal fun unattributed(e: Exchange): Boolean = e.uid < 0 && e.uidReason != null
+
+/** What a detail tab says: "Messages 3" for a websocket's messages or an MQTT connection's packets, else its name. */
+internal fun tabLabel(t: DetailTab, e: Exchange): String = when (t) {
+    DetailTab.Messages -> "Messages ${e.wsMessages.size}"
+    DetailTab.Mqtt -> if (e.kind == Kind.Mqtt) "Messages ${e.mqtt.size}" else "MQTT ${e.mqtt.size}"
+    DetailTab.Dns -> "Lookup"
+    else -> t.name
 }
 
 private fun Exchange.matchesQuery(q: String): Boolean =

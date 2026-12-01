@@ -154,4 +154,36 @@ class NetworkScreenshotTest {
         detail("detail-timing", 4, DetailTab.Timing, only = listOf(520, 1000))
         detail("detail-preview-dark", 1, DetailTab.Preview, ThemeMode.Dark, only = listOf(1000))
     }
+
+    /** The full tunnel's detail views: the MQTT timeline, a DNS lookup, raw TCP bytes and a flow of no known app. */
+    @Test
+    fun `flow details`() {
+        val context = BodyWork.context
+        // The screenshot renders a few frames: work the payloads and bytes out at once.
+        BodyWork.context = kotlinx.coroutines.Dispatchers.Unconfined
+        try {
+            val flows = listOf(
+                Triple("detail-mqtt", NetworkFlowDetailTest.mqtt(), ThemeMode.Light),
+                Triple("detail-dns", NetworkFlowDetailTest.dns(), ThemeMode.Light),
+                Triple("detail-raw", NetworkFlowDetailTest.tcp(), ThemeMode.Light),
+                Triple("detail-unknown", NetworkFlowDetailTest.unknownUdp(), ThemeMode.Light),
+                Triple("detail-mqtt-dark", NetworkFlowDetailTest.mqtt(), ThemeMode.Dark),
+            )
+            for ((name, e, mode) in flows) for (w in widths) {
+                if (mode == ThemeMode.Dark && w != 1000) continue
+                val r = NetRig().watching(listOf(e))
+                try {
+                    r.controller.sheet.selected = e.id
+                    shot(name, w, mode) {
+                        val panes = rememberListDetailPanes().also { it.pushed = true }
+                        NetworkPanel(r.controller, r.controller.sheet, w.dp, motion = false, inWindow = false, panes = panes)
+                    }
+                } finally {
+                    r.close()
+                }
+            }
+        } finally {
+            BodyWork.context = context
+        }
+    }
 }
