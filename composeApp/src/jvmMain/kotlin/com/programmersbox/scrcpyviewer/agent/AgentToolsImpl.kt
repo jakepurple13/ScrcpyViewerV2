@@ -97,6 +97,10 @@ class AgentToolsImpl(
 
     /** A call's arguments and the calling tool. */
     private inner class Call(val tool: String, private val args: JsonObject) {
+        /** The device this call named ([serial]), for the mirror window's agent banner. */
+        var device: String? = null
+            private set
+
         fun string(name: String): String? = (args[name] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.contentOrNull
             ?.trim()?.ifEmpty { null }
 
@@ -126,12 +130,12 @@ class AgentToolsImpl(
 
         /** The device: [SERIAL], or the only one with a mirror window open when it is left out. */
         fun serial(): String {
-            val s = string(SERIAL) ?: return registry.controllers.value.keys.singleOrNull()
+            val s = string(SERIAL) ?: return registry.controllers.value.keys.singleOrNull()?.also { device = it }
                 ?: throw BadArgs("Pass serial: call list_devices for the serials (the one to use has mirrorWindowOpen true).")
             if (s.length > MAX_SERIAL_CHARS || s.any { Character.isISOControl(it) || Character.isWhitespace(it) }) {
                 throw BadArgs("That serial isn't valid. Call list_devices for the serials.")
             }
-            return s
+            return s.also { device = it }
         }
 
         /** Package names to watch: Android package syntax only, at most [MAX_APPS] a call. */
@@ -182,6 +186,8 @@ class AgentToolsImpl(
                     Reply.Error("Something went wrong in Scrcpy Vwr: ${e.message ?: e::class.simpleName}", "Failed")
                 }
                 session.record(name, reply.summary, refused = reply is Reply.Refused)
+                // The mirror window's banner: this tool read or controlled the device just now.
+                if (reply is Reply.Ok) call.device?.let { registry.controller(it)?.noteAgentCall(call.tool) }
                 when (reply) {
                     is Reply.Ok -> CallToolResult(content = listOf(TextContent(text = reply.text)))
                     is Reply.Error -> CallToolResult(content = listOf(TextContent(text = reply.message)), isError = true)
@@ -317,8 +323,8 @@ class AgentToolsImpl(
                     "another tool still watches something.",
                 schema(SERIAL to serialProp), readOnly = false,
             ) {
+                // Releasing never asks and is never refused: the tool only lets go.
                 val serial = serial()
-                gated(tool, serial, "stop watching its apps")?.let { return@tool it }
                 val c = registry.controller(serial) ?: return@tool missing(serial)
                 c.removeAgent(tool)
                 val st = c.agentState()
@@ -352,8 +358,8 @@ class AgentToolsImpl(
             ) {
                 val mode = mode() ?: throw BadArgs("Pass mode: \"picked\" or \"all\".")
                 if (mode == CaptureMode.All) return@tool start(this, CaptureMode.All, emptySet(), replace = false)
+                // Releasing All apps never asks and is never refused.
                 val serial = serial()
-                gated(tool, serial, "go back to picked apps")?.let { return@tool it }
                 val c = registry.controller(serial) ?: return@tool missing(serial)
                 c.setAgentMode(tool, CaptureMode.Picked)
                 control(pickedMessage(c.agentState(), tool), tool, serial, "$serial · picked")
@@ -413,31 +419,38 @@ class AgentToolsImpl(
      */
     private suspend fun start(call: Call, mode: CaptureMode?, apps: Set<String>, replace: Boolean): Reply = with(call) {
         val serial = serial()
-        if (settings().control == AgentControl.Off) return Reply.Refused(PermissionGate.OFF)
         val c = registry.controller(serial) ?: return missing(serial)
         if (apps.size > MAX_APPS) throw BadArgs("At most $MAX_APPS apps a call.")
         val before = c.agentState()
+        val mine = before.agentApps[tool].orEmpty()
+        if (replace && mode == null && apps.size < mine.size && mine.containsAll(apps)) {
+            // Only dropping apps: a release, never asked or refused (even under Off), never starting a capture.
+            c.setAgentApps(tool, apps, start = false)
+            val names = apps.sorted().joinToString(", ")
+            val message = if (apps.isEmpty()) "You watch no apps on $serial now." else "Watching $names on $serial."
+            return control(message, tool, serial, "$serial · " + names.ifEmpty { "no apps" }.take(SUMMARY_CHARS))
+        }
+        if (settings().control == AgentControl.Off) return Reply.Refused(PermissionGate.OFF)
         companionProblem(before, serial)?.let { return Reply.Error(it, "$serial · companion ${before.companion}") }
         val all = mode == CaptureMode.All
         if (all && !before.tunnelAvailable) return Reply.Error(NetworkController.NO_TUNNEL, "$serial · no full tunnel")
         if (!all && !replace && apps.isEmpty()) {
             throw BadArgs("Pass apps (package names, see apps_seen or the phone's apps), or mode \"all\".")
         }
-        val mine = before.agentApps[tool].orEmpty()
         val newApps = if (replace) apps else mine + apps
         if (newApps.size > MAX_WATCHED) throw BadArgs("At most $MAX_WATCHED apps in your watch list.")
         // Every call asks the gate (a granted tool passes at once; Don't allow's minute is honoured): even an
         // unchanged list may start a capture the user stopped.
         val verb = when {
-            all -> "watch every app"
             newApps.isEmpty() -> "stop watching its apps"
             else -> "start watching"
         }
-        val named = if (all) null else namesForPrompt((newApps - mine).ifEmpty { newApps })
-        gated(tool, serial, verb, named)?.let { return it }
         if (all) {
-            val g = gate.allowAllApps(tool, serial)
+            // One prompt for a tool without a grant: control and the whole phone together.
+            val g = gate.allowAllAppsControl(tool, serial)
             if (g is Gate.Refused) return Reply.Refused(g.message)
+        } else {
+            gated(tool, serial, verb, namesForPrompt((newApps - mine).ifEmpty { newApps }))?.let { return it }
         }
         // Also when unchanged but not empty: a stopped capture starts again.
         if (newApps != mine || newApps.isNotEmpty()) c.setAgentApps(tool, newApps)

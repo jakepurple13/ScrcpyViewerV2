@@ -59,7 +59,11 @@ object AgentLabels {
  * the user". A tool's calls on one device ask one at a time, so parallel calls never stack prompts.
  *
  * All apps also needs "Watch every app"; under Ask me the user's "Watch every app?" question shows too (under Allow it
- * doesn't), with the same no-answer and Don't allow rules.
+ * doesn't), with the same no-answer and Don't allow rules. A tool without a grant asking for All apps sees one prompt
+ * naming the whole phone ([allowAllAppsControl]); its Allow answers both.
+ *
+ * Calls that only let go (stop_capture, set_mode picked, set_apps dropping apps) never come here: releasing is always
+ * allowed, even under Off or in a Don't allow minute.
  */
 class PermissionGate(
     private val settings: () -> AgentSettings,
@@ -105,19 +109,45 @@ class PermissionGate(
             val c = registry.controller(serial) ?: return@withLock Gate.Refused(noWindow(serial))
             if (grants[key]?.holds(c) == true) return@withLock Gate.Allowed
             denied[key]?.let { until -> if (clock() < until) return@withLock Gate.Refused(deniedCopy(tool, serial)) }
-            val answer = withTimeoutOrNull(answerTimeoutMs) { c.askAgentControl(AgentLabels.label(tool), action, app) }
-            when (answer) {
-                null -> if (registry.controller(serial) === c) Gate.Refused(NO_ANSWER) else Gate.Refused(closed(serial))
-                false -> {
-                    denied[key] = clock() + DENY_MS
-                    Gate.Refused(deniedCopy(tool, serial))
-                }
-                true -> {
-                    denied.remove(key)
-                    grants[key] = Grant(WeakReference(c), c.userStops)
-                    Gate.Allowed
-                }
+            askControl(key, c, tool, serial, action, app)
+        }
+    }
+
+    /** "Let <tool> control capture?" in [c]'s window; Allow grants, Don't allow refuses for [DENY_MS]. Under the lock. */
+    private suspend fun askControl(key: Key, c: NetworkController, tool: String, serial: String, action: String, app: String?): Gate {
+        val answer = withTimeoutOrNull(answerTimeoutMs) { c.askAgentControl(AgentLabels.label(tool), action, app) }
+        return when (answer) {
+            null -> if (registry.controller(serial) === c) Gate.Refused(NO_ANSWER) else Gate.Refused(closed(serial))
+            false -> {
+                denied[key] = clock() + DENY_MS
+                Gate.Refused(deniedCopy(tool, serial))
             }
+            true -> {
+                denied.remove(key)
+                grants[key] = Grant(WeakReference(c), c.userStops)
+                Gate.Allowed
+            }
+        }
+    }
+
+    /**
+     * May [tool] take control of [serial] and switch it to All apps (start_capture or set_mode with mode all)? Off
+     * refuses, then "Watch every app" must be on; Allow lets it through. Under Ask me a tool holding a grant confirms
+     * "Watch every app?" ([allowAllApps]); one without asks once, "Let <tool> control capture?" naming the whole phone
+     * ("wants to watch every app on <device>"), and that Allow grants control and All apps for this call.
+     */
+    suspend fun allowAllAppsControl(tool: String, serial: String): Gate {
+        val s = settings()
+        if (s.control == AgentControl.Off) return Gate.Refused(OFF)
+        if (!s.allApps) return Gate.Refused(ALL_APPS_OFF)
+        if (s.control == AgentControl.Allow) return Gate.Allowed
+        val key = Key(serial, tool)
+        return lock(key).withLock {
+            val c = registry.controller(serial) ?: return@withLock Gate.Refused(noWindow(serial))
+            if (grants[key]?.holds(c) == true) return@withLock askWholePhone(key, c, serial)
+            denied[key]?.let { until -> if (clock() < until) return@withLock Gate.Refused(deniedCopy(tool, serial)) }
+            deniedAll[key]?.let { until -> if (clock() < until) return@withLock Gate.Refused(ALL_DENIED) }
+            askControl(key, c, tool, serial, WHOLE_PHONE_VERB, null)
         }
     }
 
@@ -133,15 +163,20 @@ class PermissionGate(
         val key = Key(serial, tool)
         return lock(key).withLock {
             val c = registry.controller(serial) ?: return@withLock Gate.Refused(noWindow(serial))
-            deniedAll[key]?.let { until -> if (clock() < until) return@withLock Gate.Refused(ALL_DENIED) }
-            when (withTimeoutOrNull(answerTimeoutMs) { c.askAgentWholePhone() }) {
-                null -> if (registry.controller(serial) === c) Gate.Refused(NO_ANSWER) else Gate.Refused(closed(serial))
-                false -> {
-                    deniedAll[key] = clock() + DENY_MS
-                    Gate.Refused(ALL_DENIED)
-                }
-                true -> Gate.Allowed
+            askWholePhone(key, c, serial)
+        }
+    }
+
+    /** "Watch every app?" in [c]'s window, unless refused in the last [DENY_MS]. Under the lock. */
+    private suspend fun askWholePhone(key: Key, c: NetworkController, serial: String): Gate {
+        deniedAll[key]?.let { until -> if (clock() < until) return Gate.Refused(ALL_DENIED) }
+        return when (withTimeoutOrNull(answerTimeoutMs) { c.askAgentWholePhone() }) {
+            null -> if (registry.controller(serial) === c) Gate.Refused(NO_ANSWER) else Gate.Refused(closed(serial))
+            false -> {
+                deniedAll[key] = clock() + DENY_MS
+                Gate.Refused(ALL_DENIED)
             }
+            true -> Gate.Allowed
         }
     }
 
@@ -177,6 +212,9 @@ class PermissionGate(
 
         const val OFF = "The user turned off agent control in Scrcpy Vwr Settings › AI"
         const val NO_ANSWER = "No answer from the user"
+
+        /** The control prompt's action when a tool asks for All apps: "<tool> wants to watch every app on <device>". */
+        const val WHOLE_PHONE_VERB = "watch every app"
         const val ALL_APPS_OFF =
             "Watching every app is off. The user can turn on \"Watch every app\" in Scrcpy Vwr Settings › AI; " +
                 "until then, watch named apps (mode \"picked\" with apps)."

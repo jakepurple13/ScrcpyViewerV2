@@ -136,6 +136,9 @@ sealed interface NetConfirm {
     val action: String
     val bullets: List<String> get() = emptyList()
 
+    /** The dismiss button's label. */
+    val dismiss: String get() = "Cancel"
+
     /** Switching to All apps: every app's traffic goes through this computer. Asked on each switch. */
     data class WholePhone(val device: String) : NetConfirm {
         override val title: String get() = "Watch every app?"
@@ -169,6 +172,7 @@ sealed interface NetConfirm {
             get() = "$tool wants to $verb${app?.let { " $it" } ?: ""} on $device. It can then start, stop and " +
                 "change apps in this window until you close it."
         override val action: String get() = "Allow"
+        override val dismiss: String get() = "Don't allow"
     }
 
     data object Uninstall : NetConfirm {
@@ -238,6 +242,11 @@ class NetworkController(
     private val bodyBudget: Long = BODY_BUDGET,
     /** The mirror window's installed packages, shared with the Data tab; null reads them through [setup] alone. */
     installedApps: InstalledApps? = null,
+    /**
+     * The banner's Take back for [tool]: ends its Ask me grant on this window
+     * ([com.programmersbox.scrcpyviewer.agent.PermissionGate.takeBack]) before [takeBackAgent] drops its watch list.
+     */
+    private val agentTakeBack: (tool: String) -> Unit = {},
 ) {
     private val scope = CoroutineScope(
         parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job]) +
@@ -504,20 +513,73 @@ class NetworkController(
      */
 
     /**
-     * Replaces [tool]'s watch list with [apps]. Starts capture when it isn't running and [apps] has any, without
-     * touching any view (no picked app, no app filter reset). An empty list may stop a capture nothing watches any
-     * more ([stopIfIdle]).
+     * Replaces [tool]'s watch list with [apps]. Starts capture when it isn't running and [apps] has any (unless
+     * [start] is false: a release, which only lets go of apps), without touching any view (no picked app, no app
+     * filter reset). An empty list may stop a capture nothing watches any more ([stopIfIdle]).
      */
-    suspend fun setAgentApps(tool: String, apps: Set<String>): Unit = withContext(home) {
+    suspend fun setAgentApps(tool: String, apps: Set<String>, start: Boolean = true): Unit = withContext(home) {
         if (closed) return@withContext
         _agentApps.update { it + (tool to apps) }
         watchedChanged()
-        if (apps.isNotEmpty()) {
-            if (!running()) launchStart(checkVpn = true, byUser = false)
-        } else {
-            stopIfIdle()
+        if (apps.isEmpty()) stopIfIdle() else if (start && !running()) launchStart(checkVpn = true, byUser = false)
+    }
+
+    /** The chip's ×: [tool] stops watching [pkg] ([setAgentApps] with the rest, never starting capture). */
+    suspend fun removeAgentApp(tool: String, pkg: String): Unit = withContext(home) {
+        val apps = _agentApps.value[tool] ?: return@withContext
+        if (pkg in apps) setAgentApps(tool, apps - pkg, start = false)
+    }
+
+    /**
+     * The tools that called a tool on this device in the last [AGENT_RECENT_MS] ([noteAgentCall]), the latest last.
+     * The agent banner shows while any has.
+     */
+    var agentRecent by mutableStateOf<List<String>>(emptyList())
+        private set
+
+    /** Each recent tool's timer: it leaves [agentRecent] [AGENT_RECENT_MS] after its last call. Touched only on [home]. */
+    private val recentTimers = HashMap<String, Job>()
+
+    /** [tool] read or controlled this device's capture just now: it shows in the agent banner for [AGENT_RECENT_MS]. */
+    suspend fun noteAgentCall(tool: String): Unit = withContext(home) {
+        if (closed) return@withContext
+        agentRecent = agentRecent - tool + tool
+        recentTimers.remove(tool)?.cancel()
+        recentTimers[tool] = scope.launch {
+            delay(AGENT_RECENT_MS)
+            recentTimers.remove(tool)
+            agentRecent = agentRecent - tool
         }
     }
+
+    /**
+     * The banner's Take back: [tool] loses its Ask me grant (its next control call asks again), leaves the banner, and
+     * stops watching, as `stop_capture` ([removeAgent]).
+     */
+    suspend fun takeBackAgent(tool: String) {
+        withContext(home) {
+            agentTakeBack(tool)
+            recentTimers.remove(tool)?.cancel()
+            agentRecent = agentRecent - tool
+        }
+        removeAgent(tool)
+    }
+
+    /** The tools holding All apps ([setAgentMode]), for the "Whole phone · <tool>" chip. */
+    var agentsHoldingAll by mutableStateOf<List<String>>(emptyList())
+        private set
+
+    private fun syncHolders() {
+        val now = agentAll.keys.filter(::holdsAll).sorted()
+        if (now != agentsHoldingAll) agentsHoldingAll = now
+    }
+
+    /** True while [confirm] is an agent's question ([askAgent]): the mirror window shows it whatever tab is open. */
+    val agentAsking: Boolean
+        get() = confirm?.let { c -> agentAsks.any { it.question === c } } == true
+
+    /** [pkg]'s name from the Apps tab's list, else [pkg]. */
+    fun appLabel(pkg: String): String = apps().orEmpty().firstOrNull { it.packageName == pkg }?.label ?: pkg
 
     /**
      * Drops [tool]'s watch list and its hold on All apps: the mode returns to the user's once no tool holds it. Capture
@@ -531,6 +593,7 @@ class NetworkController(
         watchedChanged()
         releaseAll(tool)
         agentAll.remove(tool)
+        syncHolders()
         stopIfIdle()
     }
 
@@ -547,6 +610,7 @@ class NetworkController(
                 if (!tunnelAvailable) return@withContext notify(NO_TUNNEL)
                 applyMode(CaptureMode.All)
                 if (!holdsAll(tool)) agentAll.getOrPut(tool) { mutableListOf() } += AllWindow(nextSeq)
+                syncHolders()
                 if (!running()) launchStart(checkVpn = true, byUser = false)
             }
             CaptureMode.Picked -> {
@@ -706,12 +770,14 @@ class NetworkController(
     /** Ends every open All apps window at the next stored exchange: the mode is leaving All apps. */
     private fun closeAllWindows() {
         agentAll.values.forEach { ws -> ws.lastOrNull()?.let { if (it.end == null) it.end = nextSeq } }
+        syncHolders()
     }
 
     /** Lets go of [tool]'s All apps; the last one out puts back the user's mode. */
     private fun releaseAll(tool: String) {
         if (!holdsAll(tool)) return
         agentAll.getValue(tool).last().end = nextSeq
+        syncHolders()
         if (!anyHoldsAll()) applyMode(if (tunnelAvailable) userMode else CaptureMode.Picked)
     }
 
@@ -896,7 +962,12 @@ class NetworkController(
         launchStart(checkVpn = false, byUser = !pendingAgentStart)
     }
 
-    /** The user's Stop. It takes back All apps from the agents too: the next start asks the user again. */
+    /**
+     * The user's Stop. It takes back All apps from the agents too: the next start asks the user again.
+     *
+     * Called from a click, on the UI thread: that is [home] (the mirror window's composition scope runs on the Swing
+     * thread), so its writes to the agents' lists never interleave with an agent call's step on [home].
+     */
     fun stop() {
         applyMode(if (tunnelAvailable) userMode else CaptureMode.Picked)
         closeAllWindows()
@@ -1442,6 +1513,9 @@ class NetworkController(
 
         /** Shown when All apps is asked for (or lost) on a phone that can't run the full tunnel. */
         const val NO_TUNNEL = "This phone can't run the full tunnel; watching picked apps only"
+
+        /** How long after an agent's last call on a device the mirror window's agent banner stays. */
+        const val AGENT_RECENT_MS = 30_000L
 
         private val log: System.Logger = System.getLogger("scrcpyviewer.NetworkController")
 

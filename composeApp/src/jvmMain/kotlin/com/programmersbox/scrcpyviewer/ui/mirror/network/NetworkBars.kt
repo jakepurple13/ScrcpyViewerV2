@@ -92,7 +92,20 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandIn
+import androidx.compose.animation.shrinkOut
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import com.programmersbox.scrcpyviewer.agent.AgentLabels
 import com.programmersbox.scrcpyviewer.apps.DeviceApp
+import com.programmersbox.scrcpyviewer.ui.common.resizing
 import com.programmersbox.scrcpyviewer.capture.protocol.CaptureMode
 import com.programmersbox.scrcpyviewer.ui.common.AdaptiveSegmentedButtons
 import com.programmersbox.scrcpyviewer.ui.common.ControlSize
@@ -181,7 +194,7 @@ internal fun CaptureBar(
                     enter = if (motion) fadeIn(tween(200)) + scaleIn(tween(280), initialScale = 0.8f) + expandHorizontally(layoutSpring(), expandFrom = Alignment.Start) else EnterTransition.None,
                     exit = if (motion) fadeOut(tween(120)) + scaleOut(tween(200), targetScale = 0.8f) + shrinkHorizontally(layoutSpring(), shrinkTowards = Alignment.Start) else ExitTransition.None,
                 ) {
-                    WholePhoneChip()
+                    WholePhoneChip(controller.agentsHoldingAll)
                 }
                 if (!compact) HttpsChip(controller.httpsMode(view))
             }
@@ -219,10 +232,13 @@ private val MODE_OPTIONS = listOf(
     SegmentOption(CaptureMode.All, "All apps", Icons.Filled.Apps),
 )
 
-/** "Whole phone": every app's traffic goes through this computer while All apps is on. */
+/**
+ * "Whole phone": every app's traffic goes through this computer while All apps is on; "Whole phone · <tool>" while an
+ * AI agent ([holders], tool ids) holds it.
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun WholePhoneChip() {
+private fun WholePhoneChip(holders: List<String>) {
     val p = netPalette()
     val colors = MaterialTheme.colorScheme
     TooltipArea(
@@ -243,7 +259,7 @@ private fun WholePhoneChip() {
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Icon(Icons.Filled.Warning, contentDescription = null, Modifier.size(12.dp), tint = p.onWarnContainer)
-            Text("Whole phone", style = MaterialTheme.typography.labelSmall, color = p.onWarnContainer, maxLines = 1, softWrap = false)
+            Text(wholePhoneLabel(holders), style = MaterialTheme.typography.labelSmall, color = p.onWarnContainer, maxLines = 1, softWrap = false)
         }
     }
 }
@@ -583,4 +599,179 @@ internal fun PanelToast(message: String?, motion: Boolean, modifier: Modifier = 
             )
         }
     }
+}
+
+/** The Whole phone chip's words: "Whole phone", or "Whole phone · Claude Code" while agents ([holders]) hold All apps. */
+internal fun wholePhoneLabel(holders: List<String>): String =
+    if (holders.isEmpty()) "Whole phone" else "Whole phone · " + holders.joinToString(", ") { AgentLabels.label(it) }
+
+/** What the agent banner says: [tool] (an id) is the one named, and Take back takes it back. */
+internal data class AgentBannerText(val tool: String, val label: String, val rest: String)
+
+/**
+ * The agent banner's words for the tools that called in the last 30 s ([recent], latest last): the latest one that
+ * watches something, "<tool> started watching <app>" (its newest app, or every app while it holds All apps), else the
+ * latest reader, "<tool> is reading captures"; then "· N agents reading" (left out for one reader alone). Null when
+ * no tool is recent.
+ */
+internal fun agentBannerText(
+    recent: List<String>,
+    agentApps: Map<String, Set<String>>,
+    holdingAll: List<String>,
+    appLabel: (String) -> String,
+): AgentBannerText? {
+    if (recent.isEmpty()) return null
+    val tool = recent.lastOrNull { it in holdingAll || agentApps[it].orEmpty().isNotEmpty() } ?: recent.last()
+    val what = when {
+        tool in holdingAll -> "started watching every app"
+        agentApps[tool].orEmpty().isNotEmpty() -> "started watching ${appLabel(agentApps.getValue(tool).last())}"
+        else -> "is reading captures"
+    }
+    val n = recent.size
+    val reading = if (n == 1) "1 agent reading" else "$n agents reading"
+    val rest = if (n == 1 && what == "is reading captures") what else "$what · $reading"
+    return AgentBannerText(tool, AgentLabels.label(tool), rest)
+}
+
+/**
+ * "<tool> started watching <app> · N agents reading" with Take back, while an AI agent read or controlled this phone's
+ * capture in the last 30 s ([NetworkController.agentRecent]). Take back ([onTakeBack], the tool id) ends that tool's
+ * Ask me grant and its watch list. Folds in and out with [layoutSpring]; under reduce motion it fades in place.
+ */
+@Composable
+internal fun AgentBanner(controller: NetworkController, motion: Boolean, onTakeBack: (String) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val agentApps by controller.agentApps.collectAsState()
+    val text = agentBannerText(controller.agentRecent, agentApps, controller.agentsHoldingAll, controller::appLabel)
+    // Kept while the banner folds away, so it leaves with its words.
+    val last = remember { arrayOf<AgentBannerText?>(null) }
+    if (text != null) last[0] = text
+    AnimatedVisibility(
+        text != null,
+        enter = if (motion) expandVertically(layoutSpring()) + fadeIn(tween(200)) else fadeIn(tween(150)),
+        exit = if (motion) shrinkVertically(layoutSpring()) + fadeOut(tween(120)) else fadeOut(tween(120)),
+    ) {
+        val shown = last[0] ?: return@AnimatedVisibility
+        Row(
+            Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 6.dp)
+                .background(colors.tertiaryContainer, RoundedCornerShape(12.dp))
+                .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Filled.AutoAwesome, contentDescription = null, Modifier.size(18.dp), tint = colors.onTertiaryContainer)
+            Spacer(Modifier.width(10.dp))
+            Text(
+                buildAnnotatedString {
+                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(shown.label) }
+                    append(" ")
+                    append(shown.rest)
+                },
+                Modifier.weight(1f).padding(vertical = 6.dp),
+                style = MaterialTheme.typography.bodySmall, color = colors.onTertiaryContainer,
+            )
+            TextButton(onClick = { onTakeBack(shown.tool) }) { Text("Take back") }
+        }
+    }
+}
+
+/** One item of the agent chip row: a tool's "<tool> is watching:" (no [pkg]) or one of its apps. */
+private data class AgentChipKey(val tool: String, val pkg: String?)
+
+/**
+ * "<tool> is watching: <app> ×" for each AI agent's watch list ([NetworkController.agentApps]); × ([onRemove]) takes
+ * that app off the tool's list. The row wraps at narrow widths; chips fade and grow in and out, the row's height
+ * following them (not a window drag, which it follows at once). Under reduce motion they fade.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun AgentChips(controller: NetworkController, width: Dp, motion: Boolean, onRemove: (tool: String, pkg: String) -> Unit) {
+    val agentApps by controller.agentApps.collectAsState()
+    val keys = agentApps.flatMap { (tool, apps) ->
+        if (apps.isEmpty()) emptyList() else listOf(AgentChipKey(tool, null)) + apps.map { AgentChipKey(tool, it) }
+    }
+    val items = rememberLeaving(keys)
+    val dragging = resizing(width)
+    AnimatedVisibility(
+        keys.isNotEmpty(),
+        enter = if (motion) expandVertically(layoutSpring()) + fadeIn(tween(200)) else fadeIn(tween(150)),
+        exit = if (motion) shrinkVertically(layoutSpring()) + fadeOut(tween(120)) else fadeOut(tween(120)),
+    ) {
+        FlowRow(
+            Modifier.fillMaxWidth()
+                .then(if (motion && !dragging) Modifier.animateContentSize(layoutSpring()) else Modifier)
+                .padding(start = 12.dp, end = 12.dp, bottom = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            for ((key, state) in items) {
+                androidx.compose.runtime.key(key) {
+                    AnimatedVisibility(
+                        state,
+                        enter = if (motion) fadeIn(tween(200)) + expandIn(layoutSpring(), expandFrom = Alignment.CenterStart) else fadeIn(tween(150)),
+                        exit = if (motion) fadeOut(tween(120)) + shrinkOut(layoutSpring(), shrinkTowards = Alignment.CenterStart) else fadeOut(tween(120)),
+                    ) {
+                        val label = AgentLabels.label(key.tool)
+                        if (key.pkg == null) {
+                            Text(
+                                "$label is watching:", Modifier.padding(vertical = 4.dp),
+                                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1, softWrap = false,
+                            )
+                        } else {
+                            AgentAppChip(label, controller.appLabel(key.pkg)) { onRemove(key.tool, key.pkg) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** One app an agent watches, with × to stop it. */
+@Composable
+private fun AgentAppChip(tool: String, app: String, onRemove: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier.height(28.dp).background(colors.tertiaryContainer, RoundedCornerShape(8.dp)).padding(start = 10.dp, end = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            app, Modifier.widthIn(max = 220.dp), style = MaterialTheme.typography.labelMedium, color = colors.onTertiaryContainer,
+            maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+        )
+        IconButton(onClick = onRemove, Modifier.size(24.dp)) {
+            Icon(Icons.Filled.Close, contentDescription = "Stop $tool watching $app", Modifier.size(14.dp), tint = colors.onTertiaryContainer)
+        }
+    }
+}
+
+/**
+ * [current] plus the items that just left it, each with its visibility: a new item grows in (an item there on the
+ * first composition starts shown), a removed one stays, hidden, until its exit animation ends. Order: [current]'s,
+ * a leaving item keeping its place.
+ */
+@Composable
+private fun <K> rememberLeaving(current: List<K>): List<Pair<K, MutableTransitionState<Boolean>>> {
+    val states = remember { HashMap<K, MutableTransitionState<Boolean>>() }
+    val order = remember { mutableListOf<K>() }
+    val first = remember { booleanArrayOf(true) }
+    // Reading currentState here recomposes once an exit ends, dropping the item then.
+    order.removeAll { k ->
+        val st = states.getValue(k)
+        (k !in current && !st.currentState && !st.targetState && st.isIdle).also { gone -> if (gone) states.remove(k) }
+    }
+    current.forEachIndexed { i, k ->
+        if (k !in states) {
+            states[k] = MutableTransitionState(first[0]).apply { targetState = true }
+            val after = if (i == 0) -1 else order.indexOf(current[i - 1])
+            order.add(after + 1, k)
+        }
+    }
+    first[0] = false
+    val shown = order.map { it to states.getValue(it) }
+    SideEffect {
+        for ((k, st) in shown) st.targetState = k in current
+    }
+    return shown
 }

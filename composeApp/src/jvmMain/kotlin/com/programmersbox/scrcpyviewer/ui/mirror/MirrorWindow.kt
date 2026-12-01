@@ -1280,6 +1280,8 @@ fun MirrorWindow(
                     }
                 }
                 SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 80.dp, bottom = 44.dp))
+                // An AI agent's "Let <tool> control capture?": in this window whatever tab is open, sheet or not.
+                quickActions.network?.let { com.programmersbox.scrcpyviewer.ui.mirror.network.AgentPromptDialog(it) }
             }
         }
     }

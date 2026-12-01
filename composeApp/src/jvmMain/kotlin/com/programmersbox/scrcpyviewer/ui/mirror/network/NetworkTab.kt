@@ -152,12 +152,30 @@ val LocalNetworkHost = compositionLocalOf { 0 }
 
 /**
  * The confirm dialog for [NetworkController.confirm], if any, in the window that asked for it
- * ([NetworkController.confirmHost]). Uninstall's confirm button is the error color.
+ * ([NetworkController.confirmHost]). Uninstall's confirm button is the error color. An agent's question
+ * ([NetworkController.agentAsking]) shows in the mirror window instead ([AgentPromptDialog]), whatever tab is open.
  */
 @Composable
 fun NetworkConfirmDialog(controller: NetworkController) {
     val c = controller.confirm ?: return
+    if (controller.agentAsking) return
     if (controller.confirmHost != LocalNetworkHost.current) return
+    ConfirmDialog(controller, c)
+}
+
+/**
+ * An agent's question ("Let <tool> control capture?", or its "Watch every app?"): Allow or Don't allow. Composed by
+ * the mirror window itself, so it shows whether or not the Network tab (or the sheet) is open.
+ */
+@Composable
+fun AgentPromptDialog(controller: NetworkController) {
+    val c = controller.confirm ?: return
+    if (!controller.agentAsking) return
+    ConfirmDialog(controller, c)
+}
+
+@Composable
+private fun ConfirmDialog(controller: NetworkController, c: NetConfirm) {
     val colors = MaterialTheme.colorScheme
     AlertDialog(
         // Every answer names the question it was for: a late or double click on a question that has since been
@@ -190,7 +208,7 @@ fun NetworkConfirmDialog(controller: NetworkController) {
                 colors = if (c == NetConfirm.Uninstall) ButtonDefaults.buttonColors(colors.error, colors.onError) else ButtonDefaults.buttonColors(),
             ) { Text(c.action) }
         },
-        dismissButton = { TextButton(onClick = { controller.dismissConfirm(c) }) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = { controller.dismissConfirm(c) }) { Text(c.dismiss) } },
     )
 }
 
@@ -547,7 +565,9 @@ fun NetworkPanel(
             StoppedBanner(controller.session == SessionState.StoppedOnPhone, motion, onStart = { controller.start(view.id) })
             UpdateCompanionBanner(controller.companionOutdated, motion, onReinstall = { controller.requestReinstall(view.id) })
             PrivateDnsNote(controller.privateDnsStrict && controller.session is SessionState.Watching, motion)
+            AgentBanner(controller, motion, onTakeBack = { tool -> scope.launch { controller.takeBackAgent(tool) } })
             CaptureBar(controller, view, width, motion, onSaveHar = saveHar)
+            AgentChips(controller, width, motion, onRemove = { tool, pkg -> scope.launch { controller.removeAgentApp(tool, pkg) } })
             AnimatedVisibility(
                 allApps,
                 enter = if (motion) expandVertically(layoutSpring()) + fadeIn(tween(200)) else EnterTransition.None,

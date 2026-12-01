@@ -244,6 +244,56 @@ class PermissionGateTest {
     }
 
     @Test
+    fun askPlusAllAppsAsksOnceNamingTheWholePhone() = runTest {
+        val r = rig(AgentSettings(enabled = true, control = AgentControl.Ask, allApps = true))
+        val call = async { r.gate.allowAllAppsControl("claude-code", "serial") }
+        runCurrent()
+        val prompt = assertIs<NetConfirm.AgentControl>(r.controller.confirm)
+        assertEquals("Don't allow", prompt.dismiss)
+        assertTrue("Claude Code wants to watch every app on Galaxy A15." in prompt.message, prompt.message)
+        r.controller.allowAgentControl(prompt)
+        runCurrent()
+        // Allow covered control and the whole phone: no second question.
+        assertNull(r.controller.confirm)
+        assertEquals(Gate.Allowed, call.await())
+        assertTrue(r.gate.granted("serial", "claude-code"))
+
+        // Holding a grant, the next All apps still asks "Watch every app?".
+        val again = async { r.gate.allowAllAppsControl("claude-code", "serial") }
+        runCurrent()
+        assertEquals(NetConfirm.WholePhone("Galaxy A15"), r.controller.confirm)
+        r.controller.dismissConfirm()
+        runCurrent()
+        assertEquals(Gate.Refused(PermissionGate.ALL_DENIED), again.await())
+    }
+
+    @Test
+    fun askPlusAllAppsDontAllowRefusesControlForAMinute() = runTest {
+        val r = rig(AgentSettings(enabled = true, control = AgentControl.Ask, allApps = true))
+        val call = async { r.gate.allowAllAppsControl("claude-code", "serial") }
+        runCurrent()
+        r.controller.dismissConfirm()
+        runCurrent()
+        val refused = assertIs<Gate.Refused>(call.await())
+        assertTrue("didn't allow Claude Code" in refused.message, refused.message)
+        assertEquals(refused, r.gate.allowAllAppsControl("claude-code", "serial"))
+        assertEquals(refused, r.gate.allowControl("claude-code", "serial", "start watching", "com.a"))
+        assertNull(r.controller.confirm)
+    }
+
+    @Test
+    fun allAppsControlFollowsOffAndTheWatchEveryAppSwitchFirst() = runTest {
+        val r = rig(AgentSettings(enabled = true, control = AgentControl.Off, allApps = true))
+        assertEquals(Gate.Refused(PermissionGate.OFF), r.gate.allowAllAppsControl("claude-code", "serial"))
+        r.settings = AgentSettings(enabled = true, control = AgentControl.Ask, allApps = false)
+        assertEquals(Gate.Refused(PermissionGate.ALL_APPS_OFF), r.gate.allowAllAppsControl("claude-code", "serial"))
+        assertNull(r.controller.confirm)
+        r.settings = AgentSettings(enabled = true, control = AgentControl.Allow, allApps = true)
+        assertEquals(Gate.Allowed, r.gate.allowAllAppsControl("claude-code", "serial"))
+        assertNull(r.controller.confirm)
+    }
+
+    @Test
     fun aLateClickForATimedOutQuestionDoesNotAnswerTheNextOne() = runTest {
         val r = rig()
         val a = ask(r, "claude-code")

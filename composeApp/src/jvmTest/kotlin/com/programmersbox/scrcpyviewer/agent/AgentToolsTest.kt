@@ -196,10 +196,11 @@ class AgentToolsTest {
         val client = connect(startServer(), "claude-code")
         val off = "The user turned off agent control in Scrcpy Vwr Settings › AI"
         assertEquals(off, client.call("start_capture", "serial" to "serial", "apps" to listOf("com.a")).error())
-        assertEquals(off, client.call("stop_capture", "serial" to "serial").error())
         assertEquals(off, client.call("set_apps", "serial" to "serial", "apps" to listOf("com.a")).error())
         assertEquals(off, client.call("set_mode", "serial" to "serial", "mode" to "all").error())
-        assertEquals(off, client.call("set_mode", "serial" to "serial", "mode" to "picked").error())
+        // Letting go is always allowed, even under Off.
+        client.call("stop_capture", "serial" to "serial").ok()
+        client.call("set_mode", "serial" to "serial", "mode" to "picked").ok()
         // Reading still works.
         client.call("capture_status", "serial" to "serial").ok()
         assertTrue(onUi { controller.agentApps.value.isEmpty() })
@@ -263,15 +264,68 @@ class AgentToolsTest {
         client.call("set_mode", "serial" to "serial", "mode" to "picked").ok()
         assertEquals(CaptureMode.Picked, onUi { controller.mode })
 
-        // Ask me + switch on: the control prompt, then the whole-phone confirm.
+        // Ask me + switch on, no grant yet: one prompt naming the whole phone; its Allow covers both.
         settings = settings.copy(control = AgentControl.Ask)
         val pending = bg().async { client.call("start_capture", "serial" to "serial", "mode" to "all") }
         until { controller.confirm is NetConfirm.AgentControl }
-        onUi { controller.allowAgentControl(controller.confirm!!) }
+        val prompt = onUi { controller.confirm as NetConfirm.AgentControl }
+        assertTrue("Claude Code wants to watch every app on Galaxy A15." in prompt.message, prompt.message)
+        onUi { controller.allowAgentControl(prompt) }
+        pending.await().ok()
+        assertNull(onUi { controller.confirm })
+        assertEquals(CaptureMode.All, onUi { controller.mode })
+
+        // With the grant, a later All apps asks "Watch every app?" alone.
+        client.call("set_mode", "serial" to "serial", "mode" to "picked").ok()
+        val later = bg().async { client.call("set_mode", "serial" to "serial", "mode" to "all") }
         until { controller.confirm is NetConfirm.WholePhone }
         onUi { controller.confirmWholePhone() }
-        pending.await().ok()
+        later.await().ok()
         assertEquals(CaptureMode.All, onUi { controller.mode })
+    }
+
+    @Test
+    fun releasingNeverAsksAndNeverStartsCapture(): Unit = runBlocking {
+        settings = settings.copy(control = AgentControl.Allow)
+        openWindow()
+        val client = connect(startServer(), "claude-code")
+        client.call("start_capture", "serial" to "serial", "apps" to listOf("com.a", "com.b")).ok()
+        until { controller.session is com.programmersbox.scrcpyviewer.capture.SessionState.Watching }
+        // Ask me without a grant (Allow grants nothing), in a Don't allow minute: letting go still goes through.
+        settings = settings.copy(control = AgentControl.Ask)
+        val pending = bg().async { client.call("start_capture", "serial" to "serial", "apps" to listOf("com.c")) }
+        until { controller.confirm is NetConfirm.AgentControl }
+        onUi { controller.denyAgentControl(controller.confirm!!) }
+        pending.await().error()
+        client.call("set_apps", "serial" to "serial", "apps" to listOf("com.a")).ok()
+        assertEquals(setOf("com.a"), onUi { controller.agentApps.value["claude-code"] })
+        client.call("set_mode", "serial" to "serial", "mode" to "picked").ok()
+        assertNull(onUi { controller.confirm })
+
+        // A shrinking list never starts a capture the user stopped.
+        onUi { controller.stop() }
+        until { capture.stops == 1 }
+        val starts = capture.starts.size
+        controller.setAgentApps("claude-code", setOf("com.a", "com.b"), start = false)
+        client.call("set_apps", "serial" to "serial", "apps" to listOf("com.b")).ok()
+        assertEquals(setOf("com.b"), onUi { controller.agentApps.value["claude-code"] })
+        client.call("stop_capture", "serial" to "serial").ok()
+        assertEquals(starts, capture.starts.size)
+        assertNull(onUi { controller.confirm })
+    }
+
+    @Test
+    fun everySuccessfulCallOnADeviceShowsInItsBanner(): Unit = runBlocking {
+        openWindow()
+        val port = startServer()
+        val client = connect(port, "claude-code")
+        assertTrue(onUi { controller.agentRecent.isEmpty() })
+        client.call("capture_status", "serial" to "serial").ok()
+        assertEquals(listOf("claude-code"), onUi { controller.agentRecent })
+        // A refused call doesn't count as reading.
+        settings = settings.copy(control = AgentControl.Off)
+        connect(port, "codex").call("start_capture", "serial" to "serial", "apps" to listOf("com.a")).error()
+        assertEquals(listOf("claude-code"), onUi { controller.agentRecent })
     }
 
     @Test
@@ -496,7 +550,8 @@ class AgentToolsTest {
         // Don't allow's minute covers set_apps too, even an empty list: no prompt, no start.
         assertTrue("didn't allow" in client.call("set_apps", "serial" to "serial", "apps" to listOf("com.a")).error())
         assertTrue("didn't allow" in client.call("set_apps", "serial" to "serial", "apps" to listOf<String>()).error())
-        assertTrue("didn't allow" in client.call("stop_capture", "serial" to "serial").error())
+        // Letting go is never refused, and starts nothing.
+        client.call("stop_capture", "serial" to "serial").ok()
         assertNull(onUi { controller.confirm })
         assertEquals(starts, capture.starts.size)
     }
