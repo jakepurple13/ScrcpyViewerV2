@@ -2,6 +2,7 @@ package com.programmersbox.scrcpyviewer.ui.mirror.network
 
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.capture.CompanionStatus
+import com.programmersbox.scrcpyviewer.capture.CompanionMismatch
 import com.programmersbox.scrcpyviewer.capture.SessionState
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
 import com.programmersbox.scrcpyviewer.ui.onEdt
@@ -274,7 +275,7 @@ class NetworkTabTest {
             val d = netScene(r, 1000)
             d.settle(r)
             assertNull(d.node("Update the companion"))
-            r.capture.companionOutdated.value = true
+            r.capture.companionMismatch.value = CompanionMismatch.Older
             d.settle(r)
             assertNotNull(d.node("Update the companion"))
             assertNotNull(d.node("/v1/notes?folder=all&limit=50"), "the requests stay")
@@ -295,7 +296,7 @@ class NetworkTabTest {
         withRig(NetRig().watching()) { r ->
             val d = netScene(r, 1000)
             d.settle(r)
-            r.capture.companionNewer.value = true
+            r.capture.companionMismatch.value = CompanionMismatch.Newer
             d.settle(r)
             assertNull(d.node("Update the companion"), "updating the companion wouldn't help")
             assertNotNull(d.node("Update Scrcpy Vwr"))
@@ -307,10 +308,31 @@ class NetworkTabTest {
             d.click("Reinstall")
             d.settle(r)
             assertNotNull(d.node("Reinstall the companion app?"))
+            assertNull(d.nodeContaining("signed with another key"), "the key-mismatch wording is for a key mismatch")
             d.clickLast("Reinstall")
             d.settle(r)
             assertEquals(listOf("reinstall"), r.installer.installs)
             assertFalse(r.controller.companionNewer, "the reinstalled companion is this release's")
+            d.scene.close()
+        }
+    }
+
+    @Test
+    fun `a companion whose version can't be compared asks to reinstall it to match`() = onEdt {
+        withRig(NetRig().watching()) { r ->
+            val d = netScene(r, 1000)
+            d.settle(r)
+            r.capture.companionMismatch.value = CompanionMismatch.Unknown
+            d.settle(r)
+            assertNull(d.node("Update the companion"))
+            assertNull(d.node("Update Scrcpy Vwr"))
+            assertNotNull(d.node("Reinstall the capture app"))
+            assertEquals("The capture app on the phone doesn't match this Scrcpy Vwr. Reinstall it to match.", COMPANION_UNMATCHED_TEXT)
+            assertNotNull(d.node(COMPANION_UNMATCHED_TEXT))
+            d.click("Reinstall")
+            d.settle(r)
+            assertEquals(NetConfirm.ReinstallToMatch, r.controller.confirm)
+            assertFalse("signed with another key" in NetConfirm.ReinstallToMatch.message)
             d.scene.close()
         }
     }

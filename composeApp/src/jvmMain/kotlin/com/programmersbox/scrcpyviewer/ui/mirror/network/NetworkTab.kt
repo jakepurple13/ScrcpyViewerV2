@@ -202,7 +202,7 @@ private fun ConfirmDialog(controller: NetworkController, c: NetConfirm) {
                         is NetConfirm.WholePhone -> controller.confirmWholePhone(c)
                         is NetConfirm.AgentControl -> controller.allowAgentControl(c)
                         NetConfirm.Uninstall -> controller.uninstall()
-                        NetConfirm.Reinstall -> controller.reinstall()
+                        NetConfirm.Reinstall, NetConfirm.ReinstallToMatch -> controller.reinstall()
                     }
                 },
                 colors = if (c == NetConfirm.Uninstall) ButtonDefaults.buttonColors(colors.error, colors.onError) else ButtonDefaults.buttonColors(),
@@ -564,7 +564,7 @@ fun NetworkPanel(
         Column(Modifier.fillMaxSize()) {
             StoppedBanner(controller.session == SessionState.StoppedOnPhone, motion, onStart = { controller.start(view.id) })
             UpdateCompanionBanner(
-                controller.companionOutdated, controller.companionNewer, motion,
+                controller.companionMismatch, motion,
                 onReinstall = { controller.requestReinstall(view.id) },
             )
             PrivateDnsNote(controller.privateDnsStrict && controller.session is SessionState.Watching, motion)

@@ -2,6 +2,7 @@ package com.programmersbox.scrcpyviewer.ui.mirror.network
 
 import com.programmersbox.scrcpyviewer.apps.DeviceApp
 import com.programmersbox.scrcpyviewer.capture.CaptureControl
+import com.programmersbox.scrcpyviewer.capture.CompanionMismatch
 import com.programmersbox.scrcpyviewer.capture.CompanionInstaller
 import com.programmersbox.scrcpyviewer.capture.CompanionStatus
 import com.programmersbox.scrcpyviewer.capture.Exchange
@@ -33,8 +34,7 @@ internal class FakeCapture(val onExchange: (Exchange) -> Unit) : CaptureControl 
     override val state = MutableStateFlow<SessionState>(SessionState.Off())
     override val rootCaInstalled = MutableStateFlow(false)
     override val refused = MutableStateFlow(0)
-    override val companionOutdated = MutableStateFlow(false)
-    override val companionNewer = MutableStateFlow(false)
+    override val companionMismatch = MutableStateFlow<CompanionMismatch?>(null)
     override val tunnelAvailable = MutableStateFlow(true)
     override val privateDns = MutableStateFlow<String?>(null)
     val starts = CopyOnWriteArrayList<Triple<Set<String>, String, RootAccess>>()

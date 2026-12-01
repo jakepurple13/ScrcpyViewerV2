@@ -2,6 +2,7 @@ package com.programmersbox.scrcpyviewer.ui.mirror.network
 
 import com.programmersbox.scrcpyviewer.capture.BodyTap
 import com.programmersbox.scrcpyviewer.capture.CompanionStatus
+import com.programmersbox.scrcpyviewer.capture.CompanionMismatch
 import com.programmersbox.scrcpyviewer.capture.InstallResult
 import com.programmersbox.scrcpyviewer.capture.DnsInfo
 import com.programmersbox.scrcpyviewer.capture.DnsQuestion
@@ -565,7 +566,7 @@ class NetworkControllerTest {
         assertEquals(other.id, r.controller.confirmHost)
         // Its window closing hands the question to the sheet rather than losing it.
         r.controller.closeWindow(other.id)
-        assertEquals(NetConfirm.Reinstall, r.controller.confirm)
+        assertEquals(NetConfirm.ReinstallToMatch, r.controller.confirm)
         assertEquals(r.controller.sheet.id, r.controller.confirmHost)
     }
 
@@ -675,10 +676,10 @@ class NetworkControllerTest {
         r.controller.start()
         advanceUntilIdle()
         assertFalse(r.controller.companionOutdated)
-        r.capture.companionOutdated.value = true
+        r.capture.companionMismatch.value = CompanionMismatch.Older
         advanceUntilIdle()
         assertTrue(r.controller.companionOutdated)
-        r.capture.companionOutdated.value = false
+        r.capture.companionMismatch.value = null
         advanceUntilIdle()
         assertFalse(r.controller.companionOutdated)
     }

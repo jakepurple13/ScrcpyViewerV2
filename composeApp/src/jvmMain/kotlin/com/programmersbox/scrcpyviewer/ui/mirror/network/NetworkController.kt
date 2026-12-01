@@ -12,6 +12,7 @@ import com.programmersbox.scrcpyviewer.capture.COMPANION_PACKAGE
 import com.programmersbox.scrcpyviewer.capture.CaptureControl
 import com.programmersbox.scrcpyviewer.capture.CompanionInstaller
 import com.programmersbox.scrcpyviewer.capture.CompanionStatus
+import com.programmersbox.scrcpyviewer.capture.CompanionMismatch
 import com.programmersbox.scrcpyviewer.capture.Exchange
 import com.programmersbox.scrcpyviewer.capture.InstallResult
 import com.programmersbox.scrcpyviewer.capture.InstalledPackage
@@ -105,8 +106,7 @@ data class AgentCaptureState(
     val watched: Set<String>,
     val agentApps: Map<String, Set<String>>,
     val companion: CompanionStatus?,
-    val companionOutdated: Boolean,
-    val companionNewer: Boolean,
+    val companionMismatch: CompanionMismatch?,
     val tunnelAvailable: Boolean,
     val privateDnsStrict: Boolean,
     val unattributed: Int,
@@ -198,6 +198,15 @@ sealed interface NetConfirm {
                 "phone without root, remove the user certificate by hand in Settings (Encryption & credentials, User " +
                 "credentials). You can install it again any time from this tab."
         override val action: String = "Uninstall"
+    }
+
+    /** The user asked to replace the installed companion with this app's (a release that doesn't match). */
+    data object ReinstallToMatch : NetConfirm {
+        override val title: String = "Reinstall the companion app?"
+        override val message: String =
+            "Scrcpy Vwr Capture is uninstalled from this phone and this Scrcpy Vwr's version installed in its place. " +
+                "Its VPN permission and the HTTPS certificate are lost; you may need to install the certificate again."
+        override val action: String = "Reinstall"
     }
 
     /** The installed companion was signed with another key, so it must be removed before the bundled one installs. */
@@ -342,13 +351,15 @@ class NetworkController(
     var unattributed by mutableIntStateOf(0)
         private set
 
-    /** The phone's companion is of an older release than this app: the tab asks to update it (Reinstall). */
-    var companionOutdated by mutableStateOf(false)
+    /** How the phone's companion's release differs from this app's (null: the same); the tab's banner says so. */
+    var companionMismatch by mutableStateOf<CompanionMismatch?>(null)
         private set
 
+    /** The phone's companion is of an older release than this app: the tab asks to update it (Reinstall). */
+    val companionOutdated: Boolean get() = companionMismatch == CompanionMismatch.Older
+
     /** The phone's companion is of a newer release than this app: the tab asks to update Scrcpy Vwr (or Reinstall). */
-    var companionNewer by mutableStateOf(false)
-        private set
+    val companionNewer: Boolean get() = companionMismatch == CompanionMismatch.Newer
 
     /** Picked apps (the views' apps) or All apps (every app but the companion). Kept for the window's life. */
     var mode by mutableStateOf(CaptureMode.Picked)
@@ -509,8 +520,7 @@ class NetworkController(
         this.installedApps.onLoaded { uids = uidMap(it) }
         scope.launch { capture.state.collect(::onState) }
         scope.launch { capture.rootCaInstalled.collect { rootCaInstalled = it } }
-        scope.launch { capture.companionOutdated.collect { companionOutdated = it } }
-        scope.launch { capture.companionNewer.collect { companionNewer = it } }
+        scope.launch { capture.companionMismatch.collect { companionMismatch = it } }
         scope.launch { capture.privateDns.collect { privateDnsStrict = privateDnsStrict(it) } }
         scope.launch {
             capture.tunnelAvailable.collect { available ->
@@ -843,7 +853,7 @@ class NetworkController(
     suspend fun agentState(): AgentCaptureState = withContext(home) {
         AgentCaptureState(
             session = session, starting = starting, mode = mode, watched = watched(), agentApps = _agentApps.value,
-            companion = companion, companionOutdated = companionOutdated, companionNewer = companionNewer,
+            companion = companion, companionMismatch = companionMismatch,
             tunnelAvailable = tunnelAvailable,
             privateDnsStrict = privateDnsStrict, unattributed = unattributed, userStarted = userStarted,
             appsSeen = appsSeen(), droppedBodies = droppedBodies.size,
@@ -999,7 +1009,7 @@ class NetworkController(
     /** Asks before [reinstall] (a companion newer than this app's, say), in view [host]'s window. */
     fun requestReinstall(host: Int = 0) {
         confirmHost = host
-        confirm = NetConfirm.Reinstall
+        confirm = NetConfirm.ReinstallToMatch
     }
 
     /** Stops capture, uninstalls the companion (removing the root CA) and installs the bundled one. */
@@ -1337,10 +1347,7 @@ class NetworkController(
     private suspend fun handleInstall(result: InstallResult) {
         when (result) {
             // The bundled companion is on the phone now; the next start checks again.
-            InstallResult.Ok -> {
-                companionOutdated = false
-                companionNewer = false
-            }
+            InstallResult.Ok -> companionMismatch = null
             InstallResult.SignatureMismatch -> confirm = NetConfirm.Reinstall
             is InstallResult.Failed -> notify("Couldn't install Scrcpy Vwr Capture: ${result.msg}")
         }

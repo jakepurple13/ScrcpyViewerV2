@@ -38,6 +38,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class CaptureSessionTest {
@@ -118,6 +119,7 @@ class CaptureSessionTest {
         blockQuic: () -> Boolean = { true },
         ipv6Upstream: () -> Boolean = { false },
         debounceMs: Long = 500,
+        refusalSink: (String) -> Unit = {},
     ): CaptureSession {
         val runner = FakeShell(log) { cmd ->
             when {
@@ -138,6 +140,7 @@ class CaptureSessionTest {
             blockQuic = blockQuic,
             ipv6Upstream = ipv6Upstream,
             debounceMs = debounceMs,
+            refusalSink = refusalSink,
             // The test origins listen on loopback.
             upstreamPolicy = UpstreamPolicy.AllowAll,
         ).also { closers += AutoCloseable { runBlocking { it.stop() } } }
@@ -468,7 +471,7 @@ class CaptureSessionTest {
         Thread.sleep(200)
         assertTrue(exchanges.isEmpty(), "never reaches the proxy: ${exchanges.values}")
         waitFor("refused counted") { session.refused.value == 1 }
-        assertEquals(false, session.companionOutdated.value)
+        assertNull(session.companionMismatch.value)
     }
 
     @Test
@@ -479,7 +482,7 @@ class CaptureSessionTest {
         val session = session(companion)
         runBlocking { session.start(setOf("com.android.chrome"), "Mac") }
         session.awaitState { it is SessionState.Watching }
-        assertEquals(false, session.companionOutdated.value)
+        assertNull(session.companionMismatch.value)
         val app = Socket(loopback, session.relayPort!!).also { closers += it }
         app.soTimeout = 5_000
         java.io.DataOutputStream(app.getOutputStream()).apply {
@@ -492,8 +495,7 @@ class CaptureSessionTest {
         }
         assertEquals(-1, runCatching { app.getInputStream().read() }.getOrDefault(-1), "closed")
         Thread.sleep(200)
-        assertEquals(false, session.companionOutdated.value, "an unauthenticated header can't raise the banner")
-        assertEquals(false, session.companionNewer.value)
+        assertNull(session.companionMismatch.value, "an unauthenticated header can't raise the banner")
         assertTrue(exchanges.isEmpty())
         assertEquals(0, session.refused.value, "an old companion isn't another app")
     }
@@ -503,8 +505,7 @@ class CaptureSessionTest {
         val session = session(FakeCompanion(version = "0.0.1"))
         runBlocking { session.start(setOf("com.android.chrome"), "Mac") }
         session.awaitState { it is SessionState.Watching }
-        assertTrue(session.companionOutdated.value)
-        assertEquals(false, session.companionNewer.value)
+        assertEquals(CompanionMismatch.Older, session.companionMismatch.value)
     }
 
     @Test
@@ -512,8 +513,7 @@ class CaptureSessionTest {
         val session = session(FakeCompanion(version = "999.0.0"))
         runBlocking { session.start(setOf("com.android.chrome"), "Mac") }
         session.awaitState { it is SessionState.Watching }
-        assertTrue(session.companionNewer.value)
-        assertEquals(false, session.companionOutdated.value)
+        assertEquals(CompanionMismatch.Newer, session.companionMismatch.value)
     }
 
     @Test
@@ -521,8 +521,7 @@ class CaptureSessionTest {
         val session = session(FakeCompanion())
         runBlocking { session.start(setOf("com.android.chrome"), "Mac") }
         session.awaitState { it is SessionState.Watching }
-        assertEquals(false, session.companionOutdated.value)
-        assertEquals(false, session.companionNewer.value)
+        assertNull(session.companionMismatch.value)
     }
 
     @Test
@@ -545,6 +544,46 @@ class CaptureSessionTest {
     }
 
     @Test
+    fun refusalLogEvictsTheEldestAndKeepsHeldCounts() {
+        val now = 0L
+        val logged = mutableListOf<String>()
+        val log = RefusalLog(clock = { now }, maxReasons = 2, sink = { logged += it })
+        log.refused("a")
+        repeat(3) { log.refused("a") }
+        log.refused("b")
+        log.refused("b")
+        log.refused("c") // evicts "a", the eldest, logging what it held back
+        assertEquals(listOf("a", "b", "a (and 3 more since the last line)", "c"), logged)
+        log.refused("b")
+        assertEquals(4, logged.size, "b is still coalesced: eviction took only the eldest")
+        log.flush()
+        assertEquals("b (and 2 more since the last line)", logged.last(), "the run's end logs what was held back")
+        assertEquals(5, logged.size)
+    }
+
+    @Test
+    fun cyclingRelayVersionBytesStaysCoalesced() {
+        val lines = CopyOnWriteArrayList<String>()
+        val session = session(FakeCompanion(), refusalSink = { lines += it })
+        runBlocking { session.start(setOf("com.android.chrome"), "Mac") }
+        session.awaitState { it is SessionState.Watching }
+        for (version in 4..60) {
+            val app = Socket(loopback, session.relayPort!!).also { closers += it }
+            app.soTimeout = 5_000
+            java.io.DataOutputStream(app.getOutputStream()).apply {
+                write("SVR1".toByteArray(Charsets.US_ASCII))
+                writeByte(version)
+                flush()
+            }
+            runCatching { app.getInputStream().read() }
+        }
+        Thread.sleep(200)
+        val versionLines = lines.filter { it.startsWith(CaptureSession.UNSUPPORTED_RELAY_REFUSAL) }
+        assertEquals(1, versionLines.size, lines.toString())
+        assertTrue(lines.none { "version 4" in it || "version 60" in it }, "no line per version byte: $lines")
+    }
+
+    @Test
     fun aRefusalFloodCountsEveryConnection() {
         val companion = FakeCompanion()
         val session = session(companion)
@@ -555,12 +594,14 @@ class CaptureSessionTest {
     }
 
     @Test
-    fun companionIsNewerComparesReleases() {
-        assertTrue(companionIsNewer("1.30.0", "1.29.4"))
-        assertFalse(companionIsNewer("1.29.0", "1.29.4"))
-        assertFalse(companionIsNewer("1.29.4", "1.29.4"))
-        // A version we can't read is treated as older: the default banner asks to update the companion.
-        assertFalse(companionIsNewer("dev", "1.29.4"))
+    fun companionMismatchComparesReleases() {
+        assertEquals(CompanionMismatch.Newer, companionMismatch("1.30.0", "1.29.4"))
+        assertEquals(CompanionMismatch.Older, companionMismatch("1.29.0", "1.29.4"))
+        assertNull(companionMismatch("1.29.4", "1.29.4"))
+        // A version we can't read or order gets the neutral "reinstall to match", not a guess.
+        assertEquals(CompanionMismatch.Unknown, companionMismatch("dev", "1.29.4"))
+        assertEquals(CompanionMismatch.Unknown, companionMismatch("1.29.4", "dev"))
+        assertEquals(CompanionMismatch.Unknown, companionMismatch("01.29.4", "1.29.4"))
     }
 
     @Test

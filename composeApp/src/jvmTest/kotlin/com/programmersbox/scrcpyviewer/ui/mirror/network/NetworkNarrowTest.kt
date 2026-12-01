@@ -9,6 +9,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.toSize
 import com.programmersbox.scrcpyviewer.apps.DeviceApp
+import com.programmersbox.scrcpyviewer.capture.CompanionMismatch
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
 import com.programmersbox.scrcpyviewer.ui.onEdt
 import com.programmersbox.scrcpyviewer.ui.settings.click
@@ -90,18 +91,22 @@ class NetworkNarrowTest {
         for (w in windows) onEdt {
             val r = NetRig().watching()
             try {
-                r.capture.companionOutdated.value = true
+                r.capture.companionMismatch.value = CompanionMismatch.Older
                 r.capture.refused.value = 12
                 val d = netScene(r, w)
                 d.settle(r)
                 d.assertShown("Update the companion", w, "banner at $w")
                 d.assertShown("Reinstall", w, "banner at $w")
-                r.capture.companionOutdated.value = false
-                r.capture.companionNewer.value = true
+                r.capture.companionMismatch.value = CompanionMismatch.Newer
                 d.settle(r)
                 d.assertShown("Update Scrcpy Vwr", w, "newer banner at $w")
                 d.assertShown("Reinstall", w, "newer banner at $w")
                 d.assertNoShortTexts("newer banner at $w")
+                r.capture.companionMismatch.value = CompanionMismatch.Unknown
+                d.settle(r)
+                d.assertShown("Reinstall the capture app", w, "unmatched banner at $w")
+                d.assertShown("Reinstall", w, "unmatched banner at $w")
+                d.assertNoShortTexts("unmatched banner at $w")
                 d.assertShown("12 connections from other apps refused", w, "footer at $w")
                 d.assertNoShortTexts("banner at $w")
                 d.scene.close()

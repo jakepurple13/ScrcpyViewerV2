@@ -69,6 +69,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import com.programmersbox.scrcpyviewer.capture.CompanionMismatch
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -524,21 +525,24 @@ private fun KindMenu(view: NetworkView, motion: Boolean) {
 internal const val COMPANION_NEWER_TEXT =
     "The capture app on the phone is newer than Scrcpy Vwr. Update Scrcpy Vwr, or reinstall the capture app to match."
 
+/** The banner's sentence when the companion's release can't be compared with this app's. */
+internal const val COMPANION_UNMATCHED_TEXT = "The capture app on the phone doesn't match this Scrcpy Vwr. Reinstall it to match."
+
 /**
- * "Update the companion" when the phone's companion is [outdated] (an older release than this app), or "Update
- * Scrcpy Vwr" when it is [newer]. Reinstall asks first (the same confirm as the setup's Reinstall). Folds in and out
- * with [layoutSpring]; the wording cross-fades when it changes while shown.
+ * Shown while the phone's companion is of another release ([mismatch]): "Update the companion" (older), "Update
+ * Scrcpy Vwr" (newer), or a neutral "Reinstall the capture app" when the versions can't be compared. Reinstall asks
+ * first. Folds in and out with [layoutSpring]; the wording cross-fades when it changes while shown.
  */
 @Composable
-internal fun UpdateCompanionBanner(outdated: Boolean, newer: Boolean, motion: Boolean, onReinstall: () -> Unit) {
+internal fun UpdateCompanionBanner(mismatch: CompanionMismatch?, motion: Boolean, onReinstall: () -> Unit) {
     val p = netPalette()
     // A plain holder (read and written in composition only), kept while the banner folds away so its last words
     // leave with it.
-    val last = remember { booleanArrayOf(newer) }
-    if (outdated || newer) last[0] = newer && !outdated
-    val shownNewer = last[0]
+    val last = remember { arrayOf(mismatch ?: CompanionMismatch.Older) }
+    if (mismatch != null) last[0] = mismatch
+    val shown = last[0]
     AnimatedVisibility(
-        outdated || newer,
+        mismatch != null,
         enter = if (motion) expandVertically(layoutSpring()) + fadeIn(tween(200)) else EnterTransition.None,
         exit = if (motion) shrinkVertically(layoutSpring()) + fadeOut(tween(120)) else ExitTransition.None,
     ) {
@@ -547,16 +551,19 @@ internal fun UpdateCompanionBanner(outdated: Boolean, newer: Boolean, motion: Bo
             verticalAlignment = Alignment.CenterVertically,
         ) {
             AnimatedContent(
-                shownNewer,
+                shown,
                 Modifier.weight(1f),
                 transitionSpec = {
                     if (motion) (fadeIn(tween(200)) togetherWith fadeOut(tween(120))).using(SizeTransform { _, _ -> layoutSpring() })
                     else (fadeIn(snap()) togetherWith fadeOut(snap())).using(SizeTransform { _, _ -> snap() })
                 },
-            ) { isNewer ->
+            ) { m ->
                 Column(Modifier.fillMaxWidth()) {
-                    val title = if (isNewer) "Update Scrcpy Vwr" else "Update the companion"
-                    val text = if (isNewer) COMPANION_NEWER_TEXT else "The companion app on the phone is from an older release of Scrcpy Vwr."
+                    val (title, text) = when (m) {
+                        CompanionMismatch.Older -> "Update the companion" to "The companion app on the phone is from an older release of Scrcpy Vwr."
+                        CompanionMismatch.Newer -> "Update Scrcpy Vwr" to COMPANION_NEWER_TEXT
+                        CompanionMismatch.Unknown -> "Reinstall the capture app" to COMPANION_UNMATCHED_TEXT
+                    }
                     Text(title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = p.onWarnContainer)
                     Text(text, style = MaterialTheme.typography.bodySmall, color = p.onWarnContainer)
                 }

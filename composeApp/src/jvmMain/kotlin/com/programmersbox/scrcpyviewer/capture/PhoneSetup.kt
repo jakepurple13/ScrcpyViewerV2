@@ -127,7 +127,7 @@ open class PhoneSetup(private val runner: ShellRunner, private val serial: Strin
             appendLine("  nsenter --mount=/proc/\$1/ns/mnt -- grep -q '^$MOUNT_TAG ${paths.apex} ' /proc/self/mounts ||")
             appendLine("    nsenter --mount=/proc/\$1/ns/mnt -- mount --bind $system ${paths.apex}")
             appendLine("}")
-            appendUnbind(paths.apex)
+            appendUnbind(paths.apex, stage)
             // Every zygote must get it (apps start from them); a running app that doesn't keeps the old store.
             appendLine("BOUND=0")
             appendLine("FAILED=0")
@@ -147,24 +147,55 @@ open class PhoneSetup(private val runner: ShellRunner, private val serial: Strin
     }
 
     /**
-     * Unmounts what [rootCaScript] mounted, namespaces first, and deletes the staged copy. Only mounts tagged
-     * [MOUNT_TAG] are ours: another tool's tmpfs over the folder stays mounted.
+     * Unmounts what [rootCaScript] mounted, namespaces first, and deletes the staged copy. Mounts tagged [MOUNT_TAG]
+     * are ours. So is an untagged tmpfs (from a build before the tag) whose CA file is byte-equal (`cmp`) to one
+     * staged in [CaPaths.stage]. Another tool's tmpfs over the folder stays mounted.
+     *
+     * It exits [CA_MAY_REMAIN_EXIT] (keeping the stage) when a tmpfs over the folder still holds a file named like a
+     * staged CA after that: a mount we can't prove is ours or not may still make the phone trust our CA, so the
+     * caller must not report it removed.
      */
     fun removeScript(sdk: Int, paths: CaPaths = CaPaths()): String = buildString {
+        val system = paths.system
+        val stage = paths.stage
+        val untagged = "grep -q ' $system tmpfs ' ${paths.mounts}"
         if (sdk >= 34) {
-            appendUnbind(paths.apex)
+            appendUnbind(paths.apex, stage)
             appendNamespaceLoop("unbind_ca")
         }
-        appendLine("if ${mountedCheck(paths.system, paths.mounts)}; then umount ${paths.system} || exit 1; fi")
-        append("rm -rf ${paths.stage}")
+        appendLine("if ${mountedCheck(system, paths.mounts)}; then umount $system || exit 1; fi")
+        // A pre-tag mount of ours: the CA in it is the one we staged.
+        appendLine("legacy_ca() {")
+        appendLine("  for F in $stage/*.0; do")
+        appendLine("    [ -f \"\$F\" ] && cmp -s \"$system/\${F##*/}\" \"\$F\" && return 0")
+        appendLine("  done")
+        appendLine("  return 1")
+        appendLine("}")
+        appendLine("if $untagged && legacy_ca; then umount $system || exit 1; fi")
+        appendLine("for F in $stage/*.0; do")
+        appendLine("  if [ -f \"\$F\" ] && $untagged && [ -f \"$system/\${F##*/}\" ]; then exit $CA_MAY_REMAIN_EXIT; fi")
+        appendLine("done")
+        append("rm -rf $stage")
     }
 
-    /** Defines `unbind_ca <pid>`: unmounts our bind over [apex] in that process's mount namespace, if there. */
-    private fun StringBuilder.appendUnbind(apex: String) {
+    /**
+     * Defines `unbind_ca <pid>`: unmounts our bind over [apex] in that process's mount namespace, if there: tagged,
+     * or an untagged tmpfs whose CA file equals one staged in [stage] (a bind made before the tag).
+     */
+    private fun StringBuilder.appendUnbind(apex: String, stage: String) {
+        val ns = "nsenter --mount=/proc/\$1/ns/mnt --"
         appendLine("unbind_ca() {")
-        appendLine("  if nsenter --mount=/proc/\$1/ns/mnt -- grep -q '^$MOUNT_TAG $apex ' /proc/self/mounts; then")
-        appendLine("    nsenter --mount=/proc/\$1/ns/mnt -- umount $apex")
+        appendLine("  if $ns grep -q '^$MOUNT_TAG $apex ' /proc/self/mounts; then")
+        appendLine("    $ns umount $apex")
+        appendLine("    return")
         appendLine("  fi")
+        appendLine("  $ns grep -q ' $apex tmpfs ' /proc/self/mounts || return")
+        appendLine("  for F in $stage/*.0; do")
+        appendLine("    if [ -f \"\$F\" ] && $ns cmp -s \"$apex/\${F##*/}\" \"\$F\"; then")
+        appendLine("      $ns umount $apex")
+        appendLine("      return")
+        appendLine("    fi")
+        appendLine("  done")
         appendLine("}")
     }
 
@@ -200,6 +231,9 @@ open class PhoneSetup(private val runner: ShellRunner, private val serial: Strin
 
         /** The source name our tmpfs is mounted with: how the scripts tell our mounts from another tool's. */
         internal const val MOUNT_TAG = "scrcpyvwr"
+
+        /** [removeScript]'s exit code when a mount that may hold our CA is still there. */
+        internal const val CA_MAY_REMAIN_EXIT = 3
 
         private fun mountedCheck(system: String, mounts: String) = "grep -q '^$MOUNT_TAG $system tmpfs ' $mounts"
         private const val ROOT_TIMEOUT_MS = 60_000L
