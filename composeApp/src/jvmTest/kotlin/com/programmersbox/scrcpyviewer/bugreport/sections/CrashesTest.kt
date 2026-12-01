@@ -110,6 +110,15 @@ class CrashesTest {
     }
 
     @Test
+    fun aDecemberCrashInAJanuaryReportIsFromTheYearBefore() = runTest {
+        val text = main.replace("2026-11-30 11:50:00", "2027-01-02 09:00:00").replace("11-30 11:38:02.114", "12-31 23:58:02.114")
+        BugReportFile.open(zip(text), cache).use { f ->
+            val c = readCrashes(f, 2027).single()
+            assertEquals(LocalDateTime.of(2026, 12, 31, 23, 58, 2, 114_000_000), c.at)
+        }
+    }
+
+    @Test
     fun readsAnrAndTombstonesNewestFirst() = runTest {
         val entries = arrayOf(
             "FS/data/anr/anr_2026-11-30-11-40-15-412" to anr,

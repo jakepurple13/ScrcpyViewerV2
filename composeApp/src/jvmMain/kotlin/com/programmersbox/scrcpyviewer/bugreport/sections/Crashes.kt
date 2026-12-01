@@ -36,7 +36,7 @@ fun isOwnLine(line: String, pkg: String): Boolean {
 /** Crashes from the crash log buffer, ANRs and text tombstones in the zip, newest first. */
 fun readCrashes(file: BugReportFile, year: Int): List<CrashEvent> {
     val out = mutableListOf<CrashEvent>()
-    out += readLogCrashes(file, year)
+    out += readLogCrashes(file, year, file.header.takenAt)
     val fallback = file.header.takenAt ?: LocalDateTime.of(year, 1, 1, 0, 0)
     for (item in file.items) {
         val n = item.name
@@ -54,7 +54,8 @@ fun readCrashes(file: BugReportFile, year: Int): List<CrashEvent> {
 private const val ANR_DIR = "FS/data/anr/"
 private const val TOMBSTONE_DIR = "FS/data/tombstones/"
 
-private fun readLogCrashes(file: BugReportFile, year: Int): List<CrashEvent> {
+/** [takenAt] rolls a log line's year back: a report taken in January can hold December lines from the year before. */
+private fun readLogCrashes(file: BugReportFile, year: Int, takenAt: LocalDateTime?): List<CrashEvent> {
     val log = file.section("SYSTEM LOG") ?: return emptyList()
     val result = mutableListOf<CrashEvent>()
     file.useOffsetLines(log) { lines ->
@@ -65,7 +66,7 @@ private fun readLogCrashes(file: BugReportFile, year: Int): List<CrashEvent> {
         var curOffset = 0L
 
         fun flush() {
-            cur?.takeIf { it.isCrash }?.let { e -> toCrash(e, curOffset, year)?.let(result::add) }
+            cur?.takeIf { it.isCrash }?.let { e -> toCrash(e, curOffset, year, takenAt)?.let(result::add) }
             cur = null
         }
 
@@ -93,8 +94,8 @@ private fun readLogCrashes(file: BugReportFile, year: Int): List<CrashEvent> {
 
 private val processLine = Regex("""^Process: ([^,\s]+)""")
 
-private fun toCrash(e: LogcatEntry, offset: Long, year: Int): CrashEvent? {
-    val at = timeOf(e.line.date, e.line.time, year) ?: return null
+private fun toCrash(e: LogcatEntry, offset: Long, year: Int, takenAt: LocalDateTime?): CrashEvent? {
+    val at = timeOf(e.line.date, e.line.time, year, takenAt) ?: return null
     val pkg = e.trace.firstNotNullOfOrNull { processLine.find(it)?.groupValues?.get(1) } ?: ownFramePackage(e.trace)
     val exception = e.trace.firstOrNull { !it.startsWith("Process:") && !it.trimStart().startsWith("at ") }
         ?: e.line.message
@@ -117,7 +118,8 @@ private fun simplifyException(line: String): String {
     return if (head.contains(' ')) line else head.substringAfterLast('.') + line.substring(head.length)
 }
 
-private fun timeOf(date: String, time: String, year: Int): LocalDateTime? {
+/** As `ReportLog`'s line times: a month after [takenAt]'s is from the year before [year]. */
+private fun timeOf(date: String, time: String, year: Int, takenAt: LocalDateTime?): LocalDateTime? {
     val md = date.split('-')
     val hms = time.substringBefore('.').split(':')
     val month = md.getOrNull(0)?.toIntOrNull() ?: return null
@@ -126,7 +128,8 @@ private fun timeOf(date: String, time: String, year: Int): LocalDateTime? {
     val m = hms.getOrNull(1)?.toIntOrNull() ?: return null
     val s = hms.getOrNull(2)?.toIntOrNull() ?: return null
     val ms = time.substringAfter('.', "").toIntOrNull() ?: 0
-    return runCatching { LocalDateTime.of(year, month, day, h, m, s, ms * 1_000_000) }.getOrNull()
+    val y = if (takenAt != null && month > takenAt.monthValue) year - 1 else year
+    return runCatching { LocalDateTime.of(y, month, day, h, m, s, ms * 1_000_000) }.getOrNull()
 }
 
 private val stamp = Regex("""(\d{4})-(\d\d)-(\d\d)[ T-](\d\d)[:-](\d\d)[:-](\d\d)(?:[.-](\d+))?""")
