@@ -19,16 +19,21 @@ internal class MqttRelay(private val proxy: CaptureProxy) : MqttHandler {
         val upStart = upstream.output.count
         fun bytes(e: Exchange) = e.copy(bytesUp = upstream.output.count - upStart, bytesDown = flow.appOut.count - downStart)
         var firstDown = true
+        val live = LiveBytes(rec, ::bytes)
         try {
             val clean = proxy.pipe(
                 flow.app, flow.appIn, flow.appOut, upstream.socket, upstream.input, upstream.output,
-                onUp = taps::feedUp,
+                onUp = { b, off, n ->
+                    live.tick()
+                    taps.feedUp(b, off, n)
+                },
                 onDown = { b, off, n ->
                     if (firstDown) {
                         firstDown = false
                         val ttfb = rec.sinceStartMs()
                         rec.update { it.copy(timing = it.timing.copy(ttfbMs = ttfb)) }
                     }
+                    live.tick()
                     taps.feedDown(b, off, n)
                 },
             )

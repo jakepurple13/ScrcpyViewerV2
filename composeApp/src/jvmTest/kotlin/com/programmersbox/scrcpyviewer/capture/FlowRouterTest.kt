@@ -244,6 +244,22 @@ class FlowRouterTest {
     }
 
     @Test
+    fun anOpenRawFlowReportsItsBytesAsTheyGo() {
+        val (port, _) = server(::echo)
+        val (app, ack) = open(router(), header(dst(port)))
+        assertEquals(RelayAck.Ok, ack)
+        val chunk = ByteArray(40) { (it + 1).toByte() }
+        app.getOutputStream().write(chunk)
+        assertContentEquals(chunk, readAll(app, chunk.size))
+        Thread.sleep(LiveBytesMs + 200L)
+        app.getOutputStream().write(chunk)
+        assertContentEquals(chunk, readAll(app, chunk.size))
+        val e = waitForExchange("open raw flow with counts") { it.kind == Kind.Tcp && it.bytesUp >= 40 && it.bytesDown >= 40 }
+        assertNull(e.timing.totalMs, "reported while the flow is still open")
+        app.close()
+    }
+
+    @Test
     fun rawFlowsKeepOnlyTheFirst64KbEachWay() {
         val (port, _) = server(::echo)
         val (app, ack) = open(router(), header(dst(port)))
