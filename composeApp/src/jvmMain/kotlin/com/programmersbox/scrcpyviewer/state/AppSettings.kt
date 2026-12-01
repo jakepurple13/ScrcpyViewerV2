@@ -1,6 +1,7 @@
 package com.programmersbox.scrcpyviewer.state
 
 import com.programmersbox.scrcpyviewer.Os
+import com.programmersbox.scrcpyviewer.agent.AgentSettings
 import com.programmersbox.scrcpyviewer.ui.devices.info.DetailTab
 import com.programmersbox.scrcpyviewer.ui.theme.AppTheme
 import com.programmersbox.scrcpyviewer.ui.theme.CustomNeon
@@ -106,6 +107,8 @@ data class Settings(
     val privacyPromptSeen: Boolean = false,
     /** Bug report files opened last (absolute paths), newest first, at most 10. */
     val recentBugReports: List<String> = emptyList(),
+    /** The AI agent (MCP server) settings; defaults when absent from older files. */
+    val agent: AgentSettings = AgentSettings(),
 )
 
 /** One AVD's launcher options. [lastBootMillis] is how long its last successful boot took (the progress estimate). */
