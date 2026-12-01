@@ -68,8 +68,7 @@ class ReportViewModelTest {
         vm.close()
         gate.complete(Unit)
         val file = withTimeout(5_000) { opened.await() }
-        val section = file.sections.first()
-        awaitClosed { file.text(section) }
+        awaitClosed { check(!file.isClosed) }
         assertTrue(vm.state.value is ReportState.Loading, "a closed window never shows the report")
     }
 

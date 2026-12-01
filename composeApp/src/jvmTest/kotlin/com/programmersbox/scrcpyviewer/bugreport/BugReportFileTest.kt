@@ -38,14 +38,14 @@ class BugReportFileTest {
             val props = f.section("SYSTEM PROPERTIES")!!
             assertEquals("getprop", props.command)
             assertNotNull(f.dumpsys("batterystats"))
-            assertEquals("[ro.product.model]: [SM-A156U1]", f.lines(props).first())
+            assertEquals("[ro.product.model]: [SM-A156U1]", f.linesOf(props).first())
         }
     }
 
     @Test
     fun dumpsysSplitsOnDumpOfService() = runTest {
         BugReportFile.open(validZip(), cache).use { f ->
-            val text = f.text(f.dumpsys("meminfo")!!)
+            val text = f.textOf(f.dumpsys("meminfo")!!)
             assertContains(text, "Total PSS by process")
             assertFalse("DUMP OF SERVICE" in text)
         }
@@ -104,18 +104,11 @@ class BugReportFileTest {
             "$dashes\nDUMP OF SERVICE batterystats:\nbattery body\n" +
             "------ 100.6s was the duration of 'DUMPSYS NORMAL' ------\n"
         BugReportFile.open(zipOf(main), cache).use { f ->
-            assertEquals(listOf("Total PSS by process:"), f.lines(f.dumpsys("meminfo")!!).toList())
-            assertEquals(listOf("battery body"), f.lines(f.dumpsys("batterystats")!!).toList())
+            assertEquals(listOf("Total PSS by process:"), f.linesOf(f.dumpsys("meminfo")!!).toList())
+            assertEquals(listOf("battery body"), f.linesOf(f.dumpsys("batterystats")!!).toList())
             // A service in two priorities: the longer (full) dump wins.
-            assertEquals("full activity", f.lines(f.dumpsys("activity")!!).first())
+            assertEquals("full activity", f.linesOf(f.dumpsys("activity")!!).first())
             assertNotNull(f.section("DUMPSYS NORMAL"))
-        }
-    }
-
-    @Test
-    fun linesMatchTextLines() = runTest {
-        BugReportFile.open(validZip(), cache).use { f ->
-            for (s in f.sections) assertEquals(f.text(s).lines(), f.lines(s).toList(), s.title)
         }
     }
 
@@ -131,12 +124,11 @@ class BugReportFileTest {
             val first = f.section("FIRST")!!
             assertEquals((head + open).toByteArray().size.toLong(), first.start)
             assertEquals((head + open + body).toByteArray().size.toLong(), first.end)
-            assertEquals(listOf("caf\u00e9 21\u00b0C \uD83D\uDE00", "second"), f.lines(first).toList())
-            assertEquals("caf\u00e9 21\u00b0C \uD83D\uDE00\r\nsecond", f.text(first).removeSuffix("\r"))
+            assertEquals(listOf("caf\u00e9 21\u00b0C \uD83D\uDE00", "second"), f.linesOf(first).toList())
             assertEquals("B1", f.header.build)
             val last = f.section("LAST")!!
             assertEquals(main.toByteArray().size.toLong(), last.end)
-            assertEquals(listOf("last line"), f.lines(last).toList())
+            assertEquals(listOf("last line"), f.linesOf(last).toList())
         }
     }
 
@@ -169,7 +161,6 @@ class BugReportFileTest {
             val props = f.section("SYSTEM PROPERTIES")!!
             assertEquals("[ro.product.model]: [SM-A156U1]", f.useLines(props) { it.first() })
             assertEquals(2, f.useLines(props) { it.take(2).toList() }.size)
-            assertEquals(f.text(props).lines(), f.useLines(props) { it.toList() })
             var opened = 0
             var closed = 0
             val real = f.openMain
@@ -214,7 +205,7 @@ class BugReportFileTest {
             assertEquals(8L, f.items.first { it.name == "anr/trace.txt" }.size)
             assertEquals("ANR body", f.entryText("anr/trace.txt"))
             assertEquals(null, f.entryText("nope.txt"))
-            val out = f.extract("anr/trace.txt", dir.resolve("out"))
+            val out = BugReportFile.extractOnce(f.zipPath, "anr/trace.txt", dir.resolve("out"))
             assertEquals("ANR body", out.readText())
             assertEquals(dir.resolve("out").resolve("anr").resolve("trace.txt"), out)
         }
@@ -223,11 +214,6 @@ class BugReportFileTest {
     @Test
     fun entriesWithTheSameNameExtractApart() = runTest {
         val zip = zipOf("x\n", "same.zip", "FS/a/x.txt" to "from a", "FS/b/x.txt" to "from b", "../../evil.txt" to "kept inside")
-        val out = dir.resolve("extracted")
-        BugReportFile.open(zip, cache).use { f ->
-            assertEquals("from a", f.extract("FS/a/x.txt", out).readText())
-            assertEquals("from b", f.extract("FS/b/x.txt", out).readText())
-        }
         val other = dir.resolve("extracted-once")
         val a = BugReportFile.extractOnce(zip, "FS/a/x.txt", other)
         val b = BugReportFile.extractOnce(zip, "FS/b/x.txt", other)
@@ -242,9 +228,9 @@ class BugReportFileTest {
     @Test
     fun changedZipGetsFreshCache() = runTest {
         val zip = zipOf("------ S (c) ------\none\n", "change.zip")
-        BugReportFile.open(zip, cache).use { f -> assertEquals(listOf("one"), f.lines(f.section("S")!!).toList()) }
+        BugReportFile.open(zip, cache).use { f -> assertEquals(listOf("one"), f.linesOf(f.section("S")!!).toList()) }
         zipOf("------ S (c) ------\ntwo\n", "change.zip")
         zip.setLastModifiedTime(FileTime.fromMillis(zip.getLastModifiedTime().toMillis() + 10_000))
-        BugReportFile.open(zip, cache).use { f -> assertEquals(listOf("two"), f.lines(f.section("S")!!).toList()) }
+        BugReportFile.open(zip, cache).use { f -> assertEquals(listOf("two"), f.linesOf(f.section("S")!!).toList()) }
     }
 }

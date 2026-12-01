@@ -1,6 +1,7 @@
 package com.programmersbox.scrcpyviewer.bugreport.sections
 
 import com.programmersbox.scrcpyviewer.bugreport.BugReportFile
+import com.programmersbox.scrcpyviewer.bugreport.textOf
 import com.programmersbox.scrcpyviewer.bugreport.writeFixtureZip
 import kotlinx.coroutines.test.runTest
 import java.nio.file.Path
@@ -147,7 +148,7 @@ HAL Thermal Thresholds:
     fun kernelLogIsTheSection() = runTest {
         BugReportFile.open(zip(wrap(extra = kernel)), cache).use { f ->
             val s = assertNotNull(readKernelLog(f))
-            assertTrue(f.text(s).contains("Booting"))
+            assertTrue(f.textOf(s).contains("Booting"))
         }
     }
 

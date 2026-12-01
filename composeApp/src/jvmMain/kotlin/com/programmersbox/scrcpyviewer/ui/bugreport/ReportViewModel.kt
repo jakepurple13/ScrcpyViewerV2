@@ -164,11 +164,12 @@ class ReportViewModel(
 
     /**
      * Copies zip entry [name] out to the report's `extracted` folder in the cache, for Show in Finder, and returns its
-     * path. The folder is deleted when the window closes.
+     * path. Copied once, through a `.part` file ([BugReportFile.extractOnce]). The folder is deleted when the window
+     * closes.
      */
-    suspend fun extract(name: String): Path = withContext(Dispatchers.IO) {
+    suspend fun extract(name: String): Path {
         val ready = _state.value as? ReportState.Ready ?: throw IllegalStateException("The report isn't open yet.")
-        ready.file.extract(name, extractedDir(ready.file))
+        return BugReportFile.extractOnce(ready.file.zipPath, name, extractedDir(ready.file))
     }
 
     private fun extractedDir(file: BugReportFile): Path = file.mainPath.parent.resolve("extracted")

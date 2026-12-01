@@ -5,7 +5,6 @@ import kotlinx.coroutines.withContext
 import java.io.EOFException
 import java.io.FilterInputStream
 import java.io.InputStream
-import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -29,7 +28,10 @@ class BugReportFile private constructor(
     val sections: List<Section>,
     val items: List<ZipItem>,
 ) : AutoCloseable {
-    private val raf = RandomAccessFile(mainPath.toFile(), "r")
+    /** Set by [close]. The file holds no handle of its own (each read opens and closes its stream); tests read this. */
+    @Volatile
+    internal var isClosed = false
+        private set
 
     /** Opens the cached main file for a line read; tests replace it to observe closing. */
     internal var openMain: () -> InputStream = { mainPath.inputStream() }
@@ -45,16 +47,6 @@ class BugReportFile private constructor(
      */
     fun dumpsys(service: String): Section? =
         sections.filter { it.title.equals("DUMPSYS $service", ignoreCase = true) }.maxByOrNull { it.end - it.start }
-
-    /**
-     * Lazily reads the lines of [s] from the extracted file, without loading the range into memory.
-     * Each iteration opens its own stream. The stream closes only after the sequence is fully consumed:
-     * stopping early with `first()` or `take()` leaves it open until garbage collection.
-     * For partial reads use [useLines], which always closes the stream.
-     */
-    fun lines(s: Section): Sequence<String> = sequence {
-        openMain().use { input -> yieldAll(rangeLines(input, s)) }
-    }
 
     /**
      * Opens a stream over [s], passes its lines to [block] and closes the stream in `finally`,
@@ -81,35 +73,14 @@ class BugReportFile private constructor(
         return generateSequence { reader.readLine() }.constrainOnce()
     }
 
-    /** All of [s] as one string. */
-    fun text(s: Section): String {
-        val size = (s.end - s.start).coerceAtLeast(0)
-        require(size <= Int.MAX_VALUE) { "Section too large to read at once: ${s.title}" }
-        val bytes = ByteArray(size.toInt())
-        synchronized(raf) {
-            raf.seek(s.start)
-            raf.readFully(bytes)
-        }
-        return bytes.toString(Charsets.UTF_8).removeSuffix("\n").removeSuffix("\r")
-    }
-
     /** Text of a small zip entry such as an ANR or tombstone; null if there is no such entry. */
     fun entryText(name: String): String? = ZipFile(zipPath.toFile()).use { zip ->
         zip.getEntry(name)?.let { zip.getInputStream(it).readBytes().toString(Charsets.UTF_8) }
     }
 
-    /** Copies zip entry [name] into [dir] under its path in the zip ([extractedPath]) and returns the new path. */
-    fun extract(name: String, dir: Path): Path {
-        val target = extractedPath(dir, name)
-        target.parent.createDirectories()
-        ZipFile(zipPath.toFile()).use { zip ->
-            val entry = zip.getEntry(name) ?: throw NoSuchElementException("No entry $name in $zipPath")
-            zip.getInputStream(entry).use { Files.copy(it, target, StandardCopyOption.REPLACE_EXISTING) }
-        }
-        return target
+    override fun close() {
+        isClosed = true
     }
-
-    override fun close() = raf.close()
 
     companion object {
         /** Opens [zip], indexes its sections and caches the main text under [cacheDir]. Throws [NotABugReport]. */

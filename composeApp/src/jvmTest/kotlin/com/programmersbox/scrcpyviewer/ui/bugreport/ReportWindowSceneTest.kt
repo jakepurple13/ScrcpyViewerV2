@@ -34,11 +34,9 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import java.io.IOException
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -161,8 +159,7 @@ class ReportWindowSceneTest {
             vm.go(ReportSection.Logcat, logcatQuery = "level:error")
             assertEquals("level:error", vm.pendingLogcatQuery)
             vm.close()
-            val section = ready.file.sections.first()
-            assertFailsWith<IOException> { ready.file.text(section) }
+            assertTrue(ready.file.isClosed, "the window closed its report file")
         } finally {
             scope.cancel()
         }
