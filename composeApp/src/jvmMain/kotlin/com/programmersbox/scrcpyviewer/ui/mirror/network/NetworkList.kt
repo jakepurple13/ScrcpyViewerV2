@@ -108,6 +108,8 @@ internal fun methodLabel(e: Exchange): String = when (e.kind) {
     Kind.WebSocket -> "WS"
     Kind.Tcp -> "TCP"
     Kind.Mqtt -> "MQTT"
+    Kind.Udp -> "UDP"
+    Kind.Dns -> "DNS"
     Kind.Http -> e.method.uppercase()
 }
 

@@ -31,7 +31,7 @@ enum class HttpsMode {
 /** Encrypted: Overview, Timing. Websocket: Messages, Headers, Timing. Otherwise the HTTP tabs, Payload only with a body. */
 fun tabsFor(e: Exchange): List<DetailTab> = when (e.kind) {
     // Raw TCP and MQTT get their own views later (full tunnel tasks 8 and 12); until then, like a tunnel.
-    Kind.Encrypted, Kind.Tcp, Kind.Mqtt -> listOf(DetailTab.Overview, DetailTab.Timing)
+    Kind.Encrypted, Kind.Tcp, Kind.Mqtt, Kind.Udp, Kind.Dns -> listOf(DetailTab.Overview, DetailTab.Timing)
     Kind.WebSocket -> listOf(DetailTab.Messages, DetailTab.Headers, DetailTab.Timing)
     Kind.Http -> buildList {
         add(DetailTab.Headers)

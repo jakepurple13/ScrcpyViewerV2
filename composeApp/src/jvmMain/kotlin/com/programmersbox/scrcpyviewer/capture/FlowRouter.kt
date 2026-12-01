@@ -36,7 +36,11 @@ import java.util.concurrent.RejectedExecutionException
  *
  * The header's name (fake-IP name or SNI) is what a flow is shown as and what TLS is verified against. On emulator
  * [serial]s the emulator's special addresses are mapped ([emulatorMapping]): `10.0.2.2` to this computer only with
- * [emulatorHostAccess], `10.0.2.3` port 53 to this computer's resolver ([resolver]); its other ports are refused.
+ * [emulatorHostAccess], `10.0.2.3` port 53 to this computer's resolver ([resolver]); its other ports are refused. The
+ * tunnel's DNS address is mapped the same way on every device ([specialMapping]). A destination with no name is shown
+ * under the name the app last looked it up as ([names]), when its DNS answer passed through here.
+ *
+ * UDP streams are acked Ok at once and served by [udp].
  */
 internal class FlowRouter(
     private val proxy: CaptureProxy,
@@ -46,6 +50,9 @@ internal class FlowRouter(
     private val mqtt: MqttHandler = PassThroughMqtt(raw),
     private val sniffMs: Int = SniffMs,
     private val resolver: () -> InetAddress? = ::computerResolver,
+    /** This device's DNS answers, which name TCP and UDP flows whose header has none. */
+    private val names: NameMap = NameMap(),
+    private val udp: UdpRelay = UdpRelay(proxy, serial, emulatorHostAccess, resolver, names),
 ) {
     /**
      * Serves one flow on a proxy thread and returns at once. [socket] must be positioned just after [header], whose
@@ -72,9 +79,13 @@ internal class FlowRouter(
         try {
             runCatching { socket.tcpNoDelay = true }
             val out = CountingOutputStream(socket.getOutputStream())
-            val dst = header.dst
-            if (header.proto != Proto.TCP || dst == null) return ack(out, RelayAck.Other)
-            val name = dst.name ?: dst.ip!!.hostAddress
+            if (header.proto == Proto.UDP) {
+                // No connect for UDP: each datagram's destination is checked as it comes ([UdpRelay]).
+                ack(out, RelayAck.Ok)
+                return udp.relay(header, BufferedInputStream(socket.getInputStream()), out)
+            }
+            val dst = header.dst ?: return ack(out, RelayAck.Other)
+            val name = dst.name ?: names.nameFor(dst.ip!!) ?: dst.ip!!.hostAddress
             val start = System.nanoTime()
             var target: Target? = null
             val connected = try {
@@ -120,7 +131,7 @@ internal class FlowRouter(
     /** Where [dst] is connected: its address (mapped on emulators), or its name resolved by [CaptureProxy.openRaw]. */
     private fun targetFor(dst: Destination, name: String): Target {
         val ip = dst.ip ?: return Target(name, dst.port, tls = false, sni = null)
-        return when (val m = emulatorMapping(serial, emulatorHostAccess, ip, dst.port, resolver)) {
+        return when (val m = specialMapping(serial, emulatorHostAccess, ip, dst.port, resolver)) {
             EmulatorMapping.None -> Target(name, dst.port, tls = false, sni = null, address = ip)
             EmulatorMapping.Blocked -> throw UpstreamBlockedException()
             EmulatorMapping.NoResolver -> throw UnknownHostException("No DNS server found on this computer")
@@ -254,6 +265,7 @@ internal sealed interface EmulatorMapping {
     data class To(val address: InetAddress) : EmulatorMapping
 }
 
+private val TunnelDns: InetAddress = InetAddress.getByAddress(byteArrayOf(198.toByte(), 18, 0, 2))
 private val EmulatorHost: InetAddress = InetAddress.getByAddress(byteArrayOf(10, 0, 2, 2))
 private val EmulatorDns: InetAddress = InetAddress.getByAddress(byteArrayOf(10, 0, 2, 3))
 private val Loopback: InetAddress = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
@@ -276,6 +288,22 @@ internal fun emulatorMapping(serial: String, hostAccess: Boolean, address: InetA
         else -> EmulatorMapping.None
     }
 }
+
+/**
+ * [emulatorMapping], plus the full tunnel's own DNS address `198.18.0.2` (the companion's `TUN_DNS_IPV4`, the phone's
+ * DNS server while it captures) on every serial: port 53 goes to [resolver], like the emulator's DNS; any other port is
+ * refused (spike finding 1: the tunnel's DNS address is never forwarded on another port, so Private DNS on 853 fails
+ * and Android falls back to port 53).
+ */
+internal fun specialMapping(serial: String, hostAccess: Boolean, address: InetAddress, port: Int, resolver: () -> InetAddress?): EmulatorMapping =
+    if (address == TunnelDns) {
+        when {
+            port != DnsPort -> EmulatorMapping.Blocked
+            else -> resolver()?.let { EmulatorMapping.To(it) } ?: EmulatorMapping.NoResolver
+        }
+    } else {
+        emulatorMapping(serial, hostAccess, address, port, resolver)
+    }
 
 /** This computer's first DNS server from `/etc/resolv.conf` (macOS, Linux); null when none is found (Windows). */
 internal fun computerResolver(): InetAddress? = try {

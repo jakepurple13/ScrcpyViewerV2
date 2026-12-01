@@ -21,7 +21,25 @@ enum class Kind {
 
     /** An MQTT connection (full tunnel); relayed like [Tcp] until the MQTT decoder records its packets. */
     Mqtt,
+
+    /**
+     * Full-tunnel UDP to one destination of one app socket: datagrams and bytes each way ([Exchange.udp]), and the
+     * first [RawCaptureBytes] of each direction's payloads, like [Tcp]. QUIC has [Exchange.note] "QUIC".
+     */
+    Udp,
+
+    /** One DNS query and its answer ([Exchange.dns]); the latency is [Timing.ttfbMs]. */
+    Dns,
 }
+
+/** Datagram counts of a [Kind.Udp] exchange. [dropped] were not delivered: blocked, too big for the phone, or failed. */
+data class UdpStats(val packetsUp: Long, val packetsDown: Long, val dropped: Long)
+
+/**
+ * A [Kind.Dns] exchange: the [question], the [answers] (A, AAAA and CNAME decoded, others raw; empty until answered),
+ * the [rcode] (null until answered) and the [server] it was sent to (`ip:port` as the app saw it).
+ */
+data class DnsInfo(val question: DnsQuestion, val answers: List<DnsRecord>, val rcode: Int?, val server: String)
 
 /**
  * Durations in milliseconds; null when the step did not happen for this exchange (for example [connectMs] and
@@ -62,6 +80,12 @@ data class Exchange(
     val wsTextBytes: Long = 0,
     /** Why the phone attributed a full-tunnel flow to [uid] (or could not: [uid] -1); null for proxy-mode exchanges. */
     val uidReason: UidReason? = null,
+    /** A short remark about the exchange, such as "QUIC" on a [Kind.Udp] flow; null when there is none. */
+    val note: String? = null,
+    /** Datagram counts; set on [Kind.Udp] exchanges only. */
+    val udp: UdpStats? = null,
+    /** Question and answer; set on [Kind.Dns] exchanges only. */
+    val dns: DnsInfo? = null,
 )
 
 /** Most websocket messages one exchange keeps; later ones are dropped from the capture (not from the connection). */

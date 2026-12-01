@@ -318,6 +318,9 @@ class CaptureProxy(
         return secure(raw, target, (System.nanoTime() - start) / 1_000_000)
     }
 
+    /** True when the upstream guard refuses [address]; the UDP relay checks each destination with it. */
+    internal fun guardBlocks(address: InetAddress): Boolean = upstreamPolicy.blocks(address)
+
     /**
      * The TCP half of [connectUpstream]: connects to [Target.address], or else resolves [Target.host] once, and
      * refuses an address [upstreamPolicy] blocks (unless [Target.guardExempt]). The socket is tracked.
