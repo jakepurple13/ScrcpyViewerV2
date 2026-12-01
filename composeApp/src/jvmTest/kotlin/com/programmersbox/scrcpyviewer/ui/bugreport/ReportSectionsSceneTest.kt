@@ -20,6 +20,7 @@ import com.programmersbox.scrcpyviewer.ui.bugreport.sections.overviewCardTag
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.PointerButton
@@ -44,6 +45,7 @@ import com.programmersbox.scrcpyviewer.ui.bugreport.sections.FilesScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.NotInReport
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.OverviewScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PropertiesScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.propertyKeyText
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.onEdt
 import com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme
@@ -476,11 +478,34 @@ class ReportSectionsSceneTest {
     fun groupsCollapseAndOpen() {
         for (w in widths) scene(w, ReportSection.Properties, { PropertiesScreen(groupedProps, search = "", onCopy = { _, _ -> }) }) {
             assertTrue(textContaining("persist.sys.timezone").isEmpty(), "$w: persist.sys rows hidden at first")
-            click(text("persist.sys").first())
+            click(text("persist.sys.*").first())
             assertTrue(textContaining("persist.sys.timezone").any { it.inside(w) }, "$w: the header opens the group")
-            click(text("persist.sys").first())
+            click(text("persist.sys.*").first())
             assertTrue(textContaining("persist.sys.timezone").isEmpty(), "$w: and closes it again")
         }
+    }
+
+    @Test
+    fun groupHeaderShowsPrefixStar() {
+        for (w in widths) scene(w, ReportSection.Properties, { PropertiesScreen(groupedProps, search = "", onCopy = { _, _ -> }) }) {
+            assertTrue(text("ro.build.*").any { it.inside(w) }, "$w: the ro.build header")
+            assertTrue(text("persist.sys.*").any { it.inside(w) }, "$w: the persist.sys header")
+        }
+    }
+
+    @Test
+    fun keyPrefixIsDimmedBeforeTheMatch() {
+        val dim = Color(0x80123456)
+        val match = Color(0xFFFFEE00)
+        val t = propertyKeyText("ro.build.version.sdk", "ro.build", "build.v", match, dim)
+        assertEquals("ro.build.version.sdk", t.text)
+        val dims = t.spanStyles.filter { it.item.color == dim }
+        assertEquals(listOf(0 to 9), dims.map { it.start to it.end }, "\"ro.build.\" dimmed")
+        val hits = t.spanStyles.filter { it.item.background == match }
+        assertEquals(listOf(3 to 10), hits.map { it.start to it.end }, "the match")
+        assertTrue(t.spanStyles.indexOf(dims.single()) < t.spanStyles.indexOf(hits.single()), "dim goes under the highlight")
+        // The Other group has no prefix to dim.
+        assertTrue(propertyKeyText("ro.build.id", null, "", match, dim).spanStyles.isEmpty(), "Other: plain")
     }
 
     @Test

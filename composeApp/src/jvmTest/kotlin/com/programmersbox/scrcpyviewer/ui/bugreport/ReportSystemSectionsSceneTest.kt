@@ -58,6 +58,7 @@ import com.programmersbox.scrcpyviewer.ui.mirror.logcat.MemoryLogcatWrap
 import com.programmersbox.scrcpyviewer.ui.mirror.logcat.WithLogcatWrap
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.onEdt
+import com.programmersbox.scrcpyviewer.ui.theme.FilterChipCheckTag
 import com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme
 import com.programmersbox.scrcpyviewer.ui.theme.ThemeMode
 import kotlin.test.Test
@@ -84,7 +85,8 @@ class ReportSystemSectionsSceneTest {
     private val battery = BatteryData(
         history = listOf(
             BatteryLevelPoint(start, 80, charging = true),
-            BatteryLevelPoint(start + hour, 100, charging = true),
+            // The unplug reading is on battery, as readBattery gives it (charging is read before the level).
+            BatteryLevelPoint(start + hour, 100, charging = false),
             BatteryLevelPoint(start + 2 * hour, 93, charging = false),
             BatteryLevelPoint(start + 4 * hour, 70, charging = false),
             BatteryLevelPoint(start + 5 * hour, 62, charging = false),
@@ -254,6 +256,14 @@ class ReportSystemSectionsSceneTest {
             assertTrue(text("com.example.shop").isNotEmpty(), "$w: your app stays")
             assertTrue(text("S").isNotEmpty(), "$w: the letter tile")
             assertTextsFit(w, "app chips")
+        }
+    }
+
+    @Test
+    fun appChipsAreTheThemesChips() {
+        // The theme's FilterChip (the one that follows Glass, Soft and Retro) marks the selected chip with its check.
+        scene(1000, { AppsScreen(apps, search = "") }) {
+            assertEquals(1, nodes().count { it.config.getOrNull(SemanticsProperties.TestTag) == FilterChipCheckTag }, "one check, on All")
         }
     }
 

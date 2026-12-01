@@ -42,10 +42,14 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.bugreport.sections.DefaultOpenGroups
+import com.programmersbox.scrcpyviewer.bugreport.sections.OTHER_GROUP
 import com.programmersbox.scrcpyviewer.bugreport.sections.groupProperties
 import com.programmersbox.scrcpyviewer.ui.common.AdaptiveRow
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
@@ -104,7 +108,7 @@ fun PropertiesScreen(props: Map<String, String>, search: String, onCopy: (key: S
                 }
                 if (open) items(rows, key = { "prop:${it.first}" }) { (key, value) ->
                     PropertyRow(
-                        key, value, search, match, onCopy,
+                        key, group.prefix.takeIf { it != OTHER_GROUP }, value, search, match, onCopy,
                         Modifier.animateItem(fadeInSpec = tween(150), fadeOutSpec = tween(150), placementSpec = place),
                     )
                 }
@@ -113,7 +117,23 @@ fun PropertiesScreen(props: Map<String, String>, search: String, onCopy: (key: S
     }
 }
 
-/** A group's header: the prefix, how many rows it shows and a chevron that turns when [open]. */
+/**
+ * [key] with its group's [prefix] and the dot after it in [dim] (null in the Other group: nothing dims), then every
+ * match of [search] on [match]'s background over it.
+ */
+internal fun propertyKeyText(key: String, prefix: String?, search: String, match: Color, dim: Color): AnnotatedString =
+    buildAnnotatedString {
+        append(key)
+        if (prefix != null && key.startsWith(prefix)) addStyle(SpanStyle(color = dim), 0, minOf(prefix.length + 1, key.length))
+        if (search.isEmpty()) return@buildAnnotatedString
+        var at = key.indexOf(search, ignoreCase = true)
+        while (at >= 0) {
+            addStyle(SpanStyle(background = match), at, at + search.length)
+            at = key.indexOf(search, at + search.length, ignoreCase = true)
+        }
+    }
+
+/** A group's header: the prefix as `prefix.*` (Other as is), how many rows it shows and a chevron that turns when [open]. */
 @Composable
 private fun GroupHeader(prefix: String, count: Int, open: Boolean, reduce: Boolean, onToggle: () -> Unit, modifier: Modifier) {
     val turn by animateFloatAsState(if (open) 0f else -90f, if (reduce) snap() else tween(200), label = "chevron")
@@ -126,7 +146,7 @@ private fun GroupHeader(prefix: String, count: Int, open: Boolean, reduce: Boole
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(Icons.Outlined.ExpandMore, null, Modifier.size(20.dp).graphicsLayer { rotationZ = turn }, tint = dim)
-        Text(prefix, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelLarge, fontFamily = FontFamily.Monospace, color = dim)
+        Text(if (prefix == OTHER_GROUP) prefix else "$prefix.*", Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelLarge, fontFamily = FontFamily.Monospace, color = dim)
         Text("$count", Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelSmall, color = dim)
     }
 }
@@ -134,9 +154,11 @@ private fun GroupHeader(prefix: String, count: Int, open: Boolean, reduce: Boole
 /** One property: key beside value, and a copy button at the end while the row is hovered or holds focus. */
 @Composable
 private fun PropertyRow(
-    key: String, value: String, search: String, match: Color,
+    key: String, prefix: String?, value: String, search: String, match: Color,
     onCopy: (String, String) -> Unit, modifier: Modifier,
 ) {
+    val dim = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+    val keyText = remember(key, prefix, search, match, dim) { propertyKeyText(key, prefix, search, match, dim) }
     val source = remember { MutableInteractionSource() }
     val hovered by source.collectIsHoveredAsState()
     var focused by remember { mutableStateOf(false) }
@@ -147,7 +169,7 @@ private fun PropertyRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             AdaptiveRow(
-                text = { Text(highlighted(key, search, match), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) },
+                text = { Text(keyText, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) },
                 control = { Text(highlighted(value, search, match), style = MaterialTheme.typography.bodySmall) },
                 modifier = Modifier.weight(1f).padding(start = 16.dp, top = 6.dp, bottom = 6.dp),
                 textMin = 180.dp,
