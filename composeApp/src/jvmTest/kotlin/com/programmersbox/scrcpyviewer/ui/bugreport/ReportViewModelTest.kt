@@ -47,7 +47,7 @@ class ReportViewModelTest {
     )
 
     /** True once [check] throws: the handle behind it is closed. */
-    private suspend fun awaitClosed(check: () -> Unit) = withTimeout(5_000) {
+    private suspend fun awaitClosed(check: () -> Unit) = withTimeout(30_000) {
         while (runCatching(check).isSuccess) delay(10)
     }
 
@@ -64,10 +64,10 @@ class ReportViewModelTest {
                 BugReportFile.open(z, c).also { opened.complete(it) }
             },
         )
-        withTimeout(5_000) { started.await() }
+        withTimeout(30_000) { started.await() }
         vm.close()
         gate.complete(Unit)
-        val file = withTimeout(5_000) { opened.await() }
+        val file = withTimeout(30_000) { opened.await() }
         awaitClosed { check(!file.isClosed) }
         assertTrue(vm.state.value is ReportState.Loading, "a closed window never shows the report")
     }
@@ -85,19 +85,19 @@ class ReportViewModelTest {
                 ReportLog.build(f).also { built.complete(it) }
             },
         )
-        assertIs<ReportState.Ready>(withTimeout(5_000) { vm.state.first { it !is ReportState.Loading } })
+        assertIs<ReportState.Ready>(withTimeout(30_000) { vm.state.first { it !is ReportState.Loading } })
         vm.section(ReportSection.Logcat)
-        withTimeout(5_000) { started.await() }
+        withTimeout(30_000) { started.await() }
         vm.close()
         gate.complete(Unit)
-        val log = withTimeout(5_000) { built.await() }
+        val log = withTimeout(30_000) { built.await() }
         awaitClosed { log.line(0) }
     }
 
     @Test
     fun aLogBuiltBeforeCloseClosesWithTheWindow() = runBlocking<Unit> {
         val vm = ReportViewModel(zip, dir.resolve("cache"), scope)
-        val logcat = withTimeout(5_000) { vm.section(ReportSection.Logcat).first { it !is SectionState.Loading } }
+        val logcat = withTimeout(30_000) { vm.section(ReportSection.Logcat).first { it !is SectionState.Loading } }
         val log = assertIs<SectionState.Ready<ReportLog>>(logcat).data
         assertEquals("ShopApp", log.line(0).tag)
         vm.close()
@@ -109,19 +109,19 @@ class ReportViewModelTest {
         val vm = ReportViewModel(zip, dir.resolve("cache"), scope)
         try {
             vm.search = "CART"
-            val counts = withTimeout(5_000) { vm.searchCounts.first { it.size == ReportSection.entries.size } }
+            val counts = withTimeout(30_000) { vm.searchCounts.first { it.size == ReportSection.entries.size } }
             assertEquals(1, counts[ReportSection.Logcat])
             assertEquals(0, counts[ReportSection.Crashes])
             // A new search keeps each count until its new one arrives: the badges never all drop out.
             val seen = mutableListOf<Map<ReportSection, Int>>()
             val watch = scope.launch { vm.searchCounts.collect { seen += it } }
             vm.search = "nothing matches this"
-            withTimeout(5_000) { vm.searchCounts.first { it[ReportSection.Logcat] == 0 && it.values.all { n -> n == 0 } } }
+            withTimeout(30_000) { vm.searchCounts.first { it[ReportSection.Logcat] == 0 && it.values.all { n -> n == 0 } } }
             watch.cancel()
             assertTrue(seen.all { it.size == ReportSection.entries.size }, "no reset: $seen")
             vm.search = "cart opened with 3 items and more"
             vm.search = ""
-            assertEquals(emptyMap(), withTimeout(5_000) { vm.searchCounts.first { it.isEmpty() } })
+            assertEquals(emptyMap(), withTimeout(30_000) { vm.searchCounts.first { it.isEmpty() } })
             delay(400)
             assertEquals(emptyMap(), vm.searchCounts.value, "the cancelled search never lands")
         } finally {
@@ -135,7 +135,7 @@ class ReportViewModelTest {
         val vm = ReportViewModel(zip, dir.resolve("cache"), scope, openFile = { z, c -> gate.await(); BugReportFile.open(z, c) })
         assertFailsWith<IllegalStateException> { vm.extract("main_entry.txt") }.let { assertEquals("The report isn't open yet.", it.message) }
         gate.complete(Unit)
-        withTimeout(5_000) { vm.state.first { it is ReportState.Ready } }
+        withTimeout(30_000) { vm.state.first { it is ReportState.Ready } }
         val out = vm.extract("main_entry.txt")
         assertTrue(Files.exists(out))
         vm.close()

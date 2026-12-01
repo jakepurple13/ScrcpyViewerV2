@@ -342,8 +342,8 @@ class AppShutdownTest {
             val stream = adb.stream("R5CX12GDWPZ")
             stream.send("OK:/bugreports/x.zip\n")
             stream.close()
-            withTimeout(5_000) { jobs.jobs.first { it["R5CX12GDWPZ"]?.state is JobState.Copying } }
-            val process = withTimeout(5_000) { adb.process.await() }
+            withTimeout(30_000) { jobs.jobs.first { it["R5CX12GDWPZ"]?.state is JobState.Copying } }
+            val process = withTimeout(30_000) { adb.process.await() }
             val part = saveDir.resolve("x.zip.part")
             assertTrue(Files.exists(part))
             var atExit: Pair<Boolean, Boolean>? = null

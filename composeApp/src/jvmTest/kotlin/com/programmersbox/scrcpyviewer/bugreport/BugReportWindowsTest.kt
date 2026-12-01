@@ -43,7 +43,7 @@ class BugReportWindowsTest {
         "bugreport-x.txt" to "== dumpstate: 2026-11-30 11:42:07\n",
     )
 
-    private suspend fun <T> StateFlow<T>.await(predicate: (T) -> Boolean): T = withTimeout(5_000) { first(predicate) }
+    private suspend fun <T> StateFlow<T>.await(predicate: (T) -> Boolean): T = withTimeout(30_000) { first(predicate) }
 
     @Test
     fun openingTheSameReportTwiceFocusesItsWindow() = runBlocking<Unit> {
@@ -91,7 +91,7 @@ class BugReportWindowsTest {
         val stale = cache.resolve("0123456789abcdef").also { it.toFile().mkdirs() }
         stale.resolve("bugreport-old.txt").writeText("old")
         BugReportWindows(settings, finished, scope, cacheDir = cache)
-        withTimeout(5_000) { while (stale.toFile().exists()) kotlinx.coroutines.delay(10) }
+        withTimeout(30_000) { while (stale.toFile().exists()) kotlinx.coroutines.delay(10) }
         assertTrue(keptFolder.resolve("bugreport-x.txt").toFile().exists(), "Recent's cache stays")
     }
 
@@ -106,7 +106,7 @@ class BugReportWindowsTest {
         val cache = dir.resolve("cache")
         val folders = zips.map { cacheFolder(cache, it) }
         BugReportWindows(settings, finished, scope, cacheDir = cache)
-        withTimeout(5_000) { while (folders[0].toFile().exists() || folders[1].toFile().exists()) kotlinx.coroutines.delay(10) }
+        withTimeout(30_000) { while (folders[0].toFile().exists() || folders[1].toFile().exists()) kotlinx.coroutines.delay(10) }
         assertTrue(folders[3].toFile().exists(), "the newest stays")
         assertTrue(folders[2].toFile().exists(), "the second newest stays")
     }
@@ -123,7 +123,7 @@ class BugReportWindowsTest {
         w.close(zips[0])
         w.close(zips[1])
         w.close(zips[2])
-        withTimeout(5_000) { while (folders[0].toFile().exists()) kotlinx.coroutines.delay(10) }
+        withTimeout(30_000) { while (folders[0].toFile().exists()) kotlinx.coroutines.delay(10) }
         kotlinx.coroutines.delay(200)
         assertTrue(folders[1].toFile().exists(), "o2 is among the two newest closed")
         assertTrue(folders[2].toFile().exists(), "o3 is among the two newest closed")
@@ -153,11 +153,11 @@ class BugReportWindowsTest {
         val errors = scope.async(start = CoroutineStart.UNDISPATCHED) { w.errors.first() }
         val notReport = writeFixtureZip(dir.resolve("photos.zip"), "IMG_1.jpg" to "jpeg")
         w.open(notReport)
-        assertEquals("This file isn't a bug report Scrcpy Vwr can read.", withTimeout(5_000) { errors.await() })
+        assertEquals("This file isn't a bug report Scrcpy Vwr can read.", withTimeout(30_000) { errors.await() })
         val errors2 = scope.async(start = CoroutineStart.UNDISPATCHED) { w.errors.first() }
         val text = dir.resolve("notes.zip").also { it.writeText("not a zip at all") }
         w.open(text)
-        assertEquals("This file isn't a bug report Scrcpy Vwr can read.", withTimeout(5_000) { errors2.await() })
+        assertEquals("This file isn't a bug report Scrcpy Vwr can read.", withTimeout(30_000) { errors2.await() })
         assertTrue(w.open.value.isEmpty())
         assertTrue(w.recent.value.isEmpty())
     }
@@ -169,7 +169,7 @@ class BugReportWindowsTest {
         val collector = scope.launch(start = CoroutineStart.UNDISPATCHED) { w.errors.collect { mainErrors.add(it) } }
         val own = kotlinx.coroutines.CompletableDeferred<String>()
         w.open(writeFixtureZip(dir.resolve("photos.zip"), "IMG_1.jpg" to "jpeg"), onError = { own.complete(it) })
-        assertEquals("This file isn't a bug report Scrcpy Vwr can read.", withTimeout(5_000) { own.await() })
+        assertEquals("This file isn't a bug report Scrcpy Vwr can read.", withTimeout(30_000) { own.await() })
         // Opens run in order: once this one is open, the one before it has reported.
         w.open(report("ok.zip"))
         w.open.await { it.size == 1 }
@@ -219,7 +219,7 @@ class BugReportWindowsTest {
             listOf(RawRequest(zip, "bugreport-x.txt", RawTarget.Byte(120)), RawRequest(zip, "FS/data/anr/anr_1", RawTarget.Line(3))),
             w.raw.value,
         )
-        assertEquals(RawRequest(zip, "bugreport-x.txt", RawTarget.Byte(120)), withTimeout(5_000) { focus.await() })
+        assertEquals(RawRequest(zip, "bugreport-x.txt", RawTarget.Byte(120)), withTimeout(30_000) { focus.await() })
         w.closeRaw(zip, "FS/data/anr/anr_1")
         assertEquals(listOf("bugreport-x.txt"), w.raw.value.map { it.entry })
         w.close(zip)

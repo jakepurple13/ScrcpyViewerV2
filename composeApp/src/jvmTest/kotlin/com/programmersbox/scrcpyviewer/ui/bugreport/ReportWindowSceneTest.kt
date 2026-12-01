@@ -148,11 +148,11 @@ class ReportWindowSceneTest {
             val vm = ReportViewModel(zip, dir.resolve("cache"), scope, start = ReportSection.Logcat, logcatQuery = "is:crash")
             assertEquals(ReportSection.Logcat, vm.selected)
             assertEquals("is:crash", vm.pendingLogcatQuery)
-            val ready = assertIs<ReportState.Ready>(withTimeout(5_000) { vm.state.first { it !is ReportState.Loading } })
+            val ready = assertIs<ReportState.Ready>(withTimeout(30_000) { vm.state.first { it !is ReportState.Loading } })
             assertEquals(emptyList(), ready.crashes)
-            val props = withTimeout(5_000) { vm.section(ReportSection.Properties).first { it !is SectionState.Loading } }
+            val props = withTimeout(30_000) { vm.section(ReportSection.Properties).first { it !is SectionState.Loading } }
             assertEquals("SM-A156U1", assertIs<SectionState.Ready<Map<String, String>>>(props).data["ro.product.model"])
-            assertIs<SectionState.Missing>(withTimeout(5_000) { vm.section(ReportSection.Heat).first { it !is SectionState.Loading } })
+            assertIs<SectionState.Missing>(withTimeout(30_000) { vm.section(ReportSection.Heat).first { it !is SectionState.Loading } })
             vm.go(ReportSection.Crashes)
             assertEquals(ReportSection.Crashes, vm.selected)
             assertEquals("is:crash", vm.pendingLogcatQuery)

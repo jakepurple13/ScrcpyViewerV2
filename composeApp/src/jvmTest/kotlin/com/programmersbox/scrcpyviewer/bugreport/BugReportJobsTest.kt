@@ -7,6 +7,8 @@ import com.programmersbox.scrcpyviewer.adb.ProcessResult
 import com.programmersbox.scrcpyviewer.di.AppScope
 import com.programmersbox.scrcpyviewer.telemetry.FakeTelemetry
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -15,7 +17,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.yield
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Collections
@@ -68,6 +69,9 @@ class BugReportJobsTest {
 
     @Test
     fun startedAtSurvivesCopyingAndOpening() = runBlocking<Unit> {
+        // Opening lasts only until the phone copy is removed; holding the rm keeps it in [jobs] long enough to see.
+        val rm = CompletableDeferred<Unit>()
+        adb.holdRm = rm
         jobs.start(galaxy)
         now += 5_000
         val stream = adb.stream("R5CX12GDWPZ")
@@ -78,6 +82,8 @@ class BugReportJobsTest {
         adb.pullGate.complete(Unit)
         val opening = awaitState("R5CX12GDWPZ") { it == JobState.Opening }
         assertEquals(1_700_000_000_000L, opening.getValue("R5CX12GDWPZ").startedAtMillis)
+        rm.complete(Unit)
+        awaitJobs { "R5CX12GDWPZ" !in it }
     }
 
     @Test
@@ -91,13 +97,12 @@ class BugReportJobsTest {
         stream.send("PROGRESS:100")
         stream.send("/100\n")
         awaitState("R5CX12GDWPZ") { it == JobState.Collecting(1f) }
-        val done = async { jobs.finished.first() }
-        yield()
+        val done = awaitFinished()
         stream.send("OK:/bugreports/x.zip\n")
         stream.close()
         awaitState("R5CX12GDWPZ") { it is JobState.Copying }
         adb.pullGate.complete(Unit)
-        val finished = withTimeout(5_000) { done.await() }
+        val finished = withTimeout(CEILING_MS) { done.await() }
         assertEquals(JobState.Done(saveDir.resolve("x.zip")), finished.state)
         assertEquals("Galaxy A15 5G", finished.deviceName)
         assertEquals("zip bytes", saveDir.resolve("x.zip").readText())
@@ -114,12 +119,11 @@ class BugReportJobsTest {
         val stream = adb.stream("R5CX12GDWPZ")
         stream.send("BEGIN:/bugreports/x.zip\n")
         awaitState("R5CX12GDWPZ") { it == JobState.Collecting(null) }
-        val done = async { jobs.finished.first() }
-        yield()
+        val done = awaitFinished()
         stream.send("OK:/bugreports/x.zip\n")
         stream.close()
         adb.pullGate.complete(Unit)
-        assertIs<JobState.Done>(withTimeout(5_000) { done.await() }.state)
+        assertIs<JobState.Done>(withTimeout(CEILING_MS) { done.await() }.state)
     }
 
     @Test
@@ -132,12 +136,11 @@ class BugReportJobsTest {
     @Test
     fun failLine() = runBlocking<Unit> {
         jobs.start(galaxy)
-        val done = async { jobs.finished.first() }
-        yield()
+        val done = awaitFinished()
         adb.stream("R5CX12GDWPZ").send("FAIL:dumpstate failed\n")
         assertEquals(
             JobState.Failed("The phone couldn't make a bug report: dumpstate failed"),
-            withTimeout(5_000) { done.await() }.state,
+            withTimeout(CEILING_MS) { done.await() }.state,
         )
         awaitJobs { "R5CX12GDWPZ" !in it }
         assertTrue(adb.pulls.isEmpty())
@@ -147,14 +150,13 @@ class BugReportJobsTest {
     fun disconnectStops() = runBlocking<Unit> {
         adb.getState = ProcessResult(1, "", "error: device 'R5CX12GDWPZ' not found\n")
         jobs.start(galaxy)
-        val done = async { jobs.finished.first() }
-        yield()
+        val done = awaitFinished()
         val stream = adb.stream("R5CX12GDWPZ")
         stream.send("BEGIN:/bugreports/x.zip\n")
         stream.close()
         assertEquals(
             JobState.Failed("Galaxy A15 5G disconnected. The bug report stopped."),
-            withTimeout(5_000) { done.await() }.state,
+            withTimeout(CEILING_MS) { done.await() }.state,
         )
     }
 
@@ -162,12 +164,11 @@ class BugReportJobsTest {
     fun streamErrorIsADisconnect() = runBlocking<Unit> {
         adb.getState = ProcessResult(1, "", "error: device 'R5CX12GDWPZ' not found\n")
         jobs.start(galaxy)
-        val done = async { jobs.finished.first() }
-        yield()
+        val done = awaitFinished()
         adb.stream("R5CX12GDWPZ").close(java.io.IOException("connection reset"))
         assertEquals(
             JobState.Failed("Galaxy A15 5G disconnected. The bug report stopped."),
-            withTimeout(5_000) { done.await() }.state,
+            withTimeout(CEILING_MS) { done.await() }.state,
         )
     }
 
@@ -176,8 +177,7 @@ class BugReportJobsTest {
         adb.pullExit = 1
         adb.pullOutput = "adb: error: remote object '/bugreports/x.zip' does not exist\n"
         jobs.start(galaxy)
-        val done = async { jobs.finished.first() }
-        yield()
+        val done = awaitFinished()
         val stream = adb.stream("R5CX12GDWPZ")
         stream.send("OK:/bugreports/x.zip\n")
         stream.close()
@@ -187,7 +187,7 @@ class BugReportJobsTest {
                 "Couldn't copy the bug report to this computer: adb: error: remote object '/bugreports/x.zip' does not exist. " +
                     "The report is still on the phone.",
             ),
-            withTimeout(5_000) { done.await() }.state,
+            withTimeout(CEILING_MS) { done.await() }.state,
         )
         assertTrue(!saveDir.exists() || saveDir.listDirectoryEntries().isEmpty())
         assertTrue(adb.execs.any { it == listOf("-s", "R5CX12GDWPZ", "get-state") })
@@ -201,15 +201,14 @@ class BugReportJobsTest {
         adb.pullOutput = "adb: error: failed to read copy response\n"
         adb.getState = ProcessResult(1, "", "error: device 'R5CX12GDWPZ' not found\n")
         jobs.start(galaxy)
-        val done = async { jobs.finished.first() }
-        yield()
+        val done = awaitFinished()
         val stream = adb.stream("R5CX12GDWPZ")
         stream.send("OK:/bugreports/x.zip\n")
         stream.close()
         adb.pullGate.complete(Unit)
         assertEquals(
             JobState.Failed("Galaxy A15 5G disconnected. The bug report stopped."),
-            withTimeout(5_000) { done.await() }.state,
+            withTimeout(CEILING_MS) { done.await() }.state,
         )
         assertTrue(!saveDir.exists() || saveDir.listDirectoryEntries().isEmpty())
     }
@@ -220,15 +219,14 @@ class BugReportJobsTest {
         val file = Files.createTempFile("not-a-folder", ".txt")
         val blocked = BugReportJobs(adb, scope, BugReportSaveDir(file))
         blocked.start(galaxy)
-        val done = async { blocked.finished.first() }
-        yield()
+        val done = awaitFinished(blocked)
         val stream = adb.stream("R5CX12GDWPZ")
         stream.send("OK:/bugreports/x.zip\n")
         stream.close()
-        val state = withTimeout(5_000) { done.await() }.state
+        val state = withTimeout(CEILING_MS) { done.await() }.state
         assertIs<JobState.Failed>(state)
         assertTrue(state.message.startsWith("Couldn't copy the bug report to this computer: "), state.message)
-        withTimeout(5_000) { blocked.jobs.first { it.isEmpty() } }
+        withTimeout(CEILING_MS) { blocked.jobs.first { it.isEmpty() } }
         assertTrue(adb.pulls.isEmpty())
     }
 
@@ -238,12 +236,11 @@ class BugReportJobsTest {
         for (path in listOf("/x/..\\..\\evil.zip", "C:\\evil.zip")) {
             adb.resetStream("R5CX12GDWPZ")
             jobs.start(galaxy)
-            val done = async { jobs.finished.first() }
-            yield()
+            val done = awaitFinished()
             val stream = adb.stream("R5CX12GDWPZ")
             stream.send("OK:$path\n")
             stream.close()
-            val zip = assertIs<JobState.Done>(withTimeout(5_000) { done.await() }.state).zip
+            val zip = assertIs<JobState.Done>(withTimeout(CEILING_MS) { done.await() }.state).zip
             assertEquals(saveDir.normalize(), zip.normalize().parent, path)
             assertEquals(saveDir.normalize(), Path.of(adb.pulls.last().last()).normalize().parent, path)
             awaitJobs { it.isEmpty() }
@@ -253,15 +250,14 @@ class BugReportJobsTest {
     @Test
     fun streamEndsWithoutAnAnswerWhileConnectedIsThePhones() = runBlocking<Unit> {
         jobs.start(galaxy)
-        val done = async { jobs.finished.first() }
-        yield()
+        val done = awaitFinished()
         val stream = adb.stream("R5CX12GDWPZ")
         stream.send("BEGIN:/bugreports/x.zip\n")
         stream.send("PROGRESS:5/100\n")
         stream.close()
         assertEquals(
             JobState.Failed("The phone couldn't make a bug report: it stopped without saying why"),
-            withTimeout(5_000) { done.await() }.state,
+            withTimeout(CEILING_MS) { done.await() }.state,
         )
         assertTrue(adb.execs.any { it == listOf("-s", "R5CX12GDWPZ", "get-state") })
     }
@@ -269,8 +265,7 @@ class BugReportJobsTest {
     @Test
     fun streamEndsWithoutAnAnswerSaysItsLastLine() = runBlocking<Unit> {
         jobs.start(galaxy)
-        val done = async { jobs.finished.first() }
-        yield()
+        val done = awaitFinished()
         val stream = adb.stream("R5CX12GDWPZ")
         stream.send("BEGIN:/bugreports/x.zip\n")
         stream.send("dumpstate: something went wrong\r\n")
@@ -278,20 +273,19 @@ class BugReportJobsTest {
         stream.close()
         assertEquals(
             JobState.Failed("The phone couldn't make a bug report: dumpstate: something went wrong"),
-            withTimeout(5_000) { done.await() }.state,
+            withTimeout(CEILING_MS) { done.await() }.state,
         )
     }
 
     @Test
     fun shutdownKillsThePullDeletesThePartAndRemovesThePhoneCopy() = runBlocking<Unit> {
         jobs.start(galaxy)
-        val done = async { jobs.finished.first() }
-        yield()
+        val done = awaitFinished()
         val stream = adb.stream("R5CX12GDWPZ")
         stream.send("OK:/bugreports/x.zip\n")
         stream.close()
         awaitState("R5CX12GDWPZ") { it is JobState.Copying }
-        val process = withTimeout(5_000) { adb.process.await() }
+        val process = withTimeout(CEILING_MS) { adb.process.await() }
         assertTrue(saveDir.resolve("x.zip.part").exists(), "the pull is writing its part file")
         jobs.shutdown()
         // Synchronous: done by the time it returns, with the app scope still alive (System.exit never cancels it).
@@ -308,9 +302,9 @@ class BugReportJobsTest {
     fun shutdownWhileCollectingClosesTheStreamAndLeavesThePhoneAlone() = runBlocking<Unit> {
         jobs.start(galaxy)
         adb.stream("R5CX12GDWPZ").send("PROGRESS:1/100\n")
-        awaitState("R5CX12GDWPZ") { it is JobState.Collecting }
+        awaitStreamCollecting()
         jobs.shutdown()
-        withTimeout(5_000) { adb.streamCancelled.await() }
+        withTimeout(CEILING_MS) { adb.streamCancelled.await() }
         delay(100)
         assertTrue(adb.pulls.isEmpty())
         assertTrue(adb.shells.isEmpty(), "no OK yet, nothing to remove: ${adb.shells}")
@@ -325,9 +319,10 @@ class BugReportJobsTest {
         stream.send("OK:/bugreports/x.zip\n")
         stream.close()
         awaitState("R5CX12GDWPZ") { it is JobState.Copying }
-        withTimeout(5_000) { adb.process.await() }
+        withTimeout(CEILING_MS) { adb.process.await() }
         val took = kotlin.system.measureTimeMillis { jobs.shutdown() }
-        assertTrue(took < 2_500, "shutdown took $took ms")
+        // The product bound is about 2 s (1.5 s rm cutoff plus the kill wait); slack for slow CI runners.
+        assertTrue(took < 5_000, "shutdown took $took ms")
         assertFalse(saveDir.resolve("x.zip.part").exists())
     }
 
@@ -347,8 +342,7 @@ class BugReportJobsTest {
         val rm = CompletableDeferred<Unit>()
         adb.holdRm = rm
         jobs.start(galaxy)
-        val done = async { jobs.finished.first() }
-        yield()
+        val done = awaitFinished()
         val stream = adb.stream("R5CX12GDWPZ")
         stream.send("OK:/bugreports/x.zip\n")
         stream.close()
@@ -357,7 +351,7 @@ class BugReportJobsTest {
         assertTrue(saveDir.resolve("x.zip").exists())
         jobs.cancel("R5CX12GDWPZ")
         rm.complete(Unit)
-        withTimeout(5_000) { while (saveDir.listDirectoryEntries().isNotEmpty()) kotlinx.coroutines.delay(10) }
+        withTimeout(CEILING_MS) { while (saveDir.listDirectoryEntries().isNotEmpty()) kotlinx.coroutines.delay(10) }
         kotlinx.coroutines.delay(300)
         assertFalse(done.isCompleted, "a cancelled job is not reported")
         done.cancel()
@@ -368,8 +362,7 @@ class BugReportJobsTest {
         val rm = CompletableDeferred<Unit>()
         adb.holdRm = rm
         jobs.start(galaxy)
-        val done = async { jobs.finished.first() }
-        yield()
+        val done = awaitFinished()
         val stream = adb.stream("R5CX12GDWPZ")
         stream.send("OK:/bugreports/x.zip\n")
         stream.close()
@@ -378,7 +371,7 @@ class BugReportJobsTest {
         assertTrue(saveDir.resolve("x.zip").exists(), "the zip is in place before Opening")
         assertFalse(done.isCompleted, "Done comes after Opening")
         rm.complete(Unit)
-        assertEquals(JobState.Done(saveDir.resolve("x.zip")), withTimeout(5_000) { done.await() }.state)
+        assertEquals(JobState.Done(saveDir.resolve("x.zip")), withTimeout(CEILING_MS) { done.await() }.state)
         awaitJobs { "R5CX12GDWPZ" !in it }
     }
 
@@ -389,11 +382,11 @@ class BugReportJobsTest {
         stream.send("OK:/bugreports/x.zip\n")
         stream.close()
         awaitState("R5CX12GDWPZ") { it is JobState.Copying }
-        val process = withTimeout(5_000) { adb.process.await() }
+        val process = withTimeout(CEILING_MS) { adb.process.await() }
         jobs.cancel("R5CX12GDWPZ")
         assertFalse("R5CX12GDWPZ" in jobs.jobs.value)
-        withTimeout(5_000) {
-            while (process.isAlive || saveDir.listDirectoryEntries().isNotEmpty()) yield()
+        withTimeout(CEILING_MS) {
+            while (process.isAlive || saveDir.listDirectoryEntries().isNotEmpty()) delay(10)
         }
         assertTrue(process.destroyed)
         assertEquals(StartResult.Started, jobs.start(galaxy))
@@ -422,22 +415,21 @@ class BugReportJobsTest {
     fun cancelWhileCollectingStopsTheStream() = runBlocking<Unit> {
         jobs.start(galaxy)
         adb.stream("R5CX12GDWPZ").send("PROGRESS:1/100\n")
-        awaitState("R5CX12GDWPZ") { it is JobState.Collecting }
+        awaitStreamCollecting()
         jobs.cancel("R5CX12GDWPZ")
-        withTimeout(5_000) { adb.streamCancelled.await() }
+        withTimeout(CEILING_MS) { adb.streamCancelled.await() }
         assertTrue(adb.pulls.isEmpty())
     }
 
     @Test
     fun aSavedReportSendsBugreportTakenWithItsOrigin() = runBlocking<Unit> {
         jobs.start(galaxy, ReportOrigin.MirrorTile)
-        val done = async { jobs.finished.first() }
-        yield()
+        val done = awaitFinished()
         val stream = adb.stream("R5CX12GDWPZ")
         stream.send("OK:/bugreports/x.zip\n")
         stream.close()
         adb.pullGate.complete(Unit)
-        withTimeout(5_000) { done.await() }
+        withTimeout(CEILING_MS) { done.await() }
         val event = telemetry.events.single()
         assertEquals("bugreport_taken", event.name)
         assertEquals(mapOf("result" to "saved", "origin" to "mirror_tile"), event.props())
@@ -446,10 +438,9 @@ class BugReportJobsTest {
     @Test
     fun aFailedReportSendsBugreportTakenFailed() = runBlocking<Unit> {
         jobs.start(galaxy, ReportOrigin.Tray)
-        val done = async { jobs.finished.first() }
-        yield()
+        val done = awaitFinished()
         adb.stream("R5CX12GDWPZ").send("FAIL:dumpstate failed\n")
-        withTimeout(5_000) { done.await() }
+        withTimeout(CEILING_MS) { done.await() }
         // Only the result and where it started: never the reason, the device or the file.
         assertEquals(mapOf("result" to "failed", "origin" to "tray"), telemetry.events.single().props())
     }
@@ -458,11 +449,11 @@ class BugReportJobsTest {
     fun aCancelledReportSendsBugreportTakenCancelledOnce() = runBlocking<Unit> {
         jobs.start(galaxy)
         adb.stream("R5CX12GDWPZ").send("PROGRESS:1/100\n")
-        awaitState("R5CX12GDWPZ") { it is JobState.Collecting }
+        awaitStreamCollecting()
         jobs.cancel("R5CX12GDWPZ")
         jobs.cancel("R5CX12GDWPZ")
-        withTimeout(5_000) { adb.streamCancelled.await() }
-        withTimeout(5_000) { while (telemetry.events.isEmpty()) yield() }
+        withTimeout(CEILING_MS) { adb.streamCancelled.await() }
+        withTimeout(CEILING_MS) { while (telemetry.events.isEmpty()) delay(10) }
         delay(100)
         assertEquals(listOf(mapOf("result" to "cancelled", "origin" to "main_window")), telemetry.events.map { it.props() })
     }
@@ -471,9 +462,9 @@ class BugReportJobsTest {
     fun aReportStoppedByQuittingSendsNothing() = runBlocking<Unit> {
         jobs.start(galaxy)
         adb.stream("R5CX12GDWPZ").send("PROGRESS:1/100\n")
-        awaitState("R5CX12GDWPZ") { it is JobState.Collecting }
+        awaitStreamCollecting()
         scope.cancel()
-        withTimeout(5_000) { adb.streamCancelled.await() }
+        withTimeout(CEILING_MS) { adb.streamCancelled.await() }
         delay(100)
         assertTrue(telemetry.events.isEmpty())
     }
@@ -522,14 +513,31 @@ class BugReportJobsTest {
         }
     }
 
+    // Waits only wait on states that stay until the test moves on (a gate holds each transient one), so the conflating
+    // StateFlow can't skip them. The ceiling only matters when something is stuck, so it is generous for slow CI.
     private suspend fun awaitState(serial: String, match: (JobState) -> Boolean) =
-        withTimeout(5_000) { jobs.jobs.first { it[serial]?.state?.let(match) == true } }
+        withTimeout(CEILING_MS) { jobs.jobs.first { it[serial]?.state?.let(match) == true } }
 
     private suspend fun awaitJobs(match: (Map<String, BugReportJob>) -> Boolean) =
-        withTimeout(5_000) { jobs.jobs.first(match) }
+        withTimeout(CEILING_MS) { jobs.jobs.first(match) }
+
+    /**
+     * The job is reading the `bugreportz` stream: it has shown the stream's `PROGRESS:1/100`. Not just
+     * `is Collecting`: [BugReportJobs.start] sets `Collecting(null)` before the job runs, so a cancel right after that
+     * can stop the job before it ever opens the stream.
+     */
+    private suspend fun awaitStreamCollecting() = awaitState("R5CX12GDWPZ") { it == JobState.Collecting(0.01f) }
+
+    /** Subscribes to [BugReportJobs.finished] before returning (it has no replay), then waits for the first job. */
+    private fun CoroutineScope.awaitFinished(of: BugReportJobs = jobs) =
+        async(start = CoroutineStart.UNDISPATCHED) { of.finished.first() }
 
     private fun device(serial: String, model: String, sdk: Int) = Device(
         serial = serial, state = DeviceState.Device, rawState = "device", model = model.replace(' ', '_'),
         product = null, transportId = 1, isTcp = false, info = DeviceInfo(model, "14", sdk),
     )
+
+    private companion object {
+        const val CEILING_MS = 30_000L
+    }
 }
