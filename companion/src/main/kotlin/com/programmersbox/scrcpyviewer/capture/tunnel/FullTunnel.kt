@@ -169,10 +169,15 @@ class FullTunnel(
         if (next.allowed.isNotEmpty() && allowed == 0) return "NotInstalled"
         next.disallowed.forEach { builder.addDisallowedApplication(it) }
         val fresh = builder.establish() ?: return "Error"
-        // The new interface has replaced the old one; the old hev reads a dead fd now.
-        hev.stop()
-        tun?.let { runCatching { it.close() } }
+        // The new interface has replaced the old one; the old hev reads a dead fd now. The fresh fd is kept first so
+        // a stop that hangs still has it closed by the teardown, and the old fd is closed even then.
+        val old = tun
         tun = fresh
+        try {
+            hev.stop()
+        } finally {
+            old?.let { runCatching { it.close() } }
+        }
         if (!hev.start(fresh.fd, s.port, password)) return "Error"
         Log.i(TAG, "tunnel up: mode=${run.mode} allowed=${next.allowed} ipv6=${run.ipv6Upstream} socks=${s.port}")
         return null
