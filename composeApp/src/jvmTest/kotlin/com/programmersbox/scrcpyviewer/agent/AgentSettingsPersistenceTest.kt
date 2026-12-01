@@ -4,6 +4,7 @@ import com.programmersbox.scrcpyviewer.state.AppSettings
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 
 class AgentSettingsPersistenceTest {
     private val file = Files.createTempDirectory("settings").resolve("settings.json")
@@ -23,5 +24,24 @@ class AgentSettingsPersistenceTest {
         )
         AppSettings(file).update { it.copy(agent = a) }
         assertEquals(a, AppSettings(file).settings.value.agent)
+    }
+
+    @Test
+    fun `toString never contains the key`() {
+        val s = com.programmersbox.scrcpyviewer.state.Settings(agent = AgentSettings(key = "sv_secret123"))
+        assertFalse(s.toString().contains("sv_secret123"))
+        assertFalse(s.agent.toString().contains("secret123"))
+    }
+
+    @Test
+    fun `out-of-range port and body limit reset on load`() {
+        Files.writeString(file, "{\"agent\":{\"port\":80,\"bodyLimitKb\":5,\"key\":\"sv_k\"}}")
+        val a = AppSettings(file).settings.value.agent
+        assertEquals(47321, a.port)
+        assertEquals(64, a.bodyLimitKb)
+        assertEquals("sv_k", a.key)
+        Files.writeString(file, "{\"agent\":{\"port\":50000,\"bodyLimitKb\":256}}")
+        assertEquals(50000, AppSettings(file).settings.value.agent.port)
+        assertEquals(256, AppSettings(file).settings.value.agent.bodyLimitKb)
     }
 }

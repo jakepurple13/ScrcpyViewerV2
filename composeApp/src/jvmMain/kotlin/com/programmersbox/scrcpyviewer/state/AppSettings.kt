@@ -141,7 +141,7 @@ class AppSettings(file: Path) {
 
     // No file yet means a first launch: show the guide. Not persisted until the guide closes.
     private val _settings = MutableStateFlow(
-        if (!firstLaunch) store.load() else store.load().copy(onboardingSeen = false),
+        store.load().let { l -> l.copy(agent = l.agent.normalized()) }.let { if (!firstLaunch) it else it.copy(onboardingSeen = false) },
     )
 
     val settings: StateFlow<Settings> get() = _settings

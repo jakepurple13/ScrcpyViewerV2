@@ -35,4 +35,12 @@ class SecretMaskTest {
         assertEquals("Bearer a", off.header("Authorization", "Bearer a"))
         assertEquals("https://h/?token=abc", off.url("https://h/?token=abc"))
     }
+
+    @Test
+    fun `masks percent-encoded query names, keeping original bytes`() {
+        assertEquals("https://h/?to%6Ben=•••&a=1", on.url("https://h/?to%6Ben=x&a=1"))
+        assertEquals("https://h/?api%5Fkey=•••", on.url("https://h/?api%5Fkey=y"))
+        assertEquals("https://h/?API_KEY=•••", on.url("https://h/?API_KEY=z"))
+        assertEquals("https://h/?bad%zz=1", on.url("https://h/?bad%zz=1"))
+    }
 }

@@ -11,9 +11,9 @@ object AccessKey {
         return "sv_" + Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
     }
 
-    /** True when [header] is exactly `Bearer <expected>`; constant-time compare. */
+    /** True when [header] is exactly (scheme case-sensitive, strict) `Bearer <expected>`; constant-time compare. */
     fun matches(expected: String, header: String?): Boolean {
-        if (header == null) return false
+        if (expected.isBlank() || header == null) return false
         val prefix = "Bearer "
         if (!header.startsWith(prefix)) return false
         return MessageDigest.isEqual(

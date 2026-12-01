@@ -31,4 +31,10 @@ class AccessKeyTest {
         assertFalse(validPort(65536))
         assertEquals(47321, AgentSettings().port)
     }
+
+    @Test
+    fun `blank expected key never matches`() {
+        assertFalse(AccessKey.matches("", "Bearer "))
+        assertFalse(AccessKey.matches("  ", "Bearer   "))
+    }
 }

@@ -20,10 +20,14 @@ class SecretMask(private val hide: Boolean, extraNames: List<String>) {
         val hash = url.indexOf('#', q).let { if (it < 0) url.length else it }
         val masked = url.substring(q + 1, hash).split('&').joinToString("&") { part ->
             val eq = part.indexOf('=')
-            if (eq >= 0 && part.substring(0, eq).lowercase() in queryNames) part.substring(0, eq + 1) + MASK else part
+            if (eq >= 0 && decodeName(part.substring(0, eq)).lowercase() in queryNames) part.substring(0, eq + 1) + MASK else part
         }
         return url.substring(0, q + 1) + masked + url.substring(hash)
     }
+
+    /** Percent-decodes (and `+` to space) a query name for matching only; undecodable names match as written. */
+    private fun decodeName(name: String): String =
+        try { java.net.URLDecoder.decode(name, Charsets.UTF_8) } catch (_: IllegalArgumentException) { name }
 
     companion object {
         const val MASK = "•••"
