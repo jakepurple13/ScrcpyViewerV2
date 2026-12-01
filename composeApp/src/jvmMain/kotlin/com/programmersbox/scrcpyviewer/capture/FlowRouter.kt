@@ -86,6 +86,8 @@ internal class FlowRouter(
             if (header.proto == Proto.UDP) {
                 // No connect for UDP: each datagram's destination is checked as it comes ([UdpRelay]).
                 ack(out, RelayAck.Ok)
+                // The header's read timeout must not end a stream whose app only receives (server push).
+                socket.soTimeout = 0
                 return udp.relay(header, BufferedInputStream(socket.getInputStream()), out)
             }
             val dst = header.dst ?: return ack(out, RelayAck.Other)

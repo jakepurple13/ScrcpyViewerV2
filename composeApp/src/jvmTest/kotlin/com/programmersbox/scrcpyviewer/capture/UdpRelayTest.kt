@@ -83,11 +83,13 @@ class UdpRelayTest {
         fun receive(): UdpFrame? = parseUdpFrame(input)
     }
 
-    private fun open(router: FlowRouter, header: RelayHeaderV3 = header()): App {
+    /** [headerTimeoutMs]: the read timeout the session left on the socket while it read the header (0: none). */
+    private fun open(router: FlowRouter, header: RelayHeaderV3 = header(), headerTimeoutMs: Int = 0): App {
         val relay = ServerSocket(0, 5, loopback).also { closers += it }
         thread(isDaemon = true) {
             val s = relay.accept()
             closers += s
+            s.soTimeout = headerTimeoutMs
             router.route(header, s)
         }
         val app = Socket(loopback, relay.localPort).also { closers += it }
@@ -152,6 +154,30 @@ class UdpRelayTest {
         assertContentEquals("ping-1ping-2".toByteArray(), e.requestBody!!.bytes)
         assertContentEquals("ping-1ping-2".toByteArray(), e.responseBody!!.bytes)
         assertNull(e.error)
+    }
+
+    @Test
+    fun aSilentAppKeepsItsStreamPastTheHeaderTimeout() {
+        // The session reads the header with a timeout (10 s; 300 ms here). A server-push flow: the app sends once,
+        // then only receives. Its stream must stay open after the header timeout, so later replies still arrive.
+        val s = DatagramSocket(0, loopback).also { closers += it }
+        thread(isDaemon = true) {
+            val p = DatagramPacket(ByteArray(2048), 2048)
+            runCatching { s.receive(p) }.getOrNull() ?: return@thread
+            val from = p.socketAddress
+            for (i in 1..3) {
+                val reply = "push-$i".toByteArray()
+                runCatching { s.send(DatagramPacket(reply, reply.size, from)) }
+                Thread.sleep(500)
+            }
+        }
+        val app = open(router(), headerTimeoutMs = 300)
+        assertEquals(RelayAck.Ok, app.ack)
+        app.send(dst(s.localPort), "subscribe".toByteArray())
+        for (i in 1..3) {
+            val r = assertNotNull(app.receive(), "push $i arrives (${i * 500 - 500} ms after the app went silent)")
+            assertContentEquals("push-$i".toByteArray(), r.data)
+        }
     }
 
     @Test
