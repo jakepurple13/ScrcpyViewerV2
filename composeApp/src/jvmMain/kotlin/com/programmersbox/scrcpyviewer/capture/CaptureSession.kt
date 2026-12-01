@@ -204,6 +204,9 @@ class CaptureSession(
     /** One counter for every run, so an exchange id is never reused on this phone (the views key rows by it). */
     private val exchangeIds = java.util.concurrent.atomic.AtomicLong()
 
+    /** The last Start seq any run of this session sent; the next run's seqs start above it. */
+    private val lastStartSeq = java.util.concurrent.atomic.AtomicLong()
+
     @Volatile
     private var run: Run? = null
 
@@ -231,8 +234,12 @@ class CaptureSession(
         /** The mode the phone's VPN may be set up for: see [PhoneModeTracker]. */
         val phoneMode = PhoneModeTracker()
 
-        /** The last [ControlMessage.Start.seq] sent. Guarded by the run's lock. */
-        var startSeq = 0L
+        /**
+         * The last [ControlMessage.Start.seq] sent. Guarded by the run's lock. It starts from the clock (and past any
+         * earlier run's), so a run's seqs are always above an earlier run's, even one of an earlier app launch: a
+         * phone still watching under an old run's seq never confirms this run's Starts.
+         */
+        var startSeq = maxOf(System.currentTimeMillis(), lastStartSeq.get())
         var modeDebounce: Job? = null
 
         /**
@@ -390,6 +397,7 @@ class CaptureSession(
      */
     private fun startMessage(r: Run): ControlMessage.Start {
         val seq = ++r.startSeq
+        lastStartSeq.accumulateAndGet(seq, ::maxOf)
         r.phoneMode.sent(r.mode, seq)
         return ControlMessage.Start(
             r.packages.toList(), r.computerName, r.token, mode = r.mode, blockQuic = r.blockQuic,

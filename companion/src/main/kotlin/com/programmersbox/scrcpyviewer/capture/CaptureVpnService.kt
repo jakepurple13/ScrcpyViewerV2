@@ -66,9 +66,9 @@ class CaptureVpnService : VpnService() {
 
     /**
      * The seq of the last Start applied, echoed in every Status. Set after the state holds that Start's result, and
-     * read before the state, so a Status never pairs an older mode with a newer seq.
+     * read before the state, so a Status never pairs an older mode with a newer seq. A new run's Hello clears it.
      */
-    @Volatile private var appliedSeq: Long? = null
+    private val appliedSeq = AppliedSeq()
     @Volatile private var lastNotified: String? = null
 
     override fun onCreate() {
@@ -117,7 +117,11 @@ class CaptureVpnService : VpnService() {
 
     private fun onControl(m: ControlMessage) {
         when (m) {
-            is ControlMessage.Hello -> control?.send(ControlMessage.Hello(appVersion()))
+            is ControlMessage.Hello -> {
+                // A new desktop run: its seqs say nothing about the last run's Starts.
+                appliedSeq.onMessage(m)
+                control?.send(ControlMessage.Hello(appVersion()))
+            }
             is ControlMessage.Heartbeat -> watchdog?.beat()
             is ControlMessage.Start, is ControlMessage.Update -> synchronized(lock) {
                 if (m is ControlMessage.Start) {
@@ -143,7 +147,7 @@ class CaptureVpnService : VpnService() {
                     teardown()
                     CaptureStateHolder.update { CaptureState.Idle }
                 }
-                if (m is ControlMessage.Start) appliedSeq = m.seq
+                if (m is ControlMessage.Start) appliedSeq.applied(m)
             }
             ControlMessage.Stop -> {
                 synchronized(lock) {
@@ -263,7 +267,7 @@ class CaptureVpnService : VpnService() {
     }
 
     private fun sendStatus() {
-        val seq = appliedSeq
+        val seq = appliedSeq.value
         val s = CaptureStateHolder.state.value
         lastSent = s
         val (packages, counts) = when (s) {
@@ -282,7 +286,7 @@ class CaptureVpnService : VpnService() {
         counts: Map<String, Int> = emptyMap(),
         mode: CaptureMode? = null,
         reason: String? = null,
-        seq: Long? = appliedSeq,
+        seq: Long? = appliedSeq.value,
     ) {
         control?.send(ControlMessage.Status(state, packages, counts, privateDns(), HevTunnel.available, mode, reason, seq))
     }

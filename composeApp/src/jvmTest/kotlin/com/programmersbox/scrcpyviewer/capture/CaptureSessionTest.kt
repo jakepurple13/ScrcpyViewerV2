@@ -959,4 +959,54 @@ class CaptureSessionTest {
         Thread.sleep(200)
         assertFalse(flowIsAnyApp(), "Picked#2 applied")
     }
+
+    @Test
+    fun aNewRunWithinTheWatchdogIsNotConfirmedByTheLastRunsSeq() {
+        val (echo, _) = echoServer()
+        val startsSeen = AtomicInteger()
+        // The phone answers the first Start of each run (Start #1 and #4) with its seq; the test plays the rest.
+        val companion = FakeCompanion(onStart = { s ->
+            if (startsSeen.incrementAndGet() in setOf(1, 4)) {
+                ControlMessage.Status("Watching", s.packages, emptyMap(), mode = s.mode, seq = s.seq)
+            } else {
+                null
+            }
+        })
+        fun starts() = companion.received.filterIsInstance<ControlMessage.Start>()
+
+        // Run 1 is an earlier desktop launch. The fake plays a phone that still watches under run 1's seq afterwards,
+        // as one does for up to 5 s when the run ends without Stop.
+        val first = session(companion, debounceMs = 50)
+        runBlocking { first.start(setOf("com.android.chrome"), "Mac") }
+        first.awaitState { it is SessionState.Watching }
+        first.setMode(CaptureMode.All)
+        waitFor("run 1's All") { starts().size == 2 }
+        first.setMode(CaptureMode.Picked)
+        waitFor("run 1's Picked") { starts().size == 3 }
+        val oldSeq = starts().last().seq!!
+        runBlocking { first.stop() }
+        first.awaitState { it is SessionState.Off }
+
+        // Run 2, a new desktop launch, within the watchdog.
+        val second = session(companion, debounceMs = 50)
+        runBlocking { second.start(setOf("com.android.chrome"), "Mac") }
+        second.awaitState { it is SessionState.Watching }
+        val runTwo = starts().drop(3)
+        assertTrue(runTwo.all { it.seq!! > oldSeq }, "run 2's seqs ${runTwo.map { it.seq }} stay above run 1's $oldSeq")
+        second.setMode(CaptureMode.All)
+        waitFor("run 2's All") { starts().size == 5 }
+        second.setMode(CaptureMode.Picked)
+        waitFor("run 2's Picked") { starts().size == 6 }
+        // A count change from the old run's Picked window: it must not confirm run 2's Picked.
+        companion.send(ControlMessage.Status("Watching", listOf("com.android.chrome"), mapOf("com.android.chrome" to 1), mode = CaptureMode.Picked, seq = oldSeq))
+        Thread.sleep(200)
+        val before = exchanges.size
+        val (app, ack) = relayV3(second.relayPort!!, v3Header(companion.token, 10243, echo))
+        assertEquals(RelayAck.Ok, ack)
+        app.getOutputStream().write(byteArrayOf(1))
+        assertEquals(1, app.getInputStream().read())
+        app.close()
+        waitFor("flow recorded") { exchanges.size > before }
+        assertTrue(exchanges.values.maxBy { it.id }.anyApp, "run 2's All may still be in effect on the phone")
+    }
 }

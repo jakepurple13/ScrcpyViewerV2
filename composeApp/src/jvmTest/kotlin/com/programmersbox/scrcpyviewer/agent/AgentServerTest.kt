@@ -321,6 +321,36 @@ class AgentServerTest {
     }
 
     @Test
+    fun `a refused ninth tool's tool calls are refused with the copy until its session closes`(): Unit = runBlocking {
+        val (server, _) = startServer()
+        val port = listeningPort(server.state)
+        (1..8).forEach { connectClient(port, name = "tool-$it") }
+        val http = HttpClient(CIO)
+        cleanup += { http.close() }
+        suspend fun post(body: String, session: String?) = http.post("http://127.0.0.1:$port/mcp") {
+            header(HttpHeaders.Authorization, "Bearer $key")
+            header(HttpHeaders.Accept, "application/json, text/event-stream")
+            if (session != null) header("Mcp-Session-Id", session)
+            contentType(ContentType.Application.Json)
+            setBody(body)
+        }
+        val init = post(
+            """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18",""" +
+                """"capabilities":{},"clientInfo":{"name":"tool-9","version":"1"}}}""",
+            null,
+        )
+        assertTrue(AgentServer.TOO_MANY_TOOLS in init.bodyAsText())
+        val session = checkNotNull(init.headers["Mcp-Session-Id"]) { "no session id" }
+        // Even if it says initialized anyway, its calls are refused.
+        post("""{"jsonrpc":"2.0","method":"notifications/initialized"}""", session)
+        val call = post("""{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ping","arguments":{}}}""", session)
+        val text = call.bodyAsText()
+        assertTrue(AgentServer.TOO_MANY_TOOLS in text, text)
+        assertFalse("pong" in text, text)
+        assertTrue(server.sessions.value.none { it.toolName == "tool-9" })
+    }
+
+    @Test
     fun `a session's tool name is fixed at its first initialize`(): Unit = runBlocking {
         val (server, _) = startServer()
         val port = listeningPort(server.state)

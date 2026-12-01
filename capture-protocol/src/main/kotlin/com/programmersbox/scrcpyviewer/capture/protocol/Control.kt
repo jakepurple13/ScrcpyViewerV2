@@ -24,7 +24,10 @@ sealed interface ControlMessage {
         val mode: CaptureMode = CaptureMode.Picked,
         val blockQuic: Boolean = true,
         val ipv6Upstream: Boolean = false,
-        /** Increases with every Start of a run; the companion echoes the last applied one in [Status.seq]. */
+        /**
+         * Increases with every Start, and across runs (the desktop seeds it from the clock); the companion echoes the
+         * last applied one in [Status.seq] and forgets it when a new run's [Hello] arrives.
+         */
         val seq: Long? = null,
     ) : ControlMessage
 

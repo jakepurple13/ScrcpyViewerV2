@@ -84,6 +84,10 @@ class AgentSessionContext internal constructor(
     @Volatile
     internal var clientName: String? = null
 
+    /** Refused at initialize (too many tools): its tool calls are refused until it closes. */
+    @Volatile
+    internal var refused: Boolean = false
+
     /** The client's name made safe to show and log ([AgentLabels.clean]): no control characters, at most 40. */
     val toolName: String get() = nameOf(clientName)
 
@@ -339,7 +343,8 @@ class AgentServer(
             context.sessionId = session.sessionId
             guardInitialize(server, session, context)
             session.onInitialized {
-                if (context.clientName == null) context.clientName = session.clientVersion?.name
+                // Only when initialize wasn't hooked; never null after this, so tool calls run ("" shows Unknown tool).
+                if (context.clientName == null && !context.refused) context.clientName = session.clientVersion?.name.orEmpty()
                 val entry = AgentSession(session.sessionId, context.toolName, clock(), lastCallAt = null)
                 _sessions.update { list -> list.filterNot { it.id == entry.id } + entry }
             }
@@ -364,11 +369,20 @@ class AgentServer(
      * it) and refuses a name past [MAX_TOOL_NAMES] with [TOO_MANY_TOOLS]; a refused session is closed.
      */
     private fun guardInitialize(server: Server, session: ServerSession, context: AgentSessionContext) {
-        val original = session.requestHandlers[Method.Defined.Initialize.value] ?: return
+        val original = session.requestHandlers[Method.Defined.Initialize.value]
+        if (original == null) {
+            // The SDK changed how it registers initialize: names still come from onInitialized, but nothing caps them.
+            log.log(
+                System.Logger.Level.WARNING,
+                "Couldn't hook the MCP initialize handler; the limit of $MAX_TOOL_NAMES AI tools is off for this session",
+            )
+            return
+        }
         session.setRequestHandler<InitializeRequest>(Method.Defined.Initialize) { request, extra ->
             if (context.clientName == null) {
                 val raw = request.clientInfo.name
                 if (!toolNames.claim(context, AgentSessionContext.nameOf(raw))) {
+                    context.refused = true
                     activity.record(ActivityEvent(clock(), tool = null, call = "connect", summary = "Refused (too many tools)", refused = true))
                     // After the refusal has gone out, so the client reads the words rather than a dropped connection.
                     scope.launch {
@@ -397,6 +411,10 @@ class AgentServer(
             server.addTool(registered.tool) { request ->
                 val id = context.sessionId
                 val now = clock()
+                // No name yet: a session refused at initialize (closing in a moment) or one that never initialized.
+                if (context.clientName == null || context.refused) {
+                    return@addTool CallToolResult(content = listOf(TextContent(text = TOO_MANY_TOOLS)), isError = true)
+                }
                 _sessions.update { list -> list.map { if (it.id == id) it.copy(lastCallAt = now) else it } }
                 withContext(toolDispatcher) {
                     // Registered before queueing, so a call waiting for a slot ends when its client goes away.
