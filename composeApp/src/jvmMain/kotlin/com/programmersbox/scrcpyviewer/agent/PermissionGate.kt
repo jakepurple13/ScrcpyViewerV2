@@ -145,6 +145,15 @@ class PermissionGate(
         }
     }
 
+    /**
+     * The refusal while [tool] is in its Don't allow minute on [serial], else null. Never asks: clear and save follow
+     * "Clear and save captures" only, but a tool the user just refused stays refused.
+     */
+    fun blocked(tool: String, serial: String): Gate.Refused? {
+        val until = denied[Key(serial, tool)] ?: return null
+        return if (clock() < until) Gate.Refused(deniedCopy(tool, serial)) else null
+    }
+
     /** The banner's Take back: [tool] loses its grant on [serial] (its next control call asks again). */
     fun takeBack(serial: String, tool: String) {
         grants.remove(Key(serial, tool))

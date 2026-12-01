@@ -370,7 +370,7 @@ class AgentToolsImpl(
             ) {
                 val serial = serial()
                 if (!settings().clearAndSave) return@tool Reply.Refused(CLEAR_OFF)
-                gated(tool, serial, "clear its captured requests")?.let { return@tool it }
+                gate.blocked(tool, serial)?.let { return@tool Reply.Refused(it.message) }
                 val c = registry.controller(serial) ?: return@tool missing(serial)
                 val r = c.clearAgentRows(tool)
                 if (r.kept) captures.setReadBaseline(tool, serial, r.lastId)
@@ -392,7 +392,7 @@ class AgentToolsImpl(
                 val serial = serial()
                 if (!settings().clearAndSave) return@tool Reply.Refused(CLEAR_OFF)
                 val filter = filter()
-                gated(tool, serial, "save the capture as a HAR file")?.let { return@tool it }
+                gate.blocked(tool, serial)?.let { return@tool Reply.Refused(it.message) }
                 when (val r = captures.harExport(tool, serial, filter, appVersion)) {
                     is AgentError -> Reply.Error(r.message, "$serial · ${r.message.take(SUMMARY_CHARS)}")
                     is AgentResult.Ok -> {

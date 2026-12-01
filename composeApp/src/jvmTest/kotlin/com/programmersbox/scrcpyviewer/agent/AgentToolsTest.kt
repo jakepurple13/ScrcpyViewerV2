@@ -298,6 +298,29 @@ class AgentToolsTest {
     }
 
     @Test
+    fun clearAndSaveFollowOnlyTheirSwitchButHonourDontAllow(): Unit = runBlocking {
+        settings = settings.copy(control = AgentControl.Off, clearAndSave = true)
+        openWindow()
+        val client = connect(startServer(), "claude-code")
+        // Control Off doesn't refuse them.
+        client.call("clear_capture", "serial" to "serial").ok()
+        client.call("save_har", "serial" to "serial").ok()
+        // Ask me: no prompt for them.
+        settings = settings.copy(control = AgentControl.Ask)
+        client.call("clear_capture", "serial" to "serial").ok()
+        client.call("save_har", "serial" to "serial").ok()
+        assertNull(onUi { controller.confirm })
+        // A tool the user just refused stays refused for the minute.
+        val pending = bg().async { client.call("start_capture", "serial" to "serial", "apps" to listOf("com.a")) }
+        until { controller.confirm is NetConfirm.AgentControl }
+        onUi { controller.denyAgentControl(controller.confirm!!) }
+        pending.await().error()
+        assertTrue("didn't allow" in client.call("clear_capture", "serial" to "serial").error())
+        assertTrue("didn't allow" in client.call("save_har", "serial" to "serial").error())
+        assertNull(onUi { controller.confirm })
+    }
+
+    @Test
     fun twoToolsKeepTheirOwnWatchLists(): Unit = runBlocking {
         settings = settings.copy(control = AgentControl.Allow)
         openWindow()
