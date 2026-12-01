@@ -7,6 +7,12 @@ import com.programmersbox.scrcpyviewer.adb.AdbClient
 import com.programmersbox.scrcpyviewer.adb.ProcessResult
 import com.programmersbox.scrcpyviewer.capture.protocol.ControlMessage
 import com.programmersbox.scrcpyviewer.capture.protocol.RelayHeader
+import com.programmersbox.scrcpyviewer.capture.protocol.Destination
+import com.programmersbox.scrcpyviewer.capture.protocol.Proto
+import com.programmersbox.scrcpyviewer.capture.protocol.RelayAck
+import com.programmersbox.scrcpyviewer.capture.protocol.RelayHeaderV3
+import com.programmersbox.scrcpyviewer.capture.protocol.UidReason
+import com.programmersbox.scrcpyviewer.capture.protocol.readRelayAck
 import com.programmersbox.scrcpyviewer.capture.protocol.readControl
 import com.programmersbox.scrcpyviewer.capture.protocol.write
 import com.programmersbox.scrcpyviewer.capture.protocol.writeControl
@@ -507,5 +513,100 @@ class CaptureSessionTest {
         runBlocking { session.start(setOf("com.android.chrome"), "Mac") }
         val failed = assertIs<SessionState.Failed>(session.state.value)
         assertTrue("corrupt" in failed.message, failed.message)
+    }
+
+    // ---- relay header v3 (full tunnel) ----
+
+    private fun v3Header(token: String, uid: Int, port: Int, reason: UidReason = UidReason.Resolved) = RelayHeaderV3(
+        uid = uid, connId = 1, token = token, proto = Proto.TCP,
+        src = java.net.InetSocketAddress(InetAddress.getByName("198.18.0.1"), 40000),
+        dst = Destination(loopback, null, port), reason = reason,
+    )
+
+    /** An echo server on loopback; counts its connections. */
+    private fun echoServer(): Pair<Int, AtomicInteger> {
+        val server = ServerSocket(0, 5, loopback).also { closers += it }
+        val accepted = AtomicInteger()
+        thread(isDaemon = true) {
+            while (!server.isClosed) {
+                val s = runCatching { server.accept() }.getOrNull() ?: break
+                accepted.incrementAndGet()
+                closers += s
+                thread(isDaemon = true) { runCatching { s.getInputStream().copyTo(s.getOutputStream(), 1) } }
+            }
+        }
+        return server.localPort to accepted
+    }
+
+    /** Sends [header] to the relay; returns the app socket and the ack, or null when closed without one. */
+    private fun relayV3(port: Int, header: RelayHeaderV3): Pair<Socket, RelayAck?> {
+        val app = Socket(loopback, port).also { closers += it }
+        app.soTimeout = 5_000
+        header.write(app.getOutputStream())
+        return app to runCatching { readRelayAck(app.getInputStream()) }.getOrNull()
+    }
+
+    private fun watching(): Pair<FakeCompanion, CaptureSession> {
+        val companion = FakeCompanion()
+        val session = session(companion)
+        runBlocking { session.start(setOf("com.android.chrome"), "Mac") }
+        session.awaitState { it is SessionState.Watching }
+        return companion to session
+    }
+
+    @Test
+    fun v3FlowOfAWatchedAppIsRelayed() {
+        val (echo, accepted) = echoServer()
+        val (companion, session) = watching()
+        val (app, ack) = relayV3(session.relayPort!!, v3Header(companion.token, 10243, echo))
+        assertEquals(RelayAck.Ok, ack)
+        app.getOutputStream().write(byteArrayOf(1, 2, 3))
+        assertEquals(1, app.getInputStream().read())
+        app.close()
+        waitFor("raw flow") { exchanges.values.any { it.kind == Kind.Tcp && it.timing.totalMs != null } }
+        assertEquals(1, accepted.get())
+        assertEquals(0, session.refused.value)
+    }
+
+    @Test
+    fun v3WithAWrongTokenIsRefusedBeforeAnythingElse() {
+        val (echo, accepted) = echoServer()
+        val (_, session) = watching()
+        for (token in listOf("0".repeat(32), "")) {
+            val (app, ack) = relayV3(session.relayPort!!, v3Header(token, 10243, echo))
+            assertEquals(RelayAck.Refused, ack)
+            assertEquals(-1, runCatching { app.getInputStream().read() }.getOrDefault(-1), "closed after the ack")
+        }
+        Thread.sleep(200)
+        assertEquals(0, accepted.get(), "no upstream connection for a wrong token")
+        assertTrue(exchanges.isEmpty(), exchanges.values.toString())
+        waitFor("refused counted") { session.refused.value == 2 }
+    }
+
+    @Test
+    fun v3UnknownUidIsKeptWithItsReason() {
+        // Inside the tunnel -1 is still one of the watched apps (nothing else reaches it): keep it, tagged.
+        val (echo, _) = echoServer()
+        val (companion, session) = watching()
+        val (app, ack) = relayV3(session.relayPort!!, v3Header(companion.token, -1, echo, UidReason.UnconnectedUdp))
+        assertEquals(RelayAck.Ok, ack)
+        app.getOutputStream().write(byteArrayOf(5))
+        assertEquals(5, app.getInputStream().read())
+        app.close()
+        waitFor("kept flow") { exchanges.values.any { it.uid == -1 && it.timing.totalMs != null } }
+        assertEquals(UidReason.UnconnectedUdp, exchanges.values.single().uidReason)
+        assertEquals(0, session.refused.value)
+    }
+
+    @Test
+    fun v3FlowOfAnUnwatchedAppIsRefusedInPickedMode() {
+        val (echo, accepted) = echoServer()
+        val (companion, session) = watching()
+        val (_, ack) = relayV3(session.relayPort!!, v3Header(companion.token, 10999, echo))
+        assertEquals(RelayAck.Refused, ack)
+        Thread.sleep(200)
+        assertEquals(0, accepted.get())
+        assertTrue(exchanges.isEmpty())
+        waitFor("refused counted") { session.refused.value == 1 }
     }
 }

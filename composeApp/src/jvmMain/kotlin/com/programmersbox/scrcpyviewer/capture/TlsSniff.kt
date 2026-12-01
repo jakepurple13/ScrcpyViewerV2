@@ -82,3 +82,100 @@ private fun parseSni(hs: ByteArray): String? {
     }
     return null
 }
+
+/** What a full-tunnel TCP flow's first bytes say it carries (design 5.2, research 4). */
+sealed interface Sniffed {
+    /** A TLS ClientHello: intercepted like a proxied `CONNECT`, then the plaintext is sniffed again. */
+    data object Tls : Sniffed
+
+    /** An HTTP/1.x request line (origin form): relayed as HTTP to the flow's fixed destination. */
+    data object Http : Sniffed
+
+    /** An MQTT 3.1, 3.1.1 or 5.0 CONNECT. */
+    data object Mqtt : Sniffed
+
+    /** Nothing in time: a protocol where the server speaks first (SMTP, FTP, POP3, SSH banners). */
+    data object ServerFirst : Sniffed
+
+    /** Anything else, including h2c prior knowledge (`PRI * HTTP/2.0`). */
+    data object Raw : Sniffed
+}
+
+/** Most bytes read before deciding what a flow carries. */
+const val SniffBytes = 16
+
+/** How long to wait for a flow's first bytes before deciding with what came (none: [Sniffed.ServerFirst]). */
+const val SniffMs = 300
+
+private val HttpMethods = listOf("GET", "POST", "PUT", "HEAD", "DELETE", "OPTIONS", "PATCH", "CONNECT", "TRACE")
+    .map { "$it ".toByteArray(Charsets.US_ASCII) }
+
+private val H2Preface = "PRI * HTTP/2.0".toByteArray(Charsets.US_ASCII)
+
+/**
+ * Classifies a flow by the first [n] bytes of [peek]. [timedOut] means no more bytes came within [SniffMs]; with
+ * nothing read that is [Sniffed.ServerFirst]. A signature not complete in [n] bytes is [Sniffed.Raw].
+ */
+fun sniff(peek: ByteArray, n: Int, timedOut: Boolean): Sniffed {
+    if (n <= 0) return if (timedOut) Sniffed.ServerFirst else Sniffed.Raw
+    return match(peek, n) ?: Sniffed.Raw
+}
+
+/** True once [n] bytes of [peek] are enough for [sniff]: a signature matched, none can, or [SniffBytes] were read. */
+fun sniffDecided(peek: ByteArray, n: Int): Boolean =
+    n >= SniffBytes || (n > 0 && (match(peek, n) != null || !couldMatch(peek, n)))
+
+private fun u8(b: ByteArray, i: Int) = b[i].toInt() and 0xff
+
+private fun startsWith(b: ByteArray, n: Int, sig: ByteArray) = n >= sig.size && sig.indices.all { b[it] == sig[it] }
+
+/** The positive matches; null when nothing matched (yet). */
+private fun match(b: ByteArray, n: Int): Sniffed? = when {
+    n >= 6 && u8(b, 0) == TlsHandshakeRecord && u8(b, 1) == 3 && u8(b, 2) <= 4 && u8(b, 5) == 1 -> Sniffed.Tls
+    HttpMethods.any { startsWith(b, n, it) } -> Sniffed.Http
+    startsWith(b, n, H2Preface) -> Sniffed.Raw
+    mqttConnect(b, n) == true -> Sniffed.Mqtt
+    else -> null
+}
+
+/** True when [n] (at least 1) bytes of [b] are a prefix of a signature, so more bytes could still match it. */
+private fun couldMatch(b: ByteArray, n: Int): Boolean {
+    fun prefixOf(sig: ByteArray) = n < sig.size && (0 until n).all { b[it] == sig[it] }
+    if (u8(b, 0) == TlsHandshakeRecord && n < 6 && (n < 2 || u8(b, 1) == 3) && (n < 3 || u8(b, 2) <= 4)) return true
+    if (HttpMethods.any(::prefixOf) || prefixOf(H2Preface)) return true
+    return mqttConnect(b, n) == null
+}
+
+/**
+ * Whether [b] starts an MQTT CONNECT: `0x10`, a remaining-length varint (1-4 bytes), then protocol name and level,
+ * `00 04 "MQTT"` with 4 (3.1.1) or 5 (5.0), or `00 06 "MQIsdp"` with 3 (3.1). Null when [n] bytes are a prefix of
+ * one, so more could still decide.
+ */
+private fun mqttConnect(b: ByteArray, n: Int): Boolean? {
+    if (u8(b, 0) != 0x10) return false
+    var i = 1
+    var lengthBytes = 0
+    while (true) {
+        if (i >= n) return null
+        val more = u8(b, i++) and 0x80 != 0
+        lengthBytes++
+        if (!more) break
+        if (lengthBytes == 4) return false
+    }
+    if (i >= n) return null
+    if (u8(b, i) != 0) return false
+    if (i + 1 >= n) return null
+    val (name, levels) = when (u8(b, i + 1)) {
+        4 -> "MQTT" to setOf(4, 5)
+        6 -> "MQIsdp" to setOf(3)
+        else -> return false
+    }
+    val start = i + 2
+    for (k in name.indices) {
+        if (start + k >= n) return null
+        if (u8(b, start + k) != name[k].code) return false
+    }
+    val level = start + name.length
+    if (level >= n) return null
+    return u8(b, level) in levels
+}

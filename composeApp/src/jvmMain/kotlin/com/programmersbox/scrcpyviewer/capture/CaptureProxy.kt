@@ -1,6 +1,7 @@
 package com.programmersbox.scrcpyviewer.capture
 
 import com.programmersbox.scrcpyviewer.capture.protocol.RelayHeader
+import com.programmersbox.scrcpyviewer.capture.protocol.UidReason
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import java.io.BufferedInputStream
@@ -186,19 +187,15 @@ class CaptureProxy(
     private fun tls(header: RelayHeader, socket: Socket, input: CaptureInput, output: CountingOutputStream, host: String, port: Int) {
         val hello = readClientHello(input) ?: return
         val name = hello.sni ?: host
-        val key = "${host.lowercase()}:$port"
-        if (synchronized(passThrough) { passThrough[key] != null }) {
+        val key = passThroughKey(host, port)
+        if (isPassThrough(host, port)) {
             return tunnel(header.uid, socket, input, output, host, port, name, tls = true, prefix = hello.raw)
         }
 
         // Hand the TLS engine the hello plus anything else already buffered, so no client byte is lost.
         val buffered = input.readNBytes(input.available())
-        val tlsSocket = ca.serverContext(name).socketFactory
-            .createSocket(socket, ByteArrayInputStream(hello.raw + buffered), true) as SSLSocket
-        layered(tlsSocket, socket)
+        val tlsSocket = mitm(socket, name, hello.raw, buffered, arrayOf("http/1.1"))
         try {
-            tlsSocket.useClientMode = false
-            tlsSocket.sslParameters = tlsSocket.sslParameters.apply { applicationProtocols = arrayOf("http/1.1") }
             try {
                 tlsSocket.startHandshake()
             } catch (e: IOException) {
@@ -229,26 +226,49 @@ class CaptureProxy(
     }
 
     /** Remembers [key] for blind tunneling and records the failed attempt. */
-    private fun rejected(uid: Int, key: String, name: String, port: Int, helloBytes: Int) {
+    internal fun rejected(uid: Int, key: String, name: String, port: Int, helloBytes: Int, reason: UidReason? = null) {
         passThroughHost(key)
-        newRecorder(uid, "CONNECT", "https://${authority(name, port, 443)}", name, Kind.Encrypted)
+        newRecorder(uid, "CONNECT", "https://${authority(name, port, 443)}", name, Kind.Encrypted, reason)
             .finish("App rejected the certificate") { it.copy(bytesUp = helloBytes.toLong()) }
     }
 
     /** Later connections to [target] are tunneled blindly ([target] as `CONNECT` named it). */
-    internal fun passThrough(target: Target) = passThroughHost("${target.host.lowercase()}:${target.port}")
+    internal fun passThrough(target: Target) = passThroughHost(passThroughKey(target.host, target.port))
+
+    /** True when connections to [host]:[port] are tunneled blindly (an app rejected our certificate for it). */
+    internal fun isPassThrough(host: String, port: Int) =
+        synchronized(passThrough) { passThrough[passThroughKey(host, port)] != null }
+
+    internal fun passThroughKey(host: String, port: Int) = "${host.lowercase()}:$port"
 
     private fun passThroughHost(key: String) = synchronized(passThrough) { passThrough[key] = Unit }
 
-    /** Blindly relays bytes between the app and [host]:[port], recording a [Kind.Encrypted] exchange. */
-    private fun tunnel(
+    /**
+     * A TLS server socket over [socket] presenting a leaf for [name], fed [hello] plus anything buffered after it, so
+     * no client byte is lost. Tracked as layered over [socket]; offers [protocols] in ALPN.
+     */
+    internal fun mitm(socket: Socket, name: String, hello: ByteArray, buffered: ByteArray, protocols: Array<String>): SSLSocket {
+        val tlsSocket = ca.serverContext(name).socketFactory
+            .createSocket(socket, ByteArrayInputStream(hello + buffered), true) as SSLSocket
+        layered(tlsSocket, socket)
+        tlsSocket.useClientMode = false
+        tlsSocket.sslParameters = tlsSocket.sslParameters.apply { applicationProtocols = protocols }
+        return tlsSocket
+    }
+
+    /**
+     * Blindly relays bytes between the app and [host]:[port], recording a [Kind.Encrypted] exchange. A full-tunnel
+     * flow passes its already connected [pre] upstream; otherwise the proxy connects.
+     */
+    internal fun tunnel(
         uid: Int, socket: Socket, input: InputStream, output: CountingOutputStream,
         host: String, port: Int, name: String, tls: Boolean, prefix: ByteArray,
+        pre: Upstream? = null, reason: UidReason? = null,
     ) {
         val url = (if (tls) "https://" else "tcp://") + authority(name, port, if (tls) 443 else -1)
-        val rec = newRecorder(uid, "CONNECT", url, name, Kind.Encrypted)
+        val rec = newRecorder(uid, "CONNECT", url, name, Kind.Encrypted, reason)
         rec.update { it }
-        val upstream = try {
+        val upstream = pre ?: try {
             connectUpstream(Target(host, port, tls = false, sni = null))
         } catch (e: IOException) {
             return rec.finish(connectFailure(e))
@@ -277,8 +297,8 @@ class CaptureProxy(
 
     // ---- shared with HttpSession ----
 
-    internal fun newRecorder(uid: Int, method: String, url: String, host: String, kind: Kind) =
-        ExchangeRecorder(ids.incrementAndGet(), uid, method, url, host, kind, onExchange)
+    internal fun newRecorder(uid: Int, method: String, url: String, host: String, kind: Kind, reason: UidReason? = null) =
+        ExchangeRecorder(ids.incrementAndGet(), uid, method, url, host, kind, reason, onExchange)
 
     /** The error for an exchange whose origin connect failed with [e]: why, or "Interrupted" when the run ended. */
     internal fun connectFailure(e: IOException): String = when {
@@ -294,16 +314,33 @@ class CaptureProxy(
      */
     internal fun connectUpstream(target: Target): Upstream {
         val start = System.nanoTime()
+        val raw = openRaw(target)
+        return secure(raw, target, (System.nanoTime() - start) / 1_000_000)
+    }
+
+    /**
+     * The TCP half of [connectUpstream]: connects to [Target.address], or else resolves [Target.host] once, and
+     * refuses an address [upstreamPolicy] blocks (unless [Target.guardExempt]). The socket is tracked.
+     */
+    internal fun openRaw(target: Target): Socket {
         val raw = Socket()
         track(raw)
         try {
-            val addresses = InetAddress.getAllByName(target.host)
-            if (addresses.any(upstreamPolicy::blocks)) throw UpstreamBlockedException()
+            val addresses = target.address?.let { arrayOf(it) } ?: InetAddress.getAllByName(target.host)
+            if (!target.guardExempt && addresses.any(upstreamPolicy::blocks)) throw UpstreamBlockedException()
             raw.connect(InetSocketAddress(addresses.first(), target.port), timeouts.connectMs)
             runCatching { raw.tcpNoDelay = true }
-            val connectMs = (System.nanoTime() - start) / 1_000_000
-            if (!target.tls) return Upstream(this, raw, target, connectMs, null)
+            return raw
+        } catch (e: IOException) {
+            release(raw)
+            throw e
+        }
+    }
 
+    /** The TLS half of [connectUpstream], on [raw] (released on failure); plain targets are returned as they are. */
+    internal fun secure(raw: Socket, target: Target, connectMs: Long): Upstream {
+        if (!target.tls) return Upstream(this, raw, target, connectMs, null)
+        try {
             val tlsStart = System.nanoTime()
             val name = target.sni ?: target.host
             val s = upstreamContext.socketFactory.createSocket(raw, name, target.port, true) as SSLSocket
@@ -311,7 +348,7 @@ class CaptureProxy(
             s.sslParameters = s.sslParameters.apply {
                 if (!isIpLiteral(name)) runCatching { serverNames = listOf(SNIHostName(name)) }
                 endpointIdentificationAlgorithm = "HTTPS"
-                applicationProtocols = arrayOf("http/1.1")
+                if (target.alpn.isNotEmpty()) applicationProtocols = target.alpn.toTypedArray()
             }
             s.soTimeout = timeouts.handshakeMs
             try {
@@ -404,8 +441,22 @@ class CaptureProxy(
     }
 }
 
-/** Where an exchange goes. [sni] is the name the app asked for in TLS, if any; it is verified upstream. */
-internal data class Target(val host: String, val port: Int, val tls: Boolean, val sni: String?)
+/**
+ * Where an exchange goes. [sni] is the name the app asked for in TLS, if any; it is verified upstream.
+ *
+ * A full-tunnel flow knows its [address] already: the proxy connects there instead of resolving [host], which is then
+ * only the name shown (and verified in TLS). [guardExempt] lets an emulator mapping past the [UpstreamPolicy] (see
+ * [emulatorMapping]). [alpn] is offered to a TLS origin; empty offers none.
+ */
+internal data class Target(
+    val host: String,
+    val port: Int,
+    val tls: Boolean,
+    val sni: String?,
+    val address: InetAddress? = null,
+    val guardExempt: Boolean = false,
+    val alpn: List<String> = listOf("http/1.1"),
+)
 
 /** An open connection to an origin. */
 internal class Upstream(

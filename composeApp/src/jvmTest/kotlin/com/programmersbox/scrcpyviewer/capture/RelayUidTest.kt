@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.capture
 
+import com.programmersbox.scrcpyviewer.capture.protocol.CaptureMode
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -32,5 +33,19 @@ class RelayUidTest {
     fun unreadPackagesAllowAKnownUid() {
         // The companion's own uid filter still applies.
         assertTrue(relayUidAllowed(10999, setOf("com.android.chrome"), emptyMap()))
+    }
+
+    @Test
+    fun tunnelKeepsUnknownUidsInEveryMode() {
+        // Only watched apps reach the tunnel, so -1 is one of them whose owner the phone couldn't find.
+        assertTrue(tunnelUidAllowed(-1, CaptureMode.Picked, setOf("com.android.chrome"), byUid))
+        assertTrue(tunnelUidAllowed(-1, CaptureMode.All, emptySet(), byUid))
+    }
+
+    @Test
+    fun tunnelRefusesUnwatchedUidsOnlyInPickedMode() {
+        assertTrue(tunnelUidAllowed(10243, CaptureMode.Picked, setOf("com.android.chrome"), byUid))
+        assertFalse(tunnelUidAllowed(10999, CaptureMode.Picked, setOf("com.android.chrome"), byUid))
+        assertTrue(tunnelUidAllowed(10999, CaptureMode.All, setOf("com.android.chrome"), byUid))
     }
 }

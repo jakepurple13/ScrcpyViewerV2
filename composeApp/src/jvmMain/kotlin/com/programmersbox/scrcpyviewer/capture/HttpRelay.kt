@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.capture
 
+import com.programmersbox.scrcpyviewer.capture.protocol.UidReason
 import java.io.IOException
 import java.net.Socket
 import java.net.SocketTimeoutException
@@ -26,8 +27,15 @@ internal class HttpSession(
     private val clientIn: CaptureInput,
     private val clientOut: CountingOutputStream,
     private val fixed: Target?,
+    /** The full-tunnel flow's attribution, recorded on every exchange. */
+    private val reason: UidReason? = null,
+    /** An origin connection to [fixed] made before the first request (a full-tunnel flow connects before sniffing). */
+    initial: Upstream? = null,
 ) {
-    private var upstream: Upstream? = null
+    private var upstream: Upstream? = initial
+
+    /** True until [initial] carried its first request: it is new, not a kept-alive connection the origin may drop. */
+    private var initialUnused = initial != null
 
     /**
      * True when the app closed or reset the connection before sending a single request byte (not on an idle
@@ -113,7 +121,7 @@ internal class HttpSession(
             writeStatus(clientOut, "400 Bad Request")
             return false
         }
-        val rec = proxy.newRecorder(uid, method, route.url, route.host, Kind.Http)
+        val rec = proxy.newRecorder(uid, method, route.url, route.host, Kind.Http, reason)
         val requestFraming = try {
             framingFor(head, isResponse = false, requestMethod = null)
         } catch (_: IOException) {
@@ -130,7 +138,9 @@ internal class HttpSession(
         }
 
         val kept = upstream?.takeIf { it.target == route.target && !it.socket.isClosed }
-        var reused = kept != null
+        var reused = kept != null && !initialUnused
+        if (kept != null && initialUnused) connected(kept)
+        initialUnused = false
         var up: Upstream = kept ?: run {
             upstream?.close()
             upstream = null

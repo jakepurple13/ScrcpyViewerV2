@@ -12,7 +12,12 @@ import com.programmersbox.scrcpyviewer.capture.protocol.HEARTBEAT_TIMEOUT_MS
 import com.programmersbox.scrcpyviewer.capture.protocol.RELAY_UPSTREAM_PORT
 import com.programmersbox.scrcpyviewer.capture.protocol.UnsupportedRelayVersionException
 import com.programmersbox.scrcpyviewer.capture.protocol.readControl
-import com.programmersbox.scrcpyviewer.capture.protocol.readRelayHeader
+import com.programmersbox.scrcpyviewer.capture.protocol.CaptureMode
+import com.programmersbox.scrcpyviewer.capture.protocol.RelayAck
+import com.programmersbox.scrcpyviewer.capture.protocol.RelayHandshake
+import com.programmersbox.scrcpyviewer.capture.protocol.RelayHeaderV3
+import com.programmersbox.scrcpyviewer.capture.protocol.readRelayHandshake
+import com.programmersbox.scrcpyviewer.capture.protocol.writeRelayAck
 import com.programmersbox.scrcpyviewer.capture.protocol.writeControl
 import com.programmersbox.scrcpyviewer.database.SuStyle
 import kotlinx.coroutines.CancellationException
@@ -104,6 +109,9 @@ interface CaptureControl {
  * served only when its header carries the run's token (sent to the companion in `Start` over the adb-only control
  * socket) and its uid is a watched package's; others are closed before the proxy sees them, logged and counted in
  * [refused]. A header of another relay version means an old companion and sets [companionOutdated].
+ *
+ * Full-tunnel flows (relay header v3) go to a [FlowRouter] instead of the proxy, after the same token check and
+ * [tunnelUidAllowed]; every v3 header gets one [RelayAck] byte.
  */
 class CaptureSession(
     private val serial: String,
@@ -122,6 +130,8 @@ class CaptureSession(
     private val adbSetupMs: Long = ADB_SETUP_MS,
     /** Which origin addresses the proxy refuses; by default anything on this computer. */
     private val upstreamPolicy: UpstreamPolicy = UpstreamPolicy.ThisComputer,
+    /** "Let emulator apps reach this computer": on emulator serials, full-tunnel flows to 10.0.2.2 reach loopback. */
+    private val emulatorHostAccess: Boolean = false,
 ) : CaptureControl {
     @Volatile
     private var caLoaded: CertAuthority? = null
@@ -161,6 +171,9 @@ class CaptureSession(
         val scope = CoroutineScope(this@CaptureSession.scope.coroutineContext + job)
         val ending = AtomicBoolean(false)
         val handoff: ExecutorService = Executors.newVirtualThreadPerTaskExecutor()
+
+        /** Which apps the phone tunnels. Only Picked apps for now; the All apps mode is wired by the capture bar. */
+        val mode: CaptureMode = CaptureMode.Picked
 
         /** Proves a relayed connection came from the companion: it got this in Start. */
         val token: String = newRelayToken()
@@ -218,7 +231,8 @@ class CaptureSession(
         }
         val proxy = CaptureProxy(ca, r.scope, onExchange, ids = exchangeIds, upstreamPolicy = upstreamPolicy).also { r.proxy = it }
         val relay = withContext(Dispatchers.IO) { ServerSocket(0, 50, LOOPBACK) }.also { r.relay = it }
-        thread(isDaemon = true, name = "capture-relay-$serial") { acceptLoop(r, relay, proxy) }
+        val router = FlowRouter(proxy, serial, emulatorHostAccess)
+        thread(isDaemon = true, name = "capture-relay-$serial") { acceptLoop(r, relay, proxy, router) }
         adbOk("reverse", "tcp:$RELAY_UPSTREAM_PORT", "tcp:${relay.localPort}")
         r.reversed = true
         val forward = adbOk("forward", "tcp:0", "localabstract:$CONTROL_SOCKET")
@@ -274,7 +288,7 @@ class CaptureSession(
         }
     }
 
-    private fun acceptLoop(r: Run, server: ServerSocket, proxy: CaptureProxy) {
+    private fun acceptLoop(r: Run, server: ServerSocket, proxy: CaptureProxy, router: FlowRouter) {
         while (true) {
             val socket = try {
                 server.accept()
@@ -285,7 +299,10 @@ class CaptureSession(
                 r.handoff.execute {
                     try {
                         socket.soTimeout = RELAY_HEADER_TIMEOUT_MS
-                        val header = readRelayHeader(socket.getInputStream())
+                        val header = when (val h = readRelayHandshake(socket.getInputStream())) {
+                            is RelayHandshake.V2 -> h.header
+                            is RelayHandshake.V3 -> return@execute tunnelFlow(r, h.header, socket, router)
+                        }
                         val refusal = when {
                             !relayTokenMatches(r.token, header.token) ->
                                 if (header.token.isEmpty()) "no relay token" else "a wrong relay token"
@@ -313,6 +330,25 @@ class CaptureSession(
                 runCatching { socket.close() }
             }
         }
+    }
+
+    /**
+     * A full-tunnel flow (relay header v3). The run's token is checked first, in constant time, before anything in the
+     * header is acted on; then the uid ([tunnelUidAllowed]: -1 is kept, tagged with its reason). A refusal answers
+     * [RelayAck.Refused], is counted in [refused] and closes; an accepted flow goes to [router], which acks it.
+     */
+    private fun tunnelFlow(r: Run, header: RelayHeaderV3, socket: Socket, router: FlowRouter) {
+        val refusal = when {
+            !relayTokenMatches(r.token, header.token) -> if (header.token.isEmpty()) "no relay token" else "a wrong relay token"
+            !tunnelUidAllowed(header.uid, r.mode, r.packages, _packageUids.value) -> "unwatched uid ${header.uid}"
+            else -> null
+        }
+        if (refusal == null) return router.route(header, socket)
+        // Only the reason: never traffic content or the destination.
+        log.log(System.Logger.Level.INFO, "Refused a tunneled connection: $refusal")
+        _refused.update { it + 1 }
+        runCatching { writeRelayAck(socket.getOutputStream(), RelayAck.Refused) }
+        runCatching { socket.close() }
     }
 
     private suspend fun readLoop(r: Run) {
@@ -492,3 +528,12 @@ internal fun relayUidAllowed(uid: Int, watched: Set<String>, byUid: Map<Int, Lis
     val packages = byUid[uid] ?: byUid.entries.firstOrNull { it.key % 100_000 == uid % 100_000 }?.value ?: return false
     return packages.any { it in watched }
 }
+
+/**
+ * Whether a full-tunnel flow from [uid] is served. Unlike the proxy relay, -1 is kept: only watched apps' traffic
+ * enters the tunnel, so it is one of them whose owner the phone couldn't find (the flow is tagged with the reason).
+ * In [CaptureMode.All] every uid is watched; in [CaptureMode.Picked] a known uid must be a watched package's
+ * ([relayUidAllowed]).
+ */
+internal fun tunnelUidAllowed(uid: Int, mode: CaptureMode, watched: Set<String>, byUid: Map<Int, List<String>>): Boolean =
+    uid < 0 || mode == CaptureMode.All || relayUidAllowed(uid, watched, byUid)

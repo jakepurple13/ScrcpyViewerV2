@@ -106,6 +106,8 @@ fun harFileName(app: DeviceApp?, day: LocalDate): String {
 internal fun methodLabel(e: Exchange): String = when (e.kind) {
     Kind.Encrypted -> "TLS"
     Kind.WebSocket -> "WS"
+    Kind.Tcp -> "TCP"
+    Kind.Mqtt -> "MQTT"
     Kind.Http -> e.method.uppercase()
 }
 

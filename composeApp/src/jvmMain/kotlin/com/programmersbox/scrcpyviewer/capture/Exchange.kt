@@ -1,5 +1,7 @@
 package com.programmersbox.scrcpyviewer.capture
 
+import com.programmersbox.scrcpyviewer.capture.protocol.UidReason
+
 /** What the proxy could see of an exchange. */
 enum class Kind {
     /** An HTTP/1.1 request and response, read in full. */
@@ -10,6 +12,15 @@ enum class Kind {
 
     /** A blind tunnel: only the host, byte counts and timing are known. */
     Encrypted,
+
+    /**
+     * A full-tunnel TCP flow that is not HTTP: bytes each way, timing, and the first [RawCaptureBytes] of each
+     * direction in [Exchange.requestBody] (app to server) and [Exchange.responseBody] (server to app).
+     */
+    Tcp,
+
+    /** An MQTT connection (full tunnel); relayed like [Tcp] until the MQTT decoder records its packets. */
+    Mqtt,
 }
 
 /**
@@ -49,6 +60,8 @@ data class Exchange(
     val error: String?,
     /** Memory [wsMessages]' text holds, in bytes (two a character); counts toward the Network tab's body budget. */
     val wsTextBytes: Long = 0,
+    /** Why the phone attributed a full-tunnel flow to [uid] (or could not: [uid] -1); null for proxy-mode exchanges. */
+    val uidReason: UidReason? = null,
 )
 
 /** Most websocket messages one exchange keeps; later ones are dropped from the capture (not from the connection). */
@@ -71,6 +84,7 @@ internal class ExchangeRecorder(
     url: String,
     host: String,
     kind: Kind,
+    uidReason: UidReason? = null,
     private val listener: (Exchange) -> Unit,
 ) {
     private val startNanos = System.nanoTime()
@@ -83,7 +97,7 @@ internal class ExchangeRecorder(
         id = id, uid = uid, method = method, url = url, host = host, status = null, kind = kind,
         requestHeaders = emptyList(), responseHeaders = emptyList(), requestBody = null, responseBody = null,
         wsMessages = emptyList(), startedAt = System.currentTimeMillis(), timing = Timing(null, null, null, null),
-        bytesUp = 0, bytesDown = 0, error = null,
+        bytesUp = 0, bytesDown = 0, error = null, uidReason = uidReason,
     )
     /** Append-only, never resized: each snapshot is a view of its first n slots, so a message costs no list copy. */
     private var messages: Array<WsMessage?>? = null
