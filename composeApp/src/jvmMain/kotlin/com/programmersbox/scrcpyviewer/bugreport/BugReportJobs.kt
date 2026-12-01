@@ -292,22 +292,24 @@ class BugReportJobs(
         var dest: Path? = null
         var output: Path? = null
         var started: Process? = null
-        // NonCancellable: a cancel landing as the process starts must not lose it; the finally below kills it.
-        val setupFailure = withContext(NonCancellable + Dispatchers.IO) {
-            runCatching {
-                Files.createDirectories(dir)
-                val zip = freeName(dir, safeZipName(devicePath, serial, LocalDateTime.now()))
-                check(zip.normalize().startsWith(dir.normalize())) { "Unsafe file name: ${zip.fileName}" }
-                dest = zip
-                val out = Files.createTempFile("adb-pull", ".txt")
-                output = out
-                state.part = partOf(zip)
-                started = adb.startProcess(out, "-s", serial, "pull", devicePath, partOf(zip).toString())
-                state.process = started
-            }.exceptionOrNull()
-        }
-        val process = started
         try {
+            // NonCancellable: a cancel landing as the process starts must not lose it. The setup sits inside the
+            // try because withContext throws a pending cancel as it returns, and the finally below must still kill
+            // the process and delete the partial file.
+            val setupFailure = withContext(NonCancellable + Dispatchers.IO) {
+                runCatching {
+                    Files.createDirectories(dir)
+                    val zip = freeName(dir, safeZipName(devicePath, serial, LocalDateTime.now()))
+                    check(zip.normalize().startsWith(dir.normalize())) { "Unsafe file name: ${zip.fileName}" }
+                    dest = zip
+                    val out = Files.createTempFile("adb-pull", ".txt")
+                    output = out
+                    state.part = partOf(zip)
+                    started = adb.startProcess(out, "-s", serial, "pull", devicePath, partOf(zip).toString())
+                    state.process = started
+                }.exceptionOrNull()
+            }
+            val process = started
             currentCoroutineContext().ensureActive()
             if (setupFailure != null || process == null) return copyFailed(setupFailure)
             val zip = dest!!
@@ -335,6 +337,7 @@ class BugReportJobs(
             return JobState.Done(zip)
         } finally {
             withContext(NonCancellable + Dispatchers.IO) {
+                val process = started
                 if (process != null && process.isAlive) {
                     process.destroyForcibly()
                     // Windows can't delete a file still open by the dying process.

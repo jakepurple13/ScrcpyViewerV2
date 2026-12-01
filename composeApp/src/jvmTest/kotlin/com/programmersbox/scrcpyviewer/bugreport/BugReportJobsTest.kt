@@ -393,6 +393,25 @@ class BugReportJobsTest {
     }
 
     @Test
+    fun cancelWhileThePullStartsStillKillsItAndDeletesThePartial() = runBlocking<Unit> {
+        // The cancel lands while adb pull is starting: the start finishes, then the cleanup must still run.
+        val hold = java.util.concurrent.CountDownLatch(1)
+        adb.holdStart = hold
+        jobs.start(galaxy)
+        val stream = adb.stream("R5CX12GDWPZ")
+        stream.send("OK:/bugreports/x.zip\n")
+        stream.close()
+        withTimeout(CEILING_MS) { adb.startEntered.await() }
+        jobs.cancel("R5CX12GDWPZ")
+        hold.countDown()
+        val process = withTimeout(CEILING_MS) { adb.process.await() }
+        withTimeout(CEILING_MS) {
+            while (process.isAlive || saveDir.listDirectoryEntries().isNotEmpty()) delay(10)
+        }
+        assertTrue(process.destroyed)
+    }
+
+    @Test
     fun progressNeverMovesBackWhenThePhonesTotalGrows() = runBlocking<Unit> {
         // A real Samsung raised its PROGRESS total mid-run (5000 -> 7184): the fraction keeps the most it has shown.
         jobs.start(galaxy)
