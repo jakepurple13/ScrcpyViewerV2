@@ -156,7 +156,8 @@ must skip what they don't recognize and show "Not in this report" instead of fai
   connectivity events, data used per app. Sources: `dumpsys connectivity`, `dumpsys wifi`, `dumpsys netstats`.
 - **Storage.** Used and free, by category, largest apps. Source: `dumpsys diskstats`.
 - **Heat.** Temperature per sensor with its throttling point, current throttling status, and past throttling when
-  the report has it. Source: `dumpsys thermalservice`.
+  the report has it. Source: `dumpsys thermalservice`. Past throttling isn't shown yet: no real report with thermal
+  history was available to build it from, so the block below the sensors shows the cooling devices instead.
 - **Kernel log.** The `dmesg` output, in the logcat line style. Source: `KERNEL LOG`.
 
 ### Search whole report

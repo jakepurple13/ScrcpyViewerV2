@@ -122,6 +122,18 @@ class ReportsScreenSceneTest {
     }
 
     @Test
+    fun `the drop hint names the places a zip can be dropped`() = onEdt {
+        val d = scene(700) { screen(emptyMap()) }
+        try {
+            d.frames(10)
+            // Mirror windows push a dropped file to the phone: only here and report windows open it.
+            assertNotNull(d.text("Or drop a bug report .zip here or on a report window."), "${d.texts()}")
+        } finally {
+            d.scene.close()
+        }
+    }
+
+    @Test
     fun `a running row's time changes once per tick and ticks are asked for from the elapsed time`() = onEdt {
         nowMillis = 161_400L
         val d = scene(360) { screen(mapOf(serial to job(JobState.Collecting(0.42f)))) }

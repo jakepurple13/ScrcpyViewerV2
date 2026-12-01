@@ -147,7 +147,7 @@ fun ReportsScreen(
                 textMin = 110.dp,
             )
             Text(
-                "Or drop a bug report .zip on any window.",
+                "Or drop a bug report .zip here or on a report window.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),

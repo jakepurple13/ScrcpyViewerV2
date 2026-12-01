@@ -1283,8 +1283,10 @@ fun MirrorWindow(
         }
     }
     // Logcat's own window, while it is out: part of this window's composition, so it closes with it.
-    quickActions.logcat?.let { LogcatWindow(it, model, theme) }
-    quickActions.database?.let { DatabaseWindow(it, model, theme) { quickActions.onEvent(QuickActionEvent.ShowDebuggableApps) } }
+    quickActions.logcat?.let { LogcatWindow(it, model, theme, onOpenReport = openReport) }
+    quickActions.database?.let {
+        DatabaseWindow(it, model, theme, onOpenReport = openReport) { quickActions.onEvent(QuickActionEvent.ShowDebuggableApps) }
+    }
     // The markup editor's own window, likewise. Its keys are its own window's: none reaches the device.
     MarkupEditorWindow(
         markupEditor, model, theme,
@@ -1301,6 +1303,7 @@ fun MirrorWindow(
         onSave = { shot, marks, say -> saveMarkedShot(shot, marks, thumbnail, ::notify, failed = say) },
         leases = thumbnail,
         screenGeometry = screenGeometry,
+        onOpenReport = openReport,
     )
     // The recordings' Export GIF windows, likewise: they go (exports cancelled) with this window.
     GifExportWindows(
@@ -1315,6 +1318,7 @@ fun MirrorWindow(
         notify = ::notify,
         leases = thumbnail,
         screenGeometry = screenGeometry,
+        onOpenReport = openReport,
     )
 }
 

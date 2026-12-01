@@ -59,6 +59,7 @@ import com.programmersbox.scrcpyviewer.bugreport.StartResult
 import com.programmersbox.scrcpyviewer.ui.navigation.MainWindowRequests
 import com.programmersbox.scrcpyviewer.bugreport.bugReportSdkTooOld
 import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
+import com.programmersbox.scrcpyviewer.ui.common.LocalBarProbe
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.common.nativeFileDialogs
 import com.programmersbox.scrcpyviewer.ui.common.onPickerThread
@@ -218,7 +219,8 @@ fun TakeBugReportButton(
     val tooOld = bugReportSdkTooOld(device.info?.sdk)
     val button = @Composable { buttonModifier: Modifier ->
         OutlinedButton(onClick = onClick, enabled = job != null || canTakeBugReport(device), modifier = buttonModifier) {
-            if (job != null) {
+            // A bar's measuring copy (LocalBarProbe) runs no effects: the plain icon, the ring's size, stands in.
+            if (job != null && !LocalBarProbe.current) {
                 JobRing(jobProgress(job.state), size = 18.dp, stroke = 2.dp, color = LocalContentColor.current)
             } else {
                 Icon(Icons.Outlined.BugReport, contentDescription = null, Modifier.size(18.dp))

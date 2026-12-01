@@ -50,7 +50,6 @@ fun HeatScreen(data: HeatData?, modifier: Modifier = Modifier) {
                 MaterialTheme.typography.bodyMedium, MaterialTheme.colorScheme.onSurface,
             )
         }
-        // Task 15 revisits this with a real report: the parser reads the cooling devices, not throttling history.
         item(key = "coolingHeading") { SubHeading("Cooling devices") }
         if (data.history.isEmpty()) item(key = "noCooling") { EmptyLine("No cooling devices in this report") }
         itemsIndexed(data.history, key = { i, _ -> "cooling:$i" }) { _, line ->

@@ -37,6 +37,7 @@ import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.rememberWindowState
 import com.programmersbox.scrcpyviewer.media.RecordingInfo
+import com.programmersbox.scrcpyviewer.ui.bugreport.isOpenReportKey
 import com.programmersbox.scrcpyviewer.ui.mirror.LocalMirrorWindowHandle
 import com.programmersbox.scrcpyviewer.ui.mirror.MirrorWindowHandle
 import com.programmersbox.scrcpyviewer.ui.mirror.TaoMirrorWindowHandle
@@ -185,10 +186,15 @@ fun GifExportWindows(
     notify: (String) -> Unit,
     leases: ScreenshotThumbnailState,
     screenGeometry: ScreenGeometry,
+    /** ⌘⇧O (Ctrl+Shift+O): opens the bug report picker, as in the mirror window. */
+    onOpenReport: () -> Unit = {},
 ) {
     windows.windows.toList().forEach { w ->
         key(w) {
-            ExportWindow(windows, w, deviceName, theme, animate, motion, near, thumbnail, export, frames, onReveal, notify, leases, screenGeometry)
+            ExportWindow(
+                windows, w, deviceName, theme, animate, motion, near, thumbnail, export, frames, onReveal, notify, leases,
+                screenGeometry, onOpenReport,
+            )
         }
     }
 }
@@ -209,6 +215,7 @@ private fun ExportWindow(
     notify: (String) -> Unit,
     leases: ScreenshotThumbnailState,
     screenGeometry: ScreenGeometry,
+    onOpenReport: () -> Unit,
 ) {
     val plan = remember {
         val full = animate && motion
@@ -231,9 +238,15 @@ private fun ExportWindow(
         state = windowState,
         visible = shown,
         reduceMotion = !motion,
+        // ⌘⇧O opens a bug report from here too.
         onPreviewKeyEvent = { event ->
-            if (event.key == Key.Escape && event.type == KeyEventType.KeyDown) entry.leave()
-            event.key == Key.Escape
+            if (isOpenReportKey(event)) {
+                if (event.type == KeyEventType.KeyDown) onOpenReport()
+                true
+            } else {
+                if (event.key == Key.Escape && event.type == KeyEventType.KeyDown) entry.leave()
+                event.key == Key.Escape
+            }
         },
         titleBar = {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -32,6 +32,7 @@ import com.programmersbox.scrcpyviewer.bugreport.JobState
 import com.programmersbox.scrcpyviewer.bugreport.ReportOrigin
 import com.programmersbox.scrcpyviewer.bugreport.StartResult
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
+import com.programmersbox.scrcpyviewer.ui.common.LocalBarProbe
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.devices.DevicesUiState
 import com.programmersbox.scrcpyviewer.ui.devices.SimpleDevicePane
@@ -151,6 +152,26 @@ class EntryPointsSceneTest {
                     assertTrue(b.left >= 0f && b.right <= width, "$label inside the $width window: $b")
                     assertTrue(b.width >= 40f, "$label not squeezed at $width: $b")
                 }
+            }
+        }
+    }
+
+    @Test
+    fun `the button's measuring copy in a bar draws the plain icon, no animated ring`() {
+        val running = BugReportJob("R5CX", "Galaxy A15 5G", JobState.Collecting(0.4f))
+        fun SceneDriver.rings() = nodes().filter { it.config.getOrNull(SemanticsProperties.ProgressBarRangeInfo) != null }
+        for (probe in listOf(false, true)) {
+            scene(content = {
+                CompositionLocalProvider(LocalBarProbe provides probe) {
+                    TakeBugReportButton(device("R5CX", 34), running, onClick = {})
+                }
+            }) {
+                if (probe) {
+                    assertTrue(rings().isEmpty(), "a bar's measuring copy runs no ring animation")
+                } else {
+                    assertEquals(1, rings().size, "the shown button has its ring")
+                }
+                assertNotNull(nodes().firstOrNull { "Collecting · 40%" in it.texts() }, "same label either way: ${texts()}")
             }
         }
     }
