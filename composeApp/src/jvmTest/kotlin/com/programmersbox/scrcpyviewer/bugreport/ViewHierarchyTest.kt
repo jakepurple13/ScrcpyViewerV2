@@ -190,6 +190,38 @@ class ViewHierarchyTest {
     }
 
     @Test
+    fun corruptWindowsZipKeepsWhatWasReadAndAddsOneError() = runTest {
+        val good = encode(sample)
+        val windows = zipBytes("34e0ccc com.example/com.example.MainActivity" to good, "1a2b3c4 Second" to good)
+        // The second entry's deflate data starts with 0xFF (block type 3, which does not exist): reading it throws.
+        val second = windows.indexOfHeader(from = 4)
+        val dataAt = second + 30 + "1a2b3c4 Second".length
+        for (i in 0 until 8) windows[dataAt + i] = 0xFF.toByte()
+        BugReportFile.open(report("visible_windows.zip" to windows), dir.resolve("cache")).use { f ->
+            val dumps = readVisibleWindows(f)
+            assertEquals(listOf("34e0ccc com.example/com.example.MainActivity", "visible_windows.zip"), dumps.map { it.name })
+            assertEquals("android.widget.FrameLayout", dumps[0].root?.className)
+            assertEquals(good.size, dumps[0].bytes)
+            assertNull(dumps[1].root)
+            assertTrue(!dumps[1].error.isNullOrBlank())
+        }
+    }
+
+    @Test
+    fun readsAtMost64Windows() = runTest {
+        val windows = zipBytes(*Array(70) { "w$it Window$it" to ByteArray(0) })
+        BugReportFile.open(report("visible_windows.zip" to windows), dir.resolve("cache")).use { f ->
+            val dumps = readVisibleWindows(f)
+            assertEquals(64, dumps.size)
+            assertEquals("w63 Window63", dumps.last().name)
+        }
+    }
+
+    /** The offset of the first zip local file header (`PK\u0003\u0004`) at or after [from]. */
+    private fun ByteArray.indexOfHeader(from: Int): Int =
+        (from until size - 3).first { this[it] == 'P'.code.toByte() && this[it + 1] == 'K'.code.toByte() && this[it + 2] == 3.toByte() && this[it + 3] == 4.toByte() }
+
+    @Test
     fun noVisibleWindowsGivesEmptyList() = runTest {
         BugReportFile.open(report(), dir.resolve("cache")).use { f -> assertEquals(emptyList(), readVisibleWindows(f)) }
     }

@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.bugreport
 
+import java.io.IOException
 import java.nio.BufferUnderflowException
 import java.nio.ByteBuffer
 import java.util.zip.ZipFile
@@ -19,12 +20,17 @@ data class ViewNode(
     val children: List<ViewNode>,
 )
 
-/** One window of `visible_windows.zip`: [name] is its entry name; [root] is null when it could not be read, with [error]. */
-data class WindowDump(val name: String, val root: ViewNode?, val error: String?)
+/**
+ * One window of `visible_windows.zip`: [name] is its entry name; [root] is null when it could not be read, with [error].
+ * [bytes] is the dump's size (0 when empty or unknown; past the 16 MB cap, the cap plus one).
+ */
+data class WindowDump(val name: String, val root: ViewNode?, val error: String?, val bytes: Int = 0)
 
 private const val MAX_DEPTH = 200
 private const val MAX_MAPS = 50_000
 private const val MAX_WINDOW_BYTES = 16 * 1024 * 1024
+private const val MAX_WINDOWS = 64
+private const val VISIBLE_WINDOWS = "visible_windows.zip"
 
 /**
  * Decodes a view tree written by Android's `ViewHierarchyEncoder` (what `ViewDebug.dumpEncoded` writes for each
@@ -57,28 +63,41 @@ fun decodeViewHierarchy(bytes: ByteArray): ViewNode {
     return root.copy(properties = topProps.associate { (id, v) -> names.nameOf(id) to v.text() } + root.properties)
 }
 
-/** Reads every window in the report's `visible_windows.zip`, in zip order; empty when the report has none. */
+/**
+ * Reads the windows in the report's `visible_windows.zip`, in zip order, at most 64; empty when the report has none.
+ * A corrupt `visible_windows.zip` never throws: the windows read before the damage are kept, then one [WindowDump]
+ * named `visible_windows.zip` carries the error.
+ */
 fun readVisibleWindows(file: BugReportFile): List<WindowDump> {
-    val entryName = file.items.firstOrNull { it.name == "visible_windows.zip" }?.name
-        ?: file.items.firstOrNull { it.name.endsWith("/visible_windows.zip") }?.name
+    val entryName = file.items.firstOrNull { it.name == VISIBLE_WINDOWS }?.name
+        ?: file.items.firstOrNull { it.name.endsWith("/$VISIBLE_WINDOWS") }?.name
         ?: return emptyList()
-    return ZipFile(file.zipPath.toFile()).use { zip ->
-        val entry = zip.getEntry(entryName) ?: return emptyList()
-        ZipInputStream(zip.getInputStream(entry).buffered()).use { windows ->
-            generateSequence { windows.nextEntry }.filterNot { it.isDirectory }.map { e ->
-                val bytes = windows.readNBytes(MAX_WINDOW_BYTES + 1)
-                when {
-                    bytes.isEmpty() -> WindowDump(e.name, null, "Empty window dump")
-                    bytes.size > MAX_WINDOW_BYTES -> WindowDump(e.name, null, "Window dump too large")
-                    else -> try {
-                        WindowDump(e.name, decodeViewHierarchy(bytes), null)
-                    } catch (ex: IllegalArgumentException) {
-                        WindowDump(e.name, null, ex.message ?: "Unreadable window dump")
+    val dumps = mutableListOf<WindowDump>()
+    try {
+        ZipFile(file.zipPath.toFile()).use { zip ->
+            val entry = zip.getEntry(entryName) ?: return emptyList()
+            ZipInputStream(zip.getInputStream(entry).buffered()).use { windows ->
+                while (dumps.size < MAX_WINDOWS) {
+                    val e = windows.nextEntry ?: break
+                    if (e.isDirectory) continue
+                    val bytes = windows.readNBytes(MAX_WINDOW_BYTES + 1)
+                    dumps += when {
+                        bytes.isEmpty() -> WindowDump(e.name, null, "Empty window dump")
+                        bytes.size > MAX_WINDOW_BYTES -> WindowDump(e.name, null, "Window dump too large", bytes.size)
+                        else -> try {
+                            WindowDump(e.name, decodeViewHierarchy(bytes), null, bytes.size)
+                        } catch (ex: IllegalArgumentException) {
+                            WindowDump(e.name, null, ex.message ?: "Unreadable window dump", bytes.size)
+                        }
                     }
                 }
-            }.toList()
+            }
         }
+    } catch (e: IOException) {
+        // A ZipException is an IOException too.
+        dumps += WindowDump(VISIBLE_WINDOWS, null, e.message ?: "Unreadable $VISIBLE_WINDOWS")
     }
+    return dumps
 }
 
 private sealed interface Encoded {

@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.bugreport
 
+import com.programmersbox.scrcpyviewer.bugreport.sections.RunningData
 import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineData
 import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineEvent
 import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineLane
@@ -143,6 +144,23 @@ class ReportSearchTest {
     fun propertiesCountKeysAndValues() = runTest {
         assertEquals(1, counts("sdk")[ReportSection.Properties])
         assertEquals(1, counts("A156")[ReportSection.Properties])
+    }
+
+    @Test
+    fun runningCountsFactsAndWindowNames() = runTest {
+        assertEquals(0, counts("launcher")[ReportSection.Running], "no running data given")
+        val running = RunningData(
+            "com.gabb.launcherphone", "app.lawnchair.LawnchairLauncher", 9, true, 3,
+            listOf(
+                WindowDump("d7780d0 com.gabb.launcherphone/app.lawnchair.LawnchairLauncher", null, "Empty window dump"),
+                WindowDump("c96de9d com.android.systemui.ImageWallpaper", null, "Empty window dump"),
+            ),
+        )
+        BugReportFile.open(zip(), dir.resolve("cache")).use { f ->
+            val c = searchCounts(f, null, "LAUNCHER", running = running).toList().toMap()
+            assertEquals(3, c[ReportSection.Running], "the package, the activity and one window name, ignoring case")
+            assertEquals(1, runningMatches(running, "wallpaper"))
+        }
     }
 
     @Test

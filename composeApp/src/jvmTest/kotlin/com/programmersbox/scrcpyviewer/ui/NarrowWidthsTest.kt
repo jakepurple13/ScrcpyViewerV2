@@ -656,6 +656,55 @@ class NarrowWidthsTest {
         }
     }
 
+    // Bug report window on What was running: the window card inside at every width; clicking it shows its views.
+
+    @Test
+    fun `Report window - What was running window tree at every window width`() {
+        val leaf = com.programmersbox.scrcpyviewer.bugreport.ViewNode(
+            "android.widget.TextView", "id/title", 100, 40, "visible", mapOf("text:mText" to "Hello"), emptyList(),
+        )
+        val root = com.programmersbox.scrcpyviewer.bugreport.ViewNode(
+            "com.android.internal.policy.DecorView", null, 720, 1560, "visible", mapOf("drawing:alpha" to "1.0"), listOf(leaf),
+        )
+        val data = com.programmersbox.scrcpyviewer.bugreport.sections.RunningData(
+            "com.gabb.launcherphone", "app.lawnchair.LawnchairLauncher", 9, true, 0,
+            listOf(com.programmersbox.scrcpyviewer.bugreport.WindowDump("d7780d0 com.gabb.launcherphone/app.lawnchair.LawnchairLauncher", root, null, 4_096)),
+        )
+        for (window in windows) onEdt {
+            val info = object : WindowInfo {
+                override val isWindowFocused = true
+                override val containerSize get() = IntSize(window, 700)
+            }
+            val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                        Surface {
+                            Box(Modifier.width(window.dp).height(700.dp)) {
+                                com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindowContent(
+                                    source = com.programmersbox.scrcpyviewer.bugreport.ReportSource.Imported,
+                                    fileName = "bugreport-a15xus-UP1A.231005.007-2026-11-30-11-42-07.zip",
+                                    selected = com.programmersbox.scrcpyviewer.bugreport.ReportSection.Running,
+                                    onSelect = {}, crashBadge = 0, counts = emptyMap(),
+                                    search = "", onSearch = {}, onEnter = {}, menu = emptyList(),
+                                ) {
+                                    com.programmersbox.scrcpyviewer.ui.bugreport.sections.RunningScreen(data)
+                                }
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                check(d, "LawnchairLauncher", window, "What was running at $window")
+                d.clickText("LawnchairLauncher", window)
+                check(d, "TextView", window, "What was running tree at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
     // Bug report raw text window: its own window; Open in default app at every width, the jump list folding to a menu.
 
     @Test

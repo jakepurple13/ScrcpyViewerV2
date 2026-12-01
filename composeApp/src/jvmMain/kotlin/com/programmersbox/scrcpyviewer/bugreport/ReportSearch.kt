@@ -1,6 +1,7 @@
 package com.programmersbox.scrcpyviewer.bugreport
 
 import com.programmersbox.scrcpyviewer.bugreport.sections.CrashEvent
+import com.programmersbox.scrcpyviewer.bugreport.sections.RunningData
 import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineData
 import com.programmersbox.scrcpyviewer.bugreport.sections.readCrashes
 import com.programmersbox.scrcpyviewer.bugreport.sections.readOverview
@@ -26,6 +27,8 @@ import java.time.LocalDate
  * properties, files, All services entries, and lines of the dumpsys text behind the other sections. Logcat counts
  * [log]'s entries when it is built, else the lines of the log sections.
  * Timeline counts [timeline]'s matching events ([timelineMatches]), 0 without one: it is built once, by the caller.
+ * What was running counts [running]'s matching facts and window names ([runningMatches]), 0 without it: its windows
+ * are decoded once, by the caller.
  * [crashes], when already parsed, saves reading the crash log again. A section that fails to read counts 0 and the
  * rest go on. Runs on the IO dispatcher and stops with its collector; an empty query emits nothing.
  */
@@ -35,6 +38,7 @@ fun searchCounts(
     query: String,
     crashes: List<CrashEvent>? = null,
     timeline: TimelineData? = null,
+    running: RunningData? = null,
 ): Flow<Pair<ReportSection, Int>> = flow {
     if (query.isEmpty()) return@flow
     val job = currentCoroutineContext().job
@@ -56,6 +60,7 @@ fun searchCounts(
                 ReportSection.Crashes -> (crashes ?: readCrashes(file, file.header.takenAt?.year ?: LocalDate.now().year))
                     .count { e -> e.pkg.has(query) || e.message.has(query) || e.trace.any { it.has(query) } }
                 ReportSection.Timeline -> timeline?.let { timelineMatches(it, query) } ?: 0
+                ReportSection.Running -> running?.let { runningMatches(it, query) } ?: 0
                 ReportSection.Logcat -> log?.filter(LogcatQuery.parse(""), null, query)?.size
                     ?: LOG_SECTIONS.mapNotNull(file::section).sumOf { countLines(file, it, query, job, lineCounts) }
                 ReportSection.Properties -> props.count { (k, v) -> k.has(query) || v.has(query) }
@@ -79,6 +84,14 @@ private fun String.has(query: String) = contains(query, ignoreCase = true)
 /** The Timeline rows a search for [query] matches: events whose title or detail holds it (ignoring case). */
 fun timelineMatches(timeline: TimelineData, query: String): Int =
     timeline.events.count { it.title.has(query) || it.detail.has(query) }
+
+/**
+ * The What was running rows a search for [query] matches (ignoring case): the focused app and activity facts, and
+ * each window whose entry name holds it.
+ */
+fun runningMatches(running: RunningData, query: String): Int =
+    listOfNotNull(running.focusedPackage, running.activity).count { it.has(query) } +
+        running.windows.count { it.name.has(query) }
 
 private val LOG_SECTIONS = listOf("SYSTEM LOG", "EVENT LOG", "RADIO LOG")
 
