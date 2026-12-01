@@ -83,19 +83,20 @@ class TimelineSceneTest {
     private fun scene(
         width: Int,
         data: TimelineData? = this.data,
+        height: Int = 700,
         onOpenCrash: (CrashEvent) -> Unit = {},
         reduceMotion: Boolean = true,
         block: SceneDriver.() -> Unit,
     ) = onEdt {
         val info = object : WindowInfo {
             override val isWindowFocused = true
-            override val containerSize get() = IntSize(width, 700)
+            override val containerSize get() = IntSize(width, height)
         }
-        val d = SceneDriver(ImageComposeScene(width, 700, Density(1f)) {
+        val d = SceneDriver(ImageComposeScene(width, height, Density(1f)) {
             ScrcpyViewerTheme(ThemeMode.Light) {
                 CompositionLocalProvider(LocalReduceMotion provides reduceMotion, LocalWindowInfo provides info) {
                     Surface {
-                        Box(Modifier.width(width.dp).height(700.dp)) {
+                        Box(Modifier.width(width.dp).height(height.dp)) {
                             ReportWindowContent(
                                 source = ReportSource.FromDevice,
                                 fileName = "bugreport.zip",
@@ -198,6 +199,44 @@ class TimelineSceneTest {
             assertEquals("Report taken", rowTitles().firstOrNull(), "$w: the newest event first")
             assertTrue(text("7 of 7 events").isNotEmpty(), "$w: the list header")
             assertTextsFit(w)
+        }
+    }
+
+    /** [data] with many events, so the list scrolls. */
+    private val long = data.copy(
+        events = (data.events + (1..60).map {
+            TimelineEvent(ms(at(3, 0)) + it * 30_000L, TimelineLane.Battery, "Extra $it", "")
+        }).sortedBy { it.atMillis },
+    )
+
+    private fun SceneDriver.scrollListBy(px: Float) {
+        list().config[SemanticsActions.ScrollBy].action!!.invoke(0f, px)
+        frames(30)
+    }
+
+    @Test
+    fun stripStaysPinnedWhileListScrolls() {
+        for (w in widths) scene(w, data = long) {
+            assertTrue(text("Report taken").isNotEmpty(), "$w: first row to start")
+            scrollListBy(600f)
+            val first = assertNotNull(strip(), "$w: the strip after a scroll").bounds()
+            scrollListBy(1500f)
+            val strip = assertNotNull(strip(), "$w: the strip far down").bounds()
+            assertTrue(kotlin.math.abs(strip.top - first.top) <= 1f, "$w: same top (${strip.top} vs ${first.top})")
+            assertTrue(strip.top >= 0f && strip.bottom <= 700f, "$w: the strip inside the window ($strip)")
+            assertTrue(text("Report taken").isEmpty(), "$w: the first row scrolled out of view")
+        }
+    }
+
+    @Test
+    fun shortWindowKeepsThreeRowsVisible() {
+        scene(360, height = 400, data = long) {
+            scrollListBy(1500f)
+            val strip = assertNotNull(strip()).bounds()
+            val rows = nodes().filter { n ->
+                n.texts().any { it.startsWith("Extra ") } && n.bounds().top >= strip.bottom && n.bounds().bottom <= 400f
+            }
+            assertTrue(rows.size >= 3, "at least 3 rows below the pinned block (${rows.size}, strip $strip)")
         }
     }
 
