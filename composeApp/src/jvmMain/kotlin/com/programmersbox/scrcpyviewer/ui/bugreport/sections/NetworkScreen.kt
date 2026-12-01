@@ -50,8 +50,17 @@ fun NetworkScreen(data: NetworkData?, modifier: Modifier = Modifier) {
             SubHeading(if (data.events.size > NetworkEventsShown) "Recent events (newest $NetworkEventsShown)" else "Recent events")
         }
         if (events.isEmpty()) item(key = "noEvents") { EmptyLine("No connectivity events in this report") }
-        itemsIndexed(events, key = { i, _ -> "event:$i" }) { i, (time, event) ->
-            TimelineRow(time, event, first = i == 0, last = i == events.lastIndex)
+        // A day divider before the first event of each day, in list order; an unparsable time never starts a day.
+        var day: String? = null
+        val keys = mutableSetOf<String>()
+        events.forEachIndexed { i, (time, event) ->
+            val md = monthDayOf(time)
+            if (md != null && md != day) {
+                day = md
+                val key = "day:$md".let { if (keys.add(it)) it else "$it:$i" }
+                item(key = key) { DayDivider(dayLabel(md), top = i == 0) }
+            }
+            item(key = "event:$i") { TimelineRow(time, event, first = i == 0, last = i == events.lastIndex) }
         }
         item(key = "useHeading") { SubHeading("Data used") }
         if (data.dataUse.isEmpty()) item(key = "noUse") { EmptyLine("No data use in this report") }
@@ -88,6 +97,41 @@ private val ClockTime = Regex("""\d{1,2}:\d{2}:\d{2}""")
 
 /** The clock part of an event time (`11-30 14:03:59.240` to `14:03:59`), so it fits the time column; other forms stay. */
 private fun clockOf(time: String): String = ClockTime.find(time)?.value ?: time
+
+private val MonthDay = Regex("""^(\d{2})-(\d{2})\b""")
+private val Months = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+/** The `MM-dd` an event time starts with, or null when it has no valid date. */
+private fun monthDayOf(time: String): String? {
+    val m = MonthDay.find(time) ?: return null
+    val month = m.groupValues[1].toInt()
+    val day = m.groupValues[2].toInt()
+    return if (month in 1..12 && day in 1..31) m.value else null
+}
+
+/** `11-30` as "Nov 30". */
+private fun dayLabel(md: String): String = "${Months[md.substring(0, 2).toInt() - 1]} ${md.substring(3).toInt()}"
+
+/** A day's label in the time column; the timeline line runs through it, except above the very first event. */
+@Composable
+private fun DayDivider(label: String, top: Boolean) {
+    val scheme = MaterialTheme.colorScheme
+    val line = scheme.outlineVariant
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+        Text(
+            label, Modifier.width(TimeWidth),
+            style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant, maxLines = 1,
+        )
+        Box(
+            Modifier.width(DotColumn).fillMaxHeight().drawBehind {
+                if (top) return@drawBehind
+                val x = size.width / 2
+                val reach = (RowGap / 2).toPx()
+                drawLine(line, Offset(x, -reach), Offset(x, size.height + reach), strokeWidth = LineWidth.toPx())
+            },
+        )
+    }
+}
 
 /**
  * One event: its time, a dot on a vertical line through the row (the line starts at the first dot and ends at the

@@ -388,6 +388,36 @@ class ReportSystemSectionsSceneTest {
     }
 
     @Test
+    fun networkDayDividersSeparateDays() {
+        val two = NetworkData(
+            current = null, privateDns = null,
+            events = listOf(
+                "11-29 23:58:00" to "alpha old day",
+                "11-30 00:02:00" to "bravo new day",
+                "11-30 09:00:00" to "charlie new day",
+                "oddtime" to "delta unparsed",
+            ),
+            dataUse = emptyList(),
+        )
+        for (w in listOf(360, 1000)) scene(w, { NetworkScreen(two) }) {
+            // Newest first: delta (unparsed), charlie (first of Nov 30), bravo, alpha (first of Nov 29).
+            val nov30 = text("Nov 30").single().bounds()
+            val nov29 = text("Nov 29").single().bounds()
+            fun top(label: String) = text(label).single().bounds().top
+            assertTrue(nov30.top > top("delta unparsed"), "$w: Nov 30 below the unparsed row")
+            assertTrue(nov30.bottom <= top("charlie new day") + 1f, "$w: Nov 30 above charlie")
+            assertTrue(nov29.top > top("bravo new day"), "$w: Nov 29 below bravo")
+            assertTrue(nov29.bottom <= top("alpha old day") + 1f, "$w: Nov 29 above alpha")
+            assertTrue(text("oddtime").isNotEmpty(), "$w: the raw time of an unparsed event")
+            for (n in nodes()) {
+                val b = n.bounds()
+                if (n.texts().isEmpty() || b.top > 700) continue
+                assertTrue(b.left >= -0.5f && b.right <= w + 0.5f, "$w: ${n.texts()} inside the window ($b)")
+            }
+        }
+    }
+
+    @Test
     fun kernelWrapButton() {
         val long = "<6>[ 1.0] " + "x".repeat(400)
         val wrap = MemoryLogcatWrap()
