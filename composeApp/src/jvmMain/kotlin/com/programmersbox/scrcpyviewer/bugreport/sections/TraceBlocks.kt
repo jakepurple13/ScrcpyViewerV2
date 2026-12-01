@@ -4,7 +4,8 @@ enum class FrameKind { Own, Lock, Other }
 
 /**
  * One part of a crash trace. [header] is the exception class (crash), the signal line (native) or empty (ANR, whose
- * [label] is already the thread line). [message] is what follows the first ": " of an exception line, else null.
+ * [label] is already the thread line): the renderer skips an empty header. [message] is what follows the first ": "
+ * of an exception line, the ANR subject for an ANR, else null.
  */
 data class TraceBlock(val label: String, val header: String, val message: String?, val frames: List<String>)
 
@@ -17,14 +18,14 @@ sealed interface FramePiece {
 
 private val signalLine = Regex("""^signal \d+ \(.*""")
 
-/** Splits [e]'s trace into blocks. Frames come back trimmed (logcat traces are tab-indented). */
+/** Splits [e]'s trace into blocks. An ANR block has an empty header and the ANR subject as its message. Frames come back trimmed (logcat traces are tab-indented). */
 fun traceBlocks(e: CrashEvent): List<TraceBlock> {
     val lines = e.trace.map { it.trim() }.filter { it.isNotEmpty() }
     return when (e.type) {
         CrashType.Crash -> crashBlocks(e, lines)
         CrashType.Anr -> {
             val thread = lines.firstOrNull()?.takeIf { it.startsWith("\"") }
-            listOf(TraceBlock(thread ?: "Main thread", "", null, if (thread != null) lines.drop(1) else lines))
+            listOf(TraceBlock(thread ?: "Main thread", "", e.message, if (thread != null) lines.drop(1) else lines))
         }
         CrashType.Native -> {
             // Tombstone traces hold only the backtrace; the signal line then lives in the event message.

@@ -64,6 +64,8 @@ class TraceBlocksTest {
         val line = "\"main\" prio=5 tid=1 Blocked"
         val b = traceBlocks(ev(CrashType.Anr, listOf(line, "  $own"))).single()
         assertEquals(line, b.label)
+        assertEquals("", b.header)
+        assertEquals("boom", b.message)
         assertEquals(listOf(own), b.frames)
         val c = traceBlocks(ev(CrashType.Anr, listOf("  $own"), message = "Input timed out")).single()
         assertEquals("Main thread", c.label)
