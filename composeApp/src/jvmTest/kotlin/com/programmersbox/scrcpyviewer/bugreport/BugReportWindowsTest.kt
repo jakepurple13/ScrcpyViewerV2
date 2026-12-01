@@ -95,6 +95,49 @@ class BugReportWindowsTest {
         assertTrue(keptFolder.resolve("bugreport-x.txt").toFile().exists(), "Recent's cache stays")
     }
 
+    private fun cacheFolder(cache: Path, zip: Path): Path =
+        cache.resolve(BugReportFile.cacheKey(zip)).also { it.toFile().mkdirs(); it.resolve("bugreport-x.txt").writeText("text") }
+
+    @Test
+    fun startKeepsTheCachesOfOnlyTheTwoNewestRecentReports() = runBlocking<Unit> {
+        val zips = (1..4).map { report("c$it.zip").toAbsolutePath().normalize() }
+        // Newest first: c4, c3, c2, c1.
+        settings.update { it.copy(recentBugReports = zips.reversed().map(Path::toString)) }
+        val cache = dir.resolve("cache")
+        val folders = zips.map { cacheFolder(cache, it) }
+        BugReportWindows(settings, finished, scope, cacheDir = cache)
+        withTimeout(5_000) { while (folders[0].toFile().exists() || folders[1].toFile().exists()) kotlinx.coroutines.delay(10) }
+        assertTrue(folders[3].toFile().exists(), "the newest stays")
+        assertTrue(folders[2].toFile().exists(), "the second newest stays")
+    }
+
+    @Test
+    fun closingAWindowPrunesToOpenWindowsAndTwoMore() = runBlocking<Unit> {
+        val cache = dir.resolve("cache")
+        val w = BugReportWindows(settings, finished, scope, cacheDir = cache)
+        val zips = (1..4).map { report("o$it.zip").toAbsolutePath().normalize() }
+        zips.forEach { w.open(it) }
+        w.open.await { it.size == 4 }
+        val folders = zips.map { cacheFolder(cache, it) }
+        // Recent is o4, o3, o2, o1. Closing o1, o2, o3 leaves o4 open and those three closed: the two newest stay.
+        w.close(zips[0])
+        w.close(zips[1])
+        w.close(zips[2])
+        withTimeout(5_000) { while (folders[0].toFile().exists()) kotlinx.coroutines.delay(10) }
+        kotlinx.coroutines.delay(200)
+        assertTrue(folders[1].toFile().exists(), "o2 is among the two newest closed")
+        assertTrue(folders[2].toFile().exists(), "o3 is among the two newest closed")
+        assertTrue(folders[3].toFile().exists(), "o4's window is open")
+    }
+
+    @Test
+    fun cacheKeepIsOpenWindowsPlusTwoNewestOthers() {
+        val p = (1..5).map { Path.of("/r/$it.zip") }
+        assertEquals(listOf(p[4], p[0], p[1]), reportCacheKeep(recent = p, open = listOf(p[4])))
+        assertEquals(listOf(p[0], p[1], p[2], p[3]), reportCacheKeep(recent = p, open = listOf(p[0], p[1])))
+        assertEquals(listOf(p[3]), reportCacheKeep(recent = emptyList(), open = listOf(p[3])))
+    }
+
     @Test
     fun missingFilesDropOutOfRecentOnLoad() {
         val kept = report("kept.zip")

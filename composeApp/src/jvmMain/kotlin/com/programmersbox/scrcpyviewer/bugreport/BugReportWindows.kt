@@ -96,7 +96,7 @@ class BugReportWindows internal constructor(
     finished: Flow<BugReportJob>,
     private val scope: CoroutineScope,
     private val validate: suspend (Path) -> Unit = ::checkBugReport,
-    cacheDir: Path? = null,
+    private val cacheDir: Path? = null,
     private val telemetry: Telemetry = Telemetry.Noop,
 ) {
     constructor(
@@ -145,10 +145,7 @@ class BugReportWindows internal constructor(
     val errors: SharedFlow<String> = _errors.asSharedFlow()
 
     init {
-        // Cached report text is big (one extracted main file per report): keep only what Recent or an open window uses.
-        if (cacheDir != null) {
-            scope.launch(Dispatchers.IO) { pruneReportCache(cacheDir) { _recent.value + _open.value.map { it.zip } } }
-        }
+        pruneCache()
         scope.launch { for (request in requests) handle(request) }
         // Undispatched: subscribed before this returns, so a job that finishes right after is not missed.
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -206,13 +203,24 @@ class BugReportWindows internal constructor(
         _open.update { it + request.copy(cascade = nextCascade++) }
     }
 
-    /** Its window closed: the report and its raw windows leave the lists. */
+    /** Its window closed: the report and its raw windows leave the lists, and the cache is pruned ([pruneCache]). */
     fun close(zip: Path) {
         val key = zip.toAbsolutePath().normalize()
         _open.update { list -> list.filterNot { it.zip == key } }
         _raw.update { list -> list.filterNot { it.zip == key } }
         // Not `it - key`: a Path is an Iterable of its parts, so that would remove the parts.
         _loaded.update { map -> map.filterKeys { it != key } }
+        pruneCache()
+    }
+
+    /**
+     * Cached report text is big (one extracted main file per report, up to ~180 MB): keeps the folders of open windows
+     * and of the [CACHED_CLOSED_REPORTS] newest other Recent reports ([reportCacheKeep]), and deletes the rest. Runs
+     * at start and each time a window closes.
+     */
+    private fun pruneCache() {
+        val dir = cacheDir ?: return
+        scope.launch(Dispatchers.IO) { pruneReportCache(dir) { reportCacheKeep(_recent.value, _open.value.map { it.zip }) } }
     }
 
     /** [zip]'s window has opened its report: its raw text windows read [report]. Ignored once the window has closed. */
@@ -271,7 +279,7 @@ suspend fun checkBugReport(zip: Path) = withContext(Dispatchers.IO) {
 }
 
 /**
- * Deletes every folder in [cacheDir] that isn't the cache of one of [keep] (open reports and Recent), with what it
+ * Deletes every folder in [cacheDir] that isn't the cache of one of [keep] ([reportCacheKeep]), with what it
  * holds. [keep] is read after listing, so a report opened meanwhile (in Recent before its file opens) keeps its
  * folder. Failures are skipped: a locked folder is tried again next launch.
  */
@@ -281,3 +289,10 @@ internal fun pruneReportCache(cacheDir: Path, keep: () -> Collection<Path>) {
     val kept = keep().mapNotNull { runCatching { BugReportFile.cacheKey(it) }.getOrNull() }.toSet()
     entries.filter { it.fileName.toString() !in kept }.forEach { runCatching { it.toFile().deleteRecursively() } }
 }
+
+/** Closed reports whose extracted text stays cached, the newest in Recent; each can be up to ~180 MB. */
+const val CACHED_CLOSED_REPORTS = 2
+
+/** The reports whose cache folders stay: every [open] window's, then the [CACHED_CLOSED_REPORTS] newest other [recent]. */
+internal fun reportCacheKeep(recent: List<Path>, open: List<Path>): List<Path> =
+    open + recent.filterNot { it in open }.take(CACHED_CLOSED_REPORTS)
