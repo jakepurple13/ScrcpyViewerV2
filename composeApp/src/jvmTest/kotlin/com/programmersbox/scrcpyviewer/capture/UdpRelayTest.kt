@@ -155,6 +155,20 @@ class UdpRelayTest {
     }
 
     @Test
+    fun aQuickReplyIsReportedWhileTheFlowIsStillOpen() {
+        // The reply comes well within the report interval of the request: it must still show without waiting for the
+        // destination to close (60 s idle).
+        val (port, _) = udpServer()
+        val app = open(router())
+        app.send(dst(port), "ping".toByteArray())
+        assertContentEquals("ping".toByteArray(), app.receive()!!.data)
+        val e = waitForExchange("the reply's counts") { it.kind == Kind.Udp && it.udp?.packetsDown == 1L }
+        assertEquals(UdpStats(packetsUp = 1, packetsDown = 1, dropped = 0), e.udp)
+        assertEquals(null, e.timing.totalMs, "still open")
+        app.socket.close()
+    }
+
+    @Test
     fun aNameDestinationIsResolvedOnceAndRepliesCarryTheName() {
         val (port, _) = udpServer()
         val lookups = AtomicInteger()

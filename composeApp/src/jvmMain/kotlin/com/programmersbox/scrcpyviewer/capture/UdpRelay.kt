@@ -15,7 +15,10 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.nio.ByteBuffer
 import java.nio.channels.DatagramChannel
+import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 // ---- hev's UDP-in-TCP frames ----
@@ -128,6 +131,11 @@ private const val MaxPendingDns = 256
 
 /** Least time between two updates of a busy UDP exchange; the last state is always reported when it ends. */
 private const val UdpReportMs = 250L
+
+/** Sends the throttled last update of a UDP exchange once [UdpReportMs] is over; one daemon thread for every flow. */
+private val udpReportTimer: ScheduledExecutorService by lazy {
+    Executors.newSingleThreadScheduledExecutor { Thread(it, "udp-report").apply { isDaemon = true } }
+}
 
 private const val NO_DNS_ANSWER = "No answer"
 
@@ -251,7 +259,11 @@ internal class UdpRelay(
             private var bytesUp = 0L
             private var bytesDown = 0L
             private var dropped = 0L
+            @Volatile
             private var lastReport = 0L
+
+            /** True while a throttled [report] waits on [udpReportTimer]. */
+            private val reportPending = AtomicBoolean(false)
             private var firstDown = true
             private val pending = LinkedHashMap<Int, ExchangeRecorder>()
 
@@ -469,7 +481,18 @@ internal class UdpRelay(
             private fun report(force: Boolean) {
                 val r = synchronized(this) { rec } ?: return
                 val now = System.nanoTime() / 1_000_000
-                if (!force && now - lastReport < UdpReportMs) return
+                val wait = UdpReportMs - (now - lastReport)
+                if (!force && wait > 0) {
+                    // Throttled: the latest counts still go out once the interval is over, so a reply that came
+                    // right after its request doesn't wait for the destination to close.
+                    if (reportPending.compareAndSet(false, true)) {
+                        udpReportTimer.schedule({
+                            reportPending.set(false)
+                            if (!closed.get()) report(force = true)
+                        }, wait, TimeUnit.MILLISECONDS)
+                    }
+                    return
+                }
                 lastReport = now
                 r.update(::stats)
             }
