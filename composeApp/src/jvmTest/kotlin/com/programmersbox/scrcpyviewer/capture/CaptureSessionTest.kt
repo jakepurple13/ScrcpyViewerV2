@@ -35,6 +35,7 @@ import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -116,6 +117,7 @@ class CaptureSessionTest {
         adbSetupMs: Long = 10_000,
         blockQuic: () -> Boolean = { true },
         ipv6Upstream: () -> Boolean = { false },
+        debounceMs: Long = 500,
     ): CaptureSession {
         val runner = FakeShell(log) { cmd ->
             when {
@@ -135,6 +137,7 @@ class CaptureSessionTest {
             adbSetupMs = adbSetupMs,
             blockQuic = blockQuic,
             ipv6Upstream = ipv6Upstream,
+            debounceMs = debounceMs,
             // The test origins listen on loopback.
             upstreamPolicy = UpstreamPolicy.AllowAll,
         ).also { closers += AutoCloseable { runBlocking { it.stop() } } }
@@ -694,5 +697,43 @@ class CaptureSessionTest {
         assertTrue(session.tunnelAvailable.value)
         companion.send(ControlMessage.Status("Watching", listOf("com.android.chrome"), emptyMap(), tunnelAvailable = false))
         waitFor("tunnel unavailable") { !session.tunnelAvailable.value }
+    }
+
+    @Test
+    fun aModeSwitchDuringSetupWaitsForTheFirstStart() {
+        val companion = FakeCompanion()
+        lateinit var session: CaptureSession
+        // The switch lands after the control socket is up but before setup sends its Start; its debounce fires at once.
+        session = session(companion, debounceMs = 0, blockQuic = {
+            session.setMode(CaptureMode.All)
+            Thread.sleep(300)
+            false
+        })
+        runBlocking { session.start(setOf("com.android.chrome"), "Mac") }
+        session.awaitState { it is SessionState.Watching }
+        Thread.sleep(300)
+        val starts = companion.received.filterIsInstance<ControlMessage.Start>()
+        assertEquals(1, starts.size, "one Start: $starts")
+        assertEquals(CaptureMode.All, starts.single().mode)
+        assertEquals(false, starts.single().blockQuic, "the Start carries this run's settings")
+    }
+
+    @Test
+    fun anAllAppsStartOnAPhoneWithoutTheTunnelFallsBackToPickedApps() {
+        val companion = FakeCompanion(onStart = { s ->
+            if (s.mode == CaptureMode.All) {
+                ControlMessage.Status("Error", s.packages, emptyMap(), tunnelAvailable = false)
+            } else {
+                ControlMessage.Status("Watching", s.packages, emptyMap(), tunnelAvailable = false)
+            }
+        })
+        val session = session(companion)
+        runBlocking { session.start(setOf("com.android.chrome"), "Mac", RootAccess.None, CaptureMode.All) }
+        session.awaitState { it is SessionState.Watching }
+        assertFalse(session.tunnelAvailable.value)
+        val starts = companion.received.filterIsInstance<ControlMessage.Start>()
+        assertEquals(listOf(CaptureMode.All, CaptureMode.Picked), starts.map { it.mode })
+        assertEquals(listOf("com.android.chrome"), starts.last().packages)
+        assertEquals(starts.first().token, starts.last().token, "the same run keeps its token")
     }
 }

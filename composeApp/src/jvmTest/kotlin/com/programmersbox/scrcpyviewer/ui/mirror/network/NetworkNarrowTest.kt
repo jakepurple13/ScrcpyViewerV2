@@ -158,4 +158,37 @@ class NetworkNarrowTest {
             }
         }
     }
+
+    @Test
+    fun `All apps keeps the app filter, its checklist and the kinds inside the window at every width`() {
+        for (w in windows) onEdt {
+            val r = NetRig().watching()
+            try {
+                r.controller.requestMode(com.programmersbox.scrcpyviewer.capture.protocol.CaptureMode.All)
+                r.controller.confirmWholePhone()
+                r.advance()
+                r.capture.onExchange(exchange(20, 10_002, url = "https://news.example.com/item?id=1"))
+                r.advance()
+                r.controller.sheet.appFilter = setOf(CHROME.packageName, NOTES.packageName)
+                val d = netScene(r, w)
+                d.settle(r)
+                d.assertShown("Whole phone", w, "bar at $w")
+                d.assertShown("Apps", w, "filter at $w")
+                d.assertShown("Remove Chrome", w, "chips at $w")
+                d.assertShown("Save all as HAR", w, "bar at $w")
+                d.assertShown("Chrome", w, "App column at $w")
+                if (w >= 460) d.assertShown("APP", w, "App column at $w")
+                if (w >= 640) d.assertShown("MQTT", w, "kind chips at $w") else d.assertShown("All", w, "kind menu at $w")
+                d.assertNoShortTexts("All apps at $w")
+                d.click("Apps")
+                d.settle(r)
+                d.assertShown("Select all", w, "checklist at $w")
+                d.assertShown("SYSTEM AND BACKGROUND", w, "checklist at $w")
+                d.assertNoShortTexts("checklist at $w")
+                d.scene.close()
+            } finally {
+                r.close()
+            }
+        }
+    }
 }

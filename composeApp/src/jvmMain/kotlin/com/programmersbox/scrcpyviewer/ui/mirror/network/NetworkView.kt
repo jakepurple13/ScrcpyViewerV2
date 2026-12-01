@@ -10,12 +10,10 @@ import com.programmersbox.scrcpyviewer.apps.DeviceApp
 import com.programmersbox.scrcpyviewer.capture.Exchange
 import com.programmersbox.scrcpyviewer.capture.Kind
 
-/** The filter chips over the request list. */
-enum class NetFilter { All, Http, WebSocket, Errors }
-
 /**
  * The traffic-kind chips (full tunnel): any combination of them, or [All] alone. [Http] covers encrypted tunnels too;
- * [Errors] is a failed exchange or an HTTP status of 400 and up.
+ * [Errors] is a failed exchange (a DNS query that got no answer too), an HTTP status of 400 and up, or a DNS answer
+ * other than NOERROR (NXDOMAIN, SERVFAIL, ...).
  */
 enum class KindChip { All, Http, Ws, Mqtt, Dns, Tcp, Udp, Errors }
 
@@ -28,7 +26,7 @@ fun KindChip.matches(e: Exchange): Boolean = when (this) {
     KindChip.Dns -> e.kind == Kind.Dns
     KindChip.Tcp -> e.kind == Kind.Tcp
     KindChip.Udp -> e.kind == Kind.Udp
-    KindChip.Errors -> e.error != null || (e.status ?: 0) >= 400
+    KindChip.Errors -> e.error != null || (e.status ?: 0) >= 400 || (e.dns?.rcode ?: 0) != 0
 }
 
 /** Whether [e] shows under these chips: any of them matches. */
@@ -65,14 +63,6 @@ fun tabsFor(e: Exchange): List<DetailTab> = when (e.kind) {
         add(DetailTab.Response)
         add(DetailTab.Timing)
     }
-}
-
-/** Whether [e] shows under [filter]. HTTP covers encrypted tunnels too: everything that is not a websocket. */
-fun NetFilter.matches(e: Exchange): Boolean = when (this) {
-    NetFilter.All -> true
-    NetFilter.Http -> e.kind != Kind.WebSocket
-    NetFilter.WebSocket -> e.kind == Kind.WebSocket
-    NetFilter.Errors -> e.error != null || (e.status ?: 0) >= 400
 }
 
 private fun Exchange.matchesQuery(q: String): Boolean =
@@ -135,7 +125,6 @@ class NetworkView(val id: Int) {
         }
     }
 
-    var filter by mutableStateOf(NetFilter.All)
     var query by mutableStateOf("")
 
     var paused: Boolean
@@ -158,12 +147,11 @@ class NetworkView(val id: Int) {
     var appRows by mutableStateOf<List<Exchange>>(emptyList())
         internal set
 
-    /** [appRows] narrowed by [filter], [kinds] and [query]. */
+    /** [appRows] narrowed by [kinds] and [query]. */
     val rows: List<Exchange> by derivedStateOf {
-        val f = filter
         val k = kinds
         val q = query
-        appRows.filter { f.matches(it) && k.matches(it) && it.matchesQuery(q) }
+        appRows.filter { k.matches(it) && it.matchesQuery(q) }
     }
 
     /** How many of [appRows] (narrowed by [query]) each kind chip would show. */
@@ -177,18 +165,10 @@ class NetworkView(val id: Int) {
         KindChip.entries.associateWith { counts[it.ordinal] }
     }
 
-    /** How many of [appRows] (narrowed by [query]) each filter chip would show. */
-    val counts: Map<NetFilter, Int> by derivedStateOf {
-        val q = query
-        val queried = appRows.filter { it.matchesQuery(q) }
-        NetFilter.entries.associateWith { f -> queried.count { f.matches(it) } }
-    }
-
-    /** Takes [other]'s app, filter, query, pause, selection and rows, without running the change hooks. */
+    /** Takes [other]'s app, kinds, app filter, query, pause, selection and rows, without running the change hooks. */
     internal fun copyFrom(other: NetworkView) {
         appState = other.appState
         pausedState = other.pausedState
-        filter = other.filter
         kindsState = other.kindsState
         appFilterState = other.appFilterState
         query = other.query
@@ -201,7 +181,6 @@ class NetworkView(val id: Int) {
     internal fun reset() {
         appState = null
         pausedState = false
-        filter = NetFilter.All
         kindsState = setOf(KindChip.All)
         appFilterState = emptySet()
         query = ""

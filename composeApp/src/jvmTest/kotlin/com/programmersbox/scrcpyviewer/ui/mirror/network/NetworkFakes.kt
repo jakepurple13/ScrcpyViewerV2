@@ -50,9 +50,14 @@ internal class FakeCapture(val onExchange: (Exchange) -> Unit) : CaptureControl 
     /** When true, [stop] never returns (a phone that stopped answering). */
     @Volatile var hangStop = false
 
+    /** When set, [start] waits on it before the phone answers (a slow setup). */
+    @Volatile var startGate: CompletableDeferred<Unit>? = null
+
     override suspend fun start(packages: Set<String>, computerName: String, root: RootAccess, mode: CaptureMode) {
         starts += Triple(packages, computerName, root)
         startModes += mode
+        startGate?.await()
+        events += "start:$mode"
         state.value = SessionState.Watching(packages)
     }
 
@@ -62,6 +67,7 @@ internal class FakeCapture(val onExchange: (Exchange) -> Unit) : CaptureControl 
 
     override fun setMode(mode: CaptureMode) {
         modeSets += mode
+        events += "mode:$mode"
     }
 
     @Volatile var passThroughForgets = 0

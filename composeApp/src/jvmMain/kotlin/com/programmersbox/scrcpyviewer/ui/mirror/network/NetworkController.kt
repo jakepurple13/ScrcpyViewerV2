@@ -411,6 +411,15 @@ class NetworkController(
         }.sortedWith(compareByDescending<AppSeen> { it.count }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.label })
     }
 
+    /**
+     * The app the list's App column names for [e] (All apps mode): the first of its packages in [filter], else its
+     * first. Null when [e] isn't stored.
+     */
+    fun appOf(e: Exchange, filter: Set<String>): String? {
+        val pkgs = store[e.id]?.pkgs ?: return null
+        return pkgs.firstOrNull { it in filter } ?: pkgs.firstOrNull()
+    }
+
     /** The latest snapshot of exchange [id], or null when it isn't stored. */
     fun exchange(id: Long): Exchange? = store[id]?.exchange
 
@@ -761,6 +770,8 @@ class NetworkController(
         currentCoroutineContext().ensureActive()
         val startMode = mode
         withContext(io) { capture.start(packages, name, access, startMode) }
+        // A switch while the start ran may have found no run to tell: send the latest mode now that one exists.
+        if (mode != startMode) capture.setMode(mode)
     }
 
     /** Detects root once, silently; with [ask], runs `su` once (the phone may prompt). */

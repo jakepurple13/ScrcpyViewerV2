@@ -3,6 +3,8 @@ package com.programmersbox.scrcpyviewer.ui.mirror.network
 import com.programmersbox.scrcpyviewer.capture.BodyTap
 import com.programmersbox.scrcpyviewer.capture.CompanionStatus
 import com.programmersbox.scrcpyviewer.capture.InstallResult
+import com.programmersbox.scrcpyviewer.capture.DnsInfo
+import com.programmersbox.scrcpyviewer.capture.DnsQuestion
 import com.programmersbox.scrcpyviewer.capture.Kind
 import com.programmersbox.scrcpyviewer.capture.heldBytes
 import com.programmersbox.scrcpyviewer.capture.RootAccess
@@ -755,15 +757,78 @@ class NetworkControllerTest {
         r.emit(exchange(3, 10_001, url = "https://api.example.com/fail", status = 500))
         flush()
         val view = r.controller.sheet
-        view.filter = NetFilter.WebSocket
+        view.kinds = setOf(KindChip.Ws)
         assertEquals(listOf(2L), view.rows.map { it.id })
-        view.filter = NetFilter.Errors
+        view.kinds = setOf(KindChip.Errors)
         assertEquals(listOf(3L), view.rows.map { it.id })
-        view.filter = NetFilter.All
+        view.toggleKind(KindChip.Ws)
+        assertEquals(listOf(2L, 3L), view.rows.map { it.id }, "kinds combine")
+        view.toggleKind(KindChip.All)
         view.query = "users"
         assertEquals(listOf(1L), view.rows.map { it.id })
         view.query = ""
-        assertEquals(mapOf(NetFilter.All to 3, NetFilter.Http to 2, NetFilter.WebSocket to 1, NetFilter.Errors to 1), view.counts)
+        val counts = view.kindCounts
+        assertEquals(3, counts[KindChip.All])
+        assertEquals(2, counts[KindChip.Http])
+        assertEquals(1, counts[KindChip.Ws])
+        assertEquals(1, counts[KindChip.Errors])
+    }
+
+    @Test
+    fun dnsFailuresShowUnderErrors() = runTest {
+        val r = rig()
+        watchingAll(r)
+        fun dns(id: Long, rcode: Int?, error: String? = null) = exchange(id, 10_001, url = "dns://10.0.2.3:53/a.example", kind = Kind.Dns, status = null, error = error)
+            .copy(dns = DnsInfo(DnsQuestion("a.example", 1), emptyList(), rcode, "10.0.2.3:53"))
+        r.emit(dns(1, 0))
+        r.emit(dns(2, 3)) // NXDOMAIN
+        r.emit(dns(3, 2)) // SERVFAIL
+        r.emit(dns(4, null, error = "No answer")) // timed out
+        r.emit(dns(5, null)) // still waiting
+        flush()
+        val view = r.controller.sheet
+        view.kinds = setOf(KindChip.Errors)
+        assertEquals(listOf(2L, 3L, 4L), view.rows.map { it.id })
+        assertEquals(3, view.kindCounts[KindChip.Errors])
+        assertEquals(5, view.kindCounts[KindChip.Dns])
+    }
+
+    @Test
+    fun aModeSwitchWhileTheStartRunsReachesTheRun() = runTest {
+        val r = rig()
+        r.controller.requestMode(CaptureMode.All)
+        r.controller.confirmWholePhone()
+        val gate = CompletableDeferred<Unit>()
+        r.capture.startGate = gate
+        r.controller.start()
+        advanceUntilIdle()
+        assertEquals(listOf(CaptureMode.All), r.capture.startModes)
+        // The capture has no run yet: this switch alone would be lost.
+        r.controller.requestMode(CaptureMode.Picked)
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(CaptureMode.Picked, r.controller.mode)
+        val start = r.capture.events.indexOf("start:All")
+        assertTrue(start >= 0 && r.capture.events.drop(start + 1).lastOrNull() == "mode:Picked", "${r.capture.events}")
+    }
+
+    @Test
+    fun allAppsBeforeTheFirstStatusFallsBackWithoutFailingTheRun() = runTest {
+        val r = rig()
+        // No Status yet: the tunnel is assumed available, so All apps can be picked before Start.
+        r.controller.requestMode(CaptureMode.All)
+        assertTrue(r.controller.confirm is NetConfirm.WholePhone)
+        r.controller.confirmWholePhone()
+        r.controller.start()
+        advanceUntilIdle()
+        assertEquals(listOf(CaptureMode.All), r.capture.startModes)
+        // The first Status says the phone can't (the capture then watches picked apps, in the same run).
+        r.capture.tunnelAvailable.value = false
+        advanceUntilIdle()
+        assertEquals(CaptureMode.Picked, r.controller.mode)
+        assertEquals(listOf(NetworkController.NO_TUNNEL), r.notes)
+        assertTrue(r.controller.session is SessionState.Watching, "the run goes on")
+        assertEquals(0, r.capture.stops)
     }
 
     @Test

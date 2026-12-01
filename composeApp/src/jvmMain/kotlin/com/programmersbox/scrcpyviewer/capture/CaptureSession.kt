@@ -210,6 +210,12 @@ class CaptureSession(
         @Volatile var wantedMode: CaptureMode = mode
         var modeDebounce: Job? = null
 
+        /**
+         * True once setup sent this run's first Start. A mode switch's Start waits for it, so it never goes out first
+         * with default settings ([blockQuic], [ipv6Upstream] not read yet). Guarded by the run's lock.
+         */
+        var startSent = false
+
         /** Read at the start, so a mode switch's Start says the same. */
         var blockQuic = true
         var ipv6Upstream = false
@@ -283,8 +289,11 @@ class CaptureSession(
         r.ipv6Upstream = ipv6Upstream()
         // The latest set and mode: a setPackages or setMode during setup is carried here rather than sent later.
         withContext(Dispatchers.IO) {
-            synchronized(r) { r.mode = r.wantedMode }
-            r.send(startMessage(r))
+            synchronized(r) {
+                r.mode = r.wantedMode
+                r.send(startMessage(r))
+                r.startSent = true
+            }
         }
         r.lastHeard = System.currentTimeMillis()
         r.scope.launch(Dispatchers.IO) { readLoop(r) }
@@ -327,19 +336,24 @@ class CaptureSession(
             r.modeDebounce?.cancel()
             r.modeDebounce = r.scope.launch {
                 delay(debounceMs)
-                if (r.control == null) return@launch // still starting: Start sends r.wantedMode
-                withContext(Dispatchers.IO) {
-                    synchronized(r) {
-                        if (r.wantedMode == r.mode) return@withContext
-                        r.mode = r.wantedMode
-                    }
-                    try {
-                        // Start, not Update: the phone re-establishes its VPN for the new mode, keeping this run's token.
-                        r.send(startMessage(r))
-                    } catch (_: IOException) {
-                        // The read loop sees the dead connection and ends the run.
-                    }
-                }
+                withContext(Dispatchers.IO) { sendModeStart(r) }
+            }
+        }
+    }
+
+    /**
+     * Sends [r]'s wanted mode as a new Start when it differs from the one last sent. Before setup's first Start nothing
+     * goes out: that Start carries [Run.wantedMode].
+     */
+    private fun sendModeStart(r: Run) {
+        synchronized(r) {
+            if (!r.startSent || r.wantedMode == r.mode) return
+            r.mode = r.wantedMode
+            try {
+                // Start, not Update: the phone re-establishes its VPN for the new mode, keeping this run's token.
+                r.send(startMessage(r))
+            } catch (_: IOException) {
+                // The read loop sees the dead connection and ends the run.
             }
         }
     }
@@ -449,7 +463,16 @@ class CaptureSession(
                         "Idle" -> if (r.acked) end(r, SessionState.Off(PHONE_STOPPED), sendStop = false)
                         "NoConsent" -> end(r, SessionState.Failed(NO_CONSENT), sendStop = true)
                         "NotInstalled" -> end(r, SessionState.Failed(NOT_INSTALLED), sendStop = true)
-                        "Error" -> end(r, SessionState.Failed("The capture app could not start its VPN"), sendStop = true)
+                        "Error" -> if (r.mode == CaptureMode.All && !m.tunnelAvailable && !r.ending.get()) {
+                            // All apps on a phone without the full tunnel: watch the picked apps instead, in this run.
+                            // The controller sees tunnelAvailable go false and says so.
+                            withContext(Dispatchers.IO) {
+                                synchronized(r) { r.wantedMode = CaptureMode.Picked }
+                                sendModeStart(r)
+                            }
+                        } else {
+                            end(r, SessionState.Failed("The capture app could not start its VPN"), sendStop = true)
+                        }
                         else -> Unit
                     }
                 }

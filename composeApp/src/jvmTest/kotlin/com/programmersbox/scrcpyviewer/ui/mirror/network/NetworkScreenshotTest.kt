@@ -75,6 +75,27 @@ class NetworkScreenshotTest {
     }
 
     @Test
+    fun `all apps list`() {
+        for (w in widths) {
+            for ((name, filter) in listOf("all-apps" to emptySet(), "all-apps-filtered" to setOf(CHROME.packageName, NOTES.packageName))) {
+                val r = NetRig().watching()
+                try {
+                    r.controller.requestMode(com.programmersbox.scrcpyviewer.capture.protocol.CaptureMode.All)
+                    r.controller.confirmWholePhone()
+                    r.advance()
+                    r.capture.onExchange(exchange(20, 10_002, url = "https://news.example.com/item?id=1"))
+                    r.capture.onExchange(exchange(21, -1, url = "udp://224.0.0.251:5353", kind = com.programmersbox.scrcpyviewer.capture.Kind.Udp, status = null))
+                    r.advance()
+                    r.controller.sheet.appFilter = filter
+                    shot(name, w) { NetworkSheetTab(r.controller, w.dp, motion = false) }
+                } finally {
+                    r.close()
+                }
+            }
+        }
+    }
+
+    @Test
     fun `watching list`() {
         for (w in widths) {
             val r = NetRig().watching()
