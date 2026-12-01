@@ -169,7 +169,9 @@ class RealReportProbeTest {
                         "cell=${radios?.cell} header=${f.header.network} " +
                         "bt=${radios?.bluetooth?.let { "${it.on} ${it.name} bonded=${it.bonded.size}" }}",
                 )
-                check(radios?.wifi?.rssi != null && radios.bluetooth?.name != null) { "No Wi-Fi signal or Bluetooth name" }
+                check(radios?.wifi?.rssi != null && radios.bluetooth?.name != null && radios.cell?.voiceState != null) {
+                    "No Wi-Fi signal, Bluetooth name or cellular service state"
+                }
                 val running = timed("running") { readRunning(f) }
                 say(
                     "running: focused=${running?.focusedPackage != null} activity=${running?.activity != null} " +

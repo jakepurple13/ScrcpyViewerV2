@@ -18,7 +18,7 @@ class RadiosTest {
      * [services] in the plain DUMPSYS section, [critical] (when given) in a DUMPSYS CRITICAL section before it, under
      * a header whose `Network:` line is [network] (none when null).
      */
-    private fun read(services: String, critical: String? = null, network: String? = null): RadiosData? {
+    private fun read(services: String, critical: String? = null, network: String? = null, extra: String = ""): RadiosData? {
         val text = "== dumpstate: 2026-12-01 04:06:31\n" +
             (network?.let { "Network: $it\n" } ?: "") + "\n" +
             (critical?.let {
@@ -26,7 +26,7 @@ class RadiosTest {
                     "------ 0.1s was the duration of 'DUMPSYS CRITICAL' ------\n"
             } ?: "") +
             "------ DUMPSYS (/system/bin/dumpsys) ------\n" + services +
-            "------ 0.5s was the duration of 'DUMPSYS' ------\n"
+            "------ 0.5s was the duration of 'DUMPSYS' ------\n" + extra
         val zip = writeFixtureZip(dir.resolve("r.zip"), "main_entry.txt" to "m.txt", "m.txt" to text)
         var data: RadiosData? = null
         runTest { BugReportFile.open(zip, dir.resolve("cache")).use { data = readRadios(it, it.header) } }
@@ -227,6 +227,76 @@ class RadiosTest {
         assertEquals("T-Mobile", read(nuuWifi, network = "T-Mobile")?.cell?.carrier)
         // The Galaxy A15 header's empty line: no carrier, no cellular card.
         assertNull(read(nuuWifi, network = ",")?.cell)
+    }
+
+    // The Galaxy A15's phone process dump (shortened): no telephony.registry; two phones, each a GsmCdmaPhone part.
+    private val a15Platform =
+        "------ APP SERVICES PLATFORM (/system/bin/dumpsys -T 60000 activity service all-platform-non-critical) ------\n" +
+            "SERVICE com.android.phone/.TelephonyDebugService 93c910 pid=2526 user=0\n" +
+            "      GsmCdmaPhone extends:\n" +
+            "       mPhoneId=0\n" +
+            "      ServiceStateTracker:\n" +
+            "       mSS={mVoiceRegState=1(OUT_OF_SERVICE), mDataRegState=1(OUT_OF_SERVICE), mChannelNumber=66986, " +
+            "mOperatorAlphaLong=, mOperatorAlphaShort=, getRilDataRadioTechnology=14(LTE)}\n" +
+            "       mNewSS={mVoiceRegState=0(IN_SERVICE), mDataRegState=0(IN_SERVICE), mOperatorAlphaLong=Not Current}\n" +
+            "       mLastSignalStrength=SignalStrength:{mCdma=Invalid,mGsm=Invalid,mWcdma=Invalid,mTdscdma=Invalid," +
+            "mLte=CellSignalStrengthLte: rssi=-80 rsrp=-70 level=4,mNr=Invalid,primary=CellSignalStrengthLte}\n" +
+            "       mSignalStrength=SignalStrength:{mCdma=Invalid,mGsm=Invalid,mWcdma=Invalid,mTdscdma=Invalid," +
+            "mLte=CellSignalStrengthLte: rssi=-97 rsrp=-96 rsrq=-13 rssnr=0 cqiTableIndex=1 cqi=2147483647 ta=2147483647 " +
+            "level=2 parametersUseForLevel=1,mNr=Invalid,SignalBarInfo{ lteLevel=2 },rat=14,primary=CellSignalStrengthLte}\n" +
+            "      SemGsmCdmaPhone extends:\n" +
+            "        GsmCdmaPhone extends:\n" +
+            "         mPhoneId=1\n" +
+            "          mSS={mVoiceRegState=1(OUT_OF_SERVICE), mDataRegState=1(OUT_OF_SERVICE), mChannelNumber=-1}\n" +
+            "          mSignalStrength=SignalStrength:{mCdma=Invalid,mGsm=Invalid,mWcdma=Invalid,mTdscdma=Invalid," +
+            "mLte=Invalid,mNr=Invalid,SignalBarInfo{ no level },rat=14,primary=CellSignalStrengthLte}\n" +
+            "------ 0.923s was the duration of 'APP SERVICES PLATFORM' ------\n"
+
+    // DUMPSYS CRITICAL activity's copy: state only.
+    private val activityStates = service(
+        "activity",
+        "      Current active data subId=1\n" +
+            "      Service states:\n" +
+            "        1={mVoiceRegState=1(OUT_OF_SERVICE), mDataRegState=1(OUT_OF_SERVICE), mChannelNumber=66986, " +
+            "mOperatorAlphaLong=null, getRilDataRadioTechnology=14(LTE)}\n" +
+            "      Current user id=0\n",
+    )
+
+    // Wi-Fi's own history lines are never read as the cellular state.
+    private val wifiHistory = service(
+        "wifi",
+        "rec[0]: time=11-30 17:00:00.000 processed=DefaultState what=CMD_TELEPHONY_SERVICE_STATE_CHANGED " +
+            "{mVoiceRegState=0(IN_SERVICE), mDataRegState=0(IN_SERVICE)}\n",
+    )
+
+    @Test
+    fun samsungPhoneProcessFallback() {
+        val cell = assertNotNull(read(wifiHistory + activityStates, network = ",", extra = a15Platform)?.cell)
+        assertEquals("OUT_OF_SERVICE", cell.voiceState, "mSS, not mNewSS")
+        assertEquals("OUT_OF_SERVICE", cell.dataState)
+        assertEquals(-96, cell.rsrp, "mSignalStrength, not mLastSignalStrength")
+        assertEquals(-97, cell.rssi)
+        assertEquals(2, cell.level)
+        assertEquals("LTE", cell.type)
+        assertNull(cell.carrier, "mOperatorAlphaLong= is empty")
+    }
+
+    @Test
+    fun activityServiceStatesFallback() {
+        val cell = assertNotNull(read(wifiHistory, critical = activityStates)?.cell)
+        assertEquals("OUT_OF_SERVICE", cell.voiceState)
+        assertEquals("OUT_OF_SERVICE", cell.dataState)
+        assertEquals("LTE", cell.type)
+        assertNull(cell.rsrp, "no signal in that list")
+        assertNull(cell.carrier)
+    }
+
+    @Test
+    fun registryBeatsFallbacks() {
+        val lte = "mLte=CellSignalStrengthLte: rssi=-93 rsrp=-102 level=2"
+        val cell = read(registry(nuuState, "$sentinels,$lte") + activityStates, extra = a15Platform)?.cell
+        assertEquals("IN_SERVICE", cell?.voiceState)
+        assertEquals(-102, cell?.rsrp)
     }
 
     @Test

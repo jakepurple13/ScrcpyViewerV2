@@ -52,14 +52,22 @@ fun signalLabel(rssi: Int): String = when {
 }
 
 /**
- * The report's radios from `dumpsys wifi`, `telephony.registry` (else `phone`) and `bluetooth_manager`; a service
- * dumped at several priorities is read from the last block that has it (the later snapshot). The carrier falls back
- * to [header]'s `Network:` line. Null when the report has none of them.
+ * The report's radios from `dumpsys wifi`, the cellular sources in turn and `bluetooth_manager`; a service dumped at
+ * several priorities is read from the last block that has it (the later snapshot). Cellular comes from the first of:
+ * `telephony.registry` (`mServiceState=`, `mSignalStrength=`), `phone` (same lines), the phone process's
+ * ServiceStateTracker in `APP SERVICES PLATFORM` (`mSS=`, `mSignalStrength=`; Samsung Android 16 has no registry dump),
+ * then `activity`'s `Service states:` list (state only). The carrier falls back to [header]'s `Network:` line. Null
+ * when the report has none of them.
  */
 fun readRadios(file: BugReportFile, header: ReportHeader): RadiosData? {
     val wifi = file.dumpsysAll("wifi").map { wifiIn(file, it) }.lastOrNull { it != null }
-    val cell = (file.dumpsysAll("telephony.registry") + file.dumpsysAll("phone"))
-        .map { cellIn(file, it) }.lastOrNull { it != null }
+    val cellSources = sequenceOf(
+        { file.dumpsysAll("telephony.registry").map { cellIn(file, it, RegistryShape) }.lastOrNull { it != null } },
+        { file.dumpsysAll("phone").map { cellIn(file, it, RegistryShape) }.lastOrNull { it != null } },
+        { file.section("APP SERVICES PLATFORM")?.let { cellIn(file, it, TrackerShape) } },
+        { file.dumpsysAll("activity").map { cellIn(file, it, ActivityShape) }.lastOrNull { it != null } },
+    )
+    val cell = cellSources.firstNotNullOfOrNull { it() }
         .let { c ->
             val carrier = c?.carrier ?: header.network
             when {
@@ -144,25 +152,46 @@ private val strength = Regex("CellSignalStrength(Lte|Nr|Gsm|Wcdma):\\s*\\{?([^,{
 private val primary = Regex("primary=CellSignalStrength(\\w+)")
 private val number = Regex("(\\w+)\\s*=\\s*(-?\\d+)")
 
+// The phone process's dump (APP SERVICES PLATFORM): each phone is a `GsmCdmaPhone extends:` part (Samsung's
+// `SemGsmCdmaPhone extends:` wrapper is not a new phone); `mNewSS=` and `mLastSignalStrength=` are not current.
+private val trackerPhone = Regex("^\\s*GsmCdmaPhone extends:")
+private val trackerState = Regex("^\\s*mSS=")
+
+// `activity`'s `Service states:` list, one `<subId>={…}` line per phone, with no signal.
+private val activityState = Regex("^\\s*\\d+=\\{mVoiceRegState=")
+
+/**
+ * Where one cellular source keeps its lines: [phoneStart] begins a phone's part, [state] and [signal] are its current
+ * service state and signal strength lines; with [statePerPhone] each state line is a phone of its own.
+ */
+private class CellShape(val phoneStart: Regex?, val state: Regex, val signal: Regex?, val statePerPhone: Boolean = false)
+
+private val RegistryShape = CellShape(phoneId, serviceStateLine, signalLine)
+private val TrackerShape = CellShape(trackerPhone, trackerState, signalLine)
+private val ActivityShape = CellShape(null, activityState, null, statePerPhone = true)
+
 private class Phone(var state: String? = null, var signal: String? = null)
 
 /**
- * The cellular state in [s]: each `Phone Id=` part's `mServiceState` and `mSignalStrength` lines (never the history
- * lines under them); the first phone in service, else the first with either line. Null when the block has none.
+ * The cellular state in [s], read the [shape] way: each phone's first state and signal lines (never history lines);
+ * the first phone in service, else the first with a state, else the first with a signal. Null when the block has none.
  */
-private fun cellIn(file: BugReportFile, s: Section): CellInfo? = file.useLines(s) { lines ->
+private fun cellIn(file: BugReportFile, s: Section, shape: CellShape): CellInfo? = file.useLines(s) { lines ->
     val phones = mutableListOf<Phone>()
+    fun current() = phones.lastOrNull() ?: Phone().also { phones += it }
     for (line in lines) {
         when {
-            phoneId.containsMatchIn(line) -> phones += Phone()
-            serviceStateLine.containsMatchIn(line) ->
-                (phones.lastOrNull() ?: Phone().also { phones += it }).let { if (it.state == null) it.state = line }
-            signalLine.containsMatchIn(line) ->
-                (phones.lastOrNull() ?: Phone().also { phones += it }).let { if (it.signal == null) it.signal = line }
+            shape.phoneStart?.containsMatchIn(line) == true -> phones += Phone()
+            shape.state.containsMatchIn(line) ->
+                if (shape.statePerPhone) phones += Phone(state = line)
+                else current().let { if (it.state == null) it.state = line }
+            shape.signal?.containsMatchIn(line) == true -> current().let { if (it.signal == null) it.signal = line }
         }
     }
     val withData = phones.filter { it.state != null || it.signal != null }
-    val phone = withData.firstOrNull { p -> p.state?.let { "IN_SERVICE" in it } == true } ?: withData.firstOrNull()
+    val phone = withData.firstOrNull { p -> p.state?.let { "IN_SERVICE" in it } == true }
+        ?: withData.firstOrNull { it.state != null }
+        ?: withData.firstOrNull()
     phone?.let(::cellOf)
 }
 
