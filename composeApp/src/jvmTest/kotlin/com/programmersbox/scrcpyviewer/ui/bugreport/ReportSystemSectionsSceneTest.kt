@@ -318,7 +318,7 @@ class ReportSystemSectionsSceneTest {
 
     @Test
     fun heatRowsShowBars() {
-        for (w in listOf(360, 1000)) scene(w, { HeatScreen(heat) }) {
+        for (w in listOf(360, 520, 700, 1000)) scene(w, { HeatScreen(heat) }) {
             assertTrue(text("CPU").isNotEmpty() && text("41.2 °C").isNotEmpty(), "$w: name and value")
             val bars = nodes().filter { it.config.getOrNull(SemanticsProperties.TestTag) == HeatBarTag }
             assertEquals(heat.sensors.size, bars.size, "$w: one bar per sensor")
@@ -326,6 +326,11 @@ class ReportSystemSectionsSceneTest {
                 val r = b.bounds()
                 assertTrue(r.left >= 0f && r.right <= w + 0.5f && r.width >= 40f, "$w: bar inside the window ($r)")
             }
+            // Wide, the bar sits inline beside the name; narrow, it drops under the name.
+            val name = text("CPU").single().bounds()
+            val first = bars.minBy { it.bounds().top }.bounds()
+            if (w >= 700) assertTrue(first.top < name.bottom, "$w: bar inline ($first, name $name)")
+            if (w == 360) assertTrue(first.top >= name.bottom, "$w: bar under the name ($first, name $name)")
             assertTextsFit(w, "heat bars")
         }
     }

@@ -4,8 +4,13 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.State
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
+import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
+import com.programmersbox.scrcpyviewer.ui.common.layoutFraction
+import kotlin.math.roundToInt
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
@@ -19,16 +24,14 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.heatLevel
 import com.programmersbox.scrcpyviewer.bugreport.sections.heatTickAt
 import com.programmersbox.scrcpyviewer.ui.theme.warnColor
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
@@ -52,24 +55,33 @@ fun HeatScreen(data: HeatData?, modifier: Modifier = Modifier) {
     if (data == null) return NotInReportScreen("Heat", modifier)
     val sub = "Status: ${data.status}" + if (data.status == "none") " · no throttling when taken" else ""
     val grow = rememberBarGrowth()
-    SectionList("Heat", sub, modifier) {
+    val reduce = LocalReduceMotion.current
+    BoxWithConstraints(modifier) {
+        // Narrow, each bar drops under its sensor's name and values (see HeatRow).
+        val stacked = maxWidth - SectionPadding * 2 < HeatInlineMin
+        HeatList(data, sub, stacked, grow, reduce)
+    }
+}
+
+@Composable
+private fun HeatList(data: HeatData, sub: String, stacked: Boolean, grow: State<Float>, reduce: Boolean) {
+    val t = layoutFraction(stacked, glide = !reduce)
+    SectionList("Heat", sub, Modifier) {
         item(key = "sensorsHeader") {
             val style = MaterialTheme.typography.labelMedium
             val color = MaterialTheme.colorScheme.onSurfaceVariant
             Column {
-                SensorRow("Sensor", "Now", "Throttling starts at", style, color, Modifier.padding(top = 8.dp))
+                HeatRow("Sensor", "Now", "Throttling starts at", style, color, null, t, Modifier.padding(top = 8.dp))
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
         }
         if (data.sensors.isEmpty()) item(key = "noSensors") { EmptyLine("No temperatures in this report") }
         itemsIndexed(data.sensors, key = { i, _ -> "sensor:$i" }) { _, s ->
-            Column {
-                SensorRow(
-                    s.name, celsius(s.celsius), s.throttleAt?.let(::celsius) ?: "—",
-                    MaterialTheme.typography.bodyMedium, MaterialTheme.colorScheme.onSurface,
-                )
-                HeatBar(s, grow, Modifier.padding(bottom = 4.dp))
-            }
+            HeatRow(
+                s.name, celsius(s.celsius), s.throttleAt?.let(::celsius) ?: "—",
+                MaterialTheme.typography.bodyMedium, MaterialTheme.colorScheme.onSurface,
+                { HeatBar(s, grow) }, t,
+            )
         }
         item(key = "coolingHeading") { SubHeading("Cooling devices") }
         if (data.history.isEmpty()) item(key = "noCooling") { EmptyLine("No cooling devices in this report") }
@@ -109,7 +121,7 @@ private fun HeatBar(sensor: ThermalSensor, growth: State<Float>, modifier: Modif
     val fill = heatFill(sensor.celsius, sensor.throttleAt)
     val tick = heatTickAt(sensor.throttleAt)
     Box(
-        modifier.fillMaxWidth().height(HeatBarHeight).testTag(HeatBarTag).drawBehind {
+        modifier.fillMaxSize().testTag(HeatBarTag).drawBehind {
             val r = CornerRadius(size.height / 2)
             drawRoundRect(track, cornerRadius = r)
             // Springs overshoot: keep the fill inside its track.
@@ -123,15 +135,66 @@ private fun HeatBar(sensor: ThermalSensor, growth: State<Float>, modifier: Modif
     )
 }
 
+/** The narrowest content width that keeps the bar inline between a sensor's name and its two values. */
+private val HeatInlineMin = 440.dp
+private val RowGap = 12.dp
+private val BarStackGap = 4.dp
+
+/** The name's share of the room left beside the two value columns when the bar is inline. */
+private const val NameShare = 0.4f
+
+/**
+ * One sensor line: name, [bar] (null for the header), now and throttle values. Inline the bar fills the space between
+ * the name and the values; stacked ([stack] 1) it drops full width under the line. The value columns stay at the
+ * row's end either way, so the header lines up with every row. A switch glides with [stack]; a window drag lays the
+ * row out in the same frame.
+ */
 @Composable
-private fun SensorRow(name: String, now: String, throttle: String, style: TextStyle, color: Color, modifier: Modifier = Modifier) {
-    Row(
-        modifier.fillMaxWidth().padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.Bottom,
-    ) {
-        Text(name, Modifier.weight(1f), style = style, color = color)
-        Text(now, Modifier.width(NumberColumn), style = style, color = color, textAlign = TextAlign.End)
-        Text(throttle, Modifier.width(NumberColumn), style = style, color = color, textAlign = TextAlign.End)
+private fun HeatRow(
+    name: String,
+    now: String,
+    throttle: String,
+    style: TextStyle,
+    color: Color,
+    bar: (@Composable () -> Unit)?,
+    stack: State<Float>,
+    modifier: Modifier = Modifier,
+) {
+    Layout(
+        contents = listOf(
+            { Text(name, style = style, color = color) },
+            { Text(now, style = style, color = color, textAlign = TextAlign.End) },
+            { Text(throttle, style = style, color = color, textAlign = TextAlign.End) },
+            { bar?.invoke() },
+        ),
+        modifier = modifier.fillMaxWidth().padding(vertical = 4.dp),
+    ) { (nameM, nowM, throttleM, barM), constraints ->
+        val w = constraints.maxWidth
+        val gap = RowGap.roundToPx()
+        val col = NumberColumn.roundToPx().coerceAtMost(w)
+        val barH = HeatBarHeight.roundToPx()
+        val small = BarStackGap.roundToPx()
+        val nowP = nowM.first().measure(Constraints(minWidth = col, maxWidth = col))
+        val throttleP = throttleM.first().measure(Constraints(minWidth = col, maxWidth = col))
+        val hasBar = barM.isNotEmpty()
+        val room = (w - 2 * col - 2 * gap).coerceAtLeast(0)
+        // The layout spring overshoots; the layout stays between its two shapes.
+        val t = if (hasBar) stack.value.coerceIn(0f, 1f) else 1f
+        fun lerp(a: Int, b: Int) = (a + (b - a) * t).roundToInt()
+
+        val inlineRoom = (room - gap).coerceAtLeast(0)
+        val inlineName = (inlineRoom * NameShare).roundToInt()
+        val inlineBar = (inlineRoom - inlineName).coerceAtLeast(0)
+        val nameP = nameM.first().measure(Constraints(maxWidth = lerp(inlineName, room).coerceAtLeast(0)))
+        val barP = barM.firstOrNull()?.measure(Constraints.fixed(lerp(inlineBar, w).coerceAtLeast(0), barH))
+
+        val lineH = maxOf(nameP.height, nowP.height, throttleP.height)
+        val height = if (barP == null) lineH else lerp(lineH, lineH + small + barH)
+        layout(w, height.coerceAtLeast(0)) {
+            nameP.place(0, lineH - nameP.height)
+            nowP.place(w - col * 2 - gap, lineH - nowP.height)
+            throttleP.place(w - col, lineH - throttleP.height)
+            barP?.place(lerp(inlineName + gap, 0), lerp((lineH - barH) / 2, lineH + small))
+        }
     }
 }
