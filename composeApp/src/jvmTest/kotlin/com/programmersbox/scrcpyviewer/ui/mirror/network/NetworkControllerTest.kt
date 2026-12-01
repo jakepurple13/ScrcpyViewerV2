@@ -417,16 +417,35 @@ class NetworkControllerTest {
         r.emit(conn(1))
         flush()
         // The timeline worked out exchange 1's rows: its cache holds the packets, payloads and all.
-        mqttRows(r.controller.exchange(1)!!.mqtt, 0, MqttRowCache.entry(1))
-        assertEquals(2, MqttRowCache.held(1))
+        mqttRows(r.controller.exchange(1)!!.mqtt, 0, MqttRowCache.entry(r.controller, 1))
+        assertEquals(2, MqttRowCache.held(r.controller, 1))
         r.emit(conn(2))
         flush()
-        mqttRows(r.controller.exchange(2)!!.mqtt, 0, MqttRowCache.entry(2))
+        mqttRows(r.controller.exchange(2)!!.mqtt, 0, MqttRowCache.entry(r.controller, 2))
         assertEquals(setOf(1L), r.controller.droppedBodies)
-        assertEquals(0, MqttRowCache.held(1), "a budget drop takes the stripped exchange's cached packets too")
-        assertEquals(2, MqttRowCache.held(2))
+        assertEquals(0, MqttRowCache.held(r.controller, 1), "a budget drop takes the stripped exchange's cached packets too")
+        assertEquals(2, MqttRowCache.held(r.controller, 2))
         r.controller.clear(r.controller.sheet)
-        assertEquals(0, MqttRowCache.held(2), "Clear takes the cleared exchanges' cached packets")
+        assertEquals(0, MqttRowCache.held(r.controller, 2), "Clear takes the cleared exchanges' cached packets")
+    }
+
+    @Test
+    fun theTimelineCacheKeepsTwoDevicesExchangesApart() = runTest {
+        // Exchange ids count per device: both phones have an exchange 1.
+        MqttRowCache.clear()
+        val a = Any()
+        val b = Any()
+        fun pub(topic: String) = com.programmersbox.scrcpyviewer.capture.MqttPacket(
+            type = com.programmersbox.scrcpyviewer.capture.MqttType.Publish, outgoing = true, at = 0, topic = topic, qos = 0,
+        )
+        val rowsA = mqttRows(listOf(pub("a/1")), 0, MqttRowCache.entry(a, 1))
+        assertEquals(null, MqttRowCache.entry(b, 1).rows, "device B's exchange 1 never starts from device A's rows")
+        val rowsB = mqttRows(listOf(pub("b/1"), pub("b/2")), 0, MqttRowCache.entry(b, 1))
+        assertEquals(1, rowsA.size)
+        assertEquals(2, rowsB.size)
+        MqttRowCache.forget(b, 1)
+        assertEquals(1, MqttRowCache.held(a, 1), "forgetting B's exchange keeps A's")
+        assertEquals(0, MqttRowCache.held(b, 1))
     }
 
     @Test

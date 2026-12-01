@@ -594,6 +594,7 @@ fun NetworkPanel(
                             actions = actions,
                             // The row's app in All apps mode, and the bucket of a flow of no known app in either mode.
                             app = if (allApps || unattributed(e)) appOf(e) else null,
+                            owner = controller,
                         )
                     }
                 },

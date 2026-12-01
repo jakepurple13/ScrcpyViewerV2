@@ -683,7 +683,7 @@ class NetworkController(
         if (closed) return
         closed = true
         registry.unregister(this)
-        store.keys.forEach(MqttRowCache::forget)
+        store.keys.forEach { MqttRowCache.forget(this, it) }
         registry.scope.launch { stopFor(StopReason.WindowClosed) }
         scope.cancel()
     }
@@ -917,7 +917,7 @@ class NetworkController(
         val s = store.remove(id) ?: return
         bodyTotal -= s.bodyBytes
         if (s.bodyDropped) droppedBodies = droppedBodies - id
-        MqttRowCache.forget(id)
+        MqttRowCache.forget(this, id)
     }
 
     private fun dropBodiesOverBudget() {
@@ -931,7 +931,7 @@ class NetworkController(
             s.bodyDropped = true
             s.exchange = s.withoutBodies(s.exchange)
             // The timeline's cached rows hold the packets with their payloads.
-            MqttRowCache.forget(id)
+            MqttRowCache.forget(this, id)
             stripped += id
         }
         droppedBodies = droppedBodies + stripped

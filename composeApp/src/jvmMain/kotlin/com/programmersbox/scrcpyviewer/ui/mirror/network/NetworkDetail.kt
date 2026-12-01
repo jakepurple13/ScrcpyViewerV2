@@ -142,6 +142,8 @@ internal fun NetworkDetail(
     actions: DetailActions,
     modifier: Modifier = Modifier,
     app: AppSeen? = null,
+    /** Who [e] belongs to (its device's controller): exchange ids count per device. */
+    owner: Any = Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     Column(modifier.fillMaxSize().background(colors.surfaceContainerLowest)) {
@@ -199,7 +201,7 @@ internal fun NetworkDetail(
                 DetailTab.Timing -> Scrolling { TimingView(e, motion) }
                 DetailTab.Messages -> if (bodyDropped) Scrolling { MessagesDroppedNote() } else MessagesView(e.wsMessages, motion)
                 DetailTab.Overview -> Scrolling { OverviewView(e, app, motion) }
-                DetailTab.Mqtt -> MqttTimeline(e, bodyDropped, motion, actions)
+                DetailTab.Mqtt -> MqttTimeline(e, bodyDropped, motion, actions, owner)
                 DetailTab.Dns -> Scrolling { DnsView(e, motion) }
                 DetailTab.Data -> RawView(e, bodyDropped, motion)
             }

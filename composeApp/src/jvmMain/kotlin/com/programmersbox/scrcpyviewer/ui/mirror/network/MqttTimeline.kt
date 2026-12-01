@@ -97,6 +97,7 @@ internal fun mqttRowText(packet: MqttPacket) = MqttRowText(
  * each is worked out, so a pass cut short by a newer packet keeps what it did), the last [rows] shown, and the opened
  * rows' rendered payloads. The last [MAX] exchanges are kept, and an exchange's work goes as soon as the exchange
  * leaves the store or loses its payloads ([forget]): it holds the packets, so it would keep their payloads alive.
+ * Entries are keyed by the exchange's owner (its device's controller) and id: ids count per device.
  */
 internal object MqttRowCache {
     private const val MAX = 4
@@ -115,20 +116,23 @@ internal object MqttRowCache {
         }
     }
 
-    private val entries = object : LinkedHashMap<Long, Entry>(MAX, 0.75f, true) {
+    private data class Key(val owner: Any, val id: Long)
+
+    private val entries = object : LinkedHashMap<Key, Entry>(MAX, 0.75f, true) {
         // An evicted entry is left as it is: a timeline still showing it keeps using it until it leaves the screen.
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Entry>?) = size > MAX
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Key, Entry>?) = size > MAX
     }
 
-    @Synchronized fun entry(id: Long): Entry = entries.getOrPut(id) { Entry() }
+    @Synchronized fun entry(owner: Any, id: Long): Entry = entries.getOrPut(Key(owner, id)) { Entry() }
 
-    /** Exchange [id] was cleared, evicted, or stripped of its payloads: drop its work and the packets it holds. */
-    @Synchronized fun forget(id: Long) {
-        entries.remove(id)?.reset()
+    /** [owner]'s exchange [id] was cleared, evicted, or stripped of its payloads: drop its work and its packets. */
+    @Synchronized fun forget(owner: Any, id: Long) {
+        entries.remove(Key(owner, id))?.reset()
     }
 
-    /** Packets and payloads [id]'s entry still holds; for tests. */
-    @Synchronized internal fun held(id: Long): Int = entries[id]?.let { synchronized(it) { it.texts.size + it.full.size } } ?: 0
+    /** Packets and payloads [owner]'s exchange [id]'s entry still holds; for tests. */
+    @Synchronized internal fun held(owner: Any, id: Long): Int =
+        entries[Key(owner, id)]?.let { synchronized(it) { it.texts.size + it.full.size } } ?: 0
 
     /** Forgets every exchange; for tests. */
     @Synchronized fun clear() {
@@ -232,12 +236,13 @@ internal fun mqttSummary(p: MqttPacket): String {
  * with its QoS and retain flag, a payload preview, and the time. Sent packets are tinted; new ones fade in as they
  * arrive. A PUBLISH has "Copy as mosquitto_pub". A row with a payload or MQTT 5 properties opens to show them in full
  * (it unfolds with [layoutSpring] once its payload is rendered; under reduced motion it snaps). Rows are worked out
- * off the UI thread, each packet once ([MqttRowCache]); while newer packets are worked out the rows shown stay.
+ * off the UI thread, each packet once ([MqttRowCache], under [owner]: the exchange's controller); while newer packets
+ * are worked out the rows shown stay.
  */
 @Composable
-internal fun MqttTimeline(e: Exchange, bodyDropped: Boolean, motion: Boolean, actions: DetailActions) {
+internal fun MqttTimeline(e: Exchange, bodyDropped: Boolean, motion: Boolean, actions: DetailActions, owner: Any) {
     val colors = MaterialTheme.colorScheme
-    val entry = remember(e.id) { MqttRowCache.entry(e.id) }
+    val entry = remember(owner, e.id) { MqttRowCache.entry(owner, e.id) }
     val rows = remember(e.id) { mutableStateOf(entry.rows) }
     val packets = e.mqtt
     val first = e.mqttDropped
