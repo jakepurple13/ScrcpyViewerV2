@@ -13,7 +13,49 @@ data class BatteryData(
     val history: List<BatteryLevelPoint>,
     val unpluggedAtMillis: Long?,
     val use: List<BatteryUse>,
+    /** The highest `temp=` in the history, in degrees; null when the history has none. */
+    val maxTempC: Double? = null,
+    /**
+     * How long the screen was on (between the unplug and the replug, when those are known); null when the history has
+     * no screen lines.
+     */
+    val screenOnMillis: Long? = null,
+    /** The first time charging started again after [unpluggedAtMillis]; null when it stayed on battery. */
+    val repluggedAtMillis: Long? = null,
 )
+
+/** The four tiles above the battery chart; a null is a value the report can't give. */
+data class BatterySummary(
+    val onBatteryMillis: Long?,
+    val drainPerHour: Double?,
+    val maxTempC: Double?,
+    val screenOnMillis: Long?,
+)
+
+private const val MinDrainMillis = 15 * 60_000L
+
+/**
+ * The tiles' values. Time on battery runs from the unplug to the replug, else to [takenAtMillis], else to the last
+ * history reading (a report taken over USB is usually taken while charging). Drain is the percent lost over that time,
+ * from the readings on battery in it; null under 15 minutes, without two such readings, or when the level rose.
+ */
+fun batterySummary(data: BatteryData, takenAtMillis: Long?): BatterySummary {
+    val unplugged = data.unpluggedAtMillis
+    val end = data.repluggedAtMillis ?: takenAtMillis ?: data.history.lastOrNull()?.atMillis
+    val onBattery = if (unplugged != null && end != null) (end - unplugged).coerceAtLeast(0) else null
+    val after = if (unplugged != null && end != null) {
+        data.history.filter { !it.charging && it.atMillis >= unplugged && it.atMillis <= end }
+    } else {
+        emptyList()
+    }
+    val drop = if (after.size >= 2) after.first().level - after.last().level else null
+    val drain = if (onBattery != null && onBattery >= MinDrainMillis && drop != null && drop >= 0) {
+        drop / (onBattery / 3_600_000.0)
+    } else {
+        null
+    }
+    return BatterySummary(onBattery, drain, data.maxTempC, data.screenOnMillis)
+}
 
 // Before Android 14: `+1h2m3s456ms (2) 097 …`, offsets from the last RESET:TIME (or "0").
 private val historyLine = Regex("^\\s*(\\+?\\S+)\\s+\\(\\d+\\)\\s+(.*)$")
@@ -39,6 +81,12 @@ fun readBattery(file: BugReportFile, names: UidNames = UidNames.Empty): BatteryD
     var last: BatteryLevelPoint? = null
     var charging = false
     var unplugged: Long? = null
+    var replugged: Long? = null
+    var maxTemp: Double? = null
+    var anyScreen = false
+    var screenSince: Long? = null
+    var lastAt: Long? = null
+    val screenStretches = mutableListOf<LongRange>()
     val use = mutableListOf<BatteryUse>()
 
     // A stamped line has no year: the report's, or the one before when that would put it after the report.
@@ -95,7 +143,23 @@ fun readBattery(file: BugReportFile, names: UidNames = UidNames.Empty): BatteryD
             }
             val tokens = rest.trim().split(whitespace)
             val wasCharging = charging
+            lastAt = at
             for (t in tokens) {
+                when (t) {
+                    "+screen" -> {
+                        anyScreen = true
+                        if (screenSince == null) screenSince = at
+                    }
+                    "-screen" -> {
+                        anyScreen = true
+                        screenSince?.let { screenStretches += it..at }
+                        screenSince = null
+                    }
+                }
+                if (t.startsWith("temp=")) {
+                    // Tenths of a degree: temp=252 is 25.2.
+                    t.substringAfter('=').toIntOrNull()?.let { v -> maxTemp = maxOf(maxTemp ?: Double.NEGATIVE_INFINITY, v / 10.0) }
+                }
                 when (t.substringBefore('=')) {
                     "status" -> when (t.substringAfter('=')) {
                         "charging", "full" -> charging = true
@@ -104,7 +168,11 @@ fun readBattery(file: BugReportFile, names: UidNames = UidNames.Empty): BatteryD
                     "plug" -> charging = t.substringAfter('=') != "none"
                 }
             }
-            if (wasCharging && !charging) unplugged = at
+            if (wasCharging && !charging) {
+                unplugged = at
+                replugged = null
+            }
+            if (!wasCharging && charging && unplugged != null && replugged == null) replugged = at
             tokens.firstOrNull()?.takeIf { levelToken.matches(it) }?.toIntOrNull()?.let { level ->
                 val point = BatteryLevelPoint(at, level, charging)
                 val prev = history.lastOrNull()
@@ -117,5 +185,16 @@ fun readBattery(file: BugReportFile, names: UidNames = UidNames.Empty): BatteryD
 
     val total = use.sumOf { it.percent }
     val percents = if (total > 0) use.map { BatteryUse(it.name, it.percent / total * 100) } else emptyList()
-    return BatteryData(history, unplugged, percents.sortedByDescending { it.percent })
+    // A screen still on at the end ran to the last history line. Only time between the unplug and the replug counts
+    // when those are known.
+    val end = lastAt
+    if (end != null) screenSince?.let { screenStretches += it..end }
+    val from = unplugged
+    val to = replugged
+    val screenOn = if (!anyScreen) null else screenStretches.sumOf { r ->
+        val a = if (from != null) maxOf(r.first, from) else r.first
+        val b = if (to != null) minOf(r.last, to) else r.last
+        (b - a).coerceAtLeast(0)
+    }
+    return BatteryData(history, unplugged, percents.sortedByDescending { it.percent }, maxTemp, screenOn, replugged)
 }

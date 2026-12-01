@@ -12,7 +12,12 @@ import com.programmersbox.scrcpyviewer.capture.protocol.HEARTBEAT_TIMEOUT_MS
 import com.programmersbox.scrcpyviewer.capture.protocol.RELAY_UPSTREAM_PORT
 import com.programmersbox.scrcpyviewer.capture.protocol.UnsupportedRelayVersionException
 import com.programmersbox.scrcpyviewer.capture.protocol.readControl
-import com.programmersbox.scrcpyviewer.capture.protocol.readRelayHeader
+import com.programmersbox.scrcpyviewer.capture.protocol.CaptureMode
+import com.programmersbox.scrcpyviewer.capture.protocol.RelayAck
+import com.programmersbox.scrcpyviewer.capture.protocol.RelayHandshake
+import com.programmersbox.scrcpyviewer.capture.protocol.RelayHeaderV3
+import com.programmersbox.scrcpyviewer.capture.protocol.readRelayHandshake
+import com.programmersbox.scrcpyviewer.capture.protocol.writeRelayAck
 import com.programmersbox.scrcpyviewer.capture.protocol.writeControl
 import com.programmersbox.scrcpyviewer.database.SuStyle
 import kotlinx.coroutines.CancellationException
@@ -78,9 +83,33 @@ interface CaptureControl {
      */
     val companionOutdated: StateFlow<Boolean>
 
-    suspend fun start(packages: Set<String>, computerName: String, root: RootAccess = RootAccess.None)
+    /**
+     * False once the phone said it can't run the full tunnel (no supported ABI): All apps is then unavailable and
+     * picked apps go through the phase-1 proxy. True until the phone says otherwise.
+     */
+    val tunnelAvailable: StateFlow<Boolean>
+
+    /**
+     * The phone's Private DNS mode from its last status: "off", "automatic", "strict:<host>", or null when unknown
+     * (not started yet, or a companion that doesn't say). Cleared at each start.
+     */
+    val privateDns: StateFlow<String?>
+
+    /** Starts watching [packages] ([CaptureMode.Picked]) or every app ([CaptureMode.All]). */
+    suspend fun start(
+        packages: Set<String>,
+        computerName: String,
+        root: RootAccess = RootAccess.None,
+        mode: CaptureMode = CaptureMode.Picked,
+    )
 
     fun setPackages(packages: Set<String>)
+
+    /**
+     * Switches the running capture to [mode]: the phone re-establishes its VPN once [mode] stops changing for a
+     * moment. Ignored when not running or already in [mode].
+     */
+    fun setMode(mode: CaptureMode)
 
     suspend fun stop()
 
@@ -104,6 +133,9 @@ interface CaptureControl {
  * served only when its header carries the run's token (sent to the companion in `Start` over the adb-only control
  * socket) and its uid is a watched package's; others are closed before the proxy sees them, logged and counted in
  * [refused]. A header of another relay version means an old companion and sets [companionOutdated].
+ *
+ * Full-tunnel flows (relay header v3) go to a [FlowRouter] instead of the proxy, after the same token check and
+ * [tunnelUidAllowed]; every v3 header gets one [RelayAck] byte.
  */
 class CaptureSession(
     private val serial: String,
@@ -122,6 +154,12 @@ class CaptureSession(
     private val adbSetupMs: Long = ADB_SETUP_MS,
     /** Which origin addresses the proxy refuses; by default anything on this computer. */
     private val upstreamPolicy: UpstreamPolicy = UpstreamPolicy.ThisComputer,
+    /** "Let emulator apps reach this computer": on emulator serials, full-tunnel flows to 10.0.2.2 reach loopback. */
+    private val emulatorHostAccess: () -> Boolean = { false },
+    /** "Block QUIC", read at each [start]. */
+    private val blockQuic: () -> Boolean = { true },
+    /** Whether this computer has a global IPv6 route, read once at each [start]. */
+    private val ipv6Upstream: () -> Boolean = { false },
 ) : CaptureControl {
     @Volatile
     private var caLoaded: CertAuthority? = null
@@ -145,6 +183,12 @@ class CaptureSession(
     private val _companionOutdated = MutableStateFlow(false)
     override val companionOutdated: StateFlow<Boolean> = _companionOutdated.asStateFlow()
 
+    private val _tunnelAvailable = MutableStateFlow(true)
+    override val tunnelAvailable: StateFlow<Boolean> = _tunnelAvailable.asStateFlow()
+
+    private val _privateDns = MutableStateFlow<String?>(null)
+    override val privateDns: StateFlow<String?> = _privateDns.asStateFlow()
+
     private val lock = Mutex()
 
     /** One counter for every run, so an exchange id is never reused on this phone (the views key rows by it). */
@@ -156,11 +200,37 @@ class CaptureSession(
     /** The local relay server's port while a run is up. */
     val relayPort: Int? get() = run?.relay?.localPort
 
-    private inner class Run(val root: RootAccess, @Volatile var packages: Set<String>) {
+    private inner class Run(
+        val root: RootAccess,
+        @Volatile var packages: Set<String>,
+        /**
+         * Which apps the phone tunnels, as last sent to it. In [CaptureMode.All] every uid's full-tunnel flow is
+         * served ([tunnelUidAllowed]); proxy-relay (v2) connections keep the picked-apps rule either way.
+         */
+        @Volatile var mode: CaptureMode,
+        val computerName: String,
+    ) {
         val job = SupervisorJob(this@CaptureSession.scope.coroutineContext[Job])
         val scope = CoroutineScope(this@CaptureSession.scope.coroutineContext + job)
         val ending = AtomicBoolean(false)
         val handoff: ExecutorService = Executors.newVirtualThreadPerTaskExecutor()
+
+        /** The mode [setMode] asked for last; sent once it stops changing for [debounceMs]. */
+        @Volatile var wantedMode: CaptureMode = mode
+
+        /** The mode the phone last said its VPN is set up for (a Watching status); null until it says. */
+        @Volatile var phoneMode: CaptureMode? = null
+        var modeDebounce: Job? = null
+
+        /**
+         * True once setup sent this run's first Start. A mode switch's Start waits for it, so it never goes out first
+         * with default settings ([blockQuic], [ipv6Upstream] not read yet). Guarded by the run's lock.
+         */
+        var startSent = false
+
+        /** Read at the start, so a mode switch's Start says the same. */
+        var blockQuic = true
+        var ipv6Upstream = false
 
         /** Proves a relayed connection came from the companion: it got this in Start. */
         val token: String = newRelayToken()
@@ -185,16 +255,17 @@ class CaptureSession(
         }
     }
 
-    /** Starts watching [packages]; a run already up is stopped first. Failures end as [SessionState.Failed]. */
-    override suspend fun start(packages: Set<String>, computerName: String, root: RootAccess) {
+    /** Starts watching [packages] in [mode]; a run already up is stopped first. Failures end as [SessionState.Failed]. */
+    override suspend fun start(packages: Set<String>, computerName: String, root: RootAccess, mode: CaptureMode) {
         lock.withLock {
             run?.let { teardown(it, SessionState.Off(), sendStop = true) }
             _state.value = SessionState.Starting
             _companionOutdated.value = false
-            val r = Run(root, packages)
+            _privateDns.value = null
+            val r = Run(root, packages, mode, computerName)
             run = r
             try {
-                setUp(r, computerName)
+                setUp(r)
             } catch (e: CancellationException) {
                 withContext(NonCancellable) { teardown(r, SessionState.Off(), sendStop = false) }
                 throw e
@@ -204,7 +275,7 @@ class CaptureSession(
         }
     }
 
-    private suspend fun setUp(r: Run, computerName: String) {
+    private suspend fun setUp(r: Run) {
         // Built (or read) here, off the UI thread; a CA that can't load fails this start, not the mirror window.
         withContext(Dispatchers.IO) { ca }
         attempt { setup.packageUids() }?.let { _packageUids.value = it }
@@ -218,7 +289,8 @@ class CaptureSession(
         }
         val proxy = CaptureProxy(ca, r.scope, onExchange, ids = exchangeIds, upstreamPolicy = upstreamPolicy).also { r.proxy = it }
         val relay = withContext(Dispatchers.IO) { ServerSocket(0, 50, LOOPBACK) }.also { r.relay = it }
-        thread(isDaemon = true, name = "capture-relay-$serial") { acceptLoop(r, relay, proxy) }
+        val router = FlowRouter(proxy, serial, emulatorHostAccessFor(serial, emulatorHostAccess()))
+        thread(isDaemon = true, name = "capture-relay-$serial") { acceptLoop(r, relay, proxy, router) }
         adbOk("reverse", "tcp:$RELAY_UPSTREAM_PORT", "tcp:${relay.localPort}")
         r.reversed = true
         val forward = adbOk("forward", "tcp:0", "localabstract:$CONTROL_SOCKET")
@@ -226,8 +298,16 @@ class CaptureSession(
             ?: throw IOException("adb forward gave no port: ${forward.stdout.trim()}")
         setup.launchCompanion()
         r.control = connectControl(r.controlPort!!)
-        // The latest set: a setPackages during setup is carried here rather than in an Update.
-        withContext(Dispatchers.IO) { r.send(ControlMessage.Start(r.packages.toList(), computerName, r.token)) }
+        r.blockQuic = blockQuic()
+        r.ipv6Upstream = ipv6Upstream()
+        // The latest set and mode: a setPackages or setMode during setup is carried here rather than sent later.
+        withContext(Dispatchers.IO) {
+            synchronized(r) {
+                r.mode = r.wantedMode
+                r.send(startMessage(r))
+                r.startSent = true
+            }
+        }
         r.lastHeard = System.currentTimeMillis()
         r.scope.launch(Dispatchers.IO) { readLoop(r) }
         r.scope.launch { heartbeats(r) }
@@ -262,6 +342,39 @@ class CaptureSession(
         }
     }
 
+    override fun setMode(mode: CaptureMode) {
+        val r = run ?: return
+        synchronized(r) {
+            r.wantedMode = mode
+            r.modeDebounce?.cancel()
+            r.modeDebounce = r.scope.launch {
+                delay(debounceMs)
+                withContext(Dispatchers.IO) { sendModeStart(r) }
+            }
+        }
+    }
+
+    /**
+     * Sends [r]'s wanted mode as a new Start when it differs from the one last sent. Before setup's first Start nothing
+     * goes out: that Start carries [Run.wantedMode].
+     */
+    private fun sendModeStart(r: Run) {
+        synchronized(r) {
+            if (!r.startSent || r.wantedMode == r.mode) return
+            r.mode = r.wantedMode
+            try {
+                // Start, not Update: the phone re-establishes its VPN for the new mode, keeping this run's token.
+                r.send(startMessage(r))
+            } catch (_: IOException) {
+                // The read loop sees the dead connection and ends the run.
+            }
+        }
+    }
+
+    private fun startMessage(r: Run) = ControlMessage.Start(
+        r.packages.toList(), r.computerName, r.token, mode = r.mode, blockQuic = r.blockQuic, ipv6Upstream = r.ipv6Upstream,
+    )
+
     override fun forgetPassThrough() {
         run?.proxy?.forgetPassThrough()
     }
@@ -274,7 +387,7 @@ class CaptureSession(
         }
     }
 
-    private fun acceptLoop(r: Run, server: ServerSocket, proxy: CaptureProxy) {
+    private fun acceptLoop(r: Run, server: ServerSocket, proxy: CaptureProxy, router: FlowRouter) {
         while (true) {
             val socket = try {
                 server.accept()
@@ -285,7 +398,10 @@ class CaptureSession(
                 r.handoff.execute {
                     try {
                         socket.soTimeout = RELAY_HEADER_TIMEOUT_MS
-                        val header = readRelayHeader(socket.getInputStream())
+                        val header = when (val h = readRelayHandshake(socket.getInputStream())) {
+                            is RelayHandshake.V2 -> h.header
+                            is RelayHandshake.V3 -> return@execute tunnelFlow(r, h.header, socket, router)
+                        }
                         val refusal = when {
                             !relayTokenMatches(r.token, header.token) ->
                                 if (header.token.isEmpty()) "no relay token" else "a wrong relay token"
@@ -315,6 +431,25 @@ class CaptureSession(
         }
     }
 
+    /**
+     * A full-tunnel flow (relay header v3). The run's token is checked first, in constant time, before anything in the
+     * header is acted on; then the uid ([tunnelUidAllowed]: -1 is kept, tagged with its reason). A refusal answers
+     * [RelayAck.Refused], is counted in [refused] and closes; an accepted flow goes to [router], which acks it.
+     */
+    private fun tunnelFlow(r: Run, header: RelayHeaderV3, socket: Socket, router: FlowRouter) {
+        val refusal = when {
+            !relayTokenMatches(r.token, header.token) -> if (header.token.isEmpty()) "no relay token" else "a wrong relay token"
+            !tunnelUidAllowed(header.uid, r.mode, r.packages, _packageUids.value) -> "unwatched uid ${header.uid}"
+            else -> null
+        }
+        if (refusal == null) return router.route(header, socket, anyApp = mayBeAnyApp(r.mode, r.wantedMode, r.phoneMode))
+        // Only the reason: never traffic content or the destination.
+        log.log(System.Logger.Level.INFO, "Refused a tunneled connection: $refusal")
+        _refused.update { it + 1 }
+        runCatching { writeRelayAck(socket.getOutputStream(), RelayAck.Refused) }
+        runCatching { socket.close() }
+    }
+
     private suspend fun readLoop(r: Run) {
         val input = r.control?.getInputStream() ?: return
         while (true) {
@@ -328,18 +463,33 @@ class CaptureSession(
             if (m == null) return lost(r, "Lost the connection to the phone")
             r.lastHeard = System.currentTimeMillis()
             when (m) {
-                is ControlMessage.Status -> when (m.state) {
-                    "Watching" -> if (!r.ending.get()) {
-                        r.acked = true
-                        _state.value = SessionState.Watching(m.packages.toSet())
+                is ControlMessage.Status -> {
+                    // Every status says it; an Error to an All apps Start comes with false.
+                    _tunnelAvailable.value = m.tunnelAvailable
+                    _privateDns.value = m.privateDns
+                    m.mode?.let { r.phoneMode = it }
+                    when (m.state) {
+                        "Watching" -> if (!r.ending.get()) {
+                            r.acked = true
+                            _state.value = SessionState.Watching(m.packages.toSet())
+                        }
+                        // The companion reports Idle after Hello, which can arrive after Start went out; only an Idle
+                        // once it watched means it stopped. Before that, the [startAckMs] timeout ends a stuck start.
+                        "Idle" -> if (r.acked) end(r, SessionState.Off(PHONE_STOPPED), sendStop = false)
+                        "NoConsent" -> end(r, SessionState.Failed(NO_CONSENT), sendStop = true)
+                        "NotInstalled" -> end(r, SessionState.Failed(NOT_INSTALLED), sendStop = true)
+                        "Error" -> if (r.mode == CaptureMode.All && !m.tunnelAvailable && !r.ending.get()) {
+                            // All apps on a phone without the full tunnel: watch the picked apps instead, in this run.
+                            // The controller sees tunnelAvailable go false and says so.
+                            withContext(Dispatchers.IO) {
+                                synchronized(r) { r.wantedMode = CaptureMode.Picked }
+                                sendModeStart(r)
+                            }
+                        } else {
+                            end(r, SessionState.Failed("The capture app could not start its VPN"), sendStop = true)
+                        }
+                        else -> Unit
                     }
-                    // The companion reports Idle after Hello, which can arrive after Start went out; only an Idle
-                    // once it watched means it stopped. Before that, the [startAckMs] timeout ends a stuck start.
-                    "Idle" -> if (r.acked) end(r, SessionState.Off(PHONE_STOPPED), sendStop = false)
-                    "NoConsent" -> end(r, SessionState.Failed(NO_CONSENT), sendStop = true)
-                    "NotInstalled" -> end(r, SessionState.Failed(NOT_INSTALLED), sendStop = true)
-                    "Error" -> end(r, SessionState.Failed("The capture app could not start its VPN"), sendStop = true)
-                    else -> Unit
                 }
                 ControlMessage.StoppedOnPhone -> end(r, SessionState.StoppedOnPhone, sendStop = false)
                 else -> Unit
@@ -492,3 +642,19 @@ internal fun relayUidAllowed(uid: Int, watched: Set<String>, byUid: Map<Int, Lis
     val packages = byUid[uid] ?: byUid.entries.firstOrNull { it.key % 100_000 == uid % 100_000 }?.value ?: return false
     return packages.any { it in watched }
 }
+
+/**
+ * Whether a full-tunnel flow accepted now may come from any app ([Exchange.anyApp]): while the run tunnels every app
+ * ([sent] or [wanted] All), and after a switch to Picked apps until the phone says its VPN is set up for it ([phone]).
+ */
+internal fun mayBeAnyApp(sent: CaptureMode, wanted: CaptureMode, phone: CaptureMode?): Boolean =
+    sent == CaptureMode.All || wanted == CaptureMode.All || phone == CaptureMode.All
+
+/**
+ * Whether a full-tunnel flow from [uid] is served. Unlike the proxy relay, -1 is kept: only watched apps' traffic
+ * enters the tunnel, so it is one of them whose owner the phone couldn't find (the flow is tagged with the reason).
+ * In [CaptureMode.All] every uid is watched; in [CaptureMode.Picked] a known uid must be a watched package's
+ * ([relayUidAllowed]).
+ */
+internal fun tunnelUidAllowed(uid: Int, mode: CaptureMode, watched: Set<String>, byUid: Map<Int, List<String>>): Boolean =
+    uid < 0 || mode == CaptureMode.All || relayUidAllowed(uid, watched, byUid)

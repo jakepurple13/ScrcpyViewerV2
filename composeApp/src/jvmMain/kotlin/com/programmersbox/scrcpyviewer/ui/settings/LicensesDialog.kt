@@ -89,8 +89,11 @@ const val LICENSES_RESOURCE = "/aboutlibraries.json"
 /** The tag the bundled tools carry in composeApp/config/libraries. */
 private const val BUNDLED_TAG = "bundled"
 
-/** The bundled tools, in the order they are listed. */
-internal val BUNDLED_IDS = listOf("bundled:ffmpeg", "bundled:adb", "bundled:scrcpy-server")
+/** The bundled tools, in the order they are listed: the desktop's, then the phone companion's native parts. */
+internal val BUNDLED_IDS = listOf(
+    "bundled:ffmpeg", "bundled:adb", "bundled:scrcpy-server",
+    "bundled:hev-socks5-tunnel", "bundled:hev-task-system", "bundled:lwip", "bundled:libyaml",
+)
 internal const val ADB_ID = "bundled:adb"
 
 enum class LicenseGroup(val title: String) { Bundled("Bundled tools"), Libraries("Libraries") }
@@ -194,7 +197,7 @@ private fun Library.toEntry(group: LicenseGroup, versionOverride: String?): Lice
 }
 
 /**
- * The entries to list: the bundled tools first (FFmpeg, adb, scrcpy-server), then every library by name. [adbVersion]
+ * The entries to list: the bundled tools first ([BUNDLED_IDS] order), then every library by name. [adbVersion]
  * is the bundled adb's platform-tools version, since the build downloads the latest.
  */
 fun licenseEntries(libs: Libs, adbVersion: String?): List<LicenseEntry> {

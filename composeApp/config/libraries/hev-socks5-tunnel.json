@@ -1,0 +1,13 @@
+{
+  "uniqueId": "bundled:hev-socks5-tunnel",
+  "artifactVersion": "2.20.0",
+  "name": "hev-socks5-tunnel",
+  "description": "Runs in the phone companion app for the full tunnel: turns the VPN's packets into connections the companion relays. Built from source with a small patch, together with hev-socks5-core.",
+  "website": "https://github.com/heiher/hev-socks5-tunnel",
+  "developers": [
+    { "name": "hev" }
+  ],
+  "scm": { "url": "https://github.com/heiher/hev-socks5-tunnel/tree/2.20.0" },
+  "licenses": ["MIT"],
+  "tag": "bundled"
+}

@@ -142,7 +142,13 @@ fun CaptureHome(
         Card {
             InfoRow(
                 InfoIcon, "What this app is",
-                "Scrcpy Vwr on your computer uses it to show an app’s network requests. It routes only apps you pick there.",
+                "Scrcpy Vwr on your computer uses it to show an app’s network requests. It routes only the apps you watch there.",
+            )
+            Divider()
+            InfoRow(
+                InfoIcon, "Open-source software",
+                "hev-socks5-tunnel, hev-task-system and LibYAML (MIT), lwIP (BSD 3-Clause). " +
+                    "Full texts: Scrcpy Vwr › Settings › Help › Open-source licenses",
             )
             Divider()
             InfoRow(DeleteIcon, "Uninstall", "Or use Uninstall in Scrcpy Vwr’s Network tab", accent = true, onClick = onUninstall)

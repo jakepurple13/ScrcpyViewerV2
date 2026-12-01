@@ -1,0 +1,132 @@
+Subject: [PATCH] Send each flow's tuple as the SOCKS5 username
+
+Applied to hev-socks5-tunnel 2.20.0 (companion/src/main/cpp/hev-socks5-tunnel).
+Apply from that directory with `patch -p1 < ../patches/0001-src-dst-username.patch`.
+
+The TCP and UDP session constructors format the lwIP pcb's ends into
+HevSocks5SessionData.tuple as "proto|srcIp|srcPort|dstIp|dstPort":
+proto is "tcp" or "udp", src is the app's end (pcb remote_*), dst is where it
+was going (pcb local_*). Addresses are lwIP's ipaddr_ntoa_r output, so IPv6 is
+upper case and has no brackets (the '|' separator makes brackets unnecessary).
+UDP sessions belong to one app source endpoint and the pcb's local end is
+unbound, so a UDP tuple's dst is always 0.0.0.0|0 (or ::|0).
+
+hev_socks5_session_run then sends the tuple as the SOCKS5 (RFC 1929) username,
+with the configured password or "x". The companion's SOCKS server parses it
+with parseFlowUsername (capture/tunnel/FlowTuple.kt) to look up the app's uid.
+
+diff --git a/src/hev-socks5-session-tcp.c b/src/hev-socks5-session-tcp.c
+index 684b301..440664e 100644
+--- a/src/hev-socks5-session-tcp.c
++++ b/src/hev-socks5-session-tcp.c
+@@ -339,6 +339,9 @@ hev_socks5_session_tcp_construct (HevSocks5SessionTCP *self,
+     self->pcb = pcb;
+     self->mutex = mutex;
+     self->data.self = self;
++    hev_socks5_session_data_set_tuple (&self->data, "tcp", &pcb->remote_ip,
++                                       pcb->remote_port, &pcb->local_ip,
++                                       pcb->local_port);
+ 
+     return 0;
+ }
+diff --git a/src/hev-socks5-session-udp.c b/src/hev-socks5-session-udp.c
+index 457b0e9..c7b30b8 100644
+--- a/src/hev-socks5-session-udp.c
++++ b/src/hev-socks5-session-udp.c
+@@ -486,6 +486,9 @@ hev_socks5_session_udp_construct (HevSocks5SessionUDP *self,
+     self->pcb = pcb;
+     self->mutex = mutex;
+     self->data.self = self;
++    hev_socks5_session_data_set_tuple (&self->data, "udp", &pcb->remote_ip,
++                                       pcb->remote_port, &pcb->local_ip,
++                                       pcb->local_port);
+ 
+     return 0;
+ }
+diff --git a/src/hev-socks5-session.c b/src/hev-socks5-session.c
+index e9d8458..3145076 100644
+--- a/src/hev-socks5-session.c
++++ b/src/hev-socks5-session.c
+@@ -7,8 +7,12 @@
+  ============================================================================
+  */
+ 
++#include <stdio.h>
+ #include <string.h>
+ 
++#include <lwip/ip_addr.h>
++#include <hev-compiler.h>
++
+ #include "hev-utils.h"
+ #include "hev-logger.h"
+ #include "hev-config.h"
+@@ -42,6 +46,17 @@ hev_socks5_session_run (HevSocks5Session *self)
+         LOG_D ("%p socks5 client auth %s:%s", self, srv->user, srv->pass);
+     }
+ 
++    {
++        /* scrcpy-vwr patch: send the flow tuple as the SOCKS5 username */
++        HevSocks5SessionData *data;
++
++        data = container_of (hev_socks5_session_get_node (self),
++                             HevSocks5SessionData, node);
++        if (data->tuple[0])
++            hev_socks5_client_set_auth (HEV_SOCKS5_CLIENT (self), data->tuple,
++                                        srv->pass ? srv->pass : "x");
++    }
++
+     res = hev_socks5_client_handshake (HEV_SOCKS5_CLIENT (self), srv->pipeline);
+     if (res < 0) {
+         LOG_I ("%p socks5 session handshake", self);
+@@ -110,6 +125,23 @@ woken:
+     return 0;
+ }
+ 
++void
++hev_socks5_session_data_set_tuple (HevSocks5SessionData *data,
++                                   const char *proto,
++                                   const struct ip_addr *src,
++                                   unsigned short sport,
++                                   const struct ip_addr *dst,
++                                   unsigned short dport)
++{
++    char s[IPADDR_STRLEN_MAX];
++    char d[IPADDR_STRLEN_MAX];
++
++    ipaddr_ntoa_r (src, s, sizeof (s));
++    ipaddr_ntoa_r (dst, d, sizeof (d));
++    snprintf (data->tuple, sizeof (data->tuple), "%s|%s|%u|%s|%u", proto, s,
++              sport, d, dport);
++}
++
+ void
+ hev_socks5_session_set_task (HevSocks5Session *self, HevTask *task)
+ {
+diff --git a/src/hev-socks5-session.h b/src/hev-socks5-session.h
+index e06dfc7..1fb8b6f 100644
+--- a/src/hev-socks5-session.h
++++ b/src/hev-socks5-session.h
+@@ -27,6 +27,8 @@ struct _HevSocks5SessionData
+     HevListNode node;
+     HevTask *task;
+     HevSocks5Session *self;
++    /* scrcpy-vwr patch: "proto|srcIp|srcPort|dstIp|dstPort" sent as SOCKS5 username */
++    char tuple[256];
+ };
+ 
+ struct _HevSocks5SessionIface
+@@ -43,6 +45,14 @@ void hev_socks5_session_run (HevSocks5Session *self);
+ void hev_socks5_session_terminate (HevSocks5Session *self);
+ int hev_socks5_session_idle_wait (HevSocks5Session *self, int released);
+ 
++struct ip_addr;
++void hev_socks5_session_data_set_tuple (HevSocks5SessionData *data,
++                                         const char *proto,
++                                         const struct ip_addr *src,
++                                         unsigned short sport,
++                                         const struct ip_addr *dst,
++                                         unsigned short dport);
++
+ void hev_socks5_session_set_task (HevSocks5Session *self, HevTask *task);
+ HevListNode *hev_socks5_session_get_node (HevSocks5Session *self);
+ 

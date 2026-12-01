@@ -98,6 +98,7 @@ import com.programmersbox.scrcpyviewer.logcat.LogcatLine
 import com.programmersbox.scrcpyviewer.logcat.LogcatSource
 import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatController
 import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatTab
+import com.programmersbox.scrcpyviewer.ui.mirror.logcat.WithLogcatWrap
 import java.nio.file.Files
 import java.nio.file.Paths
 import java.time.ZoneOffset
@@ -1066,7 +1067,7 @@ class MirrorScreenshotTest {
             renderToPng(720, 640, out, settleMillis = 1_000) {
                 ScrcpyViewerTheme(AppTheme(mode)) {
                     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surfaceContainer) {
-                        LogcatTab(controller, 720.dp, motion = false)
+                        WithLogcatWrap { LogcatTab(controller, 720.dp, motion = false) }
                     }
                 }
             }

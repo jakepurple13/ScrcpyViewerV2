@@ -89,19 +89,53 @@ room, so the mirrored image keeps its size. Drag the sheet's edge to resize it. 
 - **Data.** Browse the SQLite databases of an app on the device. The app list is the same one the Network tab uses:
   every installed package, debug builds first. A debug build opens through `run-as`; any app opens on a rooted
   device through `su`. It can pop out into its own window.
-- **Network.** See the HTTP and HTTPS requests an app makes, live, like a browser's network panel. Each request
-  shows its URL, status, timing, headers and body, and WebSocket messages show both ways.
+- **Network.** See everything an app sends and receives over the network, live, like a browser's network panel.
+  Every connection the app opens goes through your computer while you watch, so nothing is missed: web requests
+  (HTTP and HTTPS) with their URL, status, timing, headers and body, WebSocket messages both ways, MQTT messages,
+  DNS lookups, and any other connection as raw bytes.
   - **Set up once:** the tab needs a small companion app, **Scrcpy Vwr Capture**, on the device. Press **Install**
     to put it there. Nothing installs on its own: not when you open the tab, and not when you press **Start
     watching**.
   - **Watch an app:** pick it, then press **Start watching**. The list has every installed package, not only the
     apps with an icon. Background and system services are in their own group. Apps that share one Android user ID
     (system apps often do) show each other's traffic, and the list says so.
+  - **Watch every app:** switch **Picked apps** to **All apps** to see the whole phone's traffic at once. A
+    **Whole phone** chip shows while it is on. Narrow the list with **Apps**: a checklist of every app seen so far
+    (system apps too), with live counts and a search. Each checked app gets a chip; remove a chip with its ×. No
+    chips means every app. Each window keeps its own app filter, and the filter starts with every app each time.
+  - **Privacy in All apps mode:** every app on the phone sends its traffic through your computer while you watch,
+    not only the app you care about. Scrcpy Vwr asks before it switches. Nothing leaves your computer, and if Scrcpy
+    Vwr closes or the cable comes out, the phone's apps reconnect on their own within 5 seconds.
+  - **Kinds of traffic:** the chips **HTTP**, **WS**, **MQTT**, **DNS**, **TCP**, **UDP** and **Errors** filter the
+    list, and you can pick several at once.
+    - **MQTT** (the messaging protocol many smart home and IoT apps use, plain, over TLS or over WebSockets): a
+      timeline of every packet with its topic, QoS, retain flag and payload. **Copy as mosquitto_pub** gives a
+      command that sends the same message again.
+    - **DNS:** each name an app looked up and the addresses it got back. Rows that would only show an IP address
+      show the name it came from instead.
+    - **TCP and UDP:** anything else (a game, a custom protocol, a local device) shows its address, bytes each way,
+      duration, and the first 64 KB each way as hex and text.
+  - **Unknown app:** now and then Android can't tell which app opened a connection (it closed too fast, or it was a
+    broadcast packet). Those rows are listed under **Unknown app**, and the detail says why.
   - **Work with the list:** search and the filters fade and slide the rows into place. **Copy as cURL** repeats one
     request in a terminal. **Save all as HAR** exports the list for other tools. **Open in new window** gives each
     watched app its own window. **Clear** empties only the window you press it in.
-  - **What the companion can reach:** only the apps you pick go through it, and it never connects to services on
+  - **What the companion can reach:** only the apps you watch go through it, and it never connects to services on
     your computer (requests to `localhost` or the computer's own addresses are blocked and say so).
+  - **Settings › Network capture:**
+    - **Block QUIC** (on by default): many apps use QUIC (HTTP/3), which can't be read. Blocking it makes them fall
+      back to regular HTTPS, which Scrcpy Vwr can read. Turn it off to see the app exactly as it behaves normally;
+      its QUIC traffic then shows as UDP. A change applies from the next **Start watching**.
+    - **Let emulator apps reach this computer** (off by default, emulators only): inside an emulator, `10.0.2.2` is
+      your computer. Turn this on when an app in the emulator talks to a test server on your computer. It never
+      applies to real phones.
+  - **Private DNS:** with Android's Private DNS on **Automatic**, the phone falls back to regular DNS while you
+    watch, so lookups show. With a specific Private DNS provider, lookups stay encrypted: the tab says so, they show
+    as encrypted connections to the provider (port 853) under **Unknown app**, and other rows show addresses instead
+    of names. Lookups keep working either way.
+  - **What still can't be read:** QUIC (HTTP/3) when **Block QUIC** is off, and apps that pin their certificates
+    (banking apps often do): those show the host name only. Phones that can only run 32-bit apps see web requests
+    only (HTTP, HTTPS and WebSockets from apps that use the proxy setting), and **All apps** is not available there.
   - **HTTPS on a rooted device:** Scrcpy Vwr reads the traffic of all apps, except apps that pin their certificates.
     **Stop** and **Uninstall** take the certificate off the device again.
   - **HTTPS on a device that is not rooted:** first add the certificate to the device. In the companion app, tap
@@ -199,7 +233,8 @@ Scrcpy Vwr can send anonymous usage statistics and crash reports to PostHog (US 
 
 Network captures stay in memory on your computer until you press **Clear** or close the mirror window. They stay
 after a cable pull, so you can still look at what happened. The app never writes them to disk unless you save a HAR
-file, and it never sends them anywhere.
+file, and it never sends them anywhere. In the Network tab's **All apps** mode, every app on the phone sends its
+traffic through your computer while you watch; Scrcpy Vwr asks before it switches.
 
 **Defaults.** Crash reports are on from the first launch, before you are asked. Usage statistics are off. In builds
 with an analytics key, the first-run welcome guide asks about both; if you finished the guide before this was added,
@@ -280,7 +315,10 @@ Closing a mirror window closes its sockets. This stops the server on the device 
 Requirements: JDK 21 or newer. Gradle downloads JDK 25 automatically for its daemon, and the app runs and is
 packaged on that JDK.
 The build compiles the capture companion app, so it also needs the Android SDK (`ANDROID_HOME`) with platform 37.2
-(`sdkmanager "platforms;android-37.2" "build-tools;37.0.0"`).
+and NDK 29.0.13113456 (`sdkmanager "platforms;android-37.2" "build-tools;37.0.0" "ndk;29.0.13113456"`). The
+companion builds its network tunnel (hev-socks5-tunnel, `companion/src/main/cpp`) from C source with ndk-build, which
+the NDK includes (`ndk-build.cmd` on Windows); CMake is not needed. ndk-build refuses an SDK path with spaces: on
+Windows, keep the SDK in a folder like `C:\Android\sdk`, not under `C:\Program Files`.
 Packaging also needs Node.js (24 in CI): the Nucleus plugin builds the installers with electron-builder.
 
 ```bash
@@ -417,3 +455,7 @@ Set the `scrcpyviewer.dataDir` system property to use a different folder.
   FFmpeg is LGPL v3 or later; the app ships its notice as `FFMPEG-NOTICE.txt` (from `composeApp/bundled/common/`), and
   the binaries are built from [javacpp-presets 1.5.14](https://github.com/bytedeco/javacpp-presets/tree/1.5.14/ffmpeg).
 - [BouncyCastle](https://www.bouncycastle.org/) for the certificates the Network tab makes (MIT-style license).
+- [hev-socks5-tunnel](https://github.com/heiher/hev-socks5-tunnel) by hev (MIT), with hev-socks5-core and
+  [hev-task-system](https://github.com/heiher/hev-task-system) (MIT), [lwIP](https://savannah.nongnu.org/projects/lwip/)
+  (BSD 3-Clause) and [LibYAML](https://pyyaml.org/wiki/LibYAML) (MIT), for the phone companion's full tunnel. The
+  companion builds them from source with a small patch; see `companion/src/main/cpp/README.md`.

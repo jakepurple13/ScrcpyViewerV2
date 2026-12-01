@@ -205,4 +205,13 @@ class SettingsViewModelTest {
         assertEquals(SettingsCategoryId.Help, nav.selected)
         assertEquals("x", nav.query)
     }
+
+    @Test
+    fun `network capture setters persist`() {
+        val vm = vm()
+        vm.setBlockQuic(false)
+        vm.setEmulatorHostAccess(true)
+        assertEquals(false, settings.settings.value.blockQuic)
+        assertEquals(true, settings.settings.value.emulatorHostAccess)
+    }
 }

@@ -136,7 +136,7 @@ class AllServicesSceneTest {
                                 fileName = "bugreport.zip",
                                 selected = ReportSection.Services,
                                 onSelect = {},
-                                crashBadge = 0,
+                                badges = emptyMap(),
                                 counts = emptyMap(),
                                 search = search,
                                 onSearch = {},

@@ -101,7 +101,7 @@ class TimelineSceneTest {
                                 fileName = "bugreport.zip",
                                 selected = ReportSection.Timeline,
                                 onSelect = {},
-                                crashBadge = 0,
+                                badges = emptyMap(),
                                 counts = emptyMap(),
                                 search = "",
                                 onSearch = {},

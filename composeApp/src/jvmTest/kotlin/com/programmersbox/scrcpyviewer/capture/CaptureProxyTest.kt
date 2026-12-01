@@ -183,6 +183,52 @@ class CaptureProxyTest {
     // ---- tests ----
 
     @Test
+    fun `a throwing tap stops recording that direction and every chunk is still forwarded`() =
+        throwingTapIsContained { IllegalStateException("decoder bug") }
+
+    @Test
+    fun `a tap overflowing its stack is contained like an exception`() =
+        throwingTapIsContained { StackOverflowError() }
+
+    private fun throwingTapIsContained(failure: () -> Throwable) {
+        fun pair(): Pair<Socket, Socket> = ServerSocket(0, 1, loopback).use { server ->
+            val peer = Socket(loopback, server.localPort)
+            val accepted = server.accept()
+            closers += peer
+            closers += accepted
+            peer.soTimeout = 5_000
+            peer to accepted
+        }
+        val (appPeer, app) = pair()
+        val (originPeer, origin) = pair()
+        val upCalls = AtomicInteger()
+        val down = ByteArrayOutputStream()
+        val piping = thread {
+            proxy.pipe(
+                app, app.getInputStream(), app.getOutputStream(),
+                origin, origin.getInputStream(), origin.getOutputStream(),
+                onUp = { _, _, _ ->
+                    upCalls.incrementAndGet()
+                    throw failure()
+                },
+                onDown = { b, off, n -> synchronized(down) { down.write(b, off, n) } },
+            )
+        }
+        fun readExactly(s: Socket, n: Int): String = String(s.getInputStream().readNBytes(n))
+
+        appPeer.getOutputStream().apply { write("first".toByteArray()); flush() }
+        assertEquals("first", readExactly(originPeer, 5), "the chunk whose tap threw is forwarded")
+        appPeer.getOutputStream().apply { write("second".toByteArray()); flush() }
+        assertEquals("second", readExactly(originPeer, 6), "later chunks are forwarded")
+        originPeer.getOutputStream().apply { write("reply".toByteArray()); flush() }
+        assertEquals("reply", readExactly(appPeer, 5))
+        assertEquals(1, upCalls.get(), "the failed tap is not called again")
+        assertEquals("reply", synchronized(down) { down.toString() }, "the other direction keeps recording")
+        appPeer.close()
+        piping.join(5_000)
+    }
+
+    @Test
     fun getOverConnectAndTlsIsRecorded() {
         val port = startOrigin(tls = true) { _, _, out, _ ->
             respond(out, "hello".toByteArray(), "Content-Type: text/plain\r\n"); true

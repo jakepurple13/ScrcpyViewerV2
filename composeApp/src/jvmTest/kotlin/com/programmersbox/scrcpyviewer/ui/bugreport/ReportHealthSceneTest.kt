@@ -73,7 +73,7 @@ class ReportHealthSceneTest {
                                 fileName = "bugreport.zip",
                                 selected = selected(),
                                 onSelect = onSelect,
-                                crashBadge = 0,
+                                badges = emptyMap(),
                                 counts = emptyMap(),
                                 search = "",
                                 onSearch = {},

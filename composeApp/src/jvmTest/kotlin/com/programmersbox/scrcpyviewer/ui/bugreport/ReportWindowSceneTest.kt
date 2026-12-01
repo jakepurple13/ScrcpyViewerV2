@@ -48,7 +48,12 @@ import kotlin.test.assertTrue
 class ReportWindowSceneTest {
     private val widths = listOf(360, 520, 700, 1000)
 
-    private fun scene(width: Int, block: SceneDriver.() -> Unit) = onEdt {
+    private fun scene(
+        width: Int,
+        badges: Map<ReportSection, SectionBadge> = mapOf(ReportSection.Crashes to SectionBadge.Count(3, alert = true)),
+        counts: Map<ReportSection, Int> = emptyMap(),
+        block: SceneDriver.() -> Unit,
+    ) = onEdt {
         var selected by mutableStateOf(ReportSection.Overview)
         var search by mutableStateOf("")
         val d = SceneDriver(ImageComposeScene(width, 700, Density(1f)) {
@@ -61,8 +66,8 @@ class ReportWindowSceneTest {
                                 fileName = "bugreport-a15xus-UP1A.231005.007-2026-11-30-11-42-07.zip",
                                 selected = selected,
                                 onSelect = { selected = it },
-                                crashBadge = 3,
-                                counts = emptyMap(),
+                                badges = badges,
+                                counts = counts,
                                 search = search,
                                 onSearch = { search = it },
                                 onEnter = {},
@@ -108,6 +113,35 @@ class ReportWindowSceneTest {
                 assertTrue((text(s.label, w) + described(s.label, w)).isNotEmpty(), "$w: ${s.label} in the sidebar")
             }
             assertTrue(text("3", w).isNotEmpty(), "$w: the crash badge shows 3")
+        }
+    }
+
+    private val memoryAndHeat = mapOf(
+        ReportSection.Crashes to SectionBadge.Count(3, alert = true),
+        ReportSection.Memory to SectionBadge.Count(2, alert = false),
+        ReportSection.Heat to SectionBadge.Dot,
+    )
+
+    @Test
+    fun sidebarShowsBadges() {
+        scene(1000, memoryAndHeat) {
+            assertTrue(text("2", 1000).isNotEmpty(), "the memory kill count beside Memory")
+            assertTrue(text("3", 1000).isNotEmpty(), "the crash count")
+        }
+        scene(360, memoryAndHeat) {
+            val kills = text("2", 360)
+            assertTrue(kills.isNotEmpty(), "the memory badge shows in the icon form")
+            assertTrue(kills.all { it.shown(360) }, "inside the window")
+            assertTrue(text("3", 360).isNotEmpty(), "the crash badge shows in the icon form")
+        }
+    }
+
+    @Test
+    fun searchCountsReplaceBadges() {
+        scene(1000, memoryAndHeat, counts = mapOf(ReportSection.Logcat to 7, ReportSection.Memory to 0)) {
+            assertTrue(text("7", 1000).isNotEmpty(), "the search count")
+            assertTrue(text("2", 1000).isEmpty(), "the memory badge gives way")
+            assertTrue(text("3", 1000).isEmpty(), "the crash badge gives way")
         }
     }
 

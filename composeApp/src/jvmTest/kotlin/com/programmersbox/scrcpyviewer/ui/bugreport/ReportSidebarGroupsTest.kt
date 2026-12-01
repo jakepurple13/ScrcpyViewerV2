@@ -50,7 +50,7 @@ class ReportSidebarGroupsTest {
                                 fileName = "bugreport.zip",
                                 selected = selected,
                                 onSelect = { selected = it },
-                                crashBadge = 0,
+                                badges = emptyMap(),
                                 counts = emptyMap(),
                                 search = "",
                                 onSearch = {},

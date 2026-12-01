@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui
 
+import com.programmersbox.scrcpyviewer.ui.mirror.logcat.WithLogcatWrap
 import com.programmersbox.scrcpyviewer.ui.mirror.*
 import com.programmersbox.scrcpyviewer.ui.mirror.files.*
 import com.programmersbox.scrcpyviewer.ui.mirror.links.*
@@ -537,7 +538,7 @@ class NarrowWidthsTest {
                                 com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindowContent(
                                     source = com.programmersbox.scrcpyviewer.bugreport.ReportSource.Imported,
                                     fileName = "bugreport-a15xus-UP1A.231005.007-2026-11-30-11-42-07.zip",
-                                    selected = selected, onSelect = { selected = it }, crashBadge = 3, counts = emptyMap(),
+                                    selected = selected, onSelect = { selected = it }, badges = mapOf(com.programmersbox.scrcpyviewer.bugreport.ReportSection.Crashes to com.programmersbox.scrcpyviewer.ui.bugreport.SectionBadge.Count(3, alert = true)), counts = emptyMap(),
                                     search = "", onSearch = {}, onEnter = {},
                                     menu = listOf(com.programmersbox.scrcpyviewer.ui.bugreport.ReportMenuItem("Show in Finder", toolbar = true) {}),
                                 )
@@ -577,7 +578,7 @@ class NarrowWidthsTest {
                                     source = com.programmersbox.scrcpyviewer.bugreport.ReportSource.Imported,
                                     fileName = "bugreport-a15xus-UP1A.231005.007-2026-11-30-11-42-07.zip",
                                     selected = com.programmersbox.scrcpyviewer.bugreport.ReportSection.Services,
-                                    onSelect = {}, crashBadge = 0, counts = emptyMap(),
+                                    onSelect = {}, badges = emptyMap(), counts = emptyMap(),
                                     search = "", onSearch = {}, onEnter = {}, menu = emptyList(), servicesCount = entries.size,
                                 ) {
                                     com.programmersbox.scrcpyviewer.ui.bugreport.sections.AllServicesScreen(
@@ -630,7 +631,7 @@ class NarrowWidthsTest {
                                     source = com.programmersbox.scrcpyviewer.bugreport.ReportSource.Imported,
                                     fileName = "bugreport-a15xus-UP1A.231005.007-2026-11-30-11-42-07.zip",
                                     selected = com.programmersbox.scrcpyviewer.bugreport.ReportSection.Timeline,
-                                    onSelect = {}, crashBadge = 0, counts = emptyMap(),
+                                    onSelect = {}, badges = emptyMap(), counts = emptyMap(),
                                     search = "", onSearch = {}, onEnter = {}, menu = emptyList(),
                                 ) {
                                     com.programmersbox.scrcpyviewer.ui.bugreport.sections.TimelineScreen(data, "", onOpenCrash = {})
@@ -684,7 +685,7 @@ class NarrowWidthsTest {
                                     source = com.programmersbox.scrcpyviewer.bugreport.ReportSource.Imported,
                                     fileName = "bugreport-a15xus-UP1A.231005.007-2026-11-30-11-42-07.zip",
                                     selected = com.programmersbox.scrcpyviewer.bugreport.ReportSection.Running,
-                                    onSelect = {}, crashBadge = 0, counts = emptyMap(),
+                                    onSelect = {}, badges = emptyMap(), counts = emptyMap(),
                                     search = "", onSearch = {}, onEnter = {}, menu = emptyList(),
                                 ) {
                                     com.programmersbox.scrcpyviewer.ui.bugreport.sections.RunningScreen(data)
@@ -876,6 +877,30 @@ class NarrowWidthsTest {
     }
 
     @Test
+    fun `Network - All apps keeps its app filter at every sheet width`() {
+        for (width in listOf(360, 520, QUICK_ACTIONS_NETWORK_WIDTH.value.toInt(), 700)) onEdt {
+            val rig = com.programmersbox.scrcpyviewer.ui.mirror.network.NetRig().watching()
+            try {
+                rig.controller.requestMode(com.programmersbox.scrcpyviewer.capture.protocol.CaptureMode.All)
+                rig.controller.confirmWholePhone()
+                rig.advance()
+                val all = sheet(width) {
+                    com.programmersbox.scrcpyviewer.ui.mirror.network.NetworkSheetTab(rig.controller, width.dp, motion = false)
+                }
+                try {
+                    all.frames(40)
+                    check(all, "Apps", width, "Network All apps at $width")
+                    all.assertPrimary("Whole phone", width, "Network All apps at $width")
+                } finally {
+                    all.scene.close()
+                }
+            } finally {
+                rig.close()
+            }
+        }
+    }
+
+    @Test
     fun `Network window - Copy as cURL at every window width, and the sheet's card keeps Watch another app`() {
         for (width in listOf(360, 520, 700, 1000)) onEdt {
             val rig = com.programmersbox.scrcpyviewer.ui.mirror.network.NetRig().watching()
@@ -927,7 +952,7 @@ class NarrowWidthsTest {
                 ScrcpyViewerTheme(ThemeMode.Light) {
                     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopStart) {
-                            Box(Modifier.width(width.dp).height(height.dp)) { content() }
+                            Box(Modifier.width(width.dp).height(height.dp)) { WithLogcatWrap { content() } }
                         }
                     }
                 }

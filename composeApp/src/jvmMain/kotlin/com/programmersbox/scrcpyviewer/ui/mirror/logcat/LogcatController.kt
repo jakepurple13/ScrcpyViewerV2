@@ -174,7 +174,6 @@ class LogcatController(
     var mine by mutableStateOf<String?>(null)
         private set
 
-    var wrap by mutableStateOf(false)
     var compact by mutableStateOf(false)
 
     /** True while the panel is in its own window (see [popOut]); the sheet's tab then shows a card. */

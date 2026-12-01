@@ -1,6 +1,9 @@
 package com.programmersbox.scrcpyviewer.ui.mirror.network
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
@@ -20,6 +23,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -77,7 +81,9 @@ import com.programmersbox.scrcpyviewer.APP_VERSION
 import com.programmersbox.scrcpyviewer.capture.CompanionStatus
 import com.programmersbox.scrcpyviewer.capture.SessionState
 import com.programmersbox.scrcpyviewer.capture.harJson
+import com.programmersbox.scrcpyviewer.capture.protocol.CaptureMode
 import com.programmersbox.scrcpyviewer.database.RootState
+import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import com.programmersbox.scrcpyviewer.ui.common.AdaptiveListDetail
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
 import com.programmersbox.scrcpyviewer.ui.common.ListDetailPanes
@@ -156,12 +162,23 @@ fun NetworkConfirmDialog(controller: NetworkController) {
     AlertDialog(
         onDismissRequest = controller::dismissConfirm,
         title = { Text(c.title) },
-        text = { Text(c.message) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(c.message)
+                for (b in c.bullets) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("•")
+                        Text(b)
+                    }
+                }
+            }
+        },
         confirmButton = {
             Button(
                 onClick = {
                     when (c) {
                         is NetConfirm.OtherVpn -> controller.confirmOtherVpn()
+                        is NetConfirm.WholePhone -> controller.confirmWholePhone()
                         NetConfirm.Uninstall -> controller.uninstall()
                         NetConfirm.Reinstall -> controller.reinstall()
                     }
@@ -357,7 +374,7 @@ private fun CompanionStep(controller: NetworkController, status: CompanionStatus
             }
         },
         title = title,
-        body = "Scrcpy Vwr Capture · routes only the apps you pick",
+        body = "Scrcpy Vwr Capture · routes the apps you watch",
         done = installed, busy = busy || status == null, dim = false, motion = motion,
     ) {
         when (status) {
@@ -509,16 +526,31 @@ fun NetworkPanel(
             saveHar = saveHar,
         )
     }
-    val columns = netColumns(width)
-    val compact = width < COMPACT_BAR_UNDER
     val selectedId = view.selected
     val rows = view.rows
     val selected = remember(view.appRows, selectedId) { selectedId?.let { id -> view.appRows.lastOrNull { it.id == id } } }
+    val allApps = controller.mode == CaptureMode.All
+    val seen = controller.appsSeenNow.value
+    val byPkg = remember(seen) { seen.associateBy { it.pkg } }
+    val appFilter = view.appFilter
+    val appOf = remember(byPkg, appFilter) {
+        { e: com.programmersbox.scrcpyviewer.capture.Exchange ->
+            controller.appOf(e, appFilter)?.let { pkg -> byPkg[pkg] ?: AppSeen(pkg, pkg, 0, system = false) }
+        }
+    }
     Box(Modifier.fillMaxSize().background(colors.surfaceContainerLow)) {
         Column(Modifier.fillMaxSize()) {
             StoppedBanner(controller.session == SessionState.StoppedOnPhone, motion, onStart = { controller.start(view.id) })
             UpdateCompanionBanner(controller.companionOutdated, motion, onReinstall = { controller.requestReinstall(view.id) })
+            PrivateDnsNote(controller.privateDnsStrict && controller.session is SessionState.Watching, motion)
             CaptureBar(controller, view, width, motion, onSaveHar = saveHar)
+            AnimatedVisibility(
+                allApps,
+                enter = if (motion) expandVertically(layoutSpring()) + fadeIn(tween(200)) else EnterTransition.None,
+                exit = if (motion) shrinkVertically(layoutSpring()) + fadeOut(tween(120)) else ExitTransition.None,
+            ) {
+                AppFilterRow(controller, view, motion)
+            }
             FilterRow(view, width, motion)
             HorizontalDivider(color = colors.outlineVariant)
             AdaptiveListDetail(
@@ -529,14 +561,22 @@ fun NetworkPanel(
                 listPreferredWidth = if (selected == null) width else (width * 0.44f).coerceAtLeast(260.dp),
                 hasSelection = selected != null,
                 list = {
-                    NetworkList(
-                        rows, view.appRows, view.app?.label, selectedId, columns, compact, controller.unattributed, motion,
-                        filterKey = view.query to view.filter,
-                        onPick = {
-                            view.selected = it.id
-                            panes.push()
-                        },
-                    )
+                    // The columns follow the list pane's own width (44% beside a request), in the same frame as a drag.
+                    BoxWithConstraints(Modifier.fillMaxSize()) {
+                        val fit = listLayout(width, maxWidth, allApps)
+                        NetworkList(
+                            rows, view.appRows, view.app?.label, selectedId, fit.columns, fit.compact, controller.unattributed, motion,
+                            filterKey = Triple(view.query, view.kinds, view.appFilter),
+                            allApps = allApps,
+                            appColumn = fit.appColumn,
+                            appLabels = fit.appLabels,
+                            appOf = appOf,
+                            onPick = {
+                                view.selected = it.id
+                                panes.push()
+                            },
+                        )
+                    }
                 },
                 detail = { onBack ->
                     val e = selected
@@ -552,6 +592,9 @@ fun NetworkPanel(
                                 view.selected = null
                             },
                             actions = actions,
+                            // The row's app in All apps mode, and the bucket of a flow of no known app in either mode.
+                            app = if (allApps || unattributed(e)) appOf(e) else null,
+                            owner = controller,
                         )
                     }
                 },

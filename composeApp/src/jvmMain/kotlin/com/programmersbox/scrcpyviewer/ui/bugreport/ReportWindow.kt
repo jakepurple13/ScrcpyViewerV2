@@ -106,6 +106,7 @@ import com.programmersbox.scrcpyviewer.ui.bugreport.sections.NetworkScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.OverviewScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PropertiesScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ReportHealthScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ReportInfo
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.StorageScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.RunningScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TimelineScreen
@@ -116,6 +117,7 @@ import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.common.LocalSnackbarHostState
 import com.programmersbox.scrcpyviewer.ui.common.OpenPlatform
 import com.programmersbox.scrcpyviewer.ui.common.rememberCopyAction
+import com.programmersbox.scrcpyviewer.ui.common.rememberCopyActionWithMessage
 import com.programmersbox.scrcpyviewer.ui.common.revealInFolder
 import com.programmersbox.scrcpyviewer.ui.common.revealLabel
 import com.programmersbox.scrcpyviewer.ui.common.systemReducesMotion
@@ -131,7 +133,10 @@ import dev.nucleusframework.application.LocalNucleusApplicationScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
+import java.io.IOException
+import java.nio.file.Files
 import java.time.LocalDateTime
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -285,6 +290,7 @@ private fun ReportWindowBody(report: OpenReport, vm: ReportViewModel, state: Rep
     // Parsed as the window opens, for the All services badge: the index is in memory already, so it is quick.
     val services by remember(vm) { vm.section(ReportSection.Services) }.collectAsState()
     val servicesCount = ((services as? SectionState.Ready<*>)?.data as? List<*>)?.size ?: 0
+    val badges by vm.badges.collectAsState()
     val copy = rememberCopyAction()
     val platform = remember { OpenPlatform.current() }
     val menu = remember(ready, platform) {
@@ -299,7 +305,7 @@ private fun ReportWindowBody(report: OpenReport, vm: ReportViewModel, state: Rep
         fileName = report.zip.fileName.toString(),
         selected = vm.selected,
         onSelect = { vm.go(it) },
-        crashBadge = ready?.crashes?.size ?: 0,
+        badges = badges,
         counts = counts,
         search = vm.search,
         onSearch = { vm.search = it },
@@ -328,6 +334,7 @@ private fun ReadySection(
     platform: OpenPlatform,
 ) {
     val copy = rememberCopyAction()
+    val copyWithMessage = rememberCopyActionWithMessage()
     val scope = rememberCoroutineScope()
     val snackbar = LocalSnackbarHostState.current
     // Copies the zip entry out and shows it in Finder (Files, All services).
@@ -346,11 +353,19 @@ private fun ReadySection(
     when (section) {
         ReportSection.Overview -> {
             val memory by remember { vm.section(ReportSection.Memory) }.collectAsState()
+            val info = remember(report.zip, state.file) {
+                ReportInfo(
+                    state.file.header.takenAt,
+                    report.zip.fileName.toString(),
+                    try { Files.size(report.zip) } catch (_: IOException) { null },
+                )
+            }
             OverviewScreen(
-                state.overview, state.crashes,
+                state.overview, info, state.crashes,
                 memoryKills = ((memory as? SectionState.Ready<*>)?.data as? MemoryData)?.kills?.size,
                 memoryLoading = memory is SectionState.Loading,
                 onGo = { vm.go(it) },
+                onCrashes = vm::goCrashes,
             )
         }
         ReportSection.Health -> {
@@ -368,7 +383,7 @@ private fun ReadySection(
             } else {
                 TimelineScreen(
                     (sectionState as? SectionState.Ready<*>)?.data as? TimelineData, vm.search,
-                    onOpenCrash = { vm.go(ReportSection.Crashes) },
+                    onOpenCrash = { vm.goCrashes(null) },
                 )
             }
         }
@@ -382,6 +397,8 @@ private fun ReadySection(
         }
         ReportSection.Crashes -> CrashesScreen(
             state.crashes, vm.search,
+            filter = vm.crashFilter, onFilter = { vm.crashFilter = it },
+            grouping = vm.crashGrouping, onGrouping = { vm.crashGrouping = it },
             onCopy = { copy(crashCopyText(it)) },
             onShowInLogcat = { vm.go(ReportSection.Logcat, "is:crash") },
             onOpen = { e ->
@@ -438,27 +455,30 @@ private fun ReadySection(
             val props = (sectionState as? SectionState.Ready<*>)?.data as? Map<*, *>
             if (props != null) {
                 @Suppress("UNCHECKED_CAST")
-                PropertiesScreen(props as Map<String, String>, vm.search)
+                PropertiesScreen(props as Map<String, String>, vm.search, onCopy = { key, value -> copyWithMessage(value, "Copied $key") })
             } else {
                 SectionPlaceholder(section, sectionState)
             }
         }
         ReportSection.Battery, ReportSection.Memory, ReportSection.KeptAwake, ReportSection.Apps,
         ReportSection.Network, ReportSection.Storage, ReportSection.Heat, ReportSection.KernelLog,
-        -> SystemSection(section, vm)
+        -> SystemSection(section, vm, state.file.header.takenAt)
     }
 }
 
 /** One of the system sections: a spinner while it first parses, then its screen ("Not in this report" without data). */
 @Suppress("UNCHECKED_CAST")
 @Composable
-private fun SystemSection(section: ReportSection, vm: ReportViewModel) {
+private fun SystemSection(section: ReportSection, vm: ReportViewModel, takenAt: LocalDateTime?) {
     val sectionState by remember(section) { vm.section(section) }.collectAsState()
     val state = sectionState
     if (state is SectionState.Loading) return SectionPlaceholder(section, state)
     val data = (state as? SectionState.Ready<*>)?.data
     when (section) {
-        ReportSection.Battery -> BatteryScreen(data as? BatteryData)
+        ReportSection.Battery -> BatteryScreen(
+            data as? BatteryData,
+            takenAtMillis = remember(takenAt) { takenAt?.atZone(ZoneId.systemDefault())?.toInstant()?.toEpochMilli() },
+        )
         ReportSection.Memory -> MemoryScreen(data as? MemoryData)
         ReportSection.KeptAwake -> KeptAwakeScreen(data as? KeptAwakeData)
         ReportSection.Apps -> AppsScreen(data as? List<AppInfo>, vm.search)
@@ -481,8 +501,8 @@ internal fun deviceInfoText(o: Overview): String = listOfNotNull(
 
 /**
  * What a report window shows below its title bar, laid out for its own width: the [ReportToolbar], then the
- * [ReportSidebar] (All services badged with [servicesCount]) beside the [selected] section's [body]. Sections switch
- * on the vertical shared axis (content travels the way the selection moves; a fade under reduced motion). The sidebar
+ * [ReportSidebar] ([badges], plus Report health's [health] problems and All services' [servicesCount]) beside the
+ * [selected] section's [body]. Sections switch on the vertical shared axis (content travels the way the selection moves; a fade under reduced motion). The sidebar
  * and toolbar follow a window drag in the same frame; only their discrete switches spring.
  */
 @Composable
@@ -491,7 +511,7 @@ fun ReportWindowContent(
     fileName: String,
     selected: ReportSection,
     onSelect: (ReportSection) -> Unit,
-    crashBadge: Int,
+    badges: Map<ReportSection, SectionBadge>,
     counts: Map<ReportSection, Int>,
     search: String,
     onSearch: (String) -> Unit,
@@ -506,6 +526,14 @@ fun ReportWindowContent(
     val reduceMotion = LocalReduceMotion.current
     val density = LocalDensity.current
     val problems = health?.problems ?: 0
+    // Report health (amber) and All services (a neutral total) join the view model's badges.
+    val sidebarBadges = remember(badges, problems, servicesCount) {
+        buildMap {
+            putAll(badges)
+            if (problems > 0) put(ReportSection.Health, SectionBadge.Count(problems, alert = false, warn = true))
+            if (servicesCount > 0) put(ReportSection.Services, SectionBadge.Count(servicesCount, alert = false))
+        }
+    }
     BoxWithConstraints(modifier.fillMaxSize()) {
         val width = maxWidth
         Column(Modifier.fillMaxSize()) {
@@ -515,10 +543,7 @@ fun ReportWindowContent(
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Row(Modifier.weight(1f).fillMaxWidth()) {
-                ReportSidebar(
-                    selected, counts, crashBadge, onSelect, width,
-                    parsing = parsing, healthBadge = problems, servicesBadge = servicesCount,
-                )
+                ReportSidebar(selected, counts, sidebarBadges, onSelect, width, parsing = parsing)
                 // Hairline so the divider reads in the light theme too.
                 Box(Modifier.width(1.dp).fillMaxHeight().background(MaterialTheme.colorScheme.outlineVariant))
                 val enterOffset = with(density) { SectionEnterOffset.roundToPx() }

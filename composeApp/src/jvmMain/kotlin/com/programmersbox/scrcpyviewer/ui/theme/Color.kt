@@ -84,25 +84,44 @@ val DarkColors: ColorScheme = darkColorScheme(
     surfaceContainerHighest = Color(0xFF2F3636),
 )
 
+/** True when [scheme] is a dark scheme (its surface is darker than mid-gray). */
+fun isDarkScheme(scheme: ColorScheme): Boolean = scheme.surface.luminance() < 0.5f
+
 private val LightWarn = Color(0xFF8A5100)
 private val DarkWarn = Color(0xFFFFB870)
 
+/** Amber for "needs attention" states (Material 3 has no warning role) in [scheme]. */
+fun warnColor(scheme: ColorScheme): Color = if (isDarkScheme(scheme)) DarkWarn else LightWarn
+
 /** Amber for "needs attention" states (Material 3 has no warning role). */
 @androidx.compose.runtime.Composable
-fun warnColor(): Color = if (isDarkSurface()) DarkWarn else LightWarn
+fun warnColor(): Color = warnColor(androidx.compose.material3.MaterialTheme.colorScheme)
 
 private val LightWarnContainer = Color(0xFFFFDDB8)
 private val LightOnWarnContainer = Color(0xFF2C1600)
 private val DarkWarnContainer = Color(0xFF6A3C00)
 private val DarkOnWarnContainer = Color(0xFFFFDDB8)
 
-@androidx.compose.runtime.Composable
-private fun isDarkSurface(): Boolean = androidx.compose.material3.MaterialTheme.colorScheme.surface.luminance() < 0.5f
+/** The amber container behind "needs attention" badges and chips in [scheme], the warning twin of errorContainer. */
+fun warnContainerColor(scheme: ColorScheme): Color = if (isDarkScheme(scheme)) DarkWarnContainer else LightWarnContainer
 
 /** The amber container behind "needs attention" badges and chips, the warning twin of errorContainer. */
 @androidx.compose.runtime.Composable
-fun warnContainerColor(): Color = if (isDarkSurface()) DarkWarnContainer else LightWarnContainer
+fun warnContainerColor(): Color = warnContainerColor(androidx.compose.material3.MaterialTheme.colorScheme)
+
+/** Text and icons on [warnContainerColor] in [scheme]. */
+fun onWarnContainerColor(scheme: ColorScheme): Color = if (isDarkScheme(scheme)) DarkOnWarnContainer else LightOnWarnContainer
 
 /** Text and icons on [warnContainerColor]. */
 @androidx.compose.runtime.Composable
-fun onWarnContainerColor(): Color = if (isDarkSurface()) DarkOnWarnContainer else LightOnWarnContainer
+fun onWarnContainerColor(): Color = onWarnContainerColor(androidx.compose.material3.MaterialTheme.colorScheme)
+
+private val LightGood = Color(0xFF2F6B2B)
+private val DarkGood = Color(0xFF9DD893)
+
+/** Green for "all good" states (Material 3 has no success role) in [scheme]. */
+fun goodColor(scheme: ColorScheme): Color = if (isDarkScheme(scheme)) DarkGood else LightGood
+
+/** Green for "all good" states (Material 3 has no success role). */
+@androidx.compose.runtime.Composable
+fun goodColor(): Color = goodColor(androidx.compose.material3.MaterialTheme.colorScheme)

@@ -5,8 +5,15 @@ import com.programmersbox.scrcpyviewer.APP_VERSION
 import kotlinx.coroutines.awaitCancellation
 import com.programmersbox.scrcpyviewer.adb.AdbClient
 import com.programmersbox.scrcpyviewer.adb.ProcessResult
+import com.programmersbox.scrcpyviewer.capture.protocol.CaptureMode
 import com.programmersbox.scrcpyviewer.capture.protocol.ControlMessage
 import com.programmersbox.scrcpyviewer.capture.protocol.RelayHeader
+import com.programmersbox.scrcpyviewer.capture.protocol.Destination
+import com.programmersbox.scrcpyviewer.capture.protocol.Proto
+import com.programmersbox.scrcpyviewer.capture.protocol.RelayAck
+import com.programmersbox.scrcpyviewer.capture.protocol.RelayHeaderV3
+import com.programmersbox.scrcpyviewer.capture.protocol.UidReason
+import com.programmersbox.scrcpyviewer.capture.protocol.readRelayAck
 import com.programmersbox.scrcpyviewer.capture.protocol.readControl
 import com.programmersbox.scrcpyviewer.capture.protocol.write
 import com.programmersbox.scrcpyviewer.capture.protocol.writeControl
@@ -28,6 +35,7 @@ import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -107,6 +115,9 @@ class CaptureSessionTest {
             }
         },
         adbSetupMs: Long = 10_000,
+        blockQuic: () -> Boolean = { true },
+        ipv6Upstream: () -> Boolean = { false },
+        debounceMs: Long = 500,
     ): CaptureSession {
         val runner = FakeShell(log) { cmd ->
             when {
@@ -124,6 +135,9 @@ class CaptureSessionTest {
             onExchange = { exchanges[it.id] = it },
             startAckMs = startAckMs,
             adbSetupMs = adbSetupMs,
+            blockQuic = blockQuic,
+            ipv6Upstream = ipv6Upstream,
+            debounceMs = debounceMs,
             // The test origins listen on loopback.
             upstreamPolicy = UpstreamPolicy.AllowAll,
         ).also { closers += AutoCloseable { runBlocking { it.stop() } } }
@@ -177,6 +191,28 @@ class CaptureSessionTest {
         assertEquals("Studio Mac", start.computerName)
         assertEquals(SessionState.Watching(setOf("com.android.chrome")), session.state.value)
         assertEquals(listOf("com.android.chrome"), session.packageUids.value[10243])
+    }
+
+    @Test
+    fun startCarriesBlockQuicAndIpv6UpstreamFromTheirSources() = runBlocking {
+        var quic = false
+        var v6 = true
+        var v6Reads = 0
+        val companion = FakeCompanion()
+        val session = session(companion, blockQuic = { quic }, ipv6Upstream = { v6Reads++; v6 })
+        session.start(emptySet(), "Mac", RootAccess.None)
+        session.awaitState { it is SessionState.Watching }
+        val first = companion.received.filterIsInstance<ControlMessage.Start>().last()
+        assertEquals(false, first.blockQuic)
+        assertEquals(true, first.ipv6Upstream)
+        assertEquals(1, v6Reads, "read once per Start")
+        quic = true
+        v6 = false
+        session.start(emptySet(), "Mac", RootAccess.None)
+        session.awaitState { it is SessionState.Watching }
+        val second = companion.received.filterIsInstance<ControlMessage.Start>().last()
+        assertEquals(true, second.blockQuic)
+        assertEquals(false, second.ipv6Upstream)
     }
 
     @Test
@@ -507,5 +543,206 @@ class CaptureSessionTest {
         runBlocking { session.start(setOf("com.android.chrome"), "Mac") }
         val failed = assertIs<SessionState.Failed>(session.state.value)
         assertTrue("corrupt" in failed.message, failed.message)
+    }
+
+    // ---- relay header v3 (full tunnel) ----
+
+    private fun v3Header(token: String, uid: Int, port: Int, reason: UidReason = UidReason.Resolved) = RelayHeaderV3(
+        uid = uid, connId = 1, token = token, proto = Proto.TCP,
+        src = java.net.InetSocketAddress(InetAddress.getByName("198.18.0.1"), 40000),
+        dst = Destination(loopback, null, port), reason = reason,
+    )
+
+    /** An echo server on loopback; counts its connections. */
+    private fun echoServer(): Pair<Int, AtomicInteger> {
+        val server = ServerSocket(0, 5, loopback).also { closers += it }
+        val accepted = AtomicInteger()
+        thread(isDaemon = true) {
+            while (!server.isClosed) {
+                val s = runCatching { server.accept() }.getOrNull() ?: break
+                accepted.incrementAndGet()
+                closers += s
+                thread(isDaemon = true) { runCatching { s.getInputStream().copyTo(s.getOutputStream(), 1) } }
+            }
+        }
+        return server.localPort to accepted
+    }
+
+    /** Sends [header] to the relay; returns the app socket and the ack, or null when closed without one. */
+    private fun relayV3(port: Int, header: RelayHeaderV3): Pair<Socket, RelayAck?> {
+        val app = Socket(loopback, port).also { closers += it }
+        app.soTimeout = 5_000
+        header.write(app.getOutputStream())
+        return app to runCatching { readRelayAck(app.getInputStream()) }.getOrNull()
+    }
+
+    private fun watching(): Pair<FakeCompanion, CaptureSession> {
+        val companion = FakeCompanion()
+        val session = session(companion)
+        runBlocking { session.start(setOf("com.android.chrome"), "Mac") }
+        session.awaitState { it is SessionState.Watching }
+        return companion to session
+    }
+
+    @Test
+    fun v3FlowOfAWatchedAppIsRelayed() {
+        val (echo, accepted) = echoServer()
+        val (companion, session) = watching()
+        val (app, ack) = relayV3(session.relayPort!!, v3Header(companion.token, 10243, echo))
+        assertEquals(RelayAck.Ok, ack)
+        app.getOutputStream().write(byteArrayOf(1, 2, 3))
+        assertEquals(1, app.getInputStream().read())
+        app.close()
+        waitFor("raw flow") { exchanges.values.any { it.kind == Kind.Tcp && it.timing.totalMs != null } }
+        assertEquals(1, accepted.get())
+        assertEquals(0, session.refused.value)
+    }
+
+    @Test
+    fun v3WithAWrongTokenIsRefusedBeforeAnythingElse() {
+        val (echo, accepted) = echoServer()
+        val (_, session) = watching()
+        for (token in listOf("0".repeat(32), "")) {
+            val (app, ack) = relayV3(session.relayPort!!, v3Header(token, 10243, echo))
+            assertEquals(RelayAck.Refused, ack)
+            assertEquals(-1, runCatching { app.getInputStream().read() }.getOrDefault(-1), "closed after the ack")
+        }
+        Thread.sleep(200)
+        assertEquals(0, accepted.get(), "no upstream connection for a wrong token")
+        assertTrue(exchanges.isEmpty(), exchanges.values.toString())
+        waitFor("refused counted") { session.refused.value == 2 }
+    }
+
+    @Test
+    fun v3UnknownUidIsKeptWithItsReason() {
+        // Inside the tunnel -1 is still one of the watched apps (nothing else reaches it): keep it, tagged.
+        val (echo, _) = echoServer()
+        val (companion, session) = watching()
+        val (app, ack) = relayV3(session.relayPort!!, v3Header(companion.token, -1, echo, UidReason.UnconnectedUdp))
+        assertEquals(RelayAck.Ok, ack)
+        app.getOutputStream().write(byteArrayOf(5))
+        assertEquals(5, app.getInputStream().read())
+        app.close()
+        waitFor("kept flow") { exchanges.values.any { it.uid == -1 && it.timing.totalMs != null } }
+        assertEquals(UidReason.UnconnectedUdp, exchanges.values.single().uidReason)
+        assertEquals(0, session.refused.value)
+    }
+
+    @Test
+    fun v3FlowOfAnUnwatchedAppIsRefusedInPickedMode() {
+        val (echo, accepted) = echoServer()
+        val (companion, session) = watching()
+        val (_, ack) = relayV3(session.relayPort!!, v3Header(companion.token, 10999, echo))
+        assertEquals(RelayAck.Refused, ack)
+        Thread.sleep(200)
+        assertEquals(0, accepted.get())
+        assertTrue(exchanges.isEmpty())
+        waitFor("refused counted") { session.refused.value == 1 }
+    }
+
+    // ---- All apps mode (task 10) ----
+
+    @Test
+    fun allModeStartsInAllAndAcceptsAnyUidOnlyOnTheTunnel() {
+        val (echo, accepted) = echoServer()
+        val companion = FakeCompanion()
+        val session = session(companion)
+        runBlocking { session.start(setOf("com.android.chrome"), "Mac", RootAccess.None, CaptureMode.All) }
+        session.awaitState { it is SessionState.Watching }
+        assertEquals(CaptureMode.All, companion.received.filterIsInstance<ControlMessage.Start>().single().mode)
+        // v3: an app nobody picked is served, since every app is watched.
+        val (app, ack) = relayV3(session.relayPort!!, v3Header(companion.token, 10999, echo))
+        assertEquals(RelayAck.Ok, ack)
+        app.close()
+        waitFor("upstream connection") { accepted.get() == 1 }
+        // v2 (proxy relay) keeps phase 1's rules.
+        assertTrue(relayDrops(session.relayPort!!, RelayHeader(uid = 10999, connId = 2, localPort = 40000, token = companion.token)))
+        waitFor("refused counted") { session.refused.value == 1 }
+    }
+
+    @Test
+    fun quickModeChangesReestablishOnce() {
+        val (echo, _) = echoServer()
+        val companion = FakeCompanion()
+        val session = session(companion)
+        runBlocking { session.start(setOf("com.android.chrome"), "Mac") }
+        session.awaitState { it is SessionState.Watching }
+        val token = companion.token
+        session.setMode(CaptureMode.All)
+        Thread.sleep(100)
+        session.setMode(CaptureMode.Picked)
+        Thread.sleep(100)
+        session.setMode(CaptureMode.All)
+        waitFor("a second start") { companion.received.filterIsInstance<ControlMessage.Start>().size == 2 }
+        Thread.sleep(800)
+        val starts = companion.received.filterIsInstance<ControlMessage.Start>()
+        assertEquals(listOf(CaptureMode.Picked, CaptureMode.All), starts.map { it.mode })
+        assertEquals(token, starts.last().token, "the same run keeps its token")
+        assertEquals(listOf("com.android.chrome"), starts.last().packages)
+        val (_, ack) = relayV3(session.relayPort!!, v3Header(companion.token, 10999, echo))
+        assertEquals(RelayAck.Ok, ack, "the desktop follows the new mode")
+        // Back to picked apps: one more start; the same mode again sends nothing.
+        session.setMode(CaptureMode.Picked)
+        waitFor("a third start") { companion.received.filterIsInstance<ControlMessage.Start>().size == 3 }
+        session.setMode(CaptureMode.Picked)
+        Thread.sleep(800)
+        assertEquals(3, companion.received.filterIsInstance<ControlMessage.Start>().size)
+        val (_, refused) = relayV3(session.relayPort!!, v3Header(companion.token, 10999, echo))
+        assertEquals(RelayAck.Refused, refused)
+    }
+
+    @Test
+    fun statusTellsWhetherTheTunnelIsAvailable() {
+        val (companion, session) = watching()
+        assertTrue(session.tunnelAvailable.value)
+        companion.send(ControlMessage.Status("Watching", listOf("com.android.chrome"), emptyMap(), tunnelAvailable = false))
+        waitFor("tunnel unavailable") { !session.tunnelAvailable.value }
+    }
+
+    @Test
+    fun statusCarriesThePrivateDnsMode() {
+        val (companion, session) = watching()
+        companion.send(ControlMessage.Status("Watching", listOf("com.android.chrome"), emptyMap(), privateDns = "strict:dns.google"))
+        waitFor("strict private dns") { session.privateDns.value == "strict:dns.google" }
+        companion.send(ControlMessage.Status("Watching", listOf("com.android.chrome"), emptyMap(), privateDns = "automatic"))
+        waitFor("automatic private dns") { session.privateDns.value == "automatic" }
+    }
+
+    @Test
+    fun aModeSwitchDuringSetupWaitsForTheFirstStart() {
+        val companion = FakeCompanion()
+        lateinit var session: CaptureSession
+        // The switch lands after the control socket is up but before setup sends its Start; its debounce fires at once.
+        session = session(companion, debounceMs = 0, blockQuic = {
+            session.setMode(CaptureMode.All)
+            Thread.sleep(300)
+            false
+        })
+        runBlocking { session.start(setOf("com.android.chrome"), "Mac") }
+        session.awaitState { it is SessionState.Watching }
+        Thread.sleep(300)
+        val starts = companion.received.filterIsInstance<ControlMessage.Start>()
+        assertEquals(1, starts.size, "one Start: $starts")
+        assertEquals(CaptureMode.All, starts.single().mode)
+        assertEquals(false, starts.single().blockQuic, "the Start carries this run's settings")
+    }
+
+    @Test
+    fun anAllAppsStartOnAPhoneWithoutTheTunnelFallsBackToPickedApps() {
+        val companion = FakeCompanion(onStart = { s ->
+            if (s.mode == CaptureMode.All) {
+                ControlMessage.Status("Error", s.packages, emptyMap(), tunnelAvailable = false)
+            } else {
+                ControlMessage.Status("Watching", s.packages, emptyMap(), tunnelAvailable = false)
+            }
+        })
+        val session = session(companion)
+        runBlocking { session.start(setOf("com.android.chrome"), "Mac", RootAccess.None, CaptureMode.All) }
+        session.awaitState { it is SessionState.Watching }
+        assertFalse(session.tunnelAvailable.value)
+        val starts = companion.received.filterIsInstance<ControlMessage.Start>()
+        assertEquals(listOf(CaptureMode.All, CaptureMode.Picked), starts.map { it.mode })
+        assertEquals(listOf("com.android.chrome"), starts.last().packages)
+        assertEquals(starts.first().token, starts.last().token, "the same run keeps its token")
     }
 }

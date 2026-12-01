@@ -1,8 +1,9 @@
 name: Set up the Android SDK for :companion
 description: >
-  Installs the platform and build-tools :companion compiles against. Every job that runs a :composeApp task needs it,
-  because copyCompanionApk builds the companion APK first. Keep the versions equal to compileSdk in
-  companion/build.gradle.kts. The runners ship an SDK (ANDROID_HOME) but not this platform.
+  Installs the platform, build-tools and NDK :companion compiles against. Every job that runs a :composeApp task needs
+  it, because copyCompanionApk builds the companion APK first, and the companion builds its native tunnel
+  (hev-socks5-tunnel, companion/src/main/cpp) with ndk-build. Keep the versions equal to compileSdk and ndkVersion in
+  companion/build.gradle.kts. The runners ship an SDK (ANDROID_HOME) but not this platform, and not always this NDK.
 runs:
   using: composite
   steps:
@@ -11,6 +12,30 @@ runs:
         set -eo pipefail
         SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
         if [[ "$RUNNER_OS" == "Windows" ]]; then SDKMANAGER="$SDKMANAGER.bat"; fi
+        ROOT=()
+        if [[ "$RUNNER_OS" == "Windows" ]]; then
+          # ndk-build refuses an NDK path with spaces ("NDK path cannot contain spaces"). The Windows image's
+          # ANDROID_HOME (C:\Android\android-sdk) links to "C:\Program Files (x86)\Android\android-sdk", and AGP
+          # resolves the link, so the packages below go into a new SDK at C:\android-sdk, a real folder, which later
+          # steps (Gradle) use through ANDROID_HOME.
+          echo "Image SDK: $ANDROID_HOME -> $(cd "$ANDROID_HOME" && pwd -P)"
+          ANDROID_HOME='C:\android-sdk'
+          mkdir -p /c/android-sdk
+          ROOT=(--sdk_root="$ANDROID_HOME")
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+        fi
         # `yes` ends with SIGPIPE once sdkmanager stops reading; that is not a failure.
-        yes | "$SDKMANAGER" --licenses > /dev/null || true
-        "$SDKMANAGER" "platforms;android-37.2" "build-tools;37.0.0"
+        yes | "$SDKMANAGER" "${ROOT[@]}" --licenses > /dev/null || true
+        PACKAGES=("platforms;android-37.2" "build-tools;37.0.0")
+        # The NDK is about 1 GB: install it only when the runner image doesn't already have this version. It is not
+        # cached: a cache restore takes about as long as the download and would push the Gradle caches out of the
+        # repository's 10 GB cache budget.
+        NDK=29.0.13113456
+        if [[ -f "$ANDROID_HOME/ndk/$NDK/source.properties" ]]; then
+          echo "NDK $NDK is already installed"
+        else
+          PACKAGES+=("ndk;$NDK")
+        fi
+        "$SDKMANAGER" "${ROOT[@]}" "${PACKAGES[@]}" > /dev/null
+        test -f "$ANDROID_HOME/ndk/$NDK/source.properties"

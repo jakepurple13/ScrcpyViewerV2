@@ -96,7 +96,7 @@ class RunningSceneTest {
                                 fileName = "bugreport.zip",
                                 selected = ReportSection.Running,
                                 onSelect = {},
-                                crashBadge = 0,
+                                badges = emptyMap(),
                                 counts = emptyMap(),
                                 search = "",
                                 onSearch = {},
