@@ -4,6 +4,7 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineLane
 import com.programmersbox.scrcpyviewer.bugreport.sections.buildTimeline
 import com.programmersbox.scrcpyviewer.bugreport.sections.readApps
 import com.programmersbox.scrcpyviewer.bugreport.sections.readDropbox
+import com.programmersbox.scrcpyviewer.bugreport.sections.readCrashSummary
 import com.programmersbox.scrcpyviewer.bugreport.sections.readRunning
 import com.programmersbox.scrcpyviewer.bugreport.sections.readCpu
 import com.programmersbox.scrcpyviewer.bugreport.sections.readGraphics
@@ -244,6 +245,16 @@ class RealReportProbeTest {
                         "ended within 2 s of the same process $dupes",
                 )
                 check(timeline.before.none { it.lane == TimelineLane.Battery }) { "Battery points before the start" }
+                val summary = timed("crash summary") { readCrashSummary(f, zone) }
+                val exits = summary.exits
+                say(
+                    "exit info: ${exits?.exits?.size} exits ${exits?.byReason?.take(8)}, " +
+                        "dropbox ${summary.dropbox.size} tags ${summary.dropbox.take(5).map { it.tag to it.count }}",
+                )
+                check(exits != null && exits.exits.isNotEmpty()) { "No exit info" }
+                if ("X6P_S" in zipName) {
+                    check(exits.byReason.toMap()["Not responding"] == 2) { "NUU ANR exits: ${exits.byReason}" }
+                }
                 val kernel = timed("kernel log") { readKernelLog(f) }
                 say(kernel?.let { "${(it.end - it.start) / 1024} KB" } ?: "null")
                 val counts = timed("search") { searchCounts(f, l, "wifi", crashes).toList() }

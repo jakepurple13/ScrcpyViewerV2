@@ -30,6 +30,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -72,6 +74,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.bugreport.sections.CrashEvent
 import com.programmersbox.scrcpyviewer.bugreport.sections.CrashSource
+import com.programmersbox.scrcpyviewer.bugreport.sections.CrashSummary
 import com.programmersbox.scrcpyviewer.bugreport.sections.CrashType
 import com.programmersbox.scrcpyviewer.bugreport.sections.FrameKind
 import com.programmersbox.scrcpyviewer.bugreport.sections.FramePiece
@@ -205,7 +208,9 @@ private val GroupingOptions = listOf(
  * a card per crash, newest first. A card (type stripe and badge, package, time, the exception in the type's color)
  * expands with height to its trace as blocks (exception, each Caused by), with runs of framework frames folded and
  * [search] matches highlighted. Its actions: Copy, Show in Logcat, and open the crash where it came from
- * ([openLabel]). [filter] and [grouping] belong to the window, so Overview can pick the filter.
+ * ([openLabel]). [filter] and [grouping] belong to the window, so Overview can pick the filter. Under the controls,
+ * [summary] (null while it is read) adds why processes ended and the system health log ([CrashSummaryCards]): closed
+ * when there are crashes to look at, open when there are none.
  */
 @Composable
 fun CrashesScreen(
@@ -219,10 +224,18 @@ fun CrashesScreen(
     onShowInLogcat: () -> Unit,
     onOpen: (CrashEvent) -> Unit,
     modifier: Modifier = Modifier,
+    summary: CrashSummary? = null,
 ) {
+    // Kept here, not in the cards: a card scrolled out of the list keeps its open state.
+    val summaryOpen = remember(crashes) { mutableStateMapOf<String, Boolean>() }
+    val onSummaryOpen = { tag: String, open: Boolean -> summaryOpen[tag] = open }
     if (crashes.isEmpty()) {
-        Box(modifier.fillMaxSize().padding(16.dp)) {
+        Column(
+            modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             Text("No crashes, ANRs or native crashes in this report.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (summary != null) CrashSummaryCards(summary, summaryOpen, onSummaryOpen, defaultOpen = true)
         }
         return
     }
@@ -246,6 +259,11 @@ fun CrashesScreen(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                // Always the first item, empty while the summary is read: an item added above the first one later
+                // would open the list scrolled past it.
+                item(key = "summary", contentType = "summary") {
+                    if (summary != null) CrashSummaryCards(summary, summaryOpen, onSummaryOpen, defaultOpen = false)
+                }
                 items(rows, key = { it.key }, contentType = { it::class }) { row ->
                     // Filtered-out cards fade, the rest glide to their new slots; a window drag places them at once.
                     val motion = Modifier.animateItem(

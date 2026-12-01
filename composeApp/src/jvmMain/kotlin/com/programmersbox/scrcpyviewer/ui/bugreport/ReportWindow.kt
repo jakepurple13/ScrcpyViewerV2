@@ -483,19 +483,23 @@ private fun ReadySection(
                 )
             }
         }
-        ReportSection.Crashes -> CrashesScreen(
-            state.crashes, vm.search,
-            filter = vm.crashFilter, onFilter = { vm.crashFilter = it },
-            grouping = vm.crashGrouping, onGrouping = { vm.crashGrouping = it },
-            onCopy = { copy(crashCopyText(it)) },
-            onShowInLogcat = { vm.go(ReportSection.Logcat, "is:crash") },
-            onOpen = { e ->
-                when (val s = e.source) {
-                    is CrashSource.MainText -> windows.openRaw(report.zip, state.file.mainName, RawTarget.Byte(s.byteOffset))
-                    is CrashSource.ZipEntry -> windows.openRaw(report.zip, s.name, RawTarget.Top)
-                }
-            },
-        )
+        ReportSection.Crashes -> {
+            val summary by remember { vm.crashSummary() }.collectAsState()
+            CrashesScreen(
+                state.crashes, vm.search,
+                filter = vm.crashFilter, onFilter = { vm.crashFilter = it },
+                grouping = vm.crashGrouping, onGrouping = { vm.crashGrouping = it },
+                onCopy = { copy(crashCopyText(it)) },
+                onShowInLogcat = { vm.go(ReportSection.Logcat, "is:crash") },
+                onOpen = { e ->
+                    when (val s = e.source) {
+                        is CrashSource.MainText -> windows.openRaw(report.zip, state.file.mainName, RawTarget.Byte(s.byteOffset))
+                        is CrashSource.ZipEntry -> windows.openRaw(report.zip, s.name, RawTarget.Top)
+                    }
+                },
+                summary = summary,
+            )
+        }
         ReportSection.Files -> FilesScreen(
             state.file.items, vm.search, revealLabel(platform),
             onOpen = { windows.openRaw(report.zip, it.name, RawTarget.Top) },

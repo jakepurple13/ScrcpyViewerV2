@@ -28,6 +28,8 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.isBinaryEntry
 import com.programmersbox.scrcpyviewer.bugreport.sections.readApps
 import com.programmersbox.scrcpyviewer.bugreport.sections.readBattery
 import com.programmersbox.scrcpyviewer.bugreport.sections.readCrashes
+import com.programmersbox.scrcpyviewer.bugreport.sections.readCrashSummary
+import com.programmersbox.scrcpyviewer.bugreport.sections.CrashSummary
 import com.programmersbox.scrcpyviewer.bugreport.sections.readHeat
 import com.programmersbox.scrcpyviewer.bugreport.sections.readRunning
 import com.programmersbox.scrcpyviewer.bugreport.sections.readCpu
@@ -135,6 +137,7 @@ class ReportViewModel(
     private var log: Deferred<ReportLog>? = null
     private val sections = HashMap<ReportSection, MutableStateFlow<SectionState<*>>>()
     private var uidNames: UidNames? = null
+    private var crashSummaryFlow: MutableStateFlow<CrashSummary?>? = null
     private var mainTextState: RawTextState? = null
 
     private val _state = MutableStateFlow<ReportState>(ReportState.Loading)
@@ -479,6 +482,29 @@ class ReportViewModel(
         val zone = reportZone()
         val taken = f.header.takenAt?.atZone(zone)?.toInstant()?.toEpochMilli()
         return buildTimeline(log, r.crashes, kills, battery, readDropbox(f, zone), taken, zone)
+    }
+
+    /**
+     * Crashes' summary cards (why processes ended, the system health log), read in the background the first time
+     * Crashes asks, never while the report opens. Null until read; a report whose parts can't be read gets an empty
+     * summary.
+     */
+    fun crashSummary(): StateFlow<CrashSummary?> = synchronized(lock) {
+        crashSummaryFlow?.let { return it }
+        val flow = MutableStateFlow<CrashSummary?>(null)
+        crashSummaryFlow = flow
+        scope.launch {
+            val ready = _state.first { it !is ReportState.Loading } as? ReportState.Ready
+            flow.value = try {
+                if (ready == null) CrashSummary(null, emptyList()) else withContext(Dispatchers.IO) { readCrashSummary(ready.file, reportZone()) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logger.log(System.Logger.Level.WARNING, "Couldn't read the crash summary from ${zip.fileName}", e)
+                CrashSummary(null, emptyList())
+            }
+        }
+        flow
     }
 
     /** [s]'s data once it has parsed, or null when it is not in this report. */
