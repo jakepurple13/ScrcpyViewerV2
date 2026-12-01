@@ -97,6 +97,7 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.GraphicsData
 import com.programmersbox.scrcpyviewer.bugreport.sections.PowerData
 import com.programmersbox.scrcpyviewer.bugreport.sections.RadiosData
 import com.programmersbox.scrcpyviewer.bugreport.sections.SetupData
+import com.programmersbox.scrcpyviewer.bugreport.sections.TraceData
 import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineData
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.AllServicesScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.AppsScreen
@@ -119,6 +120,8 @@ import com.programmersbox.scrcpyviewer.ui.bugreport.sections.GraphicsScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PowerScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.RadiosScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.SetupScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PerfettoSite
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TimelineScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.crashCopyText
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedAccelerate
@@ -129,6 +132,7 @@ import com.programmersbox.scrcpyviewer.ui.common.OpenPlatform
 import com.programmersbox.scrcpyviewer.ui.common.rememberCopyAction
 import com.programmersbox.scrcpyviewer.ui.common.rememberCopyActionWithMessage
 import com.programmersbox.scrcpyviewer.ui.common.revealInFolder
+import com.programmersbox.scrcpyviewer.ui.common.openWebUrl
 import com.programmersbox.scrcpyviewer.ui.common.revealLabel
 import com.programmersbox.scrcpyviewer.ui.common.systemReducesMotion
 import com.programmersbox.scrcpyviewer.ui.navigation.SHARED_AXIS_ENTER_DELAY_MILLIS
@@ -352,7 +356,7 @@ private fun ReadySection(
     val copyWithMessage = rememberCopyActionWithMessage()
     val scope = rememberCoroutineScope()
     val snackbar = LocalSnackbarHostState.current
-    // Copies the zip entry out and shows it in Finder (Files, All services).
+    // Copies the zip entry out and shows it in Finder (Files, All services, Trace).
     val reveal: (String) -> Unit = { name ->
         scope.launch {
             val shown = try {
@@ -451,6 +455,29 @@ private fun ReadySection(
                 SectionPlaceholder(section, sectionState)
             } else {
                 SetupScreen((sectionState as? SectionState.Ready<*>)?.data as? SetupData)
+            }
+        }
+        ReportSection.Trace -> {
+            val sectionState by remember(section) { vm.section(section) }.collectAsState()
+            val perfetto by vm.perfettoState.collectAsState()
+            val active by vm.perfettoTrace.collectAsState()
+            if (sectionState is SectionState.Loading) {
+                SectionPlaceholder(section, sectionState)
+            } else {
+                TraceScreen(
+                    (sectionState as? SectionState.Ready<*>)?.data as? TraceData, perfetto,
+                    onOpen = vm::openInPerfetto,
+                    onReveal = { reveal(it.entry) },
+                    // Port busy: the trace is already copied out, at [path].
+                    onRevealPath = { path ->
+                        if (!revealInFolder(path)) scope.launch { snackbar?.showSnackbar("Couldn't show ${path.fileName}") }
+                    },
+                    onOpenSite = {
+                        if (!openWebUrl(PerfettoSite)) scope.launch { snackbar?.showSnackbar("Couldn't open a browser") }
+                    },
+                    onOpenHealth = { vm.go(ReportSection.Health) },
+                    activeTrace = active,
+                )
             }
         }
         ReportSection.Crashes -> CrashesScreen(

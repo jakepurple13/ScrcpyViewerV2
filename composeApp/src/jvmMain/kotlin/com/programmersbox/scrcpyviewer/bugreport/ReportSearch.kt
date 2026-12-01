@@ -13,6 +13,7 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.readOverview
 import com.programmersbox.scrcpyviewer.bugreport.sections.readProperties
 import com.programmersbox.scrcpyviewer.bugreport.sections.readReportEntries
 import com.programmersbox.scrcpyviewer.bugreport.sections.readReportHealth
+import com.programmersbox.scrcpyviewer.bugreport.sections.readTraces
 import com.programmersbox.scrcpyviewer.logcat.LogcatQuery
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -29,8 +30,8 @@ import java.time.LocalDate
  * Matches of [query] (ignoring case) per sidebar section, emitted in sidebar order as each is counted. The scope is
  * only the sources behind the sidebar sections plus the zip's entry names (Files) and the report's entry names (All
  * services); text in other dumpsys sections is not searched. Counts are rows: health rows, crash cards, log entries,
- * properties, files, All services entries, and lines of the dumpsys text behind the other sections. Logcat counts
- * [log]'s entries when it is built, else the lines of the log sections.
+ * properties, files, trace names, All services entries, and lines of the dumpsys text behind the other sections.
+ * Logcat counts [log]'s entries when it is built, else the lines of the log sections.
  * Timeline, What was running, CPU, Graphics, Power & Doze, Radios and Device setup are not emitted: the caller counts
  * them over the data it built once ([timelineMatches], [runningMatches], [cpuMatches], [graphicsMatches],
  * [powerMatches], [radiosMatches], [setupMatches]).
@@ -68,6 +69,7 @@ fun searchCounts(
                 ReportSection.Properties -> props.count { (k, v) -> k.has(query) || v.has(query) }
                 ReportSection.Services -> readReportEntries(file).count { it.name.has(query) }
                 ReportSection.Files -> file.items.count { it.name.has(query) }
+                ReportSection.Trace -> readTraces(file).traces.count { it.name.has(query) }
                 else -> sourcesOf(file, s).sumOf { countLines(file, it, query, job, lineCounts) }
             }
         } catch (e: CancellationException) {

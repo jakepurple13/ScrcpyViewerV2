@@ -25,8 +25,10 @@ private val serviceLine = Regex("^Error dumping service info\\b.*?([A-Z][A-Z_]+)
 private val skippedLine = Regex("^Warning: Skipping \"")
 private val durationLine = Regex("^Duration of '(.+)': ([\\d.]+)s")
 
+internal const val PerfettoNotSaved = "Perfetto trace not saved"
+
 private val commandTitles = listOf(
-    "perfetto" to "Perfetto trace not saved",
+    "perfetto" to PerfettoNotSaved,
     "logcat -L" to "Previous boot's log missing",
     "librank" to "Per-library memory (librank) cut off",
     "iotop" to "Disk activity (iotop) missing",
