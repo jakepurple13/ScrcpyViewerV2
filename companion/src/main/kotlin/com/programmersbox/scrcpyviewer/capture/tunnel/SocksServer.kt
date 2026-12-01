@@ -11,10 +11,18 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Semaphore
+import java.util.concurrent.atomic.AtomicBoolean
 
 const val SOCKS_CMD_CONNECT = 1
+
+private const val HANDSHAKE_TIMEOUT_MS = 10_000
+
+/** Flow threads only copy bytes; a small stack keeps hundreds of them cheap. */
+internal const val FLOW_THREAD_STACK = 128L * 1024
 
 /** hev's UDP-in-TCP command: datagrams follow the reply on the same stream, framed ([copyUdpFrames]). */
 const val SOCKS_CMD_FWD_UDP = 5
@@ -90,7 +98,6 @@ fun writeSocksReply(output: OutputStream, rep: Int) {
 fun copyUdpFrames(input: InputStream, output: OutputStream, drop: (port: Int) -> Boolean, onDrop: (port: Int) -> Unit) {
     val d = DataInputStream(input)
     val head = ByteArray(3)
-    val buf = ByteArray(3 + 255 + 65535)
     while (true) {
         val first = d.read()
         if (first < 0) return
@@ -101,6 +108,8 @@ fun copyUdpFrames(input: InputStream, output: OutputStream, drop: (port: Int) ->
         // The smallest address part is ATYP + a 1-byte name length + PORT.
         if (hdrLen < 3 + 4) throw IOException("bad UDP frame header length $hdrLen")
         val addrLen = hdrLen - 3
+        // Sized per frame: a big buffer per UDP flow, up front, would cost ~64 KB each.
+        val buf = ByteArray(3 + addrLen + datLen)
         System.arraycopy(head, 0, buf, 0, 3)
         d.readFully(buf, 3, addrLen + datLen)
         val port = ((buf[3 + addrLen - 2].toInt() and 0xFF) shl 8) or (buf[3 + addrLen - 1].toInt() and 0xFF)
@@ -117,13 +126,24 @@ fun copyUdpFrames(input: InputStream, output: OutputStream, drop: (port: Int) ->
  * The full tunnel's SOCKS5 server: hev connects here for every flow. Listens on 127.0.0.1 (an explicit IPv4 address:
  * hev's config says 127.0.0.1, and getLoopbackAddress() is ::1 on Android) on an ephemeral [port]. Each accepted
  * connection runs on its own thread: the handshake ([readSocksHandshake] with [password]), then [onFlow] with the
- * request, the socket and the buffered input it must keep reading from. [onFlow] owns the reply and the socket.
+ * request, the socket and the buffered input it must keep reading from. [onFlow] owns the reply; the socket is
+ * closed when it returns.
+ *
+ * Bounded: at most [maxFlows] connections at once, counting those still in the handshake (any app on the phone can
+ * open loopback connections). Past the bound a connection gets "no acceptable method" and is closed, which fails the
+ * app's flow. A handshake that sends nothing for [handshakeTimeoutMs] is dropped. [log] gets per-flow failures,
+ * [warn] the start of each overload burst.
  */
 class SocksServer(
     private val password: String,
     private val onFlow: (SocksRequest, Socket, InputStream) -> Unit,
     private val log: (String) -> Unit,
+    private val warn: (String) -> Unit = log,
+    maxFlows: Int = MAX_TUNNEL_FLOWS,
+    private val handshakeTimeoutMs: Int = HANDSHAKE_TIMEOUT_MS,
 ) {
+    private val permits = Semaphore(maxFlows)
+    private val overloaded = AtomicBoolean(false)
     private val server = ServerSocket().apply {
         reuseAddress = true
         bind(InetSocketAddress(Inet4Address.getByAddress(byteArrayOf(127, 0, 0, 1)), 0), 128)
@@ -157,26 +177,52 @@ class SocksServer(
                 if (accepting) log("SOCKS accept failed: $e")
                 return
             }
-            sockets += s
             if (!accepting) {
-                sockets -= s
                 runCatching { s.close() }
                 return
             }
-            Thread({ serve(s) }, "tunnel-socks-flow").apply { isDaemon = true }.start()
+            if (!permits.tryAcquire()) {
+                refuse(s)
+                continue
+            }
+            overloaded.set(false)
+            sockets += s
+            try {
+                Thread(null, { serve(s) }, "tunnel-socks-flow", FLOW_THREAD_STACK).apply { isDaemon = true }.start()
+            } catch (e: OutOfMemoryError) {
+                // No thread to be had: fail this flow, keep accepting.
+                sockets -= s
+                runCatching { s.close() }
+                permits.release()
+                warn("SOCKS flow thread failed: $e")
+            }
         }
+    }
+
+    /** Over the bound: "no acceptable method", then close. Logged once per burst. */
+    private fun refuse(s: Socket) {
+        if (overloaded.compareAndSet(false, true)) warn("SOCKS flow limit reached; refusing new flows")
+        runCatching {
+            s.soTimeout = 100
+            s.getOutputStream().write(byteArrayOf(5, METHOD_NONE_ACCEPTABLE.toByte()))
+        }
+        runCatching { s.close() }
     }
 
     private fun serve(s: Socket) {
         try {
             s.tcpNoDelay = true
+            s.soTimeout = handshakeTimeoutMs
             val input = BufferedInputStream(s.getInputStream())
             val request = readSocksHandshake(input, s.getOutputStream(), password)
             if (request == null) {
                 log("SOCKS client refused: bad auth")
             } else {
+                s.soTimeout = 0
                 onFlow(request, s, input)
             }
+        } catch (e: SocketTimeoutException) {
+            log("SOCKS handshake timed out")
         } catch (e: EOFException) {
             // hev dropped the flow during the handshake (the app's end went away).
         } catch (e: IOException) {
@@ -186,6 +232,7 @@ class SocksServer(
         } finally {
             sockets -= s
             runCatching { s.close() }
+            permits.release()
         }
     }
 }

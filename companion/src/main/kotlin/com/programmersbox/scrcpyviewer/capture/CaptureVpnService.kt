@@ -63,7 +63,7 @@ class CaptureVpnService : VpnService() {
         scheduler = Executors.newSingleThreadScheduledExecutor { Thread(it, "capture-tick").apply { isDaemon = true } }
         ensureCaptureChannel(this)
         startInForeground(captureNotification(this, CaptureStateHolder.state.value))
-        if (HevTunnel.available) tunnel = FullTunnel(this, ::onRequest)
+        if (HevTunnel.available) tunnel = FullTunnel(this, ::onRequest) { scheduler.execute(::onTunnelDied) }
         try {
             control = ControlLink(::onControl).also { it.start() }
         } catch (e: IOException) {
@@ -88,12 +88,13 @@ class CaptureVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        // First, and without the lock (a control thread may hold it while it waits on the tunnel): the tunnel stops
+        // on its own thread; hev never stops on the main thread.
+        tunnel?.shutdown()
         synchronized(lock) {
             teardown()
             CaptureStateHolder.update { CaptureState.Idle }
         }
-        // The tunnel stops on its own thread; hev never stops on the main thread.
-        tunnel?.shutdown()
         control?.close()
         scheduler.shutdownNow()
         super.onDestroy()
@@ -149,6 +150,18 @@ class CaptureVpnService : VpnService() {
             teardown()
             CaptureStateHolder.update { expire(it, System.currentTimeMillis()) }
         }
+    }
+
+    /** hev died and would not restart; the tunnel is already down. Stop watching and tell the desktop. */
+    private fun onTunnelDied() {
+        val packages = synchronized(lock) {
+            val s = CaptureStateHolder.state.value
+            teardown()
+            CaptureStateHolder.update { CaptureState.Idle }
+            (s as? CaptureState.Watching)?.packages.orEmpty()
+        }
+        sendStatus("Error", packages)
+        sendStatusIfChanged()
     }
 
     /** Notification Stop or a revoked VPN: stop locally and tell the desktop. */

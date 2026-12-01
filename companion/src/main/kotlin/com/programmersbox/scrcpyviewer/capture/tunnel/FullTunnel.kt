@@ -18,6 +18,8 @@ private const val TAG = "CaptureTunnel"
 /** How long hev must stay up after start before it counts as started (Task 2: a stale stop bit can end it at once). */
 private const val HEV_SETTLE_MS = 200L
 
+private const val HEALTH_CHECK_MS = 1_000L
+
 /** What the desktop's Start asked for. */
 data class TunnelRun(
     val mode: CaptureMode,
@@ -31,13 +33,18 @@ data class TunnelRun(
  * The full tunnel: a VPN per [vpnPlan], hev-socks5-tunnel on its fd, and the [SocksServer] + [FlowRelay] that send
  * each flow to the desktop. Every start and stop runs on one owner thread, in order, through the [TunnelPhase] state
  * machine, so a stop can never race a start (the spike's bug) and hev never starts or stops on the main thread.
- * Teardown order: stop accepting SOCKS, stop hev, close the tun fd, close the relays.
+ * Teardown order: stop accepting SOCKS, stop hev, close the tun fd, close the relays. Every [HEALTH_CHECK_MS] the
+ * owner thread checks hev is alive while Running; a dead hev is restarted once on the same fd, and if that fails the
+ * tunnel goes down and [onDied] runs (on the owner thread: it must not block on the service's lock), so watched apps
+ * are never left on a tun nobody reads.
  */
 class FullTunnel(
     private val service: VpnService,
     private val onFlow: (uid: Int) -> Unit,
+    private val onDied: () -> Unit,
 ) {
-    private val worker = Executors.newSingleThreadExecutor { Thread(it, "capture-tunnel").apply { isDaemon = true } }
+    private val worker = Executors.newSingleThreadScheduledExecutor { Thread(it, "capture-tunnel").apply { isDaemon = true } }
+    private val hev = HevSupervisor(HevTunnel, HEV_SETTLE_MS, Thread::sleep) { Log.w(TAG, it) }
     private val password = newRelayToken()
     private val connectivity = service.getSystemService(ConnectivityManager::class.java)
 
@@ -47,6 +54,10 @@ class FullTunnel(
     private var plan: VpnPlan? = null
     private var socks: SocksServer? = null
     private var relay: FlowRelay? = null
+
+    init {
+        worker.scheduleWithFixedDelay(::healthCheck, HEALTH_CHECK_MS, HEALTH_CHECK_MS, TimeUnit.MILLISECONDS)
+    }
 
     /**
      * Starts the tunnel for [run], or reconfigures a running one (a new VPN plan means a new tun fd and a new hev; a
@@ -84,7 +95,7 @@ class FullTunnel(
             teardown()
             return "NotInstalled"
         }
-        if (phase == TunnelPhase.Running && next == plan) {
+        if (phase == TunnelPhase.Running && next == plan && hev.running) {
             relay?.token = run.token
             relay?.blockQuic = run.blockQuic
             return null
@@ -108,10 +119,10 @@ class FullTunnel(
 
     /** Builds the VPN and (re)starts hev on it. Returns null on success, else the Status state to report. */
     private fun establishAndRun(next: VpnPlan, run: TunnelRun): String? {
-        val r = relay ?: FlowRelay(RELAY_UPSTREAM_PORT, ::ownerUid, onFlow) { Log.i(TAG, it) }.also { relay = it }
+        val r = relay ?: FlowRelay(RELAY_UPSTREAM_PORT, ::ownerUid, onFlow) { Log.d(TAG, it) }.also { relay = it }
         r.token = run.token
         r.blockQuic = run.blockQuic
-        val s = socks ?: SocksServer(password, r::handle) { Log.w(TAG, it) }.also {
+        val s = socks ?: SocksServer(password, r::handle, log = { Log.d(TAG, it) }, warn = { Log.w(TAG, it) }).also {
             socks = it
             it.start()
         }
@@ -139,25 +150,24 @@ class FullTunnel(
         HevTunnel.stop()
         tun?.let { runCatching { it.close() } }
         tun = fresh
-        if (!startHev(fresh.fd, s.port)) return "Error"
+        if (!hev.start(fresh.fd, s.port, password)) return "Error"
         Log.i(TAG, "tunnel up: mode=${run.mode} allowed=${next.allowed} ipv6=${run.ipv6Upstream} socks=${s.port}")
         return null
     }
 
-    /** Starts hev and checks it is still running [HEV_SETTLE_MS] later; one retry. */
-    private fun startHev(fd: Int, port: Int): Boolean {
-        repeat(2) { attempt ->
-            try {
-                HevTunnel.start(fd, port, TUN_MTU, password)
-                Thread.sleep(HEV_SETTLE_MS)
-                if (HevTunnel.running) return true
-                Log.w(TAG, "hev ended right after start (attempt ${attempt + 1})")
-            } catch (e: IllegalStateException) {
-                Log.w(TAG, "hev start failed (attempt ${attempt + 1}): ${e.message}")
-            }
-            HevTunnel.stop()
+    /** On the owner thread: a Running tunnel whose hev died gets one restart, else goes down. Never throws. */
+    private fun healthCheck() {
+        try {
+            if (phase != TunnelPhase.Running) return
+            val fd = tun?.fd ?: return
+            val port = socks?.port ?: return
+            if (hev.ensureRunning(fd, port, password)) return
+            Log.e(TAG, "hev died and would not restart; taking the VPN down")
+            teardown()
+            onDied()
+        } catch (t: Throwable) {
+            Log.e(TAG, "tunnel health check failed", t)
         }
-        return false
     }
 
     private fun teardown() {

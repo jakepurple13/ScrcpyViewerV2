@@ -29,7 +29,7 @@ class FlowRelayTest {
     private val desktop = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
     private val flows = LinkedBlockingQueue<Int>()
     private val relay = FlowRelay(desktop.localPort, { _, _, _ -> 10149 }, { flows += it }, {})
-    private val socks = SocksServer("pw", relay::handle) {}
+    private val socks = SocksServer("pw", relay::handle, log = {})
 
     init {
         thread(isDaemon = true) {

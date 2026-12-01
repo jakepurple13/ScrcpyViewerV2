@@ -21,6 +21,7 @@ class HevConfigTest {
             |  password: 'secret'
             |misc:
             |  log-level: warn
+            |  max-session-count: 768
             |
             """.trimMargin(),
             hevConfig(socksPort = 1080, mtu = 1500, password = "secret"),

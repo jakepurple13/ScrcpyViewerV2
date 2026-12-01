@@ -97,11 +97,11 @@ class FlowRelay(
         if (uid >= 0) runCatching { onFlow(uid) }
         // Each pump half-closes its target at EOF. The SocksServer closes the app's socket when this returns, so wait
         // for both directions.
-        val up = Thread({
+        val up = Thread(null, {
             pump(app, upstream) { out ->
                 if (udp) copyUdpFrames(input, out, drop = { dropsDatagram(blockQuic, it) }) {} else input.copyTo(out)
             }
-        }, "tunnel-flow-up").apply { isDaemon = true }
+        }, "tunnel-flow-up", FLOW_THREAD_STACK).apply { isDaemon = true }
         up.start()
         pump(upstream, app) { out -> upstream.getInputStream().copyTo(out) }
         up.join()
