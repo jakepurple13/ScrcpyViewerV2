@@ -187,7 +187,9 @@ class ReportSystemSectionsSceneTest {
             val layout = n.layout()
             val natural = layout.multiParagraph.intrinsics.maxIntrinsicWidth
             assertTrue(
-                layout.lineCount == 1 && !layout.hasVisualOverflow && b.width >= natural - 0.5f,
+                layout.lineCount == 1 && !layout.isLineEllipsized(0) &&
+                    layout.getLineEnd(0, visibleEnd = true) == layout.layoutInput.text.length &&
+                    b.width >= natural - 0.5f,
                 "$w $what: \"$t\" not squeezed (${b.width} px, needs $natural, ${layout.lineCount} lines)",
             )
         }
