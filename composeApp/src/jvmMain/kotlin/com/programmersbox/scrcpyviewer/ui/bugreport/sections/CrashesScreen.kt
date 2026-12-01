@@ -228,22 +228,6 @@ private fun Trace(e: CrashEvent, search: String) {
 }
 
 @Composable
-private fun TypeBadge(type: CrashType) {
-    val scheme = MaterialTheme.colorScheme
-    val (bg, fg) = when (type) {
-        CrashType.Crash -> scheme.errorContainer to scheme.onErrorContainer
-        CrashType.Anr -> scheme.tertiaryContainer to scheme.onTertiaryContainer
-        CrashType.Native -> scheme.secondaryContainer to scheme.onSecondaryContainer
-    }
-    Surface(color = bg, contentColor = fg, shape = RoundedCornerShape(4.dp)) {
-        Text(
-            type.badge, Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-            style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
-        )
-    }
-}
-
-@Composable
 private fun Action(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
     TextButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 10.dp)) {
         Icon(icon, contentDescription = null, Modifier.size(16.dp))
