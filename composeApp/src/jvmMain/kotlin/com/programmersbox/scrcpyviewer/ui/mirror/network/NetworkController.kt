@@ -18,6 +18,7 @@ import com.programmersbox.scrcpyviewer.ui.mirror.apps.PickerSection
 import com.programmersbox.scrcpyviewer.ui.mirror.apps.pickerSections
 import com.programmersbox.scrcpyviewer.capture.Kind
 import com.programmersbox.scrcpyviewer.capture.MqttStripper
+import com.programmersbox.scrcpyviewer.capture.heldBytes
 import com.programmersbox.scrcpyviewer.capture.PhoneSetup
 import com.programmersbox.scrcpyviewer.capture.RootAccess
 import com.programmersbox.scrcpyviewer.capture.RootCaCleanup
@@ -93,9 +94,9 @@ enum class StopReason { User, WindowClosed, AppQuit, Disconnected, Phone, Error,
  * Capture runs from [start] until [stop], [close] (the mirror window closing), the phone going away, or (with
  * [autoStart] on) no view watching any more. The watched set is the union of the views' apps. Only exchanges of a
  * watched app are stored (up to [capacity], oldest dropped first); the rest are counted in [unattributed]. Their
- * bodies, raw TCP and UDP captures, websocket message text and MQTT packets share [bodyBudget] bytes (DNS holds
- * next to nothing and is not counted): past it, the oldest exchanges lose them (listed in [droppedBodies]) but stay,
- * keeping their metadata (MQTT packets without payloads, DNS answers, UDP counts, bytes and timing).
+ * bodies, raw TCP and UDP captures, websocket message text, MQTT packets and DNS answers share [bodyBudget] bytes:
+ * past it, the oldest exchanges lose them (listed in [droppedBodies]) but stay, keeping their metadata (the last
+ * [MqttStripper.MaxKept] MQTT packets without payloads, the DNS question and rcode, UDP counts, bytes and timing).
  *
  * Snapshot state changes only on [parentScope]'s dispatcher; exchanges arrive on proxy threads and are applied in
  * batches at most every [flushMs].
@@ -230,11 +231,18 @@ class NetworkController(
         /** Strips this exchange's MQTT payloads once its bodies are dropped; reused across its later reports. */
         val mqtt by lazy { MqttStripper() }
 
-        /** [e] without what counts toward the budget; packet metadata (MQTT, DNS, UDP counts, bytes) stays. */
-        fun withoutBodies(e: Exchange) = e.copy(
-            requestBody = null, responseBody = null, wsMessages = emptyList(), wsTextBytes = 0,
-            mqtt = mqtt.strip(e.mqtt, e.mqttDropped), mqttBytes = 0,
-        )
+        /**
+         * [e] without what counts toward the budget. Metadata stays: the last [MqttStripper.MaxKept] MQTT packets
+         * without payloads, the DNS question, rcode and resolver (not the answers), UDP counts, bytes and timing.
+         */
+        fun withoutBodies(e: Exchange): Exchange {
+            val kept = mqtt.strip(e.mqtt, e.mqttDropped)
+            return e.copy(
+                requestBody = null, responseBody = null, wsMessages = emptyList(), wsTextBytes = 0,
+                mqtt = kept.packets, mqttBytes = 0, mqttDropped = kept.dropped,
+                dns = e.dns?.let { if (it.answers.isEmpty()) it else it.copy(answers = emptyList()) },
+            )
+        }
     }
 
     /** Sum of [Stored.bodyBytes]. */
@@ -706,7 +714,8 @@ class NetworkController(
             return
         }
         s.exchange = e
-        val held = (e.requestBody?.heldBytes ?: 0L) + (e.responseBody?.heldBytes ?: 0L) + e.wsTextBytes + e.mqttBytes
+        val held = (e.requestBody?.heldBytes ?: 0L) + (e.responseBody?.heldBytes ?: 0L) + e.wsTextBytes + e.mqttBytes +
+            (e.dns?.heldBytes ?: 0L)
         bodyTotal += held - s.bodyBytes
         s.bodyBytes = held
     }

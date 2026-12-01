@@ -112,6 +112,13 @@ class MosquittoPubTest {
     }
 
     @Test
+    fun topicAndPayloadStartingWithADashStayValues() {
+        // mosquitto_pub takes the argument after -t and -m as the value, so a leading '-' is not read as an option.
+        val cmd = mosquittoPub(conn(), publish("-r", "-n".toByteArray()))
+        assertEquals("mosquitto_pub -h 'broker.example.com' -p 1883 -t '-r' -q 0 -V mqttv311 \\\n  -m '-n'", cmd)
+    }
+
+    @Test
     fun onlyPublish() {
         assertFailsWith<IllegalArgumentException> {
             mosquittoPub(conn(), MqttPacket(type = MqttType.Pingreq, outgoing = true, at = 0))

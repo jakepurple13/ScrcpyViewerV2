@@ -4,6 +4,7 @@ import com.programmersbox.scrcpyviewer.capture.BodyTap
 import com.programmersbox.scrcpyviewer.capture.CompanionStatus
 import com.programmersbox.scrcpyviewer.capture.InstallResult
 import com.programmersbox.scrcpyviewer.capture.Kind
+import com.programmersbox.scrcpyviewer.capture.heldBytes
 import com.programmersbox.scrcpyviewer.capture.RootAccess
 import com.programmersbox.scrcpyviewer.capture.RootCaCleanup
 import com.programmersbox.scrcpyviewer.capture.SessionState
@@ -392,6 +393,7 @@ class NetworkControllerTest {
         r.emit(conn(1, packets = (1..3).map(::pub), dropped = 1))
         flush()
         assertEquals(listOf("t/1", "t/2", "t/3"), r.controller.exchange(1)!!.mqtt.map { it.topic })
+        assertEquals(1L, r.controller.exchange(1)!!.mqttDropped)
         assertTrue(r.controller.exchange(1)!!.mqtt.all { it.payload == null })
     }
 
@@ -425,21 +427,33 @@ class NetworkControllerTest {
     }
 
     @Test
-    fun dnsCostsNothingAndKeepsItsAnswerWhenStripped() = runTest {
+    fun dnsAnswersCountTowardTheBodyBudget() = runTest {
         val r = rig(bodyBudget = 20_000)
         r.controller.sheet.app = app("com.a")
         r.controller.start()
         advanceUntilIdle()
-        val info = com.programmersbox.scrcpyviewer.capture.DnsInfo(
-            com.programmersbox.scrcpyviewer.capture.DnsQuestion("example.com", 1), emptyList(), rcode = 3, server = "10.0.2.3:53",
+        val answer = com.programmersbox.scrcpyviewer.capture.DnsRecord(
+            "example.com", 1, 300, java.net.InetAddress.getByName("93.184.216.34"), null, null,
         )
-        repeat(50) { r.emit(exchange(it + 1L, 10_001, url = "dns://10.0.2.3/example.com", kind = Kind.Dns).copy(dns = info)) }
+        val info = com.programmersbox.scrcpyviewer.capture.DnsInfo(
+            com.programmersbox.scrcpyviewer.capture.DnsQuestion("example.com", 1), List(10) { answer }, rcode = 0, server = "10.0.2.3:53",
+        )
+        assertTrue(info.heldBytes in 1_000L..2_000L, "${info.heldBytes}")
+        fun query(id: Long) = exchange(id, 10_001, url = "dns://10.0.2.3/example.com", kind = Kind.Dns).copy(dns = info)
+        (1L..10L).forEach { r.emit(query(it)) }
         flush()
         assertTrue(r.controller.droppedBodies.isEmpty())
-        r.emit(exchange(100, 10_001).copy(responseBody = BodyTap().apply { append(ByteArray(30_000), 0, 30_000) }))
+        (11L..20L).forEach { r.emit(query(it)) }
         flush()
-        assertEquals(setOf(100L), r.controller.droppedBodies, "only the body that holds memory is dropped")
-        assertEquals(info, r.controller.exchange(1)!!.dns)
+        assertTrue(1L in r.controller.droppedBodies, "the oldest answers go first")
+        assertTrue(20L !in r.controller.droppedBodies)
+        // A stripped query keeps its question, rcode and resolver; only the answers go.
+        val stripped = r.controller.exchange(1)!!.dns!!
+        assertEquals(info.question, stripped.question)
+        assertEquals(0, stripped.rcode)
+        assertEquals("10.0.2.3:53", stripped.server)
+        assertTrue(stripped.answers.isEmpty())
+        assertEquals(10, r.controller.exchange(20)!!.dns!!.answers.size)
     }
 
     @Test

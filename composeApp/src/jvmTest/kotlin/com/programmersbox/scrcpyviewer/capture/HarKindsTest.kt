@@ -1,6 +1,7 @@
 package com.programmersbox.scrcpyviewer.capture
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
@@ -129,6 +130,31 @@ class HarKindsTest {
         assertEquals(2L, u["packetsDown"]!!.jsonPrimitive.long)
         assertEquals(1L, u["dropped"]!!.jsonPrimitive.long)
         assertEquals("QUIC", es[3]["_note"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun entriesWithNoResponseStayValid() {
+        val timedOut = ex(5, Kind.Dns, "DNS", "dns://10.0.2.3/slow.example.com", "slow.example.com").copy(
+            dns = DnsInfo(DnsQuestion("slow.example.com", 28), emptyList(), rcode = null, server = "10.0.2.3:53"),
+            timing = Timing(null, null, null, 5_000), error = "No answer",
+        )
+        val refused = ex(6, Kind.Tcp, "TCP", "tcp://db.example.com:5432", "db.example.com").copy(
+            timing = Timing(null, null, null, null), bytesUp = 0, bytesDown = 0, error = "Connection refused",
+        )
+        val es = Json.parseToJsonElement(harJson(listOf(timedOut, refused), "1.0")).jsonObject["log"]!!
+            .jsonObject["entries"]!!.jsonArray.map { it.jsonObject }
+        es.forEach(::assertHar12)
+        val d = es[0]["_dns"]!!.jsonObject
+        assertEquals(JsonNull, d["rcode"])
+        assertTrue(d["answers"]!!.jsonArray.isEmpty())
+        assertEquals("AAAA", d["question"]!!.jsonObject["type"]!!.jsonPrimitive.content)
+        assertTrue(es[0]["comment"]!!.jsonPrimitive.content.startsWith("No answer"))
+        assertEquals(-1L, es[1]["time"]!!.jsonPrimitive.long)
+        assertEquals(0L, es[1]["request"]!!.jsonObject["bodySize"]!!.jsonPrimitive.long)
+        assertEquals(0L, es[1]["response"]!!.jsonObject["status"]!!.jsonPrimitive.long)
+        assertNull(es[1]["request"]!!.jsonObject["postData"])
+        assertTrue(es[1]["comment"]!!.jsonPrimitive.content.startsWith("Connection refused"))
+        assertEquals("tcp", es[1]["_kind"]!!.jsonPrimitive.content)
     }
 
     @Test

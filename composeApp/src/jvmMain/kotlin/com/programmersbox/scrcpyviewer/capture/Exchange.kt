@@ -272,24 +272,32 @@ internal fun MqttPacket.withoutPayload(): MqttPacket {
     )
 }
 
+/** What [MqttStripper.strip] keeps: the last stripped [packets], and how many came before them ([dropped]). */
+internal class StrippedMqtt(val packets: List<MqttPacket>, val dropped: Long)
+
 /**
- * Strips ([withoutPayload]) the successive [Exchange.mqtt] snapshots of one exchange. A snapshot is a window of the
- * connection's packets that loses packets at the front and gains them at the back, so each call strips only the
- * packets it has not seen; [strip] is given the window and the count of packets dropped before it
- * ([Exchange.mqttDropped]). Returned lists never change afterwards.
+ * Strips ([withoutPayload]) the successive [Exchange.mqtt] snapshots of one exchange, keeping only the last
+ * [MaxKept] packets: stripped metadata is not counted toward the budget, so it must stay small. A snapshot is a
+ * window of the connection's packets that loses packets at the front and gains them at the back, so each call
+ * strips only the packets it has not seen; [strip] is given the window and the count of packets dropped before it
+ * ([Exchange.mqttDropped]), and returns that count plus the packets it left out. Returned lists never change
+ * afterwards.
  */
 internal class MqttStripper {
     private var slots: Array<MqttPacket?> = arrayOfNulls(0)
     private var start = 0
     private var count = 0
 
-    /** Packets dropped before slot [start]. */
+    /** Packets of the connection before slot [start]. */
     private var dropped = 0L
 
-    fun strip(window: List<MqttPacket>, droppedBefore: Long): List<MqttPacket> {
-        if (window.isEmpty()) return emptyList()
-        val skip = droppedBefore - dropped
-        if (skip < 0 || skip > count || window.size < count - skip) {
+    fun strip(window: List<MqttPacket>, droppedBefore: Long): StrippedMqtt {
+        if (window.isEmpty()) return StrippedMqtt(emptyList(), droppedBefore)
+        val leftOut = maxOf(0, window.size - MaxKept)
+        val first = droppedBefore + leftOut // the connection's index of the first packet kept
+        val kept = window.size - leftOut
+        val skip = first - dropped
+        if (skip < 0 || skip > count || kept < count - skip) {
             // Not a continuation of what was kept: start over in a new array, so earlier lists keep their slots.
             slots = arrayOfNulls(0)
             start = 0
@@ -298,24 +306,35 @@ internal class MqttStripper {
             start += skip.toInt()
             count -= skip.toInt()
         }
-        dropped = droppedBefore
-        val added = window.size - count
-        if (start + count + added > slots.size) {
-            val grown = arrayOfNulls<MqttPacket>(maxOf(64, (count + added) * 2))
+        dropped = first
+        if (start + kept > slots.size) {
+            val grown = arrayOfNulls<MqttPacket>(maxOf(64, kept * 2))
             System.arraycopy(slots, start, grown, 0, count)
             slots = grown
             start = 0
         }
-        for (i in count until window.size) slots[start + i] = window[i].withoutPayload()
-        count = window.size
-        return SlotsView(slots, start, count)
+        for (i in count until kept) slots[start + i] = window[leftOut + i].withoutPayload()
+        count = kept
+        return StrippedMqtt(SlotsView(slots, start, count), first)
     }
 
     companion object {
+        /** Most packets a stripped exchange keeps; older ones count as dropped. */
+        const val MaxKept = 300
+
         /** Longest string a stripped packet keeps. */
-        const val MaxChars = 256
+        const val MaxChars = 128
 
         /** Most subscriptions and reason codes a stripped packet keeps. */
-        const val MaxItems = 16
+        const val MaxItems = 8
     }
 }
+
+/**
+ * Memory [this] holds, roughly: two bytes a character of its strings, an address or the raw data of each answer,
+ * and a fixed cost per object. Counts toward the Network tab's body budget.
+ */
+internal val DnsInfo.heldBytes: Long
+    get() = 64 + 2L * (question.name.length + server.length) + answers.sumOf { a ->
+        64 + 2L * (a.name.length + (a.target?.length ?: 0)) + (a.address?.address?.size ?: 0) + (a.raw?.size ?: 0)
+    }
