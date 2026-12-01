@@ -97,6 +97,36 @@ class BatteryMemoryAwakeTest {
     }
 
     @Test
+    fun ramBreakdownParsesUsedCachedAndFree() = runTest {
+        val body = """
+            Total RAM: 3,800,000K (status normal)
+             Free RAM: 1,444,928K (  994,708K cached pss +   398,164K cached kernel +    52,056K free)
+             Used RAM: 1,522,294K (1,052,402K used pss +   469,892K kernel)
+        """.trimIndent()
+        BugReportFile.open(zip(wrap(service("meminfo", body))), cache).use { f ->
+            ReportLog.build(f).use { log ->
+                val m = assertNotNull(readMemory(f, log))
+                assertEquals(1_522_294L, m.usedKb)
+                assertEquals(1_392_872L, m.cachedKb)
+                assertEquals(52_056L, m.freeOnlyKb)
+            }
+        }
+    }
+
+    @Test
+    fun ramBreakdownNullWithoutBreakdown() = runTest {
+        val body = "Total RAM: 3,800,000K (status normal)\n Free RAM: 1,444,928K\n"
+        BugReportFile.open(zip(wrap(service("meminfo", body))), cache).use { f ->
+            ReportLog.build(f).use { log ->
+                val m = assertNotNull(readMemory(f, log))
+                assertNull(m.usedKb)
+                assertNull(m.cachedKb)
+                assertNull(m.freeOnlyKb)
+            }
+        }
+    }
+
+    @Test
     fun keptAwakeKeepsFullWakeLockName() = runTest {
         BugReportFile.open(zip(wrap(bs, alarm)), cache).use { f ->
             val k = assertNotNull(readKeptAwake(f))

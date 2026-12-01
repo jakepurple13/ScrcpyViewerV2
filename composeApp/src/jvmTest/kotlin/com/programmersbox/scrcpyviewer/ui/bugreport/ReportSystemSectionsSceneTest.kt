@@ -45,6 +45,7 @@ import com.programmersbox.scrcpyviewer.ui.bugreport.sections.KernelLogScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.MemoryScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.NetworkScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.StorageScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.formatKb
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.recentEvents
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.rememberBarGrowth
 import androidx.compose.runtime.State
@@ -237,6 +238,24 @@ class ReportSystemSectionsSceneTest {
             }
             assertTrue(text("Apps closed for memory").isNotEmpty(), "$w: the kills")
             assertTextsFit(w, "memory")
+        }
+    }
+
+    @Test
+    fun ramBarShowsLegend() {
+        val withBreakdown = memory.copy(usedKb = 1_522_294, cachedKb = 1_392_872, freeOnlyKb = 52_056)
+        for (w in widths) scene(w, { MemoryScreen(withBreakdown) }) {
+            assertTrue(text("Used ${formatKb(1_522_294)}").isNotEmpty(), "$w: used legend")
+            assertTrue(text("Cached ${formatKb(1_392_872)}").isNotEmpty(), "$w: cached legend")
+            assertTrue(text("Free ${formatKb(52_056)}").isNotEmpty(), "$w: free legend")
+            assertTextsFit(w, "memory ram bar")
+        }
+    }
+
+    @Test
+    fun ramBarHiddenWithoutBreakdown() {
+        for (w in widths) scene(w, { MemoryScreen(memory) }) {
+            assertTrue(text("Used ${formatKb(1_522_294)}").isEmpty(), "$w: no legend")
         }
     }
 
