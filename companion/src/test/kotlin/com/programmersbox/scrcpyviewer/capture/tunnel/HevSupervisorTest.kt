@@ -79,6 +79,17 @@ class HevSupervisorTest {
     }
 
     @Test
+    fun `a hung reaping stop inside a start is reported as a start hang`() {
+        val hev = object : HevControl {
+            override val running = false
+            override fun start(tunFd: Int, socksPort: Int, mtu: Int, password: String) = Unit // ends at once
+            override fun stop() = throw HevHungException("stop")
+        }
+        val e = assertFailsWith<HevHungException> { HevSupervisor(hev, settleMs = 0, sleep = {}, log = {}).start(5, 1080, "pw") }
+        assertEquals("start", e.op)
+    }
+
+    @Test
     fun `stop goes to hev`() {
         val hev = FakeHev { true }
         val s = supervisor(hev)

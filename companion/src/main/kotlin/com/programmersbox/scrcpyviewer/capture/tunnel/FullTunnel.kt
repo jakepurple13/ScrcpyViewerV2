@@ -96,6 +96,9 @@ class FullTunnel(
     /** After [onHung]: waits up to [ms] for the stuck hev call to return; true when nothing is stuck. */
     fun awaitHevUnstuck(ms: Long): Boolean = bounded.awaitUnstuck(ms)
 
+    /** Whether hev's native thread runs: after a hang, a late start may have started it on a closed fd. */
+    val hevRunning: Boolean get() = bounded.running
+
     /** Tears the tunnel down on the owner thread; returns at once (safe on the main thread). */
     fun stop() {
         runCatching { worker.execute(::teardown) }

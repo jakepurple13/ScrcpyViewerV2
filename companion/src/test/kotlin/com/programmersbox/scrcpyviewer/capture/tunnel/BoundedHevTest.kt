@@ -105,6 +105,7 @@ class BoundedHevTest {
             closeVpn = { steps += "close" },
             report = { steps += "report" },
             awaitUnstuck = { steps += "wait $it"; false },
+            hevAlive = { false },
             graceMs = 300,
             exit = { steps += "exit" },
         )
@@ -119,11 +120,28 @@ class BoundedHevTest {
             closeVpn = { steps += "close" },
             report = { steps += "report" },
             awaitUnstuck = { true },
+            hevAlive = { false },
             graceMs = 1_000,
             exit = { steps += "exit" },
         )
         assertFalse(exited)
         assertEquals(listOf("close", "report"), steps)
+    }
+
+    @Test
+    fun `a late start that returned within the grace still ends the process while hev runs`() {
+        // hev would run on the tun fd the teardown closed (maybe reused), and a wedged hev cannot be stopped.
+        val steps = mutableListOf<String>()
+        val exited = afterHevHung(
+            closeVpn = { steps += "close" },
+            report = { steps += "report" },
+            awaitUnstuck = { true },
+            hevAlive = { true },
+            graceMs = 1_000,
+            exit = { steps += "exit" },
+        )
+        assertTrue(exited)
+        assertEquals(listOf("close", "report", "exit"), steps)
     }
 
     @Test
@@ -133,6 +151,7 @@ class BoundedHevTest {
             closeVpn = { error("close failed") },
             report = { error("socket gone") },
             awaitUnstuck = { false },
+            hevAlive = { false },
             graceMs = 10,
             exit = { steps += "exit" },
         )

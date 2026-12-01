@@ -57,6 +57,22 @@ class ControlTest {
     }
 
     @Test
+    fun startAndStatusCarryTheStartSeq() {
+        val start = ControlMessage.Start(listOf("p"), "c", "t", mode = CaptureMode.All, seq = 7)
+        assertEquals(start, readControl(ByteArrayInputStream(encode(start))))
+        val st = ControlMessage.Status("Watching", listOf("p"), emptyMap(), mode = CaptureMode.All, seq = 7)
+        assertEquals(st, readControl(ByteArrayInputStream(encode(st))))
+        // Without the fields (older peers): null.
+        assertNull(ControlMessage.Start(listOf("p"), "c").seq)
+        val old = readControl(ByteArrayInputStream("""{"type":"Status","state":"Watching","packages":[],"counts":{},"mode":"All"}
+""".toByteArray())) as ControlMessage.Status
+        assertNull(old.seq)
+        val oldStart = readControl(ByteArrayInputStream("""{"type":"Start","packages":["p"],"computerName":"c"}
+""".toByteArray())) as ControlMessage.Start
+        assertNull(oldStart.seq)
+    }
+
+    @Test
     fun anErrorStatusCarriesItsReason() {
         val st = ControlMessage.Status("Error", emptyList(), emptyMap(), reason = StatusReason.TUNNEL_STOP_TIMEOUT)
         assertEquals(st, readControl(ByteArrayInputStream(encode(st))))

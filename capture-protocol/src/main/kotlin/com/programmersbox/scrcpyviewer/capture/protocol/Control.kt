@@ -24,6 +24,8 @@ sealed interface ControlMessage {
         val mode: CaptureMode = CaptureMode.Picked,
         val blockQuic: Boolean = true,
         val ipv6Upstream: Boolean = false,
+        /** Increases with every Start of a run; the companion echoes the last applied one in [Status.seq]. */
+        val seq: Long? = null,
     ) : ControlMessage
 
     @Serializable @SerialName("Update")
@@ -51,6 +53,11 @@ sealed interface ControlMessage {
         val mode: CaptureMode? = null,
         /** Why an Error happened, when the companion knows: one of [StatusReason]; null otherwise or from an older one. */
         val reason: String? = null,
+        /**
+         * The [Start.seq] of the last Start the companion applied: [mode] is that Start's. Null from an older
+         * companion, or when the Start had none.
+         */
+        val seq: Long? = null,
     ) : ControlMessage
 
     @Serializable @SerialName("StoppedOnPhone")

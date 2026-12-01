@@ -63,6 +63,12 @@ class CaptureVpnService : VpnService() {
     private var lastStart: ControlMessage.Start? = null
     private val relayToken get() = lastStart?.token.orEmpty()
     @Volatile private var lastSent: CaptureState? = null
+
+    /**
+     * The seq of the last Start applied, echoed in every Status. Set after the state holds that Start's result, and
+     * read before the state, so a Status never pairs an older mode with a newer seq.
+     */
+    @Volatile private var appliedSeq: Long? = null
     @Volatile private var lastNotified: String? = null
 
     override fun onCreate() {
@@ -137,6 +143,7 @@ class CaptureVpnService : VpnService() {
                     teardown()
                     CaptureStateHolder.update { CaptureState.Idle }
                 }
+                if (m is ControlMessage.Start) appliedSeq = m.seq
             }
             ControlMessage.Stop -> {
                 synchronized(lock) {
@@ -197,6 +204,7 @@ class CaptureVpnService : VpnService() {
                     stopSelf()
                 },
                 awaitUnstuck = { ms -> tunnel?.awaitHevUnstuck(ms) ?: true },
+                hevAlive = { tunnel?.hevRunning == true },
                 exit = {
                     Log.e(TAG, "hev is still stuck; ending the process so the phone gets its network back")
                     Process.killProcess(Process.myPid())
@@ -255,6 +263,7 @@ class CaptureVpnService : VpnService() {
     }
 
     private fun sendStatus() {
+        val seq = appliedSeq
         val s = CaptureStateHolder.state.value
         lastSent = s
         val (packages, counts) = when (s) {
@@ -264,7 +273,7 @@ class CaptureVpnService : VpnService() {
         }
         // The mode is sent once the state holds it, which is after establish() set the VPN up for it: the desktop
         // treats flows without an owner as any app's until the phone says Picked.
-        sendStatus(s.statusName, packages, counts, (s as? CaptureState.Watching)?.mode)
+        sendStatus(s.statusName, packages, counts, (s as? CaptureState.Watching)?.mode, seq = seq)
     }
 
     private fun sendStatus(
@@ -273,8 +282,9 @@ class CaptureVpnService : VpnService() {
         counts: Map<String, Int> = emptyMap(),
         mode: CaptureMode? = null,
         reason: String? = null,
+        seq: Long? = appliedSeq,
     ) {
-        control?.send(ControlMessage.Status(state, packages, counts, privateDns(), HevTunnel.available, mode, reason))
+        control?.send(ControlMessage.Status(state, packages, counts, privateDns(), HevTunnel.available, mode, reason, seq))
     }
 
     /**

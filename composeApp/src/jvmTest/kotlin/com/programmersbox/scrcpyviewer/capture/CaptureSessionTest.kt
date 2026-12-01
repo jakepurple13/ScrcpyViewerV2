@@ -907,4 +907,56 @@ class CaptureSessionTest {
         Thread.sleep(200)
         assertFalse(flowIsAnyApp(), "the phone applied the Picked Start")
     }
+
+    @Test
+    fun repeatedStaleAllStatusesKeepTheSecondAllWindowAnyApp() {
+        val (echo, _) = echoServer()
+        val startsSeen = AtomicInteger()
+        val companion = FakeCompanion(onStart = { s ->
+            if (startsSeen.incrementAndGet() == 1) {
+                ControlMessage.Status("Watching", s.packages, emptyMap(), mode = s.mode, seq = s.seq)
+            } else {
+                null
+            }
+        })
+        val session = session(companion, debounceMs = 50)
+        runBlocking { session.start(setOf("com.android.chrome"), "Mac", RootAccess.None, CaptureMode.All) }
+        session.awaitState { it is SessionState.Watching }
+        fun starts() = companion.received.filterIsInstance<ControlMessage.Start>()
+        fun status(mode: CaptureMode, seq: Long?) =
+            ControlMessage.Status("Watching", listOf("com.android.chrome"), emptyMap(), mode = mode, seq = seq)
+        fun flowIsAnyApp(): Boolean {
+            val before = exchanges.size
+            val (app, ack) = relayV3(session.relayPort!!, v3Header(companion.token, 10243, echo))
+            assertEquals(RelayAck.Ok, ack)
+            app.getOutputStream().write(byteArrayOf(1))
+            assertEquals(1, app.getInputStream().read())
+            app.close()
+            waitFor("flow recorded") { exchanges.size > before }
+            return exchanges.values.maxBy { it.id }.anyApp
+        }
+
+        val all1 = starts().single().seq
+        assertNotNull(all1)
+        session.setMode(CaptureMode.Picked)
+        waitFor("Picked#1") { starts().size == 2 }
+        session.setMode(CaptureMode.All)
+        waitFor("All#2") { starts().size == 3 }
+        // Count updates from All#1's window.
+        companion.send(status(CaptureMode.All, all1))
+        companion.send(status(CaptureMode.All, all1))
+        session.setMode(CaptureMode.Picked)
+        waitFor("Picked#2") { starts().size == 4 }
+        val (_, picked1, all2, picked2) = starts().map { it.seq!! }
+        assertTrue(all1 < picked1 && picked1 < all2 && all2 < picked2, "increasing seqs: ${starts().map { it.seq }}")
+        companion.send(status(CaptureMode.Picked, picked1))
+        Thread.sleep(200)
+        assertTrue(flowIsAnyApp(), "All#2 is not applied yet")
+        companion.send(status(CaptureMode.All, all2))
+        Thread.sleep(200)
+        assertTrue(flowIsAnyApp(), "All#2 applied, Picked#2 not yet")
+        companion.send(status(CaptureMode.Picked, picked2))
+        Thread.sleep(200)
+        assertFalse(flowIsAnyApp(), "Picked#2 applied")
+    }
 }

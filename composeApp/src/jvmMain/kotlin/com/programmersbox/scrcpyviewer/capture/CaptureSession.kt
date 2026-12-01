@@ -230,6 +230,9 @@ class CaptureSession(
 
         /** The mode the phone's VPN may be set up for: see [PhoneModeTracker]. */
         val phoneMode = PhoneModeTracker()
+
+        /** The last [ControlMessage.Start.seq] sent. Guarded by the run's lock. */
+        var startSeq = 0L
         var modeDebounce: Job? = null
 
         /**
@@ -314,7 +317,6 @@ class CaptureSession(
         withContext(Dispatchers.IO) {
             synchronized(r) {
                 r.mode = r.wantedMode
-                r.phoneMode.sent(r.mode)
                 r.send(startMessage(r))
                 r.startSent = true
             }
@@ -373,8 +375,6 @@ class CaptureSession(
         synchronized(r) {
             if (!r.startSent || r.wantedMode == r.mode) return
             r.mode = r.wantedMode
-            // Before it goes out: a flow of the All window can reach the relay before the phone confirms it.
-            r.phoneMode.sent(r.mode)
             try {
                 // Start, not Update: the phone re-establishes its VPN for the new mode, keeping this run's token.
                 r.send(startMessage(r))
@@ -384,9 +384,18 @@ class CaptureSession(
         }
     }
 
-    private fun startMessage(r: Run) = ControlMessage.Start(
-        r.packages.toList(), r.computerName, r.token, mode = r.mode, blockQuic = r.blockQuic, ipv6Upstream = r.ipv6Upstream,
-    )
+    /**
+     * The next Start for [r], with a new seq. Call under the run's lock, right before sending: the phone mode counts it
+     * as in flight from here, since a flow of an All window can reach the relay before the phone confirms it.
+     */
+    private fun startMessage(r: Run): ControlMessage.Start {
+        val seq = ++r.startSeq
+        r.phoneMode.sent(r.mode, seq)
+        return ControlMessage.Start(
+            r.packages.toList(), r.computerName, r.token, mode = r.mode, blockQuic = r.blockQuic,
+            ipv6Upstream = r.ipv6Upstream, seq = seq,
+        )
+    }
 
     override fun forgetPassThrough() {
         run?.proxy?.forgetPassThrough()
@@ -481,7 +490,7 @@ class CaptureSession(
                     // Every status says it; an Error to an All apps Start comes with false.
                     _tunnelAvailable.value = m.tunnelAvailable
                     _privateDns.value = m.privateDns
-                    if (m.state == "Watching") m.mode?.let(r.phoneMode::confirmed)
+                    if (m.state == "Watching") m.mode?.let { r.phoneMode.confirmed(it, m.seq) }
                     if (m.state == "Error") r.phoneMode.refused()
                     when (m.state) {
                         "Watching" -> if (!r.ending.get()) {
@@ -758,41 +767,61 @@ internal fun relayUidAllowed(uid: Int, watched: Set<String>, byUid: Map<Int, Lis
 
 /**
  * The mode the phone's VPN may be set up for, as far as the desktop knows: the most permissive one in flight. A Start
- * in All apps raises it to All as it goes out. A Picked confirmation lowers it only once the phone has confirmed every
- * All apps Start sent before it: a Picked status that comes earlier is stale (the phone sent it before applying the
- * All Start), and trusting it would stamp flows of the All window as a picked app's. Null until a Start or a status.
+ * in All apps raises it to All as it goes out. A Start counts as applied only once the phone confirms it:
+ * - a Watching status whose [ControlMessage.Status.seq] is at least the Start's seq;
+ * - from an older companion (no seq), a Watching status whose mode differs from the one it reported last. A repeat
+ *   (the companion sends Watching on every count change) never confirms anything.
+ * Until then an All apps Start keeps the mode All, so flows of its window are never stamped as a picked app's. Null
+ * until the phone reports a mode and no All Start is in flight.
  */
 internal class PhoneModeTracker {
+    private data class Sent(val mode: CaptureMode, val seq: Long)
+
+    /** Starts the phone has not confirmed yet, oldest first. */
+    private val pending = ArrayDeque<Sent>()
+
+    /** The mode of the last Start the phone confirmed. */
+    private var applied: CaptureMode? = null
+
+    /** The mode in the last Watching status (older companions only). */
+    private var lastReported: CaptureMode? = null
+
     @Volatile
     var mode: CaptureMode? = null
         private set
 
-    /** All apps Starts the phone has not confirmed yet. */
-    private var allInFlight = 0
-
     @Synchronized
-    fun sent(m: CaptureMode) {
-        if (m == CaptureMode.All) {
-            allInFlight++
-            mode = CaptureMode.All
-        }
+    fun sent(m: CaptureMode, seq: Long) {
+        pending.addLast(Sent(m, seq))
+        update()
     }
 
-    /** A Watching status for [m]. */
+    /** A Watching status for [m], echoing the Start [seq] it applied (null from an older companion). */
     @Synchronized
-    fun confirmed(m: CaptureMode) {
-        if (m == CaptureMode.All) {
-            if (allInFlight > 0) allInFlight--
-            mode = CaptureMode.All
-        } else if (allInFlight == 0) {
-            mode = m
+    fun confirmed(m: CaptureMode, seq: Long?) {
+        if (seq != null) {
+            while (pending.firstOrNull()?.let { it.seq <= seq } == true) pending.removeFirst()
+            applied = m
+        } else if (m != lastReported) {
+            lastReported = m
+            // The phone applies Starts in order: the oldest pending one in this mode, and every one before it.
+            val k = pending.indexOfFirst { it.mode == m }
+            repeat(k + 1) { pending.removeFirst() }
+            applied = m
         }
+        update()
     }
 
     /** An Error status: the phone will not confirm the Starts in flight. The mode stays until it confirms one. */
     @Synchronized
     fun refused() {
-        allInFlight = 0
+        if (pending.any { it.mode == CaptureMode.All }) applied = CaptureMode.All
+        pending.clear()
+        update()
+    }
+
+    private fun update() {
+        mode = if (applied == CaptureMode.All || pending.any { it.mode == CaptureMode.All }) CaptureMode.All else applied
     }
 }
 

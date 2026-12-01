@@ -78,20 +78,24 @@ class BoundedHev(private val inner: HevControl, private val boundMs: Long = HEV_
 /**
  * What the companion does once hev hung, in this order: [closeVpn] (closing the tun fd takes the VPN down, so apps go
  * back to the network directly), [report] the reason to the desktop, then wait up to [graceMs] for the stuck call. If
- * it is still stuck, [exit] ends the process: the stuck thread holds hev's native lock, so this process could never
- * run the tunnel again, and the process ending is what makes Android drop anything of the VPN that is left. A failing
- * step never skips the exit. Returns whether it exited.
+ * it is still stuck, or it returned but hev's native thread runs ([hevAlive]: a late start runs hev on the tun fd the
+ * teardown closed, which may be reused by now, and nothing can stop it since hev is wedged), [exit] ends the process.
+ * A stuck thread holds hev's native lock, so this process could never run the tunnel again, and the process ending is
+ * what makes Android drop anything of the VPN that is left. A failing step never skips the exit. Returns whether it
+ * exited.
  */
 fun afterHevHung(
     closeVpn: () -> Unit,
     report: () -> Unit,
     awaitUnstuck: (Long) -> Boolean,
+    hevAlive: () -> Boolean,
     graceMs: Long = HEV_HUNG_GRACE_MS,
     exit: () -> Unit,
 ): Boolean {
     runCatching(closeVpn)
     runCatching(report)
-    if (runCatching { awaitUnstuck(graceMs) }.getOrDefault(false)) return false
+    val returned = runCatching { awaitUnstuck(graceMs) }.getOrDefault(false)
+    if (returned && !runCatching(hevAlive).getOrDefault(true)) return false
     exit()
     return true
 }

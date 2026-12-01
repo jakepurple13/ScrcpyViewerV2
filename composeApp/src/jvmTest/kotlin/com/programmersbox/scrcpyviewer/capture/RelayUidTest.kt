@@ -62,53 +62,84 @@ class RelayUidTest {
         assertTrue(mayBeAnyApp(sent = picked, wanted = all, phone = picked), "switching to All")
     }
 
+    private val all = CaptureMode.All
+    private val picked = CaptureMode.Picked
+
     @Test
     fun anAllStartRaisesThePhoneModeAtOnce() {
         val t = PhoneModeTracker()
         assertEquals(null, t.mode)
-        t.confirmed(CaptureMode.Picked)
-        assertEquals(CaptureMode.Picked, t.mode)
-        t.sent(CaptureMode.All)
-        assertEquals(CaptureMode.All, t.mode, "flows of the All window may arrive before the phone says so")
+        t.sent(picked, 1)
+        t.confirmed(picked, 1)
+        assertEquals(picked, t.mode)
+        t.sent(all, 2)
+        assertEquals(all, t.mode, "flows of the All window may arrive before the phone says so")
     }
 
     @Test
-    fun aStalePickedConfirmationCannotLowerAnAllInFlight() {
+    fun aStatusConfirmsOnlyTheStartsUpToItsSeq() {
         val t = PhoneModeTracker()
-        t.confirmed(CaptureMode.Picked)
-        t.sent(CaptureMode.All)
-        t.confirmed(CaptureMode.Picked) // sent by the phone before it applied the All Start
-        assertEquals(CaptureMode.All, t.mode)
-        t.sent(CaptureMode.Picked)
-        t.confirmed(CaptureMode.All)
-        assertEquals(CaptureMode.All, t.mode, "the phone has only now applied the All Start")
-        t.confirmed(CaptureMode.Picked)
-        assertEquals(CaptureMode.Picked, t.mode, "the Picked Start is applied")
+        t.sent(picked, 1)
+        t.confirmed(picked, 1)
+        t.sent(all, 2)
+        t.confirmed(picked, 1) // sent before the phone applied All#2
+        assertEquals(all, t.mode)
+        t.sent(picked, 3)
+        t.confirmed(all, 2)
+        assertEquals(all, t.mode, "the phone has only now applied the All Start")
+        t.confirmed(picked, 3)
+        assertEquals(picked, t.mode, "the Picked Start is applied")
     }
 
     @Test
-    fun everyAllStartInFlightMustBeConfirmed() {
+    fun repeatedStaleAllStatusesDoNotConfirmALaterAllStart() {
+        // The review's sequence: count updates from All#1's window are Watching(All) too.
         val t = PhoneModeTracker()
-        t.sent(CaptureMode.All)
-        t.sent(CaptureMode.Picked)
-        t.sent(CaptureMode.All)
-        t.sent(CaptureMode.Picked)
-        t.confirmed(CaptureMode.All)
-        t.confirmed(CaptureMode.Picked)
-        assertEquals(CaptureMode.All, t.mode, "the second All Start is still in flight")
-        t.confirmed(CaptureMode.All)
-        t.confirmed(CaptureMode.Picked)
-        assertEquals(CaptureMode.Picked, t.mode)
+        t.sent(all, 1)
+        t.confirmed(all, 1)
+        t.sent(picked, 2)
+        t.sent(all, 3)
+        t.confirmed(all, 1)
+        t.confirmed(all, 1)
+        t.sent(picked, 4)
+        t.confirmed(picked, 2)
+        assertEquals(all, t.mode, "All#2 (seq 3) is not applied yet")
+        t.confirmed(all, 3)
+        t.confirmed(all, 3)
+        assertEquals(all, t.mode)
+        t.confirmed(picked, 4)
+        assertEquals(picked, t.mode)
+    }
+
+    @Test
+    fun withAnOlderCompanionOnlyAChangeOfModeConfirms() {
+        // No seq: a repeat of the reported mode never confirms anything.
+        val t = PhoneModeTracker()
+        t.sent(all, 1)
+        t.confirmed(all, null)
+        t.sent(picked, 2)
+        t.sent(all, 3)
+        t.confirmed(all, null)
+        t.confirmed(all, null)
+        t.sent(picked, 4)
+        t.confirmed(picked, null) // Picked#2 applied
+        assertEquals(all, t.mode, "All#2 is still in flight")
+        t.confirmed(picked, null)
+        assertEquals(all, t.mode, "a repeat confirms nothing")
+        t.confirmed(all, null) // All#2 applied
+        assertEquals(all, t.mode)
+        t.confirmed(picked, null) // Picked#4 applied
+        assertEquals(picked, t.mode)
     }
 
     @Test
     fun aRefusedAllStartIsNoLongerInFlight() {
         val t = PhoneModeTracker()
-        t.sent(CaptureMode.All)
+        t.sent(all, 1)
         t.refused()
-        assertEquals(CaptureMode.All, t.mode, "stays permissive until the phone confirms Picked")
-        t.sent(CaptureMode.Picked)
-        t.confirmed(CaptureMode.Picked)
-        assertEquals(CaptureMode.Picked, t.mode)
+        assertEquals(all, t.mode, "stays permissive until the phone confirms Picked")
+        t.sent(picked, 2)
+        t.confirmed(picked, 2)
+        assertEquals(picked, t.mode)
     }
 }

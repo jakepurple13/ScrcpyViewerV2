@@ -43,8 +43,12 @@ class HevSupervisor(
         } catch (e: IllegalStateException) {
             log("hev start failed (attempt $attempt): ${e.message}")
         }
-        // Reaps an ended worker so the next start is accepted.
-        hev.stop()
+        // Reaps an ended worker so the next start is accepted. A hang here is part of the start, and reported as one.
+        try {
+            hev.stop()
+        } catch (_: HevHungException) {
+            throw HevHungException("start")
+        }
         return false
     }
 }
