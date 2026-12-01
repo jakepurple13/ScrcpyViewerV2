@@ -4,6 +4,8 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.CpuData
 import com.programmersbox.scrcpyviewer.bugreport.sections.CpuProcess
 import com.programmersbox.scrcpyviewer.bugreport.sections.AppJank
 import com.programmersbox.scrcpyviewer.bugreport.sections.GraphicsData
+import com.programmersbox.scrcpyviewer.bugreport.sections.PowerData
+import com.programmersbox.scrcpyviewer.bugreport.sections.WakeSource
 import com.programmersbox.scrcpyviewer.bugreport.sections.RunningData
 import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineData
 import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineEvent
@@ -118,9 +120,10 @@ class ReportSearchTest {
             // A closed log can't read its text: Logcat fails, the sections after it still count.
             val log = ReportLog.build(f).also { it.close() }
             val c = searchCounts(f, log, "cartfragment").toList().toMap()
-            // Timeline, What was running, CPU and Graphics are counted by the caller.
+            // Timeline, What was running, CPU, Graphics and Power & Doze are counted by the caller.
             assertEquals(
-                ReportSection.entries.toSet() - ReportSection.Timeline - ReportSection.Running - ReportSection.Cpu - ReportSection.Graphics,
+                ReportSection.entries.toSet() - ReportSection.Timeline - ReportSection.Running - ReportSection.Cpu -
+                    ReportSection.Graphics - ReportSection.Power,
                 c.keys,
             )
             assertEquals(0, c[ReportSection.Logcat])
@@ -198,6 +201,18 @@ class ReportSearchTest {
         assertEquals(2, graphicsMatches(graphics, "COM.GABB"), "package names, ignoring case")
         assertEquals(1, graphicsMatches(graphics, "launcher"))
         assertEquals(0, graphicsMatches(graphics, "Built-in"), "display names are not counted")
+    }
+
+    @Test
+    fun powerCountsWakeSources() = runTest {
+        assertEquals(null, counts("wlan")[ReportSection.Power], "not emitted: the caller counts it")
+        val power = PowerData(
+            null, null, null, null, null, "Li-ion", null, null, "Awake", "ACTIVE", "ACTIVE", 0, 128,
+            listOf(WakeSource("WLAN timeout", 44348, 15457972), WakeSource("WLAN main_thread", 34072, 128569), WakeSource("NETLINK", 7415, null)),
+        )
+        assertEquals(2, powerMatches(power, "wlan"), "wake source names, ignoring case")
+        assertEquals(1, powerMatches(power, "netlink"))
+        assertEquals(0, powerMatches(power, "Li-ion"), "facts are not counted")
     }
 
     @Test

@@ -45,6 +45,7 @@ enum class ReportSection(val label: String, val group: ReportGroup) {
     Memory("Memory", ReportGroup.Device),
     Graphics("Graphics", ReportGroup.Device),
     Battery("Battery", ReportGroup.Device),
+    Power("Power & Doze", ReportGroup.Device),
     KeptAwake("Kept awake", ReportGroup.Device),
     Heat("Heat", ReportGroup.Device),
     Network("Network", ReportGroup.Device),

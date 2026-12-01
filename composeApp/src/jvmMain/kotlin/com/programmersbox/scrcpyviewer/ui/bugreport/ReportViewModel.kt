@@ -36,6 +36,9 @@ import com.programmersbox.scrcpyviewer.bugreport.cpuMatches
 import com.programmersbox.scrcpyviewer.bugreport.graphicsMatches
 import com.programmersbox.scrcpyviewer.bugreport.sections.GraphicsData
 import com.programmersbox.scrcpyviewer.bugreport.sections.readGraphics
+import com.programmersbox.scrcpyviewer.bugreport.powerMatches
+import com.programmersbox.scrcpyviewer.bugreport.sections.PowerData
+import com.programmersbox.scrcpyviewer.bugreport.sections.readPower
 import com.programmersbox.scrcpyviewer.bugreport.sections.readKeptAwake
 import com.programmersbox.scrcpyviewer.bugreport.sections.readKernelLog
 import com.programmersbox.scrcpyviewer.bugreport.sections.readMemory
@@ -231,8 +234,8 @@ class ReportViewModel(
             // The log's own entries once Logcat or Memory has built it; else searchCounts scans the log text.
             val log = synchronized(lock) { builtLog }
             // Each section keeps its last count until its new one arrives, so badges don't blink; searchCounts
-            // counts every section (a failing one as 0) but Timeline, What was running, CPU and Graphics, counted
-            // beside it.
+            // counts every section (a failing one as 0) but Timeline, What was running, CPU, Graphics and Power &
+            // Doze, counted beside it.
             coroutineScope {
                 // The Timeline section itself, built once (with the log) the first time a search or the section
                 // asks, so its badge always counts the rows it shows.
@@ -258,6 +261,12 @@ class ReportViewModel(
                     val graphics = settled(ReportSection.Graphics) as? GraphicsData
                     val n = graphics?.let { graphicsMatches(it, q) } ?: 0
                     _searchCounts.update { it + (ReportSection.Graphics to n) }
+                }
+                // Power & Doze's own wake sources, parsed once.
+                launch {
+                    val power = settled(ReportSection.Power) as? PowerData
+                    val n = power?.let { powerMatches(it, q) } ?: 0
+                    _searchCounts.update { it + (ReportSection.Power to n) }
                 }
                 searchCounts(ready.file, log, q, ready.crashes).collect { (s, n) -> _searchCounts.update { it + (s to n) } }
             }
@@ -351,6 +360,7 @@ class ReportViewModel(
             ReportSection.Running -> readRunning(f)
             ReportSection.Cpu -> readCpu(f, readProperties(f))
             ReportSection.Graphics -> readGraphics(f)
+            ReportSection.Power -> readPower(f)
             // Its lines, read once as a stream (never the whole section as one string); dumpstate's own
             // "------ … ------" markers are left out.
             ReportSection.KernelLog -> readKernelLog(f)?.let { k ->

@@ -37,6 +37,7 @@ import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.DeveloperBoard
 import androidx.compose.material.icons.outlined.Animation
+import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.Monitor
 import androidx.compose.material.icons.outlined.MonitorHeart
 import androidx.compose.material.icons.outlined.ReportProblem
@@ -111,6 +112,7 @@ val ReportSection.icon: ImageVector
         ReportSection.Cpu -> Icons.Outlined.DeveloperBoard
         ReportSection.Graphics -> Icons.Outlined.Animation
         ReportSection.Battery -> Icons.Outlined.BatteryStd
+        ReportSection.Power -> Icons.Outlined.PowerSettingsNew
         ReportSection.Memory -> Icons.Outlined.Memory
         ReportSection.Services -> Icons.AutoMirrored.Outlined.ListAlt
         ReportSection.Properties -> Icons.Outlined.Tune

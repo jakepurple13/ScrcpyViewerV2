@@ -7,6 +7,7 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.readDropbox
 import com.programmersbox.scrcpyviewer.bugreport.sections.readRunning
 import com.programmersbox.scrcpyviewer.bugreport.sections.readCpu
 import com.programmersbox.scrcpyviewer.bugreport.sections.readGraphics
+import com.programmersbox.scrcpyviewer.bugreport.sections.readPower
 import com.programmersbox.scrcpyviewer.bugreport.sections.readBattery
 import com.programmersbox.scrcpyviewer.bugreport.sections.readCrashes
 import com.programmersbox.scrcpyviewer.bugreport.sections.readHeat
@@ -149,6 +150,16 @@ class RealReportProbeTest {
                         "(${worst?.percent}%) displays=${gfx?.displays}",
                 )
                 check(gfx != null && gfx.apps.isNotEmpty() && gfx.displays.isNotEmpty()) { "No janky frames or displays" }
+                val power = timed("power") { readPower(f) }
+                say(
+                    "power: charger=${power?.charger} max=${power?.maxCurrentMa}mA/${power?.maxVoltageMv}mV " +
+                        "voltage=${power?.voltageMv} health=${power?.health} tech=${power?.technology} temp=${power?.tempC} " +
+                        "level=${power?.level} awake=${power?.awake} doze=${power?.deepIdle}/${power?.lightIdle} " +
+                        "locks=${power?.wakeLocksHeld} jobs=${power?.jobs} wake=${power?.wakeSources?.take(3)}",
+                )
+                check(power?.charger != null && power.awake != null && power.deepIdle != null && power.jobs != null) {
+                    "No charger, wakefulness, Doze state or jobs"
+                }
                 val running = timed("running") { readRunning(f) }
                 say(
                     "running: focused=${running?.focusedPackage != null} activity=${running?.activity != null} " +

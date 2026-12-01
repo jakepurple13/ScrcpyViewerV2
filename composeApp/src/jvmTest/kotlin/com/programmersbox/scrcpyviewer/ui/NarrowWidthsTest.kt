@@ -800,6 +800,52 @@ class NarrowWidthsTest {
         }
     }
 
+    // Bug report window on Power & Doze: the facts and the wake-source card inside at every width, no text squeezed.
+
+    @Test
+    fun `Report window - Power and Doze at every window width`() {
+        val data = com.programmersbox.scrcpyviewer.bugreport.sections.PowerData(
+            com.programmersbox.scrcpyviewer.bugreport.sections.Charger.Usb, 500, 5000, 4413, "Good", "Li-ion", 32.7, 74,
+            "Awake", "ACTIVE", "ACTIVE", 0, 128,
+            listOf(
+                com.programmersbox.scrcpyviewer.bugreport.sections.WakeSource("WLAN timeout", 44348, 15457972),
+                com.programmersbox.scrcpyviewer.bugreport.sections.WakeSource("WLAN main_thread", 34072, 128569),
+            ),
+        )
+        for (window in windows) onEdt {
+            val info = object : WindowInfo {
+                override val isWindowFocused = true
+                override val containerSize get() = IntSize(window, 700)
+            }
+            val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                        Surface {
+                            Box(Modifier.width(window.dp).height(700.dp)) {
+                                com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindowContent(
+                                    source = com.programmersbox.scrcpyviewer.bugreport.ReportSource.Imported,
+                                    fileName = "bugreport-X6P_S-SP1A.210812.016-2026-12-01-04-06-31.zip",
+                                    selected = com.programmersbox.scrcpyviewer.bugreport.ReportSection.Power,
+                                    onSelect = {}, badges = emptyMap(), counts = emptyMap(),
+                                    search = "", onSearch = {}, onEnter = {}, menu = emptyList(),
+                                ) {
+                                    com.programmersbox.scrcpyviewer.ui.bugreport.sections.PowerScreen(data)
+                                }
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                check(d, "USB · 500 mA max · 5 V", window, "Power & Doze charger at $window")
+                check(d, "What woke the CPU most", window, "Power & Doze wake sources at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
     // Bug report raw text window: its own window; Open in default app at every width, the jump list folding to a menu.
 
     @Test

@@ -94,6 +94,7 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.StorageData
 import com.programmersbox.scrcpyviewer.bugreport.sections.RunningData
 import com.programmersbox.scrcpyviewer.bugreport.sections.CpuData
 import com.programmersbox.scrcpyviewer.bugreport.sections.GraphicsData
+import com.programmersbox.scrcpyviewer.bugreport.sections.PowerData
 import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineData
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.AllServicesScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.AppsScreen
@@ -113,6 +114,7 @@ import com.programmersbox.scrcpyviewer.ui.bugreport.sections.StorageScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.RunningScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.CpuScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.GraphicsScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PowerScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TimelineScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.crashCopyText
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedAccelerate
@@ -418,6 +420,14 @@ private fun ReadySection(
                 SectionPlaceholder(section, sectionState)
             } else {
                 GraphicsScreen((sectionState as? SectionState.Ready<*>)?.data as? GraphicsData)
+            }
+        }
+        ReportSection.Power -> {
+            val sectionState by remember(section) { vm.section(section) }.collectAsState()
+            if (sectionState is SectionState.Loading) {
+                SectionPlaceholder(section, sectionState)
+            } else {
+                PowerScreen((sectionState as? SectionState.Ready<*>)?.data as? PowerData)
             }
         }
         ReportSection.Crashes -> CrashesScreen(
