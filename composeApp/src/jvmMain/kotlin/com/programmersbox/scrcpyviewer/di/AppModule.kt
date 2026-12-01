@@ -1,11 +1,16 @@
 package com.programmersbox.scrcpyviewer.di
 
+import com.programmersbox.scrcpyviewer.APP_VERSION
 import com.programmersbox.scrcpyviewer.AppDataDir
 import com.programmersbox.scrcpyviewer.Os
 import com.programmersbox.scrcpyviewer.actions.ActionInbox
 import com.programmersbox.scrcpyviewer.actions.ActionStore
 import com.programmersbox.scrcpyviewer.actions.AiSkillInstaller
 import com.programmersbox.scrcpyviewer.adb.AdbClient
+import com.programmersbox.scrcpyviewer.agent.AgentActivity
+import com.programmersbox.scrcpyviewer.agent.AgentServer
+import com.programmersbox.scrcpyviewer.agent.AgentTools
+import com.programmersbox.scrcpyviewer.agent.PingTools
 import com.programmersbox.scrcpyviewer.adb.DeviceTracker
 import com.programmersbox.scrcpyviewer.adb.DnsSdDiscovery
 import com.programmersbox.scrcpyviewer.adb.WirelessAdb
@@ -91,7 +96,7 @@ fun interface AdbClientFactory {
 class AppScope : CoroutineScope by CoroutineScope(SupervisorJob() + Dispatchers.Default + CrashCapture.coroutineExceptionHandler)
 
 /** Discovery root: the modules below, plus the `@KoinViewModel`s and `@Singleton`s under `ui`. */
-@Module(includes = [StorageModule::class, AdbModule::class, MirrorModule::class, UpdateModule::class])
+@Module(includes = [StorageModule::class, AdbModule::class, MirrorModule::class, UpdateModule::class, AgentModule::class])
 @Configuration
 @ComponentScan("com.programmersbox.scrcpyviewer.ui")
 class AppModule
@@ -359,6 +364,28 @@ class UpdateModule {
     private companion object {
         const val LEGACY_UPDATES_DIR = "updates"
     }
+}
+
+/** The local MCP server AI agents connect to (Settings › AI), and what they did. */
+@Module
+class AgentModule {
+    /** In memory only: cleared on quit. */
+    @Singleton
+    fun agentActivity(): AgentActivity = AgentActivity()
+
+    /** Stand-in until the real tools land: one `ping` tool. */
+    @Singleton
+    fun agentTools(): AgentTools = PingTools
+
+    /** Follows Settings › AI once `main()` calls [AgentServer.followSettings]; stopped by the app's shutdown. */
+    @Singleton
+    fun agentServer(settings: AppSettings, tools: AgentTools, activity: AgentActivity, scope: AppScope): AgentServer =
+        AgentServer(
+            settings = settings.settings.map { it.agent }.stateIn(scope, SharingStarted.Eagerly, settings.settings.value.agent),
+            tools = tools,
+            activity = activity,
+            appVersion = APP_VERSION,
+        )
 }
 
 /** Where Nucleus keeps the last downloaded installer, the base for the next differential download. */

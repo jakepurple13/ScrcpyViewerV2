@@ -1,0 +1,286 @@
+package com.programmersbox.scrcpyviewer.agent
+
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.cio.CIO
+import io.ktor.client.plugins.sse.SSE
+import io.ktor.client.request.header
+import io.ktor.http.HttpHeaders
+import io.modelcontextprotocol.kotlin.sdk.client.Client
+import io.modelcontextprotocol.kotlin.sdk.client.StreamableHttpClientTransport
+import io.modelcontextprotocol.kotlin.sdk.server.Server
+import io.modelcontextprotocol.kotlin.sdk.types.Implementation
+import io.modelcontextprotocol.kotlin.sdk.types.TextContent
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import java.io.IOException
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.NetworkInterface
+import java.net.ServerSocket
+import java.net.Socket
+import java.time.Instant
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
+
+class AgentServerTest {
+    private val key = AccessKey.generate()
+    private val activity = AgentActivity()
+    private val toolStarted = CompletableDeferred<Unit>()
+    private val cleanup = mutableListOf<suspend () -> Unit>()
+
+    /** The stub ping tool, plus a `hang` tool that never returns, for the pending-call test. */
+    private val tools = object : AgentTools {
+        override fun register(server: Server, session: AgentSessionContext) {
+            PingTools.register(server, session)
+            server.addTool(name = "hang", description = "Never returns") {
+                toolStarted.complete(Unit)
+                awaitCancellation()
+            }
+        }
+    }
+
+    @AfterTest
+    fun tearDown(): Unit = runBlocking { cleanup.asReversed().forEach { runCatching { it() } } }
+
+    private fun freePort(): Int = ServerSocket(0, 0, InetAddress.getLoopbackAddress()).use { it.localPort }
+
+    private suspend fun startServer(
+        settings: AgentSettings = AgentSettings(enabled = true, port = freePort(), key = key),
+    ): Pair<AgentServer, MutableStateFlow<AgentSettings>> {
+        val flow = MutableStateFlow(settings)
+        val server = AgentServer(flow, tools, activity, appVersion = "9.9.9")
+        cleanup += { server.stop() }
+        server.start()
+        return server to flow
+    }
+
+    private fun listeningPort(state: StateFlow<ServerState>): Int =
+        assertIs<ServerState.Listening>(state.value).port
+
+    /** A raw HTTP/1.1 POST, so the test sets Host and Origin freely. Returns the status code. */
+    private fun rawPost(
+        port: Int,
+        host: String = "127.0.0.1:$port",
+        origin: String? = null,
+        auth: String? = "Bearer $key",
+        address: InetAddress = InetAddress.getLoopbackAddress(),
+    ): Int {
+        val body = """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18",""" +
+            """"capabilities":{},"clientInfo":{"name":"raw","version":"1"}}}"""
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress(address, port), 5_000)
+            socket.soTimeout = 10_000
+            val request = buildString {
+                append("POST /mcp HTTP/1.1\r\n")
+                append("Host: $host\r\n")
+                if (origin != null) append("Origin: $origin\r\n")
+                if (auth != null) append("Authorization: $auth\r\n")
+                append("Content-Type: application/json\r\n")
+                append("Accept: application/json, text/event-stream\r\n")
+                append("Content-Length: ${body.toByteArray().size}\r\n")
+                append("Connection: close\r\n\r\n")
+                append(body)
+            }
+            socket.getOutputStream().apply { write(request.toByteArray()); flush() }
+            val status = socket.getInputStream().bufferedReader().readLine()
+            return status.split(" ")[1].toInt()
+        }
+    }
+
+    private suspend fun connectClient(port: Int, name: String = "Claude Code", bearer: String = key): Client {
+        val http = HttpClient(CIO) { install(SSE) }
+        val client = Client(Implementation(name = name, version = "1.0"))
+        val transport = StreamableHttpClientTransport(http, "http://127.0.0.1:$port/mcp") {
+            header(HttpHeaders.Authorization, "Bearer $bearer")
+        }
+        cleanup += { runCatching { client.close() }; http.close() }
+        client.connect(transport)
+        return client
+    }
+
+    @Test
+    fun `missing or wrong key is refused with 401 and logged without the key`(): Unit = runBlocking {
+        val (server, _) = startServer()
+        val port = listeningPort(server.state)
+        val wrong = "sv_" + "x".repeat(43)
+        assertEquals(401, rawPost(port, auth = null))
+        assertEquals(401, rawPost(port, auth = "Bearer $wrong"))
+        assertEquals(401, rawPost(port, auth = "bearer $key"))
+        val refused = activity.events.value.filter { it.refused }
+        assertEquals(3, refused.size)
+        assertTrue(refused.all { it.summary == "Refused (wrong key)" })
+        val logged = activity.events.value.joinToString { it.toString() }
+        assertFalse(key in logged)
+        assertFalse(wrong in logged)
+    }
+
+    @Test
+    fun `right key lists the ping tool and the session shows the client's name`(): Unit = runBlocking {
+        val (server, _) = startServer()
+        val client = connectClient(listeningPort(server.state), name = "Claude Code")
+        val names = client.listTools().tools.map { it.name }
+        assertTrue("ping" in names, "tools: $names")
+        val result = client.callTool("ping", emptyMap())
+        assertEquals("pong", (result.content.single() as TextContent).text)
+        val sessions = withTimeout(10_000) { server.sessions.first { s -> s.any { it.lastCallAt != null } } }
+        assertEquals("Claude Code", sessions.single().toolName)
+        assertTrue(activity.events.value.none { it.refused })
+    }
+
+    @Test
+    fun `server info carries the app name and version`(): Unit = runBlocking {
+        val (server, _) = startServer()
+        val client = connectClient(listeningPort(server.state))
+        assertEquals("scrcpy-vwr", client.serverVersion?.name)
+        assertEquals("9.9.9", client.serverVersion?.version)
+        assertTrue(!client.serverInstructions.isNullOrBlank())
+    }
+
+    @Test
+    fun `a request with an Origin header is refused with 403 even with the right key`(): Unit = runBlocking {
+        val (server, _) = startServer()
+        val port = listeningPort(server.state)
+        assertEquals(403, rawPost(port, origin = "https://evil.example"))
+        assertEquals(403, rawPost(port, origin = "http://127.0.0.1:$port"))
+        // Sandboxed iframes and file:// pages send the literal "null": still a browser page.
+        assertEquals(403, rawPost(port, origin = "null"))
+        assertTrue(activity.events.value.all { it.refused && it.summary == "Refused (browser page)" })
+    }
+
+    @Test
+    fun `a foreign Host is refused with 403 before the key is checked`(): Unit = runBlocking {
+        val (server, _) = startServer()
+        val port = listeningPort(server.state)
+        assertEquals(403, rawPost(port, host = "evil.example:$port"))
+        assertEquals(403, rawPost(port, host = "evil.example:$port", auth = null))
+        assertEquals(403, rawPost(port, host = "127.0.0.1:${port + 1}"))
+        assertEquals(403, rawPost(port, host = "127.0.0.1"))
+        assertTrue(activity.events.value.all { it.refused && it.summary == "Refused (wrong host)" })
+        // Both loopback names pass the Host check (and then answer as MCP).
+        assertEquals(200, rawPost(port, host = "localhost:$port"))
+        assertEquals(200, rawPost(port, host = "127.0.0.1:$port"))
+    }
+
+    @Test
+    fun `a taken port falls back to a free one when allowed`(): Unit = runBlocking {
+        ServerSocket(0, 0, InetAddress.getByName("127.0.0.1")).use { taken ->
+            val (server, _) = startServer(AgentSettings(enabled = true, port = taken.localPort, key = key))
+            val state = assertIs<ServerState.Listening>(server.state.value)
+            assertTrue(state.fellBack)
+            assertNotEquals(taken.localPort, state.port)
+            val client = connectClient(state.port)
+            assertTrue(client.listTools().tools.isNotEmpty())
+        }
+    }
+
+    @Test
+    fun `a taken port fails with the copy when fallback is off`(): Unit = runBlocking {
+        ServerSocket(0, 0, InetAddress.getByName("127.0.0.1")).use { taken ->
+            val p = taken.localPort
+            val (server, _) = startServer(AgentSettings(enabled = true, port = p, portFallback = false, key = key))
+            assertEquals(ServerState.Failed("Port $p is in use by another app. Pick another port."), server.state.value)
+        }
+    }
+
+    @Test
+    fun `stop ends a pending call and frees the port`(): Unit = runBlocking {
+        val (server, _) = startServer()
+        val port = listeningPort(server.state)
+        val client = connectClient(port)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        cleanup += { scope.cancel() }
+        val pending = scope.async { client.callTool("hang", emptyMap()) }
+        withTimeout(10_000) { toolStarted.await() }
+        withTimeout(10_000) { server.stop() }
+        assertEquals(ServerState.Off, server.state.value)
+        // The call ends (with an error or a closed connection) instead of hanging.
+        withTimeout(10_000) { runCatching { pending.await() } }
+        assertTrue(pending.isCompleted)
+        ServerSocket().use { it.bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port)) }
+    }
+
+    @Test
+    fun `disconnectAll drops the sessions`(): Unit = runBlocking {
+        val (server, _) = startServer()
+        val client = connectClient(listeningPort(server.state))
+        client.listTools()
+        withTimeout(10_000) { server.sessions.first { it.size == 1 } }
+        server.disconnectAll()
+        withTimeout(10_000) { server.sessions.first { it.isEmpty() } }
+        assertFailsWith<Exception> { client.listTools() }
+    }
+
+    @Test
+    fun `listens on loopback only`(): Unit = runBlocking {
+        val (server, _) = startServer()
+        val port = listeningPort(server.state)
+        val outside = NetworkInterface.networkInterfaces().toList()
+            .filter { it.isUp && !it.isLoopback }
+            .flatMap { it.inetAddresses.toList() }
+            .firstOrNull { it is Inet4Address && !it.isLoopbackAddress && !it.isLinkLocalAddress }
+            ?: return@runBlocking // No non-loopback address on this machine: nothing to check.
+        assertFailsWith<IOException> {
+            Socket().use { it.connect(InetSocketAddress(outside, port), 2_000) }
+        }
+    }
+
+    @Test
+    fun `follows the settings - port change restarts, key change drops sessions, off stops`(): Unit = runBlocking {
+        val first = freePort()
+        val flow = MutableStateFlow(AgentSettings(enabled = false, port = first, key = key))
+        val server = AgentServer(flow, tools, activity, appVersion = "9.9.9")
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        cleanup += { scope.cancel(); server.stop() }
+        server.followSettings(scope)
+        assertEquals(ServerState.Off, server.state.value)
+
+        flow.value = flow.value.copy(enabled = true)
+        withTimeout(10_000) { server.state.first { it == ServerState.Listening(first, fellBack = false) } }
+        val client = connectClient(first)
+        client.listTools()
+        withTimeout(10_000) { server.sessions.first { it.size == 1 } }
+
+        val newKey = AccessKey.generate()
+        flow.value = flow.value.copy(key = newKey)
+        withTimeout(10_000) { server.sessions.first { it.isEmpty() } }
+        // The state stays Listening(first) across the restart: wait until the new engine answers with the new key.
+        withTimeout(10_000) { while (runCatching { rawPost(first, auth = "Bearer $newKey") }.getOrNull() != 200) delay(20) }
+        assertEquals(401, rawPost(first))
+        assertEquals(200, rawPost(first, auth = "Bearer $newKey"))
+
+        val second = freePort()
+        flow.value = flow.value.copy(port = second)
+        withTimeout(10_000) { server.state.first { it == ServerState.Listening(second, fellBack = false) } }
+
+        flow.value = flow.value.copy(enabled = false)
+        withTimeout(10_000) { server.state.first { it == ServerState.Off } }
+        assertFailsWith<IOException> { Socket().use { it.connect(InetSocketAddress("127.0.0.1", second), 2_000) } }
+    }
+
+    @Test
+    fun `activity keeps the last 200 events`() {
+        val log = AgentActivity()
+        repeat(250) { log.record(ActivityEvent(Instant.EPOCH, "t", "call$it", "s", refused = false)) }
+        assertEquals(200, log.events.value.size)
+        assertEquals("call249", log.events.value.last().call)
+        assertEquals("call50", log.events.value.first().call)
+    }
+}

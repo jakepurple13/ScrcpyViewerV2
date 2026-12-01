@@ -1,0 +1,358 @@
+package com.programmersbox.scrcpyviewer.agent
+
+import com.programmersbox.scrcpyviewer.Os
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.Application
+import io.ktor.server.application.ApplicationCallPipeline
+import io.ktor.server.application.call
+import io.ktor.server.cio.CIO
+import io.ktor.server.engine.EmbeddedServer
+import io.ktor.server.engine.applicationEnvironment
+import io.ktor.server.engine.connector
+import io.ktor.server.engine.embeddedServer
+import io.ktor.server.response.header
+import io.ktor.server.response.respondText
+import io.modelcontextprotocol.kotlin.sdk.server.Server
+import io.modelcontextprotocol.kotlin.sdk.server.ServerOptions
+import io.modelcontextprotocol.kotlin.sdk.server.mcpStreamableHttp
+import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
+import io.modelcontextprotocol.kotlin.sdk.types.Implementation
+import io.modelcontextprotocol.kotlin.sdk.types.ServerCapabilities
+import io.modelcontextprotocol.kotlin.sdk.types.TextContent
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.net.BindException
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
+
+/** The agent server's listening state, for Settings' status line. */
+sealed interface ServerState {
+    data object Off : ServerState
+
+    /** [fellBack]: the chosen port was taken and "Use a free port if this one is taken" picked [port] instead. */
+    data class Listening(val port: Int, val fellBack: Boolean) : ServerState
+
+    data class Failed(val message: String) : ServerState
+}
+
+/** A connected agent. [toolName] is the MCP `clientInfo.name` it sent when it initialized. */
+data class AgentSession(val id: String, val toolName: String, val connectedAt: Instant, val lastCallAt: Instant?)
+
+/**
+ * The agent a set of tools is registered for. [sessionId] and [toolName] are known once the agent has initialized
+ * (tools only run after that); [record] adds a line to the activity list under this agent's name.
+ */
+class AgentSessionContext internal constructor(private val activity: AgentActivity, private val clock: () -> Instant) {
+    @Volatile
+    var sessionId: String? = null
+        internal set
+
+    @Volatile
+    internal var clientName: String? = null
+
+    val toolName: String get() = clientName?.takeIf { it.isNotBlank() } ?: UNKNOWN_TOOL
+
+    /** Logs a call; [summary] must be short and never hold a secret or a body. */
+    fun record(call: String, summary: String, refused: Boolean = false) =
+        activity.record(ActivityEvent(clock(), toolName, call, summary, refused))
+
+    companion object {
+        const val UNKNOWN_TOOL = "Unknown tool"
+    }
+}
+
+/** Registers the MCP tools on each session's [Server]. Task 5 brings the real ones; [PingTools] stands in until then. */
+fun interface AgentTools {
+    fun register(server: Server, session: AgentSessionContext)
+}
+
+/** A single `ping` tool that answers "pong": proves the connection and the key. */
+object PingTools : AgentTools {
+    override fun register(server: Server, session: AgentSessionContext) {
+        server.addTool(name = "ping", description = "Checks that Scrcpy Vwr is reachable. Answers \"pong\".") {
+            CallToolResult(content = listOf(TextContent(text = "pong")))
+        }
+    }
+}
+
+/**
+ * The local MCP server agents (Claude Code, Codex, …) connect to: Streamable HTTP at `http://127.0.0.1:<port>/mcp`.
+ *
+ * Security: it binds `127.0.0.1` only, so other machines can't reach it. Every request passes, in this order, a
+ * Host check (`127.0.0.1:<port>` or `localhost:<port>` only: DNS rebinding), an Origin check (any `Origin` header
+ * means a browser page: refused), and the bearer key ([AccessKey.matches], constant time), before the MCP SDK sees
+ * it. Refusals answer 403/401 with a short message and are logged in [activity] without anything the caller sent.
+ *
+ * [start]/[stop] run it now; [followSettings] keeps it in step with [settings] (on/off, port, fallback, key: any
+ * change restarts it, which drops the sessions). Tool calls run on [toolDispatcher], never the UI thread.
+ */
+class AgentServer(
+    private val settings: StateFlow<AgentSettings>,
+    private val tools: AgentTools,
+    private val activity: AgentActivity,
+    private val appVersion: String,
+    private val toolDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val clock: () -> Instant = Instant::now,
+) {
+    private val _state = MutableStateFlow<ServerState>(ServerState.Off)
+    val state: StateFlow<ServerState> = _state.asStateFlow()
+
+    private val _sessions = MutableStateFlow<List<AgentSession>>(emptyList())
+    val sessions: StateFlow<List<AgentSession>> = _sessions.asStateFlow()
+
+    private val lock = Mutex()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** The running engine and its per-session MCP servers; null while off. Guarded by [lock]. */
+    private var running: Running? = null
+
+    private class Running(val engine: EmbeddedServer<*, *>, val servers: MutableSet<Server>) {
+        /** The port actually listened on; 0 until bound (the Host check refuses everything until then). */
+        @Volatile
+        var port: Int = 0
+    }
+
+    /** Listens with the current settings (even when they say off: callers decide). No-op while already listening. */
+    suspend fun start() = lock.withLock {
+        if (running == null) startLocked()
+    }
+
+    /** Ends every session and pending call and frees the port, bounded by [STOP_TIMEOUT_MS]. */
+    suspend fun stop() = lock.withLock {
+        stopLocked()
+        _state.value = ServerState.Off
+    }
+
+    /** Ends every live session (their next request gets 404 and they reconnect); the server keeps listening. */
+    fun disconnectAll() {
+        val servers = running?.servers?.toList() ?: return
+        scope.launch { servers.forEach { closeQuietly(it) } }
+    }
+
+    /** Starts, stops and restarts the server as [settings] change, on [scope], until [scope] ends. */
+    fun followSettings(scope: CoroutineScope): Job = scope.launch {
+        settings.map { Config(it.enabled, it.port, it.portFallback, it.key) }
+            .distinctUntilChanged()
+            .collect { config ->
+                lock.withLock {
+                    stopLocked()
+                    if (config.enabled) startLocked() else _state.value = ServerState.Off
+                }
+            }
+    }
+
+    private data class Config(val enabled: Boolean, val port: Int, val fallback: Boolean, val key: String?)
+
+    private suspend fun startLocked() = withContext(Dispatchers.IO) {
+        val s = settings.value
+        val wanted = s.port
+        val taken = portTaken(wanted)
+        if (taken && !s.portFallback) {
+            _state.value = ServerState.Failed(portInUse(wanted))
+            return@withContext
+        }
+        val first = if (taken) null else runCatching { listen(wanted) }
+        val run = first?.getOrNull()
+        if (run != null) {
+            running = run
+            _state.value = ServerState.Listening(run.port, fellBack = false)
+            return@withContext
+        }
+        val error = first?.exceptionOrNull()
+        if (error != null && !error.isBindFailure()) {
+            log.log(System.Logger.Level.WARNING, "Agent server didn't start on port $wanted", error)
+            _state.value = ServerState.Failed(error.message ?: "The agent server didn't start.")
+            return@withContext
+        }
+        if (!s.portFallback) {
+            _state.value = ServerState.Failed(portInUse(wanted))
+            return@withContext
+        }
+        runCatching { listen(0) }
+            .onSuccess {
+                running = it
+                _state.value = ServerState.Listening(it.port, fellBack = true)
+            }
+            .onFailure {
+                log.log(System.Logger.Level.WARNING, "Agent server didn't start on a free port", it)
+                _state.value = ServerState.Failed(it.message ?: "The agent server didn't start.")
+            }
+    }
+
+    private suspend fun stopLocked() {
+        val run = running ?: return
+        running = null
+        withContext(NonCancellable + Dispatchers.IO) {
+            // Closing the sessions first ends their pending calls and open streams, so the engine stops at once.
+            withTimeoutOrNull(STOP_TIMEOUT_MS) { run.servers.toList().forEach { closeQuietly(it) } }
+            run.engine.stopSuspend(gracePeriodMillis = 0, timeoutMillis = STOP_TIMEOUT_MS)
+            _sessions.value = emptyList()
+        }
+    }
+
+    private suspend fun listen(port: Int): Running {
+        val servers: MutableSet<Server> = ConcurrentHashMap.newKeySet()
+        lateinit var run: Running
+        val engine = embeddedServer(
+            factory = CIO,
+            environment = applicationEnvironment(),
+            configure = {
+                connector {
+                    host = LOOPBACK
+                    this.port = port
+                }
+                // Lets a restart re-bind its own port while old connections linger in TIME_WAIT. Not on Windows,
+                // where SO_REUSEADDR would let us share a port another app holds.
+                reuseAddress = !Os.isWindows
+            },
+        ) {
+            guards { run.port }
+            mcpStreamableHttp(
+                path = "/mcp",
+                // The SDK's own Host check stays on behind ours; our guard already refuses every Origin.
+                enableDnsRebindingProtection = true,
+                allowedHosts = listOf(LOOPBACK, "localhost"),
+                maxSessions = MAX_SESSIONS,
+            ) { sessionServer(servers) }
+        }
+        run = Running(engine, servers)
+        try {
+            engine.startSuspend(wait = false)
+            run.port = engine.engine.resolvedConnectors().first().port
+        } catch (t: Throwable) {
+            withContext(NonCancellable) { runCatching { engine.stopSuspend(0, STOP_TIMEOUT_MS) } }
+            throw t
+        }
+        return run
+    }
+
+    /** Host, then Origin, then key: a request that fails one is answered here and never reaches MCP. */
+    private fun Application.guards(port: () -> Int) {
+        intercept(ApplicationCallPipeline.Plugins) {
+            val headers = call.request.headers
+            val p = port()
+            val hosts = headers.getAll(HttpHeaders.Host).orEmpty()
+            val hostOk = p != 0 && hosts.size == 1 &&
+                (hosts[0].equals("$LOOPBACK:$p", ignoreCase = true) || hosts[0].equals("localhost:$p", ignoreCase = true))
+            val refusal = when {
+                !hostOk -> Refusal(HttpStatusCode.Forbidden, "Forbidden", "Refused (wrong host)")
+                headers.contains(HttpHeaders.Origin) -> Refusal(HttpStatusCode.Forbidden, "Forbidden", "Refused (browser page)")
+                !AccessKey.matches(settings.value.key.orEmpty(), headers[HttpHeaders.Authorization]) ->
+                    Refusal(HttpStatusCode.Unauthorized, "Unauthorized", "Refused (wrong key)")
+                else -> null
+            } ?: return@intercept
+            activity.record(ActivityEvent(clock(), tool = null, call = "connect", summary = refusal.summary, refused = true))
+            if (refusal.status == HttpStatusCode.Unauthorized) call.response.header(HttpHeaders.WWWAuthenticate, "Bearer")
+            call.respondText(refusal.message, status = refusal.status)
+            finish()
+        }
+    }
+
+    private class Refusal(val status: HttpStatusCode, val message: String, val summary: String)
+
+    /** A new MCP server for one agent session, with the tools registered for it and its lifecycle tracked. */
+    private fun sessionServer(servers: MutableSet<Server>): Server {
+        val context = AgentSessionContext(activity, clock)
+        val server = Server(
+            serverInfo = Implementation(name = SERVER_NAME, version = appVersion),
+            options = ServerOptions(capabilities = ServerCapabilities(tools = ServerCapabilities.Tools(listChanged = false))),
+            instructions = INSTRUCTIONS,
+        )
+        tools.register(server, context)
+        wrapTools(server, context)
+        servers += server
+        server.onConnect {
+            val session = server.sessions.values.firstOrNull() ?: return@onConnect
+            context.sessionId = session.sessionId
+            session.onInitialized {
+                context.clientName = session.clientVersion?.name
+                val entry = AgentSession(session.sessionId, context.toolName, clock(), lastCallAt = null)
+                _sessions.update { list -> list.filterNot { it.id == entry.id } + entry }
+            }
+            session.onClose {
+                servers -= server
+                _sessions.update { list -> list.filterNot { it.id == session.sessionId } }
+            }
+        }
+        server.onClose { servers -= server }
+        return server
+    }
+
+    /** Every tool call: off the UI thread on [toolDispatcher], and stamped as the session's last call. */
+    private fun wrapTools(server: Server, context: AgentSessionContext) {
+        server.tools.values.forEach { registered ->
+            server.removeTool(registered.tool.name)
+            server.addTool(registered.tool) { request ->
+                val id = context.sessionId
+                val now = clock()
+                _sessions.update { list -> list.map { if (it.id == id) it.copy(lastCallAt = now) else it } }
+                withContext(toolDispatcher) { registered.handler(this@addTool, request) }
+            }
+        }
+    }
+
+    private suspend fun closeQuietly(server: Server) {
+        runCatching { server.close() }.onFailure { log.log(System.Logger.Level.DEBUG, "Closing an agent session failed", it) }
+    }
+
+    /**
+     * True when another app listens on [port]: checked on loopback and on the wildcard address, since on macOS a
+     * reuse-address bind to 127.0.0.1 would otherwise succeed beside an app listening on 0.0.0.0.
+     */
+    private fun portTaken(port: Int): Boolean = listOf(LOOPBACK, "0.0.0.0").any { address ->
+        try {
+            ServerSocket().use {
+                it.reuseAddress = !Os.isWindows
+                it.bind(InetSocketAddress(InetAddress.getByName(address), port))
+            }
+            false
+        } catch (_: BindException) {
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun Throwable.isBindFailure(): Boolean =
+        generateSequence(this) { it.cause }.any { it is BindException || it.message?.contains("Address already in use") == true }
+
+    companion object {
+        const val SERVER_NAME = "scrcpy-vwr"
+        const val LOOPBACK = "127.0.0.1"
+
+        /** Closing sessions and the engine; the engine force-closes what is left after this. */
+        const val STOP_TIMEOUT_MS = 2_000L
+        const val MAX_SESSIONS = 32
+
+        fun portInUse(port: Int) = "Port $port is in use by another app. Pick another port."
+
+        val INSTRUCTIONS = """
+            Scrcpy Vwr mirrors Android phones on this computer and can capture their network traffic. These tools
+            read the capture of a phone whose mirror window is open, and, when the user allows it, start or stop
+            watching apps on it. The user picks in Scrcpy Vwr Settings › AI whether agents may control captures
+            (Off, Ask me, Allow); under "Ask me" a control call waits for the user's answer. Secrets in headers and
+            query strings are masked unless the user turned that off.
+        """.trimIndent()
+
+        private val log = System.getLogger("scrcpyviewer.AgentServer")
+    }
+}

@@ -168,6 +168,10 @@ kotlin {
             implementation(libs.aboutlibraries.core)
             implementation(libs.aboutlibraries.compose.core)
             implementation(libs.sqlite.jdbc)
+            implementation(libs.ktor.server.core)
+            implementation(libs.ktor.server.cio)
+            implementation(libs.ktor.server.sse)
+            implementation(libs.mcp.kotlin.sdk.server)
             // Only icon and resource parsing is used: the signing parts (BouncyCastle) and annotations stay out.
             implementation("net.dongliu:apk-parser:${libs.versions.apk.parser.get()}") {
                 exclude(group = "org.bouncycastle")
@@ -184,6 +188,7 @@ kotlin {
             implementation(libs.kotlin.test)
             implementation(libs.kotlinx.coroutines.test)
             implementation(libs.ktor.client.mock)
+            implementation(libs.mcp.kotlin.sdk.client)
             // Tests run scenes on the Swing thread; see TestMainDispatcherFactory. The app itself has no Swing.
             implementation(libs.kotlinx.coroutines.swing)
         }
