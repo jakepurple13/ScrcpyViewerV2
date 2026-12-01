@@ -15,8 +15,8 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -51,6 +51,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -136,7 +138,10 @@ fun agentToolInitials(tool: AiTool): String = when (tool) {
 
 /** The newest [AGENT_ACTIVITY_SHOWN] lines, newest first. */
 fun agentActivityShown(events: List<ActivityEvent>): List<ActivityEvent> =
-    events.asReversed().take(AGENT_ACTIVITY_SHOWN).distinct()
+    events.asReversed().take(AGENT_ACTIVITY_SHOWN).distinctBy(::activityKey)
+
+/** A line's identity: its [ActivityEvent.id], which a repeat keeps; the whole value for a line made outside [AgentActivity]. */
+fun activityKey(e: ActivityEvent): Any = if (e.id != 0L) e.id else e
 
 /** The master switch's row toggles it. */
 @Composable
@@ -195,15 +200,17 @@ internal fun AgentStatusLine(b: SettingsBindings) {
 private fun StatusDot(color: Color, pulse: Boolean) {
     val ring = if (pulse) {
         val t = rememberInfiniteTransition(label = "agentPulse")
-        t.animateFloat(0f, 1f, infiniteRepeatable(tween(2000), RepeatMode.Restart), label = "agentPulseRing").value
+        t.animateFloat(0f, 1f, infiniteRepeatable(tween(2000), RepeatMode.Restart), label = "agentPulseRing")
     } else {
         null
     }
+    // The ring is read only while drawing, so the pulse redraws the dot without recomposing anything.
     Box(
         Modifier.size(8.dp)
             .drawBehind {
-                if (ring != null && ring < 0.8f) {
-                    val f = ring / 0.8f
+                val r = ring?.value
+                if (r != null && r < 0.8f) {
+                    val f = r / 0.8f
                     drawCircle(color.copy(alpha = 0.55f * (1f - f)), radius = size.minDimension / 2 + 7.dp.toPx() * f)
                 }
             }
@@ -319,7 +326,7 @@ private fun ConnectTools(b: SettingsBindings) {
         },
         control = {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = b.actions.onAgentAddToTools) { Text("Add to an AI tool…", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                OutlinedButton(onClick = b.actions.onAgentAddToTools) { Text("Add to an AI tool…", maxLines = 2, overflow = TextOverflow.Ellipsis) }
                 TextButton(onClick = { copy(b.state.agent.snippet) }, enabled = b.state.agent.snippet.isNotEmpty()) {
                     Text("Copy settings", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -380,23 +387,35 @@ private fun WhatAgentsCanDo(b: SettingsBindings) {
  * with [exit]. Those already there when this is first composed show at once.
  */
 @Composable
-internal fun <T : Any> AnimatedEach(items: List<T>, enter: EnterTransition, exit: ExitTransition, content: @Composable (T) -> Unit) {
-    val initial = remember { items.toSet() }
-    val states = remember { HashMap<T, MutableTransitionState<Boolean>>() }
-    // The items composed last time, leaving ones included; not state: it only feeds the next composition.
-    val last = remember { arrayOf(emptyList<T>()) }
-    val current = items.toSet()
-    val shown = withLeaving(last[0], items).filter { e ->
-        val s = states.getOrPut(e) { MutableTransitionState(e in initial) }
-        e in current || !(s.isIdle && !s.currentState)
+internal fun <T : Any, K : Any> AnimatedEach(
+    items: List<T>,
+    keyOf: (T) -> K,
+    enter: EnterTransition,
+    exit: ExitTransition,
+    content: @Composable (T) -> Unit,
+) {
+    val byKey = items.associateBy(keyOf)
+    val initial = remember { byKey.keys.toSet() }
+    val states = remember { HashMap<K, MutableTransitionState<Boolean>>() }
+    // The last value of each key shown, so a leaving row keeps drawing what it showed.
+    val latest = remember { HashMap<K, T>() }
+    // The keys composed last time, leaving ones included; not state: it only feeds the next composition.
+    val last = remember { arrayOf(emptyList<K>()) }
+    val shown = withLeaving(last[0], byKey.keys.toList()).filter { k ->
+        val s = states.getOrPut(k) { MutableTransitionState(k in initial) }
+        k in byKey || (latest.containsKey(k) && !(s.isIdle && !s.currentState))
     }
     SideEffect {
         last[0] = shown
-        states.keys.retainAll(shown.toSet())
-        for (e in shown) states[e]?.targetState = e in current
+        latest.putAll(byKey)
+        val keep = shown.toSet()
+        states.keys.retainAll(keep)
+        latest.keys.retainAll(keep)
+        for (k in shown) states[k]?.targetState = k in byKey
     }
-    shown.forEach { e ->
-        key(e) { AnimatedVisibility(visibleState = states.getValue(e), enter = enter, exit = exit) { content(e) } }
+    shown.forEach { k ->
+        val item = byKey[k] ?: latest.getValue(k)
+        key(k) { AnimatedVisibility(visibleState = states.getValue(k), enter = enter, exit = exit) { content(item) } }
     }
 }
 
@@ -418,13 +437,14 @@ private fun AgentPrivacy(b: SettingsBindings) {
                 (SecretMask.DEFAULT_HEADERS + SecretMask.DEFAULT_QUERY.map { "?$it" }).forEach { name ->
                     SecretChip(name, onRemove = null)
                 }
-                val chipEnter = if (reduceMotion) fadeIn(tween(PRIVACY_FADE_MILLIS)) else scaleIn(layoutSpring()) + fadeIn(tween(PRIVACY_FADE_MILLIS))
-                val chipExit = if (reduceMotion) fadeOut(tween(PRIVACY_FADE_MILLIS)) else scaleOut(layoutSpring()) + fadeOut(tween(PRIVACY_FADE_MILLIS))
-                AnimatedEach(a.extraSecretNames, chipEnter, chipExit) { name ->
+                // A chip opens and closes its width with layoutSpring, so the chips after it glide along.
+                val chipEnter = if (reduceMotion) fadeIn(tween(PRIVACY_FADE_MILLIS)) else expandHorizontally(layoutSpring()) + fadeIn(tween(PRIVACY_FADE_MILLIS))
+                val chipExit = if (reduceMotion) fadeOut(tween(PRIVACY_FADE_MILLIS)) else shrinkHorizontally(layoutSpring()) + fadeOut(tween(PRIVACY_FADE_MILLIS))
+                AnimatedEach(a.extraSecretNames, { it }, chipEnter, chipExit) { name ->
                     SecretChip(name, onRemove = { b.actions.onAgentRemoveSecretName(name) })
                 }
                 if (!adding) {
-                    TextButton(onClick = { adding = true }) { Text("+ Add header or query name", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    TextButton(onClick = { adding = true }) { Text("+ Add header or query name", maxLines = 2, overflow = TextOverflow.Ellipsis) }
                 }
             }
             AnimatedVisibility(visible = adding, enter = privacyEnter(reduceMotion), exit = privacyExit(reduceMotion)) {
@@ -519,7 +539,8 @@ private fun AgentConnection(b: SettingsBindings) {
                     singleLine = true,
                     isError = error != null,
                     supportingText = error?.let { { Text(it) } },
-                    modifier = Modifier.fillMaxWidth(),
+                    // The title above names it on screen; this names it for screen readers.
+                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Port" },
                 )
             },
             control = {
@@ -558,7 +579,10 @@ private fun AgentConnection(b: SettingsBindings) {
                         )
                     }
                 }
-                TextButton(onClick = { key?.let(copy) }, enabled = key != null) { Text("Copy", maxLines = 1) }
+                TextButton(
+                    onClick = { key?.let(copy) }, enabled = key != null,
+                    modifier = Modifier.semantics { contentDescription = "Copy access key" },
+                ) { Text("Copy", maxLines = 1) }
                 TextButton(
                     onClick = { askNewKey = true },
                     colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
@@ -602,7 +626,7 @@ private fun AgentActivityList(b: SettingsBindings) {
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            AnimatedEach(shown, privacyEnter(reduceMotion), privacyExit(reduceMotion)) { e -> ActivityRow(e) }
+            AnimatedEach(shown, ::activityKey, privacyEnter(reduceMotion), privacyExit(reduceMotion)) { e -> ActivityRow(e) }
         }
     }
     AdaptiveRow(

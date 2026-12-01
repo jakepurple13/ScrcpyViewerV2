@@ -40,6 +40,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.nio.file.Files
@@ -199,6 +200,50 @@ class AgentAccessSettingsTest {
         assertEquals(listOf(b, a), agentActivityShown(listOf(a, b)))
         assertEquals(" · 3 times", activityCount(3))
         assertEquals("", activityCount(1))
+    }
+
+    @Test
+    fun aRepeatedRefusalKeepsItsId() {
+        val log = com.programmersbox.scrcpyviewer.agent.AgentActivity()
+        val t = Instant.parse("2026-12-01T10:00:00Z")
+        log.record(ActivityEvent(t, null, "connect", "Refused (wrong key)", true))
+        val first = log.events.value.single()
+        log.record(ActivityEvent(t.plusSeconds(1), null, "connect", "Refused (wrong key)", true))
+        val again = log.events.value.single()
+        assertNotEquals(0L, first.id)
+        assertEquals(first.id, again.id)
+        assertEquals(2, again.count)
+        log.record(ActivityEvent(t.plusSeconds(2), "codex", "ping", "ok", false))
+        assertNotEquals(first.id, log.events.value.last().id)
+    }
+
+    @Test
+    fun aBurstOfActivityReachesSettingsAFewTimes() {
+        val access = FakeAccess()
+        val vm = vm(access)
+        val seen = mutableListOf<Int>()
+        val job = kotlinx.coroutines.CoroutineScope(Dispatchers.Default).launch {
+            vm.state.collect { s -> if (seen.lastOrNull() != s.agent.activity.size) seen += s.agent.activity.size }
+        }
+        try {
+            val t = Instant.parse("2026-12-01T10:00:00Z")
+            repeat(1000) { i ->
+                access.activity.value = access.activity.value + ActivityEvent(t.plusMillis(i.toLong()), "codex", "call$i", "s", false, id = i + 1L)
+            }
+            vm.state.await { it.agent.activity.size == 1000 }
+            // The first value at once, then at most one every 250 ms: a burst a few hundred ms long gives a handful.
+            assertTrue(seen.size <= 6, "state updates for 1,000 events: ${seen.size}")
+        } finally {
+            job.cancel()
+        }
+    }
+
+    @Test
+    fun uiStateNeverPrintsTheKey() {
+        val key = "sv_abcdefghijklmnopqrstuvwxyz3f9a"
+        val state = SettingsUiState(settings = Settings(agent = AgentSettings(key = key)), agent = AgentUiState(snippet = "Bearer $key"))
+        assertFalse(key in state.toString())
+        assertFalse(key in state.agent.toString())
     }
 
     @Test
@@ -439,6 +484,41 @@ class AgentAccessSettingsTest {
         val (before, mid, after) = unfold(reduceMotion = true)
         assertTrue(after > before + 500f)
         assertEquals(after, mid, "full height at once")
+    }
+
+    @Test
+    fun aRepeatedRefusalUpdatesItsRowInPlace() {
+        val refusal = ActivityEvent(Instant.parse("2026-12-01T10:00:05Z"), null, "connect", "Refused (wrong key)", true, count = 3, id = 7)
+        val call = ActivityEvent(Instant.parse("2026-12-01T10:00:00Z"), "claude-code", "list_requests", "2 requests", false, id = 6)
+        onEdt {
+            var state by mutableStateOf(SettingsUiState(settings = on, agent = listening.copy(activity = listOf(call, refusal))))
+            val driver = SceneDriver(ImageComposeScene(1280, 2400, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides false) {
+                        Surface { SettingsContent(state, UpdateUiState(), SettingsNav(selected = SettingsCategoryId.Ai), SettingsActions()) }
+                    }
+                }
+            })
+            try {
+                driver.frames(60)
+                val y = driver.text("Refused (wrong key)").single().positionInRoot.y
+                state = state.copy(agent = state.agent.copy(activity = listOf(call, refusal.copy(time = refusal.time.plusSeconds(1), count = 4))))
+                driver.frames(4)
+                val rows = driver.text("Refused (wrong key)")
+                assertEquals(1, rows.size, "one row, not one leaving and one arriving")
+                assertTrue(rows.single().texts().any { it.endsWith(" · 4 times") })
+                assertEquals(y, rows.single().positionInRoot.y, "the row stays where it was")
+            } finally {
+                driver.scene.close()
+            }
+        }
+    }
+
+    @Test
+    fun portFieldAndKeyCopyAreNamedForScreenReaders() = scene({ SettingsUiState(settings = on, agent = listening) }) {
+        fun described(label: String) = nodes().any { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(label) == true }
+        assertTrue(described("Port"))
+        assertTrue(described("Copy access key"))
     }
 
     @Test

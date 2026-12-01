@@ -37,7 +37,10 @@ import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -96,7 +99,21 @@ data class AgentUiState(
     val snippet: String = "",
     /** Label to error (null = added) per tool of the last Add to AI tools; non-null shows the result dialog. */
     val addResult: List<Pair<String, String?>>? = null,
-)
+) {
+    /** Never includes [snippet], which holds the access key. */
+    override fun toString(): String =
+        "AgentUiState(server=$server, sessions=$sessions, activity=${activity.size} lines, tools=$tools, " +
+            "snippet=${if (snippet.isEmpty()) "\"\"" else "***"}, addResult=$addResult)"
+}
+
+/** Activity reaches Settings at most this often: a client looping on a wrong key can't redraw it per call. */
+internal const val ACTIVITY_UPDATE_MS = 250L
+
+/** [this] with its first value at once, then the latest at most every [ms]. */
+internal fun <T> Flow<T>.throttleLatest(ms: Long): Flow<T> = conflate().transform {
+    emit(it)
+    delay(ms)
+}
 
 /** The text field's error for a typed port, or null when [text] is a port agents may use. */
 fun agentPortError(text: String): String? =
@@ -166,7 +183,7 @@ class SettingsViewModel(
     private val agentAddResult = MutableStateFlow<List<Pair<String, String?>>?>(null)
 
     private val agentState: Flow<AgentUiState> = combine(
-        agent.state, agent.sessions, agent.activity, agentTools, agentSnippet,
+        agent.state, agent.sessions, agent.activity.throttleLatest(ACTIVITY_UPDATE_MS), agentTools, agentSnippet,
     ) { server, sessions, activity, tools, snippet ->
         AgentUiState(server, sessions, activity, tools, snippet)
     }.combine(agentAddResult) { s, r -> s.copy(addResult = r) }

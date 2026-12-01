@@ -11,7 +11,8 @@ import java.time.Instant
  * One line of the agent activity list: a tool call or a refused request. [summary] is short and never holds a secret
  * (no access key, no header values, no bodies). [tool] is the agent's name (MCP `clientInfo.name`), null when the
  * request was refused before any session existed. [count] is how many times a repeated refusal happened (see
- * [AgentActivity.record]); [time] is the latest.
+ * [AgentActivity.record]); [time] is the latest. [id] is given by [AgentActivity.record] and kept when a repeat updates
+ * the line, so a list can follow one line as its count grows.
  */
 data class ActivityEvent(
     val time: Instant,
@@ -20,11 +21,13 @@ data class ActivityEvent(
     val summary: String,
     val refused: Boolean,
     val count: Int = 1,
+    val id: Long = 0,
 )
 
 /** What agents did, newest last; in memory only (cleared on quit), the last [MAX_EVENTS]. Safe from any thread. */
 class AgentActivity {
     private val _events = MutableStateFlow<List<ActivityEvent>>(emptyList())
+    private val nextId = java.util.concurrent.atomic.AtomicLong(1)
     val events: StateFlow<List<ActivityEvent>> = _events.asStateFlow()
 
     /**
@@ -41,7 +44,7 @@ class AgentActivity {
         if (prior != null && Duration.between(prior.time, e.time).toMillis() in 0 until COALESCE_MS) {
             list.filterIndexed { j, _ -> j != i } + prior.copy(time = e.time, count = prior.count + e.count)
         } else {
-            (list + e).takeLast(MAX_EVENTS)
+            (list + e.copy(id = nextId.getAndIncrement())).takeLast(MAX_EVENTS)
         }
     }
 
