@@ -1,7 +1,9 @@
 package com.programmersbox.scrcpyviewer.agent
 
 import com.programmersbox.scrcpyviewer.state.AppSettings
+import java.nio.file.FileSystems
 import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermissions
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -24,6 +26,26 @@ class AgentSettingsPersistenceTest {
         )
         AppSettings(file).update { it.copy(agent = a) }
         assertEquals(a, AppSettings(file).settings.value.agent)
+    }
+
+    private val posix = "posix" in FileSystems.getDefault().supportedFileAttributeViews()
+
+    @Test
+    fun `settings file is owner-only on POSIX when created`() {
+        if (!posix) return
+        AppSettings(file).update { it.copy(agent = AgentSettings(enabled = true, key = "sv_k")) }
+        assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(file)))
+    }
+
+    @Test
+    fun `a looser settings file is made owner-only`() {
+        if (!posix) return
+        Files.writeString(file, "{\"agent\":{\"key\":\"sv_k\"}}")
+        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-r--r--"))
+        AppSettings(file)
+        assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(file)))
+        AppSettings(file).update { it.copy(agent = it.agent.copy(enabled = true)) }
+        assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(file)))
     }
 
     @Test

@@ -7,19 +7,24 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import java.io.IOException
 import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.PosixFilePermission
+import java.nio.file.attribute.PosixFilePermissions
 
 /**
  * One JSON document on disk with safe loading and atomic writes. A corrupt file is moved to `.bak` and
  * [load] returns the default; if it cannot be read or backed up, [error] is set and [save] becomes a
  * no-op so the unreadable file is never overwritten. A failed write sets [error] too (never throws into the
- * caller); the next successful write clears it.
+ * caller); the next successful write clears it. With [ownerOnly], the file (and its temp file) is `rw-------` on
+ * POSIX: written that way, and tightened on [load] when it is looser. Windows keeps its default (user-only) ACL.
  */
 internal class JsonFile<T>(
     private val file: Path,
     private val serializer: KSerializer<T>,
+    private val ownerOnly: Boolean = false,
     private val default: () -> T,
 ) {
     private val json = Json { prettyPrint = true; ignoreUnknownKeys = true; encodeDefaults = true }
@@ -39,6 +44,7 @@ internal class JsonFile<T>(
 
     fun load(): T {
         if (!Files.exists(file)) return default()
+        tighten()
         val text = try {
             Files.readString(file)
         } catch (e: IOException) {
@@ -60,6 +66,10 @@ internal class JsonFile<T>(
         val tmp = file.resolveSibling(file.fileName.toString() + ".tmp")
         try {
             file.toAbsolutePath().parent?.let { Files.createDirectories(it) }
+            if (ownerOnly && posix) {
+                Files.deleteIfExists(tmp)
+                Files.createFile(tmp, PosixFilePermissions.asFileAttribute(OWNER_RW))
+            }
             Files.writeString(tmp, json.encodeToString(serializer, value))
             try {
                 Files.move(tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
@@ -70,6 +80,17 @@ internal class JsonFile<T>(
         } catch (e: IOException) {
             runCatching { Files.deleteIfExists(tmp) }
             _error.value = "Could not save ${file.fileName}: ${e.message ?: e}"
+        }
+    }
+
+    /** Makes an existing [file] owner-only when [ownerOnly] and its POSIX permissions are looser. */
+    private fun tighten() {
+        if (!ownerOnly || !posix) return
+        try {
+            if (Files.getPosixFilePermissions(file).any { it !in OWNER_RW }) Files.setPosixFilePermissions(file, OWNER_RW)
+        } catch (_: IOException) {
+            // Best effort: the next save writes it owner-only.
+        } catch (_: UnsupportedOperationException) {
         }
     }
 
@@ -85,3 +106,6 @@ internal class JsonFile<T>(
         return default()
     }
 }
+
+private val posix: Boolean = "posix" in FileSystems.getDefault().supportedFileAttributeViews()
+private val OWNER_RW: Set<PosixFilePermission> = PosixFilePermissions.fromString("rw-------")

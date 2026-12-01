@@ -133,7 +133,8 @@ internal fun defaultCaptureDir(): String {
 
 /** App settings persisted to [file] (`settings.json`); defaults when the file is missing or corrupt. */
 class AppSettings(file: Path) {
-    private val store = JsonFile(file, Settings.serializer()) { Settings() }
+    // Owner-only: it holds the AI access key.
+    private val store = JsonFile(file, Settings.serializer(), ownerOnly = true) { Settings() }
     private val lock = Any()
 
     /** True when `settings.json` did not exist when this was created: the app's first launch on this machine. */
