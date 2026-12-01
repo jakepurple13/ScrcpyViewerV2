@@ -845,9 +845,9 @@ class NetworkController(
     /**
      * The packages [e] is stored under; empty drops it. A flow without an owner (uid -1) goes under [UNKNOWN_APP] in
      * Picked apps (full-tunnel flows only, with their reason: one of the watched apps) and [UNKNOWN_ANY] in All apps
-     * (any app). A uid with no known package goes under `uid:<n>` ([uidPackage]) in either mode, shown only in All apps.
-     * All apps: every package on the uid. Picked apps: a shared uid's traffic belongs to whichever of its packages the
-     * views watch.
+     * (any app). All apps: every package on the uid, `uid:<n>` ([uidPackage]) when none is known. Picked apps: a shared
+     * uid's traffic belongs to whichever of its packages the views watch; a uid with no known package is dropped (never
+     * record an unpicked app's traffic).
      */
     private fun ownersOf(e: Exchange): Set<String> {
         if (e.uid < 0) {
@@ -858,9 +858,8 @@ class NetworkController(
             }
         }
         val all = packagesOf(e.uid)
-        if (all.isEmpty()) return setOf(uidPackage(e.uid))
         return when (mode) {
-            CaptureMode.All -> all.toCollection(LinkedHashSet())
+            CaptureMode.All -> if (all.isEmpty()) setOf(uidPackage(e.uid)) else all.toCollection(LinkedHashSet())
             CaptureMode.Picked -> all.filterTo(LinkedHashSet()) { it in watchedNow }
         }
     }

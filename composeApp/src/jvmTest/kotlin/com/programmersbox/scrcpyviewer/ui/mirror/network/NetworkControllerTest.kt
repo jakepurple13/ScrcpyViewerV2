@@ -1195,6 +1195,27 @@ class NetworkControllerTest {
     }
 
     @Test
+    fun aUidWithoutAPackageIsDroppedInPickedAndBucketedInAll() = runTest {
+        val r = rig()
+        r.controller.sheet.app = app("com.a")
+        r.controller.start()
+        advanceUntilIdle()
+        r.emit(exchange(1, 20_000))
+        flush()
+        assertNull(r.controller.exchange(1), "picked apps never records an unpicked app")
+        assertEquals(1, r.controller.unattributed)
+        assertTrue(r.controller.appsSeen().none { it.pkg.startsWith(UID_PREFIX) })
+        r.controller.requestMode(CaptureMode.All)
+        r.controller.confirmWholePhone()
+        advanceUntilIdle()
+        r.emit(exchange(2, 20_000))
+        flush()
+        assertEquals(listOf(2L), r.controller.sheet.rows.map { it.id })
+        assertEquals(AppSeen("uid:20000", "Android uid 20000", 1, system = true), r.controller.appsSeen().single())
+        assertEquals(1, r.controller.unattributed)
+    }
+
+    @Test
     fun backToPickedKeepsTheStoreButHidesAllModeBuckets() = runTest {
         val r = rig()
         r.controller.sheet.app = app("com.a")
