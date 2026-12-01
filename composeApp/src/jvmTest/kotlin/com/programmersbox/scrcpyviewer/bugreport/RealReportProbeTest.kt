@@ -117,6 +117,19 @@ class RealReportProbeTest {
                 )
                 val heat = timed("heat") { readHeat(f) }
                 say(heat?.let { h -> "status=${h.status} sensors ${h.sensors.size} (with limit ${h.sensors.count { it.throttleAt != null }}) history ${h.history.size}" } ?: "null")
+                val windows = timed("windows") { readVisibleWindows(f) }
+                fun ViewNode.count(): Int = 1 + children.sumOf { it.count() }
+                fun ViewNode.depth(): Int = 1 + (children.maxOfOrNull { it.depth() } ?: 0)
+                say(
+                    "${windows.size} windows: decoded ${windows.count { it.root != null }}, empty ${windows.count { it.error == "Empty window dump" }}, " +
+                        "views ${windows.sumOf { it.root?.count() ?: 0 }}, deepest ${windows.maxOfOrNull { it.root?.depth() ?: 0 }}",
+                )
+                for (w in windows) {
+                    if (w.error == "Empty window dump") continue
+                    val root = w.root
+                    check(root != null) { "A window failed to decode: ${w.error}" }
+                    check(root.className.isNotBlank()) { "A window root has no class name" }
+                }
                 val kernel = timed("kernel log") { readKernelLog(f) }
                 say(kernel?.let { "${(it.end - it.start) / 1024} KB" } ?: "null")
                 val counts = timed("search") { searchCounts(f, l, "wifi", crashes).toList() }
