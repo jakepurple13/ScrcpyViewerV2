@@ -231,6 +231,12 @@ class SettingsViewModel(
 
     fun setAnimateMirrorWindows(value: Boolean) = appSettings.update { it.copy(animateMirrorWindows = value) }
 
+    /** Read at each Start of network capture. */
+    fun setBlockQuic(value: Boolean) = appSettings.update { it.copy(blockQuic = value) }
+
+    /** Read at each Start of network capture; applies only to emulators. */
+    fun setEmulatorHostAccess(value: Boolean) = appSettings.update { it.copy(emulatorHostAccess = value) }
+
     fun setAutoDownloadUpdates(value: Boolean) = appSettings.update { it.copy(autoDownloadUpdates = value) }
 
     /** Applies at once: Main.kt shows the tray icon only while this is on. */

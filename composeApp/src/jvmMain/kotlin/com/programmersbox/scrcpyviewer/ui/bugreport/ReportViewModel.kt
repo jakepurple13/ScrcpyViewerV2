@@ -9,6 +9,9 @@ import com.programmersbox.scrcpyviewer.bugreport.ReportLog
 import com.programmersbox.scrcpyviewer.bugreport.ReportSection
 import com.programmersbox.scrcpyviewer.bugreport.searchCounts
 import com.programmersbox.scrcpyviewer.bugreport.sections.CrashEvent
+import com.programmersbox.scrcpyviewer.bugreport.sections.CrashType
+import com.programmersbox.scrcpyviewer.bugreport.sections.HeatData
+import com.programmersbox.scrcpyviewer.bugreport.sections.MemoryData
 import com.programmersbox.scrcpyviewer.bugreport.sections.Overview
 import com.programmersbox.scrcpyviewer.bugreport.sections.ReportHealth
 import com.programmersbox.scrcpyviewer.bugreport.sections.ReportEntry
@@ -28,6 +31,7 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.readReportEntries
 import com.programmersbox.scrcpyviewer.bugreport.sections.readReportHealth
 import com.programmersbox.scrcpyviewer.bugreport.sections.readStorage
 import com.programmersbox.scrcpyviewer.bugreport.sections.readUidNames
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.CrashGrouping
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -42,6 +46,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
@@ -103,6 +108,12 @@ class ReportViewModel(
     var selected by mutableStateOf(start)
         private set
 
+    /** The crash type Crashes shows, or null for all of them. */
+    var crashFilter: CrashType? by mutableStateOf(null)
+
+    /** How Crashes groups its cards: by day (the default) or by app. Not saved between windows. */
+    var crashGrouping by mutableStateOf(CrashGrouping.Time)
+
     /** A query Logcat takes up when it next shows ("Show in Logcat"), then clears. */
     var pendingLogcatQuery by mutableStateOf(logcatQuery)
 
@@ -140,6 +151,14 @@ class ReportViewModel(
      */
     val health: StateFlow<ReportHealth?> = _health.asStateFlow()
 
+    private val _badges = MutableStateFlow<Map<ReportSection, SectionBadge>>(emptyMap())
+
+    /**
+     * Each section's sidebar badge: Crashes' count once the report is open, Memory's kills and Heat's dot once those
+     * sections have parsed. Memory and Heat start parsing as soon as the report opens, in the background.
+     */
+    val badges: StateFlow<Map<ReportSection, SectionBadge>> = _badges.asStateFlow()
+
     init {
         scope.launch {
             _state.value = try {
@@ -169,6 +188,20 @@ class ReportViewModel(
             }
         }
         scope.launch { countMatches() }
+        scope.launch { trackBadges() }
+    }
+
+    private suspend fun trackBadges() {
+        val ready = _state.first { it !is ReportState.Loading } as? ReportState.Ready ?: return
+        combine(section(ReportSection.Memory), section(ReportSection.Heat)) { memory, heat ->
+            buildMap {
+                if (ready.crashes.isNotEmpty()) put(ReportSection.Crashes, SectionBadge.Count(ready.crashes.size, alert = true))
+                val kills = ((memory as? SectionState.Ready<*>)?.data as? MemoryData)?.kills?.size ?: 0
+                if (kills > 0) put(ReportSection.Memory, SectionBadge.Count(kills, alert = false))
+                val status = ((heat as? SectionState.Ready<*>)?.data as? HeatData)?.status
+                if (status != null && status != "none") put(ReportSection.Heat, SectionBadge.Dot)
+            }
+        }.collect { _badges.value = it }
     }
 
     @OptIn(FlowPreview::class)
@@ -198,6 +231,12 @@ class ReportViewModel(
     }
 
     private fun extractedDir(file: BugReportFile): Path = file.mainPath.parent.resolve("extracted")
+
+    /** Shows Crashes filtered to [type] (null for all). */
+    fun goCrashes(type: CrashType?) {
+        crashFilter = type
+        go(ReportSection.Crashes)
+    }
 
     /** Shows [section]; with a [logcatQuery], Logcat opens filtered to it. */
     fun go(section: ReportSection, logcatQuery: String? = null) {

@@ -3,7 +3,10 @@ package com.programmersbox.scrcpyviewer.ui.bugreport
 import com.programmersbox.scrcpyviewer.bugreport.BugReportFile
 import com.programmersbox.scrcpyviewer.bugreport.ReportLog
 import com.programmersbox.scrcpyviewer.bugreport.ReportSection
+import com.programmersbox.scrcpyviewer.bugreport.bugReportFixture
+import com.programmersbox.scrcpyviewer.bugreport.sections.CrashType
 import com.programmersbox.scrcpyviewer.bugreport.writeFixtureZip
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.CrashGrouping
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -49,6 +52,31 @@ class ReportViewModelTest {
     /** True once [check] throws: the handle behind it is closed. */
     private suspend fun awaitClosed(check: () -> Unit) = withTimeout(30_000) {
         while (runCatching(check).isSuccess) delay(10)
+    }
+
+    @Test
+    fun badgesIncludeMemoryAndHeat() = runBlocking<Unit> {
+        val text = "== dumpstate: 2026-11-30 11:50:00\n\n" +
+            "------ SYSTEM LOG (logcat -v threadtime -v printable -v uid -d *:v) ------\n" +
+            "11-30 11:20:00.000  1000   500   500 I lowmemorykiller: Kill 'com.a' (1), uid 10188, oom_score_adj 900 to free 241MB\n" +
+            "11-30 11:21:00.000  1000   500   500 I lmkd: Kill 'com.b' (2), uid 10190, oom_score_adj 800 to free 2048kB rss, reason foo\n" +
+            "------ 0.050s was the duration of 'SYSTEM LOG' ------\n\n" +
+            "------ DUMPSYS (/system/bin/dumpsys) ------\n" +
+            "DUMP OF SERVICE meminfo:\n" + bugReportFixture("meminfo-sample.txt") + "\n" +
+            "DUMP OF SERVICE thermalservice:\nThermal Status: 1\n" +
+            "------ 0.5s was the duration of 'DUMPSYS' ------\n"
+        val z = writeFixtureZip(dir.resolve("badges.zip"), "main_entry.txt" to "m.txt", "m.txt" to text)
+        val vm = ReportViewModel(z, dir.resolve("badges-cache"), scope)
+        try {
+            val badges = withTimeout(30_000) {
+                vm.badges.first { ReportSection.Memory in it && ReportSection.Heat in it }
+            }
+            assertEquals(SectionBadge.Count(2, alert = false), badges[ReportSection.Memory])
+            assertEquals(SectionBadge.Dot, badges[ReportSection.Heat])
+            assertEquals(null, badges[ReportSection.Crashes], "no crashes, no crash badge")
+        } finally {
+            vm.close()
+        }
     }
 
     @Test
@@ -140,6 +168,19 @@ class ReportViewModelTest {
         assertTrue(Files.exists(out))
         vm.close()
         assertFalse(Files.exists(out.parent), "the extracted folder is deleted on close")
+    }
+
+    @Test
+    fun goCrashesSetsFilter() {
+        val vm = ReportViewModel(zip, dir.resolve("cache"), scope)
+        try {
+            vm.goCrashes(CrashType.Anr)
+            assertEquals(ReportSection.Crashes, vm.selected)
+            assertEquals(CrashType.Anr, vm.crashFilter)
+            assertEquals(CrashGrouping.Time, vm.crashGrouping, "crashes start grouped by time")
+        } finally {
+            vm.close()
+        }
     }
 
     @Test

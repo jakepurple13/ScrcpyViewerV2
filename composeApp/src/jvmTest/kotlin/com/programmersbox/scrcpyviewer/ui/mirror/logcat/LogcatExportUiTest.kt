@@ -85,7 +85,7 @@ class LogcatExportUiTest {
         val driver = SceneDriver(
             ImageComposeScene(640, 600, Density(1f)) {
                 ScrcpyViewerTheme(AppTheme(mode = ThemeMode.Light)) {
-                    Surface(Modifier.fillMaxSize()) { LogcatTab(controller, 640.dp, motion = false, pick = pick) }
+                    WithLogcatWrap { Surface(Modifier.fillMaxSize()) { LogcatTab(controller, 640.dp, motion = false, pick = pick) } }
                 }
             },
         ).also { it.frames(5) }

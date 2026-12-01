@@ -429,6 +429,7 @@ tasks.matching { it.name == "jvmTest" }.configureEach {
         project.findProperty("deviceSerials")?.let { systemProperty("scrcpyviewer.deviceSerials", it.toString()) }
         project.findProperty("audioSeconds")?.let { systemProperty("scrcpyviewer.audioSeconds", it.toString()) }
         project.findProperty("debugPackage")?.let { systemProperty("scrcpyviewer.debugPackage", it.toString()) }
+        project.findProperty("probeDir")?.let { systemProperty("scrcpyviewer.probeDir", it.toString()) }
         testLogging { showStandardStreams = true }
         outputs.upToDateWhen { false }
     }

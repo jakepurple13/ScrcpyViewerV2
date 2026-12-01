@@ -112,7 +112,7 @@ private class GridPolicy(
     }
 }
 
-private val SectionPadding = 16.dp
+internal val SectionPadding = 16.dp
 
 /**
  * A section screen's scrolling column: [title] and its [sub] line, then [content], told whether its bars stack

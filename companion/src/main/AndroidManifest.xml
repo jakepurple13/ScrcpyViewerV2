@@ -8,6 +8,8 @@
     <uses-permission
         android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
+    <!-- activeNetwork / getLinkProperties, for the Private DNS mode in Status. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -47,7 +49,7 @@
             </intent-filter>
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Per-app HTTP proxy that sends the chosen apps' traffic to Scrcpy Vwr on the connected computer for debugging" />
+                android:value="VPN that sends the chosen apps' network traffic to Scrcpy Vwr on the connected computer for debugging" />
         </service>
     </application>
 </manifest>

@@ -8,11 +8,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.CrashGrouping
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.CrashGroupingTag
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.crashChipTag
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.dayLabel
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.OverviewFactsTag
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ReportInfo
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.overviewCardTag
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.PointerButton
@@ -34,8 +42,11 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.Overview
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.CrashesScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.FilesScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.NotInReport
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.OverviewScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PropertiesScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.exceptionHead
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.propertyKeyText
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.onEdt
 import com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme
@@ -72,18 +83,22 @@ class ReportSectionsSceneTest {
         ),
     )
 
+    private val info = ReportInfo(LocalDateTime.of(2026, 11, 30, 14, 20), "bugreport-a15.zip", 12_400_000)
+
+    private var sceneHeight = 700
+
     private fun scene(width: Int, section: ReportSection, body: @Composable () -> Unit, block: SceneDriver.() -> Unit) = onEdt {
-        val d = SceneDriver(ImageComposeScene(width, 700, Density(1f)) {
+        val d = SceneDriver(ImageComposeScene(width, sceneHeight, Density(1f)) {
             ScrcpyViewerTheme(ThemeMode.Light) {
                 CompositionLocalProvider(LocalReduceMotion provides true) {
                     Surface {
-                        Box(Modifier.width(width.dp).height(700.dp)) {
+                        Box(Modifier.width(width.dp).height(sceneHeight.dp)) {
                             ReportWindowContent(
                                 source = ReportSource.FromDevice,
                                 fileName = "bugreport.zip",
                                 selected = section,
                                 onSelect = {},
-                                crashBadge = 2,
+                                badges = mapOf(ReportSection.Crashes to SectionBadge.Count(2, alert = true)),
                                 counts = emptyMap(),
                                 search = "",
                                 onSearch = {},
@@ -116,11 +131,12 @@ class ReportSectionsSceneTest {
     private fun SemanticsNode.texts() = config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text }
     private fun SemanticsNode.bounds() = Rect(positionInRoot, size.toSize())
     private fun SemanticsNode.inside(width: Int) = bounds().let {
-        it.width > 0f && it.height > 0f && it.left >= -0.5f && it.right <= width + 0.5f && it.top >= -0.5f && it.bottom <= 700.5f
+        it.width > 0f && it.height > 0f && it.left >= -0.5f && it.right <= width + 0.5f && it.top >= -0.5f && it.bottom <= sceneHeight + 0.5f
     }
 
     private fun SceneDriver.text(label: String) = nodes().filter { n -> n.texts().any { it == label } }
     private fun SceneDriver.textContaining(part: String) = nodes().filter { n -> n.texts().any { part in it } }
+    private fun SceneDriver.tagged(tag: String) = nodes().filter { it.config.getOrNull(SemanticsProperties.TestTag) == tag }
 
     private fun SceneDriver.click(node: SemanticsNode) {
         val c = node.bounds().center
@@ -130,11 +146,18 @@ class ReportSectionsSceneTest {
         frames(40)
     }
 
+    @Composable
+    private fun OverviewUnderTest(
+        o: Overview = overview,
+        onGo: (ReportSection) -> Unit = {},
+        onCrashes: (CrashType) -> Unit = {},
+    ) = OverviewScreen(o, info, crashes, memoryKills = 3, memoryLoading = false, onGo = onGo, onCrashes = onCrashes)
+
     @Test
     fun overviewCardsAreInsideTheWindow() {
-        for (w in widths) scene(w, ReportSection.Overview, {
-            OverviewScreen(overview, crashes, memoryKills = 3, memoryLoading = false, onGo = {})
-        }) {
+        // Tall enough that the cards stacked in one column at 360 all show without scrolling.
+        sceneHeight = 1600
+        for (w in widths) scene(w, ReportSection.Overview, { OverviewUnderTest() }) {
             for (label in listOf("App crash", "App not responding", "Native crashes", "Apps closed for memory")) {
                 val n = text(label)
                 assertTrue(n.isNotEmpty() && n.all { it.inside(w) }, "$w: \"$label\" card inside the window")
@@ -147,6 +170,74 @@ class ReportSectionsSceneTest {
     }
 
     @Test
+    fun overviewShowsFourCards() {
+        sceneHeight = 1600
+        for (w in widths) scene(w, ReportSection.Overview, { OverviewUnderTest() }) {
+            for (title in listOf("Device", "Software", "Battery", "This report")) {
+                val card = tagged(overviewCardTag(title))
+                assertTrue(card.size == 1 && card[0].inside(w), "$w: the \"$title\" card inside the window")
+                val heading = text(title).filter { card[0].bounds().contains(it.bounds().center) }
+                assertTrue(heading.isNotEmpty() && heading.all { it.size.width >= 40 }, "$w: \"$title\" shown, not squeezed")
+            }
+            assertTrue(text("SM-A156U1").any { it.inside(w) }, "$w: the model")
+            assertTrue(text("Nov 30, 14:20").any { it.inside(w) }, "$w: when the report was taken")
+            assertTrue(text("bugreport-a15.zip").any { it.inside(w) }, "$w: the zip's name")
+            assertTrue(text("12 MB").any { it.inside(w) }, "$w: the zip's size")
+        }
+    }
+
+    @Test
+    fun overviewCardsOneColumnAt360() {
+        sceneHeight = 1600
+        scene(360, ReportSection.Overview, { OverviewUnderTest() }) {
+            val device = tagged(overviewCardTag("Device")).single().bounds()
+            val software = tagged(overviewCardTag("Software")).single().bounds()
+            assertTrue(software.top >= device.bottom, "360: Software under Device: $device, $software")
+        }
+        scene(1000, ReportSection.Overview, { OverviewUnderTest() }) {
+            val device = tagged(overviewCardTag("Device")).single().bounds()
+            val software = tagged(overviewCardTag("Software")).single().bounds()
+            assertEquals(device.top, software.top, 0.5f, "1000: side by side")
+            assertTrue(software.left >= device.right, "1000: Software right of Device: $device, $software")
+        }
+    }
+
+    @Test
+    fun patchChipShowsAge() {
+        scene(520, ReportSection.Overview, { OverviewUnderTest(overview.copy(securityPatch = "2026-04-01")) }) {
+            assertTrue(text("7 months old").isNotEmpty(), "the patch's age")
+        }
+        scene(520, ReportSection.Overview, { OverviewUnderTest(overview.copy(securityPatch = null)) }) {
+            assertTrue(textContaining("old").isEmpty() && text("This month").isEmpty(), "no chip without a patch")
+        }
+    }
+
+    @Test
+    fun aMissingFactShowsNotInReport() {
+        val bare = overview.copy(model = null, software = null, build = null, securityPatch = null, uptime = null, batteryLevel = null, batteryTempC = null, sdk = null)
+        sceneHeight = 1600
+        scene(360, ReportSection.Overview, { OverviewUnderTest(bare) }) {
+            for (title in listOf("Device", "Software", "Battery")) {
+                assertTrue(tagged(overviewCardTag(title)).single().inside(360), "\"$title\" card stays")
+            }
+            assertTrue(text(NotInReport).size >= 3, "each empty card says so")
+        }
+    }
+
+    @Test
+    fun crashCardOpensFilteredCrashes() {
+        var filtered: CrashType? = null
+        var went: ReportSection? = null
+        scene(1000, ReportSection.Overview, { OverviewUnderTest(onGo = { went = it }, onCrashes = { filtered = it }) }) {
+            click(text("App crash").first())
+            assertEquals(CrashType.Crash, filtered)
+            click(text("App not responding").first())
+            assertEquals(CrashType.Anr, filtered)
+            assertEquals(null, went, "crash cards open Crashes through the filter")
+        }
+    }
+
+    @Test
     fun theFactsGridHeightGlidesWhenItsColumnsChange() = onEdt {
         var width by mutableStateOf(700)
         val d = SceneDriver(ImageComposeScene(1000, 1200, Density(1f)) {
@@ -154,7 +245,7 @@ class ReportSectionsSceneTest {
                 CompositionLocalProvider(LocalReduceMotion provides false) {
                     Surface {
                         Box(Modifier.width(width.dp).height(1200.dp)) {
-                            OverviewScreen(overview, crashes, memoryKills = 3, memoryLoading = false, onGo = {})
+                            OverviewUnderTest()
                         }
                     }
                 }
@@ -163,13 +254,13 @@ class ReportSectionsSceneTest {
         try {
             fun height() = d.nodes().single { it.config.getOrNull(SemanticsProperties.TestTag) == OverviewFactsTag }.size.height
             d.frames(60)
-            val old = height() // 3 columns: 2 rows
-            width = 400 // 2 columns: 3 rows
+            val old = height() // 2 columns: 2 rows
+            width = 400 // 1 column: 4 rows
             d.frames(4)
             val mid = height()
             d.frames(120)
             val settled = height()
-            assertTrue(settled > old, "more rows at 2 columns: $old -> $settled")
+            assertTrue(settled > old, "more rows at 1 column: $old -> $settled")
             assertTrue(mid in (old + 1) until settled, "mid-flip the height is between: $old < $mid < $settled")
             d.frames(10)
             assertEquals(settled, height(), "settled")
@@ -181,21 +272,202 @@ class ReportSectionsSceneTest {
     @Test
     fun overviewCardsJumpToTheirSection() {
         var went: ReportSection? = null
-        scene(1000, ReportSection.Overview, {
-            OverviewScreen(overview, crashes, memoryKills = 3, memoryLoading = false, onGo = { went = it })
-        }) {
+        scene(1000, ReportSection.Overview, { OverviewUnderTest(onGo = { went = it }) }) {
             click(text("Apps closed for memory").first())
             assertEquals(ReportSection.Memory, went)
-            click(text("App not responding").first())
-            assertEquals(ReportSection.Crashes, went)
+        }
+    }
+
+    /** Crashes with its filter and grouping held here, as the window's view model holds them. */
+    @Composable
+    private fun CrashesUnderTest(
+        list: List<CrashEvent>,
+        filter: CrashType? = null,
+        grouping: CrashGrouping = CrashGrouping.Time,
+        search: String = "",
+    ) {
+        var f by remember { mutableStateOf(filter) }
+        var g by remember { mutableStateOf(grouping) }
+        CrashesScreen(
+            list, search, f, { f = it }, g, { g = it },
+            onCopy = {}, onShowInLogcat = {}, onOpen = {},
+        )
+    }
+
+    private fun event(
+        type: CrashType,
+        at: LocalDateTime,
+        pkg: String = "com.example.shop",
+        message: String = "IllegalStateException: Fragment CartFragment not attached to a context.",
+        trace: List<String> = listOf("java.lang.IllegalStateException: Fragment CartFragment not attached", "\tat com.example.shop.CartFragment.onResume(CartFragment.kt:141)"),
+    ) = CrashEvent(type, at, pkg, message, trace, CrashSource.MainText(0))
+
+    @Test
+    fun crashChipsShowCounts() {
+        val mixed = (1..3).map { event(CrashType.Crash, LocalDateTime.of(2026, 11, 30, 10, it), message = "IllegalStateException: shop $it") } +
+            event(CrashType.Anr, LocalDateTime.of(2026, 11, 30, 11, 0), pkg = "com.example.maps", message = "Input dispatching timed out", trace = emptyList())
+        for (w in widths) scene(w, ReportSection.Crashes, { CrashesUnderTest(mixed) }) {
+            assertTrue(text("All 4").any { it.inside(w) }, "$w: All with its count")
+            assertTrue(tagged(crashChipTag(CrashType.Native)).isEmpty(), "$w: no Native chip without native crashes")
+            val crash = tagged(crashChipTag(CrashType.Crash)).single()
+            val anr = tagged(crashChipTag(CrashType.Anr)).single()
+            assertTrue(crash.inside(w) && anr.inside(w), "$w: the type chips inside the window")
+            if (w >= 520) {
+                assertTrue(text("Crash 3").isNotEmpty() && text("ANR 1").isNotEmpty(), "$w: type chips with words")
+            } else {
+                assertTrue(text("Crash 3").isEmpty() && text("ANR 1").isEmpty(), "$w: no words under 520")
+                assertTrue(text("3").isNotEmpty() && text("1").isNotEmpty(), "$w: the counts stay")
+            }
+            val grouping = tagged(CrashGroupingTag)
+            assertTrue(grouping.isNotEmpty() && grouping.all { it.inside(w) }, "$w: the grouping control inside the window")
+            click(anr)
+            assertTrue(textContaining("shop 1").isEmpty(), "$w: the ANR chip hides crashes")
+            assertTrue(textContaining("Input dispatching timed out").isNotEmpty(), "$w: the ANR stays")
+        }
+    }
+
+    @Test
+    fun crashFilterHidesOtherTypes() {
+        val list = listOf(
+            event(CrashType.Crash, LocalDateTime.of(2026, 11, 30, 11, 38)),
+            event(CrashType.Anr, LocalDateTime.of(2026, 11, 30, 11, 40), pkg = "com.example.maps", message = "Input dispatching timed out", trace = emptyList()),
+        )
+        for (w in widths) scene(w, ReportSection.Crashes, { CrashesUnderTest(list, filter = CrashType.Anr) }) {
+            assertTrue(text("com.example.maps").any { it.inside(w) }, "$w: the ANR card shows")
+            assertTrue(text("com.example.shop").isEmpty(), "$w: the crash card hides")
+        }
+    }
+
+    @Test
+    fun noCrashesKeepsMessage() {
+        for (w in widths) scene(w, ReportSection.Crashes, { CrashesUnderTest(emptyList()) }) {
+            assertTrue(text("No crashes, ANRs or native crashes in this report.").any { it.inside(w) }, "$w: the empty message")
+        }
+    }
+
+    @Test
+    fun dayLabelReadsWeekdayMonthDay() {
+        assertEquals("Mon, Nov 30", dayLabel(LocalDateTime.of(2026, 11, 30, 9, 0)))
+    }
+
+    @Test
+    fun byTimeShowsDayHeaders() {
+        val list = listOf(
+            event(CrashType.Crash, LocalDateTime.of(2026, 11, 29, 22, 0), message = "IllegalStateException: older"),
+            event(CrashType.Crash, LocalDateTime.of(2026, 11, 30, 8, 0), message = "IllegalStateException: newer"),
+        )
+        for (w in widths) scene(w, ReportSection.Crashes, { CrashesUnderTest(list) }) {
+            val today = text("Mon, Nov 30").single()
+            val yesterday = text("Sun, Nov 29").single()
+            val newer = textContaining("newer").single()
+            val older = textContaining("older").single()
+            assertTrue(today.bounds().top < newer.bounds().top, "$w: Nov 30 heads its crash")
+            assertTrue(newer.bounds().top < yesterday.bounds().top, "$w: newest day first")
+            assertTrue(yesterday.bounds().top < older.bounds().top, "$w: Nov 29 heads its crash")
+        }
+    }
+
+    @Test
+    fun byAppGroupsUnderHeader() {
+        val list = listOf(
+            event(CrashType.Crash, LocalDateTime.of(2026, 11, 30, 11, 38), message = "IllegalStateException: shop newer"),
+            event(CrashType.Anr, LocalDateTime.of(2026, 11, 30, 11, 40), pkg = "com.example.maps", message = "Input dispatching timed out", trace = emptyList()),
+            event(CrashType.Crash, LocalDateTime.of(2026, 11, 29, 9, 0), message = "IllegalStateException: shop older"),
+        )
+        for (w in widths) scene(w, ReportSection.Crashes, { CrashesUnderTest(list, grouping = CrashGrouping.App) }) {
+            val maps = text("com.example.maps").single()
+            val shop = text("com.example.shop").single()
+            val anr = textContaining("Input dispatching").single()
+            val newer = textContaining("shop newer").single()
+            val older = textContaining("shop older").single()
+            assertTrue(maps.bounds().top < anr.bounds().top && anr.bounds().top < shop.bounds().top, "$w: the newest app first, its card under it")
+            assertTrue(shop.bounds().top < newer.bounds().top && newer.bounds().top < older.bounds().top, "$w: the app's cards under it, newest first")
+            assertTrue(text("2 crash").isNotEmpty() && text("1 ANR").isNotEmpty(), "$w: the headers count by type")
+            assertTrue(listOf(maps, shop, anr, newer, older).all { it.inside(w) }, "$w: headers and cards inside the window")
+        }
+    }
+
+    @Test
+    fun byAppHeaderHighlightsTheSearch() {
+        val list = listOf(
+            event(CrashType.Crash, LocalDateTime.of(2026, 11, 30, 11, 38)),
+            event(CrashType.Anr, LocalDateTime.of(2026, 11, 30, 11, 40), pkg = "com.example.maps", message = "Input dispatching timed out", trace = emptyList()),
+        )
+        for (w in widths) scene(w, ReportSection.Crashes, { CrashesUnderTest(list, grouping = CrashGrouping.App, search = "maps") }) {
+            val header = text("com.example.maps").single().config[SemanticsProperties.Text].single()
+            val hits = header.spanStyles.filter { it.item.background != Color.Unspecified }
+            assertEquals(listOf(12 to 16), hits.map { it.start to it.end }, "$w: the match in the package is highlighted")
+        }
+    }
+
+    @Test
+    fun bareExceptionNameIsTheHead() {
+        assertEquals("NullPointerException", exceptionHead("NullPointerException"))
+        assertEquals("java.lang.NullPointerException", exceptionHead("java.lang.NullPointerException"))
+        assertEquals("IllegalStateException", exceptionHead("IllegalStateException: not attached"))
+        assertEquals(null, exceptionHead("Input dispatching timed out"))
+        assertEquals(null, exceptionHead(""))
+    }
+
+    @Test
+    fun expandedTraceShowsBlocks() {
+        val e = event(
+            CrashType.Crash, LocalDateTime.of(2026, 11, 30, 11, 38),
+            message = "RuntimeException: Unable to start activity",
+            trace = listOf(
+                "Process: com.example.shop, PID: 8812",
+                "java.lang.RuntimeException: Unable to start activity",
+                "\tat android.app.ActivityThread.a(ActivityThread.java:1)",
+                "\tat android.app.ActivityThread.b(ActivityThread.java:2)",
+                "\tat android.os.Handler.dispatch(Handler.java:3)",
+                "Caused by: java.lang.NullPointerException: Attempt to invoke",
+                "\tat com.example.shop.Cart.parse(Cart.kt:41)",
+            ),
+        )
+        for (w in widths) scene(w, ReportSection.Crashes, { CrashesUnderTest(listOf(e)) }) {
+            click(textContaining("Unable to start activity").first())
+            assertTrue(text("Exception").any { it.inside(w) }, "$w: the Exception block")
+            assertTrue(text("Caused by").any { it.inside(w) }, "$w: the Caused by block")
+            assertTrue(textContaining("Cart.kt:41").any { it.inside(w) }, "$w: the own frame shows")
+            assertTrue(textContaining("Handler.java:3").isEmpty(), "$w: framework frames folded")
+            val fold = text("3 framework frames").single()
+            assertTrue(fold.inside(w), "$w: the fold row inside the window")
+            click(fold)
+            assertTrue(textContaining("Handler.java:3").any { it.inside(w) }, "$w: the fold opens")
+        }
+    }
+
+    @Test
+    fun aSearchMatchOpensItsFold() {
+        val e = event(
+            CrashType.Crash, LocalDateTime.of(2026, 11, 30, 11, 38),
+            trace = listOf(
+                "java.lang.IllegalStateException: no",
+                "\tat android.app.A.a(A.java:1)",
+                "\tat android.app.B.b(B.java:2)",
+                "\tat android.os.Handler.dispatch(Handler.java:3)",
+            ),
+        )
+        scene(1000, ReportSection.Crashes, { CrashesUnderTest(listOf(e), search = "Handler.dispatch") }) {
+            click(textContaining("not attached").first())
+            assertTrue(textContaining("Handler.java:3").isNotEmpty(), "the matching run is open")
+        }
+    }
+
+    @Test
+    fun repeatsStaySeparate() {
+        val list = listOf(
+            event(CrashType.Crash, LocalDateTime.of(2026, 11, 30, 11, 38)),
+            event(CrashType.Crash, LocalDateTime.of(2026, 11, 30, 11, 39)),
+        )
+        for (w in widths) scene(w, ReportSection.Crashes, { CrashesUnderTest(list) }) {
+            assertEquals(2, textContaining("not attached to a context").size, "$w: one card per crash")
         }
     }
 
     @Test
     fun aCrashCardExpandsToShowItsTrace() {
-        for (w in widths) scene(w, ReportSection.Crashes, {
-            CrashesScreen(crashes, search = "", onCopy = {}, onShowInLogcat = {}, onOpen = {})
-        }) {
+        for (w in widths) scene(w, ReportSection.Crashes, { CrashesUnderTest(crashes) }) {
             assertTrue(textContaining("CartFragment.kt:141").isEmpty(), "$w: collapsed at first")
             val header = textContaining("not attached to a context").first()
             assertTrue(header.inside(w), "$w: the message inside the window")
@@ -206,17 +478,83 @@ class ReportSectionsSceneTest {
         }
     }
 
+    private val groupedProps = mapOf(
+        "ro.build.version.sdk" to "34", "ro.build.id" to "UP1A", "ro.build.type" to "user",
+        "persist.sys.timezone" to "Europe/Paris", "persist.sys.language" to "en", "persist.sys.locale" to "en-US",
+    )
+
     @Test
     fun propertiesHideRowsWithoutAMatch() {
-        val props = mapOf("ro.build.version.sdk" to "34", "ro.product.model" to "SM-A156U1", "ro.build.version.release" to "14")
         for (w in widths) {
-            scene(w, ReportSection.Properties, { PropertiesScreen(props, search = "") }) {
-                assertTrue(textContaining("ro.product.model").isNotEmpty(), "$w: all rows without a search")
+            scene(w, ReportSection.Properties, { PropertiesScreen(groupedProps, search = "", onCopy = { _, _ -> }) }) {
+                assertTrue(textContaining("ro.build.id").isNotEmpty(), "$w: open group rows show without a search")
             }
-            scene(w, ReportSection.Properties, { PropertiesScreen(props, search = "sdk") }) {
+            scene(w, ReportSection.Properties, { PropertiesScreen(groupedProps, search = "sdk", onCopy = { _, _ -> }) }) {
                 assertTrue(textContaining("ro.build.version.sdk").any { it.inside(w) }, "$w: the match shows")
-                assertTrue(textContaining("ro.product.model").isEmpty(), "$w: the model row hides")
-                assertTrue(textContaining("ro.build.version.release").isEmpty(), "$w: the release row hides")
+                assertTrue(textContaining("ro.build.id").isEmpty(), "$w: the id row hides")
+                assertTrue(textContaining("persist.sys.timezone").isEmpty(), "$w: the timezone row hides")
+            }
+        }
+    }
+
+    @Test
+    fun groupsCollapseAndOpen() {
+        for (w in widths) scene(w, ReportSection.Properties, { PropertiesScreen(groupedProps, search = "", onCopy = { _, _ -> }) }) {
+            assertTrue(textContaining("persist.sys.timezone").isEmpty(), "$w: persist.sys rows hidden at first")
+            click(text("persist.sys.*").first())
+            assertTrue(textContaining("persist.sys.timezone").any { it.inside(w) }, "$w: the header opens the group")
+            click(text("persist.sys.*").first())
+            assertTrue(textContaining("persist.sys.timezone").isEmpty(), "$w: and closes it again")
+        }
+    }
+
+    @Test
+    fun groupHeaderShowsPrefixStar() {
+        for (w in widths) scene(w, ReportSection.Properties, { PropertiesScreen(groupedProps, search = "", onCopy = { _, _ -> }) }) {
+            assertTrue(text("ro.build.*").any { it.inside(w) }, "$w: the ro.build header")
+            assertTrue(text("persist.sys.*").any { it.inside(w) }, "$w: the persist.sys header")
+        }
+    }
+
+    @Test
+    fun keyPrefixIsDimmedBeforeTheMatch() {
+        val dim = Color(0x80123456)
+        val match = Color(0xFFFFEE00)
+        val t = propertyKeyText("ro.build.version.sdk", "ro.build", "build.v", match, dim)
+        assertEquals("ro.build.version.sdk", t.text)
+        val dims = t.spanStyles.filter { it.item.color == dim }
+        assertEquals(listOf(0 to 9), dims.map { it.start to it.end }, "\"ro.build.\" dimmed")
+        val hits = t.spanStyles.filter { it.item.background == match }
+        assertEquals(listOf(3 to 10), hits.map { it.start to it.end }, "the match")
+        assertTrue(t.spanStyles.indexOf(dims.single()) < t.spanStyles.indexOf(hits.single()), "dim goes under the highlight")
+        // The Other group has no prefix to dim.
+        assertTrue(propertyKeyText("ro.build.id", null, "", match, dim).spanStyles.isEmpty(), "Other: plain")
+    }
+
+    @Test
+    fun searchOpensMatchingGroups() {
+        for (w in widths) {
+            scene(w, ReportSection.Properties, { PropertiesScreen(groupedProps, search = "timezone", onCopy = { _, _ -> }) }) {
+                assertTrue(textContaining("Europe/Paris").any { it.inside(w) }, "$w: the closed group opens for a match")
+            }
+        }
+    }
+
+    @Test
+    fun copyButtonOnHover() {
+        for (w in widths) {
+            val copied = mutableListOf<Pair<String, String>>()
+            scene(w, ReportSection.Properties, { PropertiesScreen(groupedProps, search = "", onCopy = { k, v -> copied += k to v }) }) {
+                fun copyButtons() = nodes().filter { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Copy value") == true }
+                assertTrue(copyButtons().isEmpty(), "$w: no copy button until hover")
+                val row = textContaining("ro.build.id").first()
+                scene.sendPointerEvent(PointerEventType.Move, row.bounds().center, type = PointerType.Mouse)
+                frames(40)
+                val b = copyButtons()
+                assertEquals(1, b.size, "$w: one copy button on the hovered row")
+                assertTrue(b.single().inside(w), "$w: the button is inside the window")
+                click(b.single())
+                assertEquals(listOf("ro.build.id" to "UP1A"), copied, "$w: copies the row")
             }
         }
     }

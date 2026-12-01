@@ -14,7 +14,11 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
@@ -26,6 +30,7 @@ import androidx.compose.foundation.TooltipArea
 import androidx.compose.foundation.TooltipPlacement
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,18 +45,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -67,28 +76,54 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LookaheadScope
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.programmersbox.scrcpyviewer.apps.DeviceApp
+import com.programmersbox.scrcpyviewer.capture.protocol.CaptureMode
+import com.programmersbox.scrcpyviewer.ui.common.AdaptiveSegmentedButtons
+import com.programmersbox.scrcpyviewer.ui.common.ControlSize
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
+import com.programmersbox.scrcpyviewer.ui.common.FlipNotingPolicy
+import com.programmersbox.scrcpyviewer.ui.common.LayoutFlips
+import com.programmersbox.scrcpyviewer.ui.common.glideOnFlip
+import com.programmersbox.scrcpyviewer.ui.common.SegmentOption
 import com.programmersbox.scrcpyviewer.ui.common.SearchField
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import com.programmersbox.scrcpyviewer.ui.mirror.apps.AppPicker
 import com.programmersbox.scrcpyviewer.ui.mirror.apps.PickerNote
 import com.programmersbox.scrcpyviewer.ui.theme.TextButton
 
-/** The filter chips' names. */
-internal fun NetFilter.label(): String = when (this) {
-    NetFilter.All -> "All"
-    NetFilter.Http -> "HTTP"
-    NetFilter.WebSocket -> "WS"
-    NetFilter.Errors -> "Errors"
+/** The kind chips' names. */
+internal fun KindChip.label(): String = when (this) {
+    KindChip.All -> "All"
+    KindChip.Http -> "HTTP"
+    KindChip.Ws -> "WS"
+    KindChip.Mqtt -> "MQTT"
+    KindChip.Dns -> "DNS"
+    KindChip.Tcp -> "TCP"
+    KindChip.Udp -> "UDP"
+    KindChip.Errors -> "Errors"
+}
+
+/** The kind menu button's text: All, the one kind picked, or how many. */
+internal fun kindsSummary(kinds: Set<KindChip>): String = when {
+    KindChip.All in kinds -> "All"
+    kinds.size == 1 -> kinds.single().label()
+    else -> "${kinds.size} kinds"
 }
 
 /** The HTTPS chip's text and tooltip. */
@@ -105,8 +140,10 @@ internal fun HttpsMode.tooltip(): String = when (this) {
 }
 
 /**
- * The bar over the list: the app picker, Watching / Pause, the HTTPS chip (from [COMPACT_BAR_UNDER]), Clear and Save
- * all as HAR. The picker takes what the others leave, up to 280 dp. Under it, the shared-uid note ([SharedUidNote]).
+ * The bar over the list: the app picker (Picked apps only), Watching / Pause, the Picked apps | All apps switch (icons
+ * only under [COMPACT_BAR_UNDER]), the "Whole phone" chip (All apps only), the HTTPS chip (from [COMPACT_BAR_UNDER]),
+ * Clear and Save all as HAR. The picker takes what the others leave, up to 280 dp. Under it, the shared-uid note
+ * ([SharedUidNote]). The picker and the chip fade, scale and glide in and out as the mode changes.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -119,6 +156,7 @@ internal fun CaptureBar(
     trailing: @Composable () -> Unit = {},
 ) {
     val compact = width < COMPACT_BAR_UNDER
+    val allApps = controller.mode == CaptureMode.All
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.Top) {
             // What doesn't fit beside the picker wraps under it, as in the mockup; Clear and HAR stay at the end.
@@ -128,8 +166,23 @@ internal fun CaptureBar(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 itemVerticalAlignment = Alignment.CenterVertically,
             ) {
-                WatchPicker(controller, view, motion, Modifier.widthIn(min = PICKER_MIN, max = 280.dp))
+                AnimatedVisibility(
+                    !allApps,
+                    Modifier.widthIn(max = 280.dp),
+                    enter = if (motion) fadeIn(tween(200)) + expandHorizontally(layoutSpring(), expandFrom = Alignment.Start) else EnterTransition.None,
+                    exit = if (motion) fadeOut(tween(120)) + shrinkHorizontally(layoutSpring(), shrinkTowards = Alignment.Start) else ExitTransition.None,
+                ) {
+                    WatchPicker(controller, view, motion, Modifier.widthIn(min = PICKER_MIN, max = 280.dp))
+                }
                 WatchButton(view.paused, compact, motion) { view.paused = !view.paused }
+                ModeSwitch(controller, view.id, compact)
+                AnimatedVisibility(
+                    allApps,
+                    enter = if (motion) fadeIn(tween(200)) + scaleIn(tween(280), initialScale = 0.8f) + expandHorizontally(layoutSpring(), expandFrom = Alignment.Start) else EnterTransition.None,
+                    exit = if (motion) fadeOut(tween(120)) + scaleOut(tween(200), targetScale = 0.8f) + shrinkHorizontally(layoutSpring(), shrinkTowards = Alignment.Start) else ExitTransition.None,
+                ) {
+                    WholePhoneChip()
+                }
                 if (!compact) HttpsChip(controller.httpsMode(view))
             }
             IconButton(onClick = { controller.clear(view) }, Modifier.size(36.dp)) {
@@ -140,7 +193,58 @@ internal fun CaptureBar(
             }
             trailing()
         }
-        SharedUidNote(controller, view.app, motion)
+        SharedUidNote(controller, if (allApps) null else view.app, motion)
+    }
+}
+
+/**
+ * Picked apps | All apps. All apps asks first ([NetworkController.requestMode]); the switch is off while any question
+ * is open, so a second tap can't stack another. Icons only (labels in tooltips) when [compact].
+ */
+@Composable
+private fun ModeSwitch(controller: NetworkController, host: Int, compact: Boolean) {
+    AdaptiveSegmentedButtons(
+        options = MODE_OPTIONS,
+        selected = controller.mode,
+        onSelect = { controller.requestMode(it, host) },
+        size = if (compact) ControlSize.Icons else ControlSize.Full,
+        modifier = Modifier.height(36.dp),
+        enabled = controller.confirm == null,
+        wholeLabels = true,
+    )
+}
+
+private val MODE_OPTIONS = listOf(
+    SegmentOption(CaptureMode.Picked, "Picked apps", Icons.Filled.Person),
+    SegmentOption(CaptureMode.All, "All apps", Icons.Filled.Apps),
+)
+
+/** "Whole phone": every app's traffic goes through this computer while All apps is on. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun WholePhoneChip() {
+    val p = netPalette()
+    val colors = MaterialTheme.colorScheme
+    TooltipArea(
+        tooltip = {
+            Surface(shape = RoundedCornerShape(8.dp), color = colors.inverseSurface) {
+                Text(
+                    "Every app on the phone goes through this computer while watching.",
+                    Modifier.widthIn(max = 250.dp).padding(horizontal = 10.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.bodySmall, color = colors.inverseOnSurface,
+                )
+            }
+        },
+        tooltipPlacement = TooltipPlacement.ComponentRect(anchor = Alignment.BottomStart, alignment = Alignment.BottomEnd, offset = DpOffset(0.dp, 4.dp)),
+    ) {
+        Row(
+            Modifier.background(p.warnContainer, RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(Icons.Filled.Warning, contentDescription = null, Modifier.size(12.dp), tint = p.onWarnContainer)
+            Text("Whole phone", style = MaterialTheme.typography.labelSmall, color = p.onWarnContainer, maxLines = 1, softWrap = false)
+        }
     }
 }
 
@@ -258,24 +362,86 @@ private fun HttpsChip(mode: HttpsMode) {
     }
 }
 
-/** The filter field, then the All / HTTP / WS / Errors chips with counts, or (under [FILTER_CHIPS_FROM]) one menu button. */
+/**
+ * The filter field and the kind chips with counts (any of them together, or All alone). From [FILTER_CHIPS_FROM] the
+ * chips sit beside the field when, as measured, they leave it [SEARCH_MIN]; otherwise on their own scrolling row under
+ * it. Narrower, one menu button. The field, the chips and the row's height glide when they switch ([glideOnFlip]);
+ * a drag lands at once.
+ */
 @Composable
 internal fun FilterRow(view: NetworkView, width: Dp, motion: Boolean) {
-    Row(
-        Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        SearchField(view.query, { view.query = it }, "Filter by URL or method", Modifier.weight(1f))
-        if (width >= FILTER_CHIPS_FROM) {
-            val counts = view.counts
-            for (f in NetFilter.entries) FilterChip(f.label(), counts[f] ?: 0, f == view.filter, motion) { view.filter = f }
+    val padding = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 8.dp)
+    if (width < FILTER_CHIPS_FROM) {
+        Row(padding, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            SearchField(view.query, { view.query = it }, "Filter by URL or method", Modifier.weight(1f))
+            KindMenu(view, motion)
+        }
+        return
+    }
+    val flips = remember { LayoutFlips() }
+    LookaheadScope {
+        Layout(
+            content = {
+                Box(Modifier.glideOnFlip(this@LookaheadScope, flips, enabled = motion)) {
+                    SearchField(view.query, { view.query = it }, "Filter by URL or method", Modifier.fillMaxWidth())
+                }
+                Box(Modifier.glideOnFlip(this@LookaheadScope, flips, enabled = motion)) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) { KindChips(view, motion) }
+                }
+            },
+            // The row's own height glides with its children on a flip (clipped meanwhile); a drag lands at once.
+            modifier = padding.glideOnFlip(this@LookaheadScope, flips, enabled = motion).clipToBounds(),
+            measurePolicy = remember(flips) { SearchAndKindsPolicy(flips) },
+        )
+    }
+}
+
+/** The filter field never gets narrower than this beside the kind chips. */
+internal val SEARCH_MIN = 200.dp
+
+/** Whether chips [chips] wide fit beside a field of [SEARCH_MIN] in [available], 6 dp apart. */
+internal fun kindChipsInline(available: Dp, chips: Dp): Boolean = chips + 6.dp + SEARCH_MIN <= available
+
+/** [FilterRow]'s field and chips: side by side when [kindChipsInline], else the chips under the field. */
+private class SearchAndKindsPolicy(flips: LayoutFlips) : FlipNotingPolicy(flips) {
+    override fun MeasureScope.measure(measurables: List<Measurable>, constraints: Constraints): MeasureResult {
+        val (field, chips) = measurables
+        val gap = 6.dp.roundToPx()
+        val width = constraints.maxWidth
+        val chipsWidth = chips.maxIntrinsicWidth(Constraints.Infinity)
+        val inline = kindChipsInline(width.toDp(), chipsWidth.toDp())
+        noteShape(inline)
+        return if (inline) {
+            val c = chips.measure(Constraints(maxWidth = chipsWidth))
+            val f = field.measure(Constraints.fixedWidth(width - chipsWidth - gap))
+            val h = maxOf(c.height, f.height)
+            layout(width, constraints.constrainHeight(h)) {
+                f.place(0, (h - f.height) / 2)
+                c.place(width - c.width, (h - c.height) / 2)
+            }
         } else {
-            FilterMenu(view, motion)
+            val f = field.measure(Constraints.fixedWidth(width))
+            val c = chips.measure(Constraints(maxWidth = width))
+            // Constrained: while the height glides the row is measured at it, and the chips stay top-placed under the clip.
+            layout(width, constraints.constrainHeight(f.height + gap + c.height)) {
+                f.place(0, 0)
+                c.place(0, f.height + gap)
+            }
         }
     }
 }
 
+@Composable
+private fun KindChips(view: NetworkView, motion: Boolean) {
+    val counts = view.kindCounts
+    val kinds = view.kinds
+    for (k in KindChip.entries) FilterChip(k.label(), counts[k] ?: 0, k in kinds, motion) { view.toggleKind(k) }
+}
+
+/**
+ * A kind chip: a checkbox to screen readers (several can be on at once), or, with [trailing] (the kinds menu's
+ * button), a dropdown.
+ */
 @Composable
 private fun FilterChip(label: String, count: Int?, selected: Boolean, motion: Boolean, trailing: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
@@ -284,7 +450,11 @@ private fun FilterChip(label: String, count: Int?, selected: Boolean, motion: Bo
     val fg = if (selected) colors.onSecondaryContainer else colors.onSurface
     Row(
         Modifier.height(30.dp).clip(RoundedCornerShape(8.dp)).background(bg).border(1.dp, border, RoundedCornerShape(8.dp))
-            .clickable(role = Role.Tab, onClick = onClick).padding(horizontal = 9.dp),
+            .then(
+                if (trailing == null) Modifier.toggleable(selected, role = Role.Checkbox) { onClick() }
+                else Modifier.clickable(role = Role.DropdownList, onClick = onClick),
+            )
+            .padding(horizontal = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
@@ -296,24 +466,25 @@ private fun FilterChip(label: String, count: Int?, selected: Boolean, motion: Bo
     }
 }
 
+/** The kind chips as one button: its menu toggles kinds and stays open, All clears the others and closes it. */
 @Composable
-private fun FilterMenu(view: NetworkView, motion: Boolean) {
+private fun KindMenu(view: NetworkView, motion: Boolean) {
     var open by remember { mutableStateOf(false) }
     Box {
         FilterChip(
-            view.filter.label(), null, view.filter != NetFilter.All, motion,
+            kindsSummary(view.kinds), null, KindChip.All !in view.kinds, motion,
             trailing = { Icon(Icons.Filled.ArrowDropDown, contentDescription = null, Modifier.size(16.dp)) },
         ) { open = true }
         DropdownMenu(open, { open = false }) {
-            val counts = view.counts
-            for (f in NetFilter.entries) {
+            val counts = view.kindCounts
+            for (k in KindChip.entries) {
                 DropdownMenuItem(
-                    text = { Text(f.label()) },
-                    leadingIcon = { Box(Modifier.size(18.dp)) { if (f == view.filter) Icon(Icons.Filled.Check, contentDescription = null) } },
-                    trailingIcon = { Text("%,d".format(counts[f] ?: 0), style = MaterialTheme.typography.labelSmall) },
+                    text = { Text(k.label()) },
+                    leadingIcon = { Box(Modifier.size(18.dp)) { if (k in view.kinds) Icon(Icons.Filled.Check, contentDescription = null) } },
+                    trailingIcon = { Text("%,d".format(counts[k] ?: 0), style = MaterialTheme.typography.labelSmall) },
                     onClick = {
-                        open = false
-                        view.filter = f
+                        if (k == KindChip.All) open = false
+                        view.toggleKind(k)
                     },
                 )
             }
@@ -342,6 +513,32 @@ internal fun UpdateCompanionBanner(visible: Boolean, motion: Boolean, onReinstal
                 Text("The companion app on the phone is from another release of Scrcpy Vwr.", style = MaterialTheme.typography.bodySmall, color = p.onWarnContainer)
             }
             TextButton(onClick = onReinstall) { Text("Reinstall") }
+        }
+    }
+}
+
+/** The Private DNS note's text; strict Private DNS (a specific provider) can't be read, only seen as a connection. */
+internal const val PRIVATE_DNS_NOTE = "Private DNS is set to a specific provider, so lookups show as encrypted connections."
+
+/**
+ * A note while the phone's Private DNS is strict ([NetworkController.privateDnsStrict]). Folds in and out with
+ * [layoutSpring]; under reduce motion it fades.
+ */
+@Composable
+internal fun PrivateDnsNote(visible: Boolean, motion: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    AnimatedVisibility(
+        visible,
+        enter = if (motion) expandVertically(layoutSpring()) + fadeIn(tween(200)) else fadeIn(tween(150)),
+        exit = if (motion) shrinkVertically(layoutSpring()) + fadeOut(tween(120)) else fadeOut(tween(120)),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().background(colors.surfaceContainerHigh).padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Filled.Lock, contentDescription = null, Modifier.size(16.dp), tint = colors.onSurfaceVariant)
+            Spacer(Modifier.width(8.dp))
+            Text(PRIVATE_DNS_NOTE, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
         }
     }
 }

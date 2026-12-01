@@ -1,0 +1,15 @@
+{
+  "uniqueId": "bundled:lwip",
+  "artifactVersion": "2.2.1",
+  "name": "lwIP",
+  "description": "The TCP/IP stack inside hev-socks5-tunnel, in the phone companion app. Built from hev's branch (2.2.1.12).",
+  "website": "https://savannah.nongnu.org/projects/lwip/",
+  "developers": [
+    { "name": "Swedish Institute of Computer Science" },
+    { "name": "Adam Dunkels" },
+    { "name": "hev" }
+  ],
+  "scm": { "url": "https://github.com/heiher/lwip/tree/2.2.1.12" },
+  "licenses": ["BSD-3-Clause"],
+  "tag": "bundled"
+}

@@ -3,10 +3,15 @@ package com.programmersbox.scrcpyviewer.ui.mirror.network
 import com.programmersbox.scrcpyviewer.capture.BodyTap
 import com.programmersbox.scrcpyviewer.capture.CompanionStatus
 import com.programmersbox.scrcpyviewer.capture.InstallResult
+import com.programmersbox.scrcpyviewer.capture.DnsInfo
+import com.programmersbox.scrcpyviewer.capture.DnsQuestion
 import com.programmersbox.scrcpyviewer.capture.Kind
+import com.programmersbox.scrcpyviewer.capture.heldBytes
 import com.programmersbox.scrcpyviewer.capture.RootAccess
 import com.programmersbox.scrcpyviewer.capture.RootCaCleanup
 import com.programmersbox.scrcpyviewer.capture.SessionState
+import com.programmersbox.scrcpyviewer.capture.protocol.CaptureMode
+import com.programmersbox.scrcpyviewer.capture.protocol.UidReason
 import com.programmersbox.scrcpyviewer.database.RootState
 import com.programmersbox.scrcpyviewer.database.SuStyle
 import com.programmersbox.scrcpyviewer.telemetry.FakeTelemetry
@@ -362,6 +367,147 @@ class NetworkControllerTest {
     }
 
     @Test
+    fun mqttPacketsCountTowardTheBodyBudget() = runTest {
+        val r = rig(bodyBudget = 20_000)
+        r.controller.sheet.app = app("com.a")
+        r.controller.start()
+        advanceUntilIdle()
+        fun pub(i: Int) = com.programmersbox.scrcpyviewer.capture.MqttPacket(
+            type = com.programmersbox.scrcpyviewer.capture.MqttType.Publish, outgoing = true, at = i.toLong(),
+            topic = "t/$i", qos = 1, packetId = i, payload = BodyTap().apply { append(ByteArray(4_000), 0, 4_000) },
+        )
+        fun conn(id: Long, packets: List<com.programmersbox.scrcpyviewer.capture.MqttPacket> = List(2, ::pub), dropped: Long = 0) =
+            exchange(id, 10_001, url = "mqtt://broker:1883", kind = Kind.Mqtt)
+                .copy(mqtt = packets, mqttBytes = 16_000, mqttDropped = dropped, bytesUp = 9_000)
+        r.emit(conn(1))
+        flush()
+        assertTrue(r.controller.droppedBodies.isEmpty())
+        r.emit(conn(2))
+        flush()
+        assertEquals(setOf(1L), r.controller.droppedBodies)
+        // Dropping keeps the packets' metadata, not their payloads.
+        val stripped = r.controller.exchange(1)!!
+        assertEquals(listOf("t/0", "t/1"), stripped.mqtt.map { it.topic })
+        assertTrue(stripped.mqtt.all { it.payload == null })
+        assertEquals(0L, stripped.mqttBytes)
+        assertEquals(9_000L, stripped.bytesUp)
+        assertEquals(2, r.controller.exchange(2)!!.mqtt.size)
+        assertTrue(r.controller.exchange(2)!!.mqtt.all { it.payload != null })
+        // A live connection's next report stays stripped and follows the packet window.
+        r.emit(conn(1, packets = (1..3).map(::pub), dropped = 1))
+        flush()
+        assertEquals(listOf("t/1", "t/2", "t/3"), r.controller.exchange(1)!!.mqtt.map { it.topic })
+        assertEquals(1L, r.controller.exchange(1)!!.mqttDropped)
+        assertTrue(r.controller.exchange(1)!!.mqtt.all { it.payload == null })
+    }
+
+    @Test
+    fun theTimelineCacheLetsPayloadsGoOnBudgetDropAndClear() = runTest {
+        MqttRowCache.clear()
+        val r = rig(bodyBudget = 20_000)
+        r.controller.sheet.app = app("com.a")
+        r.controller.start()
+        advanceUntilIdle()
+        fun pub(i: Int) = com.programmersbox.scrcpyviewer.capture.MqttPacket(
+            type = com.programmersbox.scrcpyviewer.capture.MqttType.Publish, outgoing = true, at = i.toLong(),
+            topic = "t/$i", qos = 1, packetId = i, payload = BodyTap().apply { append(ByteArray(4_000), 0, 4_000) },
+        )
+        fun conn(id: Long) = exchange(id, 10_001, url = "mqtt://broker:1883", kind = Kind.Mqtt)
+            .copy(mqtt = List(2, ::pub), mqttBytes = 16_000)
+        r.emit(conn(1))
+        flush()
+        // The timeline worked out exchange 1's rows: its cache holds the packets, payloads and all.
+        mqttRows(r.controller.exchange(1)!!.mqtt, 0, MqttRowCache.entry(r.controller, 1))
+        assertEquals(2, MqttRowCache.held(r.controller, 1))
+        r.emit(conn(2))
+        flush()
+        mqttRows(r.controller.exchange(2)!!.mqtt, 0, MqttRowCache.entry(r.controller, 2))
+        assertEquals(setOf(1L), r.controller.droppedBodies)
+        assertEquals(0, MqttRowCache.held(r.controller, 1), "a budget drop takes the stripped exchange's cached packets too")
+        assertEquals(2, MqttRowCache.held(r.controller, 2))
+        r.controller.clear(r.controller.sheet)
+        assertEquals(0, MqttRowCache.held(r.controller, 2), "Clear takes the cleared exchanges' cached packets")
+    }
+
+    @Test
+    fun theTimelineCacheKeepsTwoDevicesExchangesApart() = runTest {
+        // Exchange ids count per device: both phones have an exchange 1.
+        MqttRowCache.clear()
+        val a = Any()
+        val b = Any()
+        fun pub(topic: String) = com.programmersbox.scrcpyviewer.capture.MqttPacket(
+            type = com.programmersbox.scrcpyviewer.capture.MqttType.Publish, outgoing = true, at = 0, topic = topic, qos = 0,
+        )
+        val rowsA = mqttRows(listOf(pub("a/1")), 0, MqttRowCache.entry(a, 1))
+        assertEquals(null, MqttRowCache.entry(b, 1).rows, "device B's exchange 1 never starts from device A's rows")
+        val rowsB = mqttRows(listOf(pub("b/1"), pub("b/2")), 0, MqttRowCache.entry(b, 1))
+        assertEquals(1, rowsA.size)
+        assertEquals(2, rowsB.size)
+        MqttRowCache.forget(b, 1)
+        assertEquals(1, MqttRowCache.held(a, 1), "forgetting B's exchange keeps A's")
+        assertEquals(0, MqttRowCache.held(b, 1))
+    }
+
+    @Test
+    fun rawTcpAndUdpTapsCountTowardTheBodyBudget() = runTest {
+        for (kind in listOf(Kind.Tcp, Kind.Udp)) {
+            val r = rig(bodyBudget = 20_000)
+            r.controller.sheet.app = app("com.a")
+            r.controller.start()
+            advanceUntilIdle()
+            fun raw(n: Int) = BodyTap(com.programmersbox.scrcpyviewer.capture.RawCaptureBytes).apply { append(ByteArray(n), 0, n) }
+            fun flow(id: Long) = exchange(id, 10_001, url = "${kind.name.lowercase()}://host:9", kind = kind).copy(
+                requestBody = raw(6_000), responseBody = raw(6_000), bytesUp = 6_000, bytesDown = 6_000,
+                udp = if (kind == Kind.Udp) com.programmersbox.scrcpyviewer.capture.UdpStats(3, 4, 0) else null,
+            )
+            r.emit(flow(1))
+            flush()
+            assertTrue(r.controller.droppedBodies.isEmpty(), kind.name)
+            r.emit(flow(2))
+            flush()
+            assertEquals(setOf(1L), r.controller.droppedBodies, kind.name)
+            val stripped = r.controller.exchange(1)!!
+            assertNull(stripped.requestBody)
+            assertNull(stripped.responseBody)
+            assertEquals(6_000L, stripped.bytesUp)
+            assertEquals(6_000L, stripped.bytesDown)
+            if (kind == Kind.Udp) assertEquals(com.programmersbox.scrcpyviewer.capture.UdpStats(3, 4, 0), stripped.udp)
+            assertTrue(r.controller.exchange(2)!!.requestBody != null)
+            r.controller.close()
+        }
+    }
+
+    @Test
+    fun dnsAnswersCountTowardTheBodyBudget() = runTest {
+        val r = rig(bodyBudget = 20_000)
+        r.controller.sheet.app = app("com.a")
+        r.controller.start()
+        advanceUntilIdle()
+        val answer = com.programmersbox.scrcpyviewer.capture.DnsRecord(
+            "example.com", 1, 300, java.net.InetAddress.getByName("93.184.216.34"), null, null,
+        )
+        val info = com.programmersbox.scrcpyviewer.capture.DnsInfo(
+            com.programmersbox.scrcpyviewer.capture.DnsQuestion("example.com", 1), List(10) { answer }, rcode = 0, server = "10.0.2.3:53",
+        )
+        assertTrue(info.heldBytes in 1_000L..2_000L, "${info.heldBytes}")
+        fun query(id: Long) = exchange(id, 10_001, url = "dns://10.0.2.3/example.com", kind = Kind.Dns).copy(dns = info)
+        (1L..10L).forEach { r.emit(query(it)) }
+        flush()
+        assertTrue(r.controller.droppedBodies.isEmpty())
+        (11L..20L).forEach { r.emit(query(it)) }
+        flush()
+        assertTrue(1L in r.controller.droppedBodies, "the oldest answers go first")
+        assertTrue(20L !in r.controller.droppedBodies)
+        // A stripped query keeps its question, rcode and resolver; only the answers go.
+        val stripped = r.controller.exchange(1)!!.dns!!
+        assertEquals(info.question, stripped.question)
+        assertEquals(0, stripped.rcode)
+        assertEquals("10.0.2.3:53", stripped.server)
+        assertTrue(stripped.answers.isEmpty())
+        assertEquals(10, r.controller.exchange(20)!!.dns!!.answers.size)
+    }
+
+    @Test
     fun clearInterceptsPassedThroughHostsAgain() = runTest {
         val r = rig()
         r.controller.sheet.app = app("com.a")
@@ -502,6 +648,25 @@ class NetworkControllerTest {
         r.capture.companionOutdated.value = false
         advanceUntilIdle()
         assertFalse(r.controller.companionOutdated)
+    }
+
+    @Test
+    fun onlyAStrictPrivateDnsIsNoted() = runTest {
+        assertTrue(privateDnsStrict("strict:dns.google"))
+        assertFalse(privateDnsStrict("automatic"))
+        assertFalse(privateDnsStrict("off"))
+        assertFalse(privateDnsStrict(null))
+        val r = rig()
+        r.controller.sheet.app = app("com.a")
+        r.controller.start()
+        advanceUntilIdle()
+        assertFalse(r.controller.privateDnsStrict)
+        r.capture.privateDns.value = "strict:dns.google"
+        advanceUntilIdle()
+        assertTrue(r.controller.privateDnsStrict)
+        r.capture.privateDns.value = "automatic"
+        advanceUntilIdle()
+        assertFalse(r.controller.privateDnsStrict)
     }
 
     @Test
@@ -658,15 +823,78 @@ class NetworkControllerTest {
         r.emit(exchange(3, 10_001, url = "https://api.example.com/fail", status = 500))
         flush()
         val view = r.controller.sheet
-        view.filter = NetFilter.WebSocket
+        view.kinds = setOf(KindChip.Ws)
         assertEquals(listOf(2L), view.rows.map { it.id })
-        view.filter = NetFilter.Errors
+        view.kinds = setOf(KindChip.Errors)
         assertEquals(listOf(3L), view.rows.map { it.id })
-        view.filter = NetFilter.All
+        view.toggleKind(KindChip.Ws)
+        assertEquals(listOf(2L, 3L), view.rows.map { it.id }, "kinds combine")
+        view.toggleKind(KindChip.All)
         view.query = "users"
         assertEquals(listOf(1L), view.rows.map { it.id })
         view.query = ""
-        assertEquals(mapOf(NetFilter.All to 3, NetFilter.Http to 2, NetFilter.WebSocket to 1, NetFilter.Errors to 1), view.counts)
+        val counts = view.kindCounts
+        assertEquals(3, counts[KindChip.All])
+        assertEquals(2, counts[KindChip.Http])
+        assertEquals(1, counts[KindChip.Ws])
+        assertEquals(1, counts[KindChip.Errors])
+    }
+
+    @Test
+    fun dnsFailuresShowUnderErrors() = runTest {
+        val r = rig()
+        watchingAll(r)
+        fun dns(id: Long, rcode: Int?, error: String? = null) = exchange(id, 10_001, url = "dns://10.0.2.3:53/a.example", kind = Kind.Dns, status = null, error = error)
+            .copy(dns = DnsInfo(DnsQuestion("a.example", 1), emptyList(), rcode, "10.0.2.3:53"))
+        r.emit(dns(1, 0))
+        r.emit(dns(2, 3)) // NXDOMAIN
+        r.emit(dns(3, 2)) // SERVFAIL
+        r.emit(dns(4, null, error = "No answer")) // timed out
+        r.emit(dns(5, null)) // still waiting
+        flush()
+        val view = r.controller.sheet
+        view.kinds = setOf(KindChip.Errors)
+        assertEquals(listOf(2L, 3L, 4L), view.rows.map { it.id })
+        assertEquals(3, view.kindCounts[KindChip.Errors])
+        assertEquals(5, view.kindCounts[KindChip.Dns])
+    }
+
+    @Test
+    fun aModeSwitchWhileTheStartRunsReachesTheRun() = runTest {
+        val r = rig()
+        r.controller.requestMode(CaptureMode.All)
+        r.controller.confirmWholePhone()
+        val gate = CompletableDeferred<Unit>()
+        r.capture.startGate = gate
+        r.controller.start()
+        advanceUntilIdle()
+        assertEquals(listOf(CaptureMode.All), r.capture.startModes)
+        // The capture has no run yet: this switch alone would be lost.
+        r.controller.requestMode(CaptureMode.Picked)
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(CaptureMode.Picked, r.controller.mode)
+        val start = r.capture.events.indexOf("start:All")
+        assertTrue(start >= 0 && r.capture.events.drop(start + 1).lastOrNull() == "mode:Picked", "${r.capture.events}")
+    }
+
+    @Test
+    fun allAppsBeforeTheFirstStatusFallsBackWithoutFailingTheRun() = runTest {
+        val r = rig()
+        // No Status yet: the tunnel is assumed available, so All apps can be picked before Start.
+        r.controller.requestMode(CaptureMode.All)
+        assertTrue(r.controller.confirm is NetConfirm.WholePhone)
+        r.controller.confirmWholePhone()
+        r.controller.start()
+        advanceUntilIdle()
+        assertEquals(listOf(CaptureMode.All), r.capture.startModes)
+        // The first Status says the phone can't (the capture then watches picked apps, in the same run).
+        r.capture.tunnelAvailable.value = false
+        advanceUntilIdle()
+        assertEquals(CaptureMode.Picked, r.controller.mode)
+        assertEquals(listOf(NetworkController.NO_TUNNEL), r.notes)
+        assertTrue(r.controller.session is SessionState.Watching, "the run goes on")
+        assertEquals(0, r.capture.stops)
     }
 
     @Test
@@ -875,5 +1103,325 @@ class NetworkControllerTest {
         } finally {
             scope.cancel()
         }
+    }
+
+    // ---- All apps mode (full tunnel task 10) ----
+
+    private fun TestScope.watchingAll(r: Rig) {
+        r.controller.start()
+        advanceUntilIdle()
+        r.controller.requestMode(CaptureMode.All)
+        r.controller.confirmWholePhone()
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun allAppsAsksOnceThenSendsModeAll() = runTest {
+        val r = rig()
+        r.controller.sheet.app = app("com.a")
+        r.controller.start()
+        advanceUntilIdle()
+        r.controller.requestMode(CaptureMode.All, host = 3)
+        val ask = r.controller.confirm
+        assertTrue(ask is NetConfirm.WholePhone, "$ask")
+        assertEquals("Watch every app?", ask.title)
+        assertEquals("Every app on serial sends its traffic through this computer while watching.", ask.message)
+        assertEquals(3, ask.bullets.size)
+        assertEquals(3, r.controller.confirmHost)
+        assertEquals(CaptureMode.Picked, r.controller.mode)
+        assertTrue(r.capture.modeSets.isEmpty(), "nothing sent before the answer")
+        r.controller.confirmWholePhone()
+        advanceUntilIdle()
+        assertNull(r.controller.confirm)
+        assertEquals(CaptureMode.All, r.controller.mode)
+        assertEquals(listOf(CaptureMode.All), r.capture.modeSets)
+        // Already in All: asking again does nothing.
+        r.controller.requestMode(CaptureMode.All)
+        assertNull(r.controller.confirm)
+        assertEquals(listOf(CaptureMode.All), r.capture.modeSets)
+    }
+
+    @Test
+    fun cancellingTheQuestionStaysOnPickedApps() = runTest {
+        val r = rig()
+        r.controller.start()
+        advanceUntilIdle()
+        r.controller.requestMode(CaptureMode.All)
+        r.controller.dismissConfirm()
+        advanceUntilIdle()
+        assertEquals(CaptureMode.Picked, r.controller.mode)
+        assertTrue(r.capture.modeSets.isEmpty())
+    }
+
+    @Test
+    fun eachSwitchToAllAppsAsksAgainAndSwitchingBackSendsPickedOnce() = runTest {
+        val r = rig()
+        watchingAll(r)
+        r.controller.requestMode(CaptureMode.Picked)
+        advanceUntilIdle()
+        assertNull(r.controller.confirm, "going back to picked apps needs no question")
+        assertEquals(CaptureMode.Picked, r.controller.mode)
+        assertEquals(listOf(CaptureMode.All, CaptureMode.Picked), r.capture.modeSets)
+        r.controller.requestMode(CaptureMode.All)
+        assertTrue(r.controller.confirm is NetConfirm.WholePhone)
+    }
+
+    @Test
+    fun allAppsChosenBeforeStartingStartsInAllMode() = runTest {
+        val r = rig()
+        r.controller.requestMode(CaptureMode.All)
+        r.controller.confirmWholePhone()
+        r.controller.start()
+        advanceUntilIdle()
+        assertEquals(listOf(CaptureMode.All), r.capture.startModes)
+        assertNull(r.controller.sheet.app, "All apps needs no picked app")
+    }
+
+    @Test
+    fun withoutTheTunnelAllAppsIsRefused() = runTest {
+        val r = rig()
+        r.controller.sheet.app = app("com.a")
+        r.controller.start()
+        advanceUntilIdle()
+        r.capture.tunnelAvailable.value = false
+        advanceUntilIdle()
+        assertFalse(r.controller.tunnelAvailable)
+        r.controller.requestMode(CaptureMode.All)
+        assertNull(r.controller.confirm)
+        assertEquals(CaptureMode.Picked, r.controller.mode)
+        assertTrue(r.capture.modeSets.isEmpty())
+        assertEquals(listOf(NetworkController.NO_TUNNEL), r.notes)
+    }
+
+    @Test
+    fun losingTheTunnelInAllAppsGoesBackToPickedApps() = runTest {
+        val r = rig()
+        watchingAll(r)
+        r.capture.tunnelAvailable.value = false
+        advanceUntilIdle()
+        assertEquals(CaptureMode.Picked, r.controller.mode)
+        assertEquals(listOf(NetworkController.NO_TUNNEL), r.notes)
+    }
+
+    @Test
+    fun allAppsStoresEveryAppAndTheFilterNarrowsIt() = runTest {
+        val r = rig()
+        watchingAll(r)
+        r.emit(exchange(1, 10_001))
+        r.emit(exchange(2, 10_002))
+        r.emit(exchange(3, 10_003))
+        flush()
+        val view = r.controller.sheet
+        assertEquals(listOf(1L, 2L, 3L), view.rows.map { it.id }, "empty filter shows every app")
+        view.appFilter = setOf("com.a", "com.c")
+        assertEquals(listOf(1L, 3L), view.rows.map { it.id })
+        view.appFilter = setOf("com.b")
+        assertEquals(listOf(2L), view.rows.map { it.id })
+        assertEquals(0, r.controller.unattributed)
+    }
+
+    @Test
+    fun eachWindowHasItsOwnAppFilter() = runTest {
+        val r = rig()
+        watchingAll(r)
+        val one = r.controller.popOut()
+        val two = r.controller.popOut()
+        r.emit(exchange(1, 10_001))
+        r.emit(exchange(2, 10_002))
+        flush()
+        one.appFilter = setOf("com.a")
+        assertEquals(listOf(1L), one.rows.map { it.id })
+        assertEquals(listOf(1L, 2L), two.rows.map { it.id })
+    }
+
+    @Test
+    fun theAppFilterStartsEmptyEachSession() = runTest {
+        val r = rig()
+        watchingAll(r)
+        r.controller.sheet.appFilter = setOf("com.a")
+        val w = r.controller.popOut()
+        w.appFilter = setOf("com.b")
+        r.controller.stop()
+        advanceUntilIdle()
+        r.controller.start()
+        advanceUntilIdle()
+        assertEquals(emptySet(), w.appFilter)
+        assertEquals(CaptureMode.All, r.controller.mode, "the mode stays for the window's life")
+    }
+
+    @Test
+    fun kindChipsCombineAndAllIsExclusive() = runTest {
+        val r = rig()
+        watchingAll(r)
+        r.emit(exchange(1, 10_001, kind = Kind.Mqtt, status = null))
+        r.emit(exchange(2, 10_001, kind = Kind.Dns, status = null))
+        r.emit(exchange(3, 10_001))
+        r.emit(exchange(4, 10_001, kind = Kind.Tcp, status = null, error = "Interrupted"))
+        r.emit(exchange(5, 10_001, kind = Kind.Udp, status = null))
+        r.emit(exchange(6, 10_001, kind = Kind.WebSocket, status = 101))
+        flush()
+        val view = r.controller.sheet
+        assertEquals(setOf(KindChip.All), view.kinds)
+        assertEquals(6, view.rows.size)
+        view.toggleKind(KindChip.Mqtt)
+        view.toggleKind(KindChip.Dns)
+        assertEquals(setOf(KindChip.Mqtt, KindChip.Dns), view.kinds)
+        assertEquals(listOf(1L, 2L), view.rows.map { it.id })
+        view.toggleKind(KindChip.Errors)
+        assertEquals(listOf(1L, 2L, 4L), view.rows.map { it.id })
+        view.toggleKind(KindChip.All)
+        assertEquals(setOf(KindChip.All), view.kinds)
+        assertEquals(6, view.rows.size)
+        view.toggleKind(KindChip.Ws)
+        view.toggleKind(KindChip.Ws)
+        assertEquals(setOf(KindChip.All), view.kinds, "nothing left selected means All")
+        view.kinds = setOf(KindChip.All, KindChip.Http)
+        assertEquals(setOf(KindChip.All), view.kinds)
+        assertEquals(
+            mapOf(
+                KindChip.All to 6, KindChip.Http to 1, KindChip.Ws to 1, KindChip.Mqtt to 1, KindChip.Dns to 1,
+                KindChip.Tcp to 1, KindChip.Udp to 1, KindChip.Errors to 1,
+            ),
+            view.kindCounts,
+        )
+    }
+
+    @Test
+    fun unknownUidTunnelFlowsGoUnderUnknownAppWithTheirReason() = runTest {
+        val r = rig()
+        r.controller.sheet.app = app("com.a")
+        r.controller.start()
+        advanceUntilIdle()
+        r.emit(exchange(1, 10_001))
+        r.emit(exchange(2, -1, kind = Kind.Dns, status = null, uidReason = UidReason.SystemDns))
+        r.emit(exchange(3, 10_002)) // another app: picked mode never keeps it
+        flush()
+        assertEquals(listOf(1L, 2L), r.controller.sheet.rows.map { it.id })
+        assertEquals(UidReason.SystemDns, r.controller.exchange(2)?.uidReason)
+        assertNull(r.controller.exchange(3))
+        assertEquals(1, r.controller.unattributed)
+        val unknown = r.controller.appsSeen().single { it.pkg == UNKNOWN_APP }
+        assertEquals(AppSeen(UNKNOWN_APP, "Unknown app (one of your watched apps)", 1, system = false), unknown)
+    }
+
+    @Test
+    fun allModeUnknownAndUidBucketsAreListedOnlyWithRows() = runTest {
+        val r = rig()
+        watchingAll(r)
+        r.emit(exchange(1, 10_001))
+        flush()
+        assertEquals(listOf("com.a"), r.controller.appsSeen().map { it.pkg })
+        r.emit(exchange(2, -1, uidReason = UidReason.ShortLived))
+        r.emit(exchange(3, 20_000))
+        flush()
+        val seen = r.controller.appsSeen()
+        assertTrue(seen.none { it.pkg == UNKNOWN_APP }, "All mode never claims a watched app")
+        assertTrue(AppSeen(UNKNOWN_ANY, "Unknown app", 1, system = false) in seen, "$seen")
+        assertTrue(AppSeen("uid:20000", "Android uid 20000", 1, system = true) in seen, "$seen")
+        assertEquals(UidReason.ShortLived, r.controller.exchange(2)?.uidReason)
+        r.controller.sheet.appFilter = setOf(UNKNOWN_ANY)
+        assertEquals(listOf(2L), r.controller.sheet.rows.map { it.id })
+        r.controller.sheet.appFilter = setOf("uid:20000")
+        assertEquals(listOf(3L), r.controller.sheet.rows.map { it.id })
+    }
+
+    @Test
+    fun aUidWithoutAPackageIsDroppedInPickedAndBucketedInAll() = runTest {
+        val r = rig()
+        r.controller.sheet.app = app("com.a")
+        r.controller.start()
+        advanceUntilIdle()
+        r.emit(exchange(1, 20_000))
+        flush()
+        assertNull(r.controller.exchange(1), "picked apps never records an unpicked app")
+        assertEquals(1, r.controller.unattributed)
+        assertTrue(r.controller.appsSeen().none { it.pkg.startsWith(UID_PREFIX) })
+        r.controller.requestMode(CaptureMode.All)
+        r.controller.confirmWholePhone()
+        advanceUntilIdle()
+        r.emit(exchange(2, 20_000))
+        flush()
+        assertEquals(listOf(2L), r.controller.sheet.rows.map { it.id })
+        assertEquals(AppSeen("uid:20000", "Android uid 20000", 1, system = true), r.controller.appsSeen().single())
+        assertEquals(1, r.controller.unattributed)
+    }
+
+    @Test
+    fun backToPickedKeepsTheStoreButHidesAllModeBuckets() = runTest {
+        val r = rig()
+        r.controller.sheet.app = app("com.a")
+        watchingAll(r)
+        r.emit(exchange(1, 10_001))
+        r.emit(exchange(2, -1, uidReason = UidReason.SystemDns))
+        r.emit(exchange(3, 20_000))
+        r.emit(exchange(4, 10_002))
+        flush()
+        r.controller.requestMode(CaptureMode.Picked)
+        advanceUntilIdle()
+        r.emit(exchange(5, -1, uidReason = UidReason.ShortLived))
+        flush()
+        assertEquals(listOf(1L, 5L), r.controller.sheet.rows.map { it.id })
+        for (id in 1L..5L) assertTrue(r.controller.exchange(id) != null, "exchange $id stays stored")
+        val seen = r.controller.appsSeen().associateBy { it.pkg }
+        assertEquals(UNKNOWN_APP_LABEL, seen.getValue(UNKNOWN_APP).label)
+        assertEquals(1, seen.getValue(UNKNOWN_ANY).count)
+    }
+
+    @Test
+    fun anOwnerlessFlowFromTheAllAppsVpnIsNeverShownInPickedAfterASwitch() = runTest {
+        // All -> Picked: the phone keeps its All apps VPN for the debounce and its rebuild. A uid -1 flow accepted in
+        // that window (stamped anyApp) may be an unpicked app's: never record it as "one of your watched apps".
+        val r = rig()
+        r.controller.sheet.app = app("com.a")
+        watchingAll(r)
+        r.controller.requestMode(CaptureMode.Picked)
+        r.emit(exchange(1, -1, uidReason = UidReason.ShortLived, anyApp = true))
+        flush()
+        advanceUntilIdle()
+        r.emit(exchange(2, -1, uidReason = UidReason.Unknown, anyApp = true))
+        r.emit(exchange(3, -1, uidReason = UidReason.ShortLived))
+        flush()
+        assertNull(r.controller.exchange(1), "accepted while every app was tunneled: dropped in Picked")
+        assertNull(r.controller.exchange(2))
+        assertEquals(listOf(3L), r.controller.sheet.rows.map { it.id }, "the Picked VPN's own unknown flow stays")
+        assertEquals(2, r.controller.unattributed)
+        assertEquals(1, r.controller.appsSeen().single { it.pkg == UNKNOWN_APP }.count)
+    }
+
+    @Test
+    fun appsSeenCountsLabelsAndKeepsSystemApps() = runTest {
+        val camera = com.programmersbox.scrcpyviewer.apps.DeviceApp("com.c", "Camera", true, null, null)
+        val r = rig(apps = listOf(app("com.a").copy(label = "Alpha"), camera))
+        watchingAll(r)
+        r.emit(exchange(1, 10_001))
+        r.emit(exchange(2, 10_003))
+        r.emit(exchange(3, 10_003))
+        r.emit(exchange(4, 10_002))
+        flush()
+        assertEquals(
+            listOf(
+                AppSeen("com.c", "Camera", 2, system = true),
+                AppSeen("com.a", "Alpha", 1, system = false),
+                AppSeen("com.b", "com.b", 1, system = false),
+            ),
+            r.controller.appsSeen(),
+        )
+        assertEquals(r.controller.appsSeen(), r.registry.appsSeen("serial"))
+        assertEquals(CaptureMode.All, r.registry.mode("serial"))
+    }
+
+    @Test
+    fun clearInAllAppsRemovesTheFilteredApps() = runTest {
+        val r = rig()
+        watchingAll(r)
+        r.emit(exchange(1, 10_001))
+        r.emit(exchange(2, 10_002))
+        flush()
+        r.controller.sheet.appFilter = setOf("com.b")
+        r.controller.clear(r.controller.sheet)
+        r.controller.sheet.appFilter = emptySet()
+        assertEquals(listOf(1L), r.controller.sheet.rows.map { it.id })
+        r.controller.clear(r.controller.sheet)
+        assertTrue(r.controller.sheet.rows.isEmpty())
     }
 }

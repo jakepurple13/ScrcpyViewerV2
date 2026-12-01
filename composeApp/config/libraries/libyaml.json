@@ -1,0 +1,15 @@
+{
+  "uniqueId": "bundled:libyaml",
+  "artifactVersion": "0.2.5",
+  "name": "LibYAML",
+  "description": "Reads hev-socks5-tunnel's settings, in the phone companion app. Built from hev's branch (0.2.5.4).",
+  "website": "https://pyyaml.org/wiki/LibYAML",
+  "developers": [
+    { "name": "Kirill Simonov" },
+    { "name": "Ingy döt Net" },
+    { "name": "hev" }
+  ],
+  "scm": { "url": "https://github.com/heiher/yaml/tree/0.2.5.4" },
+  "licenses": ["MIT"],
+  "tag": "bundled"
+}

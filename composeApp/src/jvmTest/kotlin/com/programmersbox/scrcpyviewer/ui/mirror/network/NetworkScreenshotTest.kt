@@ -75,6 +75,27 @@ class NetworkScreenshotTest {
     }
 
     @Test
+    fun `all apps list`() {
+        for (w in widths) {
+            for ((name, filter) in listOf("all-apps" to emptySet(), "all-apps-filtered" to setOf(CHROME.packageName, NOTES.packageName))) {
+                val r = NetRig().watching()
+                try {
+                    r.controller.requestMode(com.programmersbox.scrcpyviewer.capture.protocol.CaptureMode.All)
+                    r.controller.confirmWholePhone()
+                    r.advance()
+                    r.capture.onExchange(exchange(20, 10_002, url = "https://news.example.com/item?id=1"))
+                    r.capture.onExchange(exchange(21, -1, url = "udp://224.0.0.251:5353", kind = com.programmersbox.scrcpyviewer.capture.Kind.Udp, status = null))
+                    r.advance()
+                    r.controller.sheet.appFilter = filter
+                    shot(name, w) { NetworkSheetTab(r.controller, w.dp, motion = false) }
+                } finally {
+                    r.close()
+                }
+            }
+        }
+    }
+
+    @Test
     fun `watching list`() {
         for (w in widths) {
             val r = NetRig().watching()
@@ -132,5 +153,37 @@ class NetworkScreenshotTest {
         detail("detail-encrypted", 3, DetailTab.Overview, only = listOf(520, 1000))
         detail("detail-timing", 4, DetailTab.Timing, only = listOf(520, 1000))
         detail("detail-preview-dark", 1, DetailTab.Preview, ThemeMode.Dark, only = listOf(1000))
+    }
+
+    /** The full tunnel's detail views: the MQTT timeline, a DNS lookup, raw TCP bytes and a flow of no known app. */
+    @Test
+    fun `flow details`() {
+        val context = BodyWork.context
+        // The screenshot renders a few frames: work the payloads and bytes out at once.
+        BodyWork.context = kotlinx.coroutines.Dispatchers.Unconfined
+        try {
+            val flows = listOf(
+                Triple("detail-mqtt", NetworkFlowDetailTest.mqtt(), ThemeMode.Light),
+                Triple("detail-dns", NetworkFlowDetailTest.dns(), ThemeMode.Light),
+                Triple("detail-raw", NetworkFlowDetailTest.tcp(), ThemeMode.Light),
+                Triple("detail-unknown", NetworkFlowDetailTest.unknownUdp(), ThemeMode.Light),
+                Triple("detail-mqtt-dark", NetworkFlowDetailTest.mqtt(), ThemeMode.Dark),
+            )
+            for ((name, e, mode) in flows) for (w in widths) {
+                if (mode == ThemeMode.Dark && w != 1000) continue
+                val r = NetRig().watching(listOf(e))
+                try {
+                    r.controller.sheet.selected = e.id
+                    shot(name, w, mode) {
+                        val panes = rememberListDetailPanes().also { it.pushed = true }
+                        NetworkPanel(r.controller, r.controller.sheet, w.dp, motion = false, inWindow = false, panes = panes)
+                    }
+                } finally {
+                    r.close()
+                }
+            }
+        } finally {
+            BodyWork.context = context
+        }
     }
 }

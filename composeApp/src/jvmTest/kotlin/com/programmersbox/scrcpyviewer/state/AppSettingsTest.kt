@@ -230,6 +230,20 @@ class AppSettingsTest {
     }
 
     @Test
+    fun `network capture switches default Block QUIC on and emulator host access off, and round-trip`() {
+        assertTrue(Settings().blockQuic)
+        assertFalse(Settings().emulatorHostAccess)
+        Files.writeString(file, """{"themeMode":"Light"}""")
+        val old = AppSettings(file).settings.value
+        assertTrue(old.blockQuic)
+        assertFalse(old.emulatorHostAccess)
+        AppSettings(file).update { it.copy(blockQuic = false, emulatorHostAccess = true) }
+        val back = AppSettings(file).settings.value
+        assertFalse(back.blockQuic)
+        assertTrue(back.emulatorHostAccess)
+    }
+
+    @Test
     fun `showTrayIcon defaults on, loads on from an older file and round-trips`() {
         assertTrue(Settings().showTrayIcon)
         Files.writeString(file, """{"themeMode":"Light"}""")

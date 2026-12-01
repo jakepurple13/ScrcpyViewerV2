@@ -36,6 +36,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import com.programmersbox.scrcpyviewer.capture.protocol.CaptureMode
 import androidx.compose.ui.window.rememberWindowState
 import com.programmersbox.scrcpyviewer.ui.bugreport.isOpenReportKey
 import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
@@ -54,9 +55,19 @@ val NETWORK_WINDOW_SIZE = DpSize(900.dp, 640.dp)
 /** The smallest a Network window can be dragged to; the panel goes list-first below two panes (840 dp). */
 val NetworkWindowMinSize = DpSize(360.dp, 360.dp)
 
-/** "Network · Notes · Galaxy A15", or "Network · Pick an app · …" before the window has an app. */
-fun networkWindowTitle(view: NetworkView, deviceName: String): String =
-    "Network · ${view.app?.label ?: "Pick an app"} · $deviceName"
+/**
+ * "Network · Notes · Galaxy A15", or "Network · Pick an app · …" before the window has an app. In All apps mode
+ * ([allApps]): "Network · All apps · …", or how many apps its filter shows.
+ */
+fun networkWindowTitle(view: NetworkView, deviceName: String, allApps: Boolean = false): String {
+    val what = when {
+        !allApps -> view.app?.label ?: "Pick an app"
+        view.appFilter.isEmpty() -> "All apps"
+        view.appFilter.size == 1 -> "1 app"
+        else -> "${view.appFilter.size} apps"
+    }
+    return "Network · $what · $deviceName"
+}
 
 /**
  * One [NetworkWindow] per [NetworkController.windows] entry. A window that left the list stays composed until its
@@ -102,7 +113,7 @@ fun NetworkWindow(
     val motion = remember { !systemReducesMotion() }
     val state = rememberWindowState(size = NETWORK_WINDOW_SIZE)
     var shown by remember { mutableStateOf(!motion) }
-    val title = networkWindowTitle(view, deviceName)
+    val title = networkWindowTitle(view, deviceName, controller.mode == CaptureMode.All)
     val gone by rememberUpdatedState(onGone)
     LocalNucleusApplicationScope.current.AppWindow(
         onCloseRequest = { controller.closeWindow(view.id) },

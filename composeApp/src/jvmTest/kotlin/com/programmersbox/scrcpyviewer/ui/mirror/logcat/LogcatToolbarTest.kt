@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.InternalComposeUiApi
@@ -77,15 +78,18 @@ class LogcatToolbarTest {
     private val controller = LogcatController(source, scope, { toasts += it }, io = EmptyCoroutineContext)
     private var colors: ColorScheme? = null
     private val awtSource = Canvas()
+    private val wrapState = MemoryLogcatWrap()
 
     private var tokens: StyleTokens? = null
 
     private fun scene(motion: Boolean = true, isMac: Boolean = true, style: ThemeStyle = ThemeStyle.Material): SceneDriver = SceneDriver(
         ImageComposeScene(640, 600, Density(1f)) {
-            ScrcpyViewerTheme(AppTheme(mode = ThemeMode.Light, style = style)) {
-                colors = MaterialTheme.colorScheme
-                tokens = LocalStyleTokens.current
-                Surface(Modifier.fillMaxSize()) { LogcatTab(controller, 640.dp, motion = motion, isMac = isMac) }
+            CompositionLocalProvider(LocalLogcatWrap provides wrapState) {
+                ScrcpyViewerTheme(AppTheme(mode = ThemeMode.Light, style = style)) {
+                    colors = MaterialTheme.colorScheme
+                    tokens = LocalStyleTokens.current
+                    Surface(Modifier.fillMaxSize()) { LogcatTab(controller, 640.dp, motion = motion, isMac = isMac) }
+                }
             }
         },
     ).also { it.frames(5) }
@@ -433,7 +437,7 @@ class LogcatToolbarTest {
             assertTrue("Cleared. Older lines stay on the device buffer." in toasts)
 
             click(checkNotNull(described("Soft wrap")))
-            assertTrue(controller.wrap)
+            assertTrue(wrapState.wrap)
             click(checkNotNull(described("Compact view")))
             assertTrue(controller.compact)
         }

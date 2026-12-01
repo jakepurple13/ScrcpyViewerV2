@@ -59,10 +59,10 @@ class NetworkWindowTest {
         val one = r.controller.popOut()
         val two = r.controller.popOut()
         two.app = NOTES
-        one.filter = NetFilter.Errors
+        one.kinds = setOf(KindChip.Errors)
         one.selected = 5
         two.paused = true
-        assertEquals(NetFilter.All, two.filter)
+        assertEquals(setOf(KindChip.All), two.kinds)
         assertNull(two.selected)
         assertFalse(one.paused)
     }
@@ -79,14 +79,14 @@ class NetworkWindowTest {
     fun `Put back moves that window's view into the sheet and closes the window`() = withRig(NetRig(apps = listOf(NOTES, CHROME, MAPS)).watching()) { r ->
         val one = r.controller.popOut()
         val two = r.controller.popOut()
-        one.filter = NetFilter.Errors
+        one.kinds = setOf(KindChip.Errors)
         r.controller.dock(two.id)
         r.advance()
         assertFalse(r.controller.sheetAway)
         assertEquals(MAPS, r.controller.sheet.app)
         assertEquals(listOf(one.id), r.controller.windows.map { it.id })
         assertEquals(NOTES, one.app, "the other window keeps its view")
-        assertEquals(NetFilter.Errors, one.filter)
+        assertEquals(setOf(KindChip.Errors), one.kinds)
         assertEquals(setOf(NOTES.packageName, MAPS.packageName), r.controller.watched())
     }
 

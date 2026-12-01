@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.capture
 
+import com.programmersbox.scrcpyviewer.capture.protocol.UidReason
 import java.io.IOException
 import java.net.Socket
 import java.net.SocketTimeoutException
@@ -26,8 +27,17 @@ internal class HttpSession(
     private val clientIn: CaptureInput,
     private val clientOut: CountingOutputStream,
     private val fixed: Target?,
+    /** The full-tunnel flow's attribution, recorded on every exchange. */
+    private val reason: UidReason? = null,
+    /** An origin connection to [fixed] made before the first request (a full-tunnel flow connects before sniffing). */
+    initial: Upstream? = null,
+    /** See [Exchange.anyApp]. */
+    private val anyApp: Boolean = false,
 ) {
-    private var upstream: Upstream? = null
+    private var upstream: Upstream? = initial
+
+    /** True until [initial] carried its first request: it is new, not a kept-alive connection the origin may drop. */
+    private var initialUnused = initial != null
 
     /**
      * True when the app closed or reset the connection before sending a single request byte (not on an idle
@@ -113,7 +123,7 @@ internal class HttpSession(
             writeStatus(clientOut, "400 Bad Request")
             return false
         }
-        val rec = proxy.newRecorder(uid, method, route.url, route.host, Kind.Http)
+        val rec = proxy.newRecorder(uid, method, route.url, route.host, Kind.Http, reason, anyApp)
         val requestFraming = try {
             framingFor(head, isResponse = false, requestMethod = null)
         } catch (_: IOException) {
@@ -130,7 +140,9 @@ internal class HttpSession(
         }
 
         val kept = upstream?.takeIf { it.target == route.target && !it.socket.isClosed }
-        var reused = kept != null
+        var reused = kept != null && !initialUnused
+        if (kept != null && initialUnused) connected(kept)
+        initialUnused = false
         var up: Upstream = kept ?: run {
             upstream?.close()
             upstream = null
@@ -287,10 +299,18 @@ internal class HttpSession(
         val extensions = response.header("Sec-WebSocket-Extensions").orEmpty()
         val deflate = extensions.contains("permessage-deflate", ignoreCase = true)
         val clock = System::currentTimeMillis
+        // MQTT over websocket (`mqtt`, or `mqttv3.1` for 3.1): binary message payloads are MQTT packets.
+        val mqtt = if (websocket && response.header("Sec-WebSocket-Protocol")?.trim()?.startsWith("mqtt", ignoreCase = true) == true) {
+            mqttTaps(rec)
+        } else {
+            null
+        }
         val outTap = if (websocket) {
             WsTap(
                 outgoing = true, clock = clock,
                 noContextTakeover = deflate && extensions.contains("client_no_context_takeover", ignoreCase = true),
+                onBinary = mqtt?.let { it::feedUp },
+                onBinaryBroken = mqtt?.let { it::breakUp },
                 onMessage = rec::addMessage,
             )
         } else {
@@ -300,6 +320,8 @@ internal class HttpSession(
             WsTap(
                 outgoing = false, clock = clock,
                 noContextTakeover = deflate && extensions.contains("server_no_context_takeover", ignoreCase = true),
+                onBinary = mqtt?.let { it::feedDown },
+                onBinaryBroken = mqtt?.let { it::breakDown },
                 onMessage = rec::addMessage,
             )
         } else {

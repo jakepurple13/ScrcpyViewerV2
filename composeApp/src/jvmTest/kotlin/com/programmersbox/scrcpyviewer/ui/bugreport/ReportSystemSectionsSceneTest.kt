@@ -36,20 +36,29 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.ThermalSensor
 import com.programmersbox.scrcpyviewer.bugreport.sections.WakeLock
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.AppsPartialNote
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.AppFilter
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.appFilterTag
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.AppsScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.BatteryChartTag
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.BatteryScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.HeatBarTag
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.HeatScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.KeptAwakeScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.KernelLogScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.MemoryScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.NetworkScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.StorageScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.formatKb
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.recentEvents
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.rememberBarGrowth
 import androidx.compose.runtime.State
+import androidx.compose.material3.MaterialTheme
+import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatWrap
+import com.programmersbox.scrcpyviewer.ui.mirror.logcat.MemoryLogcatWrap
+import com.programmersbox.scrcpyviewer.ui.mirror.logcat.WithLogcatWrap
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.onEdt
+import com.programmersbox.scrcpyviewer.ui.theme.FilterChipCheckTag
 import com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme
 import com.programmersbox.scrcpyviewer.ui.theme.ThemeMode
 import kotlin.test.Test
@@ -76,7 +85,8 @@ class ReportSystemSectionsSceneTest {
     private val battery = BatteryData(
         history = listOf(
             BatteryLevelPoint(start, 80, charging = true),
-            BatteryLevelPoint(start + hour, 100, charging = true),
+            // The unplug reading is on battery, as readBattery gives it (charging is read before the level).
+            BatteryLevelPoint(start + hour, 100, charging = false),
             BatteryLevelPoint(start + 2 * hour, 93, charging = false),
             BatteryLevelPoint(start + 4 * hour, 70, charging = false),
             BatteryLevelPoint(start + 5 * hour, 62, charging = false),
@@ -122,7 +132,12 @@ class ReportSystemSectionsSceneTest {
         "<3>[ 9840.77] wlan: [E] hdd_tx_timeout: TX timeout, resetting queue",
     )
 
-    private fun scene(width: Int, body: @Composable () -> Unit, block: SceneDriver.() -> Unit) = onEdt {
+    private fun scene(
+        width: Int,
+        body: @Composable () -> Unit,
+        wrap: LogcatWrap = MemoryLogcatWrap(),
+        block: SceneDriver.() -> Unit,
+    ) = onEdt {
         val d = SceneDriver(ImageComposeScene(width, 700, Density(1f)) {
             ScrcpyViewerTheme(ThemeMode.Light) {
                 CompositionLocalProvider(LocalReduceMotion provides true) {
@@ -133,13 +148,13 @@ class ReportSystemSectionsSceneTest {
                                 fileName = "bugreport.zip",
                                 selected = ReportSection.Battery,
                                 onSelect = {},
-                                crashBadge = 0,
+                                badges = emptyMap(),
                                 counts = emptyMap(),
                                 search = "",
                                 onSearch = {},
                                 onEnter = {},
                                 menu = emptyList(),
-                            ) { body() }
+                            ) { WithLogcatWrap(wrap) { body() } }
                         }
                     }
                 }
@@ -226,6 +241,78 @@ class ReportSystemSectionsSceneTest {
     }
 
     @Test
+    fun appChipsFilter() {
+        for (w in widths) scene(w, { AppsScreen(apps, search = "") }) {
+            assertTrue(text("All 2").isNotEmpty(), "$w: All chip")
+            assertTrue(text("System 1").isNotEmpty(), "$w: System chip")
+            assertTrue(text("Debuggable 1").isNotEmpty(), "$w: Debuggable chip")
+            assertTrue(text("com.google.android.gms").isNotEmpty(), "$w: system app listed under All")
+            val chip = text("You installed 1").singleOrNull()
+            assertTrue(chip != null, "$w: You installed chip")
+            val tagged = nodes().single { it.config.getOrNull(SemanticsProperties.TestTag) == appFilterTag(AppFilter.User) }
+            tagged.config[SemanticsActions.OnClick].action!!.invoke()
+            frames(60)
+            assertTrue(text("com.google.android.gms").isEmpty(), "$w: the system app is hidden")
+            assertTrue(text("com.example.shop").isNotEmpty(), "$w: your app stays")
+            assertTrue(text("S").isNotEmpty(), "$w: the letter tile")
+            assertTextsFit(w, "app chips")
+        }
+    }
+
+    @Test
+    fun appChipsAreTheThemesChips() {
+        // The theme's FilterChip (the one that follows Glass, Soft and Retro) marks the selected chip with its check.
+        scene(1000, { AppsScreen(apps, search = "") }) {
+            assertEquals(1, nodes().count { it.config.getOrNull(SemanticsProperties.TestTag) == FilterChipCheckTag }, "one check, on All")
+        }
+    }
+
+    @Test
+    fun debuggableChipHidesAtZero() {
+        val none = apps.map { it.copy(debuggable = false) }
+        for (w in widths) scene(w, { AppsScreen(none, search = "") }) {
+            assertTrue(text("All 2").isNotEmpty(), "$w: All chip")
+            assertTrue(nodes().none { it.config.getOrNull(SemanticsProperties.TestTag) == appFilterTag(AppFilter.Debuggable) }, "$w: no Debuggable chip")
+        }
+    }
+
+    @Test
+    fun batteryTilesShow() {
+        val full = battery.copy(maxTempC = 31.2, screenOnMillis = 90 * 60_000L)
+        val taken = start + 5 * hour
+        for (w in widths) scene(w, { BatteryScreen(full, takenAtMillis = taken) }) {
+            val on = text("On battery").single().bounds()
+            val drain = text("Average drain").single().bounds()
+            val hot = text("Hottest").single().bounds()
+            val screen = text("Screen on").single().bounds()
+            assertTrue(text("4 h 0 m").isNotEmpty(), "$w: time on battery")
+            assertTrue(text("31.2 °C").isNotEmpty(), "$w: hottest")
+            assertTrue(text("1 h 30 m").isNotEmpty(), "$w: screen on")
+            assertTrue(text("9.5 %/h").isNotEmpty(), "$w: drain")
+            if (w <= 520) {
+                assertEquals(on.top, drain.top, 0.5f, "$w: first row")
+                assertEquals(hot.top, screen.top, 0.5f, "$w: second row")
+                assertTrue(hot.top > on.top, "$w: 2 x 2")
+            } else if (w == 1000) {
+                // At 700 the sidebar leaves the content under 520 dp, so the tiles are still 2 x 2 there.
+                assertEquals(on.top, hot.top, 0.5f, "$w: one row")
+                assertEquals(on.top, screen.top, 0.5f, "$w: one row")
+            }
+            assertTrue(on.right <= w + 0.5f && screen.right <= w + 0.5f, "$w: inside the window")
+            assertTextsFit(w, "battery tiles")
+        }
+    }
+
+    @Test
+    fun batteryTilesShowADashForMissingValues() {
+        val bare = BatteryData(emptyList(), null, emptyList())
+        for (w in widths) scene(w, { BatteryScreen(bare) }) {
+            assertTrue(text("Hottest").isNotEmpty(), "$w: Hottest tile")
+            assertEquals(4, text("—").size, "$w: every missing value is a dash")
+        }
+    }
+
+    @Test
     fun barsStackTheirLabelOnlyWhenNarrow() {
         for (w in widths) scene(w, { MemoryScreen(memory) }) {
             val label = text("system_server").single().bounds()
@@ -237,6 +324,24 @@ class ReportSystemSectionsSceneTest {
             }
             assertTrue(text("Apps closed for memory").isNotEmpty(), "$w: the kills")
             assertTextsFit(w, "memory")
+        }
+    }
+
+    @Test
+    fun ramBarShowsLegend() {
+        val withBreakdown = memory.copy(usedKb = 1_522_294, cachedKb = 1_392_872, freeOnlyKb = 52_056)
+        for (w in widths) scene(w, { MemoryScreen(withBreakdown) }) {
+            assertTrue(text("Used ${formatKb(1_522_294)}").isNotEmpty(), "$w: used legend")
+            assertTrue(text("Cached ${formatKb(1_392_872)}").isNotEmpty(), "$w: cached legend")
+            assertTrue(text("Free ${formatKb(52_056)}").isNotEmpty(), "$w: free legend")
+            assertTextsFit(w, "memory ram bar")
+        }
+    }
+
+    @Test
+    fun ramBarHiddenWithoutBreakdown() {
+        for (w in widths) scene(w, { MemoryScreen(memory) }) {
+            assertTrue(text("Used ${formatKb(1_522_294)}").isEmpty(), "$w: no legend")
         }
     }
 
@@ -279,6 +384,87 @@ class ReportSystemSectionsSceneTest {
     }
 
     @Test
+    fun networkTimelineDots() {
+        for (w in listOf(360, 1000)) scene(w, { NetworkScreen(network) }) {
+            val time = text("11:19:00").firstOrNull()
+            assertTrue(time != null, "$w: a time")
+            val event = text("event number 79").single()
+            for (n in listOf(time, event)) {
+                val b = n.bounds()
+                assertTrue(b.left >= -0.5f && b.right <= w + 0.5f, "$w: inside the window ($b)")
+            }
+            assertTrue(event.bounds().left > time.bounds().right, "$w: text after the time")
+        }
+    }
+
+    @Test
+    fun networkDayDividersSeparateDays() {
+        val two = NetworkData(
+            current = null, privateDns = null,
+            events = listOf(
+                "11-29 23:58:00" to "alpha old day",
+                "11-30 00:02:00" to "bravo new day",
+                "11-30 09:00:00" to "charlie new day",
+                "oddtime" to "delta unparsed",
+            ),
+            dataUse = emptyList(),
+        )
+        for (w in listOf(360, 1000)) scene(w, { NetworkScreen(two) }) {
+            // Newest first: delta (unparsed), charlie (first of Nov 30), bravo, alpha (first of Nov 29).
+            val nov30 = text("Nov 30").single().bounds()
+            val nov29 = text("Nov 29").single().bounds()
+            fun top(label: String) = text(label).single().bounds().top
+            assertTrue(nov30.top > top("delta unparsed"), "$w: Nov 30 below the unparsed row")
+            assertTrue(nov30.bottom <= top("charlie new day") + 1f, "$w: Nov 30 above charlie")
+            assertTrue(nov29.top > top("bravo new day"), "$w: Nov 29 below bravo")
+            assertTrue(nov29.bottom <= top("alpha old day") + 1f, "$w: Nov 29 above alpha")
+            assertTrue(text("oddtime").isNotEmpty(), "$w: the raw time of an unparsed event")
+            for (n in nodes()) {
+                val b = n.bounds()
+                if (n.texts().isEmpty() || b.top > 700) continue
+                assertTrue(b.left >= -0.5f && b.right <= w + 0.5f, "$w: ${n.texts()} inside the window ($b)")
+            }
+        }
+    }
+
+    @Test
+    fun kernelWrapButton() {
+        val long = "<6>[ 1.0] " + "x".repeat(400)
+        val wrap = MemoryLogcatWrap()
+        scene(520, { KernelLogScreen(listOf(long), search = "") }, wrap) {
+            fun button() = nodes().filter { n ->
+                n.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Soft wrap") == true
+            }
+            assertEquals(1, button().size, "the button is in the title row")
+            val title = text("Kernel log").first().bounds()
+            assertTrue(button().single().bounds().top < title.bottom + 4f, "in the title row")
+            val off = text(long).single().layout().lineCount
+            assertEquals(1, off, "without wrap a long line stays on one line")
+            wrap.toggle()
+            frames(60)
+            assertTrue(text(long).single().layout().lineCount > 1, "with wrap it wraps")
+        }
+    }
+
+    @Test
+    fun kernelErrorLineColored() {
+        var error = androidx.compose.ui.graphics.Color.Unspecified
+        var warn = androidx.compose.ui.graphics.Color.Unspecified
+        var onSurface = androidx.compose.ui.graphics.Color.Unspecified
+        val lines = listOf("<3>[ 1.0] bad", "<4>[ 2.0] hmm", "<6>[ 3.0] fine")
+        scene(520, {
+            error = MaterialTheme.colorScheme.error
+            warn = com.programmersbox.scrcpyviewer.ui.theme.warnColor()
+            onSurface = MaterialTheme.colorScheme.onSurface
+            KernelLogScreen(lines, search = "")
+        }) {
+            assertEquals(error, text(lines[0]).single().layout().layoutInput.style.color, "priority 3 is the error color")
+            assertEquals(warn, text(lines[1]).single().layout().layoutInput.style.color, "priority 4 is the warn color")
+            assertEquals(onSurface, text(lines[2]).single().layout().layoutInput.style.color, "others stay plain")
+        }
+    }
+
+    @Test
     fun storageHeatAndKernelLogFitEveryWidth() {
         for (w in widths) {
             scene(w, { StorageScreen(storage) }) {
@@ -293,6 +479,25 @@ class ReportSystemSectionsSceneTest {
             scene(w, { KernelLogScreen(kernel, search = "") }) {
                 assertTrue(text(kernel[1]).isNotEmpty(), "$w: a kernel line")
             }
+        }
+    }
+
+    @Test
+    fun heatRowsShowBars() {
+        for (w in listOf(360, 520, 700, 1000)) scene(w, { HeatScreen(heat) }) {
+            assertTrue(text("CPU").isNotEmpty() && text("41.2 °C").isNotEmpty(), "$w: name and value")
+            val bars = nodes().filter { it.config.getOrNull(SemanticsProperties.TestTag) == HeatBarTag }
+            assertEquals(heat.sensors.size, bars.size, "$w: one bar per sensor")
+            for (b in bars) {
+                val r = b.bounds()
+                assertTrue(r.left >= 0f && r.right <= w + 0.5f && r.width >= 40f, "$w: bar inside the window ($r)")
+            }
+            // Wide, the bar sits inline beside the name; narrow, it drops under the name.
+            val name = text("CPU").single().bounds()
+            val first = bars.minBy { it.bounds().top }.bounds()
+            if (w >= 700) assertTrue(first.top < name.bottom, "$w: bar inline ($first, name $name)")
+            if (w == 360) assertTrue(first.top >= name.bottom, "$w: bar under the name ($first, name $name)")
+            assertTextsFit(w, "heat bars")
         }
     }
 

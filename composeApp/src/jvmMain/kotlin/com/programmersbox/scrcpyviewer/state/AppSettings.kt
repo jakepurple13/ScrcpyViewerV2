@@ -46,6 +46,10 @@ data class Settings(
     val networkWidth: Int = 560,
     /** The Network tab's "Start watching when I open this tab" switch. Off by default: nothing captures unasked. */
     val autoStartNetwork: Boolean = false,
+    /** Network capture's "Block QUIC": apps fall back to HTTPS, which can be read. Applies from the next Start. */
+    val blockQuic: Boolean = true,
+    /** "Let emulator apps reach this computer": 10.0.2.2 reaches loopback on emulators. Off by default. */
+    val emulatorHostAccess: Boolean = false,
     /** How the Files tab sorts a folder: "name", "size" or "mtime". A string so an unknown value never corrupts the file. */
     val filesSort: String = "name",
     /** Whether the Files tab sorts descending. */
@@ -102,6 +106,8 @@ data class Settings(
     val privacyPromptSeen: Boolean = false,
     /** Bug report files opened last (absolute paths), newest first, at most 10. */
     val recentBugReports: List<String> = emptyList(),
+    /** Soft wrap for log lines: shared by the live Logcat tab, a bug report's Logcat and its Kernel log. */
+    val logcatWrap: Boolean = false,
 )
 
 /** One AVD's launcher options. [lastBootMillis] is how long its last successful boot took (the progress estimate). */
