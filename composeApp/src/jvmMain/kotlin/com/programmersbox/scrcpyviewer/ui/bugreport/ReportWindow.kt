@@ -128,6 +128,7 @@ import org.koin.compose.koinInject
 import java.io.IOException
 import java.nio.file.Files
 import java.time.LocalDateTime
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -396,20 +397,23 @@ private fun ReadySection(
         }
         ReportSection.Battery, ReportSection.Memory, ReportSection.KeptAwake, ReportSection.Apps,
         ReportSection.Network, ReportSection.Storage, ReportSection.Heat, ReportSection.KernelLog,
-        -> SystemSection(section, vm)
+        -> SystemSection(section, vm, state.file.header.takenAt)
     }
 }
 
 /** One of the system sections: a spinner while it first parses, then its screen ("Not in this report" without data). */
 @Suppress("UNCHECKED_CAST")
 @Composable
-private fun SystemSection(section: ReportSection, vm: ReportViewModel) {
+private fun SystemSection(section: ReportSection, vm: ReportViewModel, takenAt: LocalDateTime?) {
     val sectionState by remember(section) { vm.section(section) }.collectAsState()
     val state = sectionState
     if (state is SectionState.Loading) return SectionPlaceholder(section, state)
     val data = (state as? SectionState.Ready<*>)?.data
     when (section) {
-        ReportSection.Battery -> BatteryScreen(data as? BatteryData)
+        ReportSection.Battery -> BatteryScreen(
+            data as? BatteryData,
+            takenAtMillis = remember(takenAt) { takenAt?.atZone(ZoneId.systemDefault())?.toInstant()?.toEpochMilli() },
+        )
         ReportSection.Memory -> MemoryScreen(data as? MemoryData)
         ReportSection.KeptAwake -> KeptAwakeScreen(data as? KeptAwakeData)
         ReportSection.Apps -> AppsScreen(data as? List<AppInfo>, vm.search)

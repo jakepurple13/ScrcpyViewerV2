@@ -4,6 +4,8 @@ import com.programmersbox.scrcpyviewer.bugreport.BugReportFile
 import com.programmersbox.scrcpyviewer.bugreport.ReportLog
 import com.programmersbox.scrcpyviewer.bugreport.bugReportFixture
 import com.programmersbox.scrcpyviewer.bugreport.writeFixtureZip
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.AppFilter
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.matches
 import kotlinx.coroutines.test.runTest
 import java.nio.file.Path
 import java.time.LocalDateTime
@@ -52,6 +54,121 @@ class BatteryMemoryAwakeTest {
             assertEquals(base + (2 * 3600 + 30 * 60) * 1000L, last.atMillis)
             assertEquals(base + 3600_000L, b.unpluggedAtMillis)
         }
+    }
+
+    private fun batteryHistory(vararg lines: String) = service(
+        "batterystats",
+        "Battery History (12% used, 3456 used of 4096KB, 100 strings using 5KB):\n" +
+            "    0 (2) RESET:TIME: 2026-11-30-08-00-00\n" + lines.joinToString("\n") { "   $it" } + "\n",
+    )
+
+    @Test
+    fun hottestTemperatureIsTheHighestTempInTenthsOfDegrees() = runTest {
+        val text = batteryHistory(
+            "+17m08s003ms (3) 100 a4001a18 temp=252 volt=4274",
+            "+30m0s0ms (3) 099 a4001a18 temp=312 volt=4270",
+            "+40m0s0ms (3) 098 a4001a18 temp=280 volt=4260",
+        )
+        BugReportFile.open(zip(wrap(text)), cache).use { f ->
+            assertEquals(31.2, assertNotNull(readBattery(f)).maxTempC)
+        }
+    }
+
+    @Test
+    fun noTempInTheHistoryLeavesHottestAndScreenNull() = runTest {
+        val text = batteryHistory("+10m0s0ms (3) 100 a4001a18 volt=4274", "+40m0s0ms (3) 099 a4001a18 volt=4270")
+        BugReportFile.open(zip(wrap(text)), cache).use { f ->
+            val b = assertNotNull(readBattery(f))
+            assertNull(b.maxTempC)
+            assertNull(b.screenOnMillis)
+        }
+    }
+
+    @Test
+    fun screenOnMillisAddsUpPlusAndMinusScreenStretches() = runTest {
+        val text = batteryHistory(
+            "+5m0s0ms (3) 100 a4001a18 temp=252",
+            "+10m0s0ms (3) 100 a4001a18 +screen",
+            "+40m0s0ms (3) 099 a4001a18 -screen",
+        )
+        BugReportFile.open(zip(wrap(text)), cache).use { f ->
+            assertEquals(1_800_000L, assertNotNull(readBattery(f)).screenOnMillis)
+        }
+    }
+
+    @Test
+    fun aScreenStretchWithoutAnEndRunsToTheLastHistoryTime() = runTest {
+        val text = batteryHistory(
+            "+10m0s0ms (3) 100 a4001a18 +screen",
+            "+25m0s0ms (3) 099 a4001a18 temp=250",
+        )
+        BugReportFile.open(zip(wrap(text)), cache).use { f ->
+            assertEquals(15 * 60_000L, assertNotNull(readBattery(f)).screenOnMillis)
+        }
+    }
+
+    @Test
+    fun screenOnCountsOnlyTimeAfterUnplugging() = runTest {
+        val text = batteryHistory(
+            "+0m0s0ms (3) 100 status=charging plug=ac +screen",
+            "+20m0s0ms (3) 100 status=discharging plug=none",
+            "+50m0s0ms (3) 099 -screen",
+        )
+        BugReportFile.open(zip(wrap(text)), cache).use { f ->
+            assertEquals(30 * 60_000L, assertNotNull(readBattery(f)).screenOnMillis)
+        }
+    }
+
+    private val t0 = 1_764_489_600_000L
+
+    @Test
+    fun drainPerHourIsPercentLostOverTimeOnBattery() {
+        val data = BatteryData(
+            history = listOf(
+                BatteryLevelPoint(t0 - 3_600_000L, 100, charging = true),
+                BatteryLevelPoint(t0, 100, charging = false),
+                BatteryLevelPoint(t0 + 2 * 3_600_000L, 90, charging = false),
+            ),
+            unpluggedAtMillis = t0, use = emptyList(),
+        )
+        val s = batterySummary(data, t0 + 2 * 3_600_000L)
+        assertEquals(2 * 3_600_000L, s.onBatteryMillis)
+        assertEquals(5.0, assertNotNull(s.drainPerHour), 0.001)
+    }
+
+    @Test
+    fun drainIsNullUnderFifteenMinutesOnBattery() {
+        val data = BatteryData(
+            history = listOf(
+                BatteryLevelPoint(t0, 100, charging = false),
+                BatteryLevelPoint(t0 + 10 * 60_000L, 99, charging = false),
+            ),
+            unpluggedAtMillis = t0, use = emptyList(),
+        )
+        val s = batterySummary(data, t0 + 10 * 60_000L)
+        assertEquals(10 * 60_000L, s.onBatteryMillis)
+        assertNull(s.drainPerHour)
+    }
+
+    @Test
+    fun summaryIsNullWhereTheReportHasNoUnplugTime() {
+        val s = batterySummary(BatteryData(emptyList(), null, emptyList(), maxTempC = 30.5), t0)
+        assertNull(s.onBatteryMillis)
+        assertNull(s.drainPerHour)
+        assertEquals(30.5, s.maxTempC)
+        assertNull(s.screenOnMillis)
+    }
+
+    @Test
+    fun appFilterMatchesByTheKnownFlags() {
+        fun app(system: Boolean?, debuggable: Boolean? = null) = AppInfo("a.b", null, null, null, null, debuggable, system)
+        assertEquals(false, app(system = null).matches(AppFilter.User))
+        assertEquals(false, app(system = null).matches(AppFilter.System))
+        assertEquals(true, app(system = false).matches(AppFilter.User))
+        assertEquals(true, app(system = true).matches(AppFilter.System))
+        assertEquals(true, app(system = false, debuggable = true).matches(AppFilter.Debuggable))
+        assertEquals(false, app(system = false, debuggable = null).matches(AppFilter.Debuggable))
+        assertEquals(true, app(system = null).matches(AppFilter.All))
     }
 
     @Test

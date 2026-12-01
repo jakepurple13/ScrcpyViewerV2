@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
@@ -14,6 +15,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.layout.LookaheadScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -32,6 +35,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.programmersbox.scrcpyviewer.bugreport.sections.BatteryData
 import com.programmersbox.scrcpyviewer.bugreport.sections.BatteryLevelPoint
+import com.programmersbox.scrcpyviewer.bugreport.sections.BatterySummary
+import com.programmersbox.scrcpyviewer.bugreport.sections.batterySummary
+import com.programmersbox.scrcpyviewer.ui.common.LayoutFlips
 import java.util.Locale
 
 /** The battery level chart's test tag. */
@@ -40,18 +46,32 @@ const val BatteryChartTag = "batteryChart"
 /** How many app rows "Use since unplugged" shows. */
 private const val UseShown = 20
 
+/** Shown in a tile whose value the report doesn't have. */
+private const val NoValue = "—"
+
+/** Under this much content width the four tiles sit two by two. */
+private const val TilesTwoByTwoDp = 520
+
+private fun tileColumns(width: Int, density: Float) = if (width < TilesTwoByTwoDp * density) 2 else 4
+
+private fun tileShape(width: Int, density: Float): Any = tileColumns(width, density)
+
 /**
- * The report's battery: a level chart (charging shaded) and "Use since unplugged" bars, each app's share of the
- * per-app total. [data] null: "Not in this report".
+ * The report's battery: four summary tiles (time on battery, average drain, hottest, screen on), a level chart
+ * (charging shaded) and "Use since unplugged" bars, each app's share of the per-app total. [takenAtMillis] is when
+ * the report was taken, the end of the time on battery. [data] null: "Not in this report".
  */
 @Composable
-fun BatteryScreen(data: BatteryData?, modifier: Modifier = Modifier) {
+fun BatteryScreen(data: BatteryData?, modifier: Modifier = Modifier, takenAtMillis: Long? = null) {
     if (data == null) return NotInReportScreen("Battery", modifier)
     val grow = rememberBarGrowth()
     val sub = data.unpluggedAtMillis?.let { "Since unplugged at ${clockMinute(it)}" } ?: "From dumpsys batterystats"
     val use = data.use.take(UseShown)
     val most = use.maxOfOrNull { it.percent }?.takeIf { it > 0 } ?: 1.0
+    val summary = remember(data, takenAtMillis) { batterySummary(data, takenAtMillis) }
+    val flips = remember { LayoutFlips() }
     SectionList("Battery", sub, modifier) { stacked ->
+        item(key = "tiles") { LookaheadScope { SummaryTiles(summary, flips) } }
         item(key = "chart") {
             if (data.history.isEmpty()) EmptyLine("No level history in this report") else BatteryChart(data.history)
         }
@@ -70,6 +90,30 @@ fun BatteryScreen(data: BatteryData?, modifier: Modifier = Modifier) {
         itemsIndexed(use, key = { i, _ -> "use:$i" }) { _, u ->
             LabeledBar(u.name, percent(u.percent), (u.percent / most).toFloat(), stacked, growth = grow)
         }
+    }
+}
+
+@Composable
+private fun LookaheadScope.SummaryTiles(summary: BatterySummary, flips: LayoutFlips) {
+    val tiles = listOf(
+        "On battery" to summary.onBatteryMillis?.let(::formatDuration),
+        "Average drain" to summary.drainPerHour?.let { String.format(Locale.US, "%.1f %%/h", it) },
+        "Hottest" to summary.maxTempC?.let { String.format(Locale.US, "%.1f °C", it) },
+        "Screen on" to summary.screenOnMillis?.let(::formatDuration),
+    )
+    ReflowGrid(tiles.size, flips, ::tileColumns, ::tileShape, Modifier.fillMaxWidth()) { i, m ->
+        SummaryTile(tiles[i].first, tiles[i].second, m)
+    }
+}
+
+@Composable
+private fun SummaryTile(label: String, value: String?, modifier: Modifier) {
+    Column(
+        modifier.background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(10.dp)).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(value ?: NoValue, style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
