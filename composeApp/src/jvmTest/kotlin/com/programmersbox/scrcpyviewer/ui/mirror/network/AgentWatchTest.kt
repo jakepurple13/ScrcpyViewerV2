@@ -245,10 +245,10 @@ class AgentWatchTest {
         r.capture.onExchange(exchange(2, 10_002))
         r.capture.onExchange(exchange(3, 10_002))
         flush()
-        assertEquals(2, r.controller.clearAgentRows("claude"))
+        assertEquals(2, r.controller.clearAgentRows("claude").removed)
         assertEquals(listOf(1L), r.controller.sheet.appRows.map { it.id })
         assertNull(r.controller.exchange(2))
-        assertEquals(0, r.controller.clearAgentRows("nobody"))
+        assertEquals(0, r.controller.clearAgentRows("nobody").removed)
     }
 
     @Test
@@ -264,7 +264,7 @@ class AgentWatchTest {
         r.capture.onExchange(exchange(2, 10_002))
         r.capture.onExchange(exchange(3, 10_003))
         flush()
-        assertEquals(2, r.controller.clearAgentRows("claude"))
+        assertEquals(2, r.controller.clearAgentRows("claude").removed)
         assertEquals(listOf(1L), r.controller.sheet.appRows.map { it.id })
     }
 
@@ -325,7 +325,7 @@ class AgentWatchTest {
         r.controller.requestMode(CaptureMode.Picked)
         r.capture.onExchange(exchange(2, 10_001))
         flush()
-        assertEquals(1, r.controller.clearAgentRows("claude"))
+        assertEquals(1, r.controller.clearAgentRows("claude").removed)
         assertNull(r.controller.exchange(1))
         assertEquals(listOf(2L), r.controller.sheet.appRows.map { it.id })
     }

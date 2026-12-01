@@ -1,0 +1,462 @@
+package com.programmersbox.scrcpyviewer.agent
+
+import com.programmersbox.scrcpyviewer.adb.Device
+import com.programmersbox.scrcpyviewer.adb.DeviceInfo
+import com.programmersbox.scrcpyviewer.adb.DeviceState
+import com.programmersbox.scrcpyviewer.capture.BodyTap
+import com.programmersbox.scrcpyviewer.capture.CompanionStatus
+import com.programmersbox.scrcpyviewer.capture.Exchange
+import com.programmersbox.scrcpyviewer.capture.protocol.CaptureMode
+import com.programmersbox.scrcpyviewer.telemetry.FakeTelemetry
+import com.programmersbox.scrcpyviewer.ui.mirror.network.CaptureRegistry
+import com.programmersbox.scrcpyviewer.ui.mirror.network.FakeCapture
+import com.programmersbox.scrcpyviewer.ui.mirror.network.FakeInstaller
+import com.programmersbox.scrcpyviewer.ui.mirror.network.FakeProbe
+import com.programmersbox.scrcpyviewer.ui.mirror.network.FakeSetup
+import com.programmersbox.scrcpyviewer.ui.mirror.network.NetConfirm
+import com.programmersbox.scrcpyviewer.ui.mirror.network.NetworkController
+import com.programmersbox.scrcpyviewer.ui.mirror.network.app
+import com.programmersbox.scrcpyviewer.ui.mirror.network.exchange
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.cio.CIO
+import io.ktor.client.plugins.sse.SSE
+import io.ktor.client.request.header
+import io.ktor.http.HttpHeaders
+import io.modelcontextprotocol.kotlin.sdk.client.Client
+import io.modelcontextprotocol.kotlin.sdk.client.StreamableHttpClientTransport
+import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequest
+import io.modelcontextprotocol.kotlin.sdk.types.CallToolRequestParams
+import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
+import io.modelcontextprotocol.kotlin.sdk.types.Implementation
+import io.modelcontextprotocol.kotlin.sdk.types.TextContent
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.LocalDateTime
+import java.util.concurrent.Executors
+import kotlin.io.path.readText
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * The MCP tools end to end (MCP agent access, task 5): an SDK client against [AgentServer] with the real tools over a
+ * fake capture. The controller lives on its own thread, as on the UI thread.
+ */
+class AgentToolsTest {
+    private val key = AccessKey.generate()
+    private val activity = AgentActivity()
+    private val cleanup = mutableListOf<suspend () -> Unit>()
+    private val executor = Executors.newSingleThreadExecutor { Thread(it, "fake-ui") }
+    private val ui = executor.asCoroutineDispatcher()
+    private val scope = CoroutineScope(SupervisorJob() + ui)
+    private val registry = CaptureRegistry(scope)
+    private val downloads: Path = Files.createTempDirectory("agent-har")
+
+    @Volatile
+    private var settings = AgentSettings(enabled = true, key = key)
+
+    private lateinit var controller: NetworkController
+    private lateinit var capture: FakeCapture
+    private val installer = FakeInstaller()
+    private val setup = FakeSetup()
+
+    private val phone = Device("serial", DeviceState.Device, "device", "SM_A156U1", "a15", 1, false, DeviceInfo("SM-A156U1", "14", 34))
+
+    @AfterTest
+    fun tearDown(): Unit = runBlocking {
+        cleanup.asReversed().forEach { runCatching { it() } }
+        scope.cancel()
+        executor.shutdownNow()
+        downloads.toFile().deleteRecursively()
+    }
+
+    private fun openWindow() = runBlocking {
+        withContext(ui) {
+            controller = NetworkController(
+                serial = "serial", installer = installer, setup = setup,
+                sessionFactory = { sink -> FakeCapture(sink).also { capture = it } }, probe = FakeProbe(),
+                apps = { listOf(app("com.a"), app("com.b")) }, parentScope = scope, registry = registry, notify = {},
+                telemetry = FakeTelemetry(), autoStart = false, saveAutoStart = {}, computerName = { "Studio" },
+                deviceName = { "Galaxy A15" },
+            )
+        }
+    }
+
+    private suspend fun startServer(): Int {
+        val captures = AgentCaptures(registry, { listOf(phone) }, { settings }, Dispatchers.IO)
+        val gate = PermissionGate({ settings }, registry)
+        val tools = AgentToolsImpl(
+            captures, gate, registry, { settings }, appVersion = "9.9.9", downloads = { downloads },
+            now = { LocalDateTime.of(2026, 12, 1, 10, 30, 5) },
+        )
+        val port = ServerSocket(0, 0, InetAddress.getLoopbackAddress()).use { it.localPort }
+        settings = settings.copy(port = port)
+        val flow = kotlinx.coroutines.flow.MutableStateFlow(settings)
+        val server = AgentServer(flow, tools, activity, appVersion = "9.9.9")
+        cleanup += { server.stop() }
+        server.start()
+        return assertIs<ServerState.Listening>(server.state.value).port
+    }
+
+    private suspend fun connect(port: Int, name: String): Client {
+        val http = HttpClient(CIO) { install(SSE) }
+        val client = Client(Implementation(name = name, version = "1.0"))
+        val transport = StreamableHttpClientTransport(http, "http://127.0.0.1:$port/mcp") {
+            header(HttpHeaders.Authorization, "Bearer $key")
+        }
+        cleanup += { runCatching { client.close() }; http.close() }
+        client.connect(transport)
+        return client
+    }
+
+    private suspend fun Client.call(name: String, vararg args: Pair<String, Any?>): CallToolResult {
+        val json = JsonObject(args.associate { (k, v) -> k to toJson(v) })
+        return callTool(CallToolRequest(CallToolRequestParams(name = name, arguments = json)))
+    }
+
+    private fun toJson(v: Any?): JsonElement = when (v) {
+        null -> kotlinx.serialization.json.JsonNull
+        is String -> JsonPrimitive(v)
+        is Number -> JsonPrimitive(v)
+        is Boolean -> JsonPrimitive(v)
+        is List<*> -> JsonArray(v.map(::toJson))
+        else -> error("unsupported $v")
+    }
+
+    private val CallToolResult.text: String get() = (content.single() as TextContent).text
+    private val CallToolResult.obj: JsonObject get() = Json.parseToJsonElement(text).jsonObject
+
+    private fun CallToolResult.ok(): CallToolResult = apply { assertTrue(isError != true, "expected success, got $text") }
+
+    private fun CallToolResult.error(): String {
+        assertEquals(true, isError, "expected an error, got $text")
+        return text
+    }
+
+    /** Polls [cond] (on the UI thread) until it holds; no fixed sleeps. */
+    private suspend fun until(cond: () -> Boolean) = withTimeout(10_000) {
+        while (!withContext(ui) { cond() }) delay(10)
+    }
+
+    private suspend fun <T> onUi(block: () -> T): T = withContext(ui) { block() }
+
+    private suspend fun feed(vararg es: Exchange) {
+        es.forEach(capture.onExchange)
+        until { es.all { controller.exchange(it.id) != null } }
+    }
+
+    private fun bg(): CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO).also { s -> cleanup += { s.cancel() } }
+
+    @Test
+    fun listsEveryToolWithASchema(): Unit = runBlocking {
+        openWindow()
+        val client = connect(startServer(), "claude-code")
+        val tools = client.listTools().tools
+        assertEquals(AgentToolsImpl.TOOL_NAMES.toSet(), tools.map { it.name }.toSet())
+        assertTrue(tools.all { !it.description.isNullOrBlank() })
+        val start = tools.first { it.name == "start_capture" }
+        assertTrue("apps" in start.inputSchema.properties!!.keys && "mode" in start.inputSchema.properties!!.keys)
+        assertTrue("Never install" in client.serverInstructions.orEmpty())
+    }
+
+    @Test
+    fun offRefusesEveryControlToolWithTheOffCopy(): Unit = runBlocking {
+        settings = settings.copy(control = AgentControl.Off, allApps = true)
+        openWindow()
+        val client = connect(startServer(), "claude-code")
+        val off = "The user turned off agent control in Scrcpy Vwr Settings › AI"
+        assertEquals(off, client.call("start_capture", "serial" to "serial", "apps" to listOf("com.a")).error())
+        assertEquals(off, client.call("stop_capture", "serial" to "serial").error())
+        assertEquals(off, client.call("set_apps", "serial" to "serial", "apps" to listOf("com.a")).error())
+        assertEquals(off, client.call("set_mode", "serial" to "serial", "mode" to "all").error())
+        assertEquals(off, client.call("set_mode", "serial" to "serial", "mode" to "picked").error())
+        // Reading still works.
+        client.call("capture_status", "serial" to "serial").ok()
+        assertTrue(onUi { controller.agentApps.value.isEmpty() })
+        val refused = activity.events.value.filter { it.refused }
+        assertTrue(refused.isNotEmpty() && refused.all { it.tool == "claude-code" })
+    }
+
+    @Test
+    fun askPromptsOnceThenLaterCallsGoThrough(): Unit = runBlocking {
+        openWindow()
+        val client = connect(startServer(), "claude-code")
+        val pending = bg().async { client.call("start_capture", "serial" to "serial", "apps" to listOf("com.a")) }
+        until { controller.confirm is NetConfirm.AgentControl }
+        assertEquals("Let Claude Code control capture?", onUi { controller.confirm?.title })
+        onUi { controller.allowAgentControl() }
+        val started = pending.await().ok().obj
+        assertEquals("Watching com.a on serial.", started["message"]!!.jsonPrimitive.content)
+        assertEquals(setOf("com.a"), onUi { controller.agentApps.value["claude-code"] })
+        until { controller.session is com.programmersbox.scrcpyviewer.capture.SessionState.Watching }
+
+        // No new prompt for the rest of the window's life.
+        client.call("set_apps", "serial" to "serial", "apps" to listOf("com.a", "com.b")).ok()
+        assertNull(onUi { controller.confirm })
+        assertEquals(setOf("com.a", "com.b"), onUi { controller.agentApps.value["claude-code"] })
+        // The user's views never changed.
+        assertNull(onUi { controller.sheet.app })
+    }
+
+    @Test
+    fun dontAllowRefusesAndASecondCallDoesNotAskAgain(): Unit = runBlocking {
+        openWindow()
+        val client = connect(startServer(), "claude-code")
+        val pending = bg().async { client.call("start_capture", "serial" to "serial", "apps" to listOf("com.a")) }
+        until { controller.confirm is NetConfirm.AgentControl }
+        onUi { controller.denyAgentControl() }
+        val first = pending.await().error()
+        assertTrue("didn't allow Claude Code" in first, first)
+        val second = client.call("start_capture", "serial" to "serial", "apps" to listOf("com.a")).error()
+        assertEquals(first, second)
+        assertNull(onUi { controller.confirm })
+        assertTrue(onUi { controller.agentApps.value.isEmpty() })
+    }
+
+    @Test
+    fun allAppsNeedsTheSettingAndAsksOnlyUnderAskMe(): Unit = runBlocking {
+        settings = settings.copy(control = AgentControl.Allow, allApps = false)
+        openWindow()
+        val client = connect(startServer(), "claude-code")
+        val off = client.call("set_mode", "serial" to "serial", "mode" to "all").error()
+        assertTrue("\"Watch every app\"" in off && "Settings › AI" in off, off)
+        assertEquals(CaptureMode.Picked, onUi { controller.mode })
+
+        // Allow + switch on: no click.
+        settings = settings.copy(allApps = true)
+        val all = client.call("set_mode", "serial" to "serial", "mode" to "all").ok().obj
+        assertEquals("Watching every app on serial.", all["message"]!!.jsonPrimitive.content)
+        assertEquals(CaptureMode.All, onUi { controller.mode })
+        assertNull(onUi { controller.confirm })
+
+        // Back to picked: the agent let go, the user's Picked apps returns.
+        client.call("set_mode", "serial" to "serial", "mode" to "picked").ok()
+        assertEquals(CaptureMode.Picked, onUi { controller.mode })
+
+        // Ask me + switch on: the control prompt, then the whole-phone confirm.
+        settings = settings.copy(control = AgentControl.Ask)
+        val pending = bg().async { client.call("start_capture", "serial" to "serial", "mode" to "all") }
+        until { controller.confirm is NetConfirm.AgentControl }
+        onUi { controller.allowAgentControl() }
+        until { controller.confirm is NetConfirm.WholePhone }
+        onUi { controller.confirmWholePhone() }
+        pending.await().ok()
+        assertEquals(CaptureMode.All, onUi { controller.mode })
+    }
+
+    @Test
+    fun theUsersAllAppsStaysWhenAnAgentAsksForPicked(): Unit = runBlocking {
+        settings = settings.copy(control = AgentControl.Allow)
+        openWindow()
+        val client = connect(startServer(), "claude-code")
+        onUi { controller.requestMode(CaptureMode.All) }
+        onUi { controller.confirmWholePhone() }
+        val r = client.call("set_mode", "serial" to "serial", "mode" to "picked").ok().obj
+        assertEquals("The user chose All apps; it stays on.", r["message"]!!.jsonPrimitive.content)
+        assertEquals(CaptureMode.All, onUi { controller.mode })
+    }
+
+    @Test
+    fun clearAndSaveRefusedWhenTheSwitchIsOff(): Unit = runBlocking {
+        settings = settings.copy(control = AgentControl.Allow, clearAndSave = false)
+        openWindow()
+        val client = connect(startServer(), "claude-code")
+        val copy = "The user turned off \"Clear and save captures\" in Scrcpy Vwr Settings › AI"
+        assertEquals(copy, client.call("clear_capture", "serial" to "serial").error())
+        assertEquals(copy, client.call("save_har", "serial" to "serial").error())
+        assertTrue(Files.list(downloads).use { it.count() } == 0L)
+    }
+
+    @Test
+    fun twoToolsKeepTheirOwnWatchLists(): Unit = runBlocking {
+        settings = settings.copy(control = AgentControl.Allow)
+        openWindow()
+        val port = startServer()
+        val claude = connect(port, "claude-code")
+        val codex = connect(port, "codex")
+        claude.call("start_capture", "serial" to "serial", "apps" to listOf("com.a")).ok()
+        codex.call("start_capture", "serial" to "serial", "apps" to listOf("com.b")).ok()
+        until { controller.session is com.programmersbox.scrcpyviewer.capture.SessionState.Watching }
+        val stopped = codex.call("stop_capture", "serial" to "serial").ok().obj
+        assertTrue("keeps running" in stopped["message"]!!.jsonPrimitive.content, stopped.toString())
+        assertEquals(mapOf("claude-code" to setOf("com.a")), onUi { controller.agentApps.value })
+        assertEquals(0, capture.stops)
+        val status = claude.call("capture_status", "serial" to "serial").ok().obj
+        assertEquals(listOf("com.a"), status["yourApps"]!!.jsonArray.map { it.jsonPrimitive.content })
+        // A second session of the same tool shares its list.
+        val claude2 = connect(port, "claude-code")
+        val status2 = claude2.call("capture_status", "serial" to "serial").ok().obj
+        assertEquals(listOf("com.a"), status2["yourApps"]!!.jsonArray.map { it.jsonPrimitive.content })
+    }
+
+    @Test
+    fun noMirrorWindowAnswersWithWhatTheUserMustDo(): Unit = runBlocking {
+        settings = settings.copy(control = AgentControl.Allow)
+        val client = connect(startServer(), "claude-code")
+        val copy = "No mirror window is open for serial. Ask the user to open it."
+        assertEquals(copy, client.call("start_capture", "serial" to "serial", "apps" to listOf("com.a")).error())
+        assertEquals(copy, client.call("list_requests", "serial" to "serial").error())
+        val devices = Json.parseToJsonElement(client.call("list_devices").ok().text).jsonArray
+        assertFalse(devices.single().jsonObject["mirrorWindowOpen"]!!.jsonPrimitive.boolean)
+    }
+
+    @Test
+    fun aMissingCompanionIsTheUsersToInstall(): Unit = runBlocking {
+        settings = settings.copy(control = AgentControl.Allow)
+        installer.current = CompanionStatus.Missing
+        openWindow()
+        val client = connect(startServer(), "claude-code")
+        val e = client.call("start_capture", "serial" to "serial", "apps" to listOf("com.a")).error()
+        assertTrue("press Install" in e && "never install it yourself" in e, e)
+        assertTrue(onUi { controller.agentApps.value.isEmpty() })
+    }
+
+    @Test
+    fun aStartWaitingOnAnotherVpnSaysSo(): Unit = runBlocking {
+        settings = settings.copy(control = AgentControl.Allow)
+        setup.vpn = "WireGuard"
+        openWindow()
+        val client = connect(startServer(), "claude-code")
+        val r = client.call("start_capture", "serial" to "serial", "apps" to listOf("com.a")).ok().obj
+        val message = r["message"]!!.jsonPrimitive.content
+        assertTrue(message.startsWith("Waiting for the user to confirm on the phone's mirror window"), message)
+        assertIs<NetConfirm.OtherVpn>(onUi { controller.confirm })
+    }
+
+    @Test
+    fun clearDeletesOnlyRowsOfAppsNoOneElseWatches(): Unit = runBlocking {
+        settings = settings.copy(control = AgentControl.Allow)
+        openWindow()
+        val client = connect(startServer(), "claude-code")
+        client.call("start_capture", "serial" to "serial", "apps" to listOf("com.b")).ok()
+        until { controller.session is com.programmersbox.scrcpyviewer.capture.SessionState.Watching }
+        feed(exchange(1, 10_002), exchange(2, 10_002))
+        val r = client.call("clear_capture", "serial" to "serial").ok().obj
+        assertEquals(2, r["removed"]!!.jsonPrimitive.int)
+        assertFalse(r["keptForOthers"]!!.jsonPrimitive.boolean)
+        assertNull(onUi { controller.exchange(1) })
+    }
+
+    @Test
+    fun clearKeepsRowsAUserViewAlsoWatchesAndHidesThemFromTheAgent(): Unit = runBlocking {
+        settings = settings.copy(control = AgentControl.Allow)
+        openWindow()
+        val client = connect(startServer(), "claude-code")
+        onUi { controller.sheet.app = app("com.a") }
+        client.call("start_capture", "serial" to "serial", "apps" to listOf("com.a", "com.b")).ok()
+        until { controller.session is com.programmersbox.scrcpyviewer.capture.SessionState.Watching }
+        feed(exchange(1, 10_001), exchange(2, 10_002), exchange(3, 10_001))
+        val r = client.call("clear_capture", "serial" to "serial").ok().obj
+        assertEquals(1, r["removed"]!!.jsonPrimitive.int)
+        assertTrue(r["keptForOthers"]!!.jsonPrimitive.boolean)
+        // The user's rows are still there for the user ...
+        assertEquals(listOf(1L, 3L), onUi { controller.sheet.appRows.map { it.id } })
+        // ... and the agent no longer sees them.
+        val rows = client.call("list_requests", "serial" to "serial").ok().obj["rows"]!!.jsonArray
+        assertTrue(rows.isEmpty(), rows.toString())
+        assertTrue("No request 1" in client.call("get_request", "serial" to "serial", "id" to 1).error())
+        // Newer rows show again.
+        feed(exchange(4, 10_001))
+        val after = client.call("list_requests", "serial" to "serial").ok().obj["rows"]!!.jsonArray
+        assertEquals(listOf(4L), after.map { it.jsonObject["id"]!!.jsonPrimitive.long })
+    }
+
+    @Test
+    fun saveHarWritesAMaskedFileToDownloads(): Unit = runBlocking {
+        settings = settings.copy(control = AgentControl.Allow)
+        openWindow()
+        val client = connect(startServer(), "claude-code")
+        client.call("start_capture", "serial" to "serial", "apps" to listOf("com.a")).ok()
+        until { controller.session is com.programmersbox.scrcpyviewer.capture.SessionState.Watching }
+        feed(exchange(1, 10_001, url = "https://api.example.com/v1?token=abc123").copy(requestHeaders = listOf("Authorization" to "Bearer sekrit")))
+        val saved = client.call("save_har", "serial" to "serial", "apps" to listOf("com.a")).ok().obj
+        val path = Path.of(saved["path"]!!.jsonPrimitive.content)
+        assertEquals(downloads.resolve("a-20261201-103005.har"), path)
+        assertEquals(1, saved["entries"]!!.jsonPrimitive.int)
+        val har = path.readText()
+        assertTrue("\"entries\"" in har)
+        assertFalse("sekrit" in har)
+        assertFalse("abc123" in har)
+        // A second save the same second doesn't overwrite.
+        val again = client.call("save_har", "serial" to "serial", "apps" to listOf("com.a")).ok().obj
+        assertEquals(downloads.resolve("a-20261201-103005-2.har").toString(), again["path"]!!.jsonPrimitive.content)
+        val all = client.call("save_har", "serial" to "serial").ok().obj
+        assertTrue(all["path"]!!.jsonPrimitive.content.endsWith("capture-20261201-103005.har"))
+    }
+
+    @Test
+    fun everyCallIsLoggedWithoutHeaderValuesOrBodies(): Unit = runBlocking {
+        settings = settings.copy(control = AgentControl.Allow)
+        openWindow()
+        val client = connect(startServer(), "claude-code")
+        client.call("start_capture", "serial" to "serial", "apps" to listOf("com.a")).ok()
+        until { controller.session is com.programmersbox.scrcpyviewer.capture.SessionState.Watching }
+        val body = BodyTap().also { it.append("BODY-SECRET".toByteArray(), 0, 11) }
+        feed(
+            exchange(1, 10_001, url = "https://api.example.com/v1?token=abc123")
+                .copy(requestHeaders = listOf("Authorization" to "Bearer sekrit", "X-Trace" to "trace-value"), responseBody = body),
+        )
+        val calls = listOf(
+            "list_devices" to arrayOf<Pair<String, Any?>>(),
+            "capture_status" to arrayOf("serial" to "serial"),
+            "apps_seen" to arrayOf("serial" to "serial"),
+            "list_requests" to arrayOf("serial" to "serial", "text" to "abc123"),
+            "get_request" to arrayOf("serial" to "serial", "id" to 1),
+            "wait_for_request" to arrayOf("serial" to "serial", "since_id" to 0, "timeout_s" to 1),
+            "export_curl" to arrayOf("serial" to "serial", "id" to 1),
+            "export_mosquitto_pub" to arrayOf("serial" to "serial", "id" to 1),
+            "set_apps" to arrayOf("serial" to "serial", "apps" to listOf("com.a")),
+            "save_har" to arrayOf("serial" to "serial"),
+            "clear_capture" to arrayOf("serial" to "serial"),
+            "set_mode" to arrayOf("serial" to "serial", "mode" to "picked"),
+            "stop_capture" to arrayOf("serial" to "serial"),
+        )
+        val before = activity.events.value.size
+        for ((name, args) in calls) client.call(name, *args)
+        val logged = activity.events.value.drop(before)
+        assertEquals(calls.map { it.first }, logged.map { it.call })
+        assertTrue(logged.all { it.tool == "claude-code" })
+        val text = logged.joinToString("\n") { it.summary }
+        for (secret in listOf("sekrit", "trace-value", "BODY-SECRET", "abc123", "token")) {
+            assertFalse(secret in text, "\"$secret\" in activity: $text")
+        }
+    }
+
+    @Test
+    fun badArgumentsAreErrorsNotCrashes(): Unit = runBlocking {
+        openWindow()
+        val client = connect(startServer(), "claude-code")
+        assertTrue("mode must be" in client.call("set_mode", "serial" to "serial", "mode" to "everything").error())
+        assertTrue("Unknown kind" in client.call("list_requests", "serial" to "serial", "kinds" to listOf("smtp")).error())
+        assertTrue("Pass id" in client.call("get_request", "serial" to "serial").error())
+        // With one mirror window open, serial may be left out.
+        client.call("capture_status").ok()
+    }
+}

@@ -4,12 +4,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.time.Duration
 import java.time.Instant
 
 /**
  * One line of the agent activity list: a tool call or a refused request. [summary] is short and never holds a secret
  * (no access key, no header values, no bodies). [tool] is the agent's name (MCP `clientInfo.name`), null when the
- * request was refused before any session existed.
+ * request was refused before any session existed. [count] is how many times a repeated refusal happened (see
+ * [AgentActivity.record]); [time] is the latest.
  */
 data class ActivityEvent(
     val time: Instant,
@@ -17,6 +19,7 @@ data class ActivityEvent(
     val call: String,
     val summary: String,
     val refused: Boolean,
+    val count: Int = 1,
 )
 
 /** What agents did, newest last; in memory only (cleared on quit), the last [MAX_EVENTS]. Safe from any thread. */
@@ -24,9 +27,28 @@ class AgentActivity {
     private val _events = MutableStateFlow<List<ActivityEvent>>(emptyList())
     val events: StateFlow<List<ActivityEvent>> = _events.asStateFlow()
 
-    fun record(e: ActivityEvent) = _events.update { (it + e).takeLast(MAX_EVENTS) }
+    /**
+     * Adds [e]. A refusal repeating one of the same tool, call and summary within [COALESCE_MS] of it updates that
+     * line (count + 1, latest time, moved to the end) instead, so a client retrying a wrong key can't flood the list.
+     */
+    fun record(e: ActivityEvent) = _events.update { list ->
+        val i = if (e.refused) {
+            list.indexOfLast { it.refused && it.tool == e.tool && it.call == e.call && it.summary == e.summary }
+        } else {
+            -1
+        }
+        val prior = list.getOrNull(i)
+        if (prior != null && Duration.between(prior.time, e.time).toMillis() in 0 until COALESCE_MS) {
+            list.filterIndexed { j, _ -> j != i } + prior.copy(time = e.time, count = prior.count + e.count)
+        } else {
+            (list + e).takeLast(MAX_EVENTS)
+        }
+    }
 
     companion object {
         const val MAX_EVENTS = 200
+
+        /** Repeats of one refusal within this long make one line. */
+        const val COALESCE_MS = 5_000L
     }
 }

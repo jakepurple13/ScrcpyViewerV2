@@ -179,6 +179,7 @@ fun NetworkConfirmDialog(controller: NetworkController) {
                     when (c) {
                         is NetConfirm.OtherVpn -> controller.confirmOtherVpn()
                         is NetConfirm.WholePhone -> controller.confirmWholePhone()
+                        is NetConfirm.AgentControl -> controller.allowAgentControl()
                         NetConfirm.Uninstall -> controller.uninstall()
                         NetConfirm.Reinstall -> controller.reinstall()
                     }

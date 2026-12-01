@@ -32,6 +32,8 @@ import com.programmersbox.scrcpyviewer.database.SuStyle
 import com.programmersbox.scrcpyviewer.telemetry.Telemetry
 import com.programmersbox.scrcpyviewer.telemetry.TelemetryEvent
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -110,7 +112,19 @@ data class AgentCaptureState(
     val userStarted: Boolean,
     val appsSeen: List<AppSeen>,
     val droppedBodies: Int,
+    /** The other VPN's name while the start waits for the user to confirm turning it off ([NetConfirm.OtherVpn]). */
+    val otherVpn: String? = null,
+    /** The tools holding All apps ([NetworkController.setAgentMode]). */
+    val holdingAll: Set<String> = emptySet(),
+    /** The mode the user chose; [mode] differs from it while a tool holds All apps. */
+    val userMode: CaptureMode = CaptureMode.Picked,
 )
+
+/**
+ * What an agent's clear did ([NetworkController.clearAgentRows]): [removed] exchanges deleted; [kept] when some of the
+ * agent's rows stayed because something else watches their app; [lastId] the newest stored id after it.
+ */
+data class AgentClear(val removed: Int, val kept: Boolean, val lastId: Long)
 
 /**
  * A question the Network tab asks before going on: the dialog's [title], [message], optional [bullets] under it, and
@@ -142,6 +156,19 @@ sealed interface NetConfirm {
         override val message: String
             get() = "$name is using the phone's VPN. Starting capture turns it off for the whole phone."
         override val action: String get() = "Start watching"
+    }
+
+    /**
+     * An AI agent ([tool], its friendly name) asks to control capture on [device] under "Ask me": to [action] ("start
+     * watching", "watch every app"), on [app] when it names one. Allow lets it control this mirror window until it
+     * closes.
+     */
+    data class AgentControl(val tool: String, val verb: String, val app: String?, val device: String) : NetConfirm {
+        override val title: String get() = "Let $tool control capture?"
+        override val message: String
+            get() = "$tool wants to $verb${app?.let { " $it" } ?: ""} on $device. It can then start, stop and " +
+                "change apps in this window until you close it."
+        override val action: String get() = "Allow"
     }
 
     data object Uninstall : NetConfirm {
@@ -235,8 +262,19 @@ class NetworkController(
     /** True while an install, update, reinstall or uninstall runs. */
     var companionBusy by mutableStateOf(false)
         private set
-    var confirm by mutableStateOf<NetConfirm?>(null)
-        private set
+    private var confirmState by mutableStateOf<NetConfirm?>(null)
+
+    /**
+     * The question showing, if any. Clearing it shows the next queued agent question ([askAgent]), so a user's dialog
+     * that covered one gives it back once answered.
+     */
+    var confirm: NetConfirm?
+        get() = confirmState
+        private set(value) {
+            val next = value ?: agentAsks.firstOrNull()?.question
+            if (value == null && next != null) confirmHost = sheet.id
+            confirmState = next
+        }
 
     /**
      * The view whose window shows [confirm]: the one whose button asked ([NetworkView.id]; the sheet's is 0). Only that
@@ -343,6 +381,12 @@ class NetworkController(
      */
     var userStarted by mutableStateOf(false)
         private set
+
+    /** A question an agent waits on ([askAgent]); [answer] gets true (allowed), false (not) or null (window closed). */
+    private class AgentAsk(val question: NetConfirm, val answer: CompletableDeferred<Boolean?>)
+
+    /** Agent questions in the order asked; the first shows whenever no other question does. Touched only on [home]. */
+    private val agentAsks = ArrayDeque<AgentAsk>()
 
     /** Whether the start waiting on [NetConfirm.OtherVpn] came from an agent, so its confirm starts it the same way. */
     private var pendingAgentStart = false
@@ -513,29 +557,102 @@ class NetworkController(
     }
 
     /**
-     * Removes the stored exchanges of [tool]'s apps; other packages on a shared uid keep theirs. With an empty list:
-     * the exchanges stored while [tool]'s All apps was in effect (from its switch until it let go, or the mode left All
-     * apps). Never touches anything else. Returns how many exchanges were removed.
+     * Removes the stored exchanges of [tool]'s apps that nothing else watches: an app a view or another tool also
+     * watches keeps its rows (the result says so, with the newest id, so the agent's reads can skip them instead);
+     * other packages on a shared uid keep theirs. With an empty list: the exchanges stored while [tool]'s All apps was
+     * in effect (from its switch until it let go, or the mode left All apps), except those of an app something else
+     * watches, and none while the user chose All apps with a view showing every app. Never touches anything else.
      */
-    suspend fun clearAgentRows(tool: String): Int = withContext(home) {
+    suspend fun clearAgentRows(tool: String): AgentClear = withContext(home) {
         val apps = _agentApps.value[tool].orEmpty()
         val windows = agentAll[tool].orEmpty()
+        val shared = sharedApps(tool)
+        val everything = userMode == CaptureMode.All && mode == CaptureMode.All && allViews().any { it.appFilter.isEmpty() }
         val gone = mutableListOf<Long>()
+        var kept = false
         when {
             apps.isNotEmpty() -> for ((id, s) in store) {
+                val mine = s.pkgs.filter { it in apps }
+                if (mine.isEmpty()) continue
+                val removable = mine.filterNot { it in shared }.toSet()
+                if (removable.size < mine.size) kept = true
                 when {
-                    apps.containsAll(s.pkgs) -> gone += id
-                    s.pkgs.any { it in apps } -> s.pkgs -= apps
+                    removable.isEmpty() -> Unit
+                    removable.containsAll(s.pkgs) -> gone += id
+                    else -> s.pkgs -= removable
                 }
             }
-            windows.isNotEmpty() -> for ((id, s) in store) if (windows.any { it.covers(s.seq) }) gone += id
-            else -> return@withContext 0
+            windows.isNotEmpty() -> for ((id, s) in store) {
+                if (windows.none { it.covers(s.seq) }) continue
+                if (everything || s.pkgs.any { it in shared }) kept = true else gone += id
+            }
+            else -> return@withContext AgentClear(0, kept = false, lastId = store.keys.maxOrNull() ?: 0L)
         }
         gone.forEach(::forget)
         val goneIds = gone.toHashSet()
         allViews().forEach { v -> if (v.selected in goneIds) v.selected = null }
         refreshViews()
-        gone.size
+        AgentClear(gone.size, kept, store.keys.maxOrNull() ?: 0L)
+    }
+
+    /** Apps something other than [tool] watches: a view's app (or app filter in All apps) or another tool's list. */
+    private fun sharedApps(tool: String): Set<String> = buildSet {
+        if (!sheetAway) sheet.app?.let { add(it.packageName) }
+        windows.forEach { w -> w.app?.let { add(it.packageName) } }
+        if (mode == CaptureMode.All) allViews().forEach { addAll(it.appFilter) }
+        _agentApps.value.forEach { (t, apps) -> if (t != tool) addAll(apps) }
+    }
+
+    /**
+     * Shows [question] (in the sheet's window, after any question already showing) and waits for the user: true when
+     * they allowed it, false when they didn't (or dismissed it), null when the mirror window closed. Cancelling the
+     * wait (a timeout) takes the question away.
+     */
+    suspend fun askAgent(question: NetConfirm): Boolean? {
+        val ask = withContext(home) {
+            if (closed) return@withContext null
+            AgentAsk(question, CompletableDeferred()).also {
+                agentAsks += it
+                if (confirm == null) {
+                    confirmHost = sheet.id
+                    confirm = question
+                }
+            }
+        } ?: return null
+        try {
+            return ask.answer.await()
+        } finally {
+            withContext(NonCancellable + home) {
+                if (agentAsks.remove(ask) && confirm === ask.question) confirm = null
+            }
+        }
+    }
+
+    /** [askAgent] with the "Watch every app?" question for this phone. */
+    suspend fun askAgentWholePhone(): Boolean? = askAgent(NetConfirm.WholePhone(deviceName()))
+
+    /** [askAgent] with "Let [tool] control capture?" for this phone. */
+    suspend fun askAgentControl(tool: String, action: String, app: String?): Boolean? =
+        askAgent(NetConfirm.AgentControl(tool, action, app, deviceName()))
+
+    /** The user's Allow on an agent's question showing now. */
+    fun allowAgentControl() {
+        answerAgent(true)
+    }
+
+    /** The user's Don't allow on an agent's question showing now. */
+    fun denyAgentControl() {
+        answerAgent(false)
+    }
+
+    /** Answers the agent question showing now, if one is; false when the question showing is the user's own. */
+    private fun answerAgent(allow: Boolean): Boolean {
+        val current = confirm ?: return false
+        val ask = agentAsks.firstOrNull { it.question === current } ?: return false
+        agentAsks.remove(ask)
+        confirm = null
+        ask.answer.complete(allow)
+        return true
     }
 
     private val _appended = MutableSharedFlow<StoredExchange>(
@@ -567,6 +684,8 @@ class NetworkController(
             companion = companion, companionOutdated = companionOutdated, tunnelAvailable = tunnelAvailable,
             privateDnsStrict = privateDnsStrict, unattributed = unattributed, userStarted = userStarted,
             appsSeen = appsSeen(), droppedBodies = droppedBodies.size,
+            otherVpn = (confirm as? NetConfirm.OtherVpn)?.name, holdingAll = agentAll.keys.filter(::holdsAll).toSet(),
+            userMode = userMode,
         )
     }
 
@@ -629,6 +748,7 @@ class NetworkController(
 
     /** The answer to [NetConfirm.WholePhone]: switches to All apps. */
     fun confirmWholePhone() {
+        if (answerAgent(true)) return
         confirm = null
         if (!tunnelAvailable) return notify(NO_TUNNEL)
         userMode = CaptureMode.All
@@ -748,6 +868,7 @@ class NetworkController(
     }
 
     fun dismissConfirm() {
+        if (answerAgent(false)) return
         confirm = null
     }
 
@@ -937,6 +1058,9 @@ class NetworkController(
         if (closed) return
         closed = true
         registry.unregister(this)
+        val asks = agentAsks.toList()
+        agentAsks.clear()
+        asks.forEach { it.answer.complete(null) }
         store.keys.forEach { MqttRowCache.forget(this, it) }
         registry.scope.launch { stopFor(StopReason.WindowClosed) }
         scope.cancel()

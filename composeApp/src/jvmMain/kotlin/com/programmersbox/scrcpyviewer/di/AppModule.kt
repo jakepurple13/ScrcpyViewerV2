@@ -9,8 +9,10 @@ import com.programmersbox.scrcpyviewer.actions.AiSkillInstaller
 import com.programmersbox.scrcpyviewer.adb.AdbClient
 import com.programmersbox.scrcpyviewer.agent.AgentActivity
 import com.programmersbox.scrcpyviewer.agent.AgentServer
+import com.programmersbox.scrcpyviewer.agent.AgentCaptures
 import com.programmersbox.scrcpyviewer.agent.AgentTools
-import com.programmersbox.scrcpyviewer.agent.PingTools
+import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl
+import com.programmersbox.scrcpyviewer.agent.PermissionGate
 import com.programmersbox.scrcpyviewer.adb.DeviceTracker
 import com.programmersbox.scrcpyviewer.adb.DnsSdDiscovery
 import com.programmersbox.scrcpyviewer.adb.WirelessAdb
@@ -373,9 +375,19 @@ class AgentModule {
     @Singleton
     fun agentActivity(): AgentActivity = AgentActivity()
 
-    /** Stand-in until the real tools land: one `ping` tool. */
+    /** What agents read of the captures. */
     @Singleton
-    fun agentTools(): AgentTools = PingTools
+    fun agentCaptures(registry: CaptureRegistry, tracker: DeviceTracker, settings: AppSettings): AgentCaptures =
+        AgentCaptures(registry, { tracker.devices.value }, { settings.settings.value.agent }, Dispatchers.IO)
+
+    /** Off / Ask me / Allow for agent control; the mirror window's banner takes grants back through it. */
+    @Singleton
+    fun permissionGate(registry: CaptureRegistry, settings: AppSettings): PermissionGate =
+        PermissionGate({ settings.settings.value.agent }, registry)
+
+    @Singleton
+    fun agentTools(captures: AgentCaptures, gate: PermissionGate, registry: CaptureRegistry, settings: AppSettings): AgentTools =
+        AgentToolsImpl(captures, gate, registry, { settings.settings.value.agent }, APP_VERSION)
 
     /** Follows Settings › AI once `main()` calls [AgentServer.followSettings]; stopped by the app's shutdown. */
     @Singleton

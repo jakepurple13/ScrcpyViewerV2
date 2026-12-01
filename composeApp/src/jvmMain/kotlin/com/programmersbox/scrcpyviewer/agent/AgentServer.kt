@@ -20,6 +20,7 @@ import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
 import io.modelcontextprotocol.kotlin.sdk.types.Implementation
 import io.modelcontextprotocol.kotlin.sdk.types.ServerCapabilities
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -122,7 +123,8 @@ class AgentServer(
     private val lock = Mutex()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    /** The running engine and its per-session MCP servers; null while off. Guarded by [lock]. */
+    /** The running engine and its per-session MCP servers; null while off. Written under [lock]; read from any thread. */
+    @Volatile
     private var running: Running? = null
 
     private class Running(val engine: EmbeddedServer<*, *>, val servers: MutableSet<Server>) {
@@ -170,7 +172,7 @@ class AgentServer(
             _state.value = ServerState.Failed(portInUse(wanted))
             return@withContext
         }
-        val first = if (taken) null else runCatching { listen(wanted) }
+        val first = if (taken) null else attempt { listen(wanted) }
         val run = first?.getOrNull()
         if (run != null) {
             running = run
@@ -187,7 +189,7 @@ class AgentServer(
             _state.value = ServerState.Failed(portInUse(wanted))
             return@withContext
         }
-        runCatching { listen(0) }
+        attempt { listen(0) }
             .onSuccess {
                 running = it
                 _state.value = ServerState.Listening(it.port, fellBack = true)
@@ -202,9 +204,13 @@ class AgentServer(
         val run = running ?: return
         running = null
         withContext(NonCancellable + Dispatchers.IO) {
-            // Closing the sessions first ends their pending calls and open streams, so the engine stops at once.
-            withTimeoutOrNull(STOP_TIMEOUT_MS) { run.servers.toList().forEach { closeQuietly(it) } }
-            run.engine.stopSuspend(gracePeriodMillis = 0, timeoutMillis = STOP_TIMEOUT_MS)
+            // The whole stop fits in STOP_BUDGET_MS, so app quit never waits on it longer (the process exit closes the
+            // socket anyway). Closing the sessions first ends their pending calls and open streams, so the engine
+            // stops at once.
+            withTimeoutOrNull(STOP_BUDGET_MS) {
+                withTimeoutOrNull(SESSIONS_CLOSE_MS) { run.servers.toList().forEach { closeQuietly(it) } }
+                run.engine.stopSuspend(gracePeriodMillis = 0, timeoutMillis = STOP_TIMEOUT_MS)
+            }
             _sessions.value = emptyList()
         }
     }
@@ -239,7 +245,13 @@ class AgentServer(
             engine.startSuspend(wait = false)
             run.port = engine.engine.resolvedConnectors().first().port
         } catch (t: Throwable) {
-            withContext(NonCancellable) { runCatching { engine.stopSuspend(0, STOP_TIMEOUT_MS) } }
+            withContext(NonCancellable) {
+                try {
+                    engine.stopSuspend(0, STOP_TIMEOUT_MS)
+                } catch (e: Exception) {
+                    log.log(System.Logger.Level.DEBUG, "Stopping a half-started agent server failed", e)
+                }
+            }
             throw t
         }
         return run
@@ -311,7 +323,13 @@ class AgentServer(
     }
 
     private suspend fun closeQuietly(server: Server) {
-        runCatching { server.close() }.onFailure { log.log(System.Logger.Level.DEBUG, "Closing an agent session failed", it) }
+        try {
+            server.close()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log.log(System.Logger.Level.DEBUG, "Closing an agent session failed", e)
+        }
     }
 
     /**
@@ -332,6 +350,15 @@ class AgentServer(
         }
     }
 
+    /** [runCatching] that lets cancellation through. */
+    private inline fun <T> attempt(block: () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
     private fun Throwable.isBindFailure(): Boolean =
         generateSequence(this) { it.cause }.any { it is BindException || it.message?.contains("Address already in use") == true }
 
@@ -339,18 +366,32 @@ class AgentServer(
         const val SERVER_NAME = "scrcpy-vwr"
         const val LOOPBACK = "127.0.0.1"
 
-        /** Closing sessions and the engine; the engine force-closes what is left after this. */
-        const val STOP_TIMEOUT_MS = 2_000L
+        /** The engine force-closes what is left after this. */
+        const val STOP_TIMEOUT_MS = 1_500L
+
+        /** Longest closing the sessions may take before the engine stops anyway. */
+        const val SESSIONS_CLOSE_MS = 1_000L
+
+        /** Longest a whole stop takes (sessions, then engine): under app quit's 3 s. */
+        const val STOP_BUDGET_MS = 2_500L
         const val MAX_SESSIONS = 32
 
         fun portInUse(port: Int) = "Port $port is in use by another app. Pick another port."
 
         val INSTRUCTIONS = """
-            Scrcpy Vwr mirrors Android phones on this computer and can capture their network traffic. These tools
-            read the capture of a phone whose mirror window is open, and, when the user allows it, start or stop
-            watching apps on it. The user picks in Scrcpy Vwr Settings › AI whether agents may control captures
-            (Off, Ask me, Allow); under "Ask me" a control call waits for the user's answer. Secrets in headers and
-            query strings are masked unless the user turned that off.
+            Scrcpy Vwr mirrors Android phones on this computer and captures their network traffic (HTTP, websockets,
+            MQTT, DNS, raw TCP/UDP). Start with list_devices. Capture needs the phone's mirror window open in
+            Scrcpy Vwr and its companion app (Scrcpy Vwr Capture) installed; if either is missing, tell the user what
+            to do. Never install, update or uninstall the companion yourself (no adb install): ask the user to press
+            Install or Update in the mirror window's Network tab.
+            Read tools (capture_status, apps_seen, list_requests, get_request, wait_for_request, export_curl,
+            export_mosquitto_pub) always work while the server is on. Control tools (start_capture, stop_capture,
+            set_apps, set_mode) follow the user's setting in Settings › AI: Off refuses them; Ask me shows the user a
+            prompt on the first call and waits up to 60 s (if they say no, don't retry for a minute); Allow needs no
+            prompt. Your apps go into your own watch list; the user's views never change, and your stop only lets go
+            of your apps. Watching every app (mode "all") also needs the user's "Watch every app" setting.
+            clear_capture and save_har need "Clear and save captures". Secrets in headers and query strings are
+            masked unless the user turned that off.
         """.trimIndent()
 
         private val log = System.getLogger("scrcpyviewer.AgentServer")

@@ -13,6 +13,7 @@ import com.programmersbox.scrcpyviewer.capture.curlBash
 import com.programmersbox.scrcpyviewer.capture.decodeForDisplay
 import com.programmersbox.scrcpyviewer.capture.dnsRcodeName
 import com.programmersbox.scrcpyviewer.capture.dnsTypeName
+import com.programmersbox.scrcpyviewer.capture.harJson
 import com.programmersbox.scrcpyviewer.capture.mosquittoPub
 import com.programmersbox.scrcpyviewer.capture.protocol.CaptureMode
 import com.programmersbox.scrcpyviewer.ui.mirror.network.AgentCaptureState
@@ -271,9 +272,34 @@ class AgentCaptures(
             AgentResult.Ok(ExportDto(mosquittoPub(e.copy(url = mask(settings()).url(e.url)), packet)))
         }
 
+    /**
+     * [serial]'s requests matching [filter] as [tool] may see them, oldest first, as a HAR document (the Save all as HAR
+     * format) with URLs and headers masked per the settings. [count] is how many entries it holds.
+     */
+    suspend fun harExport(tool: String, serial: String, filter: RequestFilter, appVersion: String): AgentResult<HarExport> =
+        withContext(io) {
+            val c = controllerOf(serial) ?: return@withContext missing(serial)
+            val mask = mask(settings())
+            val base = baseline(tool, serial, c)
+            val rows = c.snapshot()
+                .filter { it.exchange.id > base && filter.matches(it.exchange, it.pkgs, mask) }
+                .map { s ->
+                    val e = s.exchange
+                    e.copy(
+                        url = mask.url(e.url),
+                        requestHeaders = mask.headers(e.requestHeaders),
+                        responseHeaders = mask.headers(e.responseHeaders),
+                    )
+                }
+            AgentResult.Ok(HarExport(harJson(rows, appVersion), rows.size))
+        }
+
+    /** A HAR document and how many entries it holds. */
+    class HarExport(val json: String, val count: Int)
+
     private fun controllerOf(serial: String): NetworkController? = registry.controller(serial)
 
-    private fun missing(serial: String): AgentError =
+    internal fun missing(serial: String): AgentError =
         if (devices().any { it.serial == serial }) {
             AgentError("No mirror window is open for $serial. Ask the user to open it.")
         } else {
@@ -417,6 +443,7 @@ class AgentCaptures(
             CompanionStatus.Newer -> add("The companion is newer than Scrcpy Vwr. Ask the user to update Scrcpy Vwr.")
             else -> if (st.companionOutdated) add("Update the companion: ask the user to press Update in the Network tab.")
         }
+        st.otherVpn?.let { add(waitingOnOtherVpn(it)) }
         if (st.privateDnsStrict) {
             add("The phone's Private DNS is set to a provider, so its DNS lookups show as encrypted connections.")
         }
@@ -425,6 +452,10 @@ class AgentCaptures(
     }
 
     companion object {
+        /** The notice while a start waits for the user to turn off another app's VPN. */
+        fun waitingOnOtherVpn(name: String) =
+            "Waiting for the user to confirm on the phone's mirror window: starting capture turns off $name's VPN."
+
         /** Most rows a page holds. */
         const val MAX_PAGE = 200
 

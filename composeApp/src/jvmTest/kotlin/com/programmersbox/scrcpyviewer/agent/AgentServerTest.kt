@@ -125,7 +125,9 @@ class AgentServerTest {
         assertEquals(401, rawPost(port, auth = "Bearer $wrong"))
         assertEquals(401, rawPost(port, auth = "bearer $key"))
         val refused = activity.events.value.filter { it.refused }
-        assertEquals(3, refused.size)
+        // Repeats within 5 s make one line with a count.
+        assertEquals(1, refused.size)
+        assertEquals(3, refused.single().count)
         assertTrue(refused.all { it.summary == "Refused (wrong key)" })
         val logged = activity.events.value.joinToString { it.toString() }
         assertFalse(key in logged)
@@ -273,6 +275,19 @@ class AgentServerTest {
         flow.value = flow.value.copy(enabled = false)
         withTimeout(10_000) { server.state.first { it == ServerState.Off } }
         assertFailsWith<IOException> { Socket().use { it.connect(InetSocketAddress("127.0.0.1", second), 2_000) } }
+    }
+
+    @Test
+    fun `repeated refusals coalesce within 5 s only`() {
+        val log = AgentActivity()
+        val t0 = Instant.parse("2026-12-01T10:00:00Z")
+        repeat(3) { log.record(ActivityEvent(t0.plusSeconds(it.toLong()), null, "connect", "Refused (wrong key)", refused = true)) }
+        log.record(ActivityEvent(t0.plusSeconds(3), "t", "ping", "ok", refused = false))
+        log.record(ActivityEvent(t0.plusSeconds(4), null, "connect", "Refused (wrong key)", refused = true))
+        log.record(ActivityEvent(t0.plusSeconds(20), null, "connect", "Refused (wrong key)", refused = true))
+        val events = log.events.value
+        assertEquals(listOf(4, 1), events.filter { it.refused }.map { it.count })
+        assertEquals("ok", events[0].summary)
     }
 
     @Test

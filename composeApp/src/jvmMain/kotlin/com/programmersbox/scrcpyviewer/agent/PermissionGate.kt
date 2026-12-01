@@ -1,0 +1,158 @@
+package com.programmersbox.scrcpyviewer.agent
+
+import com.programmersbox.scrcpyviewer.ui.mirror.network.CaptureRegistry
+import com.programmersbox.scrcpyviewer.ui.mirror.network.NetworkController
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+import java.lang.ref.WeakReference
+import java.util.concurrent.ConcurrentHashMap
+
+/** The permission gate's answer: go ahead, or refused with words for the agent. */
+sealed interface Gate {
+    data object Allowed : Gate
+
+    data class Refused(val message: String) : Gate
+}
+
+/** Friendly names for the MCP client names agents send (`clientInfo.name`); anything else shows as sent. */
+object AgentLabels {
+    private val known = mapOf(
+        "claude-code" to "Claude Code",
+        "gemini-cli" to "Gemini CLI",
+        "gemini-cli-mcp-client" to "Gemini CLI",
+        "codex" to "Codex",
+        "codex-mcp-client" to "Codex",
+        "grok" to "Grok CLI",
+        "grok-cli" to "Grok CLI",
+    )
+
+    fun label(tool: String): String = known[tool.trim().lowercase()] ?: tool
+}
+
+/**
+ * Whether an agent may control capture ("Start, stop and pick apps" in Settings › AI) and watch every app.
+ *
+ * Off refuses. Allow lets every call through. Ask me shows "Let <tool> control capture?" in the device's mirror
+ * window ([NetworkController.askAgentControl]) on a tool's first control call: Allow grants that tool control of that
+ * window until it closes (or the user takes it back, [takeBack]); Don't allow refuses this call and the tool's further
+ * calls on that device for [DENY_MS] without asking again; no answer in [answerTimeoutMs] refuses with "No answer from
+ * the user". A tool's calls on one device ask one at a time, so parallel calls never stack prompts.
+ *
+ * All apps also needs "Watch every app"; under Ask me the user's "Watch every app?" question shows too (under Allow it
+ * doesn't), with the same no-answer and Don't allow rules.
+ */
+class PermissionGate(
+    private val settings: () -> AgentSettings,
+    private val registry: CaptureRegistry,
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val answerTimeoutMs: Long = ANSWER_TIMEOUT_MS,
+) {
+    private data class Key(val serial: String, val tool: String)
+
+    /** Tools allowed to control a mirror window, with the window's controller (a reopened window asks again). */
+    private val grants = ConcurrentHashMap<Key, WeakReference<NetworkController>>()
+
+    /** Until when (by [clock]) a tool is refused control, or All apps, on a device without asking. */
+    private val denied = ConcurrentHashMap<Key, Long>()
+    private val deniedAll = ConcurrentHashMap<Key, Long>()
+
+    private val locks = ConcurrentHashMap<Key, Mutex>()
+
+    /** True while [tool] holds an Ask me grant on [serial]'s open mirror window. */
+    fun granted(serial: String, tool: String): Boolean {
+        val c = registry.controller(serial) ?: return false
+        return grants[Key(serial, tool)]?.get() === c
+    }
+
+    /** May [tool] [action] (on [app]) on [serial]? Under Ask me this waits for the user's answer. */
+    suspend fun allowControl(tool: String, serial: String, action: String, app: String?): Gate {
+        val s = settings()
+        when (s.control) {
+            AgentControl.Off -> return Gate.Refused(OFF)
+            AgentControl.Allow -> return Gate.Allowed
+            AgentControl.Ask -> Unit
+        }
+        val key = Key(serial, tool)
+        return lock(key).withLock {
+            val c = registry.controller(serial) ?: return@withLock Gate.Refused(noWindow(serial))
+            if (grants[key]?.get() === c) return@withLock Gate.Allowed
+            denied[key]?.let { until -> if (clock() < until) return@withLock Gate.Refused(deniedCopy(tool, serial)) }
+            val answer = withTimeoutOrNull(answerTimeoutMs) { c.askAgentControl(AgentLabels.label(tool), action, app) }
+            when (answer) {
+                null -> if (registry.controller(serial) === c) Gate.Refused(NO_ANSWER) else Gate.Refused(closed(serial))
+                false -> {
+                    denied[key] = clock() + DENY_MS
+                    Gate.Refused(deniedCopy(tool, serial))
+                }
+                true -> {
+                    denied.remove(key)
+                    grants[key] = WeakReference(c)
+                    Gate.Allowed
+                }
+            }
+        }
+    }
+
+    /**
+     * May [tool] switch [serial] to All apps? Needs "Watch every app"; under Ask me the user confirms "Watch every
+     * app?" each time (control itself is [allowControl]'s question).
+     */
+    suspend fun allowAllApps(tool: String, serial: String): Gate {
+        val s = settings()
+        if (s.control == AgentControl.Off) return Gate.Refused(OFF)
+        if (!s.allApps) return Gate.Refused(ALL_APPS_OFF)
+        if (s.control == AgentControl.Allow) return Gate.Allowed
+        val key = Key(serial, tool)
+        return lock(key).withLock {
+            val c = registry.controller(serial) ?: return@withLock Gate.Refused(noWindow(serial))
+            deniedAll[key]?.let { until -> if (clock() < until) return@withLock Gate.Refused(ALL_DENIED) }
+            when (withTimeoutOrNull(answerTimeoutMs) { c.askAgentWholePhone() }) {
+                null -> if (registry.controller(serial) === c) Gate.Refused(NO_ANSWER) else Gate.Refused(closed(serial))
+                false -> {
+                    deniedAll[key] = clock() + DENY_MS
+                    Gate.Refused(ALL_DENIED)
+                }
+                true -> Gate.Allowed
+            }
+        }
+    }
+
+    /** The banner's Take back: [tool] loses its grant on [serial] (its next control call asks again). */
+    fun takeBack(serial: String, tool: String) {
+        grants.remove(Key(serial, tool))
+    }
+
+    /** [serial]'s mirror window closed: every grant and refusal on it ends. */
+    fun onWindowClosed(serial: String) {
+        grants.keys.removeIf { it.serial == serial }
+        denied.keys.removeIf { it.serial == serial }
+        deniedAll.keys.removeIf { it.serial == serial }
+    }
+
+    private fun lock(key: Key): Mutex = locks.computeIfAbsent(key) { Mutex() }
+
+    companion object {
+        /** How long a question waits for the user. */
+        const val ANSWER_TIMEOUT_MS = 60_000L
+
+        /** How long Don't allow refuses a tool without asking again. */
+        const val DENY_MS = 60_000L
+
+        const val OFF = "The user turned off agent control in Scrcpy Vwr Settings › AI"
+        const val NO_ANSWER = "No answer from the user"
+        const val ALL_APPS_OFF =
+            "Watching every app is off. The user can turn on \"Watch every app\" in Scrcpy Vwr Settings › AI; " +
+                "until then, watch named apps (mode \"picked\" with apps)."
+        const val ALL_DENIED =
+            "The user didn't allow watching every app. Don't ask again for a minute; watch named apps instead."
+
+        fun deniedCopy(tool: String, serial: String) =
+            "The user didn't allow ${AgentLabels.label(tool)} to control capture on $serial. Don't ask again for a " +
+                "minute; reading the capture still works."
+
+        fun noWindow(serial: String) = "No mirror window is open for $serial. Ask the user to open it."
+
+        fun closed(serial: String) = "The mirror window for $serial closed."
+    }
+}
