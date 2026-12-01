@@ -183,7 +183,14 @@ class CaptureProxyTest {
     // ---- tests ----
 
     @Test
-    fun `a throwing tap stops recording that direction and every chunk is still forwarded`() {
+    fun `a throwing tap stops recording that direction and every chunk is still forwarded`() =
+        throwingTapIsContained { IllegalStateException("decoder bug") }
+
+    @Test
+    fun `a tap overflowing its stack is contained like an exception`() =
+        throwingTapIsContained { StackOverflowError() }
+
+    private fun throwingTapIsContained(failure: () -> Throwable) {
         fun pair(): Pair<Socket, Socket> = ServerSocket(0, 1, loopback).use { server ->
             val peer = Socket(loopback, server.localPort)
             val accepted = server.accept()
@@ -202,7 +209,7 @@ class CaptureProxyTest {
                 origin, origin.getInputStream(), origin.getOutputStream(),
                 onUp = { _, _, _ ->
                     upCalls.incrementAndGet()
-                    throw IllegalStateException("decoder bug")
+                    throw failure()
                 },
                 onDown = { b, off, n -> synchronized(down) { down.write(b, off, n) } },
             )

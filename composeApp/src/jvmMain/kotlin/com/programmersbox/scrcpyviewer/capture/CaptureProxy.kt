@@ -395,10 +395,12 @@ class CaptureProxy(
                     }
                     // Tapped before it is forwarded: what the other side sends in answer is recorded after it, so
                     // the two directions' records keep the conversation's order (a reply never shows before its
-                    // request). A tap that throws stops recording this direction; the chunk is still forwarded.
+                    // request). A tap that throws stops recording this direction; the chunk is still forwarded. An
+                    // Error counts too (a decoder's StackOverflowError), short of the JVM failing (out of memory).
                     try {
                         tap?.invoke(buf, 0, n)
-                    } catch (e: Exception) {
+                    } catch (e: Throwable) {
+                        if (e is VirtualMachineError && e !is StackOverflowError) throw e
                         tap = null
                         log.log(System.Logger.Level.WARNING, "Stopped recording a relayed flow: its decoder failed", e)
                     }
@@ -406,10 +408,12 @@ class CaptureProxy(
                     output.flush()
                 }
             } catch (_: IOException) {
+            } finally {
+                // Whatever ended this direction, the other must not stay open.
+                firstEnd.compareAndSet(null, clean)
+                closeNow(app)
+                closeNow(origin)
             }
-            firstEnd.compareAndSet(null, clean)
-            closeNow(app)
-            closeNow(origin)
         }
         val up = try {
             executor.submit { copy(appIn, originOut, onUp) }
