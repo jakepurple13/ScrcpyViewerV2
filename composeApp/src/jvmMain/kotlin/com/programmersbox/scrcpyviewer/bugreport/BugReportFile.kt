@@ -78,6 +78,11 @@ class BugReportFile private constructor(
         zip.getEntry(name)?.let { zip.getInputStream(it).readBytes().toString(Charsets.UTF_8) }
     }
 
+    /** At most [max] bytes from the start of zip entry [name] (to tell text from binary); null if there is no such entry. */
+    fun entryHead(name: String, max: Int = 8192): ByteArray? = ZipFile(zipPath.toFile()).use { zip ->
+        zip.getEntry(name)?.let { e -> zip.getInputStream(e).use { it.readNBytes(max) } }
+    }
+
     override fun close() {
         isClosed = true
     }

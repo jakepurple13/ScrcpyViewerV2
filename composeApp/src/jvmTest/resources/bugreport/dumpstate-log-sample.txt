@@ -1,0 +1,13 @@
+*** command 'perfetto --save-for-bugreport' failed: exit code 1
+logcat: Logcat read failure: No such file or directory
+*** command 'logcat -L -b all -v threadtime -v printable -v uid -d *:v' failed: exit code 1
+Failed to open oom_score_adj file: /proc/14926/oom_score_adj
+*** command '/system/xbin/su root librank' timed out after 10.006s (killing pid 15236)
+Error dumping service info status_t: FAILED_TRANSACTION android.os.UpdateEngineService
+Error dumping service info status_t: FAILED_TRANSACTION android.os.UpdateEngineStableService
+execvp on command 'iotop -n 1 -m 100' failed (error: No such file or directory)
+*** command 'iotop -n 1 -m 100' failed: exit code 1
+Warning: Skipping "android.hardware.gatekeeper@1.0::IGatekeeper/default": cannot be fetched from service manager (null)
+Warning: Skipping "android.hardware.radio@1.0::ISap/slot1": cannot be fetched from service manager (null)
+Duration of 'Wait for DUMP TRACES': 7.48s
+Duration of 'SYSTEM LOG': 1.14s

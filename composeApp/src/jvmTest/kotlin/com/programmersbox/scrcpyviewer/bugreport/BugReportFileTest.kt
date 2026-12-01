@@ -212,6 +212,17 @@ class BugReportFileTest {
     }
 
     @Test
+    fun entryHeadReadsAtMostMaxBytes() = runTest {
+        val zip = zipOf("x\n", "head.zip", "big.txt" to "a".repeat(10_000), "small.bin" to "p\u0000b")
+        BugReportFile.open(zip, cache).use { f ->
+            assertEquals(8192, f.entryHead("big.txt")?.size)
+            assertEquals(4, f.entryHead("big.txt", max = 4)?.size)
+            assertEquals(listOf<Byte>(0x70, 0x00, 0x62), f.entryHead("small.bin")?.toList())
+            assertEquals(null, f.entryHead("nope.txt"))
+        }
+    }
+
+    @Test
     fun entriesWithTheSameNameExtractApart() = runTest {
         val zip = zipOf("x\n", "same.zip", "FS/a/x.txt" to "from a", "FS/b/x.txt" to "from b", "../../evil.txt" to "kept inside")
         val other = dir.resolve("extracted-once")

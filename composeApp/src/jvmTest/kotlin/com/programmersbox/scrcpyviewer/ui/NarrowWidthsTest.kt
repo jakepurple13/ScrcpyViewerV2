@@ -77,6 +77,8 @@ import com.programmersbox.scrcpyviewer.adb.ShellEvent
 import com.programmersbox.scrcpyviewer.adb.ShellResult
 import com.programmersbox.scrcpyviewer.adb.ShellRunner
 import com.programmersbox.scrcpyviewer.apps.DeviceApp
+import com.programmersbox.scrcpyviewer.bugreport.sections.EntryKind
+import com.programmersbox.scrcpyviewer.bugreport.sections.ReportEntry
 import com.programmersbox.scrcpyviewer.files.DeviceEntry
 import com.programmersbox.scrcpyviewer.files.DeviceFiles
 import com.programmersbox.scrcpyviewer.files.DeviceSpace
@@ -544,6 +546,52 @@ class NarrowWidthsTest {
             try {
                 d.frames(150)
                 check(d, "Search whole report", window, "Report window at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
+    // Bug report window on All services: the find field and the list at every width; a picked file's header keeps
+    // Open in raw text window inside (its text is pushed over the list under two panes' width).
+
+    @Test
+    fun `Report window - All services find field and list at every window width`() {
+        val section = { title: String, at: Long -> com.programmersbox.scrcpyviewer.bugreport.Section(title, "", at, at + 100) }
+        val entries = listOf(
+            ReportEntry("activity", EntryKind.Critical, section("DUMPSYS activity", 0), null, 100),
+            ReportEntry("battery", EntryKind.Service, section("DUMPSYS battery", 200), null, 100),
+            ReportEntry("SYSTEM LOG", EntryKind.Section, section("SYSTEM LOG", 400), null, 100),
+            ReportEntry("FS/data/anr/anr_1", EntryKind.File, null, "FS/data/anr/anr_1", 2048),
+        )
+        for (window in windows) onEdt {
+            val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true) {
+                        Surface {
+                            Box(Modifier.width(window.dp).height(700.dp)) {
+                                com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindowContent(
+                                    source = com.programmersbox.scrcpyviewer.bugreport.ReportSource.Imported,
+                                    fileName = "bugreport-a15xus-UP1A.231005.007-2026-11-30-11-42-07.zip",
+                                    selected = com.programmersbox.scrcpyviewer.bugreport.ReportSection.Services,
+                                    onSelect = {}, crashBadge = 0, counts = emptyMap(),
+                                    search = "", onSearch = {}, onEnter = {}, menu = emptyList(), servicesCount = entries.size,
+                                ) {
+                                    com.programmersbox.scrcpyviewer.ui.bugreport.sections.AllServicesScreen(
+                                        entries, "", textFor = { null }, onOpenRaw = {}, onShowInFinder = {},
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                d.assertPrimary("Find in list", window, "All services at $window")
+                check(d, "battery", window, "All services at $window")
+                d.clickText("FS/data/anr/anr_1", window)
+                check(d, "Open in raw text window", window, "All services file at $window")
             } finally {
                 d.scene.close()
             }

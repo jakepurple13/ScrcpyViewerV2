@@ -55,13 +55,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -80,15 +80,18 @@ import com.programmersbox.scrcpyviewer.bugreport.RawTarget
 import com.programmersbox.scrcpyviewer.bugreport.ReportLog
 import com.programmersbox.scrcpyviewer.bugreport.ReportSection
 import com.programmersbox.scrcpyviewer.bugreport.ReportSource
-import com.programmersbox.scrcpyviewer.bugreport.sections.CrashSource
 import com.programmersbox.scrcpyviewer.bugreport.sections.AppInfo
 import com.programmersbox.scrcpyviewer.bugreport.sections.BatteryData
+import com.programmersbox.scrcpyviewer.bugreport.sections.CrashSource
 import com.programmersbox.scrcpyviewer.bugreport.sections.HeatData
 import com.programmersbox.scrcpyviewer.bugreport.sections.KeptAwakeData
 import com.programmersbox.scrcpyviewer.bugreport.sections.MemoryData
 import com.programmersbox.scrcpyviewer.bugreport.sections.NetworkData
 import com.programmersbox.scrcpyviewer.bugreport.sections.Overview
+import com.programmersbox.scrcpyviewer.bugreport.sections.ReportEntry
+import com.programmersbox.scrcpyviewer.bugreport.sections.ReportHealth
 import com.programmersbox.scrcpyviewer.bugreport.sections.StorageData
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.AllServicesScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.AppsScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.BatteryScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.CrashesScreen
@@ -100,9 +103,9 @@ import com.programmersbox.scrcpyviewer.ui.bugreport.sections.MemoryScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.NetworkScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.OverviewScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PropertiesScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ReportHealthScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.StorageScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.crashCopyText
-import kotlinx.coroutines.CancellationException
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedAccelerate
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
@@ -121,6 +124,7 @@ import com.programmersbox.scrcpyviewer.ui.window.bringToFront
 import com.programmersbox.scrcpyviewer.ui.window.launch.fadeWindow
 import com.programmersbox.scrcpyviewer.ui.window.launch.setWindowAlpha
 import dev.nucleusframework.application.LocalNucleusApplicationScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 import java.time.LocalDateTime
@@ -273,6 +277,10 @@ private fun ReportWindowBody(report: OpenReport, vm: ReportViewModel, state: Rep
     val ready = state as? ReportState.Ready
     val counts by vm.searchCounts.collectAsState()
     val parsing by vm.parsing.collectAsState()
+    val health by vm.health.collectAsState()
+    // Parsed as the window opens, for the All services badge: the index is in memory already, so it is quick.
+    val services by remember(vm) { vm.section(ReportSection.Services) }.collectAsState()
+    val servicesCount = ((services as? SectionState.Ready<*>)?.data as? List<*>)?.size ?: 0
     val copy = rememberCopyAction()
     val platform = remember { OpenPlatform.current() }
     val menu = remember(ready, platform) {
@@ -294,6 +302,8 @@ private fun ReportWindowBody(report: OpenReport, vm: ReportViewModel, state: Rep
         onEnter = { ReportSection.entries.firstOrNull { (counts[it] ?: 0) > 0 }?.let { vm.go(it) } },
         menu = menu,
         parsing = parsing,
+        health = health,
+        servicesCount = servicesCount,
     ) { section ->
         when (state) {
             ReportState.Loading -> Loading("Opening report…")
@@ -316,6 +326,19 @@ private fun ReadySection(
     val copy = rememberCopyAction()
     val scope = rememberCoroutineScope()
     val snackbar = LocalSnackbarHostState.current
+    // Copies the zip entry out and shows it in Finder (Files, All services).
+    val reveal: (String) -> Unit = { name ->
+        scope.launch {
+            val shown = try {
+                revealInFolder(vm.extract(name))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                false
+            }
+            if (!shown) snackbar?.showSnackbar("Couldn't show ${name.substringAfterLast('/')}")
+        }
+    }
     when (section) {
         ReportSection.Overview -> {
             val memory by remember { vm.section(ReportSection.Memory) }.collectAsState()
@@ -325,6 +348,14 @@ private fun ReadySection(
                 memoryLoading = memory is SectionState.Loading,
                 onGo = { vm.go(it) },
             )
+        }
+        ReportSection.Health -> {
+            val sectionState by remember(section) { vm.section(section) }.collectAsState()
+            if (sectionState is SectionState.Loading) {
+                SectionPlaceholder(section, sectionState)
+            } else {
+                ReportHealthScreen((sectionState as? SectionState.Ready<*>)?.data as? ReportHealth)
+            }
         }
         ReportSection.Crashes -> CrashesScreen(
             state.crashes, vm.search,
@@ -340,19 +371,30 @@ private fun ReadySection(
         ReportSection.Files -> FilesScreen(
             state.file.items, vm.search, revealLabel(platform),
             onOpen = { windows.openRaw(report.zip, it.name, RawTarget.Top) },
-            onReveal = { item ->
-                scope.launch {
-                    val shown = try {
-                        revealInFolder(vm.extract(item.name))
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        false
-                    }
-                    if (!shown) snackbar?.showSnackbar("Couldn't show ${item.name.substringAfterLast('/')}")
-                }
-            },
+            onReveal = { reveal(it.name) },
         )
+        ReportSection.Services -> {
+            val sectionState by remember(section) { vm.section(section) }.collectAsState()
+            @Suppress("UNCHECKED_CAST")
+            val entries = (sectionState as? SectionState.Ready<*>)?.data as? List<ReportEntry>
+            if (entries == null) {
+                SectionPlaceholder(section, sectionState)
+            } else {
+                AllServicesScreen(
+                    entries, vm.search,
+                    textFor = vm::textFor,
+                    onOpenRaw = { e ->
+                        val s = e.section
+                        val name = e.zipEntry
+                        when {
+                            s != null -> windows.openRaw(report.zip, state.file.mainName, RawTarget.Byte(s.start))
+                            name != null -> windows.openRaw(report.zip, name, RawTarget.Top)
+                        }
+                    },
+                    onShowInFinder = { e -> e.zipEntry?.let(reveal) },
+                )
+            }
+        }
         ReportSection.Logcat -> {
             val sectionState by remember { vm.section(ReportSection.Logcat) }.collectAsState()
             val log = (sectionState as? SectionState.Ready<*>)?.data as? ReportLog
@@ -416,9 +458,9 @@ internal fun deviceInfoText(o: Overview): String = listOfNotNull(
 
 /**
  * What a report window shows below its title bar, laid out for its own width: the [ReportToolbar], then the
- * [ReportSidebar] beside the [selected] section's [body]. Sections switch on the vertical shared axis (content
- * travels the way the selection moves; a fade under reduced motion). The sidebar and toolbar follow a window drag in
- * the same frame; only their discrete switches spring.
+ * [ReportSidebar] (All services badged with [servicesCount]) beside the [selected] section's [body]. Sections switch
+ * on the vertical shared axis (content travels the way the selection moves; a fade under reduced motion). The sidebar
+ * and toolbar follow a window drag in the same frame; only their discrete switches spring.
  */
 @Composable
 fun ReportWindowContent(
@@ -434,17 +476,26 @@ fun ReportWindowContent(
     menu: List<ReportMenuItem>,
     modifier: Modifier = Modifier,
     parsing: Set<ReportSection> = emptySet(),
+    health: ReportHealth? = null,
+    servicesCount: Int = 0,
     body: @Composable (ReportSection) -> Unit = { SectionPlaceholder(it) },
 ) {
     val reduceMotion = LocalReduceMotion.current
     val density = LocalDensity.current
+    val problems = health?.problems ?: 0
     BoxWithConstraints(modifier.fillMaxSize()) {
         val width = maxWidth
         Column(Modifier.fillMaxSize()) {
-            ReportToolbar(source, fileName, search, onSearch, onEnter, menu, width)
+            ReportToolbar(
+                source, fileName, search, onSearch, onEnter, menu, width,
+                healthProblems = problems, onHealth = { onSelect(ReportSection.Health) },
+            )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Row(Modifier.weight(1f).fillMaxWidth()) {
-                ReportSidebar(selected, counts, crashBadge, onSelect, width, parsing = parsing)
+                ReportSidebar(
+                    selected, counts, crashBadge, onSelect, width,
+                    parsing = parsing, healthBadge = problems, servicesBadge = servicesCount,
+                )
                 // Hairline so the divider reads in the light theme too.
                 Box(Modifier.width(1.dp).fillMaxHeight().background(MaterialTheme.colorScheme.outlineVariant))
                 val enterOffset = with(density) { SectionEnterOffset.roundToPx() }

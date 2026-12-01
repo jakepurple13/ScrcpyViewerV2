@@ -10,7 +10,10 @@ import com.programmersbox.scrcpyviewer.bugreport.ReportSection
 import com.programmersbox.scrcpyviewer.bugreport.searchCounts
 import com.programmersbox.scrcpyviewer.bugreport.sections.CrashEvent
 import com.programmersbox.scrcpyviewer.bugreport.sections.Overview
+import com.programmersbox.scrcpyviewer.bugreport.sections.ReportHealth
+import com.programmersbox.scrcpyviewer.bugreport.sections.ReportEntry
 import com.programmersbox.scrcpyviewer.bugreport.sections.UidNames
+import com.programmersbox.scrcpyviewer.bugreport.sections.isBinaryEntry
 import com.programmersbox.scrcpyviewer.bugreport.sections.readApps
 import com.programmersbox.scrcpyviewer.bugreport.sections.readBattery
 import com.programmersbox.scrcpyviewer.bugreport.sections.readCrashes
@@ -21,6 +24,8 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.readMemory
 import com.programmersbox.scrcpyviewer.bugreport.sections.readNetwork
 import com.programmersbox.scrcpyviewer.bugreport.sections.readOverview
 import com.programmersbox.scrcpyviewer.bugreport.sections.readProperties
+import com.programmersbox.scrcpyviewer.bugreport.sections.readReportEntries
+import com.programmersbox.scrcpyviewer.bugreport.sections.readReportHealth
 import com.programmersbox.scrcpyviewer.bugreport.sections.readStorage
 import com.programmersbox.scrcpyviewer.bugreport.sections.readUidNames
 import kotlinx.coroutines.CancellationException
@@ -42,6 +47,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.time.LocalDate
 
@@ -64,9 +70,9 @@ sealed interface SectionState<out T> {
 }
 
 /**
- * One report window's state, for [zip]: opens the report under [cacheDir] (Overview and Crashes first), then parses
- * each other section once, the first time it is asked for ([section]). Created and closed with its window: [close]
- * stops the work and closes the report's files. Runs on a child of [parentScope].
+ * One report window's state, for [zip]: opens the report under [cacheDir] (Overview and Crashes first, then
+ * [health]), then parses each other section once, the first time it is asked for ([section]). Created and closed with
+ * its window: [close] stops the work and closes the report's files. Runs on a child of [parentScope].
  */
 class ReportViewModel(
     val zip: Path,
@@ -88,6 +94,7 @@ class ReportViewModel(
     private var log: Deferred<ReportLog>? = null
     private val sections = HashMap<ReportSection, MutableStateFlow<SectionState<*>>>()
     private var uidNames: UidNames? = null
+    private var mainTextState: RawTextState? = null
 
     private val _state = MutableStateFlow<ReportState>(ReportState.Loading)
     val state: StateFlow<ReportState> = _state.asStateFlow()
@@ -124,6 +131,15 @@ class ReportViewModel(
     /** Sections parsing for the first time (a spinner on their sidebar item). */
     val parsing: StateFlow<Set<ReportSection>> = _parsing.asStateFlow()
 
+    private val _health = MutableStateFlow<ReportHealth?>(null)
+
+    /**
+     * What dumpstate could not collect, read right after the report opens (for the toolbar chip and the sidebar
+     * badge, before Report health is shown); null while opening, or when the report failed to open or its health
+     * can't be read.
+     */
+    val health: StateFlow<ReportHealth?> = _health.asStateFlow()
+
     init {
         scope.launch {
             _state.value = try {
@@ -141,6 +157,15 @@ class ReportViewModel(
                 throw e
             } catch (e: Exception) {
                 ReportState.Failed("Couldn't open ${zip.fileName}: ${e.message}")
+            }
+            val ready = _state.value as? ReportState.Ready ?: return@launch
+            _health.value = try {
+                withContext(Dispatchers.IO) { readReportHealth(ready.file) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logger.log(System.Logger.Level.WARNING, "Couldn't read report health from ${zip.fileName}", e)
+                null
             }
         }
         scope.launch { countMatches() }
@@ -226,10 +251,12 @@ class ReportViewModel(
         val f = r.file
         val data: Any? = when (s) {
             ReportSection.Overview -> r.overview
+            ReportSection.Health -> _health.value ?: readReportHealth(f)
             ReportSection.Crashes -> r.crashes
             ReportSection.Logcat -> log()
             ReportSection.Battery -> readBattery(f, uidNames(f))
             ReportSection.Memory -> readMemory(f, log())
+            ReportSection.Services -> readReportEntries(f)
             ReportSection.Properties -> readProperties(f).takeIf { it.isNotEmpty() }
             ReportSection.Files -> f.items
             ReportSection.Apps -> readApps(f)
@@ -244,6 +271,41 @@ class ReportViewModel(
             }
         }
         return if (data == null) SectionState.Missing else SectionState.Ready(data)
+    }
+
+    /**
+     * A reader over the report's main text (All services shows its sections in it), made the first time it is asked for
+     * and kept with the window: its line index is built once, and [close] closes it. Throws before the report is open.
+     */
+    fun mainText(): RawTextState {
+        val ready = _state.value as? ReportState.Ready ?: throw IllegalStateException("The report isn't open yet.")
+        val f = ready.file
+        return synchronized(lock) {
+            mainTextState ?: RawTextState(f.mainName.substringAfterLast('/'), scope) { RawSource(f.mainPath, f.sections) }
+                // Asked for after close(): handed back already closed.
+                .also { if (closed) it.close() else mainTextState = it }
+        }
+    }
+
+    /**
+     * A new reader over zip entry [entry], copied out with [extract] as it loads. The caller closes it; the window
+     * closing stops it too.
+     */
+    fun fileText(entry: String): RawTextState =
+        RawTextState(entry.substringAfterLast('/'), scope) { RawSource(extract(entry), emptyList()) }
+
+    /**
+     * What All services shows for [entry]: [mainText] for a section or service (the caller moves it to the entry and
+     * must not close it), a new [fileText] for a text file (the caller closes it), or null for a binary file
+     * ([isBinaryEntry] on its first 8 KB). Throws [NoSuchFileException] for a file the zip lacks. Reads the zip: call
+     * it off the UI thread.
+     */
+    fun textFor(entry: ReportEntry): RawTextState? {
+        if (entry.section != null) return mainText()
+        val name = entry.zipEntry ?: return null
+        val ready = _state.value as? ReportState.Ready ?: throw IllegalStateException("The report isn't open yet.")
+        val head = ready.file.entryHead(name) ?: throw NoSuchFileException(name)
+        return if (isBinaryEntry(name, head)) null else fileText(name)
     }
 
     /** App names for the report's uids, read once for Battery, Kept awake and Network (a second reader may race it). */
@@ -270,13 +332,18 @@ class ReportViewModel(
         return opened.takeIf { kept }
     }
 
-    /** Stops parsing and closes the report and its log; one still opening closes as soon as it is open. */
+    /**
+     * Stops parsing and closes the report, its log and its main text reader; one still opening closes as soon as it
+     * is open.
+     */
     override fun close() {
         val (f, l, lc) = synchronized(lock) {
             closed = true
             Triple(file, builtLog, logcatState)
         }
+        val text = synchronized(lock) { mainTextState }
         scope.cancel()
+        text?.close()
         // The filter stops and is waited for before its log closes under it.
         lc?.close()
         l?.close()
@@ -288,3 +355,5 @@ class ReportViewModel(
 
 /** How long typing pauses before the whole report is searched. */
 private const val SEARCH_DEBOUNCE_MILLIS = 150L
+
+private val logger = System.getLogger("scrcpyviewer.ReportViewModel")
