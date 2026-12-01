@@ -162,4 +162,25 @@ HAL Thermal Thresholds:
             assertNull(readKernelLog(f))
         }
     }
+
+    @Test
+    fun heatLevelFollowsTheThrottlePoint() {
+        assertEquals(HeatLevel.Near, heatLevel(36.8, 41.0))
+        assertEquals(HeatLevel.Ok, heatLevel(41.2, 55.0))
+        assertEquals(HeatLevel.Over, heatLevel(56.0, 55.0))
+        assertEquals(HeatLevel.Over, heatLevel(55.0, 55.0))
+        assertEquals(HeatLevel.Near, heatLevel(46.0, null))
+        assertEquals(HeatLevel.Ok, heatLevel(44.9, null))
+        assertEquals(HeatLevel.Near, heatLevel(99.0, null))
+    }
+
+    @Test
+    fun heatFillPutsTheThrottlePointAt85PercentOfTheTrack() {
+        assertEquals(0.85f, heatFill(55.0, 55.0))
+        assertEquals(0.425f, heatFill(27.5, 55.0), 0.0001f)
+        assertEquals(1f, heatFill(90.0, null))
+        assertEquals(0.5f, heatFill(30.0, null), 0.0001f)
+        assertEquals(1f, heatFill(200.0, 55.0))
+        assertEquals(0f, heatFill(-5.0, 55.0))
+    }
 }

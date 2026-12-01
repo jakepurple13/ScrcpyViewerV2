@@ -39,6 +39,7 @@ import com.programmersbox.scrcpyviewer.ui.bugreport.sections.AppsPartialNote
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.AppsScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.BatteryChartTag
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.BatteryScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.HeatBarTag
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.HeatScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.KeptAwakeScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.KernelLogScreen
@@ -312,6 +313,20 @@ class ReportSystemSectionsSceneTest {
             scene(w, { KernelLogScreen(kernel, search = "") }) {
                 assertTrue(text(kernel[1]).isNotEmpty(), "$w: a kernel line")
             }
+        }
+    }
+
+    @Test
+    fun heatRowsShowBars() {
+        for (w in listOf(360, 1000)) scene(w, { HeatScreen(heat) }) {
+            assertTrue(text("CPU").isNotEmpty() && text("41.2 °C").isNotEmpty(), "$w: name and value")
+            val bars = nodes().filter { it.config.getOrNull(SemanticsProperties.TestTag) == HeatBarTag }
+            assertEquals(heat.sensors.size, bars.size, "$w: one bar per sensor")
+            for (b in bars) {
+                val r = b.bounds()
+                assertTrue(r.left >= 0f && r.right <= w + 0.5f && r.width >= 40f, "$w: bar inside the window ($r)")
+            }
+            assertTextsFit(w, "heat bars")
         }
     }
 

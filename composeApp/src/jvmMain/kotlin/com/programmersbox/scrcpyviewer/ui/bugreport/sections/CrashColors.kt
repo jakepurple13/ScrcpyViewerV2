@@ -31,8 +31,11 @@ private val AnrDark = CrashTypeColors(Color(0xFFFFB870), Color(0xFF5A3B00), Colo
 private val NativeLight = CrashTypeColors(Color(0xFF7B3FA3), Color(0xFFF2DAFF), Color(0xFF2C0A45))
 private val NativeDark = CrashTypeColors(Color(0xFFDDB4FF), Color(0xFF4E2A6B), Color(0xFFF2DAFF))
 
+/** True when [scheme] is a dark scheme (its surface is darker than mid-gray). */
+fun isDarkScheme(scheme: ColorScheme): Boolean = scheme.surface.luminance() < 0.5f
+
 fun crashTypeColors(type: CrashType, scheme: ColorScheme): CrashTypeColors {
-    val dark = scheme.surface.luminance() < 0.5f
+    val dark = isDarkScheme(scheme)
     return when (type) {
         CrashType.Crash -> CrashTypeColors(scheme.error, scheme.errorContainer, scheme.onErrorContainer)
         CrashType.Anr -> if (dark) AnrDark else AnrLight

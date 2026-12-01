@@ -4,6 +4,31 @@ import com.programmersbox.scrcpyviewer.bugreport.BugReportFile
 
 data class ThermalSensor(val name: String, val celsius: Double, val throttleAt: Double?)
 
+/** How close a sensor is to throttling. */
+enum class HeatLevel { Ok, Near, Over }
+
+private const val NearMargin = 5.0
+private const val NearWithoutThrottle = 45.0
+private const val TrackWithoutThrottle = 60.0
+private const val ThrottleTrackShare = 0.85
+
+/** Over at or past [throttleAt], Near within 5 °C of it. Without a throttle point: Near from 45 °C, never Over. */
+fun heatLevel(celsius: Double, throttleAt: Double?): HeatLevel = when {
+    throttleAt == null -> if (celsius >= NearWithoutThrottle) HeatLevel.Near else HeatLevel.Ok
+    celsius >= throttleAt -> HeatLevel.Over
+    celsius >= throttleAt - NearMargin -> HeatLevel.Near
+    else -> HeatLevel.Ok
+}
+
+/** How full a sensor's bar is, 0 to 1: the throttle point sits at 85% of the track; without one the track is 60 °C. */
+fun heatFill(celsius: Double, throttleAt: Double?): Float {
+    val f = if (throttleAt != null && throttleAt > 0.0) celsius / throttleAt * ThrottleTrackShare else celsius / TrackWithoutThrottle
+    return f.toFloat().coerceIn(0f, 1f)
+}
+
+/** Where the throttle tick sits on the track, or null when the sensor has no throttle point. */
+fun heatTickAt(throttleAt: Double?): Float? = if (throttleAt != null && throttleAt > 0.0) ThrottleTrackShare.toFloat() else null
+
 data class HeatData(val status: String, val sensors: List<ThermalSensor>, val history: List<String>)
 
 private val statusNames = listOf("none", "light", "moderate", "severe", "critical", "emergency", "shutdown")
