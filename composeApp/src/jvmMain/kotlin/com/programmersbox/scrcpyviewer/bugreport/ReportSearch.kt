@@ -2,6 +2,7 @@ package com.programmersbox.scrcpyviewer.bugreport
 
 import com.programmersbox.scrcpyviewer.bugreport.sections.CpuData
 import com.programmersbox.scrcpyviewer.bugreport.sections.CrashEvent
+import com.programmersbox.scrcpyviewer.bugreport.sections.GraphicsData
 import com.programmersbox.scrcpyviewer.bugreport.sections.RunningData
 import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineData
 import com.programmersbox.scrcpyviewer.bugreport.sections.readCrashes
@@ -27,8 +28,8 @@ import java.time.LocalDate
  * services); text in other dumpsys sections is not searched. Counts are rows: health rows, crash cards, log entries,
  * properties, files, All services entries, and lines of the dumpsys text behind the other sections. Logcat counts
  * [log]'s entries when it is built, else the lines of the log sections.
- * Timeline, What was running and CPU are not emitted: the caller counts them over the data it built once
- * ([timelineMatches], [runningMatches], [cpuMatches]).
+ * Timeline, What was running, CPU and Graphics are not emitted: the caller counts them over the data it built once
+ * ([timelineMatches], [runningMatches], [cpuMatches], [graphicsMatches]).
  * [crashes], when already parsed, saves reading the crash log again. A section that fails to read counts 0 and the
  * rest go on. Runs on the IO dispatcher and stops with its collector; an empty query emits nothing.
  */
@@ -44,7 +45,7 @@ fun searchCounts(
     val lineCounts = HashMap<Section, Int>()
     val props by lazy { readProperties(file) }
     for (s in ReportSection.entries) {
-        if (s == ReportSection.Timeline || s == ReportSection.Running || s == ReportSection.Cpu) continue
+        if (s == ReportSection.Timeline || s == ReportSection.Running || s == ReportSection.Cpu || s == ReportSection.Graphics) continue
         currentCoroutineContext().ensureActive()
         // One section that can't be read counts 0; the others still count.
         val n = try {
@@ -92,6 +93,9 @@ fun runningMatches(running: RunningData, query: String): Int =
 
 /** The CPU rows a search for [query] matches (ignoring case): the busiest processes whose name holds it. */
 fun cpuMatches(cpu: CpuData, query: String): Int = cpu.top.count { it.name.has(query) }
+
+/** The Graphics rows a search for [query] matches (ignoring case): the apps whose package name holds it. */
+fun graphicsMatches(graphics: GraphicsData, query: String): Int = graphics.apps.count { it.pkg.has(query) }
 
 private val LOG_SECTIONS = listOf("SYSTEM LOG", "EVENT LOG", "RADIO LOG")
 

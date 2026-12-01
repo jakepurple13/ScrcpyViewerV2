@@ -1,20 +1,11 @@
 package com.programmersbox.scrcpyviewer.ui.bugreport.sections
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.bugreport.sections.CpuData
 import com.programmersbox.scrcpyviewer.bugreport.sections.Pressure
 import com.programmersbox.scrcpyviewer.ui.theme.warnColor
@@ -24,10 +15,6 @@ private const val CpuTitle = "CPU"
 
 /** At or above this share of time stalled (%), a pressure bar is drawn in the warn color. */
 internal const val StallWarnPercent = 5.0
-
-private val CardShape = RoundedCornerShape(12.dp)
-private val CardPadH = 14.dp
-private val CardPadV = 12.dp
 
 /**
  * Was the phone busy or stalled: the load average on its cores, the busiest processes as bars, and how long tasks
@@ -46,7 +33,7 @@ fun CpuScreen(data: CpuData?, modifier: Modifier = Modifier) {
     )
     BoxWithConstraints(modifier.fillMaxSize()) {
         // The bars sit inside a card: they stack by the card's inner width, not the list's.
-        val stacked = barsStacked(maxWidth - SectionPadding * 2 - CardPadH * 2)
+        val stacked = barsStacked(maxWidth - SectionPadding * 2 - BarCardPadH * 2)
         SectionList(CpuTitle, cpuSub(data)) { _ ->
             if (data.top.isNotEmpty()) {
                 item(key = "busiest") { BusiestCard(data, stacked, grow) }
@@ -73,7 +60,7 @@ private fun number(v: Double): String =
 @Composable
 private fun BusiestCard(data: CpuData, stacked: Boolean, grow: State<Float>) {
     val most = data.top.maxOf { it.percent }.takeIf { it > 0.0 } ?: 1.0
-    CpuCard("Busiest processes", data.window) {
+    BarCard("Busiest processes", data.window) {
         for (p in data.top) {
             LabeledBar(
                 p.name, String.format(Locale.US, "%.1f%%", p.percent), (p.percent / most).toFloat(), stacked,
@@ -88,31 +75,12 @@ private fun StallCard(stalls: List<Pair<String, Pressure>>, stacked: Boolean, gr
     // Out of 10% (or the highest, if more): small stalls stay small.
     val scale = maxOf(10.0, stalls.maxOf { it.second.avg10 })
     val warn = warnColor()
-    CpuCard("Time stalled waiting (last 10 s)", "Share of time at least one task was waiting") {
+    BarCard("Time stalled waiting (last 10 s)", "Share of time at least one task was waiting") {
         for ((label, p) in stalls) {
             LabeledBar(
                 label, String.format(Locale.US, "%.2f%%", p.avg10), (p.avg10 / scale).toFloat(), stacked,
                 growth = grow, color = if (p.avg10 >= StallWarnPercent) warn else Color.Unspecified,
             )
-        }
-    }
-}
-
-/** A card: [title], its [sub] line when there is one, then [content] (bar rows). */
-@Composable
-private fun CpuCard(title: String, sub: String?, content: @Composable () -> Unit) {
-    Surface(Modifier.fillMaxWidth(), shape = CardShape, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Column(
-            Modifier.padding(horizontal = CardPadH, vertical = CardPadV),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(title, style = MaterialTheme.typography.titleSmall)
-                if (sub != null) {
-                    Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            content()
         }
     }
 }

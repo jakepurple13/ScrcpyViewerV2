@@ -1,8 +1,14 @@
 package com.programmersbox.scrcpyviewer.ui.bugreport.sections
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -129,6 +135,31 @@ fun LabeledBar(
             labelP.place(0, lerp((inlineH - labelP.height) / 2, 0))
             trackP.place(lerp(inlineLabelW + gap, 0), lerp((inlineH - trackH) / 2, top + (lowerH - trackH) / 2))
             valueP.place(w - vw, lerp((inlineH - valueP.height) / 2, top + (lowerH - valueP.height) / 2))
+        }
+    }
+}
+
+private val BarCardShape = RoundedCornerShape(12.dp)
+
+/** A [BarCard]'s side padding: bars inside stack by the card's inner width ([barsStacked]). */
+internal val BarCardPadH = 14.dp
+private val BarCardPadV = 12.dp
+
+/** A card of bars: [title], its [sub] line when there is one, then [content] (bar rows). */
+@Composable
+internal fun BarCard(title: String, sub: String?, content: @Composable () -> Unit) {
+    Surface(Modifier.fillMaxWidth(), shape = BarCardShape, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        Column(
+            Modifier.padding(horizontal = BarCardPadH, vertical = BarCardPadV),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, style = MaterialTheme.typography.titleSmall)
+                if (sub != null) {
+                    Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            content()
         }
     }
 }

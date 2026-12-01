@@ -36,6 +36,7 @@ import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.DeveloperBoard
+import androidx.compose.material.icons.outlined.Animation
 import androidx.compose.material.icons.outlined.Monitor
 import androidx.compose.material.icons.outlined.MonitorHeart
 import androidx.compose.material.icons.outlined.ReportProblem
@@ -108,6 +109,7 @@ val ReportSection.icon: ImageVector
         ReportSection.Logcat -> Icons.AutoMirrored.Outlined.Article
         ReportSection.Running -> Icons.Outlined.Monitor
         ReportSection.Cpu -> Icons.Outlined.DeveloperBoard
+        ReportSection.Graphics -> Icons.Outlined.Animation
         ReportSection.Battery -> Icons.Outlined.BatteryStd
         ReportSection.Memory -> Icons.Outlined.Memory
         ReportSection.Services -> Icons.AutoMirrored.Outlined.ListAlt

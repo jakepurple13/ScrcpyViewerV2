@@ -2,6 +2,8 @@ package com.programmersbox.scrcpyviewer.bugreport
 
 import com.programmersbox.scrcpyviewer.bugreport.sections.CpuData
 import com.programmersbox.scrcpyviewer.bugreport.sections.CpuProcess
+import com.programmersbox.scrcpyviewer.bugreport.sections.AppJank
+import com.programmersbox.scrcpyviewer.bugreport.sections.GraphicsData
 import com.programmersbox.scrcpyviewer.bugreport.sections.RunningData
 import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineData
 import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineEvent
@@ -116,8 +118,11 @@ class ReportSearchTest {
             // A closed log can't read its text: Logcat fails, the sections after it still count.
             val log = ReportLog.build(f).also { it.close() }
             val c = searchCounts(f, log, "cartfragment").toList().toMap()
-            // Timeline, What was running and CPU are counted by the caller.
-            assertEquals(ReportSection.entries.toSet() - ReportSection.Timeline - ReportSection.Running - ReportSection.Cpu, c.keys)
+            // Timeline, What was running, CPU and Graphics are counted by the caller.
+            assertEquals(
+                ReportSection.entries.toSet() - ReportSection.Timeline - ReportSection.Running - ReportSection.Cpu - ReportSection.Graphics,
+                c.keys,
+            )
             assertEquals(0, c[ReportSection.Logcat])
             assertEquals(1, c[ReportSection.Memory])
             assertEquals(1, c[ReportSection.Files])
@@ -177,6 +182,22 @@ class ReportSearchTest {
         assertEquals(2, cpuMatches(cpu, "COM.ANDROID"), "process names, ignoring case")
         assertEquals(1, cpuMatches(cpu, "server"))
         assertEquals(0, cpuMatches(cpu, "launcher"))
+    }
+
+    @Test
+    fun graphicsCountsAppPackages() = runTest {
+        assertEquals(null, counts("launcher")[ReportSection.Graphics], "not emitted: the caller counts it")
+        val graphics = GraphicsData(
+            listOf(
+                AppJank("com.sec.android.app.launcher", 3331, 122, 15, 12.30),
+                AppJank("com.gabb.services", 11960, 216, 78, 36.11),
+                AppJank("com.gabb.child", 24898, 0, 0, 0.0),
+            ),
+            emptyList(),
+        )
+        assertEquals(2, graphicsMatches(graphics, "COM.GABB"), "package names, ignoring case")
+        assertEquals(1, graphicsMatches(graphics, "launcher"))
+        assertEquals(0, graphicsMatches(graphics, "Built-in"), "display names are not counted")
     }
 
     @Test

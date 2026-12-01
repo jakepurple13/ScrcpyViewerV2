@@ -6,6 +6,7 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.readApps
 import com.programmersbox.scrcpyviewer.bugreport.sections.readDropbox
 import com.programmersbox.scrcpyviewer.bugreport.sections.readRunning
 import com.programmersbox.scrcpyviewer.bugreport.sections.readCpu
+import com.programmersbox.scrcpyviewer.bugreport.sections.readGraphics
 import com.programmersbox.scrcpyviewer.bugreport.sections.readBattery
 import com.programmersbox.scrcpyviewer.bugreport.sections.readCrashes
 import com.programmersbox.scrcpyviewer.bugreport.sections.readHeat
@@ -141,6 +142,13 @@ class RealReportProbeTest {
                         "psi=${cpu?.cpu?.avg10}/${cpu?.memory?.avg10}/${cpu?.io?.avg10}",
                 )
                 check(cpu?.load != null && cpu.top.isNotEmpty()) { "No CPU load or processes" }
+                val gfx = timed("graphics") { readGraphics(f) }
+                val worst = gfx?.apps?.filter { it.frames >= 30 }?.maxByOrNull { it.percent }
+                say(
+                    "graphics: apps=${gfx?.apps?.size} worst=${worst?.pkg} ${worst?.janky}/${worst?.frames} " +
+                        "(${worst?.percent}%) displays=${gfx?.displays}",
+                )
+                check(gfx != null && gfx.apps.isNotEmpty() && gfx.displays.isNotEmpty()) { "No janky frames or displays" }
                 val running = timed("running") { readRunning(f) }
                 say(
                     "running: focused=${running?.focusedPackage != null} activity=${running?.activity != null} " +

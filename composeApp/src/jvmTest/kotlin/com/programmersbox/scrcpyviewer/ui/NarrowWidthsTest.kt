@@ -754,6 +754,52 @@ class NarrowWidthsTest {
         }
     }
 
+    // Bug report window on Graphics: the jank card and display facts inside at every width, no text squeezed.
+
+    @Test
+    fun `Report window - Graphics cards at every window width`() {
+        val data = com.programmersbox.scrcpyviewer.bugreport.sections.GraphicsData(
+            listOf(
+                com.programmersbox.scrcpyviewer.bugreport.sections.AppJank("com.gabb.services", 11960, 216, 78, 36.11),
+                com.programmersbox.scrcpyviewer.bugreport.sections.AppJank("com.programmersbox.animeworld", 11629, 8859, 124, 1.40),
+                com.programmersbox.scrcpyviewer.bugreport.sections.AppJank("com.android.settings", 22120, 18, 8, 44.44),
+            ),
+            listOf(com.programmersbox.scrcpyviewer.bugreport.sections.DisplayInfo("Built-in Screen", 720, 1560, listOf(60.0))),
+        )
+        for (window in windows) onEdt {
+            val info = object : WindowInfo {
+                override val isWindowFocused = true
+                override val containerSize get() = IntSize(window, 700)
+            }
+            val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                        Surface {
+                            Box(Modifier.width(window.dp).height(700.dp)) {
+                                com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindowContent(
+                                    source = com.programmersbox.scrcpyviewer.bugreport.ReportSource.Imported,
+                                    fileName = "bugreport-X6P_S-SP1A.210812.016-2026-12-01-04-06-31.zip",
+                                    selected = com.programmersbox.scrcpyviewer.bugreport.ReportSection.Graphics,
+                                    onSelect = {}, badges = emptyMap(), counts = emptyMap(),
+                                    search = "", onSearch = {}, onEnter = {}, menu = emptyList(),
+                                ) {
+                                    com.programmersbox.scrcpyviewer.ui.bugreport.sections.GraphicsScreen(data)
+                                }
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                check(d, "Janky frames", window, "Graphics at $window")
+                check(d, "Refresh rate", window, "Graphics display at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
     // Bug report raw text window: its own window; Open in default app at every width, the jump list folding to a menu.
 
     @Test
