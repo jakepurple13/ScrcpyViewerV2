@@ -110,6 +110,7 @@ import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.common.LocalSnackbarHostState
 import com.programmersbox.scrcpyviewer.ui.common.OpenPlatform
 import com.programmersbox.scrcpyviewer.ui.common.rememberCopyAction
+import com.programmersbox.scrcpyviewer.ui.common.rememberCopyActionWithMessage
 import com.programmersbox.scrcpyviewer.ui.common.revealInFolder
 import com.programmersbox.scrcpyviewer.ui.common.revealLabel
 import com.programmersbox.scrcpyviewer.ui.common.systemReducesMotion
@@ -318,6 +319,7 @@ private fun ReadySection(
     platform: OpenPlatform,
 ) {
     val copy = rememberCopyAction()
+    val copyWithMessage = rememberCopyActionWithMessage()
     val scope = rememberCoroutineScope()
     val snackbar = LocalSnackbarHostState.current
     when (section) {
@@ -387,7 +389,7 @@ private fun ReadySection(
             val props = (sectionState as? SectionState.Ready<*>)?.data as? Map<*, *>
             if (props != null) {
                 @Suppress("UNCHECKED_CAST")
-                PropertiesScreen(props as Map<String, String>, vm.search)
+                PropertiesScreen(props as Map<String, String>, vm.search, onCopy = { key, value -> copyWithMessage(value, "Copied $key") })
             } else {
                 SectionPlaceholder(section, sectionState)
             }

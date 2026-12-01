@@ -453,17 +453,60 @@ class ReportSectionsSceneTest {
         }
     }
 
+    private val groupedProps = mapOf(
+        "ro.build.version.sdk" to "34", "ro.build.id" to "UP1A", "ro.build.type" to "user",
+        "persist.sys.timezone" to "Europe/Paris", "persist.sys.language" to "en", "persist.sys.locale" to "en-US",
+    )
+
     @Test
     fun propertiesHideRowsWithoutAMatch() {
-        val props = mapOf("ro.build.version.sdk" to "34", "ro.product.model" to "SM-A156U1", "ro.build.version.release" to "14")
         for (w in widths) {
-            scene(w, ReportSection.Properties, { PropertiesScreen(props, search = "") }) {
-                assertTrue(textContaining("ro.product.model").isNotEmpty(), "$w: all rows without a search")
+            scene(w, ReportSection.Properties, { PropertiesScreen(groupedProps, search = "", onCopy = { _, _ -> }) }) {
+                assertTrue(textContaining("ro.build.id").isNotEmpty(), "$w: open group rows show without a search")
             }
-            scene(w, ReportSection.Properties, { PropertiesScreen(props, search = "sdk") }) {
+            scene(w, ReportSection.Properties, { PropertiesScreen(groupedProps, search = "sdk", onCopy = { _, _ -> }) }) {
                 assertTrue(textContaining("ro.build.version.sdk").any { it.inside(w) }, "$w: the match shows")
-                assertTrue(textContaining("ro.product.model").isEmpty(), "$w: the model row hides")
-                assertTrue(textContaining("ro.build.version.release").isEmpty(), "$w: the release row hides")
+                assertTrue(textContaining("ro.build.id").isEmpty(), "$w: the id row hides")
+                assertTrue(textContaining("persist.sys.timezone").isEmpty(), "$w: the timezone row hides")
+            }
+        }
+    }
+
+    @Test
+    fun groupsCollapseAndOpen() {
+        for (w in widths) scene(w, ReportSection.Properties, { PropertiesScreen(groupedProps, search = "", onCopy = { _, _ -> }) }) {
+            assertTrue(textContaining("persist.sys.timezone").isEmpty(), "$w: persist.sys rows hidden at first")
+            click(text("persist.sys").first())
+            assertTrue(textContaining("persist.sys.timezone").any { it.inside(w) }, "$w: the header opens the group")
+            click(text("persist.sys").first())
+            assertTrue(textContaining("persist.sys.timezone").isEmpty(), "$w: and closes it again")
+        }
+    }
+
+    @Test
+    fun searchOpensMatchingGroups() {
+        for (w in widths) {
+            scene(w, ReportSection.Properties, { PropertiesScreen(groupedProps, search = "timezone", onCopy = { _, _ -> }) }) {
+                assertTrue(textContaining("Europe/Paris").any { it.inside(w) }, "$w: the closed group opens for a match")
+            }
+        }
+    }
+
+    @Test
+    fun copyButtonOnHover() {
+        for (w in widths) {
+            val copied = mutableListOf<Pair<String, String>>()
+            scene(w, ReportSection.Properties, { PropertiesScreen(groupedProps, search = "", onCopy = { k, v -> copied += k to v }) }) {
+                fun copyButtons() = nodes().filter { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Copy value") == true }
+                assertTrue(copyButtons().isEmpty(), "$w: no copy button until hover")
+                val row = textContaining("ro.build.id").first()
+                scene.sendPointerEvent(PointerEventType.Move, row.bounds().center, type = PointerType.Mouse)
+                frames(40)
+                val b = copyButtons()
+                assertEquals(1, b.size, "$w: one copy button on the hovered row")
+                assertTrue(b.single().inside(w), "$w: the button is inside the window")
+                click(b.single())
+                assertEquals(listOf("ro.build.id" to "UP1A"), copied, "$w: copies the row")
             }
         }
     }
