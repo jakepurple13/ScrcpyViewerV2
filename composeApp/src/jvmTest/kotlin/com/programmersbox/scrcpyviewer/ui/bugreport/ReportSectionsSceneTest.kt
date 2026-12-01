@@ -42,6 +42,7 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.Overview
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.CrashesScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.FilesScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.MissingPartsTag
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.NotInReport
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.OverviewScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PropertiesScreen
@@ -151,7 +152,73 @@ class ReportSectionsSceneTest {
         o: Overview = overview,
         onGo: (ReportSection) -> Unit = {},
         onCrashes: (CrashType) -> Unit = {},
-    ) = OverviewScreen(o, info, crashes, memoryKills = 3, memoryLoading = false, onGo = onGo, onCrashes = onCrashes)
+        missing: Int = 0,
+        onOpenHealth: () -> Unit = {},
+    ) = OverviewScreen(
+        o, info, crashes, memoryKills = 3, memoryLoading = false, missing = missing,
+        onGo = onGo, onCrashes = onCrashes, onOpenHealth = onOpenHealth,
+    )
+
+    private val longFingerprint = "NUU/X6P_S/S6003LA:12/SP1A.210812.016/1722569137:userdebug/release-keys"
+
+    private val fullOverview = overview.copy(
+        fingerprint = longFingerprint, kernel = "4.19.191", baseband = "MOLY.LR12A.R3.MP.V218.3.P16", bootloader = null,
+        carrier = "Verizon Wireless", verifiedBoot = "Green · locked", bootReason = "reboot",
+        display = "720 × 1560 · 60 Hz", chip = "mt6761 · 8 cores",
+    )
+
+    @Test
+    fun overviewBuildAndDeviceFactsAtEveryWidth() {
+        sceneHeight = 2400
+        for (w in widths) scene(w, ReportSection.Overview, { OverviewUnderTest(fullOverview) }) {
+            val fingerprint = text(longFingerprint)
+            assertTrue(fingerprint.size == 1 && fingerprint[0].inside(w), "$w: the fingerprint inside the window")
+            val software = tagged(overviewCardTag("Software")).single().bounds()
+            assertTrue(software.contains(fingerprint[0].bounds().center), "$w: the fingerprint is on the Software card")
+            for (value in listOf("4.19.191", "MOLY.LR12A.R3.MP.V218.3.P16", "Green · locked", "mt6761 · 8 cores", "720 × 1560 · 60 Hz", "Verizon Wireless", "reboot")) {
+                val n = text(value)
+                assertTrue(n.isNotEmpty() && n.all { it.inside(w) && it.size.width >= 40 }, "$w: \"$value\" shown, not squeezed")
+            }
+            // Labels are short words: "not squeezed" means on one line, as tall as the one-word "SDK" label.
+            val oneLine = text("SDK").single().size.height
+            for (label in listOf("Fingerprint", "Kernel", "Baseband", "Bootloader", "Verified boot", "Chip", "Display", "Carrier", "Last boot reason")) {
+                val n = text(label)
+                assertTrue(n.isNotEmpty() && n.all { it.inside(w) && it.size.height <= oneLine }, "$w: \"$label\" shown on one line")
+            }
+            for (title in listOf("Device", "This report")) {
+                val card = tagged(overviewCardTag(title)).single().bounds()
+                val row = if (title == "Device") "Chip" else "Last boot reason"
+                assertTrue(text(row).any { card.contains(it.bounds().center) }, "$w: \"$row\" is on the $title card")
+            }
+        }
+        // At 360 the fingerprint wraps over more than one line instead of running out of its card.
+        scene(360, ReportSection.Overview, { OverviewUnderTest(fullOverview) }) {
+            val line = text("Kernel").single().size.height
+            assertTrue(text(longFingerprint).single().size.height > line * 1.5f, "360: the fingerprint wraps")
+        }
+    }
+
+    @Test
+    fun missingPillOpensReportHealth() {
+        sceneHeight = 2400
+        for (w in widths) {
+            var opened = 0
+            scene(w, ReportSection.Overview, { OverviewUnderTest(missing = 5, onOpenHealth = { opened++ }) }) {
+                val pill = tagged(MissingPartsTag)
+                assertTrue(pill.size == 1 && pill[0].inside(w), "$w: the pill inside the window")
+                assertTrue(text("5 parts missing").all { it.inside(w) && it.size.width >= 40 }, "$w: \"5 parts missing\"")
+                assertTrue(text("5 parts missing").isNotEmpty(), "$w: the count shows")
+                val found = text("Apps closed for memory").first().bounds()
+                assertTrue(pill[0].bounds().top >= found.bottom, "$w: the pill sits under the found cards")
+                click(pill[0])
+                assertEquals(1, opened, "$w: the pill opens Report health")
+            }
+        }
+        scene(700, ReportSection.Overview, { OverviewUnderTest(missing = 0) }) {
+            assertTrue(tagged(MissingPartsTag).isEmpty(), "no pill when nothing is missing")
+            assertTrue(textContaining("missing").isEmpty(), "no missing text")
+        }
+    }
 
     @Test
     fun overviewCardsAreInsideTheWindow() {
@@ -226,6 +293,7 @@ class ReportSectionsSceneTest {
 
     @Test
     fun crashCardOpensFilteredCrashes() {
+        sceneHeight = 1600 // the found cards sit under the fact cards
         var filtered: CrashType? = null
         var went: ReportSection? = null
         scene(1000, ReportSection.Overview, { OverviewUnderTest(onGo = { went = it }, onCrashes = { filtered = it }) }) {
@@ -271,6 +339,7 @@ class ReportSectionsSceneTest {
 
     @Test
     fun overviewCardsJumpToTheirSection() {
+        sceneHeight = 1600 // the found cards sit under the fact cards
         var went: ReportSection? = null
         scene(1000, ReportSection.Overview, { OverviewUnderTest(onGo = { went = it }) }) {
             click(text("Apps closed for memory").first())

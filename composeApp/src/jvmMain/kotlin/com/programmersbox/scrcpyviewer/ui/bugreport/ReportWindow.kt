@@ -372,6 +372,7 @@ private fun ReadySection(
     when (section) {
         ReportSection.Overview -> {
             val memory by remember { vm.section(ReportSection.Memory) }.collectAsState()
+            val health by vm.health.collectAsState()
             val info = remember(report.zip, state.file) {
                 ReportInfo(
                     state.file.header.takenAt,
@@ -383,8 +384,10 @@ private fun ReadySection(
                 state.overview, info, state.crashes,
                 memoryKills = ((memory as? SectionState.Ready<*>)?.data as? MemoryData)?.kills?.size,
                 memoryLoading = memory is SectionState.Loading,
+                missing = health?.problems ?: 0,
                 onGo = { vm.go(it) },
                 onCrashes = vm::goCrashes,
+                onOpenHealth = { vm.go(ReportSection.Health) },
             )
         }
         ReportSection.Health -> {

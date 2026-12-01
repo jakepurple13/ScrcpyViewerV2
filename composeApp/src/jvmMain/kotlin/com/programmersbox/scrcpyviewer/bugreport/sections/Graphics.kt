@@ -2,6 +2,7 @@ package com.programmersbox.scrcpyviewer.bugreport.sections
 
 import com.programmersbox.scrcpyviewer.bugreport.BugReportFile
 import com.programmersbox.scrcpyviewer.bugreport.Section
+import java.util.Locale
 
 /** One app process's frames since its stats were reset: [frames] rendered, [janky] of them late, [percent] janky. */
 data class AppJank(val pkg: String, val pid: Int, val frames: Long, val janky: Long, val percent: Double)
@@ -36,7 +37,7 @@ fun readGraphics(file: BugReportFile): GraphicsData? {
     for (s in file.dumpsysAll("gfxinfo")) {
         for (a in jank(file, s)) apps[a.pid] = a
     }
-    val displays = file.dumpsysAll("display").firstNotNullOfOrNull { s -> displays(file, s).ifEmpty { null } }.orEmpty()
+    val displays = readDisplays(file)
     if (apps.isEmpty() && displays.isEmpty()) return null
     return GraphicsData(apps.values.toList(), displays)
 }
@@ -83,6 +84,13 @@ private fun jank(file: BugReportFile, s: Section): List<AppJank> = file.useLines
     flush()
     out
 }
+
+/** The displays of the first `dumpsys display` block that has a `DisplayDeviceInfo{…}` line; shared by Graphics and Overview. */
+internal fun readDisplays(file: BugReportFile): List<DisplayInfo> =
+    file.dumpsysAll("display").firstNotNullOfOrNull { s -> displays(file, s).ifEmpty { null } }.orEmpty()
+
+/** [v] with at most two decimals and no trailing zeros: 60, 59.94. */
+internal fun formatHz(v: Double): String = String.format(Locale.US, "%.2f", v).trimEnd('0').trimEnd('.')
 
 /** The displays in [s], each once. */
 private fun displays(file: BugReportFile, s: Section): List<DisplayInfo> = file.useLines(s) { lines ->

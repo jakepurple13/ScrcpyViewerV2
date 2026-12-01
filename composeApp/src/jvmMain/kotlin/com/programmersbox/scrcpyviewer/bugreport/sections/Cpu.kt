@@ -35,7 +35,6 @@ private val windowLine = Regex("^CPU usage from .*\\(\\S+ (\\d\\d:\\d\\d:\\d\\d)
 // `  4.8% 9273/com.gabb.child: 3.3% user + 1.5% kernel / faults: 7899 minor`; a name may hold `:` itself.
 private val processLine = Regex("^\\s*[+-]?([\\d.]+)% (\\d+)/(.+?): ([\\d.]+)% user \\+ ([\\d.]+)% kernel")
 private val pressureLine = Regex("^some avg10=([\\d.]+) avg60=([\\d.]+) avg300=([\\d.]+)")
-private val cpuCountArg = Regex("(?:^|\\s)(?:maxcpus|nr_cpus)=(\\d+)")
 private val processorLine = Regex("^processor\\s*:", RegexOption.MULTILINE)
 
 // `top`'s header in CPU INFO: `800%cpu  67%user …`, 100% per core.
@@ -57,7 +56,7 @@ fun readCpu(file: BugReportFile, props: Map<String, String>): CpuData? {
     if (usage == null && cpu == null && memory == null && io == null) return null
     return CpuData(
         load = usage?.load,
-        cores = cores(file, props, cpuInfo),
+        cores = readCoreCount(file, props, cpuInfo),
         window = usage?.window,
         top = usage?.top.orEmpty().sortedByDescending { it.percent }.take(TopKept),
         cpu = cpu,
@@ -101,18 +100,15 @@ private fun pressure(file: BugReportFile, title: String): Pressure? {
     }
 }
 
-private fun cores(file: BugReportFile, props: Map<String, String>, cpuInfo: Section?): Int? {
+/**
+ * The device's core count: a `…maxcpus`/`…nr_cpus` prop in [props] or the kernel command line in the report's header,
+ * else the `processor` lines of `FS/proc/cpuinfo`, else the `N%cpu` header of `top` in [cpuInfo] (`CPU INFO`). Null
+ * when none has it. Shared by CPU and Overview.
+ */
+internal fun readCoreCount(file: BugReportFile, props: Map<String, String>, cpuInfo: Section? = file.section("CPU INFO")): Int? {
     props.entries.firstOrNull { (k, _) -> k.endsWith("maxcpus") || k.endsWith("nr_cpus") }
         ?.value?.trim()?.toIntOrNull()?.takeIf { it > 0 }?.let { return it }
-    // The header: the text before the first section.
-    val headerEnd = file.sections.minOfOrNull { it.start } ?: 0L
-    if (headerEnd > 0) {
-        val fromCmdline = file.useLines(Section("header", null, 0, headerEnd)) { lines ->
-            lines.firstOrNull { it.startsWith("Command line: ") }
-                ?.let { cpuCountArg.find(it)?.groupValues?.get(1)?.toIntOrNull() }
-        }
-        if (fromCmdline != null && fromCmdline > 0) return fromCmdline
-    }
+    (file.header.boot["maxcpus"] ?: file.header.boot["nr_cpus"])?.toIntOrNull()?.takeIf { it > 0 }?.let { return it }
     file.entryText("FS/proc/cpuinfo")?.let { text ->
         processorLine.findAll(text).count().takeIf { it > 0 }?.let { return it }
     }

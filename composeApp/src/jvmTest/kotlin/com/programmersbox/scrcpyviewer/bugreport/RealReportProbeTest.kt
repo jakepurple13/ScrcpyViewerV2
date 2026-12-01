@@ -92,6 +92,11 @@ class RealReportProbeTest {
                     "patch=${overview.securityPatch != null} uptime=${overview.uptime != null} " +
                     "battery=${overview.batteryLevel != null}/${overview.batteryTempC != null}",
             )
+            say(
+                "kernel=${overview.kernel} baseband=${overview.baseband} bootloader=${overview.bootloader} " +
+                    "carrier=${overview.carrier} boot=${overview.verifiedBoot} reason=${overview.bootReason} " +
+                    "chip=${overview.chip} display=${overview.display} fingerprint=${overview.fingerprint != null}",
+            )
             val crashes = timed("crashes") { readCrashes(f, year) }
             say("${crashes.size} crashes: ${crashes.groupingBy { it.type }.eachCount()}")
             val log = timed("log build") { ReportLog.build(f) }
