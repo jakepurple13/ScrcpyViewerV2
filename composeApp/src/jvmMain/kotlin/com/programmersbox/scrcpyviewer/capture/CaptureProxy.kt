@@ -389,9 +389,12 @@ class CaptureProxy(
                         clean = true
                         break
                     }
+                    // Tapped before it is forwarded: what the other side sends in answer is recorded after it, so
+                    // the two directions' records keep the conversation's order (a reply never shows before its
+                    // request).
+                    tap?.invoke(buf, 0, n)
                     output.write(buf, 0, n)
                     output.flush()
-                    tap?.invoke(buf, 0, n)
                 }
             } catch (_: IOException) {
             }
