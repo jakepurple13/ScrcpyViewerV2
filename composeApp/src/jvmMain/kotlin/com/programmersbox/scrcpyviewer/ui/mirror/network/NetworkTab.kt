@@ -542,6 +542,7 @@ fun NetworkPanel(
         Column(Modifier.fillMaxSize()) {
             StoppedBanner(controller.session == SessionState.StoppedOnPhone, motion, onStart = { controller.start(view.id) })
             UpdateCompanionBanner(controller.companionOutdated, motion, onReinstall = { controller.requestReinstall(view.id) })
+            PrivateDnsNote(controller.privateDnsStrict && controller.session is SessionState.Watching, motion)
             CaptureBar(controller, view, width, motion, onSaveHar = saveHar)
             AnimatedVisibility(
                 allApps,

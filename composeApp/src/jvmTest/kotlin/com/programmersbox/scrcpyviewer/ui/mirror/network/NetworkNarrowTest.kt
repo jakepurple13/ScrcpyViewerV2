@@ -106,6 +106,27 @@ class NetworkNarrowTest {
     }
 
     @Test
+    fun `the private dns note fits at every width`() {
+        for (w in windows) onEdt {
+            val r = NetRig().watching()
+            try {
+                r.capture.privateDns.value = "strict:dns.google"
+                val d = netScene(r, w)
+                d.settle(r)
+                d.assertShown(PRIVATE_DNS_NOTE, w, "note at $w")
+                d.assertShown("Save all as HAR", w, "toolbar under the note at $w")
+                d.assertNoShortTexts("note at $w")
+                r.capture.privateDns.value = "automatic"
+                d.settle(r)
+                assertTrue(!d.shown(PRIVATE_DNS_NOTE, w), "no note for Automatic at $w")
+                d.scene.close()
+            } finally {
+                r.close()
+            }
+        }
+    }
+
+    @Test
     fun `a request pushes over the list under 840 dp and sits beside it at 1000`() {
         for (w in windows) onEdt {
             val r = NetRig().watching()

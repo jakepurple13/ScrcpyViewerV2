@@ -243,6 +243,13 @@ class NetworkController(
     var tunnelAvailable by mutableStateOf(true)
         private set
 
+    /**
+     * True while the phone's Private DNS is set to a specific provider ([privateDnsStrict]): its lookups are encrypted,
+     * so they show as encrypted connections and the tab says so.
+     */
+    var privateDnsStrict by mutableStateOf(false)
+        private set
+
     /** Stored exchanges per package ([UNKNOWN_APP] included), refreshed with the views; [appsSeen] reads it. */
     private var seenCounts by mutableStateOf<Map<String, Int>>(emptyMap())
 
@@ -335,6 +342,7 @@ class NetworkController(
         scope.launch { capture.state.collect(::onState) }
         scope.launch { capture.rootCaInstalled.collect { rootCaInstalled = it } }
         scope.launch { capture.companionOutdated.collect { companionOutdated = it } }
+        scope.launch { capture.privateDns.collect { privateDnsStrict = privateDnsStrict(it) } }
         scope.launch {
             capture.tunnelAvailable.collect { available ->
                 tunnelAvailable = available
@@ -991,3 +999,10 @@ internal fun localComputerName(): String = try {
 } catch (_: Exception) {
     "this computer"
 }
+
+/**
+ * True for a strict Private DNS label ("strict:<host>", the phone set to a specific provider): its lookups are DNS over
+ * TLS to that provider, which no tunnel can turn back into port 53. "automatic" falls back to plain DNS while
+ * capturing, so it is not strict; "off" and an unknown mode (null) aren't either.
+ */
+internal fun privateDnsStrict(label: String?): Boolean = label?.startsWith("strict:") == true

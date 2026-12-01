@@ -517,6 +517,32 @@ internal fun UpdateCompanionBanner(visible: Boolean, motion: Boolean, onReinstal
     }
 }
 
+/** The Private DNS note's text; strict Private DNS (a specific provider) can't be read, only seen as a connection. */
+internal const val PRIVATE_DNS_NOTE = "Private DNS is set to a specific provider, so lookups show as encrypted connections."
+
+/**
+ * A note while the phone's Private DNS is strict ([NetworkController.privateDnsStrict]). Folds in and out with
+ * [layoutSpring]; under reduce motion it fades.
+ */
+@Composable
+internal fun PrivateDnsNote(visible: Boolean, motion: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    AnimatedVisibility(
+        visible,
+        enter = if (motion) expandVertically(layoutSpring()) + fadeIn(tween(200)) else fadeIn(tween(150)),
+        exit = if (motion) shrinkVertically(layoutSpring()) + fadeOut(tween(120)) else fadeOut(tween(120)),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().background(colors.surfaceContainerHigh).padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Filled.Lock, contentDescription = null, Modifier.size(16.dp), tint = colors.onSurfaceVariant)
+            Spacer(Modifier.width(8.dp))
+            Text(PRIVATE_DNS_NOTE, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        }
+    }
+}
+
 /** "Stopped on the phone": the companion's Stop ended capture. Folds in and out with [layoutSpring]. */
 @Composable
 internal fun StoppedBanner(visible: Boolean, motion: Boolean, onStart: () -> Unit) {

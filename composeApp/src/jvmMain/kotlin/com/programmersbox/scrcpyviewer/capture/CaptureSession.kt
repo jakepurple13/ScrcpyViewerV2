@@ -89,6 +89,12 @@ interface CaptureControl {
      */
     val tunnelAvailable: StateFlow<Boolean>
 
+    /**
+     * The phone's Private DNS mode from its last status: "off", "automatic", "strict:<host>", or null when unknown
+     * (not started yet, or a companion that doesn't say). Cleared at each start.
+     */
+    val privateDns: StateFlow<String?>
+
     /** Starts watching [packages] ([CaptureMode.Picked]) or every app ([CaptureMode.All]). */
     suspend fun start(
         packages: Set<String>,
@@ -180,6 +186,9 @@ class CaptureSession(
     private val _tunnelAvailable = MutableStateFlow(true)
     override val tunnelAvailable: StateFlow<Boolean> = _tunnelAvailable.asStateFlow()
 
+    private val _privateDns = MutableStateFlow<String?>(null)
+    override val privateDns: StateFlow<String?> = _privateDns.asStateFlow()
+
     private val lock = Mutex()
 
     /** One counter for every run, so an exchange id is never reused on this phone (the views key rows by it). */
@@ -249,6 +258,7 @@ class CaptureSession(
             run?.let { teardown(it, SessionState.Off(), sendStop = true) }
             _state.value = SessionState.Starting
             _companionOutdated.value = false
+            _privateDns.value = null
             val r = Run(root, packages, mode, computerName)
             run = r
             try {
@@ -453,6 +463,7 @@ class CaptureSession(
                 is ControlMessage.Status -> {
                     // Every status says it; an Error to an All apps Start comes with false.
                     _tunnelAvailable.value = m.tunnelAvailable
+                    _privateDns.value = m.privateDns
                     when (m.state) {
                         "Watching" -> if (!r.ending.get()) {
                             r.acked = true

@@ -700,6 +700,15 @@ class CaptureSessionTest {
     }
 
     @Test
+    fun statusCarriesThePrivateDnsMode() {
+        val (companion, session) = watching()
+        companion.send(ControlMessage.Status("Watching", listOf("com.android.chrome"), emptyMap(), privateDns = "strict:dns.google"))
+        waitFor("strict private dns") { session.privateDns.value == "strict:dns.google" }
+        companion.send(ControlMessage.Status("Watching", listOf("com.android.chrome"), emptyMap(), privateDns = "automatic"))
+        waitFor("automatic private dns") { session.privateDns.value == "automatic" }
+    }
+
+    @Test
     fun aModeSwitchDuringSetupWaitsForTheFirstStart() {
         val companion = FakeCompanion()
         lateinit var session: CaptureSession

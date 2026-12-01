@@ -632,6 +632,25 @@ class NetworkControllerTest {
     }
 
     @Test
+    fun onlyAStrictPrivateDnsIsNoted() = runTest {
+        assertTrue(privateDnsStrict("strict:dns.google"))
+        assertFalse(privateDnsStrict("automatic"))
+        assertFalse(privateDnsStrict("off"))
+        assertFalse(privateDnsStrict(null))
+        val r = rig()
+        r.controller.sheet.app = app("com.a")
+        r.controller.start()
+        advanceUntilIdle()
+        assertFalse(r.controller.privateDnsStrict)
+        r.capture.privateDns.value = "strict:dns.google"
+        advanceUntilIdle()
+        assertTrue(r.controller.privateDnsStrict)
+        r.capture.privateDns.value = "automatic"
+        advanceUntilIdle()
+        assertFalse(r.controller.privateDnsStrict)
+    }
+
+    @Test
     fun aSharedUidExchangeGoesToThePickedPackage() = runTest {
         val setup = FakeSetup(uids = emptyMap()).apply { shared = mapOf(1000 to listOf("android", "com.android.settings", "com.android.keychain")) }
         val r = rig(setup = setup)
