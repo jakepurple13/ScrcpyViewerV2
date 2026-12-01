@@ -91,6 +91,8 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.Overview
 import com.programmersbox.scrcpyviewer.bugreport.sections.ReportEntry
 import com.programmersbox.scrcpyviewer.bugreport.sections.ReportHealth
 import com.programmersbox.scrcpyviewer.bugreport.sections.StorageData
+import com.programmersbox.scrcpyviewer.bugreport.sections.RunningData
+import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineData
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.AllServicesScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.AppsScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.BatteryScreen
@@ -106,6 +108,8 @@ import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PropertiesScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ReportHealthScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ReportInfo
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.StorageScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.RunningScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TimelineScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.crashCopyText
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedAccelerate
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
@@ -122,6 +126,7 @@ import com.programmersbox.scrcpyviewer.ui.navigation.SHARED_AXIS_ENTER_MILLIS
 import com.programmersbox.scrcpyviewer.ui.navigation.SHARED_AXIS_EXIT_MILLIS
 import com.programmersbox.scrcpyviewer.ui.theme.AppTheme
 import com.programmersbox.scrcpyviewer.ui.window.AppWindow
+import com.programmersbox.scrcpyviewer.ui.window.ScreenGeometry
 import com.programmersbox.scrcpyviewer.ui.window.bringToFront
 import com.programmersbox.scrcpyviewer.ui.window.launch.fadeWindow
 import com.programmersbox.scrcpyviewer.ui.window.launch.setWindowAlpha
@@ -129,6 +134,7 @@ import dev.nucleusframework.application.LocalNucleusApplicationScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
+import java.awt.Rectangle
 import java.io.IOException
 import java.nio.file.Files
 import java.time.LocalDateTime
@@ -141,13 +147,6 @@ val ReportWindowSize = DpSize(1000.dp, 700.dp)
 
 /** The smallest a report window can be dragged to. */
 val ReportWindowMinSize = DpSize(360.dp, 400.dp)
-
-/** Where the first report window opens; each next one is [ReportWindowStep] further down and right. */
-private val ReportWindowOrigin = 120.dp
-private val ReportWindowStep = 32.dp
-
-/** The cascade starts again from the origin after this many steps, so windows stay on screen. */
-private const val ReportWindowCascadeSteps = 10
 
 /**
  * "Bug report · <device> · <MMM d, HH:mm>" (month names in [locale], the system's, as other titles); while the report
@@ -165,8 +164,9 @@ fun reportTitle(
 }
 
 /**
- * One report's window, 1000 × 700 at [offsetIndex] cascade steps (wrapping after 10) from the first, at least
- * 360 × 400 ([OpenReport.cascade] is the step). It fades in as it opens
+ * One report's window, 1000 × 700 (less on a smaller screen), at least 360 × 400. It opens on the screen of [opener]
+ * (the window it was opened from), centered on it, [offsetIndex] cascade steps (wrapping after 10) down and right,
+ * kept inside that screen ([OpenReport.cascade] is the step; see [reportWindowBounds]). It fades in as it opens
  * and out as it closes ([onClose] then removes it). The title bar has the pin for always on top; a second open of the
  * same report ([BugReportWindows.focusRequests]) brings it forward and flashes its outline. Its [ReportViewModel]
  * lives as long as the window and closes the report's files with it.
@@ -178,6 +178,8 @@ fun ReportWindow(
     theme: AppTheme,
     windows: BugReportWindows = koinInject(),
     cacheDir: BugReportCacheDir = koinInject(),
+    screenGeometry: ScreenGeometry = koinInject(),
+    opener: () -> Rectangle? = { null },
     onClose: () -> Unit,
 ) {
     val motion = remember { !systemReducesMotion() }
@@ -192,9 +194,16 @@ fun ReportWindow(
         windows.reportLoaded(report.zip, LoadedReport(ready.overview.deviceName, ready.file.mainName, ready.file.mainPath, ready.file.sections))
     }
     val title = reportTitle(ready?.overview?.deviceName, ready?.file?.header?.takenAt, report.zip.fileName.toString())
-    val offset = ReportWindowOrigin + ReportWindowStep * (offsetIndex % ReportWindowCascadeSteps)
-    // Fresh each time it opens: nothing about size or position is saved.
-    val windowState = rememberWindowState(size = ReportWindowSize, position = WindowPosition(offset, offset))
+    // Fresh each time it opens: nothing about size or position is saved. On the opener's screen, not the main one's.
+    val start = remember {
+        val from = opener()
+        val screen = reportWindowScreen(from, screenGeometry.screens())
+        reportWindowBounds(screen, from, ReportWindowSize.width.value.toInt(), ReportWindowSize.height.value.toInt(), offsetIndex)
+    }
+    val windowState = rememberWindowState(
+        size = DpSize(start.width.dp, start.height.dp),
+        position = WindowPosition(start.x.dp, start.y.dp),
+    )
     // Hidden until it is see-through, so the fade-in starts from nothing.
     var shown by remember { mutableStateOf(!motion) }
     var closing by remember { mutableStateOf(false) }
@@ -370,6 +379,25 @@ private fun ReadySection(
                 SectionPlaceholder(section, sectionState)
             } else {
                 ReportHealthScreen((sectionState as? SectionState.Ready<*>)?.data as? ReportHealth)
+            }
+        }
+        ReportSection.Timeline -> {
+            val sectionState by remember(section) { vm.section(section) }.collectAsState()
+            if (sectionState is SectionState.Loading) {
+                SectionPlaceholder(section, sectionState)
+            } else {
+                TimelineScreen(
+                    (sectionState as? SectionState.Ready<*>)?.data as? TimelineData, vm.search,
+                    onOpenCrash = { vm.goCrashes(null) },
+                )
+            }
+        }
+        ReportSection.Running -> {
+            val sectionState by remember(section) { vm.section(section) }.collectAsState()
+            if (sectionState is SectionState.Loading) {
+                SectionPlaceholder(section, sectionState)
+            } else {
+                RunningScreen((sectionState as? SectionState.Ready<*>)?.data as? RunningData)
             }
         }
         ReportSection.Crashes -> CrashesScreen(

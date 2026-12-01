@@ -28,19 +28,26 @@ private fun dumpsysKind(title: String): EntryKind? = when (title) {
     else -> null
 }
 
+/** Each DUMPSYS parent section of [sections] with the kind its services get. */
+internal fun dumpsysParents(sections: List<Section>): Map<Section, EntryKind> =
+    sections.mapNotNull { s -> dumpsysKind(s.title)?.let { s to it } }.toMap()
+
+/** The kind of the parent (from [dumpsysParents]) whose range holds [s]; null when none does. */
+internal fun Map<Section, EntryKind>.kindOf(s: Section): EntryKind? =
+    entries.firstOrNull { (p, _) -> p.start <= s.start && s.end <= p.end }?.value
+
 /**
  * Every dumpsys service (with its priority), top-level section and zip file of [file], except the main report text.
  * The DUMPSYS parents themselves are not listed; their services are. Ordered by kind, then name (case-insensitive).
  */
 fun readReportEntries(file: BugReportFile): List<ReportEntry> {
-    // Each DUMPSYS parent section with the kind its services get.
-    val parents = file.sections.mapNotNull { s -> dumpsysKind(s.title)?.let { s to it } }.toMap()
+    val parents = dumpsysParents(file.sections)
     val entries = mutableListOf<ReportEntry>()
     for (s in file.sections) {
         if (s in parents) continue
         val size = s.end - s.start
         val kind = if (s.title.startsWith("$DUMPSYS ")) {
-            parents.entries.firstOrNull { (p, _) -> p.start <= s.start && s.end <= p.end }?.value
+            parents.kindOf(s)
         } else null
         entries += if (kind != null) {
             ReportEntry(s.title.removePrefix("$DUMPSYS "), kind, s, null, size)

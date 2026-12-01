@@ -1,5 +1,9 @@
 package com.programmersbox.scrcpyviewer.bugreport
 
+import com.programmersbox.scrcpyviewer.bugreport.sections.RunningData
+import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineData
+import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineEvent
+import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineLane
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import java.nio.file.Path
@@ -110,7 +114,8 @@ class ReportSearchTest {
             // A closed log can't read its text: Logcat fails, the sections after it still count.
             val log = ReportLog.build(f).also { it.close() }
             val c = searchCounts(f, log, "cartfragment").toList().toMap()
-            assertEquals(ReportSection.entries.toSet(), c.keys)
+            // Timeline and What was running are counted by the caller.
+            assertEquals(ReportSection.entries.toSet() - ReportSection.Timeline - ReportSection.Running, c.keys)
             assertEquals(0, c[ReportSection.Logcat])
             assertEquals(1, c[ReportSection.Memory])
             assertEquals(1, c[ReportSection.Files])
@@ -118,9 +123,41 @@ class ReportSearchTest {
     }
 
     @Test
+    fun timelineCountsEventsByTitleOrDetail() = runTest {
+        // Never counted by searchCounts: the caller counts the timeline it built once.
+        assertEquals(null, counts("not attached to a context")[ReportSection.Timeline], "not emitted")
+        val given = TimelineData(
+            listOf(
+                TimelineEvent(0, TimelineLane.Screen, "Screen on", ""),
+                TimelineEvent(1, TimelineLane.AppsEnded, "com.example.notes", "Killed (screen off)"),
+                TimelineEvent(2, TimelineLane.Battery, "Battery 80%", "On battery"),
+            ),
+            0, 2, emptyList(),
+        )
+        assertEquals(2, timelineMatches(given, "SCREEN"), "titles and details, ignoring case")
+        assertEquals(1, timelineMatches(given, "battery 80"))
+        assertEquals(0, timelineMatches(given, "crash"))
+    }
+
+    @Test
     fun propertiesCountKeysAndValues() = runTest {
         assertEquals(1, counts("sdk")[ReportSection.Properties])
         assertEquals(1, counts("A156")[ReportSection.Properties])
+    }
+
+    @Test
+    fun runningCountsFactsAndWindowNames() = runTest {
+        assertEquals(null, counts("launcher")[ReportSection.Running], "not emitted: the caller counts it")
+        val running = RunningData(
+            "com.gabb.launcherphone", "app.lawnchair.LawnchairLauncher", 9, true, 3,
+            listOf(
+                WindowDump("d7780d0 com.gabb.launcherphone/app.lawnchair.LawnchairLauncher", null, "Empty window dump"),
+                WindowDump("c96de9d com.android.systemui.ImageWallpaper", null, "Empty window dump"),
+            ),
+        )
+        assertEquals(3, runningMatches(running, "LAUNCHER"), "the package, the activity and one window name, ignoring case")
+        assertEquals(1, runningMatches(running, "wallpaper"))
+        assertEquals(0, runningMatches(running, "settings"))
     }
 
     @Test

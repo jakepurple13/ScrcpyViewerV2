@@ -1,6 +1,10 @@
 package com.programmersbox.scrcpyviewer.bugreport
 
+import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineLane
+import com.programmersbox.scrcpyviewer.bugreport.sections.buildTimeline
 import com.programmersbox.scrcpyviewer.bugreport.sections.readApps
+import com.programmersbox.scrcpyviewer.bugreport.sections.readDropbox
+import com.programmersbox.scrcpyviewer.bugreport.sections.readRunning
 import com.programmersbox.scrcpyviewer.bugreport.sections.readBattery
 import com.programmersbox.scrcpyviewer.bugreport.sections.readCrashes
 import com.programmersbox.scrcpyviewer.bugreport.sections.readHeat
@@ -117,6 +121,41 @@ class RealReportProbeTest {
                 )
                 val heat = timed("heat") { readHeat(f) }
                 say(heat?.let { h -> "status=${h.status} sensors ${h.sensors.size} (with limit ${h.sensors.count { it.throttleAt != null }}) history ${h.history.size}" } ?: "null")
+                val windows = timed("windows") { readVisibleWindows(f) }
+                fun ViewNode.count(): Int = 1 + children.sumOf { it.count() }
+                fun ViewNode.depth(): Int = 1 + (children.maxOfOrNull { it.depth() } ?: 0)
+                say(
+                    "${windows.size} windows: decoded ${windows.count { it.root != null }}, empty ${windows.count { it.error == "Empty window dump" }}, " +
+                        "views ${windows.sumOf { it.root?.count() ?: 0 }}, deepest ${windows.maxOfOrNull { it.root?.depth() ?: 0 }}",
+                )
+                for (w in windows) {
+                    if (w.error == "Empty window dump") continue
+                    val root = w.root
+                    check(root != null) { "A window failed to decode: ${w.error}" }
+                    check(root.className.isNotBlank()) { "A window root has no class name" }
+                }
+                val running = timed("running") { readRunning(f) }
+                say(
+                    "running: focused=${running?.focusedPackage != null} activity=${running?.activity != null} " +
+                        "resumed=${running?.resumed} task=${running?.taskId != null} notifications=${running?.notifications}",
+                )
+                check(running?.focusedPackage != null) { "No focused package" }
+                check((running.notifications ?: 0) > 0) { "No notifications counted" }
+                val zone = reportZone()
+                val taken = f.header.takenAt?.atZone(zone)?.toInstant()?.toEpochMilli()
+                val timeline = timed("timeline") {
+                    buildTimeline(l, crashes, memory?.kills.orEmpty(), battery?.history.orEmpty(), readDropbox(f, zone), taken, zone)
+                }
+                val dupes = timeline.events.filter { it.lane == TimelineLane.AppsEnded }
+                    .groupBy { it.title }.values.sumOf { es ->
+                        es.sortedBy { it.atMillis }.zipWithNext().count { (a, b) -> b.atMillis - a.atMillis <= 2_000 }
+                    }
+                say(
+                    "timeline: ${timeline.events.size} events ${timeline.events.groupingBy { it.lane }.eachCount()}, " +
+                        "before ${timeline.before.size} ${timeline.before.groupingBy { it.lane }.eachCount()}, " +
+                        "ended within 2 s of the same process $dupes",
+                )
+                check(timeline.before.none { it.lane == TimelineLane.Battery }) { "Battery points before the start" }
                 val kernel = timed("kernel log") { readKernelLog(f) }
                 say(kernel?.let { "${(it.end - it.start) / 1024} KB" } ?: "null")
                 val counts = timed("search") { searchCounts(f, l, "wifi", crashes).toList() }

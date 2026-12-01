@@ -1,6 +1,8 @@
 package com.programmersbox.scrcpyviewer.bugreport
 
 import com.programmersbox.scrcpyviewer.bugreport.sections.CrashEvent
+import com.programmersbox.scrcpyviewer.bugreport.sections.RunningData
+import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineData
 import com.programmersbox.scrcpyviewer.bugreport.sections.readCrashes
 import com.programmersbox.scrcpyviewer.bugreport.sections.readOverview
 import com.programmersbox.scrcpyviewer.bugreport.sections.readProperties
@@ -24,6 +26,8 @@ import java.time.LocalDate
  * services); text in other dumpsys sections is not searched. Counts are rows: health rows, crash cards, log entries,
  * properties, files, All services entries, and lines of the dumpsys text behind the other sections. Logcat counts
  * [log]'s entries when it is built, else the lines of the log sections.
+ * Timeline and What was running are not emitted: the caller counts them over the data it built once
+ * ([timelineMatches], [runningMatches]).
  * [crashes], when already parsed, saves reading the crash log again. A section that fails to read counts 0 and the
  * rest go on. Runs on the IO dispatcher and stops with its collector; an empty query emits nothing.
  */
@@ -39,6 +43,7 @@ fun searchCounts(
     val lineCounts = HashMap<Section, Int>()
     val props by lazy { readProperties(file) }
     for (s in ReportSection.entries) {
+        if (s == ReportSection.Timeline || s == ReportSection.Running) continue
         currentCoroutineContext().ensureActive()
         // One section that can't be read counts 0; the others still count.
         val n = try {
@@ -71,6 +76,18 @@ fun searchCounts(
 }.flowOn(Dispatchers.IO)
 
 private fun String.has(query: String) = contains(query, ignoreCase = true)
+
+/** The Timeline rows a search for [query] matches: events whose title or detail holds it (ignoring case). */
+fun timelineMatches(timeline: TimelineData, query: String): Int =
+    timeline.events.count { it.title.has(query) || it.detail.has(query) }
+
+/**
+ * The What was running rows a search for [query] matches (ignoring case): the focused app and activity facts, and
+ * each window whose entry name holds it.
+ */
+fun runningMatches(running: RunningData, query: String): Int =
+    listOfNotNull(running.focusedPackage, running.activity).count { it.has(query) } +
+        running.windows.count { it.name.has(query) }
 
 private val LOG_SECTIONS = listOf("SYSTEM LOG", "EVENT LOG", "RADIO LOG")
 

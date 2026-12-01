@@ -79,6 +79,9 @@ import com.programmersbox.scrcpyviewer.adb.ShellResult
 import com.programmersbox.scrcpyviewer.adb.ShellRunner
 import com.programmersbox.scrcpyviewer.apps.DeviceApp
 import com.programmersbox.scrcpyviewer.bugreport.sections.EntryKind
+import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineData
+import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineEvent
+import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineLane
 import com.programmersbox.scrcpyviewer.bugreport.sections.ReportEntry
 import com.programmersbox.scrcpyviewer.files.DeviceEntry
 import com.programmersbox.scrcpyviewer.files.DeviceFiles
@@ -593,6 +596,110 @@ class NarrowWidthsTest {
                 check(d, "battery", window, "All services at $window")
                 d.clickText("FS/data/anr/anr_1", window)
                 check(d, "Open in raw text window", window, "All services file at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
+    // Bug report window on Timeline: the strip inside at every width; a drag across it shows Clear range.
+
+    @Test
+    fun `Report window - Timeline Clear range at every window width`() {
+        val zone = java.time.ZoneId.systemDefault()
+        fun at(h: Int, m: Int) = java.time.LocalDateTime.of(2026, 12, 1, h, m).atZone(zone).toInstant().toEpochMilli()
+        val data = TimelineData(
+            listOf(
+                TimelineEvent(at(3, 0), TimelineLane.Screen, "Screen on", ""),
+                TimelineEvent(at(3, 20), TimelineLane.AppsEnded, "com.example.notes", ""),
+                TimelineEvent(at(3, 40), TimelineLane.Battery, "Battery 80%", ""),
+                TimelineEvent(at(4, 0), TimelineLane.Report, "Report taken", ""),
+            ),
+            at(3, 0), at(4, 0), emptyList(),
+        )
+        for (window in windows) onEdt {
+            val info = object : WindowInfo {
+                override val isWindowFocused = true
+                override val containerSize get() = IntSize(window, 700)
+            }
+            val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                        Surface {
+                            Box(Modifier.width(window.dp).height(700.dp)) {
+                                com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindowContent(
+                                    source = com.programmersbox.scrcpyviewer.bugreport.ReportSource.Imported,
+                                    fileName = "bugreport-a15xus-UP1A.231005.007-2026-11-30-11-42-07.zip",
+                                    selected = com.programmersbox.scrcpyviewer.bugreport.ReportSection.Timeline,
+                                    onSelect = {}, badges = emptyMap(), counts = emptyMap(),
+                                    search = "", onSearch = {}, onEnter = {}, menu = emptyList(),
+                                ) {
+                                    com.programmersbox.scrcpyviewer.ui.bugreport.sections.TimelineScreen(data, "", onOpenCrash = {})
+                                }
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                val strip = d.nodes().single {
+                    it.config.getOrNull(SemanticsProperties.TestTag) ==
+                        com.programmersbox.scrcpyviewer.ui.bugreport.sections.TimelineStripTag
+                }
+                assertTrue(strip.displayed(window), "Timeline at $window: the strip inside the window")
+                val b = strip.unclipped()
+                d.drag(b.left + b.width / 3f, b.left + b.width * 2f / 3f, y = b.top + 10f)
+                check(d, "Clear range", window, "Timeline at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
+    // Bug report window on What was running: the window card inside at every width; clicking it shows its views.
+
+    @Test
+    fun `Report window - What was running window tree at every window width`() {
+        val leaf = com.programmersbox.scrcpyviewer.bugreport.ViewNode(
+            "android.widget.TextView", "id/title", 100, 40, "visible", mapOf("text:mText" to "Hello"), emptyList(),
+        )
+        val root = com.programmersbox.scrcpyviewer.bugreport.ViewNode(
+            "com.android.internal.policy.DecorView", null, 720, 1560, "visible", mapOf("drawing:alpha" to "1.0"), listOf(leaf),
+        )
+        val data = com.programmersbox.scrcpyviewer.bugreport.sections.RunningData(
+            "com.gabb.launcherphone", "app.lawnchair.LawnchairLauncher", 9, true, 0,
+            listOf(com.programmersbox.scrcpyviewer.bugreport.WindowDump("d7780d0 com.gabb.launcherphone/app.lawnchair.LawnchairLauncher", root, null, 4_096)),
+        )
+        for (window in windows) onEdt {
+            val info = object : WindowInfo {
+                override val isWindowFocused = true
+                override val containerSize get() = IntSize(window, 700)
+            }
+            val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                        Surface {
+                            Box(Modifier.width(window.dp).height(700.dp)) {
+                                com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindowContent(
+                                    source = com.programmersbox.scrcpyviewer.bugreport.ReportSource.Imported,
+                                    fileName = "bugreport-a15xus-UP1A.231005.007-2026-11-30-11-42-07.zip",
+                                    selected = com.programmersbox.scrcpyviewer.bugreport.ReportSection.Running,
+                                    onSelect = {}, badges = emptyMap(), counts = emptyMap(),
+                                    search = "", onSearch = {}, onEnter = {}, menu = emptyList(),
+                                ) {
+                                    com.programmersbox.scrcpyviewer.ui.bugreport.sections.RunningScreen(data)
+                                }
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                check(d, "LawnchairLauncher", window, "What was running at $window")
+                d.clickText("LawnchairLauncher", window)
+                check(d, "TextView", window, "What was running tree at $window")
             } finally {
                 d.scene.close()
             }

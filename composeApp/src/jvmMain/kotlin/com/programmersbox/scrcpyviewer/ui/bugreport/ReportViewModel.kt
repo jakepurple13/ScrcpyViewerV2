@@ -7,11 +7,17 @@ import com.programmersbox.scrcpyviewer.bugreport.BugReportFile
 import com.programmersbox.scrcpyviewer.bugreport.NotABugReport
 import com.programmersbox.scrcpyviewer.bugreport.ReportLog
 import com.programmersbox.scrcpyviewer.bugreport.ReportSection
+import com.programmersbox.scrcpyviewer.bugreport.reportZone
 import com.programmersbox.scrcpyviewer.bugreport.searchCounts
+import com.programmersbox.scrcpyviewer.bugreport.timelineMatches
+import com.programmersbox.scrcpyviewer.bugreport.sections.BatteryData
 import com.programmersbox.scrcpyviewer.bugreport.sections.CrashEvent
+import com.programmersbox.scrcpyviewer.bugreport.sections.MemoryData
+import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineData
+import com.programmersbox.scrcpyviewer.bugreport.sections.buildTimeline
+import com.programmersbox.scrcpyviewer.bugreport.sections.readDropbox
 import com.programmersbox.scrcpyviewer.bugreport.sections.CrashType
 import com.programmersbox.scrcpyviewer.bugreport.sections.HeatData
-import com.programmersbox.scrcpyviewer.bugreport.sections.MemoryData
 import com.programmersbox.scrcpyviewer.bugreport.sections.Overview
 import com.programmersbox.scrcpyviewer.bugreport.sections.ReportHealth
 import com.programmersbox.scrcpyviewer.bugreport.sections.ReportEntry
@@ -21,6 +27,9 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.readApps
 import com.programmersbox.scrcpyviewer.bugreport.sections.readBattery
 import com.programmersbox.scrcpyviewer.bugreport.sections.readCrashes
 import com.programmersbox.scrcpyviewer.bugreport.sections.readHeat
+import com.programmersbox.scrcpyviewer.bugreport.sections.readRunning
+import com.programmersbox.scrcpyviewer.bugreport.sections.RunningData
+import com.programmersbox.scrcpyviewer.bugreport.runningMatches
 import com.programmersbox.scrcpyviewer.bugreport.sections.readKeptAwake
 import com.programmersbox.scrcpyviewer.bugreport.sections.readKernelLog
 import com.programmersbox.scrcpyviewer.bugreport.sections.readMemory
@@ -41,6 +50,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -215,8 +225,23 @@ class ReportViewModel(
             // The log's own entries once Logcat or Memory has built it; else searchCounts scans the log text.
             val log = synchronized(lock) { builtLog }
             // Each section keeps its last count until its new one arrives, so badges don't blink; searchCounts
-            // counts every section (a failing one as 0).
-            searchCounts(ready.file, log, q, ready.crashes).collect { (s, n) -> _searchCounts.update { it + (s to n) } }
+            // counts every section (a failing one as 0) but Timeline and What was running, counted beside it.
+            coroutineScope {
+                // The Timeline section itself, built once (with the log) the first time a search or the section
+                // asks, so its badge always counts the rows it shows.
+                launch {
+                    val timeline = settled(ReportSection.Timeline) as? TimelineData
+                    val n = timeline?.let { timelineMatches(it, q) } ?: 0
+                    _searchCounts.update { it + (ReportSection.Timeline to n) }
+                }
+                // What was running's own data, its windows decoded once.
+                launch {
+                    val running = settled(ReportSection.Running) as? RunningData
+                    val n = running?.let { runningMatches(it, q) } ?: 0
+                    _searchCounts.update { it + (ReportSection.Running to n) }
+                }
+                searchCounts(ready.file, log, q, ready.crashes).collect { (s, n) -> _searchCounts.update { it + (s to n) } }
+            }
         }
     }
 
@@ -292,6 +317,7 @@ class ReportViewModel(
             ReportSection.Overview -> r.overview
             ReportSection.Health -> _health.value ?: readReportHealth(f)
             ReportSection.Crashes -> r.crashes
+            ReportSection.Timeline -> timeline(r)
             ReportSection.Logcat -> log()
             ReportSection.Battery -> readBattery(f, uidNames(f))
             ReportSection.Memory -> readMemory(f, log())
@@ -303,6 +329,7 @@ class ReportViewModel(
             ReportSection.Network -> readNetwork(f, uidNames(f))
             ReportSection.Storage -> readStorage(f)
             ReportSection.Heat -> readHeat(f)
+            ReportSection.Running -> readRunning(f)
             // Its lines, read once as a stream (never the whole section as one string); dumpstate's own
             // "------ … ------" markers are left out.
             ReportSection.KernelLog -> readKernelLog(f)?.let { k ->
@@ -311,6 +338,31 @@ class ReportViewModel(
         }
         return if (data == null) SectionState.Missing else SectionState.Ready(data)
     }
+
+    /**
+     * The Timeline: the log, [r]'s crashes, and Memory's kills and Battery's level history, taken from those sections
+     * once they settle (asking for them if not yet asked; one missing gives no events), never parsed again. A report
+     * whose log can't be built still gets the rest.
+     */
+    private suspend fun timeline(r: ReportState.Ready): TimelineData {
+        val f = r.file
+        val kills = (settled(ReportSection.Memory) as? MemoryData)?.kills.orEmpty()
+        val battery = (settled(ReportSection.Battery) as? BatteryData)?.history.orEmpty()
+        val log = try {
+            log()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+        val zone = reportZone()
+        val taken = f.header.takenAt?.atZone(zone)?.toInstant()?.toEpochMilli()
+        return buildTimeline(log, r.crashes, kills, battery, readDropbox(f, zone), taken, zone)
+    }
+
+    /** [s]'s data once it has parsed, or null when it is not in this report. */
+    private suspend fun settled(s: ReportSection): Any? =
+        (section(s).first { it !is SectionState.Loading } as? SectionState.Ready<*>)?.data
 
     /**
      * A reader over the report's main text (All services shows its sections in it), made the first time it is asked for

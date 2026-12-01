@@ -28,6 +28,8 @@ import com.programmersbox.scrcpyviewer.state.appTheme
 import com.programmersbox.scrcpyviewer.state.afterShot
 import com.programmersbox.scrcpyviewer.ui.theme.AppTheme
 import com.programmersbox.scrcpyviewer.ui.theme.neonText
+import com.programmersbox.scrcpyviewer.ui.window.LastActiveWindow
+import com.programmersbox.scrcpyviewer.ui.window.screenRect
 import com.programmersbox.scrcpyviewer.ui.window.AppWindow
 import com.programmersbox.scrcpyviewer.ui.window.MainWindowMinSize
 import com.programmersbox.scrcpyviewer.ui.window.bringToFront
@@ -394,7 +396,11 @@ fun main() {
         // One window per open bug report; they close with the app.
         for (r in reports) {
             key(r.zip) {
-                ReportWindow(r, r.cascade, settings.appTheme, windows = bugReportWindows, cacheDir = bugReportCacheDir) { bugReportWindows.close(r.zip) }
+                ReportWindow(
+                    r, r.cascade, settings.appTheme, windows = bugReportWindows, cacheDir = bugReportCacheDir,
+                    // The window it was opened from (focused last), else the main window: it opens on that screen.
+                    opener = { LastActiveWindow.bounds() ?: mainWindow?.screenRect() },
+                ) { bugReportWindows.close(r.zip) }
             }
         }
         // One raw text window per file per report; they close with their report.

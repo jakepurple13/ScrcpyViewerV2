@@ -1,5 +1,8 @@
 package com.programmersbox.scrcpyviewer.bugreport
 
+import com.programmersbox.scrcpyviewer.bugreport.sections.EntryKind
+import com.programmersbox.scrcpyviewer.bugreport.sections.dumpsysParents
+import com.programmersbox.scrcpyviewer.bugreport.sections.kindOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.EOFException
@@ -47,6 +50,17 @@ class BugReportFile private constructor(
      */
     fun dumpsys(service: String): Section? =
         sections.filter { it.title.equals("DUMPSYS $service", ignoreCase = true) }.maxByOrNull { it.end - it.start }
+
+    /**
+     * Every `DUMP OF SERVICE` block for [service]: CRITICAL first, then HIGH, then the rest (NORMAL or unsplit), each
+     * group in report order. Android 11+ dumps some services (activity, window, notification) at two priorities, and
+     * some facts are only in the short CRITICAL block.
+     */
+    fun dumpsysAll(service: String): List<Section> {
+        val parents = dumpsysParents(sections)
+        return sections.filter { it.title.equals("DUMPSYS $service", ignoreCase = true) }
+            .sortedBy { parents.kindOf(it) ?: EntryKind.Service }
+    }
 
     /**
      * Opens a stream over [s], passes its lines to [block] and closes the stream in `finally`,

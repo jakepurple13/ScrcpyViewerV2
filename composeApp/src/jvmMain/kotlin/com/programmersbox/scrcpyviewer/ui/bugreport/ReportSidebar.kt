@@ -35,11 +35,13 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.Monitor
 import androidx.compose.material.icons.outlined.MonitorHeart
 import androidx.compose.material.icons.outlined.ReportProblem
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Thermostat
+import androidx.compose.material.icons.outlined.Timeline
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.CircularProgressIndicator
@@ -100,8 +102,10 @@ val ReportSection.icon: ImageVector
     get() = when (this) {
         ReportSection.Overview -> Icons.Outlined.GridView
         ReportSection.Health -> Icons.Outlined.MonitorHeart
+        ReportSection.Timeline -> Icons.Outlined.Timeline
         ReportSection.Crashes -> Icons.Outlined.ReportProblem
         ReportSection.Logcat -> Icons.AutoMirrored.Outlined.Article
+        ReportSection.Running -> Icons.Outlined.Monitor
         ReportSection.Battery -> Icons.Outlined.BatteryStd
         ReportSection.Memory -> Icons.Outlined.Memory
         ReportSection.Services -> Icons.AutoMirrored.Outlined.ListAlt
