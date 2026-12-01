@@ -527,6 +527,12 @@ private class TomlFormat(private val headersKey: String) : ConfigFormat {
                 ?: return text.replaceRange(inline.start, inline.end, "{ $pair }")
             return text.substring(0, last.end) + ", " + pair + text.substring(last.end)
         }
+        // headers.X = "…" dotted keys in our table: add one more in the same style, after the last.
+        val dotted = doc.kvs.lastOrNull { it.table == prefix && it.key.size >= 2 && it.key.first() == headersKey }
+        if (dotted != null) {
+            val lead = if (dotted.lineEnd == text.length && !text.endsWith("\n")) nl else ""
+            return text.substring(0, dotted.lineEnd) + lead + "$headersKey.$pair" + nl + text.substring(dotted.lineEnd)
+        }
         // [mcp_servers.scrcpy-vwr.headers] table: add a line under its header.
         val table = doc.headers.lastOrNull { it.path == prefix + headersKey }
         if (table != null) {
@@ -627,22 +633,51 @@ private class TomlScanner(private val s: String) {
         val kvs = mutableListOf<TKv>()
         if (s.startsWith('﻿')) i = 1
         var table = emptyList<String>()
+        var inArrayTable = false
+        // Duplicate checks (outside array tables): a key set twice, a table header twice, or a key reused as a table.
+        val values = HashSet<List<String>>()
+        val tables = HashSet<List<String>>()
+        val implicit = HashSet<List<String>>()
+        val arrayTables = HashSet<List<String>>()
+        fun valueAbove(path: List<String>) = (1 until path.size).any { path.subList(0, it) in values }
         while (true) {
             skipBlank()
             if (i >= s.length) break
             val lineStart = s.lastIndexOf('\n', i - 1) + 1
             if (s[i] == '[') {
+                val start = i
                 val array = s.startsWith("[[", i)
                 i += if (array) 2 else 1
                 val path = keyPath()
                 expect(if (array) "]]" else "]")
                 table = path
+                if (array) arrayTables += path
+                // Tables under an array of tables repeat per element; they aren't checked.
+                inArrayTable = arrayTables.any { path.size >= it.size && path.subList(0, it.size) == it }
+                if (!inArrayTable) {
+                    if (path in tables || path in values || valueAbove(path)) {
+                        i = start
+                        fail("[${path.joinToString(".")}] is defined twice")
+                    }
+                    tables += path
+                    for (n in 1 until path.size) implicit += path.subList(0, n)
+                }
                 headers += THeader(lineStart, endOfLine(), path)
             } else {
+                val start = i
                 val key = keyPath()
                 expect("=")
                 skipInline()
                 val value = value()
+                if (!inArrayTable) {
+                    val full = table + key
+                    if (full in values || full in tables || full in implicit || valueAbove(full)) {
+                        i = start
+                        fail("${key.joinToString(".")} is set twice")
+                    }
+                    values += full
+                    for (n in table.size + 1 until full.size) implicit += full.subList(0, n)
+                }
                 kvs += TKv(lineStart, endOfLine(), table, key, value)
             }
         }

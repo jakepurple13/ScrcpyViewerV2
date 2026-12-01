@@ -256,6 +256,53 @@ class AgentConfigInstallerTest {
         )
     }
 
+    /** Authorization goes in the style the user's headers already use, so the TOML stays valid. */
+    @Test
+    fun missingAuthorizationFollowsEachHeaderStyle() {
+        listOf(AiTool.Codex to "http_headers", AiTool.Grok to "headers").forEach { (tool, h) ->
+            val auth = "\"Authorization\" = \"Bearer $key\""
+            val cases = listOf(
+                // dotted keys
+                "[mcp_servers.scrcpy-vwr]\nurl = \"$url\"\n$h.X-Other = \"a\"\nenabled = true\n" to
+                    "[mcp_servers.scrcpy-vwr]\nurl = \"$url\"\n$h.X-Other = \"a\"\n$h.$auth\nenabled = true\n",
+                // inline table
+                "[mcp_servers.scrcpy-vwr]\nurl = \"$url\"\n$h = { \"X-Other\" = \"a\" }\n" to
+                    "[mcp_servers.scrcpy-vwr]\nurl = \"$url\"\n$h = { \"X-Other\" = \"a\", $auth }\n",
+                // sub-table
+                "[mcp_servers.scrcpy-vwr]\nurl = \"$url\"\n\n[mcp_servers.scrcpy-vwr.$h]\nX-Other = \"a\"\n" to
+                    "[mcp_servers.scrcpy-vwr]\nurl = \"$url\"\n\n[mcp_servers.scrcpy-vwr.$h]\n$auth\nX-Other = \"a\"\n",
+                // none
+                "[mcp_servers.scrcpy-vwr]\nurl = \"$url\"\n" to
+                    "[mcp_servers.scrcpy-vwr]\n$h = { $auth }\nurl = \"$url\"\n",
+            )
+            cases.forEach { (before, after) ->
+                val path = write(tool, before)
+                installer.add(tool, url, key).getOrThrow()
+                assertEquals(after, path.readText(), "$tool:\n$before")
+                assertEquals(AgentConfigStatus.Added, installer.status(tool, url, key), "$tool:\n$before")
+            }
+        }
+    }
+
+    @Test
+    fun duplicateTomlKeysAreRefused() {
+        listOf(
+            "a = 1\na = 2\n",
+            "[t]\nx = 1\n[t]\ny = 2\n",
+            "[s]\nh.X = \"a\"\nh = { Y = \"b\" }\n",
+            "[s]\nh = { Y = \"b\" }\nh.X = \"a\"\n",
+            "[s.h]\nX = 1\n[s]\nh = 2\n",
+        ).forEach { text ->
+            val path = write(AiTool.Codex, text)
+            assertTrue(installer.add(AiTool.Codex, url, key).isFailure, text)
+            assertEquals(text, path.readText(), text)
+        }
+        // Arrays of tables repeat their sub-tables; that's fine.
+        val ok = "[[p]]\nname = \"a\"\n[p.sub]\nx = 1\n[[p]]\nname = \"b\"\n[p.sub]\nx = 2\n"
+        write(AiTool.Codex, ok)
+        installer.add(AiTool.Codex, url, key).getOrThrow()
+    }
+
     @Test
     fun grokUpdateKeepsEnabledAndTheHeadersSubTable() {
         val text = "[mcp_servers.scrcpy-vwr]\nurl = \"http://127.0.0.1:1111/mcp\"\nenabled = false\n\n" +
