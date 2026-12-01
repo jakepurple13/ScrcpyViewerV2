@@ -100,6 +100,7 @@ import com.programmersbox.scrcpyviewer.ui.bugreport.sections.MemoryScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.NetworkScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.OverviewScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PropertiesScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ReportInfo
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.StorageScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.crashCopyText
 import kotlinx.coroutines.CancellationException
@@ -123,6 +124,8 @@ import com.programmersbox.scrcpyviewer.ui.window.launch.setWindowAlpha
 import dev.nucleusframework.application.LocalNucleusApplicationScope
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
+import java.io.IOException
+import java.nio.file.Files
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -319,11 +322,19 @@ private fun ReadySection(
     when (section) {
         ReportSection.Overview -> {
             val memory by remember { vm.section(ReportSection.Memory) }.collectAsState()
+            val info = remember(report.zip, state.file) {
+                ReportInfo(
+                    state.file.header.takenAt,
+                    report.zip.fileName.toString(),
+                    try { Files.size(report.zip) } catch (_: IOException) { null },
+                )
+            }
             OverviewScreen(
-                state.overview, state.crashes,
+                state.overview, info, state.crashes,
                 memoryKills = ((memory as? SectionState.Ready<*>)?.data as? MemoryData)?.kills?.size,
                 memoryLoading = memory is SectionState.Loading,
                 onGo = { vm.go(it) },
+                onCrashes = vm::goCrashes,
             )
         }
         ReportSection.Crashes -> CrashesScreen(

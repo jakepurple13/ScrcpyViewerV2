@@ -10,6 +10,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.OverviewFactsTag
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ReportInfo
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.overviewCardTag
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
@@ -34,6 +36,7 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.Overview
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.CrashesScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.FilesScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.NotInReport
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.OverviewScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PropertiesScreen
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
@@ -72,12 +75,16 @@ class ReportSectionsSceneTest {
         ),
     )
 
+    private val info = ReportInfo(LocalDateTime.of(2026, 11, 30, 14, 20), "bugreport-a15.zip", 12_400_000)
+
+    private var sceneHeight = 700
+
     private fun scene(width: Int, section: ReportSection, body: @Composable () -> Unit, block: SceneDriver.() -> Unit) = onEdt {
-        val d = SceneDriver(ImageComposeScene(width, 700, Density(1f)) {
+        val d = SceneDriver(ImageComposeScene(width, sceneHeight, Density(1f)) {
             ScrcpyViewerTheme(ThemeMode.Light) {
                 CompositionLocalProvider(LocalReduceMotion provides true) {
                     Surface {
-                        Box(Modifier.width(width.dp).height(700.dp)) {
+                        Box(Modifier.width(width.dp).height(sceneHeight.dp)) {
                             ReportWindowContent(
                                 source = ReportSource.FromDevice,
                                 fileName = "bugreport.zip",
@@ -116,11 +123,12 @@ class ReportSectionsSceneTest {
     private fun SemanticsNode.texts() = config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text }
     private fun SemanticsNode.bounds() = Rect(positionInRoot, size.toSize())
     private fun SemanticsNode.inside(width: Int) = bounds().let {
-        it.width > 0f && it.height > 0f && it.left >= -0.5f && it.right <= width + 0.5f && it.top >= -0.5f && it.bottom <= 700.5f
+        it.width > 0f && it.height > 0f && it.left >= -0.5f && it.right <= width + 0.5f && it.top >= -0.5f && it.bottom <= sceneHeight + 0.5f
     }
 
     private fun SceneDriver.text(label: String) = nodes().filter { n -> n.texts().any { it == label } }
     private fun SceneDriver.textContaining(part: String) = nodes().filter { n -> n.texts().any { part in it } }
+    private fun SceneDriver.tagged(tag: String) = nodes().filter { it.config.getOrNull(SemanticsProperties.TestTag) == tag }
 
     private fun SceneDriver.click(node: SemanticsNode) {
         val c = node.bounds().center
@@ -130,11 +138,18 @@ class ReportSectionsSceneTest {
         frames(40)
     }
 
+    @Composable
+    private fun OverviewUnderTest(
+        o: Overview = overview,
+        onGo: (ReportSection) -> Unit = {},
+        onCrashes: (CrashType) -> Unit = {},
+    ) = OverviewScreen(o, info, crashes, memoryKills = 3, memoryLoading = false, onGo = onGo, onCrashes = onCrashes)
+
     @Test
     fun overviewCardsAreInsideTheWindow() {
-        for (w in widths) scene(w, ReportSection.Overview, {
-            OverviewScreen(overview, crashes, memoryKills = 3, memoryLoading = false, onGo = {})
-        }) {
+        // Tall enough that the cards stacked in one column at 360 all show without scrolling.
+        sceneHeight = 1600
+        for (w in widths) scene(w, ReportSection.Overview, { OverviewUnderTest() }) {
             for (label in listOf("App crash", "App not responding", "Native crashes", "Apps closed for memory")) {
                 val n = text(label)
                 assertTrue(n.isNotEmpty() && n.all { it.inside(w) }, "$w: \"$label\" card inside the window")
@@ -147,6 +162,74 @@ class ReportSectionsSceneTest {
     }
 
     @Test
+    fun overviewShowsFourCards() {
+        sceneHeight = 1600
+        for (w in widths) scene(w, ReportSection.Overview, { OverviewUnderTest() }) {
+            for (title in listOf("Device", "Software", "Battery", "This report")) {
+                val card = tagged(overviewCardTag(title))
+                assertTrue(card.size == 1 && card[0].inside(w), "$w: the \"$title\" card inside the window")
+                val heading = text(title).filter { card[0].bounds().contains(it.bounds().center) }
+                assertTrue(heading.isNotEmpty() && heading.all { it.size.width >= 40 }, "$w: \"$title\" shown, not squeezed")
+            }
+            assertTrue(text("SM-A156U1").any { it.inside(w) }, "$w: the model")
+            assertTrue(text("Nov 30, 14:20").any { it.inside(w) }, "$w: when the report was taken")
+            assertTrue(text("bugreport-a15.zip").any { it.inside(w) }, "$w: the zip's name")
+            assertTrue(text("12 MB").any { it.inside(w) }, "$w: the zip's size")
+        }
+    }
+
+    @Test
+    fun overviewCardsOneColumnAt360() {
+        sceneHeight = 1600
+        scene(360, ReportSection.Overview, { OverviewUnderTest() }) {
+            val device = tagged(overviewCardTag("Device")).single().bounds()
+            val software = tagged(overviewCardTag("Software")).single().bounds()
+            assertTrue(software.top >= device.bottom, "360: Software under Device: $device, $software")
+        }
+        scene(1000, ReportSection.Overview, { OverviewUnderTest() }) {
+            val device = tagged(overviewCardTag("Device")).single().bounds()
+            val software = tagged(overviewCardTag("Software")).single().bounds()
+            assertEquals(device.top, software.top, 0.5f, "1000: side by side")
+            assertTrue(software.left >= device.right, "1000: Software right of Device: $device, $software")
+        }
+    }
+
+    @Test
+    fun patchChipShowsAge() {
+        scene(520, ReportSection.Overview, { OverviewUnderTest(overview.copy(securityPatch = "2026-04-01")) }) {
+            assertTrue(text("7 months old").isNotEmpty(), "the patch's age")
+        }
+        scene(520, ReportSection.Overview, { OverviewUnderTest(overview.copy(securityPatch = null)) }) {
+            assertTrue(textContaining("old").isEmpty() && text("This month").isEmpty(), "no chip without a patch")
+        }
+    }
+
+    @Test
+    fun aMissingFactShowsNotInReport() {
+        val bare = overview.copy(model = null, software = null, build = null, securityPatch = null, uptime = null, batteryLevel = null, batteryTempC = null, sdk = null)
+        sceneHeight = 1600
+        scene(360, ReportSection.Overview, { OverviewUnderTest(bare) }) {
+            for (title in listOf("Device", "Software", "Battery")) {
+                assertTrue(tagged(overviewCardTag(title)).single().inside(360), "\"$title\" card stays")
+            }
+            assertTrue(text(NotInReport).size >= 3, "each empty card says so")
+        }
+    }
+
+    @Test
+    fun crashCardOpensFilteredCrashes() {
+        var filtered: CrashType? = null
+        var went: ReportSection? = null
+        scene(1000, ReportSection.Overview, { OverviewUnderTest(onGo = { went = it }, onCrashes = { filtered = it }) }) {
+            click(text("App crash").first())
+            assertEquals(CrashType.Crash, filtered)
+            click(text("App not responding").first())
+            assertEquals(CrashType.Anr, filtered)
+            assertEquals(null, went, "crash cards open Crashes through the filter")
+        }
+    }
+
+    @Test
     fun theFactsGridHeightGlidesWhenItsColumnsChange() = onEdt {
         var width by mutableStateOf(700)
         val d = SceneDriver(ImageComposeScene(1000, 1200, Density(1f)) {
@@ -154,7 +237,7 @@ class ReportSectionsSceneTest {
                 CompositionLocalProvider(LocalReduceMotion provides false) {
                     Surface {
                         Box(Modifier.width(width.dp).height(1200.dp)) {
-                            OverviewScreen(overview, crashes, memoryKills = 3, memoryLoading = false, onGo = {})
+                            OverviewUnderTest()
                         }
                     }
                 }
@@ -163,13 +246,13 @@ class ReportSectionsSceneTest {
         try {
             fun height() = d.nodes().single { it.config.getOrNull(SemanticsProperties.TestTag) == OverviewFactsTag }.size.height
             d.frames(60)
-            val old = height() // 3 columns: 2 rows
-            width = 400 // 2 columns: 3 rows
+            val old = height() // 2 columns: 2 rows
+            width = 400 // 1 column: 4 rows
             d.frames(4)
             val mid = height()
             d.frames(120)
             val settled = height()
-            assertTrue(settled > old, "more rows at 2 columns: $old -> $settled")
+            assertTrue(settled > old, "more rows at 1 column: $old -> $settled")
             assertTrue(mid in (old + 1) until settled, "mid-flip the height is between: $old < $mid < $settled")
             d.frames(10)
             assertEquals(settled, height(), "settled")
@@ -181,13 +264,9 @@ class ReportSectionsSceneTest {
     @Test
     fun overviewCardsJumpToTheirSection() {
         var went: ReportSection? = null
-        scene(1000, ReportSection.Overview, {
-            OverviewScreen(overview, crashes, memoryKills = 3, memoryLoading = false, onGo = { went = it })
-        }) {
+        scene(1000, ReportSection.Overview, { OverviewUnderTest(onGo = { went = it }) }) {
             click(text("Apps closed for memory").first())
             assertEquals(ReportSection.Memory, went)
-            click(text("App not responding").first())
-            assertEquals(ReportSection.Crashes, went)
         }
     }
 

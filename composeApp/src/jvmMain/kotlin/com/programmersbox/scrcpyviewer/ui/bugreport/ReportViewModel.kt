@@ -9,6 +9,7 @@ import com.programmersbox.scrcpyviewer.bugreport.ReportLog
 import com.programmersbox.scrcpyviewer.bugreport.ReportSection
 import com.programmersbox.scrcpyviewer.bugreport.searchCounts
 import com.programmersbox.scrcpyviewer.bugreport.sections.CrashEvent
+import com.programmersbox.scrcpyviewer.bugreport.sections.CrashType
 import com.programmersbox.scrcpyviewer.bugreport.sections.Overview
 import com.programmersbox.scrcpyviewer.bugreport.sections.UidNames
 import com.programmersbox.scrcpyviewer.bugreport.sections.readApps
@@ -96,6 +97,9 @@ class ReportViewModel(
     var selected by mutableStateOf(start)
         private set
 
+    /** The crash type Crashes shows, or null for all of them. */
+    var crashFilter: CrashType? by mutableStateOf(null)
+
     /** A query Logcat takes up when it next shows ("Show in Logcat"), then clears. */
     var pendingLogcatQuery by mutableStateOf(logcatQuery)
 
@@ -175,6 +179,12 @@ class ReportViewModel(
     private fun extractedDir(file: BugReportFile): Path = file.mainPath.parent.resolve("extracted")
 
     /** Shows [section]; with a [logcatQuery], Logcat opens filtered to it. */
+    /** Shows Crashes filtered to [type] (null for all). */
+    fun goCrashes(type: CrashType?) {
+        crashFilter = type
+        go(ReportSection.Crashes)
+    }
+
     fun go(section: ReportSection, logcatQuery: String? = null) {
         if (logcatQuery != null) {
             val shown = synchronized(lock) { logcatState }
