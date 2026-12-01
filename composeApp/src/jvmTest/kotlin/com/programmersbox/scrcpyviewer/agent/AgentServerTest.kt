@@ -353,6 +353,21 @@ class AgentServerTest {
     }
 
     @Test
+    fun `a polling agent's identical reads coalesce like refusals`() {
+        val log = AgentActivity()
+        val t0 = Instant.parse("2026-12-01T10:00:00Z")
+        log.record(ActivityEvent(t0, null, "connect", "Refused (wrong key)", refused = true))
+        repeat(300) { log.record(ActivityEvent(t0.plusMillis(it * 100L), "codex", "list_requests", "serial · 0 rows", refused = false)) }
+        val events = log.events.value
+        assertEquals(2, events.size)
+        assertEquals("Refused (wrong key)", events[0].summary)
+        assertEquals(300, events[1].count)
+        // A read with another summary is its own line.
+        log.record(ActivityEvent(t0.plusSeconds(31), "codex", "list_requests", "serial · 2 rows", refused = false))
+        assertEquals(3, log.events.value.size)
+    }
+
+    @Test
     fun `activity keeps the last 200 events`() {
         val log = AgentActivity()
         repeat(250) { log.record(ActivityEvent(Instant.EPOCH, "t", "call$it", "s", refused = false)) }

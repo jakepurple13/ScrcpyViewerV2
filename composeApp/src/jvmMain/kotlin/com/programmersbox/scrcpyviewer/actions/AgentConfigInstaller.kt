@@ -14,7 +14,8 @@ import java.nio.file.attribute.PosixFilePermissions
  *
  * - Claude Code: `~/.claude.json`, top-level `mcpServers` (user scope), `{ "type": "http", "url", "headers" }`.
  * - Gemini CLI: `~/.gemini/settings.json`, `mcpServers`, `{ "httpUrl", "headers" }` (Streamable HTTP).
- * - Codex: `~/.codex/config.toml`, `[mcp_servers.<name>]` with `url` and `http_headers`.
+ * - Codex: `$CODEX_HOME/config.toml` (default `~/.codex`), `[mcp_servers.<name>]` with `url` and `http_headers`; a new
+ *   entry also gets `tool_timeout_sec = 180` (Ask me prompts and waits run past Codex's 60 s default).
  * - Grok CLI: `~/.grok/config.toml`, `[mcp_servers.<name>]` with `url` and `headers`.
  *
  * Edits change only the [ENTRY] entry and leave every other byte as it was. A file that doesn't parse is never
@@ -23,13 +24,15 @@ import java.nio.file.attribute.PosixFilePermissions
  */
 class AgentConfigInstaller(
     private val home: Path,
+    /** Codex's `CODEX_HOME`, when set: its config lives there instead of `~/.codex`. */
+    private val codexHome: Path? = null,
     /** Runs just before the final check and move; tests use it to write the file meanwhile. */
     private val beforeMove: () -> Unit = {},
 ) : AgentToolConfigs {
     fun configFile(tool: AiTool): Path = when (tool) {
         AiTool.Claude -> home.resolve(".claude.json")
         AiTool.Gemini -> home.resolve(".gemini").resolve("settings.json")
-        AiTool.Codex -> home.resolve(".codex").resolve("config.toml")
+        AiTool.Codex -> (codexHome ?: home.resolve(".codex")).resolve("config.toml")
         AiTool.Grok -> home.resolve(".grok").resolve("config.toml")
     }
 
@@ -66,7 +69,7 @@ class AgentConfigInstaller(
     private fun format(tool: AiTool): ConfigFormat = when (tool) {
         AiTool.Claude -> JsonFormat(urlKey = "url", withType = true)
         AiTool.Gemini -> JsonFormat(urlKey = "httpUrl", withType = false)
-        AiTool.Codex -> TomlFormat(headersKey = "http_headers")
+        AiTool.Codex -> TomlFormat(headersKey = "http_headers", newLines = listOf("tool_timeout_sec = 180"))
         AiTool.Grok -> TomlFormat(headersKey = "headers")
     }
 
@@ -463,7 +466,8 @@ private class JsonSpanParser(private val s: String) {
 
 // ---------------------------------------------------------------- TOML
 
-private class TomlFormat(private val headersKey: String) : ConfigFormat {
+/** [newLines]: extra lines a new table gets (an existing table keeps the user's own). */
+private class TomlFormat(private val headersKey: String, private val newLines: List<String> = emptyList()) : ConfigFormat {
     private val prefix = listOf(SERVERS, AgentConfigInstaller.ENTRY)
 
     override fun read(text: String): EntryValues? {
@@ -483,7 +487,8 @@ private class TomlFormat(private val headersKey: String) : ConfigFormat {
         val nl = newline(text)
         val block = "[$SERVERS.${AgentConfigInstaller.ENTRY}]$nl" +
             "url = ${tomlQuote(url)}$nl" +
-            "$headersKey = { \"Authorization\" = ${tomlQuote(auth)} }$nl"
+            "$headersKey = { \"Authorization\" = ${tomlQuote(auth)} }$nl" +
+            newLines.joinToString("") { it + nl }
         val ranges = ranges(text)
         // Our table is there: change only url and the Authorization header; the user's keys
         // (enabled, startup_timeout_sec, enabled_tools, other headers…) stay as they are.

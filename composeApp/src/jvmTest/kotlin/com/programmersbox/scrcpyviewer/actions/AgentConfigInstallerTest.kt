@@ -228,6 +228,23 @@ class AgentConfigInstallerTest {
     }
 
     @Test
+    fun codexHomeMovesCodexsConfig() {
+        val codexHome = home.resolve("elsewhere")
+        val moved = AgentConfigInstaller(home, codexHome = codexHome)
+        assertEquals(codexHome.resolve("config.toml"), moved.configFile(AiTool.Codex))
+        assertEquals(home.resolve(".grok/config.toml"), moved.configFile(AiTool.Grok))
+    }
+
+    @Test
+    fun aNewCodexEntryAllowsLongToolCalls() {
+        // Ask me prompts wait up to 60 s and wait_for_request up to 120 s: past Codex's 60 s default.
+        installer.add(AiTool.Codex, url, key).getOrThrow()
+        assertTrue("tool_timeout_sec = 180" in file(AiTool.Codex).readText())
+        installer.add(AiTool.Grok, url, key).getOrThrow()
+        assertFalse("tool_timeout_sec" in file(AiTool.Grok).readText())
+    }
+
+    @Test
     fun codexUpdateKeepsEnabledTimeoutsToolsAndOtherHeaders() {
         val text = """
             [mcp_servers.scrcpy-vwr]

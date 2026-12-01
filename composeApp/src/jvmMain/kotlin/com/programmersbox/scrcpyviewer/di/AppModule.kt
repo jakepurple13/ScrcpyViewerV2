@@ -395,7 +395,10 @@ class AgentModule {
 
     /** Connect a tool: writes the server into each AI tool's user settings under the home folder. */
     @Singleton
-    fun agentToolConfigs(): AgentToolConfigs = AgentConfigInstaller(Path.of(System.getProperty("user.home")))
+    fun agentToolConfigs(): AgentToolConfigs = AgentConfigInstaller(
+        Path.of(System.getProperty("user.home")),
+        codexHome = System.getenv("CODEX_HOME")?.takeIf { it.isNotBlank() }?.let { Path.of(it) },
+    )
 
     /** What Settings › AI shows of the agent server. */
     @Singleton

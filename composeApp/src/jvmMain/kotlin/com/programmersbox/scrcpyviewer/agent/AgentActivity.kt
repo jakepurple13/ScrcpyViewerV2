@@ -31,15 +31,12 @@ class AgentActivity {
     val events: StateFlow<List<ActivityEvent>> = _events.asStateFlow()
 
     /**
-     * Adds [e]. A refusal repeating one of the same tool, call and summary within [COALESCE_MS] of it updates that
-     * line (count + 1, latest time, moved to the end) instead, so a client retrying a wrong key can't flood the list.
+     * Adds [e]. An event repeating one of the same tool, call, summary and outcome within [COALESCE_MS] of it updates
+     * that line (count + 1, latest time, moved to the end) instead, so a client retrying a wrong key, or an agent
+     * polling the same read, can't flood the list.
      */
     fun record(e: ActivityEvent) = _events.update { list ->
-        val i = if (e.refused) {
-            list.indexOfLast { it.refused && it.tool == e.tool && it.call == e.call && it.summary == e.summary }
-        } else {
-            -1
-        }
+        val i = list.indexOfLast { it.refused == e.refused && it.tool == e.tool && it.call == e.call && it.summary == e.summary }
         val prior = list.getOrNull(i)
         if (prior != null && Duration.between(prior.time, e.time).toMillis() in 0 until COALESCE_MS) {
             list.filterIndexed { j, _ -> j != i } + prior.copy(time = e.time, count = prior.count + e.count)
@@ -51,7 +48,7 @@ class AgentActivity {
     companion object {
         const val MAX_EVENTS = 200
 
-        /** Repeats of one refusal within this long make one line. */
+        /** Repeats of one event within this long of the last make one line. */
         const val COALESCE_MS = 5_000L
     }
 }
