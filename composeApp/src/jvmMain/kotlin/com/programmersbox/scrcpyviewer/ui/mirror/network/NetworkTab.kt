@@ -374,7 +374,7 @@ private fun CompanionStep(controller: NetworkController, status: CompanionStatus
             }
         },
         title = title,
-        body = "Scrcpy Vwr Capture · routes only the apps you pick",
+        body = "Scrcpy Vwr Capture · routes the apps you watch",
         done = installed, busy = busy || status == null, dim = false, motion = motion,
     ) {
         when (status) {

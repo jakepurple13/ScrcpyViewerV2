@@ -142,7 +142,7 @@ fun CaptureHome(
         Card {
             InfoRow(
                 InfoIcon, "What this app is",
-                "Scrcpy Vwr on your computer uses it to show an app’s network requests. It routes only apps you pick there.",
+                "Scrcpy Vwr on your computer uses it to show an app’s network requests. It routes only the apps you watch there.",
             )
             Divider()
             InfoRow(
