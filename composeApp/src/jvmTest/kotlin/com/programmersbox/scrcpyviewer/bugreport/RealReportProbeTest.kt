@@ -10,6 +10,8 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.readGraphics
 import com.programmersbox.scrcpyviewer.bugreport.sections.readPower
 import com.programmersbox.scrcpyviewer.bugreport.sections.readRadios
 import com.programmersbox.scrcpyviewer.bugreport.sections.readSetup
+import com.programmersbox.scrcpyviewer.bugreport.sections.NoTraceReason
+import com.programmersbox.scrcpyviewer.bugreport.sections.readTraces
 import com.programmersbox.scrcpyviewer.bugreport.sections.readBattery
 import com.programmersbox.scrcpyviewer.bugreport.sections.readCrashes
 import com.programmersbox.scrcpyviewer.bugreport.sections.readHeat
@@ -184,6 +186,14 @@ class RealReportProbeTest {
                 )
                 check(radios?.wifi?.rssi != null && radios.bluetooth?.name != null && radios.cell?.voiceState != null) {
                     "No Wi-Fi signal, Bluetooth name or cellular service state"
+                }
+                val trace = timed("trace") { readTraces(f) }
+                say("traces: ${trace.traces.size} reason=${trace.reason}")
+                // Known reports: the NUU save failed, the Galaxy A15 ran the step but kept nothing.
+                val zipName = zip.fileName.toString()
+                if ("X6P_S" in zipName) check(trace.reason == NoTraceReason.SaveFailed) { "NUU: ${trace.reason}" }
+                if (zipName.startsWith("dumpstate-2026-11-30-17-28-24")) {
+                    check(trace.reason == NoTraceReason.NothingRecorded) { "A15: ${trace.reason}" }
                 }
                 val setup = timed("setup") { readSetup(f) }
                 // Account types only: the parser never reads account names.
