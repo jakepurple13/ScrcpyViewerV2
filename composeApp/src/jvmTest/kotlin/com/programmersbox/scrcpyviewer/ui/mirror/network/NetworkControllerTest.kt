@@ -402,6 +402,34 @@ class NetworkControllerTest {
     }
 
     @Test
+    fun theTimelineCacheLetsPayloadsGoOnBudgetDropAndClear() = runTest {
+        MqttRowCache.clear()
+        val r = rig(bodyBudget = 20_000)
+        r.controller.sheet.app = app("com.a")
+        r.controller.start()
+        advanceUntilIdle()
+        fun pub(i: Int) = com.programmersbox.scrcpyviewer.capture.MqttPacket(
+            type = com.programmersbox.scrcpyviewer.capture.MqttType.Publish, outgoing = true, at = i.toLong(),
+            topic = "t/$i", qos = 1, packetId = i, payload = BodyTap().apply { append(ByteArray(4_000), 0, 4_000) },
+        )
+        fun conn(id: Long) = exchange(id, 10_001, url = "mqtt://broker:1883", kind = Kind.Mqtt)
+            .copy(mqtt = List(2, ::pub), mqttBytes = 16_000)
+        r.emit(conn(1))
+        flush()
+        // The timeline worked out exchange 1's rows: its cache holds the packets, payloads and all.
+        mqttRows(r.controller.exchange(1)!!.mqtt, 0, MqttRowCache.entry(1))
+        assertEquals(2, MqttRowCache.held(1))
+        r.emit(conn(2))
+        flush()
+        mqttRows(r.controller.exchange(2)!!.mqtt, 0, MqttRowCache.entry(2))
+        assertEquals(setOf(1L), r.controller.droppedBodies)
+        assertEquals(0, MqttRowCache.held(1), "a budget drop takes the stripped exchange's cached packets too")
+        assertEquals(2, MqttRowCache.held(2))
+        r.controller.clear(r.controller.sheet)
+        assertEquals(0, MqttRowCache.held(2), "Clear takes the cleared exchanges' cached packets")
+    }
+
+    @Test
     fun rawTcpAndUdpTapsCountTowardTheBodyBudget() = runTest {
         for (kind in listOf(Kind.Tcp, Kind.Udp)) {
             val r = rig(bodyBudget = 20_000)

@@ -119,11 +119,21 @@ internal fun toggled(filter: Set<String>, pkg: String): Set<String> = if (pkg in
 internal fun appChecked(filter: Set<String>, pkg: String): Boolean = filter.isEmpty() || pkg in filter
 
 /**
- * The filter after clicking [pkg]'s box. With the empty filter (every app) the click unchecks it: every app [seen]
- * but [pkg]. Otherwise [toggled].
+ * Whether [pkg]'s box is the only one checked, so it can't be unchecked: an empty filter means every app, so
+ * unchecking the last box would check them all again. The box stays checked and disabled.
  */
-internal fun checklistToggled(filter: Set<String>, seen: List<AppSeen>, pkg: String): Set<String> =
-    if (filter.isEmpty()) seen.mapTo(LinkedHashSet()) { it.pkg }.apply { remove(pkg) } else toggled(filter, pkg)
+internal fun appCheckLocked(filter: Set<String>, seen: List<AppSeen>, pkg: String): Boolean =
+    if (filter.isEmpty()) seen.size == 1 && seen[0].pkg == pkg else filter.size == 1 && pkg in filter
+
+/**
+ * The filter after clicking [pkg]'s box. With the empty filter (every app) the click unchecks it: every app [seen]
+ * but [pkg]. Otherwise [toggled]. The last checked box stays checked ([appCheckLocked]): the filter is unchanged.
+ */
+internal fun checklistToggled(filter: Set<String>, seen: List<AppSeen>, pkg: String): Set<String> = when {
+    appCheckLocked(filter, seen, pkg) -> filter
+    filter.isEmpty() -> seen.mapTo(LinkedHashSet()) { it.pkg }.apply { remove(pkg) }
+    else -> toggled(filter, pkg)
+}
 
 /** At most this many chips show; the rest fold into a "+N more" chip that opens the checklist. */
 internal const val MAX_APP_CHIPS = 6
@@ -333,7 +343,7 @@ internal fun AppFilterMenu(open: Boolean, onDismiss: () -> Unit, seen: List<AppS
                     }
                     items(apps, key = { it.pkg }, contentType = { "app" }) { a ->
                         Box(Modifier.animateItem(fadeInSpec, placementSpec, fadeOutSpec)) {
-                            FilterItem(a, appChecked(view.appFilter, a.pkg), motion) {
+                            FilterItem(a, appChecked(view.appFilter, a.pkg), !appCheckLocked(view.appFilter, seen, a.pkg), motion) {
                                 view.appFilter = checklistToggled(view.appFilter, seen, a.pkg)
                             }
                         }
@@ -345,15 +355,17 @@ internal fun AppFilterMenu(open: Boolean, onDismiss: () -> Unit, seen: List<AppS
 }
 
 @Composable
-private fun FilterItem(a: AppSeen, checked: Boolean, motion: Boolean, onToggle: () -> Unit) {
+private fun FilterItem(a: AppSeen, checked: Boolean, enabled: Boolean, motion: Boolean, onToggle: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Row(
         Modifier.width(MENU_WIDTH).padding(horizontal = 6.dp).clip(RoundedCornerShape(8.dp))
-            .toggleable(checked, role = Role.Checkbox) { onToggle() }.padding(horizontal = 8.dp, vertical = 6.dp),
+            .toggleable(checked, enabled = enabled, role = Role.Checkbox) { onToggle() }.padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        CheckBox(checked, motion)
+        // The last checked box can't be unchecked: it dims (fading, or snapping under reduced motion).
+        val dim by animateFloatAsState(if (enabled) 1f else 0.45f, if (motion) tween(200) else snap())
+        Box(Modifier.graphicsLayer { alpha = dim }) { CheckBox(checked, motion) }
         AppDot(a.pkg, a.label)
         Column(Modifier.weight(1f)) {
             Text(

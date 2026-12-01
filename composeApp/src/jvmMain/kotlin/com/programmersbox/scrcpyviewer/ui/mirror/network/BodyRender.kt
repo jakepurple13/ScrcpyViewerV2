@@ -231,7 +231,8 @@ internal const val PAYLOAD_PREVIEW_CHARS = 300
  * A message payload (an MQTT PUBLISH's) as a timeline row shows it, worked out off the UI thread ([renderPayload]):
  * a one-line [preview] (JSON compacted, other text with its line breaks as spaces, at most [PAYLOAD_PREVIEW_CHARS];
  * binary as its size and first bytes in hex), and the whole text for the expanded row ([chunks]: pretty and
- * highlighted when [json]; null when [binary]). [total] counts every byte the payload had; [captured] is what was kept.
+ * highlighted when [json]; a hex dump of the first [PAYLOAD_HEX_BYTES] when [binary]). [total] counts every byte the
+ * payload had; [captured] is what was kept.
  */
 internal class RenderedPayload(
     val preview: String,
@@ -256,7 +257,7 @@ internal fun renderPayload(tap: BodyTap, p: NetPalette, literal: Color): Rendere
         val more = if (bytes.size > 16) " …" else ""
         RenderedPayload(
             "Binary · ${sizeText(total)}" + (if (head.isEmpty()) "" else " · $head$more"),
-            binary = true, json = false, total = total, captured = bytes.size, chunks = null,
+            binary = true, json = false, total = total, captured = bytes.size, chunks = hexChunks(bytes, p, literal),
         )
     } else {
         val element = parseJsonOrNull(text)
@@ -270,6 +271,19 @@ internal fun renderPayload(tap: BodyTap, p: NetPalette, literal: Color): Rendere
     }
     BodyWork.observer?.invoke(bytes.size, Thread.currentThread())
     return out
+}
+
+/** Most bytes a binary payload's expanded hex dump shows ([hexChunks]). */
+internal const val PAYLOAD_HEX_BYTES = 16 * 1024
+
+/**
+ * [bytes] as a hex dump ([hexLine], [HexLayout.Compact]) for an opened row whose payload turned out binary: one that
+ * starts as text (its cheap preview read only the head) must still show something. At most [PAYLOAD_HEX_BYTES].
+ */
+internal fun hexChunks(bytes: ByteArray, p: NetPalette, literal: Color): List<AnnotatedString> {
+    val shown = if (bytes.size > PAYLOAD_HEX_BYTES) bytes.copyOf(PAYLOAD_HEX_BYTES) else bytes
+    val text = (0 until hexLines(shown.size)).joinToString("\n") { hexLine(shown, it, HexLayout.Compact).trimEnd() }
+    return chunked(text, json = false, p, literal)
 }
 
 /** A payload preview reads at most this many bytes. */

@@ -57,7 +57,6 @@ import androidx.compose.ui.unit.sp
 import com.programmersbox.scrcpyviewer.apps.DeviceApp
 import com.programmersbox.scrcpyviewer.capture.Exchange
 import com.programmersbox.scrcpyviewer.capture.Kind
-import com.programmersbox.scrcpyviewer.capture.MqttType
 import com.programmersbox.scrcpyviewer.capture.dnsRcodeName
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
 import com.programmersbox.scrcpyviewer.ui.common.flipGliding
@@ -179,10 +178,7 @@ internal fun pathOf(e: Exchange): String {
         Kind.Encrypted -> return e.host
         Kind.Dns -> return e.dns?.question?.name ?: e.host
         Kind.Tcp, Kind.Udp -> return authorityOf(e)
-        Kind.Mqtt -> {
-            val topic = e.mqtt.lastOrNull { it.type == MqttType.Publish && !it.topic.isNullOrEmpty() }?.topic
-            return authorityOf(e) + (topic?.let { " · $it" } ?: "")
-        }
+        Kind.Mqtt -> return authorityOf(e) + (e.mqttTopic?.let { " · $it" } ?: "")
         Kind.Http, Kind.WebSocket -> Unit
     }
     return try {

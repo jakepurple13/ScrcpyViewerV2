@@ -134,6 +134,7 @@ class NetworkFlowDetailTest {
                 ),
                 MqttPacket(MqttType.Pingreq, outgoing = true, at = t0 + 7_000),
             ),
+            mqttTopic = "home/door/front",
         )
 
         internal fun dns(id: Long = 32, rcode: Int? = 0) = flow(id, Kind.Dns, "dns://10.0.2.3:53/www.example.com", "www.example.com").copy(
@@ -183,7 +184,7 @@ class NetworkFlowDetailTest {
     @Test
     fun `list rows of the new kinds name their address, topic or query instead of a slash`() {
         assertEquals("broker.example.com:1883 · home/door/front", pathOf(mqtt()))
-        assertEquals("broker.example.com:1883", pathOf(mqtt().copy(mqtt = emptyList())))
+        assertEquals("broker.example.com:1883", pathOf(mqtt().copy(mqtt = emptyList(), mqttTopic = null)))
         assertEquals("plc.local:502", pathOf(tcp()))
         assertEquals("224.0.0.251:5353", pathOf(unknownUdp()))
         assertEquals("www.example.com", pathOf(dns()))
@@ -216,7 +217,8 @@ class NetworkFlowDetailTest {
         assertTrue(json.json && !json.binary && json.chunks!!.joinToString("\n") { it.text }.contains("\"a\": 1"))
         assertEquals("on\noff".replace('\n', ' '), renderPayload(tap("on\noff"), p, c).preview)
         val bin = renderPayload(tap(byteArrayOf(0, 1, -1)), p, c)
-        assertTrue(bin.binary && bin.chunks == null)
+        assertTrue(bin.binary)
+        assertEquals("0000 0001ff ...", bin.chunks!!.single().text.replace(Regex(" +"), " "), "binary opens as a hex dump")
         assertEquals("Binary · 3 B · 00 01 ff", bin.preview)
         val long = renderPayload(tap("x".repeat(1_000)), p, c)
         assertEquals(PAYLOAD_PREVIEW_CHARS + 1, long.preview.length)
@@ -290,6 +292,20 @@ class NetworkFlowDetailTest {
         d.until("the new packet shows") { d.node("PINGRESP") != null }
         assertEquals(before, renders.size, "earlier payloads are reused")
         assertNotNull(d.node("Messages 9"))
+        d.scene.close()
+    }
+
+    @Test
+    fun `a big payload that starts as text but turns binary opens as a hex dump`() = onEdt {
+        val bytes = ByteArray(5_000) { 'a'.code.toByte() } + ByteArray(64) { it.toByte() }
+        val packet = MqttPacket(
+            MqttType.Publish, outgoing = false, at = t0, topic = "blob", qos = 0, retain = false, payload = tap(bytes),
+        )
+        val s = detail(mqtt().copy(mqtt = listOf(packet)))
+        val d = s.scene
+        d.until("the text preview shows") { d.nodeContaining("aaaaaaaa") != null }
+        d.click(assertNotNull(d.nodeContaining("aaaaaaaa")).boundsInRoot.center)
+        d.until("the opened payload shows as hex") { d.nodeContaining("0000 61616161") != null }
         d.scene.close()
     }
 

@@ -13,6 +13,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.security.MessageDigest
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicBoolean
@@ -29,6 +30,9 @@ const val SOCKS_CMD_FWD_UDP = 5
 
 private const val METHOD_USER_PASS = 2
 private const val METHOD_NONE_ACCEPTABLE = 0xFF
+private const val REFUSE_DRAIN_MS = 100
+private const val REFUSE_DRAIN_BYTES = 1024
+private const val REFUSE_QUEUE = 64
 
 /**
  * One SOCKS5 request from hev. [tuple] is the flow as hev saw it in the tun (the username, [parseFlowUsername]); null
@@ -149,11 +153,14 @@ class SocksServer(
         bind(InetSocketAddress(Inet4Address.getByAddress(byteArrayOf(127, 0, 0, 1)), 0), 128)
     }
     private val sockets = ConcurrentHashMap.newKeySet<Socket>()
+    private val refused = ArrayBlockingQueue<Socket>(REFUSE_QUEUE)
+    private val refuser = Thread(null, ::refuseLoop, "tunnel-socks-refuse", FLOW_THREAD_STACK).apply { isDaemon = true }
     @Volatile private var accepting = true
 
     val port: Int get() = server.localPort
 
     fun start() {
+        refuser.start()
         Thread(::acceptLoop, "tunnel-socks-accept").apply { isDaemon = true }.start()
     }
 
@@ -161,6 +168,7 @@ class SocksServer(
     fun stopAccepting() {
         accepting = false
         runCatching { server.close() }
+        refuser.interrupt()
     }
 
     /** Closes every open flow's socket. */
@@ -199,14 +207,46 @@ class SocksServer(
         }
     }
 
-    /** Over the bound: "no acceptable method", then close. Logged once per burst. */
+    /**
+     * Over the bound: "no acceptable method", a FIN, then close. Logged once per burst. The close waits on
+     * [refuseLoop] until the client's pending bytes are read: closing a socket with unread input sends a RST, and the
+     * RST can make the client lose the refusal it has not read yet.
+     */
     private fun refuse(s: Socket) {
         if (overloaded.compareAndSet(false, true)) warn("SOCKS flow limit reached; refusing new flows")
-        runCatching {
-            s.soTimeout = 100
+        val sent = runCatching {
+            s.soTimeout = REFUSE_DRAIN_MS
             s.getOutputStream().write(byteArrayOf(5, METHOD_NONE_ACCEPTABLE.toByte()))
+            s.shutdownOutput()
+        }.isSuccess
+        if (!sent || !refused.offer(s)) runCatching { s.close() }
+    }
+
+    /**
+     * Drains refused sockets one at a time (up to [REFUSE_DRAIN_BYTES], or until [REFUSE_DRAIN_MS] of silence or the
+     * client's FIN), then closes them. One thread and a bounded queue: a refusal burst costs no more than that, and a
+     * socket that finds the queue full is closed at once.
+     */
+    private fun refuseLoop() {
+        val buf = ByteArray(256)
+        while (true) {
+            val s = try {
+                refused.take()
+            } catch (e: InterruptedException) {
+                break
+            }
+            runCatching {
+                val input = s.getInputStream()
+                var total = 0
+                while (total < REFUSE_DRAIN_BYTES) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    total += n
+                }
+            }
+            runCatching { s.close() }
         }
-        runCatching { s.close() }
+        generateSequence { refused.poll() }.forEach { runCatching { it.close() } }
     }
 
     private fun serve(s: Socket) {

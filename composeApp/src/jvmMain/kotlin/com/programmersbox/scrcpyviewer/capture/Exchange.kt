@@ -95,6 +95,11 @@ data class Exchange(
     val mqttBytes: Long = 0,
     /** MQTT packets dropped from the front of [mqtt] to stay within its caps. */
     val mqttDropped: Long = 0,
+    /**
+     * The topic of the connection's last PUBLISH with one, kept up to date as packets arrive ([ExchangeRecorder.addMqtt]),
+     * so a list row never scans [mqtt] for it. Stays when packets or payloads are dropped.
+     */
+    val mqttTopic: String? = null,
 )
 
 /** Most websocket messages one exchange keeps; later ones are dropped from the capture (not from the connection). */
@@ -207,6 +212,7 @@ internal class ExchangeRecorder(
         mqttBytes += cost
         snapshot = snapshot.copy(
             mqtt = SlotsView(mqttSlots, mqttStart, mqttCount), mqttBytes = mqttBytes, mqttDropped = mqttDropped,
+            mqttTopic = p.topic?.takeIf { p.type == MqttType.Publish && it.isNotEmpty() } ?: snapshot.mqttTopic,
         )
         report()
     }

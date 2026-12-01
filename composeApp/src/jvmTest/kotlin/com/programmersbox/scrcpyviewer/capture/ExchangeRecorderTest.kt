@@ -45,6 +45,19 @@ class ExchangeRecorderTest {
     )
 
     @Test
+    fun mqttKeepsTheLastPublishTopicAsPacketsArrive() {
+        val mrec = ExchangeRecorder(3, 10_001, "MQTT", "mqtt://b:1883", "b", Kind.Mqtt) { reports += it }
+        mrec.addMqtt(MqttPacket(type = MqttType.Connect, outgoing = true, at = 0))
+        assertEquals(null, reports.last().mqttTopic)
+        mrec.addMqtt(mqtt(1).copy(topic = "home/a"))
+        mrec.addMqtt(MqttPacket(type = MqttType.Pingreq, outgoing = true, at = 2))
+        mrec.addMqtt(mqtt(3).copy(topic = ""))
+        assertEquals("home/a", reports.last().mqttTopic, "other packets and an empty topic keep the last one")
+        mrec.addMqtt(mqtt(4).copy(topic = "home/b"))
+        assertEquals("home/b", reports.last().mqttTopic)
+    }
+
+    @Test
     fun mqttKeepsTheLastPacketsAndCountsTheDropped() {
         val mrec = ExchangeRecorder(2, 10_001, "MQTT", "mqtt://b:1883", "b", Kind.Mqtt) { reports += it }
         mrec.addMqtt(mqtt(0))

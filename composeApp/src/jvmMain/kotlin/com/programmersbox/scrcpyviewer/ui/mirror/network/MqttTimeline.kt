@@ -95,7 +95,8 @@ internal fun mqttRowText(packet: MqttPacket) = MqttRowText(
 /**
  * The timeline's work per exchange, kept across tab switches and redraws: each packet's [MqttRowText] (filled as
  * each is worked out, so a pass cut short by a newer packet keeps what it did), the last [rows] shown, and the opened
- * rows' rendered payloads. The last [MAX] exchanges are kept.
+ * rows' rendered payloads. The last [MAX] exchanges are kept, and an exchange's work goes as soon as the exchange
+ * leaves the store or loses its payloads ([forget]): it holds the packets, so it would keep their payloads alive.
  */
 internal object MqttRowCache {
     private const val MAX = 4
@@ -105,16 +106,35 @@ internal object MqttRowCache {
         val full = IdentityHashMap<BodyTap, Pair<Any, RenderedPayload>>()
 
         @Volatile var rows: List<MqttRow>? = null
+
+        /** Drops everything; a timeline still showing this entry works its rows out again from its next packets. */
+        fun reset() = synchronized(this) {
+            texts.clear()
+            full.clear()
+            rows = null
+        }
     }
 
     private val entries = object : LinkedHashMap<Long, Entry>(MAX, 0.75f, true) {
+        // An evicted entry is left as it is: a timeline still showing it keeps using it until it leaves the screen.
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Entry>?) = size > MAX
     }
 
     @Synchronized fun entry(id: Long): Entry = entries.getOrPut(id) { Entry() }
 
+    /** Exchange [id] was cleared, evicted, or stripped of its payloads: drop its work and the packets it holds. */
+    @Synchronized fun forget(id: Long) {
+        entries.remove(id)?.reset()
+    }
+
+    /** Packets and payloads [id]'s entry still holds; for tests. */
+    @Synchronized internal fun held(id: Long): Int = entries[id]?.let { synchronized(it) { it.texts.size + it.full.size } } ?: 0
+
     /** Forgets every exchange; for tests. */
-    @Synchronized fun clear() = entries.clear()
+    @Synchronized fun clear() {
+        entries.values.forEach { it.reset() }
+        entries.clear()
+    }
 }
 
 /**
@@ -137,6 +157,11 @@ internal suspend fun mqttRows(packets: List<MqttPacket>, firstIndex: Long, entry
             val keep = packets.associateWithTo(IdentityHashMap()) { entry.texts[it] }
             entry.texts.clear()
             keep.forEach { (k, v) -> if (v != null) entry.texts[k] = v }
+        }
+        // Rendered payloads of packets dropped from the front go too.
+        if (entry.full.isNotEmpty()) {
+            val live = packets.mapNotNullTo(java.util.Collections.newSetFromMap(IdentityHashMap())) { it.payload }
+            entry.full.keys.retainAll(live)
         }
     }
     entry.rows = rows
@@ -332,7 +357,8 @@ private fun MqttPacketRow(
                             style = NetMono.copy(fontSize = 11.5.sp, lineHeight = 17.sp),
                         )
                     }
-                    val cut = chunks.size > EXPANDED_CHUNKS || payload.total > payload.captured
+                    val cut = chunks.size > EXPANDED_CHUNKS || payload.total > payload.captured ||
+                        (payload.binary && payload.captured > PAYLOAD_HEX_BYTES)
                     if (cut) {
                         Text(
                             "Showing part of ${sizeText(payload.total)}.", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant,

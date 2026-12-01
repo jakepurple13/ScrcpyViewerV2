@@ -211,6 +211,42 @@ class NetworkAllAppsTest {
     }
 
     @Test
+    fun `the last checked box can't be unchecked, so the filter never flips back to every app`() = onEdt {
+        withRig(allAppsRig()) { r ->
+            val d = netScene(r, 1000)
+            d.settle(r)
+            r.controller.sheet.appFilter = setOf(NOTES.packageName)
+            d.settle(r)
+            d.clickLast("Apps")
+            d.settle(r)
+            assertEquals(ToggleableState.On, checkboxes(d)["Notes"])
+            val notes = d.nodes().first {
+                it.config.getOrNull(SemanticsProperties.Role) == Role.Checkbox &&
+                    it.config.getOrNull(SemanticsProperties.Text)?.getOrNull(1)?.text == "Notes"
+            }
+            assertTrue(notes.config.contains(SemanticsProperties.Disabled), "the last checked box is disabled")
+            d.clickLast("Notes")
+            d.settle(r)
+            assertEquals(setOf(NOTES.packageName), r.controller.sheet.appFilter, "unchecking the last box does nothing")
+            assertEquals(ToggleableState.On, checkboxes(d)["Notes"])
+            // A second box checked: both can be unchecked again, one at a time.
+            d.clickLast("Chrome")
+            d.settle(r)
+            assertEquals(setOf(NOTES.packageName, CHROME.packageName), r.controller.sheet.appFilter)
+            d.clickLast("Notes")
+            d.settle(r)
+            assertEquals(setOf(CHROME.packageName), r.controller.sheet.appFilter)
+            d.scene.close()
+        }
+        // The rule itself, including the empty filter with a single app seen.
+        val one = listOf(AppSeen("a", "A", 1, system = false))
+        assertTrue(appCheckLocked(emptySet(), one, "a"))
+        assertEquals(emptySet(), checklistToggled(emptySet(), one, "a"))
+        assertEquals(setOf("a"), checklistToggled(setOf("a"), one + AppSeen("b", "B", 1, system = false), "a"))
+        assertEquals(setOf("a"), checklistToggled(setOf("a", "b"), one, "b"))
+    }
+
+    @Test
     fun `the apps seen are worked out when the counts change, not on every recomposition`() = onEdt {
         withRig(allAppsRig()) { r ->
             val d = netScene(r, 1000)

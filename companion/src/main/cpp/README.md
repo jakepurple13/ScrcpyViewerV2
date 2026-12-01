@@ -46,6 +46,9 @@ companion's About card, and in the top-level README's Acknowledgements.
   -fno-stack-clash-protection`, `-O3`, 16 KB page alignment (`-Wl,-z,max-page-size=16384`), and
   `ENABLE_MEMALLOC_SLICE := 0` for hev-task-system. The static libraries use the vendored `third-part/*/Android.mk`
   unchanged.
+- On Windows, AGP runs `ndk-build.cmd`; `Application.mk` turns on `APP_SHORT_COMMANDS` there, so the compile and
+  archive commands pass their long object lists in list files (Windows caps a command line at 8,191 characters).
+  CI installs the NDK on every runner (`.github/actions/setup-android-sdk`).
 - The `.so` files are stored uncompressed and page aligned in the APK (minSdk 29). Release sizes: `arm64-v8a`
   356,800 B and `x86_64` 356,032 B. The release APK grows by 722,907 B (1,910,754 B to 2,633,661 B).
 
