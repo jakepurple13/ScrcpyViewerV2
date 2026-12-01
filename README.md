@@ -300,7 +300,9 @@ packaged on that JDK.
 The build compiles the capture companion app, so it also needs the Android SDK (`ANDROID_HOME`) with platform 37.2
 and NDK 29.0.13113456 (`sdkmanager "platforms;android-37.2" "build-tools;37.0.0" "ndk;29.0.13113456"`). The
 companion builds its network tunnel (hev-socks5-tunnel, `companion/src/main/cpp`) from C source with ndk-build, which
-the NDK includes (`ndk-build.cmd` on Windows); CMake is not needed.
+the NDK includes (`ndk-build.cmd` on Windows); CMake is not needed. ndk-build refuses an SDK path with spaces: on
+Windows, keep the SDK somewhere like `C:\Android\sdk`, or point `ANDROID_HOME` at a junction to it
+(`mklink /J C:\android-sdk "<your SDK folder>"`).
 Packaging also needs Node.js (24 in CI): the Nucleus plugin builds the installers with electron-builder.
 
 ```bash

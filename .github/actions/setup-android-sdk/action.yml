@@ -10,6 +10,15 @@ runs:
     - shell: bash
       run: |
         set -eo pipefail
+        if [[ "$RUNNER_OS" == "Windows" && "$ANDROID_HOME" == *" "* ]]; then
+          # ndk-build refuses an NDK path with spaces ("NDK path cannot contain spaces"), and the Windows image keeps
+          # its SDK under "C:\Program Files (x86)". A junction gives the same SDK a path without spaces; later steps
+          # (Gradle) use it through ANDROID_HOME.
+          cmd //c mklink //J 'C:\android-sdk' "$ANDROID_HOME" > /dev/null
+          ANDROID_HOME='C:\android-sdk'
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+        fi
         SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
         if [[ "$RUNNER_OS" == "Windows" ]]; then SDKMANAGER="$SDKMANAGER.bat"; fi
         # `yes` ends with SIGPIPE once sdkmanager stops reading; that is not a failure.
