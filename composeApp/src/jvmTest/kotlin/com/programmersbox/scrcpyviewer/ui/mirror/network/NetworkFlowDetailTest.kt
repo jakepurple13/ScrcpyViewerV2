@@ -59,6 +59,7 @@ class NetworkFlowDetailTest {
     @BeforeTest
     fun hook() {
         BodyWork.observer = { size, thread -> renders += size to thread }
+        MqttRowCache.clear()
     }
 
     @AfterTest
@@ -180,6 +181,16 @@ class NetworkFlowDetailTest {
     }
 
     @Test
+    fun `list rows of the new kinds name their address, topic or query instead of a slash`() {
+        assertEquals("broker.example.com:1883 · home/door/front", pathOf(mqtt()))
+        assertEquals("broker.example.com:1883", pathOf(mqtt().copy(mqtt = emptyList())))
+        assertEquals("plc.local:502", pathOf(tcp()))
+        assertEquals("224.0.0.251:5353", pathOf(unknownUdp()))
+        assertEquals("www.example.com", pathOf(dns()))
+        assertEquals("/v1/items", pathOf(exchange(1, NOTES_UID)))
+    }
+
+    @Test
     fun `MQTT summaries read like the mockup and never show a password`() {
         val p = mqtt().mqtt
         assertEquals("client=home-a15 · user=ha · password ••• · keepalive 60 · MQTT 5.0 · clean start", mqttSummary(p[0]))
@@ -209,6 +220,46 @@ class NetworkFlowDetailTest {
         assertEquals("Binary · 3 B · 00 01 ff", bin.preview)
         val long = renderPayload(tap("x".repeat(1_000)), p, c)
         assertEquals(PAYLOAD_PREVIEW_CHARS + 1, long.preview.length)
+        // The rows' cheap preview: the same text, read from the payload's head only.
+        assertEquals("""{"a":1,"b":[1,2]}""", payloadPreview(tap("{\n  \"a\": 1,\n  \"b\": [1, 2]\n}")).text)
+        assertEquals("on off", payloadPreview(tap("on\n  off")).text)
+        assertEquals("Binary · 3 B · 00 01 ff", payloadPreview(tap(byteArrayOf(0, 1, -1))).text)
+        val big = payloadPreview(tap("x" + "é".repeat(100_000)))
+        assertTrue(!big.binary && big.text.length == PAYLOAD_PREVIEW_CHARS + 1, "a cut multibyte character still reads as text")
+        assertTrue(renders.last().first <= PREVIEW_BYTES, "a big payload's preview reads only its head: ${renders.last()}")
+    }
+
+    @Test
+    fun `the timeline shows rows while packets keep arriving`() = onEdt {
+        // Each preview takes 10 ms, and a packet arrives about every 100 ms: the rows must still appear.
+        BodyWork.observer = { size, thread ->
+            renders += size to thread
+            if (!javax.swing.SwingUtilities.isEventDispatchThread()) Thread.sleep(10)
+        }
+        fun publish(i: Int) = MqttPacket(
+            MqttType.Publish, outgoing = false, at = t0 + i, topic = "sensors/$i", qos = 0, retain = false,
+            payload = tap("""{"n":$i}"""),
+        )
+        val e = mqtt().copy(mqtt = List(60) { publish(it) })
+        val s = detail(e)
+        val d = s.scene
+        var packets = e.mqtt
+        var shownAt = -1
+        for (i in 0 until 50) {
+            packets = packets + publish(100 + i)
+            s.exchange.value = e.copy(mqtt = packets)
+            Snapshot.sendApplyNotifications()
+            d.frames(2)
+            Thread.sleep(100)
+            if (shownAt < 0 && d.nodeContaining("sensors/1") != null) shownAt = i
+        }
+        assertTrue(shownAt in 0 until 40, "rows appear while packets stream (at packet $shownAt)")
+        assertNull(d.node("Formatting the messages…"))
+        // Opening a row renders its whole payload.
+        d.until("the first row shows") { d.nodeContaining("""{"n":0}""") != null }
+        d.click(assertNotNull(d.nodeContaining("""{"n":0}""")).boundsInRoot.center)
+        d.until("the opened payload shows") { d.nodeContaining("\"n\": 0") != null }
+        d.scene.close()
     }
 
     @Test
@@ -263,14 +314,19 @@ class NetworkFlowDetailTest {
             d.frames(40)
             val before = assertNotNull(d.node("PUBACK")).positionInRoot.y
             d.click(assertNotNull(d.nodeContaining("""{"c":21.5,"rh":41}""")).boundsInRoot.center)
-            d.frames(2)
-            val mid = assertNotNull(d.node("PUBACK")).positionInRoot.y
-            d.frames(80)
-            val settled = assertNotNull(d.node("PUBACK")).positionInRoot.y
+            // The payload is rendered off the UI thread, then the row opens: sample until it has settled.
+            val ys = ArrayList<Float>()
+            repeat(120) {
+                d.frame()
+                ys += assertNotNull(d.node("PUBACK")).positionInRoot.y
+                if (it % 10 == 0) Thread.sleep(5)
+            }
+            val settled = ys.last()
             assertTrue(settled > before, "motion $motion: the next row moves down, $before then $settled")
             assertNotNull(d.nodeContaining("\"rh\": 41"), "the payload shows pretty")
-            if (motion) assertTrue(mid > before && mid < settled, "strictly between: $before, $mid, $settled")
-            else assertEquals(settled, mid, "without motion the row snaps open")
+            val between = ys.filter { it > before + 0.5f && it < settled - 0.5f }
+            if (motion) assertTrue(between.isNotEmpty(), "strictly between $before and $settled: $ys")
+            else assertTrue(between.isEmpty(), "without motion the row snaps open: $ys")
             d.scene.close()
         }
     }

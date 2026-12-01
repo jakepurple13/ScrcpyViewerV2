@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.sp
 import com.programmersbox.scrcpyviewer.apps.DeviceApp
 import com.programmersbox.scrcpyviewer.capture.Exchange
 import com.programmersbox.scrcpyviewer.capture.Kind
+import com.programmersbox.scrcpyviewer.capture.MqttType
 import com.programmersbox.scrcpyviewer.capture.dnsRcodeName
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
 import com.programmersbox.scrcpyviewer.ui.common.flipGliding
@@ -168,15 +169,35 @@ internal fun methodLabel(e: Exchange): String = when (e.kind) {
     Kind.Http -> e.method.uppercase()
 }
 
-/** The row's first line: the path and query, or the host of an encrypted tunnel. */
+/**
+ * The row's first line: the path and query; the host of an encrypted tunnel; the query name of a DNS lookup;
+ * host:port of a raw flow (the name the app asked for when known); host:port and the last topic published of an
+ * MQTT connection.
+ */
 internal fun pathOf(e: Exchange): String {
-    if (e.kind == Kind.Encrypted) return e.host
+    when (e.kind) {
+        Kind.Encrypted -> return e.host
+        Kind.Dns -> return e.dns?.question?.name ?: e.host
+        Kind.Tcp, Kind.Udp -> return authorityOf(e)
+        Kind.Mqtt -> {
+            val topic = e.mqtt.lastOrNull { it.type == MqttType.Publish && !it.topic.isNullOrEmpty() }?.topic
+            return authorityOf(e) + (topic?.let { " · $it" } ?: "")
+        }
+        Kind.Http, Kind.WebSocket -> Unit
+    }
     return try {
         val u = URI(e.url)
         (u.rawPath.orEmpty().ifEmpty { "/" }) + (u.rawQuery?.let { "?$it" } ?: "")
     } catch (_: Exception) {
         e.url
     }
+}
+
+/** "host:port" of a flow's address (`tcp://plc.local:502`), or the address without its scheme. */
+private fun authorityOf(e: Exchange): String = try {
+    URI(e.url).rawAuthority ?: e.url.substringAfter("://")
+} catch (_: Exception) {
+    e.url.substringAfter("://")
 }
 
 /** The row's second line. */

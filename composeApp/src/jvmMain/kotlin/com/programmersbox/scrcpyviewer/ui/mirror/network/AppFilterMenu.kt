@@ -115,6 +115,16 @@ internal fun appSubtitle(a: AppSeen): String = when {
 /** [filter] with [pkg] added at the end, or taken out. */
 internal fun toggled(filter: Set<String>, pkg: String): Set<String> = if (pkg in filter) filter - pkg else filter + pkg
 
+/** Whether the checklist's box for [pkg] is checked: the empty filter shows every app, so every box is. */
+internal fun appChecked(filter: Set<String>, pkg: String): Boolean = filter.isEmpty() || pkg in filter
+
+/**
+ * The filter after clicking [pkg]'s box. With the empty filter (every app) the click unchecks it: every app [seen]
+ * but [pkg]. Otherwise [toggled].
+ */
+internal fun checklistToggled(filter: Set<String>, seen: List<AppSeen>, pkg: String): Set<String> =
+    if (filter.isEmpty()) seen.mapTo(LinkedHashSet()) { it.pkg }.apply { remove(pkg) } else toggled(filter, pkg)
+
 /** At most this many chips show; the rest fold into a "+N more" chip that opens the checklist. */
 internal const val MAX_APP_CHIPS = 6
 
@@ -281,8 +291,8 @@ private val MENU_CHROME = 240.dp
 
 /**
  * The checklist of every app with traffic so far, live counts beside each: a search (label or package), Select all
- * and None (no chip: every app), then the groups of [appFilterSections]. A row toggles its app and the menu stays
- * open. Rows that stop matching the search fade out, new ones fade in, the rest glide; without [motion] they snap.
+ * (the empty filter: every app, all boxes checked), then the groups of [appFilterSections]. A row toggles its app
+ * ([checklistToggled]) and the menu stays open. Rows that stop matching the search fade out, new ones fade in, the rest glide; without [motion] they snap.
  */
 @Composable
 internal fun AppFilterMenu(open: Boolean, onDismiss: () -> Unit, seen: List<AppSeen>, view: NetworkView, motion: Boolean) {
@@ -293,8 +303,8 @@ internal fun AppFilterMenu(open: Boolean, onDismiss: () -> Unit, seen: List<AppS
         SearchField(query, { query = it }, "Search apps or packages", Modifier.padding(horizontal = 10.dp, vertical = 6.dp).width(MENU_WIDTH - 20.dp))
         Row(Modifier.width(MENU_WIDTH).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             // Every app, including apps whose traffic shows up later: the empty filter, not a frozen set of today's apps.
+            // No "None": the empty filter already means every app, so there is no state that shows none.
             TextButton(onClick = { view.appFilter = emptySet() }) { Text("Select all") }
-            TextButton(onClick = { view.appFilter = emptySet() }) { Text("None") }
             Spacer(Modifier.weight(1f))
             Text(appFilterSummary(view.appFilter), Modifier.padding(end = 8.dp), style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant, maxLines = 1)
         }
@@ -323,7 +333,9 @@ internal fun AppFilterMenu(open: Boolean, onDismiss: () -> Unit, seen: List<AppS
                     }
                     items(apps, key = { it.pkg }, contentType = { "app" }) { a ->
                         Box(Modifier.animateItem(fadeInSpec, placementSpec, fadeOutSpec)) {
-                            FilterItem(a, a.pkg in view.appFilter, motion) { view.appFilter = toggled(view.appFilter, a.pkg) }
+                            FilterItem(a, appChecked(view.appFilter, a.pkg), motion) {
+                                view.appFilter = checklistToggled(view.appFilter, seen, a.pkg)
+                            }
                         }
                     }
                 }

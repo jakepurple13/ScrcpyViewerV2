@@ -272,6 +272,50 @@ internal fun renderPayload(tap: BodyTap, p: NetPalette, literal: Color): Rendere
     return out
 }
 
+/** A payload preview reads at most this many bytes. */
+internal const val PREVIEW_BYTES = 1024
+
+/** Payloads up to this size get their JSON compacted in the preview (they are parsed whole). */
+private const val PREVIEW_JSON_BYTES = 4 * 1024
+
+/**
+ * A timeline row's one-line payload preview: [text] (at most [PAYLOAD_PREVIEW_CHARS]), whether the payload looks
+ * [binary], every byte it had ([total]) and how many were kept ([captured]).
+ */
+internal class PayloadPreview(val text: String, val binary: Boolean, val total: Long, val captured: Int)
+
+/**
+ * The cheap preview of [tap] a timeline row shows until it is opened: reads only its first [PREVIEW_BYTES] (all of
+ * a payload up to 4 KB, whose JSON is compacted), collapses whitespace, and shows binary as its size and first bytes
+ * in hex. Reports its thread and the bytes read to [BodyWork.observer].
+ */
+internal fun payloadPreview(tap: BodyTap): PayloadPreview {
+    val captured = tap.captured
+    val total = tap.total
+    val whole = captured <= PREVIEW_JSON_BYTES
+    val bytes = tap.head(if (whole) captured else PREVIEW_BYTES)
+    // A cut preview may end inside a character: drop up to three trailing bytes until it decodes.
+    var text: String? = null
+    for (drop in 0..(if (bytes.size < captured) 3 else 0)) {
+        if (drop > bytes.size) break
+        text = utf8OrNull(if (drop == 0) bytes else bytes.copyOf(bytes.size - drop))
+        if (text != null) break
+    }
+    val out = if (text == null) {
+        val head = bytes.take(16).joinToString(" ") { "%02x".format(it) }
+        val more = if (captured > 16) " …" else ""
+        PayloadPreview("Binary · ${sizeText(total)}" + (if (head.isEmpty()) "" else " · $head$more"), true, total, captured)
+    } else {
+        val flat = (if (whole) parseJsonOrNull(text)?.toString() else null) ?: text.trim().replace(WHITESPACE, " ")
+        val cut = flat.length > PAYLOAD_PREVIEW_CHARS || !whole
+        PayloadPreview(if (cut) flat.take(PAYLOAD_PREVIEW_CHARS) + "…" else flat, false, total, captured)
+    }
+    BodyWork.observer?.invoke(bytes.size, Thread.currentThread())
+    return out
+}
+
+private val WHITESPACE = Regex("\\s+")
+
 /** [bytes] as text when they are UTF-8 with no control characters but tabs and line breaks; else null. */
 private fun utf8OrNull(bytes: ByteArray): String? {
     val text = try {

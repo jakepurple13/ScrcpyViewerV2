@@ -56,6 +56,9 @@ import com.programmersbox.scrcpyviewer.capture.MqttType
 import com.programmersbox.scrcpyviewer.capture.mosquittoPub
 import com.programmersbox.scrcpyviewer.ui.common.SearchField
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
+import com.programmersbox.scrcpyviewer.capture.BodyTap
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
@@ -68,14 +71,76 @@ private val MQTT_CLOCK = DateTimeFormatter.ofPattern("mm:ss.SSS").withZone(ZoneI
 private const val EXPANDED_CHUNKS = 16
 
 /**
- * One packet of the timeline, worked out off the UI thread: its place in the connection ([index], counting packets
- * dropped from the front), the line under its type ([summary], with the PUBLISH [topic] shown apart), and its
- * payload ([payload], null when it has none or it was dropped).
+ * What a timeline row shows of one packet, worked out once off the UI thread: the line under its type ([summary],
+ * with the PUBLISH [topic] shown apart) and the cheap [preview] of its payload (null when it has none or it was
+ * dropped). The whole payload is rendered only when the row is opened.
  */
-internal class MqttRow(val index: Long, val packet: MqttPacket, val topic: String?, val summary: String, val payload: RenderedPayload?) {
+internal class MqttRowText(val topic: String?, val summary: String, val preview: PayloadPreview?)
+
+/** One packet of the timeline at its place in the connection ([index], counting packets dropped from the front). */
+internal class MqttRow(val index: Long, val packet: MqttPacket, val text: MqttRowText) {
+    val topic get() = text.topic
+    val summary get() = text.summary
+    val preview get() = text.preview
+
     fun matches(q: String): Boolean = q.isBlank() || topic?.contains(q, ignoreCase = true) == true ||
-        summary.contains(q, ignoreCase = true) || payload?.preview?.contains(q, ignoreCase = true) == true ||
+        summary.contains(q, ignoreCase = true) || preview?.text?.contains(q, ignoreCase = true) == true ||
         packet.type.name.contains(q, ignoreCase = true)
+}
+
+internal fun mqttRowText(packet: MqttPacket) = MqttRowText(
+    packet.topic.takeIf { packet.type == MqttType.Publish }, mqttSummary(packet), packet.payload?.let(::payloadPreview),
+)
+
+/**
+ * The timeline's work per exchange, kept across tab switches and redraws: each packet's [MqttRowText] (filled as
+ * each is worked out, so a pass cut short by a newer packet keeps what it did), the last [rows] shown, and the opened
+ * rows' rendered payloads. The last [MAX] exchanges are kept.
+ */
+internal object MqttRowCache {
+    private const val MAX = 4
+
+    class Entry {
+        val texts = IdentityHashMap<MqttPacket, MqttRowText>()
+        val full = IdentityHashMap<BodyTap, Pair<Any, RenderedPayload>>()
+
+        @Volatile var rows: List<MqttRow>? = null
+    }
+
+    private val entries = object : LinkedHashMap<Long, Entry>(MAX, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Entry>?) = size > MAX
+    }
+
+    @Synchronized fun entry(id: Long): Entry = entries.getOrPut(id) { Entry() }
+
+    /** Forgets every exchange; for tests. */
+    @Synchronized fun clear() = entries.clear()
+}
+
+/**
+ * [packets] as timeline rows (the first is packet [firstIndex] of the connection), reusing [entry]'s work. Checks
+ * for cancellation before each new packet; each packet worked out is kept at once.
+ */
+internal suspend fun mqttRows(packets: List<MqttPacket>, firstIndex: Long, entry: MqttRowCache.Entry): List<MqttRow> {
+    val rows = ArrayList<MqttRow>(packets.size)
+    packets.forEachIndexed { i, packet ->
+        val known = synchronized(entry) { entry.texts[packet] }
+        val text = known ?: run {
+            currentCoroutineContext().ensureActive()
+            mqttRowText(packet).also { t -> synchronized(entry) { entry.texts[packet] = t } }
+        }
+        rows += MqttRow(firstIndex + i, packet, text)
+    }
+    synchronized(entry) {
+        // Forget packets dropped from the front once they are as many as the kept ones.
+        if (entry.texts.size > 2 * packets.size + 64) {
+            val keep = packets.associateWithTo(IdentityHashMap()) { entry.texts[it] }
+            entry.texts.clear()
+            keep.forEach { (k, v) -> if (v != null) entry.texts[k] = v }
+        }
+    }
+    entry.rows = rows
+    return rows
 }
 
 /** "MQTT 3.1.1" for protocol level 4, "MQTT 5.0" for 5, "MQTT 3.1" for 3. */
@@ -137,48 +202,22 @@ internal fun mqttSummary(p: MqttPacket): String {
     }
 }
 
-/** [packets] as timeline rows, reusing [cache]'s rows of packets seen before; fills a new cache with the ones kept. */
-internal fun mqttRows(
-    packets: List<MqttPacket>,
-    firstIndex: Long,
-    cache: IdentityHashMap<MqttPacket, MqttRow>,
-    p: NetPalette,
-    literal: Color,
-): Pair<List<MqttRow>, IdentityHashMap<MqttPacket, MqttRow>> {
-    val next = IdentityHashMap<MqttPacket, MqttRow>(packets.size)
-    val rows = ArrayList<MqttRow>(packets.size)
-    packets.forEachIndexed { i, packet ->
-        val index = firstIndex + i
-        val row = cache[packet]?.takeIf { it.index == index } ?: MqttRow(
-            index, packet, packet.topic.takeIf { packet.type == MqttType.Publish }, mqttSummary(packet),
-            packet.payload?.let { renderPayload(it, p, literal) },
-        )
-        next[packet] = row
-        rows += row
-    }
-    return rows to next
-}
-
 /**
  * An MQTT connection's packets, oldest first, like a websocket's Messages: direction, type badge, the topic (PUBLISH)
  * with its QoS and retain flag, a payload preview, and the time. Sent packets are tinted; new ones fade in as they
  * arrive. A PUBLISH has "Copy as mosquitto_pub". A row with a payload or MQTT 5 properties opens to show them in full
- * (it unfolds with [layoutSpring]; under reduced motion it snaps). Rows are worked out off the UI thread, each packet
- * once.
+ * (it unfolds with [layoutSpring] once its payload is rendered; under reduced motion it snaps). Rows are worked out
+ * off the UI thread, each packet once ([MqttRowCache]); while newer packets are worked out the rows shown stay.
  */
 @Composable
 internal fun MqttTimeline(e: Exchange, bodyDropped: Boolean, motion: Boolean, actions: DetailActions) {
     val colors = MaterialTheme.colorScheme
-    val p = netPalette()
-    val literal = colors.primary
-    val rows = remember(e.id) { mutableStateOf<List<MqttRow>?>(null) }
-    val cache = remember(e.id, p.dark, literal) { arrayOf(IdentityHashMap<MqttPacket, MqttRow>()) }
+    val entry = remember(e.id) { MqttRowCache.entry(e.id) }
+    val rows = remember(e.id) { mutableStateOf(entry.rows) }
     val packets = e.mqtt
     val first = e.mqttDropped
-    LaunchedEffect(e.id, packets, first, p.dark, literal) {
-        val (out, next) = withContext(BodyWork.context) { mqttRows(packets, first, cache[0], p, literal) }
-        cache[0] = next
-        rows.value = out
+    LaunchedEffect(e.id, packets, first) {
+        rows.value = withContext(BodyWork.context) { mqttRows(packets, first, entry) }
     }
     var query by remember(e.id) { mutableStateOf("") }
     val open = remember(e.id) { mutableStateMapOf<Long, Boolean>() }
@@ -199,7 +238,7 @@ internal fun MqttTimeline(e: Exchange, bodyDropped: Boolean, motion: Boolean, ac
             else -> LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 items(shown, key = { it.index }) { row ->
                     MqttPacketRow(
-                        row, open[row.index] == true, motion,
+                        row, entry, open[row.index] == true, motion,
                         onToggle = { open[row.index] = open[row.index] != true },
                         onCopy = { actions.copy(mosquittoPub(e, row.packet), "Copied as mosquitto_pub") },
                         modifier = Modifier.animateItem(fadeInSpec = if (motion) tween(300) else null, placementSpec = null, fadeOutSpec = null),
@@ -212,12 +251,32 @@ internal fun MqttTimeline(e: Exchange, bodyDropped: Boolean, motion: Boolean, ac
 }
 
 @Composable
-private fun MqttPacketRow(row: MqttRow, expanded: Boolean, motion: Boolean, onToggle: () -> Unit, onCopy: () -> Unit, modifier: Modifier) {
+private fun MqttPacketRow(
+    row: MqttRow,
+    entry: MqttRowCache.Entry,
+    expanded: Boolean,
+    motion: Boolean,
+    onToggle: () -> Unit,
+    onCopy: () -> Unit,
+    modifier: Modifier,
+) {
     val colors = MaterialTheme.colorScheme
     val p = netPalette()
+    val literal = colors.primary
     val packet = row.packet
-    val payload = row.payload
-    val opens = (payload?.chunks != null && payload.captured > 0) || packet.properties.isNotEmpty()
+    val preview = row.preview
+    val tap = packet.payload?.takeIf { preview != null && !preview.binary && preview.captured > 0 }
+    val opens = tap != null || packet.properties.isNotEmpty()
+    // The whole payload, pretty and highlighted: rendered off the UI thread when the row first opens, then kept.
+    val style: Any = p.dark to literal
+    val full = remember(tap, style) { mutableStateOf(tap?.let { t -> synchronized(entry) { entry.full[t] }?.takeIf { it.first == style }?.second }) }
+    LaunchedEffect(expanded, tap, style) {
+        if (!expanded || tap == null || full.value != null) return@LaunchedEffect
+        val body = withContext(BodyWork.context) { renderPayload(tap, p, literal) }
+        synchronized(entry) { entry.full[tap] = style to body }
+        full.value = body
+    }
+    val payload = full.value
     Column(
         modifier.fillMaxWidth()
             .background(if (packet.outgoing) colors.primaryContainer.copy(alpha = 0.45f) else colors.surfaceContainerLow, RoundedCornerShape(8.dp))
@@ -238,10 +297,10 @@ private fun MqttPacketRow(row: MqttRow, expanded: Boolean, motion: Boolean, onTo
             Column(Modifier.weight(1f)) {
                 val line = remember(row, p.key) { summaryLine(row, p.key) }
                 if (line.isNotEmpty()) Text(line, style = NetMono.copy(fontSize = 11.5.sp, lineHeight = 17.sp))
-                if (payload != null) {
+                if (preview != null) {
                     Text(
-                        payload.preview, style = NetMono.copy(fontSize = 11.5.sp, lineHeight = 17.sp),
-                        color = if (payload.binary) colors.onSurfaceVariant else colors.onSurface,
+                        preview.text, style = NetMono.copy(fontSize = 11.5.sp, lineHeight = 17.sp),
+                        color = if (preview.binary) colors.onSurfaceVariant else colors.onSurface,
                         maxLines = 3, overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -257,13 +316,14 @@ private fun MqttPacketRow(row: MqttRow, expanded: Boolean, motion: Boolean, onTo
             }
         }
         AnimatedVisibility(
-            expanded && opens,
+            // Opens once the payload is rendered, so it unfolds to its whole height in one glide.
+            expanded && opens && (tap == null || payload != null),
             enter = if (motion) expandVertically(layoutSpring()) + fadeIn(tween(180)) else EnterTransition.None,
             exit = if (motion) shrinkVertically(layoutSpring()) + fadeOut(tween(120)) else ExitTransition.None,
         ) {
             Column(Modifier.fillMaxWidth().padding(start = 24.dp, top = 6.dp, end = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 val chunks = payload?.chunks
-                if (chunks != null && payload.captured > 0) {
+                if (payload != null && chunks != null && payload.captured > 0) {
                     val text = remember(payload) { joinChunks(chunks.take(EXPANDED_CHUNKS)) }
                     SelectionContainer {
                         Text(

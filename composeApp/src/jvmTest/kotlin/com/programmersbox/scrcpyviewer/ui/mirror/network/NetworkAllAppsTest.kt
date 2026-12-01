@@ -54,6 +54,17 @@ class NetworkAllAppsTest {
                     n.children.any { c -> c.config.getOrNull(SemanticsProperties.Text)?.any { it.text == text } == true })
         }
 
+    /**
+     * The checklist's rows by app label, with their state: checkboxes holding a dot, a label and a count (a kind chip
+     * holds only its label and count).
+     */
+    private fun checkboxes(d: SceneDriver): Map<String, ToggleableState?> = d.nodes()
+        .filter { it.config.getOrNull(SemanticsProperties.Role) == Role.Checkbox }
+        .mapNotNull { n ->
+            val texts = n.config.getOrNull(SemanticsProperties.Text)?.map { it.text }.orEmpty()
+            if (texts.size < 3) null else texts[1] to n.config.getOrNull(SemanticsProperties.ToggleableState)
+        }.toMap()
+
     private fun SceneDriver.described(label: String): SemanticsNode? =
         nodes().firstOrNull { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(label) == true }
 
@@ -120,17 +131,24 @@ class NetworkAllAppsTest {
             assertNotNull(d.node("SYSTEM AND BACKGROUND"), "system apps are listed")
             assertNotNull(d.node("UNATTRIBUTED"))
             assertNotNull(d.node("All apps"))
+            assertNull(d.node("None"), "no None: the empty filter is every app")
+            assertTrue(checkboxes(d).isNotEmpty() && checkboxes(d).values.all { it == ToggleableState.On }, "every app shows, so every box is checked")
+            // Unchecking Chrome while every app shows keeps every other app.
             d.clickLast("Chrome")
             d.settle(r)
-            assertEquals(setOf(CHROME.packageName), r.controller.sheet.appFilter)
+            assertEquals(setOf(NOTES.packageName, UNKNOWN_ANY), r.controller.sheet.appFilter)
             assertNotNull(d.node("Select all"), "the menu stays open")
-            assertNotNull(d.node("1 picked"))
-            assertEquals(setOf(20L, 21L, 23L), r.controller.sheet.rows.map { it.id }.toSet())
+            assertNotNull(d.node("2 picked"))
+            assertEquals(ToggleableState.Off, checkboxes(d)["Chrome"])
+            assertTrue(r.controller.sheet.rows.map { it.id }.none { it in setOf(20L, 21L, 23L) }, "Chrome's rows are gone")
+            d.clickLast("Chrome")
+            d.settle(r)
+            assertEquals(setOf(NOTES.packageName, UNKNOWN_ANY, CHROME.packageName), r.controller.sheet.appFilter)
             d.click(assertNotNull(d.node("Search apps or packages")).boundsInRoot.center)
             d.type("note")
             d.settle(r)
             assertNull(d.node("SYSTEM AND BACKGROUND"), "the search leaves Chrome out")
-            d.clickLast("None")
+            d.clickLast("Select all")
             d.settle(r)
             assertEquals(emptySet(), r.controller.sheet.appFilter, "no chip shows every app")
             // A click outside closes the menu.
@@ -180,10 +198,11 @@ class NetworkAllAppsTest {
             d.settle(r)
             d.clickLast("Chrome")
             d.settle(r)
-            assertEquals(setOf(CHROME.packageName), r.controller.sheet.appFilter)
+            assertEquals(setOf(NOTES.packageName, UNKNOWN_ANY), r.controller.sheet.appFilter)
             d.clickLast("Select all")
             d.settle(r)
             assertEquals(emptySet(), r.controller.sheet.appFilter, "Select all is the empty filter, not today's apps")
+            assertTrue(checkboxes(d).values.all { it == ToggleableState.On }, "after Select all every box is checked: ${checkboxes(d)}")
             r.capture.onExchange(exchange(40, 20_000, url = "https://late.example.com/hello"))
             d.settle(r)
             assertTrue(40L in r.controller.sheet.rows.map { it.id }, "an app seen after Select all shows too")
@@ -234,6 +253,34 @@ class NetworkAllAppsTest {
             val between = xs.filter { it < before - 0.5f && it > settled + 0.5f }
             if (motion) assertTrue(between.isNotEmpty(), "strictly between $before and $settled: $xs")
             else assertTrue(between.isEmpty(), "without motion the column snaps: $xs")
+            d.scene.close()
+        }
+    }
+
+    @Test
+    fun `the App column follows a window drag across its breakpoint in the same frame, even with motion`() = onEdt {
+        withRig(allAppsRig()) { r ->
+            val width = androidx.compose.runtime.mutableIntStateOf(700)
+            // A test WindowInfo whose width a drag changes (see SettingsNarrowTest).
+            val info = object : androidx.compose.ui.platform.WindowInfo {
+                override val isWindowFocused = true
+                override val containerSize get() = androidx.compose.ui.unit.IntSize(width.intValue, 700)
+            }
+            val d = netScene(r, 1000, motion = true) {
+                androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalWindowInfo provides info) {
+                    NetworkSheetTab(r.controller, width.intValue.dp, motion = true)
+                }
+            }
+            d.settle(r)
+            val before = assertNotNull(d.node("METHOD")).positionInRoot.x
+            // Dragged from 700 to 600 dp: the column steps from 150 to 110 dp.
+            width.intValue = 600
+            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+            d.frame()
+            val next = assertNotNull(d.node("METHOD")).positionInRoot.x
+            assertEquals(40f, before - next, 1f, "the column jumps in the drag's frame: $before then $next")
+            d.frames(60)
+            assertEquals(next, assertNotNull(d.node("METHOD")).positionInRoot.x, "and stays there")
             d.scene.close()
         }
     }
