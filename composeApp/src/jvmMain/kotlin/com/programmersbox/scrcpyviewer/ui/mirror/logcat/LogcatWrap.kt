@@ -50,5 +50,5 @@ class SettingsLogcatWrap(private val settings: AppSettings) : LogcatWrap {
     fun close() = scope.cancel()
 }
 
-/** Provided once around the application content (Main.kt). */
-val LocalLogcatWrap = staticCompositionLocalOf<LogcatWrap> { MemoryLogcatWrap() }
+/** Provided by every AppWindow from the app's one [SettingsLogcatWrap]; a scene without a window provides its own. */
+val LocalLogcatWrap = staticCompositionLocalOf<LogcatWrap> { error("LocalLogcatWrap not provided") }

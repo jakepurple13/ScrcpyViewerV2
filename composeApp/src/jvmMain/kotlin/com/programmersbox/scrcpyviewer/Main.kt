@@ -41,8 +41,6 @@ import dev.nucleusframework.window.material.MaterialTitleBar
 import com.programmersbox.scrcpyviewer.adb.AdbClient
 import androidx.compose.runtime.CompositionLocalProvider
 import com.programmersbox.scrcpyviewer.ui.mirror.TaoMirrorWindowHandle
-import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LocalLogcatWrap
-import com.programmersbox.scrcpyviewer.ui.mirror.logcat.SettingsLogcatWrap
 import com.programmersbox.scrcpyviewer.ui.mirror.LocalMirrorWindowHandle
 import com.programmersbox.scrcpyviewer.ui.mirror.MirrorController
 import com.programmersbox.scrcpyviewer.ui.window.ScreenGeometry
@@ -169,248 +167,244 @@ fun main() {
     nucleusApplication(enableSingleInstance = false) {
         // Composition runs on the UI thread: from now on a crash there is queued without blocking it.
         remember { CrashCapture.markUiThread() }
-        // One saved wrap switch for every logcat view; Nucleus bridges this local into each window scene.
-        val logcatWrap = remember { SettingsLogcatWrap(appSettings) }
-        CompositionLocalProvider(LocalLogcatWrap provides logcatWrap) {
-            val settings by appSettings.settings.collectAsState()
-            val mirrors by mirrorController.open.collectAsState()
-            val reports by bugReportWindows.open.collectAsState()
-            val rawWindows by bugReportWindows.raw.collectAsState()
-            val loadedReports by bugReportWindows.loaded.collectAsState()
-            // Launch: the settings saved by the last run pick the effect, once.
-            // A fade launch stays hidden until its opacity is 0 (macOS), so it never shows one opaque frame first.
-            val launch = remember { LaunchHandoff(launchEffectNow(settings, fullscreen = false), hideForFade = Os.isMac) }
-            val picture = remember { WindowPicture() }
-            var mainWindow by remember { mutableStateOf<NucleusWindow?>(null) }
-            // Quit: the chosen animation plays after the sessions close (AppShutdown's animateOut).
-            val quit = remember { QuitAnimator(picture) { mainWindow?.boundsOnScreen() } }
-            // Icon unfold's launch fades the device rows up in a stagger once the real window shows.
-            val entrance = remember {
-                (launch.effect as? LaunchEffect.Overlay)?.takeIf { it.anim == LaunchQuitAnimation.IconUnfold }
-                    ?.let { LaunchEntrance(launch.realVisible) }
-            }
-            // A downloaded update installs after the sessions close, off the UI thread, before the app exits.
-            val shutdown = remember {
-                AppShutdown(
-                    mirrorController, exit = ::exitApplication, install = updateManager::installPending,
-                    animateOut = quit::play, telemetry = telemetry, stopBugReports = bugReportJobs::shutdown,
-                    captures = koin.get<CaptureRegistry>(),
-                )
-            }
-            val shutdownState by shutdown.state.collectAsState()
-            // The tray icon, its menu and popup: in the application scope, so they live as long as the app (closing the main
-            // window still quits).
-            // It goes once quitting starts, so nothing opens a mirror while the sessions close.
-            if (settings.showTrayIcon && trayIcons != null && shutdownState == AppShutdown.State.Running) {
-                val trayCommands = remember {
-                    TrayCommands(
-                        mirrorRequests = mirrorRequests,
-                        mainWindow = mainWindowRequests,
-                        canMirror = { serial ->
-                            mirrorController.devices.value.firstOrNull { it.serial == serial }?.let(deviceOptions::canMirror) == true
-                        },
-                        focus = mirrorController::focus,
-                        select = deviceSelection::select,
-                        quit = shutdown::request,
-                        // Focus from the menu bar arranges around the mirror window focused last.
-                        arrange = { layout -> arranger.apply(layout, focus = mirrorWindows.lastFocused.value) },
-                        keepTiled = arranger::setKeepTiled,
-                        takeBugReport = { serial ->
-                            mirrorController.devices.value.firstOrNull { it.serial == serial }?.let(trayBugReports::start)
-                        },
-                    )
-                }
-                // Left-click opens the popup; the right-click menu is fixed.
-                val popup = remember { TrayPopupController() }
-                ScrcpyTray(trayIcons, onAction = { trayCommands.dispatch(it, null) }, onIconClick = popup::iconClicked)
-                TrayPopup(
-                    popup, settings.appTheme, settings.afterShot, mirrorController, mirrorWindows, arranger,
-                    inputFollowing, trayCommands, bugReportJobs.jobs, trayBugReports.failures,
-                )
-            }
-            // Cmd+Q, the app menu's Quit and the Dock's go through the shutdown too (MacQuitHook).
-            DisposableEffect(Unit) {
-                shutdown.installQuitHandler(shutdown::request)
-                onDispose { }
-            }
-            LaunchedEffect(shutdownState) {
-                if (shutdownState is AppShutdown.State.ShuttingDown) {
-                    // A quit during the launch animation: the real window takes over at once, with all its rows.
-                    launch.cancel()
-                    entrance?.skip()
-                    quit.begin(
-                        launchEffectNow(
-                            appSettings.settings.value,
-                            fullscreen = mainWindow?.isFullscreen == true,
-                            minimized = mainWindow?.isMinimized == true,
-                        ),
-                        sessionsOpen = mirrorController.open.value.isNotEmpty(),
-                    )
-                }
-                shutdown.run()
-            }
-            // Checks on launch, then every 6 hours while the app runs.
-            LaunchedEffect(Unit) { updateManager.checkPeriodically() }
-            // A downloaded update installs once the app has shut down (installPending in the shutdown above).
-            LaunchedEffect(Unit) {
-                updateManager.state.first { it is UpdateState.Installing }
-                shutdown.request()
-            }
-            val shuttingDown = shutdownState as? AppShutdown.State.ShuttingDown
-            val launchEffect = launch.effect
-            val realVisible by launch.realVisible.collectAsState()
-            val overlayOpen by launch.overlayOpen.collectAsState()
-            var launchPicture by remember { mutableStateOf<ImageBitmap?>(null) }
-            var mainBounds by remember { mutableStateOf<NucleusWindowBounds?>(null) }
-            // Whatever stalls the overlay or the fade, the window shows in the end.
-            LaunchedEffect(Unit) {
-                val animMs = when (launchEffect) {
-                    is LaunchEffect.Overlay -> LaunchMotion.durationMs(launchEffect.anim, LaunchPhase.Launch)
-                    LaunchEffect.Fade -> LAUNCH_FADE_MILLIS
-                    LaunchEffect.None -> return@LaunchedEffect
-                }
-                launchWatchdog(launch, animMs + LAUNCH_WATCHDOG_SLACK_MILLIS)
-                if (launchEffect == LaunchEffect.Fade && shutdown.state.value == AppShutdown.State.Running) {
-                    // A fade that never ran would leave the window shown but see-through.
-                    launch.fadeReady()
-                    mainWindow?.let { setWindowAlpha(it, 1f) }
-                }
-            }
-            AppWindow(
-                onCloseRequest = shutdown::request,
-                title = appTitle(),
-                theme = settings.appTheme,
-                // Quitting with the overlay keeps the window up (dimmed while sessions close) until the overlay covers it;
-                // the fade keeps it until it has faded; otherwise it goes at once, as it always has.
-                visible = realVisible && (shuttingDown == null || (quit.keepsWindow && !quit.hidden) || !quit.faded),
-                titleBar = { MainTitle() },
-                // The ⋮ menu: Open bug report…, Take bug report on each connected device, Settings….
-                titleBarEnd = {
-                    val devices by mirrorController.devices.collectAsState()
-                    MainMenuButton(
-                        devices,
-                        onOpenReport = mainWindowRequests::openBugReportFile,
-                        onTakeReport = { takeBugReportInMainWindow(bugReportJobs, it, mainWindowRequests) },
-                        onSettings = { mainWindowRequests.show(TopLevelRoute.Settings) },
-                        modifier = Modifier.padding(horizontal = 6.dp),
-                    )
-                },
-                minSize = MainWindowMinSize,
-                // ⌘⇧O (Ctrl+Shift+O): App shows the picker, as the title bar menu's Open bug report… does.
-                onPreviewKeyEvent = { event ->
-                    isOpenReportKey(event).also { if (it && event.type == KeyEventType.KeyDown) mainWindowRequests.openBugReportFile() }
-                },
-            ) {
-                SideEffect { mainWindow = nucleusWindow }
-                // A background check that finds a release bounces the Dock icon / flashes the taskbar button once;
-                // downloads show a bar on it.
-                if (remember { NucleusTaskbarProgress.isAvailable() }) {
-                    val sink = remember(nucleusWindow) { NucleusTaskbarSink(nucleusWindow) }
-                    val indicator = remember(sink) { TaskbarUpdateIndicator(sink) }
-                    LaunchedEffect(indicator) { indicator.run(updateManager, nucleusWindow.focusFlow) }
-                    DisposableEffect(sink) { onDispose { sink.hide() } }
-                }
-                if (quit.effect == LaunchEffect.Fade) {
-                    LaunchedEffect(Unit) {
-                        fadeWindow(nucleusWindow, from = 1f, to = 0f)
-                        quit.fadeFinished()
-                    }
-                }
-                // Where the overlay goes, once the (still hidden) window exists; then a picture of its first frames.
-                LaunchedEffect(Unit) {
-                    if (!overlayOpen) return@LaunchedEffect
-                    mainBounds = nucleusWindow.boundsOnScreen()
-                    withFrameNanos { }
-                    launchPicture = picture.capture()
-                    if (mainBounds == null) launch.cancel() // nowhere to draw: show the window as before
-                }
-                // The overlay closes once the real window has drawn since it was shown.
-                LaunchedEffect(realVisible) {
-                    if (!realVisible) return@LaunchedEffect
-                    withFrameNanos { }
-                    withFrameNanos { }
-                    launch.realWindowDrew()
-                }
-                if (launchEffect == LaunchEffect.Fade) {
-                    // The window exists (hidden): make it see-through, show it, then fade it in.
-                    LaunchedEffect(Unit) {
-                        setWindowAlpha(nucleusWindow, 0f)
-                        launch.fadeReady()
-                        withFrameNanos { }
-                        fadeWindow(nucleusWindow, from = 0f, to = 1f)
-                    }
-                }
-                // A mirror window asked for the Actions screen: App selects the tab, this brings the window forward.
-                LaunchedEffect(actionsNavigation) {
-                    actionsNavigation.requests.collect { bringToFront(nucleusWindow) }
-                }
-                // The tray menu's Open / Settings…: App selects the destination, this brings the window forward.
-                LaunchedEffect(mainWindowRequests) {
-                    mainWindowRequests.requests.collect { bringToFront(nucleusWindow) }
-                }
-                // Device clipboard sync and the mirror paste go through Compose's clipboard, bound here.
-                val clipboard = LocalClipboard.current
-                val clipboardScope = rememberCoroutineScope()
-                val pcClipboard = remember { koin.get<PcClipboard>() }
-                LaunchedEffect(clipboard) { pcClipboard.bind(clipboard, clipboardScope) }
-                // The Mirror buttons' screen bounds (mirrorOrigin) are read through it.
-                val handle = remember(nucleusWindow) { TaoMirrorWindowHandle(nucleusWindow, koin.get<ScreenGeometry>()) }
-                // Arrange mirror windows lays them out on the screen the main window is on.
-                DisposableEffect(handle) {
-                    val windows = koin.get<MirrorWindows>()
-                    val bounds: () -> java.awt.Rectangle? = { handle.bounds.takeIf { it.width > 0 && it.height > 0 } }
-                    windows.mainWindowBounds = bounds
-                    onDispose { if (windows.mainWindowBounds === bounds) windows.mainWindowBounds = { null } }
-                }
-                CompositionLocalProvider(LocalMirrorWindowHandle provides handle, LocalLaunchEntrance provides entrance) {
-                    Box(Modifier.fillMaxSize().recordInto(picture)) { App() }
-                }
-                QuitScrim(visible = quit.dimmed, finishingRecording = shuttingDown?.finishingRecording == true)
-            }
-            val bounds = mainBounds
-            if (overlayOpen && launchEffect is LaunchEffect.Overlay && bounds != null) {
-                LaunchOverlayWindow(
-                    position = WindowPosition(bounds.x.dp, bounds.y.dp),
-                    size = DpSize(bounds.width.dp, bounds.height.dp),
-                    anim = launchEffect.anim,
-                    phase = LaunchPhase.Launch,
-                    picture = { launchPicture },
-                    theme = settings.appTheme,
-                    onEnd = launch::overlayEnded,
-                )
-            }
-            quit.playing?.let { play ->
-                LaunchOverlayWindow(
-                    position = WindowPosition(play.bounds.x.dp, play.bounds.y.dp),
-                    size = DpSize(play.bounds.width.dp, play.bounds.height.dp),
-                    anim = play.anim,
-                    phase = LaunchPhase.Quit,
-                    picture = { play.picture },
-                    theme = settings.appTheme,
-                    onFirstFrame = quit::overlayFirstFrame,
-                    onEnd = quit::overlayEnded,
-                )
-            }
-            for ((serial, session) in mirrors) {
-                key(serial) {
-                    MirrorWindow(serial, session, mirrorController, settings.appTheme, settings.captureDir, afterScreenshot = settings.afterShot, animate = settings.animateMirrorWindows, adb = adbClient)
-                }
-            }
-            // One window per open bug report; they close with the app.
-            for (r in reports) {
-                key(r.zip) {
-                    ReportWindow(r, r.cascade, settings.appTheme, windows = bugReportWindows, cacheDir = bugReportCacheDir) { bugReportWindows.close(r.zip) }
-                }
-            }
-            // One raw text window per file per report; they close with their report.
-            for (r in rawWindows) {
-                key(r.zip, r.entry) {
-                    val device = loadedReports[r.zip]?.deviceName ?: r.zip.fileName.toString()
-                    RawTextWindow(r, device, settings.appTheme, windows = bugReportWindows) { bugReportWindows.closeRaw(r.zip, r.entry) }
-                }
-            }
-            if (shuttingDown?.finishingRecording == true && !quit.keepsWindow) FinishingRecordingWindow(settings.appTheme)
+        val settings by appSettings.settings.collectAsState()
+        val mirrors by mirrorController.open.collectAsState()
+        val reports by bugReportWindows.open.collectAsState()
+        val rawWindows by bugReportWindows.raw.collectAsState()
+        val loadedReports by bugReportWindows.loaded.collectAsState()
+        // Launch: the settings saved by the last run pick the effect, once.
+        // A fade launch stays hidden until its opacity is 0 (macOS), so it never shows one opaque frame first.
+        val launch = remember { LaunchHandoff(launchEffectNow(settings, fullscreen = false), hideForFade = Os.isMac) }
+        val picture = remember { WindowPicture() }
+        var mainWindow by remember { mutableStateOf<NucleusWindow?>(null) }
+        // Quit: the chosen animation plays after the sessions close (AppShutdown's animateOut).
+        val quit = remember { QuitAnimator(picture) { mainWindow?.boundsOnScreen() } }
+        // Icon unfold's launch fades the device rows up in a stagger once the real window shows.
+        val entrance = remember {
+            (launch.effect as? LaunchEffect.Overlay)?.takeIf { it.anim == LaunchQuitAnimation.IconUnfold }
+                ?.let { LaunchEntrance(launch.realVisible) }
         }
+        // A downloaded update installs after the sessions close, off the UI thread, before the app exits.
+        val shutdown = remember {
+            AppShutdown(
+                mirrorController, exit = ::exitApplication, install = updateManager::installPending,
+                animateOut = quit::play, telemetry = telemetry, stopBugReports = bugReportJobs::shutdown,
+                captures = koin.get<CaptureRegistry>(),
+            )
+        }
+        val shutdownState by shutdown.state.collectAsState()
+        // The tray icon, its menu and popup: in the application scope, so they live as long as the app (closing the main
+        // window still quits).
+        // It goes once quitting starts, so nothing opens a mirror while the sessions close.
+        if (settings.showTrayIcon && trayIcons != null && shutdownState == AppShutdown.State.Running) {
+            val trayCommands = remember {
+                TrayCommands(
+                    mirrorRequests = mirrorRequests,
+                    mainWindow = mainWindowRequests,
+                    canMirror = { serial ->
+                        mirrorController.devices.value.firstOrNull { it.serial == serial }?.let(deviceOptions::canMirror) == true
+                    },
+                    focus = mirrorController::focus,
+                    select = deviceSelection::select,
+                    quit = shutdown::request,
+                    // Focus from the menu bar arranges around the mirror window focused last.
+                    arrange = { layout -> arranger.apply(layout, focus = mirrorWindows.lastFocused.value) },
+                    keepTiled = arranger::setKeepTiled,
+                    takeBugReport = { serial ->
+                        mirrorController.devices.value.firstOrNull { it.serial == serial }?.let(trayBugReports::start)
+                    },
+                )
+            }
+            // Left-click opens the popup; the right-click menu is fixed.
+            val popup = remember { TrayPopupController() }
+            ScrcpyTray(trayIcons, onAction = { trayCommands.dispatch(it, null) }, onIconClick = popup::iconClicked)
+            TrayPopup(
+                popup, settings.appTheme, settings.afterShot, mirrorController, mirrorWindows, arranger,
+                inputFollowing, trayCommands, bugReportJobs.jobs, trayBugReports.failures,
+            )
+        }
+        // Cmd+Q, the app menu's Quit and the Dock's go through the shutdown too (MacQuitHook).
+        DisposableEffect(Unit) {
+            shutdown.installQuitHandler(shutdown::request)
+            onDispose { }
+        }
+        LaunchedEffect(shutdownState) {
+            if (shutdownState is AppShutdown.State.ShuttingDown) {
+                // A quit during the launch animation: the real window takes over at once, with all its rows.
+                launch.cancel()
+                entrance?.skip()
+                quit.begin(
+                    launchEffectNow(
+                        appSettings.settings.value,
+                        fullscreen = mainWindow?.isFullscreen == true,
+                        minimized = mainWindow?.isMinimized == true,
+                    ),
+                    sessionsOpen = mirrorController.open.value.isNotEmpty(),
+                )
+            }
+            shutdown.run()
+        }
+        // Checks on launch, then every 6 hours while the app runs.
+        LaunchedEffect(Unit) { updateManager.checkPeriodically() }
+        // A downloaded update installs once the app has shut down (installPending in the shutdown above).
+        LaunchedEffect(Unit) {
+            updateManager.state.first { it is UpdateState.Installing }
+            shutdown.request()
+        }
+        val shuttingDown = shutdownState as? AppShutdown.State.ShuttingDown
+        val launchEffect = launch.effect
+        val realVisible by launch.realVisible.collectAsState()
+        val overlayOpen by launch.overlayOpen.collectAsState()
+        var launchPicture by remember { mutableStateOf<ImageBitmap?>(null) }
+        var mainBounds by remember { mutableStateOf<NucleusWindowBounds?>(null) }
+        // Whatever stalls the overlay or the fade, the window shows in the end.
+        LaunchedEffect(Unit) {
+            val animMs = when (launchEffect) {
+                is LaunchEffect.Overlay -> LaunchMotion.durationMs(launchEffect.anim, LaunchPhase.Launch)
+                LaunchEffect.Fade -> LAUNCH_FADE_MILLIS
+                LaunchEffect.None -> return@LaunchedEffect
+            }
+            launchWatchdog(launch, animMs + LAUNCH_WATCHDOG_SLACK_MILLIS)
+            if (launchEffect == LaunchEffect.Fade && shutdown.state.value == AppShutdown.State.Running) {
+                // A fade that never ran would leave the window shown but see-through.
+                launch.fadeReady()
+                mainWindow?.let { setWindowAlpha(it, 1f) }
+            }
+        }
+        AppWindow(
+            onCloseRequest = shutdown::request,
+            title = appTitle(),
+            theme = settings.appTheme,
+            // Quitting with the overlay keeps the window up (dimmed while sessions close) until the overlay covers it;
+            // the fade keeps it until it has faded; otherwise it goes at once, as it always has.
+            visible = realVisible && (shuttingDown == null || (quit.keepsWindow && !quit.hidden) || !quit.faded),
+            titleBar = { MainTitle() },
+            // The ⋮ menu: Open bug report…, Take bug report on each connected device, Settings….
+            titleBarEnd = {
+                val devices by mirrorController.devices.collectAsState()
+                MainMenuButton(
+                    devices,
+                    onOpenReport = mainWindowRequests::openBugReportFile,
+                    onTakeReport = { takeBugReportInMainWindow(bugReportJobs, it, mainWindowRequests) },
+                    onSettings = { mainWindowRequests.show(TopLevelRoute.Settings) },
+                    modifier = Modifier.padding(horizontal = 6.dp),
+                )
+            },
+            minSize = MainWindowMinSize,
+            // ⌘⇧O (Ctrl+Shift+O): App shows the picker, as the title bar menu's Open bug report… does.
+            onPreviewKeyEvent = { event ->
+                isOpenReportKey(event).also { if (it && event.type == KeyEventType.KeyDown) mainWindowRequests.openBugReportFile() }
+            },
+        ) {
+            SideEffect { mainWindow = nucleusWindow }
+            // A background check that finds a release bounces the Dock icon / flashes the taskbar button once;
+            // downloads show a bar on it.
+            if (remember { NucleusTaskbarProgress.isAvailable() }) {
+                val sink = remember(nucleusWindow) { NucleusTaskbarSink(nucleusWindow) }
+                val indicator = remember(sink) { TaskbarUpdateIndicator(sink) }
+                LaunchedEffect(indicator) { indicator.run(updateManager, nucleusWindow.focusFlow) }
+                DisposableEffect(sink) { onDispose { sink.hide() } }
+            }
+            if (quit.effect == LaunchEffect.Fade) {
+                LaunchedEffect(Unit) {
+                    fadeWindow(nucleusWindow, from = 1f, to = 0f)
+                    quit.fadeFinished()
+                }
+            }
+            // Where the overlay goes, once the (still hidden) window exists; then a picture of its first frames.
+            LaunchedEffect(Unit) {
+                if (!overlayOpen) return@LaunchedEffect
+                mainBounds = nucleusWindow.boundsOnScreen()
+                withFrameNanos { }
+                launchPicture = picture.capture()
+                if (mainBounds == null) launch.cancel() // nowhere to draw: show the window as before
+            }
+            // The overlay closes once the real window has drawn since it was shown.
+            LaunchedEffect(realVisible) {
+                if (!realVisible) return@LaunchedEffect
+                withFrameNanos { }
+                withFrameNanos { }
+                launch.realWindowDrew()
+            }
+            if (launchEffect == LaunchEffect.Fade) {
+                // The window exists (hidden): make it see-through, show it, then fade it in.
+                LaunchedEffect(Unit) {
+                    setWindowAlpha(nucleusWindow, 0f)
+                    launch.fadeReady()
+                    withFrameNanos { }
+                    fadeWindow(nucleusWindow, from = 0f, to = 1f)
+                }
+            }
+            // A mirror window asked for the Actions screen: App selects the tab, this brings the window forward.
+            LaunchedEffect(actionsNavigation) {
+                actionsNavigation.requests.collect { bringToFront(nucleusWindow) }
+            }
+            // The tray menu's Open / Settings…: App selects the destination, this brings the window forward.
+            LaunchedEffect(mainWindowRequests) {
+                mainWindowRequests.requests.collect { bringToFront(nucleusWindow) }
+            }
+            // Device clipboard sync and the mirror paste go through Compose's clipboard, bound here.
+            val clipboard = LocalClipboard.current
+            val clipboardScope = rememberCoroutineScope()
+            val pcClipboard = remember { koin.get<PcClipboard>() }
+            LaunchedEffect(clipboard) { pcClipboard.bind(clipboard, clipboardScope) }
+            // The Mirror buttons' screen bounds (mirrorOrigin) are read through it.
+            val handle = remember(nucleusWindow) { TaoMirrorWindowHandle(nucleusWindow, koin.get<ScreenGeometry>()) }
+            // Arrange mirror windows lays them out on the screen the main window is on.
+            DisposableEffect(handle) {
+                val windows = koin.get<MirrorWindows>()
+                val bounds: () -> java.awt.Rectangle? = { handle.bounds.takeIf { it.width > 0 && it.height > 0 } }
+                windows.mainWindowBounds = bounds
+                onDispose { if (windows.mainWindowBounds === bounds) windows.mainWindowBounds = { null } }
+            }
+            CompositionLocalProvider(LocalMirrorWindowHandle provides handle, LocalLaunchEntrance provides entrance) {
+                Box(Modifier.fillMaxSize().recordInto(picture)) { App() }
+            }
+            QuitScrim(visible = quit.dimmed, finishingRecording = shuttingDown?.finishingRecording == true)
+        }
+        val bounds = mainBounds
+        if (overlayOpen && launchEffect is LaunchEffect.Overlay && bounds != null) {
+            LaunchOverlayWindow(
+                position = WindowPosition(bounds.x.dp, bounds.y.dp),
+                size = DpSize(bounds.width.dp, bounds.height.dp),
+                anim = launchEffect.anim,
+                phase = LaunchPhase.Launch,
+                picture = { launchPicture },
+                theme = settings.appTheme,
+                onEnd = launch::overlayEnded,
+            )
+        }
+        quit.playing?.let { play ->
+            LaunchOverlayWindow(
+                position = WindowPosition(play.bounds.x.dp, play.bounds.y.dp),
+                size = DpSize(play.bounds.width.dp, play.bounds.height.dp),
+                anim = play.anim,
+                phase = LaunchPhase.Quit,
+                picture = { play.picture },
+                theme = settings.appTheme,
+                onFirstFrame = quit::overlayFirstFrame,
+                onEnd = quit::overlayEnded,
+            )
+        }
+        for ((serial, session) in mirrors) {
+            key(serial) {
+                MirrorWindow(serial, session, mirrorController, settings.appTheme, settings.captureDir, afterScreenshot = settings.afterShot, animate = settings.animateMirrorWindows, adb = adbClient)
+            }
+        }
+        // One window per open bug report; they close with the app.
+        for (r in reports) {
+            key(r.zip) {
+                ReportWindow(r, r.cascade, settings.appTheme, windows = bugReportWindows, cacheDir = bugReportCacheDir) { bugReportWindows.close(r.zip) }
+            }
+        }
+        // One raw text window per file per report; they close with their report.
+        for (r in rawWindows) {
+            key(r.zip, r.entry) {
+                val device = loadedReports[r.zip]?.deviceName ?: r.zip.fileName.toString()
+                RawTextWindow(r, device, settings.appTheme, windows = bugReportWindows) { bugReportWindows.closeRaw(r.zip, r.entry) }
+            }
+        }
+        if (shuttingDown?.finishingRecording == true && !quit.keepsWindow) FinishingRecordingWindow(settings.appTheme)
     }
     // nucleusApplication never returns: the Tao backend calls System.exit once its event loop ends. Shutdown work
     // belongs in AppShutdown, not here.

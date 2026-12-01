@@ -72,7 +72,7 @@ class LogcatWindowTest {
 
     private fun scene(width: Int = 640, content: @Composable () -> Unit): SceneDriver = SceneDriver(
         ImageComposeScene(width, 600, Density(1f)) {
-            ScrcpyViewerTheme(ThemeMode.Light) { Surface(Modifier.fillMaxSize()) { content() } }
+            ScrcpyViewerTheme(ThemeMode.Light) { WithLogcatWrap { Surface(Modifier.fillMaxSize()) { content() } } }
         },
     ).also {
         drivers += it

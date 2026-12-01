@@ -1,9 +1,12 @@
 package com.programmersbox.scrcpyviewer.ui.mirror
 
+import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LocalLogcatWrap
+import com.programmersbox.scrcpyviewer.ui.mirror.logcat.MemoryLogcatWrap
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -93,7 +96,7 @@ class SheetKeyFocusTest {
         val driver = SceneDriver(ImageComposeScene(1280, 800, Density(1f)) {
             ScrcpyViewerTheme(ThemeMode.Light) {
                 Surface(Modifier.fillMaxSize()) {
-                    CompositionLocalProvider(LocalSheetFocus provides focus) {
+                    CompositionLocalProvider(LocalSheetFocus provides focus, LocalLogcatWrap provides remember { MemoryLogcatWrap() }) {
                         MirrorContent(
                             MirrorUiState(
                                 model = "Pixel", details = "", status = SessionStatus.Running, frameSize = IntSize(1080, 2400),
@@ -162,7 +165,7 @@ class SheetKeyFocusTest {
         val driver = SceneDriver(ImageComposeScene(1280, 800, Density(1f)) {
             ScrcpyViewerTheme(ThemeMode.Light) {
                 Surface(Modifier.fillMaxSize()) {
-                    CompositionLocalProvider(LocalSheetFocus provides focus) {
+                    CompositionLocalProvider(LocalSheetFocus provides focus, LocalLogcatWrap provides remember { MemoryLogcatWrap() }) {
                         MirrorContent(
                             MirrorUiState(
                                 model = "Pixel", details = "", status = SessionStatus.Running, frameSize = IntSize(1080, 2400),

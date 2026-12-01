@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui
 
+import com.programmersbox.scrcpyviewer.ui.mirror.logcat.WithLogcatWrap
 import com.programmersbox.scrcpyviewer.ui.mirror.*
 import com.programmersbox.scrcpyviewer.ui.mirror.files.*
 import com.programmersbox.scrcpyviewer.ui.mirror.links.*
@@ -772,7 +773,7 @@ class NarrowWidthsTest {
                 ScrcpyViewerTheme(ThemeMode.Light) {
                     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopStart) {
-                            Box(Modifier.width(width.dp).height(height.dp)) { content() }
+                            Box(Modifier.width(width.dp).height(height.dp)) { WithLogcatWrap { content() } }
                         }
                     }
                 }

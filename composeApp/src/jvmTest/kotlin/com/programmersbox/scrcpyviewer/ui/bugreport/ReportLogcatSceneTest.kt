@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.bugreport
 
+import com.programmersbox.scrcpyviewer.ui.mirror.logcat.WithLogcatWrap
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -319,7 +320,7 @@ class ReportLogcatSceneTest {
             val controller = LogcatController(null, liveScope, {})
             val d = SceneDriver(ImageComposeScene(700, 600, Density(1f)) {
                 ScrcpyViewerTheme(ThemeMode.Light) {
-                    Surface(Modifier.fillMaxSize()) { LogcatTab(controller, 700.dp, motion = false, isMac = true) }
+                    WithLogcatWrap { Surface(Modifier.fillMaxSize()) { LogcatTab(controller, 700.dp, motion = false, isMac = true) } }
                 }
             })
             try {

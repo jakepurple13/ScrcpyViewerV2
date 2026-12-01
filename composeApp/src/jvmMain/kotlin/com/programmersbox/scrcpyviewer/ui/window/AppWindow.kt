@@ -37,6 +37,9 @@ import com.programmersbox.scrcpyviewer.Os
 import com.programmersbox.scrcpyviewer.telemetry.ReportWindowCrashes
 import com.programmersbox.scrcpyviewer.ui.common.ProvideAppClipboard
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
+import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LocalLogcatWrap
+import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatWrap
+import org.koin.compose.koinInject
 import com.programmersbox.scrcpyviewer.ui.common.systemReducesMotion
 import com.programmersbox.scrcpyviewer.ui.theme.AppTheme
 import com.programmersbox.scrcpyviewer.ui.theme.LocalStyleTokens
@@ -118,6 +121,8 @@ fun NucleusApplicationScope.AppWindow(
      * and kept out of [titleBar]'s room, so [titleBar] keeps its place (start, or centred on Linux). Null: none.
      */
     titleBarEnd: (@Composable AppTitleBarScope.() -> Unit)? = null,
+    /** The wrap switch this window's logcat views share; the app's one instance by default. */
+    logcatWrap: LogcatWrap = koinInject(),
     content: @Composable NucleusDecoratedWindowScope.() -> Unit,
 ) {
     val reveal = rememberThemeRevealState(theme)
@@ -150,6 +155,7 @@ fun NucleusApplicationScope.AppWindow(
                 CompositionLocalProvider(
                     LocalThemeRevealOrigin provides reveal.origin,
                     LocalReduceMotion provides reduceMotion,
+                    LocalLogcatWrap provides logcatWrap,
                 ) {
                     ProvideAppClipboard {
                         ScrcpyViewerTheme(shown) {

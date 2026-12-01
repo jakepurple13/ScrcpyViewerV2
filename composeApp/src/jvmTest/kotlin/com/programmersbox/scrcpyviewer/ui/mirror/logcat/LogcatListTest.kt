@@ -107,7 +107,7 @@ class LogcatListTest {
             ImageComposeScene(width, height, Density(1f)) {
                 ScrcpyViewerTheme(ThemeMode.Light) {
                     CompositionLocalProvider(LocalClipboard provides clipboard) {
-                        Surface(Modifier.fillMaxSize()) { LogcatTab(controller, sheetWidth, motion = true) }
+                        WithLogcatWrap { Surface(Modifier.fillMaxSize()) { LogcatTab(controller, sheetWidth, motion = true) } }
                     }
                 }
             },
