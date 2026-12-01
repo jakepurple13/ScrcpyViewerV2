@@ -95,6 +95,9 @@ open class PhoneSetup(private val runner: ShellRunner, private val serial: Strin
      * It fails, leaving nothing mounted, when it can't copy the system certificates (a full `/data`, an SELinux
      * denial): a tmpfs holding only our CA would make every app on the phone reject every real server. On API 34+ it
      * also fails, undoing the binds, when a zygote's namespace didn't get the folder.
+     *
+     * Our tmpfs is mounted with the source name [MOUNT_TAG], which `/proc/mounts` shows for it and for every bind of
+     * it, so [removeScript] can tell it from another tool's tmpfs over the same folder and leave that one alone.
      */
     fun rootCaScript(pem: String, hashName: String, sdk: Int, paths: CaPaths = CaPaths()): String = buildString {
         val system = paths.system
@@ -105,11 +108,11 @@ open class PhoneSetup(private val runner: ShellRunner, private val serial: Strin
         appendLine("cat > $stage/$hashName <<'$PEM_END'")
         appendLine(pem.trim())
         appendLine(PEM_END)
-        appendLine("if ! ${mountedCheck(system)}; then")
+        appendLine("if ! ${mountedCheck(system, paths.mounts)}; then")
         appendLine("  rm -rf $stage/copy && mkdir -p -m 700 $stage/copy")
         appendLine("  cp $source/* $stage/copy/ || exit 1")
         appendLine("  [ -n \"$(ls $stage/copy)\" ] || exit 1")
-        appendLine("  mount -t tmpfs tmpfs $system || exit 1")
+        appendLine("  mount -t tmpfs $MOUNT_TAG $system || exit 1")
         appendLine("  cp $stage/copy/* $system/ || $undo")
         appendLine("  rm -rf $stage/copy")
         appendLine("fi")
@@ -121,7 +124,7 @@ open class PhoneSetup(private val runner: ShellRunner, private val serial: Strin
         appendLine("[ \"$(ls $system | wc -l)\" -gt 1 ] || $undo")
         if (sdk >= 34) {
             appendLine("bind_ca() {")
-            appendLine("  nsenter --mount=/proc/\$1/ns/mnt -- grep -q ' ${paths.apex} tmpfs ' /proc/self/mounts ||")
+            appendLine("  nsenter --mount=/proc/\$1/ns/mnt -- grep -q '^$MOUNT_TAG ${paths.apex} ' /proc/self/mounts ||")
             appendLine("    nsenter --mount=/proc/\$1/ns/mnt -- mount --bind $system ${paths.apex}")
             appendLine("}")
             appendUnbind(paths.apex)
@@ -143,20 +146,23 @@ open class PhoneSetup(private val runner: ShellRunner, private val serial: Strin
         append("[ -f $system/$hashName ]")
     }
 
-    /** Unmounts what [rootCaScript] mounted, namespaces first, and deletes the staged copy. */
+    /**
+     * Unmounts what [rootCaScript] mounted, namespaces first, and deletes the staged copy. Only mounts tagged
+     * [MOUNT_TAG] are ours: another tool's tmpfs over the folder stays mounted.
+     */
     fun removeScript(sdk: Int, paths: CaPaths = CaPaths()): String = buildString {
         if (sdk >= 34) {
             appendUnbind(paths.apex)
             appendNamespaceLoop("unbind_ca")
         }
-        appendLine("if ${mountedCheck(paths.system)}; then umount ${paths.system} || exit 1; fi")
+        appendLine("if ${mountedCheck(paths.system, paths.mounts)}; then umount ${paths.system} || exit 1; fi")
         append("rm -rf ${paths.stage}")
     }
 
     /** Defines `unbind_ca <pid>`: unmounts our bind over [apex] in that process's mount namespace, if there. */
     private fun StringBuilder.appendUnbind(apex: String) {
         appendLine("unbind_ca() {")
-        appendLine("  if nsenter --mount=/proc/\$1/ns/mnt -- grep -q ' $apex tmpfs ' /proc/self/mounts; then")
+        appendLine("  if nsenter --mount=/proc/\$1/ns/mnt -- grep -q '^$MOUNT_TAG $apex ' /proc/self/mounts; then")
         appendLine("    nsenter --mount=/proc/\$1/ns/mnt -- umount $apex")
         appendLine("  fi")
         appendLine("}")
@@ -178,8 +184,13 @@ open class PhoneSetup(private val runner: ShellRunner, private val serial: Strin
         SuStyle.Zero -> "su 0 sh -c ${shellQuote(script)}"
     }
 
-    /** Where the scripts work: the phone's folders, or a test's. */
-    data class CaPaths(val system: String = SYSTEM, val apex: String = APEX, val stage: String = STAGE)
+    /** Where the scripts work: the phone's folders and mount table, or a test's. */
+    data class CaPaths(
+        val system: String = SYSTEM,
+        val apex: String = APEX,
+        val stage: String = STAGE,
+        val mounts: String = "/proc/mounts",
+    )
 
     companion object {
         private const val SYSTEM = "/system/etc/security/cacerts"
@@ -187,7 +198,10 @@ open class PhoneSetup(private val runner: ShellRunner, private val serial: Strin
         private const val STAGE = "/data/local/tmp/scrcpyvwr-ca"
         private const val PEM_END = "SCRCPYVWR_PEM"
 
-        private fun mountedCheck(system: String) = "grep -q ' $system tmpfs ' /proc/mounts"
+        /** The source name our tmpfs is mounted with: how the scripts tell our mounts from another tool's. */
+        internal const val MOUNT_TAG = "scrcpyvwr"
+
+        private fun mountedCheck(system: String, mounts: String) = "grep -q '^$MOUNT_TAG $system tmpfs ' $mounts"
         private const val ROOT_TIMEOUT_MS = 60_000L
         private const val DUMPSYS_TIMEOUT_MS = 30_000L
         private val OWNER_UID = Regex("""OwnerUid: (\d+)""")

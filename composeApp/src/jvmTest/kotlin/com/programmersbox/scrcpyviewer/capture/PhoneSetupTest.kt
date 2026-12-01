@@ -222,7 +222,7 @@ class PhoneSetupTest {
     @Test
     fun api33ScriptMountsOnlyTheSystemFolder() {
         val script = setup("").rootCaScript(pem, hash, sdk = 33)
-        assertTrue("mount -t tmpfs tmpfs /system/etc/security/cacerts" in script, script)
+        assertTrue("mount -t tmpfs scrcpyvwr /system/etc/security/cacerts" in script, script)
         assertTrue(pem.trim() in script, script)
         assertTrue("/system/etc/security/cacerts/$hash" in script, script)
         assertFalse("/apex" in script, script)
@@ -232,7 +232,7 @@ class PhoneSetupTest {
     @Test
     fun api34ScriptAlsoBindsConscryptInEveryNamespace() {
         val script = setup("").rootCaScript(pem, hash, sdk = 34)
-        assertTrue("mount -t tmpfs tmpfs /system/etc/security/cacerts" in script, script)
+        assertTrue("mount -t tmpfs scrcpyvwr /system/etc/security/cacerts" in script, script)
         assertTrue("/apex/com.android.conscrypt/cacerts" in script, script)
         assertTrue("pidof zygote" in script && "pidof zygote64" in script, script)
         assertTrue("nsenter --mount=/proc/\$" in script, script)
@@ -247,10 +247,10 @@ class PhoneSetupTest {
         for (sdk in listOf(33, 34)) {
             val install = setup.rootCaScript(pem, hash, sdk)
             // A second install finds the tmpfs and refreshes it rather than stacking another mount.
-            assertTrue("grep -q ' /system/etc/security/cacerts tmpfs ' /proc/mounts" in install, install)
+            assertTrue("grep -q '^scrcpyvwr /system/etc/security/cacerts tmpfs ' /proc/mounts" in install, install)
             val remove = setup.removeScript(sdk)
             assertTrue("umount /system/etc/security/cacerts" in remove, remove)
-            assertTrue("grep -q ' /system/etc/security/cacerts tmpfs ' /proc/mounts" in remove, remove)
+            assertTrue("grep -q '^scrcpyvwr /system/etc/security/cacerts tmpfs ' /proc/mounts" in remove, remove)
         }
         val remove34 = setup.removeScript(34)
         assertTrue("umount /apex/com.android.conscrypt/cacerts" in remove34, remove34)
@@ -334,6 +334,46 @@ class PhoneSetupTest {
         val run = runInstall(sdk = 34, sourceCerts = 3)
         assertEquals(0, run.exit, run.log.toString())
         assertTrue(run.log.any { it.startsWith("nsenter ") && "mount --bind" in it }, run.log.toString())
+    }
+
+    /** Runs [PhoneSetup.removeScript] (API 33) in `sh` with `umount` stubbed against a fake mount table [mounts]. */
+    private fun runRemove(mounts: String): List<String> {
+        org.junit.Assume.assumeTrue("needs a POSIX sh", java.io.File("/bin/sh").canExecute())
+        val root = java.nio.file.Files.createTempDirectory("ca-remove").toFile()
+        val bin = java.io.File(root, "bin").apply { mkdirs() }
+        val log = java.io.File(root, "log.txt")
+        java.io.File(bin, "umount").apply {
+            writeText("#!/bin/sh\necho \"umount \$*\" >> ${log.path}\nexit 0\n")
+            setExecutable(true)
+        }
+        val table = java.io.File(root, "mounts").apply { writeText(mounts) }
+        val paths = PhoneSetup.CaPaths(system = "/system/etc/security/cacerts", stage = java.io.File(root, "stage").path, mounts = table.path)
+        val process = ProcessBuilder("/bin/sh", "-c", setup("").removeScript(33, paths)).redirectErrorStream(true)
+            .also { it.environment()["PATH"] = bin.path + ":" + System.getenv("PATH") }.start()
+        process.inputStream.readAllBytes()
+        assertEquals(0, process.waitFor())
+        return if (log.exists()) log.readLines() else emptyList()
+    }
+
+    @Test
+    fun removeLeavesAnotherToolsTmpfsMounted() {
+        // HTTP Toolkit, a Magisk module: their tmpfs over cacerts is theirs to remove (M18).
+        val unmounted = runRemove("tmpfs /system/etc/security/cacerts tmpfs rw,relatime 0 0\n")
+        assertEquals(emptyList(), unmounted)
+    }
+
+    @Test
+    fun removeUnmountsOurTaggedTmpfs() {
+        val unmounted = runRemove("${PhoneSetup.MOUNT_TAG} /system/etc/security/cacerts tmpfs rw,relatime 0 0\n")
+        assertEquals(listOf("umount /system/etc/security/cacerts"), unmounted)
+    }
+
+    @Test
+    fun api34BindChecksLookForOurTagOnly() {
+        val setup = setup("")
+        val tagged = "grep -q '^${PhoneSetup.MOUNT_TAG} /apex/com.android.conscrypt/cacerts ' /proc/self/mounts"
+        assertTrue(tagged in setup.rootCaScript(pem, hash, 34))
+        assertTrue(tagged in setup.removeScript(34))
     }
 
     @Test
