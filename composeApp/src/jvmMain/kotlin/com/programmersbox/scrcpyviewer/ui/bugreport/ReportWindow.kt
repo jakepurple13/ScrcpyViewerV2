@@ -81,6 +81,8 @@ import com.programmersbox.scrcpyviewer.bugreport.ReportLog
 import com.programmersbox.scrcpyviewer.bugreport.ReportSection
 import com.programmersbox.scrcpyviewer.bugreport.ReportSource
 import com.programmersbox.scrcpyviewer.bugreport.sections.CrashSource
+import com.programmersbox.scrcpyviewer.bugreport.sections.ReportHealth
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ReportHealthScreen
 import com.programmersbox.scrcpyviewer.bugreport.sections.AppInfo
 import com.programmersbox.scrcpyviewer.bugreport.sections.BatteryData
 import com.programmersbox.scrcpyviewer.bugreport.sections.HeatData
@@ -273,6 +275,7 @@ private fun ReportWindowBody(report: OpenReport, vm: ReportViewModel, state: Rep
     val ready = state as? ReportState.Ready
     val counts by vm.searchCounts.collectAsState()
     val parsing by vm.parsing.collectAsState()
+    val health by vm.health.collectAsState()
     val copy = rememberCopyAction()
     val platform = remember { OpenPlatform.current() }
     val menu = remember(ready, platform) {
@@ -294,6 +297,7 @@ private fun ReportWindowBody(report: OpenReport, vm: ReportViewModel, state: Rep
         onEnter = { ReportSection.entries.firstOrNull { (counts[it] ?: 0) > 0 }?.let { vm.go(it) } },
         menu = menu,
         parsing = parsing,
+        health = health,
     ) { section ->
         when (state) {
             ReportState.Loading -> Loading("Opening report…")
@@ -325,6 +329,14 @@ private fun ReadySection(
                 memoryLoading = memory is SectionState.Loading,
                 onGo = { vm.go(it) },
             )
+        }
+        ReportSection.Health -> {
+            val sectionState by remember(section) { vm.section(section) }.collectAsState()
+            if (sectionState is SectionState.Loading) {
+                SectionPlaceholder(section, sectionState)
+            } else {
+                ReportHealthScreen((sectionState as? SectionState.Ready<*>)?.data as? ReportHealth)
+            }
         }
         ReportSection.Crashes -> CrashesScreen(
             state.crashes, vm.search,
@@ -434,17 +446,22 @@ fun ReportWindowContent(
     menu: List<ReportMenuItem>,
     modifier: Modifier = Modifier,
     parsing: Set<ReportSection> = emptySet(),
+    health: ReportHealth? = null,
     body: @Composable (ReportSection) -> Unit = { SectionPlaceholder(it) },
 ) {
     val reduceMotion = LocalReduceMotion.current
     val density = LocalDensity.current
+    val problems = health?.problems ?: 0
     BoxWithConstraints(modifier.fillMaxSize()) {
         val width = maxWidth
         Column(Modifier.fillMaxSize()) {
-            ReportToolbar(source, fileName, search, onSearch, onEnter, menu, width)
+            ReportToolbar(
+                source, fileName, search, onSearch, onEnter, menu, width,
+                healthProblems = problems, onHealth = { onSelect(ReportSection.Health) },
+            )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Row(Modifier.weight(1f).fillMaxWidth()) {
-                ReportSidebar(selected, counts, crashBadge, onSelect, width, parsing = parsing)
+                ReportSidebar(selected, counts, crashBadge, onSelect, width, parsing = parsing, healthBadge = problems)
                 // Hairline so the divider reads in the light theme too.
                 Box(Modifier.width(1.dp).fillMaxHeight().background(MaterialTheme.colorScheme.outlineVariant))
                 val enterOffset = with(density) { SectionEnterOffset.roundToPx() }

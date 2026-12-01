@@ -10,6 +10,7 @@ import com.programmersbox.scrcpyviewer.bugreport.ReportSection
 import com.programmersbox.scrcpyviewer.bugreport.searchCounts
 import com.programmersbox.scrcpyviewer.bugreport.sections.CrashEvent
 import com.programmersbox.scrcpyviewer.bugreport.sections.Overview
+import com.programmersbox.scrcpyviewer.bugreport.sections.ReportHealth
 import com.programmersbox.scrcpyviewer.bugreport.sections.UidNames
 import com.programmersbox.scrcpyviewer.bugreport.sections.readApps
 import com.programmersbox.scrcpyviewer.bugreport.sections.readBattery
@@ -21,6 +22,7 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.readMemory
 import com.programmersbox.scrcpyviewer.bugreport.sections.readNetwork
 import com.programmersbox.scrcpyviewer.bugreport.sections.readOverview
 import com.programmersbox.scrcpyviewer.bugreport.sections.readProperties
+import com.programmersbox.scrcpyviewer.bugreport.sections.readReportHealth
 import com.programmersbox.scrcpyviewer.bugreport.sections.readStorage
 import com.programmersbox.scrcpyviewer.bugreport.sections.readUidNames
 import kotlinx.coroutines.CancellationException
@@ -64,9 +66,9 @@ sealed interface SectionState<out T> {
 }
 
 /**
- * One report window's state, for [zip]: opens the report under [cacheDir] (Overview and Crashes first), then parses
- * each other section once, the first time it is asked for ([section]). Created and closed with its window: [close]
- * stops the work and closes the report's files. Runs on a child of [parentScope].
+ * One report window's state, for [zip]: opens the report under [cacheDir] (Overview and Crashes first, then
+ * [health]), then parses each other section once, the first time it is asked for ([section]). Created and closed with
+ * its window: [close] stops the work and closes the report's files. Runs on a child of [parentScope].
  */
 class ReportViewModel(
     val zip: Path,
@@ -124,6 +126,15 @@ class ReportViewModel(
     /** Sections parsing for the first time (a spinner on their sidebar item). */
     val parsing: StateFlow<Set<ReportSection>> = _parsing.asStateFlow()
 
+    private val _health = MutableStateFlow<ReportHealth?>(null)
+
+    /**
+     * What dumpstate could not collect, read right after the report opens (for the toolbar chip and the sidebar
+     * badge, before Report health is shown); null while opening, or when the report failed to open or its health
+     * can't be read.
+     */
+    val health: StateFlow<ReportHealth?> = _health.asStateFlow()
+
     init {
         scope.launch {
             _state.value = try {
@@ -141,6 +152,14 @@ class ReportViewModel(
                 throw e
             } catch (e: Exception) {
                 ReportState.Failed("Couldn't open ${zip.fileName}: ${e.message}")
+            }
+            val ready = _state.value as? ReportState.Ready ?: return@launch
+            _health.value = try {
+                withContext(Dispatchers.IO) { readReportHealth(ready.file) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
             }
         }
         scope.launch { countMatches() }
@@ -226,6 +245,7 @@ class ReportViewModel(
         val f = r.file
         val data: Any? = when (s) {
             ReportSection.Overview -> r.overview
+            ReportSection.Health -> _health.value ?: readReportHealth(f)
             ReportSection.Crashes -> r.crashes
             ReportSection.Logcat -> log()
             ReportSection.Battery -> readBattery(f, uidNames(f))

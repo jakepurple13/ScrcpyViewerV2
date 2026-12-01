@@ -4,6 +4,7 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.CrashEvent
 import com.programmersbox.scrcpyviewer.bugreport.sections.readCrashes
 import com.programmersbox.scrcpyviewer.bugreport.sections.readOverview
 import com.programmersbox.scrcpyviewer.bugreport.sections.readProperties
+import com.programmersbox.scrcpyviewer.bugreport.sections.readReportHealth
 import com.programmersbox.scrcpyviewer.logcat.LogcatQuery
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -18,11 +19,11 @@ import java.time.LocalDate
 
 /**
  * Matches of [query] (ignoring case) per sidebar section, emitted in sidebar order as each is counted. The scope is
- * only the sources behind the 13 sections plus the zip's entry names (Files); text in other dumpsys sections is not
- * searched. Counts are rows: crash cards, log entries, properties, files, and lines of the dumpsys text behind the
- * other sections. Logcat counts [log]'s entries when it is built, else the lines of the log sections. [crashes], when
- * already parsed, saves reading the crash log again. A section that fails to read counts 0 and the rest go on. Runs
- * on the IO dispatcher and stops with its collector; an empty query emits nothing.
+ * only the sources behind the 14 sections plus the zip's entry names (Files); text in other dumpsys sections is not
+ * searched. Counts are rows: health items, crash cards, log entries, properties, files, and lines of the dumpsys text
+ * behind the other sections. Logcat counts [log]'s entries when it is built, else the lines of the log sections.
+ * [crashes], when already parsed, saves reading the crash log again. A section that fails to read counts 0 and the
+ * rest go on. Runs on the IO dispatcher and stops with its collector; an empty query emits nothing.
  */
 fun searchCounts(
     file: BugReportFile,
@@ -43,6 +44,8 @@ fun searchCounts(
                 ReportSection.Overview -> readOverview(file, props).let { o ->
                     listOfNotNull(o.deviceName, o.model, o.software, o.build, o.securityPatch, o.uptime).count { it.has(query) }
                 }
+                ReportSection.Health -> readReportHealth(file).items
+                    .count { it.title.has(query) || it.detail.has(query) }
                 ReportSection.Crashes -> (crashes ?: readCrashes(file, file.header.takenAt?.year ?: LocalDate.now().year))
                     .count { e -> e.pkg.has(query) || e.message.has(query) || e.trace.any { it.has(query) } }
                 ReportSection.Logcat -> log?.filter(LogcatQuery.parse(""), null, query)?.size
@@ -66,7 +69,10 @@ private fun String.has(query: String) = contains(query, ignoreCase = true)
 
 private val LOG_SECTIONS = listOf("SYSTEM LOG", "EVENT LOG", "RADIO LOG")
 
-/** The text the section's parser reads, for sections other than Overview, Crashes, Logcat, Properties and Files. */
+/**
+ * The text the section's parser reads, for sections other than Overview, Health, Crashes, Logcat, Properties and
+ * Files.
+ */
 private fun sourcesOf(file: BugReportFile, s: ReportSection): List<Section> = when (s) {
     ReportSection.Battery -> listOfNotNull(file.dumpsys("batterystats"))
     ReportSection.Memory -> listOfNotNull(file.dumpsys("meminfo"))

@@ -91,3 +91,19 @@ private val DarkWarn = Color(0xFFFFB870)
 @androidx.compose.runtime.Composable
 fun warnColor(): Color =
     if (androidx.compose.material3.MaterialTheme.colorScheme.surface.luminance() < 0.5f) DarkWarn else LightWarn
+
+private val LightWarnContainer = Color(0xFFFFDDB8)
+private val LightOnWarnContainer = Color(0xFF2C1600)
+private val DarkWarnContainer = Color(0xFF6A3C00)
+private val DarkOnWarnContainer = Color(0xFFFFDDB8)
+
+@androidx.compose.runtime.Composable
+private fun isDarkSurface(): Boolean = androidx.compose.material3.MaterialTheme.colorScheme.surface.luminance() < 0.5f
+
+/** The amber container behind "needs attention" badges and chips, the warning twin of errorContainer. */
+@androidx.compose.runtime.Composable
+fun warnContainerColor(): Color = if (isDarkSurface()) DarkWarnContainer else LightWarnContainer
+
+/** Text and icons on [warnContainerColor]. */
+@androidx.compose.runtime.Composable
+fun onWarnContainerColor(): Color = if (isDarkSurface()) DarkOnWarnContainer else LightOnWarnContainer
