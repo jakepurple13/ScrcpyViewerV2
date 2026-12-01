@@ -5,6 +5,7 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.buildTimeline
 import com.programmersbox.scrcpyviewer.bugreport.sections.readApps
 import com.programmersbox.scrcpyviewer.bugreport.sections.readDropbox
 import com.programmersbox.scrcpyviewer.bugreport.sections.readRunning
+import com.programmersbox.scrcpyviewer.bugreport.sections.readCpu
 import com.programmersbox.scrcpyviewer.bugreport.sections.readBattery
 import com.programmersbox.scrcpyviewer.bugreport.sections.readCrashes
 import com.programmersbox.scrcpyviewer.bugreport.sections.readHeat
@@ -134,6 +135,12 @@ class RealReportProbeTest {
                     check(root != null) { "A window failed to decode: ${w.error}" }
                     check(root.className.isNotBlank()) { "A window root has no class name" }
                 }
+                val cpu = timed("cpu") { readCpu(f, readProperties(f)) }
+                say(
+                    "cpu: load=${cpu?.load} cores=${cpu?.cores} window=${cpu?.window} top=${cpu?.top?.size} " +
+                        "psi=${cpu?.cpu?.avg10}/${cpu?.memory?.avg10}/${cpu?.io?.avg10}",
+                )
+                check(cpu?.load != null && cpu.top.isNotEmpty()) { "No CPU load or processes" }
                 val running = timed("running") { readRunning(f) }
                 say(
                     "running: focused=${running?.focusedPackage != null} activity=${running?.activity != null} " +

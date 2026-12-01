@@ -28,8 +28,11 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.readBattery
 import com.programmersbox.scrcpyviewer.bugreport.sections.readCrashes
 import com.programmersbox.scrcpyviewer.bugreport.sections.readHeat
 import com.programmersbox.scrcpyviewer.bugreport.sections.readRunning
+import com.programmersbox.scrcpyviewer.bugreport.sections.readCpu
+import com.programmersbox.scrcpyviewer.bugreport.sections.CpuData
 import com.programmersbox.scrcpyviewer.bugreport.sections.RunningData
 import com.programmersbox.scrcpyviewer.bugreport.runningMatches
+import com.programmersbox.scrcpyviewer.bugreport.cpuMatches
 import com.programmersbox.scrcpyviewer.bugreport.sections.readKeptAwake
 import com.programmersbox.scrcpyviewer.bugreport.sections.readKernelLog
 import com.programmersbox.scrcpyviewer.bugreport.sections.readMemory
@@ -225,7 +228,7 @@ class ReportViewModel(
             // The log's own entries once Logcat or Memory has built it; else searchCounts scans the log text.
             val log = synchronized(lock) { builtLog }
             // Each section keeps its last count until its new one arrives, so badges don't blink; searchCounts
-            // counts every section (a failing one as 0) but Timeline and What was running, counted beside it.
+            // counts every section (a failing one as 0) but Timeline, What was running and CPU, counted beside it.
             coroutineScope {
                 // The Timeline section itself, built once (with the log) the first time a search or the section
                 // asks, so its badge always counts the rows it shows.
@@ -239,6 +242,12 @@ class ReportViewModel(
                     val running = settled(ReportSection.Running) as? RunningData
                     val n = running?.let { runningMatches(it, q) } ?: 0
                     _searchCounts.update { it + (ReportSection.Running to n) }
+                }
+                // CPU's own processes, parsed once.
+                launch {
+                    val cpu = settled(ReportSection.Cpu) as? CpuData
+                    val n = cpu?.let { cpuMatches(it, q) } ?: 0
+                    _searchCounts.update { it + (ReportSection.Cpu to n) }
                 }
                 searchCounts(ready.file, log, q, ready.crashes).collect { (s, n) -> _searchCounts.update { it + (s to n) } }
             }
@@ -330,6 +339,7 @@ class ReportViewModel(
             ReportSection.Storage -> readStorage(f)
             ReportSection.Heat -> readHeat(f)
             ReportSection.Running -> readRunning(f)
+            ReportSection.Cpu -> readCpu(f, readProperties(f))
             // Its lines, read once as a stream (never the whole section as one string); dumpstate's own
             // "------ … ------" markers are left out.
             ReportSection.KernelLog -> readKernelLog(f)?.let { k ->

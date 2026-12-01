@@ -1,5 +1,7 @@
 package com.programmersbox.scrcpyviewer.bugreport
 
+import com.programmersbox.scrcpyviewer.bugreport.sections.CpuData
+import com.programmersbox.scrcpyviewer.bugreport.sections.CpuProcess
 import com.programmersbox.scrcpyviewer.bugreport.sections.RunningData
 import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineData
 import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineEvent
@@ -114,8 +116,8 @@ class ReportSearchTest {
             // A closed log can't read its text: Logcat fails, the sections after it still count.
             val log = ReportLog.build(f).also { it.close() }
             val c = searchCounts(f, log, "cartfragment").toList().toMap()
-            // Timeline and What was running are counted by the caller.
-            assertEquals(ReportSection.entries.toSet() - ReportSection.Timeline - ReportSection.Running, c.keys)
+            // Timeline, What was running and CPU are counted by the caller.
+            assertEquals(ReportSection.entries.toSet() - ReportSection.Timeline - ReportSection.Running - ReportSection.Cpu, c.keys)
             assertEquals(0, c[ReportSection.Logcat])
             assertEquals(1, c[ReportSection.Memory])
             assertEquals(1, c[ReportSection.Files])
@@ -158,6 +160,23 @@ class ReportSearchTest {
         assertEquals(3, runningMatches(running, "LAUNCHER"), "the package, the activity and one window name, ignoring case")
         assertEquals(1, runningMatches(running, "wallpaper"))
         assertEquals(0, runningMatches(running, "settings"))
+    }
+
+    @Test
+    fun cpuCountsProcessNames() = runTest {
+        assertEquals(null, counts("system_server")[ReportSection.Cpu], "not emitted: the caller counts it")
+        val cpu = CpuData(
+            Triple(1.0, 1.0, 1.0), 8, null,
+            listOf(
+                CpuProcess("system_server", 1202, 2.0, 0.9, 1.0),
+                CpuProcess("com.android.systemui", 1399, 0.6, 0.5, 0.1),
+                CpuProcess("com.android.phone", 1601, 0.3, 0.2, 0.0),
+            ),
+            null, null, null,
+        )
+        assertEquals(2, cpuMatches(cpu, "COM.ANDROID"), "process names, ignoring case")
+        assertEquals(1, cpuMatches(cpu, "server"))
+        assertEquals(0, cpuMatches(cpu, "launcher"))
     }
 
     @Test

@@ -706,6 +706,54 @@ class NarrowWidthsTest {
         }
     }
 
+    // Bug report window on CPU: both cards inside at every width, no text squeezed.
+
+    @Test
+    fun `Report window - CPU cards at every window width`() {
+        val data = com.programmersbox.scrcpyviewer.bugreport.sections.CpuData(
+            Triple(11.32, 12.14, 12.82), 8, "04:05:01 to 04:06:21",
+            listOf(
+                com.programmersbox.scrcpyviewer.bugreport.sections.CpuProcess("com.gabb.child", 9273, 4.8, 3.3, 1.5),
+                com.programmersbox.scrcpyviewer.bugreport.sections.CpuProcess("system_server", 1202, 2.0, 0.9, 1.0),
+            ),
+            com.programmersbox.scrcpyviewer.bugreport.sections.Pressure(7.28, 2.65, 2.63),
+            com.programmersbox.scrcpyviewer.bugreport.sections.Pressure(0.59, 0.28, 0.09),
+            com.programmersbox.scrcpyviewer.bugreport.sections.Pressure(0.99, 0.39, 0.19),
+        )
+        for (window in windows) onEdt {
+            val info = object : WindowInfo {
+                override val isWindowFocused = true
+                override val containerSize get() = IntSize(window, 700)
+            }
+            val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                        Surface {
+                            Box(Modifier.width(window.dp).height(700.dp)) {
+                                com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindowContent(
+                                    source = com.programmersbox.scrcpyviewer.bugreport.ReportSource.Imported,
+                                    fileName = "bugreport-X6P_S-SP1A.210812.016-2026-12-01-04-06-31.zip",
+                                    selected = com.programmersbox.scrcpyviewer.bugreport.ReportSection.Cpu,
+                                    onSelect = {}, badges = emptyMap(), counts = emptyMap(),
+                                    search = "", onSearch = {}, onEnter = {}, menu = emptyList(),
+                                ) {
+                                    com.programmersbox.scrcpyviewer.ui.bugreport.sections.CpuScreen(data)
+                                }
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                check(d, "Busiest processes", window, "CPU at $window")
+                check(d, "Time stalled waiting (last 10 s)", window, "CPU stalls at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
     // Bug report raw text window: its own window; Open in default app at every width, the jump list folding to a menu.
 
     @Test

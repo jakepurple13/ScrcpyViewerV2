@@ -41,6 +41,7 @@ enum class ReportSection(val label: String, val group: ReportGroup) {
     Logcat("Logcat", ReportGroup.Problems),
     KernelLog("Kernel log", ReportGroup.Problems),
     Running("What was running", ReportGroup.Device),
+    Cpu("CPU", ReportGroup.Device),
     Memory("Memory", ReportGroup.Device),
     Battery("Battery", ReportGroup.Device),
     KeptAwake("Kept awake", ReportGroup.Device),

@@ -13,6 +13,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
@@ -55,7 +57,7 @@ fun rememberBarGrowth(): State<Float> {
  * the bar; [stacked] puts the full label on its own wrapping line above it. The label is never cut off. A switch
  * between the two glides with the layout spring (at once under reduced motion); a window drag lays the row out in
  * the same frame. The fill grows in with [growth] (the bar's own grow-in when null); a new [fraction] doesn't
- * grow again.
+ * grow again. [color] fills the bar (the primary color when unspecified).
  */
 @Composable
 fun LabeledBar(
@@ -66,13 +68,14 @@ fun LabeledBar(
     modifier: Modifier = Modifier,
     monospace: Boolean = false,
     growth: State<Float>? = null,
+    color: Color = Color.Unspecified,
 ) {
     val reduce = LocalReduceMotion.current
     val grow = growth ?: rememberBarGrowth()
     val stack = layoutFraction(stacked, glide = !reduce)
     val fill = rememberUpdatedState(fraction)
     val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
-    val fillColor = MaterialTheme.colorScheme.primary
+    val fillColor = color.takeOrElse { MaterialTheme.colorScheme.primary }
     val labelStyle = if (monospace) {
         MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 11.5.sp)
     } else {
