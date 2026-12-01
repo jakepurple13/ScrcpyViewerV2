@@ -11,7 +11,9 @@ import com.programmersbox.scrcpyviewer.bugreport.searchCounts
 import com.programmersbox.scrcpyviewer.bugreport.sections.CrashEvent
 import com.programmersbox.scrcpyviewer.bugreport.sections.Overview
 import com.programmersbox.scrcpyviewer.bugreport.sections.ReportHealth
+import com.programmersbox.scrcpyviewer.bugreport.sections.ReportEntry
 import com.programmersbox.scrcpyviewer.bugreport.sections.UidNames
+import com.programmersbox.scrcpyviewer.bugreport.sections.isBinaryEntry
 import com.programmersbox.scrcpyviewer.bugreport.sections.readApps
 import com.programmersbox.scrcpyviewer.bugreport.sections.readBattery
 import com.programmersbox.scrcpyviewer.bugreport.sections.readCrashes
@@ -22,6 +24,7 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.readMemory
 import com.programmersbox.scrcpyviewer.bugreport.sections.readNetwork
 import com.programmersbox.scrcpyviewer.bugreport.sections.readOverview
 import com.programmersbox.scrcpyviewer.bugreport.sections.readProperties
+import com.programmersbox.scrcpyviewer.bugreport.sections.readReportEntries
 import com.programmersbox.scrcpyviewer.bugreport.sections.readReportHealth
 import com.programmersbox.scrcpyviewer.bugreport.sections.readStorage
 import com.programmersbox.scrcpyviewer.bugreport.sections.readUidNames
@@ -90,6 +93,7 @@ class ReportViewModel(
     private var log: Deferred<ReportLog>? = null
     private val sections = HashMap<ReportSection, MutableStateFlow<SectionState<*>>>()
     private var uidNames: UidNames? = null
+    private var mainTextState: RawTextState? = null
 
     private val _state = MutableStateFlow<ReportState>(ReportState.Loading)
     val state: StateFlow<ReportState> = _state.asStateFlow()
@@ -250,6 +254,7 @@ class ReportViewModel(
             ReportSection.Logcat -> log()
             ReportSection.Battery -> readBattery(f, uidNames(f))
             ReportSection.Memory -> readMemory(f, log())
+            ReportSection.Services -> readReportEntries(f)
             ReportSection.Properties -> readProperties(f).takeIf { it.isNotEmpty() }
             ReportSection.Files -> f.items
             ReportSection.Apps -> readApps(f)
@@ -264,6 +269,40 @@ class ReportViewModel(
             }
         }
         return if (data == null) SectionState.Missing else SectionState.Ready(data)
+    }
+
+    /**
+     * A reader over the report's main text (All services shows its sections in it), made the first time it is asked for
+     * and kept with the window: its line index is built once, and [close] closes it. Throws before the report is open.
+     */
+    fun mainText(): RawTextState {
+        val ready = _state.value as? ReportState.Ready ?: throw IllegalStateException("The report isn't open yet.")
+        val f = ready.file
+        return synchronized(lock) {
+            mainTextState ?: RawTextState(f.mainName.substringAfterLast('/'), scope) { RawSource(f.mainPath, f.sections) }
+                // Asked for after close(): handed back already closed.
+                .also { if (closed) it.close() else mainTextState = it }
+        }
+    }
+
+    /**
+     * A new reader over zip entry [entry], copied out with [extract] as it loads. The caller closes it; the window
+     * closing stops it too.
+     */
+    fun fileText(entry: String): RawTextState =
+        RawTextState(entry.substringAfterLast('/'), scope) { RawSource(extract(entry), emptyList()) }
+
+    /**
+     * What All services shows for [entry]: [mainText] for a section or service (the caller moves it to the entry and
+     * must not close it), a new [fileText] for a text file (the caller closes it), or null for a binary file
+     * ([isBinaryEntry] on its first 8 KB) or one the zip lacks. Reads the zip: call it off the UI thread.
+     */
+    fun textFor(entry: ReportEntry): RawTextState? {
+        if (entry.section != null) return mainText()
+        val name = entry.zipEntry ?: return null
+        val ready = _state.value as? ReportState.Ready ?: throw IllegalStateException("The report isn't open yet.")
+        val head = ready.file.entryHead(name) ?: return null
+        return if (isBinaryEntry(name, head)) null else fileText(name)
     }
 
     /** App names for the report's uids, read once for Battery, Kept awake and Network (a second reader may race it). */
@@ -290,13 +329,18 @@ class ReportViewModel(
         return opened.takeIf { kept }
     }
 
-    /** Stops parsing and closes the report and its log; one still opening closes as soon as it is open. */
+    /**
+     * Stops parsing and closes the report, its log and its main text reader; one still opening closes as soon as it
+     * is open.
+     */
     override fun close() {
         val (f, l, lc) = synchronized(lock) {
             closed = true
             Triple(file, builtLog, logcatState)
         }
+        val text = synchronized(lock) { mainTextState }
         scope.cancel()
+        text?.close()
         // The filter stops and is waited for before its log closes under it.
         lc?.close()
         l?.close()

@@ -52,3 +52,10 @@ fun readReportEntries(file: BugReportFile): List<ReportEntry> {
         .mapTo(entries) { ReportEntry(it.name, EntryKind.File, null, it.name, it.size) }
     return entries.sortedWith(compareBy({ it.kind }, { it.name.lowercase() }))
 }
+
+/** Extensions of zip entries never shown as text. */
+private val BinaryExtensions = setOf("zip", "gz", "pb", "proto", "png", "jpg")
+
+/** True when zip entry [name] is binary: a [BinaryExtensions] extension, or a 0 byte in its [head]. */
+fun isBinaryEntry(name: String, head: ByteArray): Boolean =
+    name.substringAfterLast('/').substringAfterLast('.', "").lowercase() in BinaryExtensions || head.any { it == 0.toByte() }

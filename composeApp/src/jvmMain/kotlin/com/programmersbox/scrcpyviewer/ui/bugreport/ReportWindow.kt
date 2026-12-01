@@ -81,7 +81,9 @@ import com.programmersbox.scrcpyviewer.bugreport.ReportLog
 import com.programmersbox.scrcpyviewer.bugreport.ReportSection
 import com.programmersbox.scrcpyviewer.bugreport.ReportSource
 import com.programmersbox.scrcpyviewer.bugreport.sections.CrashSource
+import com.programmersbox.scrcpyviewer.bugreport.sections.ReportEntry
 import com.programmersbox.scrcpyviewer.bugreport.sections.ReportHealth
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.AllServicesScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ReportHealthScreen
 import com.programmersbox.scrcpyviewer.bugreport.sections.AppInfo
 import com.programmersbox.scrcpyviewer.bugreport.sections.BatteryData
@@ -276,6 +278,9 @@ private fun ReportWindowBody(report: OpenReport, vm: ReportViewModel, state: Rep
     val counts by vm.searchCounts.collectAsState()
     val parsing by vm.parsing.collectAsState()
     val health by vm.health.collectAsState()
+    // Parsed as the window opens, for the All services badge: the index is in memory already, so it is quick.
+    val services by remember(vm) { vm.section(ReportSection.Services) }.collectAsState()
+    val servicesCount = ((services as? SectionState.Ready<*>)?.data as? List<*>)?.size ?: 0
     val copy = rememberCopyAction()
     val platform = remember { OpenPlatform.current() }
     val menu = remember(ready, platform) {
@@ -298,6 +303,7 @@ private fun ReportWindowBody(report: OpenReport, vm: ReportViewModel, state: Rep
         menu = menu,
         parsing = parsing,
         health = health,
+        servicesCount = servicesCount,
     ) { section ->
         when (state) {
             ReportState.Loading -> Loading("Opening report…")
@@ -320,6 +326,19 @@ private fun ReadySection(
     val copy = rememberCopyAction()
     val scope = rememberCoroutineScope()
     val snackbar = LocalSnackbarHostState.current
+    // Copies the zip entry out and shows it in Finder (Files, All services).
+    val reveal: (String) -> Unit = { name ->
+        scope.launch {
+            val shown = try {
+                revealInFolder(vm.extract(name))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                false
+            }
+            if (!shown) snackbar?.showSnackbar("Couldn't show ${name.substringAfterLast('/')}")
+        }
+    }
     when (section) {
         ReportSection.Overview -> {
             val memory by remember { vm.section(ReportSection.Memory) }.collectAsState()
@@ -352,19 +371,30 @@ private fun ReadySection(
         ReportSection.Files -> FilesScreen(
             state.file.items, vm.search, revealLabel(platform),
             onOpen = { windows.openRaw(report.zip, it.name, RawTarget.Top) },
-            onReveal = { item ->
-                scope.launch {
-                    val shown = try {
-                        revealInFolder(vm.extract(item.name))
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        false
-                    }
-                    if (!shown) snackbar?.showSnackbar("Couldn't show ${item.name.substringAfterLast('/')}")
-                }
-            },
+            onReveal = { reveal(it.name) },
         )
+        ReportSection.Services -> {
+            val sectionState by remember(section) { vm.section(section) }.collectAsState()
+            @Suppress("UNCHECKED_CAST")
+            val entries = (sectionState as? SectionState.Ready<*>)?.data as? List<ReportEntry>
+            if (entries == null) {
+                SectionPlaceholder(section, sectionState)
+            } else {
+                AllServicesScreen(
+                    entries, vm.search,
+                    textFor = vm::textFor,
+                    onOpenRaw = { e ->
+                        val s = e.section
+                        val name = e.zipEntry
+                        when {
+                            s != null -> windows.openRaw(report.zip, state.file.mainName, RawTarget.Byte(s.start))
+                            name != null -> windows.openRaw(report.zip, name, RawTarget.Top)
+                        }
+                    },
+                    onShowInFinder = { e -> e.zipEntry?.let(reveal) },
+                )
+            }
+        }
         ReportSection.Logcat -> {
             val sectionState by remember { vm.section(ReportSection.Logcat) }.collectAsState()
             val log = (sectionState as? SectionState.Ready<*>)?.data as? ReportLog
@@ -428,7 +458,7 @@ internal fun deviceInfoText(o: Overview): String = listOfNotNull(
 
 /**
  * What a report window shows below its title bar, laid out for its own width: the [ReportToolbar], then the
- * [ReportSidebar] beside the [selected] section's [body]. Sections switch on the vertical shared axis (content
+ * [ReportSidebar] (All services badged with [servicesCount]) beside the [selected] section's [body]. Sections switch on the vertical shared axis (content
  * travels the way the selection moves; a fade under reduced motion). The sidebar and toolbar follow a window drag in
  * the same frame; only their discrete switches spring.
  */
@@ -447,6 +477,7 @@ fun ReportWindowContent(
     modifier: Modifier = Modifier,
     parsing: Set<ReportSection> = emptySet(),
     health: ReportHealth? = null,
+    servicesCount: Int = 0,
     body: @Composable (ReportSection) -> Unit = { SectionPlaceholder(it) },
 ) {
     val reduceMotion = LocalReduceMotion.current
@@ -461,7 +492,10 @@ fun ReportWindowContent(
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Row(Modifier.weight(1f).fillMaxWidth()) {
-                ReportSidebar(selected, counts, crashBadge, onSelect, width, parsing = parsing, healthBadge = problems)
+                ReportSidebar(
+                    selected, counts, crashBadge, onSelect, width,
+                    parsing = parsing, healthBadge = problems, servicesBadge = servicesCount,
+                )
                 // Hairline so the divider reads in the light theme too.
                 Box(Modifier.width(1.dp).fillMaxHeight().background(MaterialTheme.colorScheme.outlineVariant))
                 val enterOffset = with(density) { SectionEnterOffset.roundToPx() }

@@ -31,6 +31,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.automirrored.outlined.Article
+import androidx.compose.material.icons.automirrored.outlined.ListAlt
 import androidx.compose.material.icons.outlined.BatteryStd
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.GridView
@@ -96,6 +97,7 @@ val ReportSection.icon: ImageVector
         ReportSection.Logcat -> Icons.AutoMirrored.Outlined.Article
         ReportSection.Battery -> Icons.Outlined.BatteryStd
         ReportSection.Memory -> Icons.Outlined.Memory
+        ReportSection.Services -> Icons.AutoMirrored.Outlined.ListAlt
         ReportSection.Properties -> Icons.Outlined.Tune
         ReportSection.Files -> Icons.Outlined.Folder
         ReportSection.Apps -> Icons.Outlined.Apps
@@ -110,8 +112,8 @@ val ReportSection.icon: ImageVector
  * A report window's section sidebar in a [width] window, the Settings sidebar's widths and switch point
  * ([settingsSidebarWidth], [settingsSidebarIcons]): named rows that narrow with the window, then a column of icons
  * named by their tooltips. The switch springs ([layoutFraction]); the forms cross-fade. Crashes & ANRs carries
- * [crashBadge] and Report health [healthBadge] (amber); while a search has [counts], each item shows its count
- * instead. [parsing] items show a small spinner.
+ * [crashBadge], Report health [healthBadge] (amber) and All services [servicesBadge] (its entry count, neutral);
+ * while a search has [counts], each item shows its count instead. [parsing] items show a small spinner.
  * In the Material style the selection slides between rows (SelectionHighlight); other styles keep their own row look.
  */
 @Composable
@@ -124,6 +126,7 @@ fun ReportSidebar(
     modifier: Modifier = Modifier,
     parsing: Set<ReportSection> = emptySet(),
     healthBadge: Int = 0,
+    servicesBadge: Int = 0,
 ) {
     val reduceMotion = LocalReduceMotion.current
     val icons = settingsSidebarIcons(width)
@@ -134,7 +137,7 @@ fun ReportSidebar(
     // Reduced motion too: the width snaps, the forms still fade.
     val form = updateTransition(icons, label = "reportSidebarForm")
     val listAlpha by form.animateFloat({ tween(FormFadeMillis) }, label = "reportSidebarList") { if (it) 0f else 1f }
-    val badges = SidebarBadges(counts, crashBadge, healthBadge, parsing)
+    val badges = SidebarBadges(counts, crashBadge, healthBadge, servicesBadge, parsing)
     Box(
         modifier.width(sidebarWidth).fillMaxHeight().background(MaterialTheme.colorScheme.surfaceContainerLow)
             .clipToBounds().testTag(ReportSidebarTag),
@@ -149,11 +152,15 @@ fun ReportSidebar(
     }
 }
 
-/** What each item shows beside its name: a search count, the crash or health problem count, or a spinner. */
+/**
+ * What each item shows beside its name: a search count, the crash or health problem count, the All services entry
+ * count, or a spinner.
+ */
 private class SidebarBadges(
     val counts: Map<ReportSection, Int>,
     val crashBadge: Int,
     val healthBadge: Int,
+    val servicesBadge: Int,
     val parsing: Set<ReportSection>,
 ) {
     val searching get() = counts.isNotEmpty()
@@ -162,6 +169,7 @@ private class SidebarBadges(
         searching -> counts[s]?.takeIf { it > 0 }
         s == ReportSection.Crashes -> crashBadge.takeIf { it > 0 }
         s == ReportSection.Health -> healthBadge.takeIf { it > 0 }
+        s == ReportSection.Services -> servicesBadge.takeIf { it > 0 }
         else -> null
     }
 }
@@ -276,16 +284,20 @@ private fun ItemBadge(s: ReportSection, badges: SidebarBadges, modifier: Modifie
             val hit = badges.searching
             val scheme = MaterialTheme.colorScheme
             val health = s == ReportSection.Health
+            // A plain total, not a problem: neutral.
+            val total = s == ReportSection.Services
             Surface(
                 shape = styledCorner(999.dp),
                 color = when {
                     hit -> scheme.primary
                     health -> warnContainerColor()
+                    total -> scheme.surfaceContainerHighest
                     else -> scheme.errorContainer
                 },
                 contentColor = when {
                     hit -> scheme.onPrimary
                     health -> onWarnContainerColor()
+                    total -> scheme.onSurfaceVariant
                     else -> scheme.onErrorContainer
                 },
             ) {

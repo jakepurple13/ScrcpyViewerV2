@@ -46,6 +46,7 @@ enum class ReportSection(val label: String, val group: ReportGroup) {
     Network("Network", ReportGroup.Device),
     Storage("Storage", ReportGroup.Device),
     Apps("Apps", ReportGroup.Device),
+    Services("All services", ReportGroup.Everything),
     Properties("Properties", ReportGroup.Everything),
     Files("Files", ReportGroup.Everything),
 }
