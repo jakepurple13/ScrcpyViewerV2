@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.settings
 
+import com.programmersbox.scrcpyviewer.agent.AgentAccess
 import com.programmersbox.scrcpyviewer.actions.AiSkillInstaller
 import com.programmersbox.scrcpyviewer.actions.AiTool
 import com.programmersbox.scrcpyviewer.actions.SkillStatus
@@ -37,7 +38,7 @@ class AiSkillSettingsTest {
             override suspend fun version(path: Path): String? = null
             override fun restartTracker() = Unit
         },
-        installer, Telemetry.Noop, scope,
+        installer, Telemetry.Noop, AgentAccess.None, scope,
     )
 
     private fun SettingsViewModel.awaitResult(): List<Pair<String, String?>> = runBlocking {

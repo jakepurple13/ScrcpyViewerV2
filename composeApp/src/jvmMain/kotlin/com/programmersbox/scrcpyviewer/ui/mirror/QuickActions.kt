@@ -1060,6 +1060,8 @@ fun rememberQuickActions(
                     autoStart = settings.settings.value.autoStartNetwork,
                     saveAutoStart = { on -> settings.update { it.copy(autoStartNetwork = on) } },
                     installedApps = installed,
+                    // The agent banner's Take back: the tool's Ask me grant on this window ends.
+                    agentTakeBack = { tool -> koin.get<com.programmersbox.scrcpyviewer.agent.PermissionGate>().takeBack(serial, tool) },
                 )
             } else {
                 null

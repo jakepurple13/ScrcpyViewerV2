@@ -168,6 +168,10 @@ kotlin {
             implementation(libs.aboutlibraries.core)
             implementation(libs.aboutlibraries.compose.core)
             implementation(libs.sqlite.jdbc)
+            implementation(libs.ktor.server.core)
+            implementation(libs.ktor.server.cio)
+            implementation(libs.ktor.server.sse)
+            implementation(libs.mcp.kotlin.sdk.server)
             // Only icon and resource parsing is used: the signing parts (BouncyCastle) and annotations stay out.
             implementation("net.dongliu:apk-parser:${libs.versions.apk.parser.get()}") {
                 exclude(group = "org.bouncycastle")
@@ -184,6 +188,7 @@ kotlin {
             implementation(libs.kotlin.test)
             implementation(libs.kotlinx.coroutines.test)
             implementation(libs.ktor.client.mock)
+            implementation(libs.mcp.kotlin.sdk.client)
             // Tests run scenes on the Swing thread; see TestMainDispatcherFactory. The app itself has no Swing.
             implementation(libs.kotlinx.coroutines.swing)
         }
@@ -375,7 +380,7 @@ tasks.withType<JavaExec>().configureEach {
 }
 
 // Offscreen screenshot tests are slow; run them only with -Pscreenshots.
-// Real-device tests (*DeviceTest) need attached devices; run them only with -PdeviceTests.
+// Real-device tests (*DeviceTest, *EndToEndTest) need attached devices; run them only with -PdeviceTests.
 // The macOS cursor smoke (*MacSmokeTest) moves the real pointer; run it only with -PmacCursorSmoke.
 // Frame-time benchmarks (*PerfTest) take minutes; run them only with -PperfTests.
 tasks.matching { it.name == "jvmTest" }.configureEach {
@@ -386,11 +391,17 @@ tasks.matching { it.name == "jvmTest" }.configureEach {
     val perfTests = project.hasProperty("perfTests")
     (this as Test).filter {
         if (screenshots) includeTestsMatching("*ScreenshotTest")
-        if (deviceTests) includeTestsMatching("*DeviceTest")
+        if (deviceTests) {
+            includeTestsMatching("*DeviceTest")
+            includeTestsMatching("*EndToEndTest")
+        }
         if (macCursorSmoke) includeTestsMatching("*MacSmokeTest")
         if (perfTests) includeTestsMatching("*PerfTest")
         if (!screenshots) excludeTestsMatching("*ScreenshotTest")
-        if (!deviceTests) excludeTestsMatching("*DeviceTest")
+        if (!deviceTests) {
+            excludeTestsMatching("*DeviceTest")
+            excludeTestsMatching("*EndToEndTest")
+        }
         if (!macCursorSmoke) excludeTestsMatching("*MacSmokeTest")
         if (!perfTests) excludeTestsMatching("*PerfTest")
     }
@@ -425,6 +436,7 @@ tasks.matching { it.name == "jvmTest" }.configureEach {
         outputs.upToDateWhen { false }
     }
     if (deviceTests) {
+        systemProperty("scrcpyviewer.deviceTests", "true")
         systemProperty("scrcpyviewer.bundledDir", layout.projectDirectory.dir("bundled").asFile.absolutePath)
         project.findProperty("deviceSerials")?.let { systemProperty("scrcpyviewer.deviceSerials", it.toString()) }
         project.findProperty("audioSeconds")?.let { systemProperty("scrcpyviewer.audioSeconds", it.toString()) }

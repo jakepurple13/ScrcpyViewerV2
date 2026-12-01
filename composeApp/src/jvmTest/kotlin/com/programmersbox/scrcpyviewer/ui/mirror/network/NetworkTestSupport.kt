@@ -44,12 +44,14 @@ internal class NetRig(
     root: RootState = RootState.None,
     bodyBudget: Long = NetworkController.BODY_BUDGET,
     apps: List<DeviceApp> = listOf(NOTES, CHROME),
+    agentTakeBack: (String) -> Unit = {},
 ) {
     val scheduler = TestCoroutineScheduler()
     val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(scheduler))
     val installer = FakeInstaller(current = status)
     val setup = FakeSetup(vpn = vpn, uids = mapOf(NOTES_UID to NOTES.packageName, 10_002 to CHROME.packageName))
     val notes = CopyOnWriteArrayList<String>()
+    val registry = CaptureRegistry(scope)
     lateinit var capture: FakeCapture
     val controller = NetworkController(
         serial = "serial",
@@ -59,7 +61,7 @@ internal class NetRig(
         probe = FakeProbe(root),
         apps = { apps },
         parentScope = scope,
-        registry = CaptureRegistry(scope),
+        registry = registry,
         notify = { notes += it },
         telemetry = FakeTelemetry(),
         autoStart = false,
@@ -67,6 +69,7 @@ internal class NetRig(
         io = EmptyCoroutineContext,
         computerName = { "Studio" },
         bodyBudget = bodyBudget,
+        agentTakeBack = agentTakeBack,
     )
 
     init {
