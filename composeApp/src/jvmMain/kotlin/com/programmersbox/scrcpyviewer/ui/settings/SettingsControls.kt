@@ -214,6 +214,28 @@ internal fun TrayIconSwitch(b: SettingsBindings) {
     Switch(checked = b.state.settings.showTrayIcon, onCheckedChange = null)
 }
 
+/** The whole row toggles. */
+internal fun blockQuicToggle(b: SettingsBindings) = Modifier.toggleable(
+    value = b.state.settings.blockQuic, role = Role.Switch,
+    onValueChange = b.actions.onBlockQuic,
+)
+
+@Composable
+internal fun BlockQuicSwitch(b: SettingsBindings) {
+    Switch(checked = b.state.settings.blockQuic, onCheckedChange = null)
+}
+
+/** The whole row toggles. */
+internal fun emulatorHostAccessToggle(b: SettingsBindings) = Modifier.toggleable(
+    value = b.state.settings.emulatorHostAccess, role = Role.Switch,
+    onValueChange = b.actions.onEmulatorHostAccess,
+)
+
+@Composable
+internal fun EmulatorHostAccessSwitch(b: SettingsBindings) {
+    Switch(checked = b.state.settings.emulatorHostAccess, onCheckedChange = null)
+}
+
 /** Shown above the Privacy rows in a build without an analytics key. */
 internal const val KEYLESS_BANNER = "This build has no analytics key, so nothing is sent. Release builds from GitHub include it."
 

@@ -113,6 +113,8 @@ class CaptureSessionTest {
             }
         },
         adbSetupMs: Long = 10_000,
+        blockQuic: () -> Boolean = { true },
+        ipv6Upstream: () -> Boolean = { false },
     ): CaptureSession {
         val runner = FakeShell(log) { cmd ->
             when {
@@ -130,6 +132,8 @@ class CaptureSessionTest {
             onExchange = { exchanges[it.id] = it },
             startAckMs = startAckMs,
             adbSetupMs = adbSetupMs,
+            blockQuic = blockQuic,
+            ipv6Upstream = ipv6Upstream,
             // The test origins listen on loopback.
             upstreamPolicy = UpstreamPolicy.AllowAll,
         ).also { closers += AutoCloseable { runBlocking { it.stop() } } }
@@ -183,6 +187,28 @@ class CaptureSessionTest {
         assertEquals("Studio Mac", start.computerName)
         assertEquals(SessionState.Watching(setOf("com.android.chrome")), session.state.value)
         assertEquals(listOf("com.android.chrome"), session.packageUids.value[10243])
+    }
+
+    @Test
+    fun startCarriesBlockQuicAndIpv6UpstreamFromTheirSources() = runBlocking {
+        var quic = false
+        var v6 = true
+        var v6Reads = 0
+        val companion = FakeCompanion()
+        val session = session(companion, blockQuic = { quic }, ipv6Upstream = { v6Reads++; v6 })
+        session.start(emptySet(), "Mac", RootAccess.None)
+        session.awaitState { it is SessionState.Watching }
+        val first = companion.received.filterIsInstance<ControlMessage.Start>().last()
+        assertEquals(false, first.blockQuic)
+        assertEquals(true, first.ipv6Upstream)
+        assertEquals(1, v6Reads, "read once per Start")
+        quic = true
+        v6 = false
+        session.start(emptySet(), "Mac", RootAccess.None)
+        session.awaitState { it is SessionState.Watching }
+        val second = companion.received.filterIsInstance<ControlMessage.Start>().last()
+        assertEquals(true, second.blockQuic)
+        assertEquals(false, second.ipv6Upstream)
     }
 
     @Test

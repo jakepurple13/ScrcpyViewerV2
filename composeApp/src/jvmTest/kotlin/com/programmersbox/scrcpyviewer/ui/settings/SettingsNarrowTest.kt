@@ -350,6 +350,20 @@ class SettingsNarrowTest {
     }
 
     @Test
+    fun `network capture rows show their titles inside the window at every width`() {
+        for (w in listOf(360, 520, 700, 1000)) {
+            scene(w, selected = SettingsCategoryId.Network, reduceMotion = true) {
+                for (title in listOf("Block QUIC", "Let emulator apps reach this computer")) {
+                    assertTrue(text(title).isNotEmpty(), "$title shown at $w")
+                }
+                // Both switches stay inside the window, so nothing is squeezed or clipped.
+                val switches = nodes().filter { SemanticsProperties.Role in it.config && it.config[SemanticsProperties.Role] == Role.Switch && it.shown() }
+                assertTrue(switches.size >= 2, "two switches at $w: ${switches.size}")
+            }
+        }
+    }
+
+    @Test
     fun `launch and quit tiles share one row at 1000`() = scene(1000) {
         val tiles = tiles()
         assertEquals(1, tiles.map { it.top }.distinct().size, "one top: $tiles")

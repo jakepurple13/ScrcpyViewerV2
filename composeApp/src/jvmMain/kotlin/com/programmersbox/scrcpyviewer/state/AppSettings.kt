@@ -46,6 +46,10 @@ data class Settings(
     val networkWidth: Int = 560,
     /** The Network tab's "Start watching when I open this tab" switch. Off by default: nothing captures unasked. */
     val autoStartNetwork: Boolean = false,
+    /** Network capture's "Block QUIC": apps fall back to HTTPS, which can be read. Applies from the next Start. */
+    val blockQuic: Boolean = true,
+    /** "Let emulator apps reach this computer": 10.0.2.2 reaches loopback on emulators. Off by default. */
+    val emulatorHostAccess: Boolean = false,
     /** How the Files tab sorts a folder: "name", "size" or "mtime". A string so an unknown value never corrupts the file. */
     val filesSort: String = "name",
     /** Whether the Files tab sorts descending. */

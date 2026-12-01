@@ -131,7 +131,11 @@ class CaptureSession(
     /** Which origin addresses the proxy refuses; by default anything on this computer. */
     private val upstreamPolicy: UpstreamPolicy = UpstreamPolicy.ThisComputer,
     /** "Let emulator apps reach this computer": on emulator serials, full-tunnel flows to 10.0.2.2 reach loopback. */
-    private val emulatorHostAccess: Boolean = false,
+    private val emulatorHostAccess: () -> Boolean = { false },
+    /** "Block QUIC", read at each [start]. */
+    private val blockQuic: () -> Boolean = { true },
+    /** Whether this computer has a global IPv6 route, read once at each [start]. */
+    private val ipv6Upstream: () -> Boolean = { false },
 ) : CaptureControl {
     @Volatile
     private var caLoaded: CertAuthority? = null
@@ -231,7 +235,7 @@ class CaptureSession(
         }
         val proxy = CaptureProxy(ca, r.scope, onExchange, ids = exchangeIds, upstreamPolicy = upstreamPolicy).also { r.proxy = it }
         val relay = withContext(Dispatchers.IO) { ServerSocket(0, 50, LOOPBACK) }.also { r.relay = it }
-        val router = FlowRouter(proxy, serial, emulatorHostAccess)
+        val router = FlowRouter(proxy, serial, emulatorHostAccessFor(serial, emulatorHostAccess()))
         thread(isDaemon = true, name = "capture-relay-$serial") { acceptLoop(r, relay, proxy, router) }
         adbOk("reverse", "tcp:$RELAY_UPSTREAM_PORT", "tcp:${relay.localPort}")
         r.reversed = true
@@ -241,7 +245,9 @@ class CaptureSession(
         setup.launchCompanion()
         r.control = connectControl(r.controlPort!!)
         // The latest set: a setPackages during setup is carried here rather than in an Update.
-        withContext(Dispatchers.IO) { r.send(ControlMessage.Start(r.packages.toList(), computerName, r.token)) }
+        withContext(Dispatchers.IO) { r.send(ControlMessage.Start(
+            r.packages.toList(), computerName, r.token, blockQuic = blockQuic(), ipv6Upstream = ipv6Upstream(),
+        )) }
         r.lastHeard = System.currentTimeMillis()
         r.scope.launch(Dispatchers.IO) { readLoop(r) }
         r.scope.launch { heartbeats(r) }

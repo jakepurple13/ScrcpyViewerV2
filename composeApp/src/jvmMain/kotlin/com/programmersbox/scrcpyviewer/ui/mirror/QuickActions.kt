@@ -46,6 +46,7 @@ import com.programmersbox.scrcpyviewer.BuildInfo
 import com.programmersbox.scrcpyviewer.capture.CaptureSession
 import com.programmersbox.scrcpyviewer.capture.CertAuthority
 import com.programmersbox.scrcpyviewer.capture.CompanionInstaller
+import com.programmersbox.scrcpyviewer.capture.detectGlobalIpv6
 import com.programmersbox.scrcpyviewer.capture.PhoneSetup
 import com.programmersbox.scrcpyviewer.ui.mirror.apps.InstalledApps
 import com.programmersbox.scrcpyviewer.capture.SessionState
@@ -1026,7 +1027,13 @@ fun rememberQuickActions(
                         BuildInfo.COMPANION_VERSION_CODE.toInt(), setup,
                     ),
                     setup = setup,
-                    sessionFactory = { sink -> CaptureSession(serial, adb, setup, { koin.get<CertAuthority>() }, captures.scope, sink) },
+                    sessionFactory = { sink -> CaptureSession(
+                            serial, adb, setup, { koin.get<CertAuthority>() }, captures.scope, sink,
+                            emulatorHostAccess = { settings.settings.value.emulatorHostAccess },
+                            blockQuic = { settings.settings.value.blockQuic },
+                            ipv6Upstream = ::detectGlobalIpv6,
+                        )
+                    },
                     probe = RootProbe(runner),
                     apps = { apps.listed },
                     parentScope = scope,
