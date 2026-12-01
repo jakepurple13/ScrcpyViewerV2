@@ -25,6 +25,17 @@ class SecretMaskTest {
     }
 
     @Test
+    fun `masks secret params inside url-valued headers and fragments`() {
+        assertEquals("https://h/a?token=•••&x=1", on.header("Referer", "https://h/a?token=t&x=1"))
+        assertEquals("https://h/cb#access_token=•••&state=s", on.header("LOCATION", "https://h/cb#access_token=t&state=s"))
+        assertEquals("https://h/a?q=1", on.header("Content-Location", "https://h/a?q=1"))
+        assertEquals("https://h", on.header("Origin", "https://h"))
+        assertEquals("https://h/a?token=t", SecretMask(false, emptyList()).header("Referer", "https://h/a?token=t"))
+        // A '?' after the '#' belongs to the fragment, not a query.
+        assertEquals("https://h/#token=•••&b?c=1", on.url("https://h/#token=t&b?c=1"))
+    }
+
+    @Test
     fun `headers maps every pair`() {
         assertEquals(listOf("A" to "1", "Cookie" to "•••"), on.headers(listOf("A" to "1", "Cookie" to "c")))
     }

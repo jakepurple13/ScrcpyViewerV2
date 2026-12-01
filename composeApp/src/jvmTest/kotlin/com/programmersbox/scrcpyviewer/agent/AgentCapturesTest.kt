@@ -52,7 +52,23 @@ class AgentCapturesTest {
         scopes.forEach { it.cancel() }
     }
 
-    private class Rig(val agent: AgentCaptures, val controller: NetworkController, val capture: FakeCapture, var settings: AgentSettings)
+    private class Rig(val scope: CoroutineScope, val registry: CaptureRegistry, var settings: AgentSettings) {
+        lateinit var agent: AgentCaptures
+        lateinit var controller: NetworkController
+        lateinit var capture: FakeCapture
+
+        /** A mirror window's controller for "serial", replacing (and closing) the one before. */
+        fun open() {
+            if (this::controller.isInitialized) controller.close()
+            controller = NetworkController(
+                serial = "serial", installer = FakeInstaller(), setup = FakeSetup(),
+                sessionFactory = { sink -> FakeCapture(sink).also { capture = it } }, probe = FakeProbe(),
+                apps = { listOf(app("com.a"), app("com.b")) }, parentScope = scope, registry = registry, notify = {},
+                telemetry = FakeTelemetry(), autoStart = false, saveAutoStart = {}, io = EmptyCoroutineContext,
+                computerName = { "Studio" },
+            )
+        }
+    }
 
     private val phone = Device(
         "serial", DeviceState.Device, "device", "SM_A156U1", "a15", 1, false, DeviceInfo("SM-A156U1", "14", 34),
@@ -61,21 +77,12 @@ class AgentCapturesTest {
 
     /** A controller watching com.a (10_001) and com.b (10_002) for the agent "claude", and the read model over it. */
     private fun TestScope.rig(settings: AgentSettings = AgentSettings()): Rig {
-        lateinit var capture: FakeCapture
         val dispatcher = StandardTestDispatcher(testScheduler)
         val scope = CoroutineScope(SupervisorJob() + dispatcher).also { scopes += it }
-        val registry = CaptureRegistry(scope)
-        val controller = NetworkController(
-            serial = "serial", installer = FakeInstaller(), setup = FakeSetup(),
-            sessionFactory = { sink -> FakeCapture(sink).also { capture = it } }, probe = FakeProbe(),
-            apps = { listOf(app("com.a"), app("com.b")) }, parentScope = scope, registry = registry, notify = {},
-            telemetry = FakeTelemetry(), autoStart = false, saveAutoStart = {}, io = EmptyCoroutineContext,
-            computerName = { "Studio" },
-        )
+        val rig = Rig(scope, CaptureRegistry(scope), settings)
+        rig.agent = AgentCaptures(rig.registry, { listOf(phone, other) }, { rig.settings }, dispatcher)
+        rig.open()
         runCurrent()
-        lateinit var rig: Rig
-        val agent = AgentCaptures(registry, { listOf(phone, other) }, { rig.settings }, dispatcher)
-        rig = Rig(agent, controller, capture, settings)
         return rig
     }
 
@@ -325,6 +332,105 @@ class AgentCapturesTest {
         assertEquals(listOf(1L), seen)
         assertNotNull(r.controller.snapshot().single())
         job.cancel()
+    }
+
+    @Test
+    fun baselineAndCursorEndWithTheMirrorWindow() = runTest {
+        val r = rig()
+        watching(r)
+        feed(r, *(1L..5L).map { ex(it, A, "https://api.example.com/v1/$it") }.toTypedArray())
+        r.agent.setReadBaseline("claude", "serial", 5)
+        assertTrue(r.agent.listRequests("claude", "serial").ok().rows.isEmpty())
+        val cursor = r.agent.listRequests("codex", "serial", limit = 2).ok().nextCursor
+        assertNotNull(cursor)
+
+        // The user closes and reopens the mirror window: a new controller numbers its exchanges from 1 again.
+        r.open()
+        runCurrent()
+        watching(r)
+        feed(r, ex(1, A, "https://api.example.com/again/1"), ex(2, A, "https://api.example.com/again/2"))
+        assertEquals(listOf(2L, 1), r.agent.listRequests("claude", "serial").ok().rows.map { it.id })
+        assertEquals("https://api.example.com/again/1", r.agent.getRequest("claude", "serial", 1, null).ok().row.url)
+        assertIs<AgentError>(r.agent.listRequests("codex", "serial", cursor = cursor))
+    }
+
+    @Test
+    fun waitSeesAnMqttPublishOnAnOpenConnection() = runTest {
+        val r = rig()
+        watching(r)
+        val connect = MqttPacket(MqttType.Connect, true, 1, connect = MqttConnect("MQTT", 4, "c", null, null, 60, true))
+        val open = ex(1, A, "mqtt://broker.example.com:1883", kind = Kind.Mqtt, status = null)
+            .copy(mqtt = listOf(connect), timing = Timing(1, null, null, null))
+        feed(r, open)
+        val waiting = async { r.agent.waitForRequest("claude", "serial", RequestFilter(text = "home/kitchen"), timeoutS = 60) }
+        runCurrent()
+        advanceTimeBy(1_000)
+        assertFalse(waiting.isCompleted)
+        val pub = MqttPacket(MqttType.Publish, true, 2, topic = "home/kitchen", qos = 0)
+        feed(r, open.copy(mqtt = listOf(connect, pub), mqttTopic = "home/kitchen"))
+        advanceTimeBy(NetworkController.EMIT_THROTTLE_MS)
+        runCurrent()
+        assertTrue(waiting.isCompleted)
+        assertEquals(1L, waiting.await().ok()?.id)
+    }
+
+    @Test
+    fun waitReturnsAnOpenTcpFlowBeforeItCloses() = runTest {
+        val r = rig()
+        watching(r)
+        val waiting = async { r.agent.waitForRequest("claude", "serial", RequestFilter(kinds = setOf(Kind.Tcp)), timeoutS = 60) }
+        runCurrent()
+        feed(r, ex(7, A, "tcp://10.0.0.2:5555", kind = Kind.Tcp, status = null).copy(timing = Timing(1, null, null, null)))
+        assertTrue(waiting.isCompleted)
+        val row = waiting.await().ok()!!
+        assertEquals(7L, row.id)
+        assertTrue(row.pending)
+    }
+
+    @Test
+    fun waitReturnsHttpOnlyOnceItFinishes() = runTest {
+        val r = rig()
+        watching(r)
+        val waiting = async { r.agent.waitForRequest("claude", "serial", RequestFilter(text = "/login"), timeoutS = 60) }
+        runCurrent()
+        val pending = ex(3, A, "https://api.example.com/login", status = null).copy(timing = Timing(1, 1, null, null))
+        feed(r, pending)
+        advanceTimeBy(1_000)
+        assertFalse(waiting.isCompleted)
+        feed(r, pending.copy(status = 200, timing = Timing(1, 1, 5, 9)))
+        assertTrue(waiting.isCompleted)
+        val row = waiting.await().ok()!!
+        assertEquals(200, row.status)
+        assertFalse(row.pending)
+    }
+
+    @Test
+    fun waitWithSinceFindsARequestAlreadyStored() = runTest {
+        val r = rig()
+        watching(r)
+        feed(r, ex(1, A, "https://api.example.com/done"))
+        val got = r.agent.waitForRequest("claude", "serial", RequestFilter(text = "done", sinceId = 0), timeoutS = 5)
+        assertEquals(1L, got.ok()?.id)
+        assertNull(r.agent.waitForRequest("claude", "serial", RequestFilter(text = "done"), timeoutS = 1).ok())
+    }
+
+    @Test
+    fun urlHeadersAreMaskedInDetailAndCurl() = runTest {
+        val r = rig()
+        watching(r)
+        feed(
+            r,
+            ex(
+                1, A, "https://api.example.com/v1/me",
+                req = listOf("Referer" to "https://app.example.com/cb?token=t0p&x=1"),
+                res = listOf("Location" to "https://app.example.com/cb#access_token=t1p&state=s"),
+            ),
+        )
+        val d = r.agent.getRequest("claude", "serial", 1, setOf(Part.Headers)).ok()
+        assertEquals("https://app.example.com/cb?token=•••&x=1", d.requestHeaders!!.single().value)
+        assertEquals("https://app.example.com/cb#access_token=•••&state=s", d.responseHeaders!!.single().value)
+        val curl = r.agent.exportCurl("claude", "serial", 1).ok().text
+        assertFalse(curl.contains("t0p"), curl)
     }
 
     private companion object {

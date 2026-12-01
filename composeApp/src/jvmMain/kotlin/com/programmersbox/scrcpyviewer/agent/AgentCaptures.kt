@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.nio.ByteBuffer
@@ -34,6 +35,7 @@ import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
 import java.time.Instant
 import java.util.Base64
+import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -43,7 +45,8 @@ import java.util.concurrent.ConcurrentHashMap
  * passes [SecretMask] per [settings]; MQTT passwords are always hidden.
  *
  * Each tool has a read baseline per device ([setReadBaseline]): its lists and waits skip exchanges with an id at or
- * below it, so a tool's clear hides rows a user's view still shows.
+ * below it, so a tool's clear hides rows a user's view still shows. A baseline (and a list cursor) belongs to the
+ * mirror window's controller it was set on: a reopened window numbers its exchanges from 1 again and starts with none.
  */
 class AgentCaptures(
     private val registry: CaptureRegistry,
@@ -51,14 +54,30 @@ class AgentCaptures(
     private val settings: () -> AgentSettings,
     private val io: CoroutineDispatcher,
 ) {
-    private val baselines = ConcurrentHashMap<String, Long>()
+    /** A baseline [id] set on the controller of [epoch]. */
+    private class Baseline(val epoch: Long, val id: Long)
 
-    /** From now on [tool]'s lists and waits on [serial] skip exchanges with an id up to [id]. */
+    private val baselines = ConcurrentHashMap<String, Baseline>()
+
+    /** A number per controller, never reused; weak, so a closed window's controller can go. */
+    private val epochs = WeakHashMap<NetworkController, Long>()
+    private var nextEpoch = 1L
+
+    private fun epochOf(c: NetworkController): Long = synchronized(epochs) { epochs.getOrPut(c) { nextEpoch++ } }
+
+    /**
+     * From now on [tool]'s lists, waits and reads on [serial] skip exchanges with an id up to [id], while [serial]'s
+     * current mirror window stays open. Does nothing when none is open.
+     */
     fun setReadBaseline(tool: String, serial: String, id: Long) {
-        baselines.merge(key(tool, serial), id, ::maxOf)
+        val epoch = registry.controller(serial)?.let(::epochOf) ?: return
+        baselines.compute(key(tool, serial)) { _, old ->
+            if (old != null && old.epoch == epoch && old.id >= id) old else Baseline(epoch, id)
+        }
     }
 
-    private fun baseline(tool: String, serial: String): Long = baselines[key(tool, serial)] ?: 0L
+    private fun baseline(tool: String, serial: String, c: NetworkController): Long =
+        baselines[key(tool, serial)]?.takeIf { it.epoch == epochOf(c) }?.id ?: 0L
 
     private fun key(tool: String, serial: String) = "$tool\u0000$serial"
 
@@ -129,11 +148,17 @@ class AgentCaptures(
         cursor: String? = null,
     ): AgentResult<RequestPage> = withContext(io) {
         val c = controllerOf(serial) ?: return@withContext missing(serial)
+        val epoch = epochOf(c)
         val before = if (cursor == null) null else {
-            parseCursor(cursor) ?: return@withContext AgentError("That cursor isn't valid. List again without one.")
+            val (cursorEpoch, seq) = parseCursor(cursor)
+                ?: return@withContext AgentError("That cursor isn't valid. List again without one.")
+            if (cursorEpoch != epoch) {
+                return@withContext AgentError("That cursor is from a mirror window that has closed since. List again without one.")
+            }
+            seq
         }
         val mask = mask(settings())
-        val base = baseline(tool, serial)
+        val base = baseline(tool, serial, c)
         val max = limit.coerceIn(1, MAX_PAGE)
         val out = ArrayList<RequestRowDto>()
         var size = 0
@@ -143,7 +168,7 @@ class AgentCaptures(
             if (before != null && s.seq >= before) continue
             if (s.exchange.id <= base || !filter.matches(s.exchange, s.pkgs, mask)) continue
             if (out.size >= max || size >= MAX_RESULT_CHARS) {
-                next = cursorOf(lastSeq)
+                next = cursorOf(epoch, lastSeq)
                 break
             }
             val row = row(s, filter.apps, mask)
@@ -172,8 +197,11 @@ class AgentCaptures(
     }
 
     /**
-     * The first request stored on [serial] after this call that matches [filter], or null after [timeoutS] seconds
-     * (1 to [MAX_WAIT_S]). A request counts once it has finished (a websocket or MQTT connection once it opened).
+     * The first request on [serial] that matches [filter] after this call, or null after [timeoutS] seconds (1 to
+     * [MAX_WAIT_S]). An HTTP or DNS request counts once it has finished; a websocket, MQTT, TCP, UDP or encrypted flow
+     * as soon as it opens and again as it changes (an MQTT PUBLISH to a topic arriving on an open connection), so a
+     * filter that only an update makes true still finds it. With [RequestFilter.sinceId] or [RequestFilter.sinceMs]
+     * set, a request already stored that matches counts too.
      */
     suspend fun waitForRequest(
         tool: String,
@@ -183,10 +211,16 @@ class AgentCaptures(
     ): AgentResult<RequestRowDto?> = withContext(io) {
         val c = controllerOf(serial) ?: return@withContext missing(serial)
         val mask = mask(settings())
-        val base = baseline(tool, serial)
+        val base = baseline(tool, serial, c)
+        val since = filter.sinceId != null || filter.sinceMs != null
+        val startSeq = c.nextSeq()
         val hit = withTimeoutOrNull(timeoutS.coerceIn(1, MAX_WAIT_S) * 1_000L) {
+            val changes = c.appended.onSubscription {
+                // Listening now: catch up on what was stored before, so nothing falls between the call and this.
+                c.snapshot().forEach { s -> if ((since || s.seq >= startSeq) && ready(s.exchange)) emit(s) }
+            }
             merge(
-                c.appended.filter { it.exchange.id > base && filter.matches(it.exchange, it.pkgs, mask) }.map { Waited.Hit(it) },
+                changes.filter { it.exchange.id > base && filter.matches(it.exchange, it.pkgs, mask) }.map { Waited.Hit(it) },
                 registry.controllers.filter { it[serial] !== c }.map { Waited.Closed },
             ).first()
         }
@@ -251,7 +285,7 @@ class AgentCaptures(
 
     /** Request [id] as [tool] may see it: not at or below its read baseline. */
     private suspend fun stored(c: NetworkController, tool: String, serial: String, id: Long): StoredExchange? =
-        if (id <= baseline(tool, serial)) null else c.storedExchange(id)
+        if (id <= baseline(tool, serial, c)) null else c.storedExchange(id)
 
     private fun row(s: StoredExchange, apps: Set<String>, mask: SecretMask): RequestRowDto {
         val e = s.exchange
@@ -409,9 +443,18 @@ class AgentCaptures(
         private const val MAX_URL_CHARS = 4_096
         private const val ROW_CHARS = 400
 
-        private fun cursorOf(seq: Long) = "s$seq"
+        /** A cursor: the controller's epoch and the seq the next page goes below. */
+        private fun cursorOf(epoch: Long, seq: Long) = "c$epoch.$seq"
 
-        private fun parseCursor(c: String): Long? = c.takeIf { it.startsWith("s") }?.substring(1)?.toLongOrNull()
+        private fun parseCursor(c: String): Pair<Long, Long>? {
+            if (!c.startsWith("c")) return null
+            val epoch = c.substring(1).substringBefore('.', "").toLongOrNull() ?: return null
+            val seq = c.substringAfter('.', "").toLongOrNull() ?: return null
+            return epoch to seq
+        }
+
+        /** Whether a waiter may see [e] yet: finished, or a flow that may stay open for long. */
+        private fun ready(e: Exchange) = e.timing.totalMs != null || e.kind in NetworkController.LIVE_KINDS
 
         private fun modeName(m: CaptureMode) = if (m == CaptureMode.All) "all" else "picked"
 

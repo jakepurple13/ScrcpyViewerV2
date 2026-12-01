@@ -373,8 +373,12 @@ class NetworkController(
         var bodyBytes = 0L
         var bodyDropped = false
 
-        /** True once [appended] carried this exchange. */
-        var announced = false
+        /** True once [appended] carried this exchange finished; nothing more is emitted for it. */
+        var finishSent = false
+
+        /** True for [EMIT_THROTTLE_MS] after an open flow's emit; [emitPending] then waits for the window's end. */
+        var throttled = false
+        var emitPending = false
 
         /** Strips this exchange's MQTT payloads once its bodies are dropped; reused across its later reports. */
         val mqtt by lazy { MqttStripper() }
@@ -539,9 +543,11 @@ class NetworkController(
     )
 
     /**
-     * Each stored exchange once, after the flush that stored it finished ([com.programmersbox.scrcpyviewer.capture.Timing.totalMs]
-     * set), or at once for a websocket or MQTT connection, which may stay open for the whole capture. Emitted on the
-     * controller's dispatcher; a slow collector loses the oldest, never blocks the flush.
+     * Stored exchanges as they change, for waiters: each once when it finishes
+     * ([com.programmersbox.scrcpyviewer.capture.Timing.totalMs] set), and an open [LIVE_KINDS] flow (websocket, MQTT,
+     * TCP, UDP, encrypted tunnel) also when it opens and on its updates, at most every [EMIT_THROTTLE_MS]. An exchange
+     * may come several times; collectors dedupe. Emitted on the controller's dispatcher; a slow collector loses the
+     * oldest, never blocks the flush.
      */
     val appended: SharedFlow<StoredExchange> = _appended.asSharedFlow()
 
@@ -550,6 +556,9 @@ class NetworkController(
 
     /** A copy of exchange [id] as stored, or null when it isn't. */
     suspend fun storedExchange(id: Long): StoredExchange? = withContext(home) { store[id]?.copyOut() }
+
+    /** The [StoredExchange.seq] the next stored exchange will get. */
+    suspend fun nextSeq(): Long = withContext(home) { nextSeq }
 
     /** The capture's state for an agent, read in one step on [home]. */
     suspend fun agentState(): AgentCaptureState = withContext(home) {
@@ -1133,15 +1142,37 @@ class NetworkController(
         announce(touched)
     }
 
-    /** Emits on [appended] each of [ids] still stored that is ready and wasn't emitted yet. */
+    /**
+     * Emits on [appended] each of [ids] still stored: once when it finishes, and while a [LIVE_KINDS] flow is open, on
+     * its updates at most every [EMIT_THROTTLE_MS] (the last update in a window goes out when the window ends). Does
+     * nothing while nobody listens.
+     */
     private fun announce(ids: Collection<Long>) {
+        if (_appended.subscriptionCount.value == 0) return
         for (id in ids) {
             val s = store[id] ?: continue
-            if (s.announced) continue
-            val e = s.exchange
-            if (e.timing.totalMs == null && e.kind != Kind.WebSocket && e.kind != Kind.Mqtt) continue
-            s.announced = true
-            _appended.tryEmit(s.copyOut())
+            if (s.finishSent) continue
+            if (s.exchange.timing.totalMs != null) {
+                s.finishSent = true
+                s.emitPending = false
+                _appended.tryEmit(s.copyOut())
+            } else if (s.exchange.kind in LIVE_KINDS) {
+                if (s.throttled) s.emitPending = true else emitThrottled(id, s)
+            }
+        }
+    }
+
+    /** Emits [s] now and holds its next update back for [EMIT_THROTTLE_MS]. */
+    private fun emitThrottled(id: Long, s: Stored) {
+        _appended.tryEmit(s.copyOut())
+        s.throttled = true
+        scope.launch {
+            delay(EMIT_THROTTLE_MS)
+            s.throttled = false
+            if (s.emitPending && !s.finishSent && store[id] === s) {
+                s.emitPending = false
+                emitThrottled(id, s)
+            }
         }
     }
 
@@ -1249,6 +1280,12 @@ class NetworkController(
 
         /** Exchanges [appended] keeps for a slow collector before dropping the oldest. */
         private const val APPENDED_BUFFER = 1_024
+
+        /** Shortest gap between two [appended] emits of one open flow. */
+        const val EMIT_THROTTLE_MS = 250L
+
+        /** Kinds that may stay open for long: [appended] carries them while open, not only once finished. */
+        val LIVE_KINDS: Set<Kind> = setOf(Kind.WebSocket, Kind.Mqtt, Kind.Tcp, Kind.Udp, Kind.Encrypted)
 
         /** The longest exchanges wait before the views show them. */
         const val FLUSH_MS = 100L
