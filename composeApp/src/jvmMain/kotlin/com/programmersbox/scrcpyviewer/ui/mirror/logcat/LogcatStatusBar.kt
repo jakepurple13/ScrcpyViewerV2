@@ -90,6 +90,7 @@ private val IconShape = RoundedCornerShape(8.dp)
 internal fun LogcatStatusBar(controller: LogcatController, motion: Boolean, compact: Boolean = false, glide: Boolean = motion) {
     val counts = controller.levelCounts
     val shown = counts.values.sum()
+    val wrap = LocalLogcatWrap.current
     Column(Modifier.fillMaxWidth()) {
         Fold(compact, vertical = true, glide) {
             LevelMix(counts, shown, motion, Modifier.fillMaxWidth(), height = 3.dp, rounded = false)
@@ -105,7 +106,7 @@ internal fun LogcatStatusBar(controller: LogcatController, motion: Boolean, comp
             Fold(!compact, vertical = false, glide) {
                 Row {
                     Spacer(Modifier.size(8.dp))
-                    StatusIcon(Icons.AutoMirrored.Filled.WrapText, "Soft wrap", controller.wrap, motion) { controller.wrap = !controller.wrap }
+                    StatusIcon(Icons.AutoMirrored.Filled.WrapText, "Soft wrap", wrap.wrap, motion) { wrap.toggle() }
                     Spacer(Modifier.size(8.dp))
                     StatusIcon(Icons.Filled.ViewHeadline, "Compact view", controller.compact, motion) { controller.compact = !controller.compact }
                 }
@@ -145,13 +146,14 @@ private fun Fold(shown: Boolean, vertical: Boolean, glide: Boolean, content: @Co
 /** ⋮ with Wrap lines and Compact view, each checked while on; it opens under the button, end-aligned. */
 @Composable
 private fun StatusMenu(controller: LogcatController, motion: Boolean) {
+    val wrap = LocalLogcatWrap.current
     var open by remember { mutableStateOf(false) }
     Box {
         StatusIcon(Icons.Filled.MoreVert, "More status options", checked = null, motion) { open = true }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            MenuToggle("Wrap lines", controller.wrap) {
+            MenuToggle("Wrap lines", wrap.wrap) {
                 open = false
-                controller.wrap = !controller.wrap
+                wrap.toggle()
             }
             MenuToggle("Compact view", controller.compact) {
                 open = false

@@ -102,6 +102,8 @@ data class Settings(
     val privacyPromptSeen: Boolean = false,
     /** Bug report files opened last (absolute paths), newest first, at most 10. */
     val recentBugReports: List<String> = emptyList(),
+    /** Soft wrap for log lines: shared by the live Logcat tab, a bug report's Logcat and its Kernel log. */
+    val logcatWrap: Boolean = false,
 )
 
 /** One AVD's launcher options. [lastBootMillis] is how long its last successful boot took (the progress estimate). */

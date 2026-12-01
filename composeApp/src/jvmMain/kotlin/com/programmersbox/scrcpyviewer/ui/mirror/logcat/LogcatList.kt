@@ -271,7 +271,7 @@ fun LogcatList(controller: LogcatController, sheetWidth: Dp, motion: Boolean, mo
         }
     }
     val mine = controller.mine
-    val wrap = controller.wrap
+    val wrap = LocalLogcatWrap.current.wrap
     val run = controller.run
     // The rows dim while an export runs. Derived: progress replaces the export state often, the list need not see it.
     val exporting by remember(controller) { derivedStateOf { controller.export is LogcatExport.Running } }
