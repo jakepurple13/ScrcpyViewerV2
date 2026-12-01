@@ -78,7 +78,8 @@ class FlowRouterTest {
         policy: UpstreamPolicy = UpstreamPolicy.AllowAll,
         serial: String = "R5CX",
         emulatorHostAccess: Boolean = false,
-    ) = FlowRouter(proxy(policy), serial = serial, emulatorHostAccess = emulatorHostAccess)
+        resolver: () -> InetAddress? = ::computerResolver,
+    ) = FlowRouter(proxy(policy), serial = serial, emulatorHostAccess = emulatorHostAccess, resolver = resolver)
 
     private fun header(
         dst: Destination,
@@ -389,19 +390,33 @@ class FlowRouterTest {
     }
 
     @Test
+    fun emulatorDnsAddressReachesOnlyTheResolversDnsPort() {
+        // The resolver may be this computer (systemd-resolved, dnsmasq, a VPN client): 10.0.2.3 must not become a
+        // way past the guard to its other services, with "Let emulator apps reach this computer" off.
+        val (port, accepted) = server(::echo)
+        val r = router(policy = UpstreamPolicy.ThisComputer, serial = "emulator-5554", emulatorHostAccess = false, resolver = { loopback })
+        assertEquals(RelayAck.Refused, open(r, header(dst(port, ip = "10.0.2.3"))).second)
+        Thread.sleep(100)
+        assertEquals(0, accepted.get(), "nothing reached this computer")
+    }
+
+    @Test
     fun emulatorAddressesAreMappedOnlyForEmulators() {
         val resolver = InetAddress.getByName("192.0.2.53")
         val hostLoopback = InetAddress.getByName("10.0.2.2")
         val emulatorDns = InetAddress.getByName("10.0.2.3")
         val loop = InetAddress.getByName("127.0.0.1")
-        assertEquals(EmulatorMapping.To(loop), emulatorMapping("emulator-5554", true, hostLoopback) { resolver })
-        assertEquals(EmulatorMapping.Blocked, emulatorMapping("emulator-5554", false, hostLoopback) { resolver })
-        // The emulator's DNS always goes to this computer's resolver.
-        assertEquals(EmulatorMapping.To(resolver), emulatorMapping("emulator-5554", false, emulatorDns) { resolver })
-        assertEquals(EmulatorMapping.To(resolver), emulatorMapping("emulator-5554", true, emulatorDns) { resolver })
+        assertEquals(EmulatorMapping.To(loop), emulatorMapping("emulator-5554", true, hostLoopback, 8080) { resolver })
+        assertEquals(EmulatorMapping.Blocked, emulatorMapping("emulator-5554", false, hostLoopback, 8080) { resolver })
+        // The emulator's DNS (port 53 only) always goes to this computer's resolver.
+        assertEquals(EmulatorMapping.To(resolver), emulatorMapping("emulator-5554", false, emulatorDns, 53) { resolver })
+        assertEquals(EmulatorMapping.To(resolver), emulatorMapping("emulator-5554", true, emulatorDns, 53) { resolver })
+        // Any other port of it is refused, setting on or off: the resolver may be on this computer.
+        assertEquals(EmulatorMapping.Blocked, emulatorMapping("emulator-5554", false, emulatorDns, 22) { resolver })
+        assertEquals(EmulatorMapping.Blocked, emulatorMapping("emulator-5554", true, emulatorDns, 5037) { resolver })
         // A phone's 10.0.2.x is just an address on its network.
-        assertEquals(EmulatorMapping.None, emulatorMapping("R5CX", true, hostLoopback) { resolver })
-        assertEquals(EmulatorMapping.None, emulatorMapping("R5CX", true, emulatorDns) { resolver })
-        assertEquals(EmulatorMapping.None, emulatorMapping("emulator-5554", true, InetAddress.getByName("10.0.2.15")) { resolver })
+        assertEquals(EmulatorMapping.None, emulatorMapping("R5CX", true, hostLoopback, 8080) { resolver })
+        assertEquals(EmulatorMapping.None, emulatorMapping("R5CX", true, emulatorDns, 53) { resolver })
+        assertEquals(EmulatorMapping.None, emulatorMapping("emulator-5554", true, InetAddress.getByName("10.0.2.15"), 53) { resolver })
     }
 }

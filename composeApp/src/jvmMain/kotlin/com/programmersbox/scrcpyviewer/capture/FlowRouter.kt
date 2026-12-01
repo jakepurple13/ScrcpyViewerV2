@@ -36,7 +36,7 @@ import java.util.concurrent.RejectedExecutionException
  *
  * The header's name (fake-IP name or SNI) is what a flow is shown as and what TLS is verified against. On emulator
  * [serial]s the emulator's special addresses are mapped ([emulatorMapping]): `10.0.2.2` to this computer only with
- * [emulatorHostAccess], `10.0.2.3` to this computer's resolver ([resolver]).
+ * [emulatorHostAccess], `10.0.2.3` port 53 to this computer's resolver ([resolver]); its other ports are refused.
  */
 internal class FlowRouter(
     private val proxy: CaptureProxy,
@@ -63,18 +63,24 @@ internal class FlowRouter(
 
     private fun serve(header: RelayHeaderV3, socket: Socket) {
         var upstreamRaw: Socket? = null
+        // Exactly one ack per header, on every path: a failure before it still answers Other.
+        var acked = false
+        fun ack(out: CountingOutputStream, a: RelayAck) {
+            acked = true
+            writeRelayAck(out, a)
+        }
         try {
             runCatching { socket.tcpNoDelay = true }
             val out = CountingOutputStream(socket.getOutputStream())
             val dst = header.dst
-            if (header.proto != Proto.TCP || dst == null) return writeRelayAck(out, RelayAck.Other)
+            if (header.proto != Proto.TCP || dst == null) return ack(out, RelayAck.Other)
             val name = dst.name ?: dst.ip!!.hostAddress
             val start = System.nanoTime()
             var target: Target? = null
             val connected = try {
                 proxy.openRaw(targetFor(dst, name).also { target = it })
             } catch (e: IOException) {
-                writeRelayAck(out, ackFor(e))
+                ack(out, ackFor(e))
                 proxy.newRecorder(header.uid, "TCP", "tcp://${authority(name, dst.port, -1)}", name, Kind.Tcp, header.reason)
                     .finish(proxy.connectFailure(e))
                 return
@@ -82,7 +88,7 @@ internal class FlowRouter(
             upstreamRaw = connected
             val connectTarget = target!!
             val connectMs = (System.nanoTime() - start) / 1_000_000
-            writeRelayAck(out, RelayAck.Ok)
+            ack(out, RelayAck.Ok)
 
             val input = BufferedInputStream(socket.getInputStream())
             val sniffed = sniffFlow(socket, input)
@@ -91,7 +97,7 @@ internal class FlowRouter(
             when (sniffed.kind) {
                 Sniffed.Tls -> tls(header, socket, appIn, out, connectTarget, connected, connectMs)
                 Sniffed.Http -> {
-                    socket.soTimeout = proxy.timeouts.handshakeMs
+                    socket.soTimeout = proxy.timeouts.keepAliveIdleMs
                     HttpSession(proxy, header.uid, socket, appIn, out, connectTarget, header.reason, plain()).run(null)
                 }
                 Sniffed.Mqtt -> mqtt.relay(flow(header, socket, appIn, out, plain(), connectTarget, tls = false))
@@ -99,6 +105,7 @@ internal class FlowRouter(
             }
         } catch (_: Exception) {
             // The flow ends; any open exchange has already recorded why.
+            if (!acked) runCatching { writeRelayAck(socket.getOutputStream(), RelayAck.Other) }
         } finally {
             upstreamRaw?.let(proxy::release)
             proxy.release(socket)
@@ -113,7 +120,7 @@ internal class FlowRouter(
     /** Where [dst] is connected: its address (mapped on emulators), or its name resolved by [CaptureProxy.openRaw]. */
     private fun targetFor(dst: Destination, name: String): Target {
         val ip = dst.ip ?: return Target(name, dst.port, tls = false, sni = null)
-        return when (val m = emulatorMapping(serial, emulatorHostAccess, ip, resolver)) {
+        return when (val m = emulatorMapping(serial, emulatorHostAccess, ip, dst.port, resolver)) {
             EmulatorMapping.None -> Target(name, dst.port, tls = false, sni = null, address = ip)
             EmulatorMapping.Blocked -> throw UpstreamBlockedException()
             EmulatorMapping.NoResolver -> throw UnknownHostException("No DNS server found on this computer")
@@ -209,7 +216,7 @@ internal class FlowRouter(
             }
             when (sniffed.kind) {
                 Sniffed.Http -> {
-                    tlsSocket.soTimeout = proxy.timeouts.handshakeMs
+                    tlsSocket.soTimeout = proxy.timeouts.keepAliveIdleMs
                     HttpSession(proxy, uid, tlsSocket, plainIn, plainOut, tlsTarget, header.reason, upstream).run(null)
                 }
                 Sniffed.Mqtt -> mqtt.relay(flow(header, tlsSocket, plainIn, plainOut, upstream, tlsTarget, tls = true))
@@ -234,29 +241,38 @@ internal sealed interface EmulatorMapping {
     /** Not special (or not an emulator): connect as it is. */
     data object None : EmulatorMapping
 
-    /** `10.0.2.2` without "Let emulator apps reach this computer": refused like any address on this computer. */
+    /**
+     * `10.0.2.2` without "Let emulator apps reach this computer", or `10.0.2.3` on a port other than 53: refused like
+     * any address on this computer.
+     */
     data object Blocked : EmulatorMapping
 
     /** `10.0.2.3` with no DNS server found on this computer. */
     data object NoResolver : EmulatorMapping
 
-    /** Connect to [address] instead, past the upstream guard. */
+    /** Connect to [address] instead, past the upstream guard (only this mapped address and port are exempt). */
     data class To(val address: InetAddress) : EmulatorMapping
 }
 
 private val EmulatorHost: InetAddress = InetAddress.getByAddress(byteArrayOf(10, 0, 2, 2))
 private val EmulatorDns: InetAddress = InetAddress.getByAddress(byteArrayOf(10, 0, 2, 3))
 private val Loopback: InetAddress = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+private const val DnsPort = 53
 
 /**
- * Maps [address] for an emulator [serial] (`emulator-*`): inside the emulator `10.0.2.2` is this computer's loopback
- * (allowed only with [hostAccess]) and `10.0.2.3` its DNS ([resolver], always). Other serials: [EmulatorMapping.None].
+ * Maps [address]:[port] for an emulator [serial] (`emulator-*`): inside the emulator `10.0.2.2` is this computer's
+ * loopback (allowed only with [hostAccess]) and `10.0.2.3` its DNS. Only port 53 of `10.0.2.3` goes to [resolver] (always),
+ * as the emulator itself does: the resolver is often on this computer (systemd-resolved, dnsmasq, VPN clients), so
+ * any other port would reach this computer's services past the guard. Other serials: [EmulatorMapping.None].
  */
-internal fun emulatorMapping(serial: String, hostAccess: Boolean, address: InetAddress, resolver: () -> InetAddress?): EmulatorMapping {
+internal fun emulatorMapping(serial: String, hostAccess: Boolean, address: InetAddress, port: Int, resolver: () -> InetAddress?): EmulatorMapping {
     if (!serial.startsWith("emulator-")) return EmulatorMapping.None
     return when (address) {
         EmulatorHost -> if (hostAccess) EmulatorMapping.To(Loopback) else EmulatorMapping.Blocked
-        EmulatorDns -> resolver()?.let { EmulatorMapping.To(it) } ?: EmulatorMapping.NoResolver
+        EmulatorDns -> when {
+            port != DnsPort -> EmulatorMapping.Blocked
+            else -> resolver()?.let { EmulatorMapping.To(it) } ?: EmulatorMapping.NoResolver
+        }
         else -> EmulatorMapping.None
     }
 }
