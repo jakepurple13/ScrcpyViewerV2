@@ -79,6 +79,7 @@ import kotlin.test.fail
  *
  * Needs the probe app (`com.ftspike.probe`, `-PprobeDir=DIR` holding `probe1.apk`, whose `http` mode takes
  * `--es auth <value>` and sends it as `Authorization`) and the phone on the internet (it fetches http://example.com/).
+ * The probe is a maintainer's test app and is not in this repo: FullTunnelDeviceTest's probe with that one header added.
  * Skips without a device or the probe. Installs the bundled companion only when the phone's isn't current. Run with
  * `./gradlew :composeApp:jvmTest -PdeviceTests --tests '*AgentEndToEndTest' -PdeviceSerials=SERIAL -PprobeDir=DIR`.
  */
@@ -171,7 +172,7 @@ class AgentEndToEndTest {
             shell("am start -n $PROBE/com.ftspike.probe.ProbeActivity --es mode http --es run $run --es url http://example.com/$run --es auth 'Bearer $SECRET'")
             val result = waitFor(30_000) { shell("logcat -d -s Probe:I").lines().firstOrNull { "RESULT $run http" in it } }
             println("probe: $result")
-            assertTrue(result != null && "PASS HTTP" in result, "the probe's request: $result")
+            assertTrue(result != null && "PASS HTTP" in result, "the probe's request to example.com (is the phone online?): $result")
             val waited = waiting.await().ok().obj
             println("wait_for_request: $waited")
             assertFalse(waited["timedOut"]!!.jsonPrimitive.boolean, "wait_for_request timed out: $waited")

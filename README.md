@@ -185,8 +185,9 @@ the running app.
 - **Turn it on:** Settings › AI › **Let AI agents use network captures**. It is off until you turn it on. The status
   line under the switch says where it listens (`127.0.0.1:47321` by default) and how many tools are connected. Agents
   can only reach it while Scrcpy Vwr is running.
-- **Add it to a tool:** **Add to an AI tool…** writes the server's address and access key into the tool's own user
-  settings. Each tool shows **Added**, **Update** (its settings have an old port or key) or **Not added**, and
+- **Add it to a tool:** **Add to an AI tool…** lists the tools. Tools found on this computer start checked, the
+  others unchecked; only the checked ones get the server's address and access key in their own user settings, and
+  nothing is written for the rest. Each tool shows **Added**, **Update** (its settings have an old port or key) or **Not added**, and
   **Remove** takes the entry out again. Only the `scrcpy-vwr` entry changes; everything else in the file stays as it
   was, and the first change saves a copy next to it as `.bak`. The files are:
   - Claude Code: `~/.claude.json`
@@ -201,10 +202,15 @@ the running app.
   - **Start, stop and pick apps:** **Off** (agents only read), **Ask me** (the default: the first time a tool wants
     control, the mirror window asks you; **Allow** lasts until you close the window or press Stop, **Don't allow** keeps it from
     asking again for a minute) or **Allow** (no question).
-  - **Watch every app (All apps)** (off by default): lets an agent switch the capture to the whole phone. Under Ask me you still
-    confirm it; under Allow it switches without asking, for hands-off test runs.
-  - **Clear and save captures** (on by default): lets an agent clear rows and save a HAR file to Downloads. An agent only ever clears
-    the rows of the apps it watches, never yours.
+  - **Watch every app (All apps)** (off by default): lets an agent switch the capture to the whole phone. Under Ask me
+    you confirm it. An agent that has no control yet and asks for All apps gets one prompt, not two: allowing it
+    gives control and the whole phone together.
+    Under Allow it switches without asking, for hands-off test runs.
+  - **Clear and save captures** (on by default): lets an agent clear its list and save a HAR file to Downloads.
+    Clearing only hides rows from that agent; your Network tab keeps them.
+
+  Letting go is always allowed, even with control Off or right after you pressed Don't allow: an agent can always
+  stop, drop apps from its list or switch back to Picked apps, and **Take back** always works.
 
   An agent's apps are its own list. Your windows, filters and picked apps never change. The Network tab shows
   "Claude Code is watching: shop ×", and × removes that app. When the agent stops, only its apps go; the capture
@@ -224,7 +230,8 @@ the running app.
   - **Largest body an agent reads:** 16, 64 (default) or 256 KB per body. Longer bodies are cut with a note.
   - The activity list stays in memory and is gone when you quit. Nothing is sent anywhere: agents read from the app on
     your computer, and what they do with it is up to the tool you use.
-- **Port:** 47321 by default; change it in Settings › AI (1024 to 65535). **Use a free port if this one is taken** (on
+- **Port:** 47321 by default; change it in Settings › AI (1024 to 65535) and press **Apply**, which restarts the
+  server. **Use a free port if this one is taken** (on
   by default) starts on another port when another app holds this one, and the status line says which. Tools set up
   for the old port then show **Update**: press it so they get the new address. With the switch off, agent access
   stays off until you pick a free port.
@@ -399,7 +406,7 @@ Packaging also needs Node.js (24 in CI): the Nucleus plugin builds the installer
 # Real-device tests (needs attached devices)
 ./gradlew :composeApp:jvmTest -PdeviceTests -PdeviceSerials=<serial1,serial2>
 
-# AI agent access end to end on one phone (needs the test probe app; see AgentEndToEndTest)
+# AI agent access end to end on one phone (maintainers: needs a probe app that is not in this repo; see AgentEndToEndTest)
 ./gradlew :composeApp:jvmTest -PdeviceTests --tests '*AgentEndToEndTest' -PdeviceSerials=<serial> -PprobeDir=<dir>
 
 # Frame-time benchmarks (*PerfTest, several minutes)

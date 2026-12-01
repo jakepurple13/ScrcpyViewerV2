@@ -397,6 +397,30 @@ class AgentToolsTest {
     }
 
     @Test
+    fun stopCaptureReportsTheStatusAfterTheStop(): Unit = runBlocking {
+        settings = settings.copy(control = AgentControl.Allow)
+        openWindow()
+        val client = connect(startServer(), "claude-code")
+        client.call("start_capture", "serial" to "serial", "apps" to listOf("com.a")).ok()
+        until { controller.session is com.programmersbox.scrcpyviewer.capture.SessionState.Watching }
+        val stopped = client.call("stop_capture", "serial" to "serial").ok().obj
+        assertTrue("Capture stops" in stopped["message"]!!.jsonPrimitive.content, stopped.toString())
+        assertEquals("idle", stopped["status"]!!.jsonObject["state"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun stopCaptureSaysStoppingWhileThePhoneHasNotStoppedYet(): Unit = runBlocking {
+        settings = settings.copy(control = AgentControl.Allow)
+        openWindow()
+        val client = connect(startServer(), "claude-code")
+        client.call("start_capture", "serial" to "serial", "apps" to listOf("com.a")).ok()
+        until { controller.session is com.programmersbox.scrcpyviewer.capture.SessionState.Watching }
+        capture.hangStop = true
+        val stopped = client.call("stop_capture", "serial" to "serial").ok().obj
+        assertEquals("stopping", stopped["status"]!!.jsonObject["state"]!!.jsonPrimitive.content)
+    }
+
+    @Test
     fun noMirrorWindowAnswersWithWhatTheUserMustDo(): Unit = runBlocking {
         settings = settings.copy(control = AgentControl.Allow)
         val client = connect(startServer(), "claude-code")

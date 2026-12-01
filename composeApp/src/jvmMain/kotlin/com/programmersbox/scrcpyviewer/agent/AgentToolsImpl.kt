@@ -328,12 +328,11 @@ class AgentToolsImpl(
                 val c = registry.controller(serial) ?: return@tool missing(serial)
                 c.removeAgent(tool)
                 val st = c.agentState()
-                val rest = if (st.watched.isNotEmpty() || st.holdingAll.isNotEmpty() || st.userStarted) {
-                    " Capture keeps running for the user or other tools."
-                } else {
-                    " Capture stops: nothing else watches."
-                }
-                control("You no longer watch any app on $serial.$rest", tool, serial, "$serial · stopped")
+                val stops = st.watched.isEmpty() && st.holdingAll.isEmpty() && !st.userStarted
+                val rest = if (stops) " Capture stops: nothing else watches." else " Capture keeps running for the user or other tools."
+                // The reply's status shows the capture after the stop, not the moment before it.
+                if (stops) settleStop(c)
+                control("You no longer watch any app on $serial.$rest", tool, serial, "$serial · stopped", stopping = stops)
             }
             tool(
                 "set_apps",
@@ -524,9 +523,20 @@ class AgentToolsImpl(
         else -> null
     }
 
-    private suspend fun control(message: String, tool: String, serial: String, summary: String): Reply {
+    /** [stopping]: the capture is stopping, so a status still running says "stopping" (the stop didn't settle yet). */
+    private suspend fun control(message: String, tool: String, serial: String, summary: String, stopping: Boolean = false): Reply {
         val status = (captures.captureStatus(tool, serial) as? AgentResult.Ok)?.value
+            ?.let { if (stopping && (it.state == "watching" || it.state == "starting")) it.copy(state = "stopping") else it }
         return ok(ControlDto(message, status), summary)
+    }
+
+    /** Waits up to [STOP_SETTLE_MS] (and at most [settleMs]) for a stopping capture to leave Watching and Starting. */
+    private suspend fun settleStop(c: NetworkController) {
+        withTimeoutOrNull(minOf(settleMs, STOP_SETTLE_MS)) {
+            while (c.agentState().let { it.starting || it.session is SessionState.Watching || it.session is SessionState.Starting }) {
+                delay(SETTLE_POLL_MS)
+            }
+        }
     }
 
     private fun missing(serial: String): Reply {
@@ -571,6 +581,9 @@ class AgentToolsImpl(
         )
 
         const val SETTLE_MS = 5_000L
+
+        /** How long stop_capture waits for the capture to stop before answering "stopping". */
+        const val STOP_SETTLE_MS = 2_000L
 
         /** Most apps one control call may name, and most in one tool's watch list. */
         const val MAX_APPS = 20
