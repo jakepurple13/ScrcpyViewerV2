@@ -46,7 +46,7 @@ class AgentConfigInstaller(
         val file = configFile(tool)
         val original = read(file)
         val text = original ?: ""
-        val updated = edit(file) { format(tool).upsert(text, url, bearer(key)) }
+        val updated = edit(file) { keepingBom(text) { format(tool).upsert(it, url, bearer(key)) } }
         // Never write text that doesn't read back as the entry we meant.
         val check = runCatching { format(tool).read(updated) }.getOrNull()
         check(check != null && check.url == url && check.auth == bearer(key)) { "Couldn't update ${file.fileName}. It wasn't changed." }
@@ -58,7 +58,7 @@ class AgentConfigInstaller(
     override fun remove(tool: AiTool): Result<Unit> = runCatching {
         val file = configFile(tool)
         val text = read(file) ?: return@runCatching
-        val updated = edit(file) { format(tool).remove(text) }
+        val updated = edit(file) { keepingBom(text) { format(tool).remove(it) } }
         if (updated != text) write(file, updated, text, ownerOnly = false)
     }
 
@@ -76,6 +76,13 @@ class AgentConfigInstaller(
     private fun bearer(key: String) = "Bearer $key"
 
     private fun read(file: Path): String? = if (Files.isRegularFile(file)) Files.readString(file) else null
+
+    /**
+     * [change] on [text] without its leading UTF-8 BOM, which goes back in front of the result: an edit at the very
+     * start (our table first in the file, or a file that is only a BOM) never drops or moves it.
+     */
+    private inline fun keepingBom(text: String, change: (String) -> String): String =
+        if (text.startsWith(BOM)) BOM + change(text.substring(1)) else change(text)
 
     private inline fun edit(file: Path, change: () -> String): String = try {
         change()
@@ -134,6 +141,8 @@ class AgentConfigInstaller(
     companion object {
         /** The server's name in every tool's settings. */
         const val ENTRY = "scrcpy-vwr"
+
+        private const val BOM = "﻿"
     }
 }
 
