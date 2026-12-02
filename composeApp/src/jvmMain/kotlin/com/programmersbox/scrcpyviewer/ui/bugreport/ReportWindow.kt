@@ -55,13 +55,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -80,18 +80,31 @@ import com.programmersbox.scrcpyviewer.bugreport.RawTarget
 import com.programmersbox.scrcpyviewer.bugreport.ReportLog
 import com.programmersbox.scrcpyviewer.bugreport.ReportSection
 import com.programmersbox.scrcpyviewer.bugreport.ReportSource
-import com.programmersbox.scrcpyviewer.bugreport.sections.CrashSource
 import com.programmersbox.scrcpyviewer.bugreport.sections.AppInfo
 import com.programmersbox.scrcpyviewer.bugreport.sections.BatteryData
+import com.programmersbox.scrcpyviewer.bugreport.sections.CrashSource
 import com.programmersbox.scrcpyviewer.bugreport.sections.HeatData
 import com.programmersbox.scrcpyviewer.bugreport.sections.KeptAwakeData
+import com.programmersbox.scrcpyviewer.bugreport.sections.KernelLog
 import com.programmersbox.scrcpyviewer.bugreport.sections.MemoryData
 import com.programmersbox.scrcpyviewer.bugreport.sections.NetworkData
 import com.programmersbox.scrcpyviewer.bugreport.sections.Overview
+import com.programmersbox.scrcpyviewer.bugreport.sections.ReportEntry
+import com.programmersbox.scrcpyviewer.bugreport.sections.ReportHealth
 import com.programmersbox.scrcpyviewer.bugreport.sections.StorageData
+import com.programmersbox.scrcpyviewer.bugreport.sections.RunningData
+import com.programmersbox.scrcpyviewer.bugreport.sections.CpuData
+import com.programmersbox.scrcpyviewer.bugreport.sections.GraphicsData
+import com.programmersbox.scrcpyviewer.bugreport.sections.PowerData
+import com.programmersbox.scrcpyviewer.bugreport.sections.RadiosData
+import com.programmersbox.scrcpyviewer.bugreport.sections.SetupData
+import com.programmersbox.scrcpyviewer.bugreport.sections.TraceData
+import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineData
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.AllServicesScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.AppsScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.BatteryScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.CrashesScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.isProtoSource
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.FilesScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.HeatScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.KeptAwakeScreen
@@ -100,10 +113,19 @@ import com.programmersbox.scrcpyviewer.ui.bugreport.sections.MemoryScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.NetworkScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.OverviewScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PropertiesScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ReportHealthScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ReportInfo
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.StorageScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.RunningScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.CpuScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.GraphicsScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PowerScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.RadiosScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.SetupScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PerfettoSite
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TimelineScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.crashCopyText
-import kotlinx.coroutines.CancellationException
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedAccelerate
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
@@ -112,6 +134,7 @@ import com.programmersbox.scrcpyviewer.ui.common.OpenPlatform
 import com.programmersbox.scrcpyviewer.ui.common.rememberCopyAction
 import com.programmersbox.scrcpyviewer.ui.common.rememberCopyActionWithMessage
 import com.programmersbox.scrcpyviewer.ui.common.revealInFolder
+import com.programmersbox.scrcpyviewer.ui.common.openWebUrl
 import com.programmersbox.scrcpyviewer.ui.common.revealLabel
 import com.programmersbox.scrcpyviewer.ui.common.systemReducesMotion
 import com.programmersbox.scrcpyviewer.ui.navigation.SHARED_AXIS_ENTER_DELAY_MILLIS
@@ -119,12 +142,15 @@ import com.programmersbox.scrcpyviewer.ui.navigation.SHARED_AXIS_ENTER_MILLIS
 import com.programmersbox.scrcpyviewer.ui.navigation.SHARED_AXIS_EXIT_MILLIS
 import com.programmersbox.scrcpyviewer.ui.theme.AppTheme
 import com.programmersbox.scrcpyviewer.ui.window.AppWindow
+import com.programmersbox.scrcpyviewer.ui.window.ScreenGeometry
 import com.programmersbox.scrcpyviewer.ui.window.bringToFront
 import com.programmersbox.scrcpyviewer.ui.window.launch.fadeWindow
 import com.programmersbox.scrcpyviewer.ui.window.launch.setWindowAlpha
 import dev.nucleusframework.application.LocalNucleusApplicationScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
+import java.awt.Rectangle
 import java.io.IOException
 import java.nio.file.Files
 import java.time.LocalDateTime
@@ -137,13 +163,6 @@ val ReportWindowSize = DpSize(1000.dp, 700.dp)
 
 /** The smallest a report window can be dragged to. */
 val ReportWindowMinSize = DpSize(360.dp, 400.dp)
-
-/** Where the first report window opens; each next one is [ReportWindowStep] further down and right. */
-private val ReportWindowOrigin = 120.dp
-private val ReportWindowStep = 32.dp
-
-/** The cascade starts again from the origin after this many steps, so windows stay on screen. */
-private const val ReportWindowCascadeSteps = 10
 
 /**
  * "Bug report · <device> · <MMM d, HH:mm>" (month names in [locale], the system's, as other titles); while the report
@@ -161,8 +180,9 @@ fun reportTitle(
 }
 
 /**
- * One report's window, 1000 × 700 at [offsetIndex] cascade steps (wrapping after 10) from the first, at least
- * 360 × 400 ([OpenReport.cascade] is the step). It fades in as it opens
+ * One report's window, 1000 × 700 (less on a smaller screen), at least 360 × 400. It opens on the screen of [opener]
+ * (the window it was opened from), centered on it, [offsetIndex] cascade steps (wrapping after 10) down and right,
+ * kept inside that screen ([OpenReport.cascade] is the step; see [reportWindowBounds]). It fades in as it opens
  * and out as it closes ([onClose] then removes it). The title bar has the pin for always on top; a second open of the
  * same report ([BugReportWindows.focusRequests]) brings it forward and flashes its outline. Its [ReportViewModel]
  * lives as long as the window and closes the report's files with it.
@@ -174,6 +194,8 @@ fun ReportWindow(
     theme: AppTheme,
     windows: BugReportWindows = koinInject(),
     cacheDir: BugReportCacheDir = koinInject(),
+    screenGeometry: ScreenGeometry = koinInject(),
+    opener: () -> Rectangle? = { null },
     onClose: () -> Unit,
 ) {
     val motion = remember { !systemReducesMotion() }
@@ -188,9 +210,16 @@ fun ReportWindow(
         windows.reportLoaded(report.zip, LoadedReport(ready.overview.deviceName, ready.file.mainName, ready.file.mainPath, ready.file.sections))
     }
     val title = reportTitle(ready?.overview?.deviceName, ready?.file?.header?.takenAt, report.zip.fileName.toString())
-    val offset = ReportWindowOrigin + ReportWindowStep * (offsetIndex % ReportWindowCascadeSteps)
-    // Fresh each time it opens: nothing about size or position is saved.
-    val windowState = rememberWindowState(size = ReportWindowSize, position = WindowPosition(offset, offset))
+    // Fresh each time it opens: nothing about size or position is saved. On the opener's screen, not the main one's.
+    val start = remember {
+        val from = opener()
+        val screen = reportWindowScreen(from, screenGeometry.screens())
+        reportWindowBounds(screen, from, ReportWindowSize.width.value.toInt(), ReportWindowSize.height.value.toInt(), offsetIndex)
+    }
+    val windowState = rememberWindowState(
+        size = DpSize(start.width.dp, start.height.dp),
+        position = WindowPosition(start.x.dp, start.y.dp),
+    )
     // Hidden until it is see-through, so the fade-in starts from nothing.
     var shown by remember { mutableStateOf(!motion) }
     var closing by remember { mutableStateOf(false) }
@@ -278,6 +307,10 @@ private fun ReportWindowBody(report: OpenReport, vm: ReportViewModel, state: Rep
     val ready = state as? ReportState.Ready
     val counts by vm.searchCounts.collectAsState()
     val parsing by vm.parsing.collectAsState()
+    val health by vm.health.collectAsState()
+    // Parsed as the window opens, for the All services badge: the index is in memory already, so it is quick.
+    val services by remember(vm) { vm.section(ReportSection.Services) }.collectAsState()
+    val servicesCount = ((services as? SectionState.Ready<*>)?.data as? List<*>)?.size ?: 0
     val badges by vm.badges.collectAsState()
     val copy = rememberCopyAction()
     val platform = remember { OpenPlatform.current() }
@@ -300,6 +333,8 @@ private fun ReportWindowBody(report: OpenReport, vm: ReportViewModel, state: Rep
         onEnter = { ReportSection.entries.firstOrNull { (counts[it] ?: 0) > 0 }?.let { vm.go(it) } },
         menu = menu,
         parsing = parsing,
+        health = health,
+        servicesCount = servicesCount,
     ) { section ->
         when (state) {
             ReportState.Loading -> Loading("Opening report…")
@@ -323,9 +358,23 @@ private fun ReadySection(
     val copyWithMessage = rememberCopyActionWithMessage()
     val scope = rememberCoroutineScope()
     val snackbar = LocalSnackbarHostState.current
+    // Copies the zip entry out and shows it in Finder (Files, All services, Trace).
+    val reveal: (String) -> Unit = { name ->
+        scope.launch {
+            val shown = try {
+                revealInFolder(vm.extract(name))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                false
+            }
+            if (!shown) snackbar?.showSnackbar("Couldn't show ${name.substringAfterLast('/')}")
+        }
+    }
     when (section) {
         ReportSection.Overview -> {
             val memory by remember { vm.section(ReportSection.Memory) }.collectAsState()
+            val health by vm.health.collectAsState()
             val info = remember(report.zip, state.file) {
                 ReportInfo(
                     state.file.header.takenAt,
@@ -337,39 +386,152 @@ private fun ReadySection(
                 state.overview, info, state.crashes,
                 memoryKills = ((memory as? SectionState.Ready<*>)?.data as? MemoryData)?.kills?.size,
                 memoryLoading = memory is SectionState.Loading,
+                missing = health?.problems ?: 0,
                 onGo = { vm.go(it) },
                 onCrashes = vm::goCrashes,
+                onOpenHealth = { vm.go(ReportSection.Health) },
             )
         }
-        ReportSection.Crashes -> CrashesScreen(
-            state.crashes, vm.search,
-            filter = vm.crashFilter, onFilter = { vm.crashFilter = it },
-            grouping = vm.crashGrouping, onGrouping = { vm.crashGrouping = it },
-            onCopy = { copy(crashCopyText(it)) },
-            onShowInLogcat = { vm.go(ReportSection.Logcat, "is:crash") },
-            onOpen = { e ->
-                when (val s = e.source) {
-                    is CrashSource.MainText -> windows.openRaw(report.zip, state.file.mainName, RawTarget.Byte(s.byteOffset))
-                    is CrashSource.ZipEntry -> windows.openRaw(report.zip, s.name, RawTarget.Top)
-                }
-            },
-        )
+        ReportSection.Health -> {
+            val sectionState by remember(section) { vm.section(section) }.collectAsState()
+            if (sectionState is SectionState.Loading) {
+                SectionPlaceholder(section, sectionState)
+            } else {
+                ReportHealthScreen((sectionState as? SectionState.Ready<*>)?.data as? ReportHealth)
+            }
+        }
+        ReportSection.Timeline -> {
+            val sectionState by remember(section) { vm.section(section) }.collectAsState()
+            if (sectionState is SectionState.Loading) {
+                SectionPlaceholder(section, sectionState)
+            } else {
+                TimelineScreen(
+                    (sectionState as? SectionState.Ready<*>)?.data as? TimelineData, vm.search,
+                    onOpenCrash = vm::goCrash,
+                )
+            }
+        }
+        ReportSection.Running -> {
+            val sectionState by remember(section) { vm.section(section) }.collectAsState()
+            if (sectionState is SectionState.Loading) {
+                SectionPlaceholder(section, sectionState)
+            } else {
+                RunningScreen((sectionState as? SectionState.Ready<*>)?.data as? RunningData)
+            }
+        }
+        ReportSection.Cpu -> {
+            val sectionState by remember(section) { vm.section(section) }.collectAsState()
+            if (sectionState is SectionState.Loading) {
+                SectionPlaceholder(section, sectionState)
+            } else {
+                CpuScreen((sectionState as? SectionState.Ready<*>)?.data as? CpuData)
+            }
+        }
+        ReportSection.Graphics -> {
+            val sectionState by remember(section) { vm.section(section) }.collectAsState()
+            if (sectionState is SectionState.Loading) {
+                SectionPlaceholder(section, sectionState)
+            } else {
+                GraphicsScreen((sectionState as? SectionState.Ready<*>)?.data as? GraphicsData)
+            }
+        }
+        ReportSection.Power -> {
+            val sectionState by remember(section) { vm.section(section) }.collectAsState()
+            if (sectionState is SectionState.Loading) {
+                SectionPlaceholder(section, sectionState)
+            } else {
+                PowerScreen((sectionState as? SectionState.Ready<*>)?.data as? PowerData)
+            }
+        }
+        ReportSection.Radios -> {
+            val sectionState by remember(section) { vm.section(section) }.collectAsState()
+            if (sectionState is SectionState.Loading) {
+                SectionPlaceholder(section, sectionState)
+            } else {
+                RadiosScreen(
+                    (sectionState as? SectionState.Ready<*>)?.data as? RadiosData,
+                    showPrivate = vm.showPrivate, onShowPrivate = { vm.showPrivate = it },
+                )
+            }
+        }
+        ReportSection.Setup -> {
+            val sectionState by remember(section) { vm.section(section) }.collectAsState()
+            if (sectionState is SectionState.Loading) {
+                SectionPlaceholder(section, sectionState)
+            } else {
+                SetupScreen((sectionState as? SectionState.Ready<*>)?.data as? SetupData)
+            }
+        }
+        ReportSection.Trace -> {
+            val sectionState by remember(section) { vm.section(section) }.collectAsState()
+            val perfetto by vm.perfettoState.collectAsState()
+            val active by vm.perfettoTrace.collectAsState()
+            if (sectionState is SectionState.Loading) {
+                SectionPlaceholder(section, sectionState)
+            } else {
+                TraceScreen(
+                    (sectionState as? SectionState.Ready<*>)?.data as? TraceData, perfetto,
+                    onOpen = vm::openInPerfetto,
+                    onReveal = { reveal(it.entry) },
+                    // Port busy: the trace is already copied out, at [path].
+                    onRevealPath = { path ->
+                        if (!revealInFolder(path)) scope.launch { snackbar?.showSnackbar("Couldn't show ${path.fileName}") }
+                    },
+                    onOpenSite = {
+                        if (!openWebUrl(PerfettoSite)) scope.launch { snackbar?.showSnackbar("Couldn't open a browser") }
+                    },
+                    onOpenHealth = { vm.go(ReportSection.Health) },
+                    activeTrace = active,
+                )
+            }
+        }
+        ReportSection.Crashes -> {
+            val summary by remember { vm.crashSummary() }.collectAsState()
+            CrashesScreen(
+                state.crashes, vm.search,
+                filter = vm.crashFilter, onFilter = { vm.crashFilter = it },
+                grouping = vm.crashGrouping, onGrouping = { vm.crashGrouping = it },
+                onCopy = { copy(crashCopyText(it)) },
+                onShowInLogcat = { vm.go(ReportSection.Logcat, "is:crash") },
+                onOpen = { e ->
+                    when (val s = e.source) {
+                        is CrashSource.MainText -> windows.openRaw(report.zip, state.file.mainName, RawTarget.Byte(s.byteOffset))
+                        // A protobuf tombstone has no text to show; its card offers no open action.
+                        is CrashSource.ZipEntry -> if (!isProtoSource(s)) windows.openRaw(report.zip, s.name, RawTarget.Top)
+                    }
+                },
+                summary = summary,
+                focus = vm.crashFocus, onFocusDone = { vm.crashFocus = null },
+            )
+        }
         ReportSection.Files -> FilesScreen(
             state.file.items, vm.search, revealLabel(platform),
             onOpen = { windows.openRaw(report.zip, it.name, RawTarget.Top) },
-            onReveal = { item ->
-                scope.launch {
-                    val shown = try {
-                        revealInFolder(vm.extract(item.name))
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        false
-                    }
-                    if (!shown) snackbar?.showSnackbar("Couldn't show ${item.name.substringAfterLast('/')}")
-                }
-            },
+            onReveal = { reveal(it.name) },
+            treeFor = vm::fileTree,
         )
+        ReportSection.Services -> {
+            val sectionState by remember(section) { vm.section(section) }.collectAsState()
+            @Suppress("UNCHECKED_CAST")
+            val entries = (sectionState as? SectionState.Ready<*>)?.data as? List<ReportEntry>
+            if (entries == null) {
+                SectionPlaceholder(section, sectionState)
+            } else {
+                AllServicesScreen(
+                    entries, vm.search,
+                    textFor = vm::textFor,
+                    onOpenRaw = { e ->
+                        val s = e.section
+                        val name = e.zipEntry
+                        when {
+                            s != null -> windows.openRaw(report.zip, state.file.mainName, RawTarget.Byte(s.start))
+                            name != null -> windows.openRaw(report.zip, name, RawTarget.Top)
+                        }
+                    },
+                    onShowInFinder = { e -> e.zipEntry?.let(reveal) },
+                )
+            }
+        }
         ReportSection.Logcat -> {
             val sectionState by remember { vm.section(ReportSection.Logcat) }.collectAsState()
             val log = (sectionState as? SectionState.Ready<*>)?.data as? ReportLog
@@ -416,11 +578,17 @@ private fun SystemSection(section: ReportSection, vm: ReportViewModel, takenAt: 
         )
         ReportSection.Memory -> MemoryScreen(data as? MemoryData)
         ReportSection.KeptAwake -> KeptAwakeScreen(data as? KeptAwakeData)
-        ReportSection.Apps -> AppsScreen(data as? List<AppInfo>, vm.search)
+        ReportSection.Apps -> AppsScreen(
+            data as? List<AppInfo>, vm.search,
+            selected = vm.selectedApp, onSelect = { vm.selectedApp = it },
+            detailFor = vm::appDetail,
+            onOpenCrash = vm::goCrash,
+            onGo = { vm.go(it) },
+        )
         ReportSection.Network -> NetworkScreen(data as? NetworkData)
         ReportSection.Storage -> StorageScreen(data as? StorageData)
         ReportSection.Heat -> HeatScreen(data as? HeatData)
-        ReportSection.KernelLog -> KernelLogScreen(data as? List<String>, vm.search)
+        ReportSection.KernelLog -> KernelLogScreen(data as? KernelLog, vm.search)
         else -> SectionPlaceholder(section, state)
     }
 }
@@ -436,9 +604,9 @@ internal fun deviceInfoText(o: Overview): String = listOfNotNull(
 
 /**
  * What a report window shows below its title bar, laid out for its own width: the [ReportToolbar], then the
- * [ReportSidebar] beside the [selected] section's [body]. Sections switch on the vertical shared axis (content
- * travels the way the selection moves; a fade under reduced motion). The sidebar and toolbar follow a window drag in
- * the same frame; only their discrete switches spring.
+ * [ReportSidebar] ([badges], plus Report health's [health] problems and All services' [servicesCount]) beside the
+ * [selected] section's [body]. Sections switch on the vertical shared axis (content travels the way the selection moves; a fade under reduced motion). The sidebar
+ * and toolbar follow a window drag in the same frame; only their discrete switches spring.
  */
 @Composable
 fun ReportWindowContent(
@@ -454,17 +622,31 @@ fun ReportWindowContent(
     menu: List<ReportMenuItem>,
     modifier: Modifier = Modifier,
     parsing: Set<ReportSection> = emptySet(),
+    health: ReportHealth? = null,
+    servicesCount: Int = 0,
     body: @Composable (ReportSection) -> Unit = { SectionPlaceholder(it) },
 ) {
     val reduceMotion = LocalReduceMotion.current
     val density = LocalDensity.current
+    val problems = health?.problems ?: 0
+    // Report health (amber) and All services (a neutral total) join the view model's badges.
+    val sidebarBadges = remember(badges, problems, servicesCount) {
+        buildMap {
+            putAll(badges)
+            if (problems > 0) put(ReportSection.Health, SectionBadge.Count(problems, alert = false, warn = true))
+            if (servicesCount > 0) put(ReportSection.Services, SectionBadge.Count(servicesCount, alert = false))
+        }
+    }
     BoxWithConstraints(modifier.fillMaxSize()) {
         val width = maxWidth
         Column(Modifier.fillMaxSize()) {
-            ReportToolbar(source, fileName, search, onSearch, onEnter, menu, width)
+            ReportToolbar(
+                source, fileName, search, onSearch, onEnter, menu, width,
+                healthProblems = problems, onHealth = { onSelect(ReportSection.Health) },
+            )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Row(Modifier.weight(1f).fillMaxWidth()) {
-                ReportSidebar(selected, counts, badges, onSelect, width, parsing = parsing)
+                ReportSidebar(selected, counts, sidebarBadges, onSelect, width, parsing = parsing)
                 // Hairline so the divider reads in the light theme too.
                 Box(Modifier.width(1.dp).fillMaxHeight().background(MaterialTheme.colorScheme.outlineVariant))
                 val enterOffset = with(density) { SectionEnterOffset.roundToPx() }

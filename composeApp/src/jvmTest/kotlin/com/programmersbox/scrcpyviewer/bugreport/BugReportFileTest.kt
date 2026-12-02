@@ -109,6 +109,10 @@ class BugReportFileTest {
             // A service in two priorities: the longer (full) dump wins.
             assertEquals("full activity", f.linesOf(f.dumpsys("activity")!!).first())
             assertNotNull(f.section("DUMPSYS NORMAL"))
+            // Every block, CRITICAL first.
+            assertEquals(listOf("short activity", "full activity"), f.dumpsysAll("activity").map { f.linesOf(it).first() })
+            assertEquals(listOf("battery body"), f.dumpsysAll("batterystats").map { f.linesOf(it).first() })
+            assertEquals(emptyList(), f.dumpsysAll("wifi"))
         }
     }
 
@@ -212,6 +216,17 @@ class BugReportFileTest {
     }
 
     @Test
+    fun entryHeadReadsAtMostMaxBytes() = runTest {
+        val zip = zipOf("x\n", "head.zip", "big.txt" to "a".repeat(10_000), "small.bin" to "p\u0000b")
+        BugReportFile.open(zip, cache).use { f ->
+            assertEquals(8192, f.entryHead("big.txt")?.size)
+            assertEquals(4, f.entryHead("big.txt", max = 4)?.size)
+            assertEquals(listOf<Byte>(0x70, 0x00, 0x62), f.entryHead("small.bin")?.toList())
+            assertEquals(null, f.entryHead("nope.txt"))
+        }
+    }
+
+    @Test
     fun entriesWithTheSameNameExtractApart() = runTest {
         val zip = zipOf("x\n", "same.zip", "FS/a/x.txt" to "from a", "FS/b/x.txt" to "from b", "../../evil.txt" to "kept inside")
         val other = dir.resolve("extracted-once")
@@ -232,5 +247,18 @@ class BugReportFileTest {
         zipOf("------ S (c) ------\ntwo\n", "change.zip")
         zip.setLastModifiedTime(FileTime.fromMillis(zip.getLastModifiedTime().toMillis() + 10_000))
         BugReportFile.open(zip, cache).use { f -> assertEquals(listOf("two"), f.linesOf(f.section("S")!!).toList()) }
+    }
+
+    @Test
+    fun resavedZipWithTheSameModifiedTimeGetsFreshCache() = runTest {
+        val zip = zipOf("------ S (c) ------\none\n", "same-time.zip")
+        val time = zip.getLastModifiedTime()
+        BugReportFile.open(zip, cache).use { f -> assertEquals(listOf("one"), f.linesOf(f.section("S")!!).toList()) }
+        // A different report saved under the same name within one modified-time tick: only its size differs.
+        zipOf("------ S (c) ------\nlonger line two\n", "same-time.zip")
+        zip.setLastModifiedTime(time)
+        BugReportFile.open(zip, cache).use { f ->
+            assertEquals(listOf("longer line two"), f.linesOf(f.section("S")!!).toList())
+        }
     }
 }

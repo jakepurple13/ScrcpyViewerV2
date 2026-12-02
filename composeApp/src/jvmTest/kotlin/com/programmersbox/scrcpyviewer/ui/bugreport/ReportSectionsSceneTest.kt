@@ -42,6 +42,14 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.Overview
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.CrashesScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.FilesScreen
+import com.programmersbox.scrcpyviewer.bugreport.sections.FileTree
+import com.programmersbox.scrcpyviewer.bugreport.sections.decodeProtoTree
+import com.programmersbox.scrcpyviewer.bugreport.sections.protoTree
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.CouldNotReadFile
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.OpenAsTree
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.CloseTreeLabel
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ProtoSchemaCaption
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.MissingPartsTag
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.NotInReport
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.OverviewScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PropertiesScreen
@@ -151,7 +159,73 @@ class ReportSectionsSceneTest {
         o: Overview = overview,
         onGo: (ReportSection) -> Unit = {},
         onCrashes: (CrashType) -> Unit = {},
-    ) = OverviewScreen(o, info, crashes, memoryKills = 3, memoryLoading = false, onGo = onGo, onCrashes = onCrashes)
+        missing: Int = 0,
+        onOpenHealth: () -> Unit = {},
+    ) = OverviewScreen(
+        o, info, crashes, memoryKills = 3, memoryLoading = false, missing = missing,
+        onGo = onGo, onCrashes = onCrashes, onOpenHealth = onOpenHealth,
+    )
+
+    private val longFingerprint = "NUU/X6P_S/S6003LA:12/SP1A.210812.016/1722569137:userdebug/release-keys"
+
+    private val fullOverview = overview.copy(
+        fingerprint = longFingerprint, kernel = "4.19.191", baseband = "MOLY.LR12A.R3.MP.V218.3.P16", bootloader = null,
+        carrier = "Verizon Wireless", verifiedBoot = "Green · locked", bootReason = "reboot",
+        display = "720 × 1560 · 60 Hz", chip = "mt6761 · 8 cores",
+    )
+
+    @Test
+    fun overviewBuildAndDeviceFactsAtEveryWidth() {
+        sceneHeight = 2400
+        for (w in widths) scene(w, ReportSection.Overview, { OverviewUnderTest(fullOverview) }) {
+            val fingerprint = text(longFingerprint)
+            assertTrue(fingerprint.size == 1 && fingerprint[0].inside(w), "$w: the fingerprint inside the window")
+            val software = tagged(overviewCardTag("Software")).single().bounds()
+            assertTrue(software.contains(fingerprint[0].bounds().center), "$w: the fingerprint is on the Software card")
+            for (value in listOf("4.19.191", "MOLY.LR12A.R3.MP.V218.3.P16", "Green · locked", "mt6761 · 8 cores", "720 × 1560 · 60 Hz", "Verizon Wireless", "reboot")) {
+                val n = text(value)
+                assertTrue(n.isNotEmpty() && n.all { it.inside(w) && it.size.width >= 40 }, "$w: \"$value\" shown, not squeezed")
+            }
+            // Labels are short words: "not squeezed" means on one line, as tall as the one-word "SDK" label.
+            val oneLine = text("SDK").single().size.height
+            for (label in listOf("Fingerprint", "Kernel", "Baseband", "Bootloader", "Verified boot", "Chip", "Display", "Carrier", "Last boot reason")) {
+                val n = text(label)
+                assertTrue(n.isNotEmpty() && n.all { it.inside(w) && it.size.height <= oneLine }, "$w: \"$label\" shown on one line")
+            }
+            for (title in listOf("Device", "This report")) {
+                val card = tagged(overviewCardTag(title)).single().bounds()
+                val row = if (title == "Device") "Chip" else "Last boot reason"
+                assertTrue(text(row).any { card.contains(it.bounds().center) }, "$w: \"$row\" is on the $title card")
+            }
+        }
+        // At 360 the fingerprint wraps over more than one line instead of running out of its card.
+        scene(360, ReportSection.Overview, { OverviewUnderTest(fullOverview) }) {
+            val line = text("Kernel").single().size.height
+            assertTrue(text(longFingerprint).single().size.height > line * 1.5f, "360: the fingerprint wraps")
+        }
+    }
+
+    @Test
+    fun missingPillOpensReportHealth() {
+        sceneHeight = 2400
+        for (w in widths) {
+            var opened = 0
+            scene(w, ReportSection.Overview, { OverviewUnderTest(missing = 5, onOpenHealth = { opened++ }) }) {
+                val pill = tagged(MissingPartsTag)
+                assertTrue(pill.size == 1 && pill[0].inside(w), "$w: the pill inside the window")
+                assertTrue(text("5 parts missing").all { it.inside(w) && it.size.width >= 40 }, "$w: \"5 parts missing\"")
+                assertTrue(text("5 parts missing").isNotEmpty(), "$w: the count shows")
+                val found = text("Apps closed for memory").first().bounds()
+                assertTrue(pill[0].bounds().top >= found.bottom, "$w: the pill sits under the found cards")
+                click(pill[0])
+                assertEquals(1, opened, "$w: the pill opens Report health")
+            }
+        }
+        scene(700, ReportSection.Overview, { OverviewUnderTest(missing = 0) }) {
+            assertTrue(tagged(MissingPartsTag).isEmpty(), "no pill when nothing is missing")
+            assertTrue(textContaining("missing").isEmpty(), "no missing text")
+        }
+    }
 
     @Test
     fun overviewCardsAreInsideTheWindow() {
@@ -226,6 +300,7 @@ class ReportSectionsSceneTest {
 
     @Test
     fun crashCardOpensFilteredCrashes() {
+        sceneHeight = 1600 // the found cards sit under the fact cards
         var filtered: CrashType? = null
         var went: ReportSection? = null
         scene(1000, ReportSection.Overview, { OverviewUnderTest(onGo = { went = it }, onCrashes = { filtered = it }) }) {
@@ -271,6 +346,7 @@ class ReportSectionsSceneTest {
 
     @Test
     fun overviewCardsJumpToTheirSection() {
+        sceneHeight = 1600 // the found cards sit under the fact cards
         var went: ReportSection? = null
         scene(1000, ReportSection.Overview, { OverviewUnderTest(onGo = { went = it }) }) {
             click(text("Apps closed for memory").first())
@@ -563,7 +639,7 @@ class ReportSectionsSceneTest {
     fun filesOfferOpenForTextAndRevealForOthers() {
         val items = listOf(ZipItem("bugreport-x.txt", 12_000_000), ZipItem("FS/data/misc/trace.pb", 2048))
         for (w in widths) scene(w, ReportSection.Files, {
-            FilesScreen(items, search = "", revealLabel = "Show in Finder", onOpen = {}, onReveal = {})
+            FilesScreen(items, search = "", revealLabel = "Show in Finder", onOpen = {}, onReveal = {}, treeFor = { FileTree.Empty })
         }) {
             assertTrue(text("Open").any { it.inside(w) }, "$w: Open on the text file")
             val reveal = nodes().filter { n ->
@@ -572,6 +648,108 @@ class ReportSectionsSceneTest {
             }
             assertTrue(reveal.isNotEmpty(), "$w: Show in Finder on the other file")
             assertTrue(textContaining("bugreport-x.txt").all { it.size.width >= 40 }, "$w: the name not squeezed")
+        }
+    }
+
+    // Field 1 "hello"; field 2 a message of field 1 = 7 and field 2 "inner".
+    private val protoBytes = byteArrayOf(0x0A, 0x05) + "hello".toByteArray() + byteArrayOf(0x12, 0x09, 0x08, 0x07, 0x12, 0x05) + "inner".toByteArray()
+
+    private fun SceneDriver.labelled(label: String) = nodes().filter { n ->
+        n.texts().contains(label) || n.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(label) == true
+    }
+
+    @Test
+    fun filesOfferOpenAsTreeForProtoDumpsAndWindows() {
+        val items = listOf(
+            ZipItem("bugreport-x.txt", 12_000_000), ZipItem("proto/activity.proto", 4096),
+            ZipItem("visible_windows.zip", 2048), ZipItem("FS/data/misc/trace.pb", 2048),
+        )
+        for (w in widths) scene(w, ReportSection.Files, {
+            FilesScreen(items, search = "", revealLabel = "Show in Finder", onOpen = {}, onReveal = {}, treeFor = { FileTree.Empty })
+        }) {
+            assertEquals(2, labelled(OpenAsTree).count { it.inside(w) }, "$w: Open as tree on the proto dump and the windows")
+            assertEquals(1, labelled("Show in Finder").count { it.inside(w) }, "$w: Show in Finder only on the .pb")
+        }
+    }
+
+    @Test
+    fun aProtoDumpOpensAsATreeAtEveryWidth() {
+        val items = listOf(ZipItem("proto/activity.proto", 4096), ZipItem("proto/bad.proto", 3))
+        for (w in widths) {
+            val asked = mutableListOf<String>()
+            scene(w, ReportSection.Files, {
+                FilesScreen(items, search = "", revealLabel = "Show in Finder", onOpen = {}, onReveal = {}, treeFor = { name ->
+                    asked += name
+                    if (name.endsWith("bad.proto")) protoTree(byteArrayOf(0x0A, 0x7F)) else FileTree.Proto(decodeProtoTree(protoBytes))
+                })
+            }) {
+                assertTrue(labelled(CloseTreeLabel).isEmpty() && labelled("Back to list").isEmpty(), "$w: the list alone")
+                click(labelled(OpenAsTree).first { it.inside(w) })
+                assertEquals(listOf("proto/activity.proto"), asked, "$w: asks for the file once")
+                val hello = text("\"hello\"").single()
+                assertTrue(hello.inside(w), "$w: the first field's value is inside the window")
+                assertTrue(text(ProtoSchemaCaption).single().inside(w), "$w: the schema caption")
+                assertTrue(text("field 2").single().inside(w), "$w: the message row")
+                assertTrue(text("\"inner\"").isEmpty(), "$w: a message starts closed")
+                if (w < 840) {
+                    assertTrue(labelled("Back to list").any { it.inside(w) }, "$w: pushed over the list, with Back")
+                    assertTrue(labelled(CloseTreeLabel).isEmpty(), "$w: Back closes it, no close button")
+                } else {
+                    assertTrue(labelled(CloseTreeLabel).any { it.inside(w) }, "$w: beside the list, with a close button")
+                }
+                click(text("field 2").single())
+                assertTrue(text("\"inner\"").single().inside(w), "$w: the open message shows its fields")
+                assertTextsSqueezedNone(w)
+                click(labelled(if (w < 840) "Back to list" else CloseTreeLabel).first { it.inside(w) })
+                frames(60)
+                assertTrue(text("\"hello\"").isEmpty(), "$w: closed, the tree is gone")
+                click(labelled(OpenAsTree).last { it.inside(w) })
+                assertTrue(text(CouldNotReadFile).single().inside(w), "$w: a corrupt file says it can't be read")
+            }
+        }
+    }
+
+    @Test
+    fun filesFillTheWidthUntilATreeOpens() {
+        val items = listOf(ZipItem("proto/activity.proto", 4096), ZipItem("proto/power.proto", 4096))
+        fun SceneDriver.treeButtonRight() = labelled(OpenAsTree).filter { it.inside(1000) }.maxOf { it.bounds().right }
+        scene(1000, ReportSection.Files, {
+            FilesScreen(items, search = "", revealLabel = "Show in Finder", onOpen = {}, onReveal = {}, treeFor = { FileTree.Proto(decodeProtoTree(protoBytes)) })
+        }) {
+            frames(30)
+            val full = treeButtonRight()
+            assertTrue(full > 800f, "no tree open: the list spans the section ($full)")
+            assertTrue(text("\"hello\"").isEmpty(), "no tree beside it")
+            click(labelled(OpenAsTree).first { it.inside(1000) })
+            frames(60)
+            assertTrue(text("\"hello\"").single().inside(1000), "the tree opens")
+            val narrowed = treeButtonRight()
+            assertTrue(narrowed < 600f, "two panes: the list narrows beside the tree ($narrowed)")
+            assertTrue(labelled("Back to list").isEmpty(), "two panes: no Back")
+            click(labelled(CloseTreeLabel).first { it.inside(1000) })
+            frames(60)
+            assertTrue(text("\"hello\"").isEmpty(), "closed")
+            assertEquals(full, treeButtonRight(), 0.5f, "the list spans the section again")
+            // Open again: the tree comes back beside the list.
+            click(labelled(OpenAsTree).last { it.inside(1000) })
+            frames(60)
+            assertTrue(text("\"hello\"").single().inside(1000), "opens again")
+        }
+    }
+
+    /** No visible text of six or more characters squeezed: at least 40 px wide, or shown whole on one line. */
+    private fun SceneDriver.assertTextsSqueezedNone(w: Int) {
+        for (n in nodes()) {
+            val t = n.texts().firstOrNull() ?: continue
+            if (t.length < 6 || !n.inside(w) || n.size.width >= 40) continue
+            val out = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            n.config.getOrNull(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult)?.action?.invoke(out)
+            val layout = out.singleOrNull()
+            assertTrue(
+                layout != null && layout.lineCount == 1 && !layout.isLineEllipsized(0) &&
+                    n.size.width >= layout.multiParagraph.intrinsics.maxIntrinsicWidth - 0.5f,
+                "$w: \"$t\" squeezed to ${n.size.width} px",
+            )
         }
     }
 }

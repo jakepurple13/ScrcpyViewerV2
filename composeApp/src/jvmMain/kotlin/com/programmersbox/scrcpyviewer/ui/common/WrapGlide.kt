@@ -10,12 +10,13 @@ import androidx.compose.ui.layout.layout
 import kotlin.math.roundToInt
 
 /**
- * A row's height: when [wrap] flips with [glide] it glides on the layout spring from the height it had to its new
- * one (the new content clipped to it); otherwise, and once settled, it is the content's height in the same frame, so a
- * window drag re-wraps rows at once. The clip is on only during a glide, so idle rows draw as they are.
+ * A row's height: when [wrap] flips (or, for any other key, changes) with [glide] it glides on the layout spring from
+ * the height it had to its new one (the new content clipped to it); otherwise, and once settled, it is the content's
+ * height in the same frame, so a window drag re-wraps rows at once. The clip is on only during a glide, so idle rows
+ * draw as they are.
  */
 @Composable
-internal fun Modifier.wrapGlide(wrap: Boolean, glide: Boolean): Modifier {
+internal fun Modifier.wrapGlide(wrap: Any, glide: Boolean): Modifier {
     val shown = remember { intArrayOf(-1) }
     // Keyed on wrap: the glide starts in the composition that flips it, so no frame lands at the new height first.
     val from = remember(wrap) { shown[0] }

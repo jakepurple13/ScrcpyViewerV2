@@ -412,6 +412,9 @@ class RawTextState(
     /** The section holding the first line on screen. */
     fun currentSection(): RawSection? = sectionAt(firstVisible)
 
+    /** Whether [close] has run. */
+    internal val isClosed: Boolean get() = synchronized(lock) { closed }
+
     /** Stops indexing and searching and closes the index; one still building closes as soon as it is built. */
     override fun close() {
         val index = synchronized(lock) {

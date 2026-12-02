@@ -152,6 +152,52 @@ HAL Thermal Thresholds:
         }
     }
 
+    private val lastKmsg = "------ LAST KMSG (/sys/fs/pstore/console-ramoops-0) ------\n[  536.85] charger: set tick time\n" +
+        "[  537.01] TZDEV ERR open failed\n------ 0.002s was the duration of 'LAST KMSG' ------\n"
+
+    @Test
+    fun kernelLogsReadBothBoots() = runTest {
+        BugReportFile.open(zip(wrap(extra = kernel + lastKmsg)), cache).use { f ->
+            val k = assertNotNull(readKernelLogs(f))
+            assertEquals(listOf("[    0.000] Booting", "[    1.234] something"), k.thisBoot)
+            assertEquals(listOf("[  536.85] charger: set tick time", "[  537.01] TZDEV ERR open failed"), k.previousBoot)
+        }
+    }
+
+    @Test
+    fun noLastKmsgMeansNoPreviousBoot() = runTest {
+        BugReportFile.open(zip(wrap(extra = kernel)), cache).use { f ->
+            val k = assertNotNull(readKernelLogs(f))
+            assertEquals(2, k.thisBoot?.size)
+            assertNull(k.previousBoot)
+        }
+    }
+
+    @Test
+    fun lastKmsgAloneIsNotTakenForThisBoot() = runTest {
+        BugReportFile.open(zip(wrap(extra = lastKmsg)), cache).use { f ->
+            assertNull(readKernelLog(f), "KERNEL LOG never falls back to another section")
+            val k = assertNotNull(readKernelLogs(f))
+            assertNull(k.thisBoot)
+            assertEquals(2, k.previousBoot?.size)
+        }
+        BugReportFile.open(zip(wrap(extra = kernel.replace("KERNEL LOG", "KERNEL LOG EXTRA"))), cache).use { f ->
+            assertNull(readKernelLog(f), "a section whose title only starts with KERNEL LOG")
+        }
+    }
+
+    @Test
+    fun kernelLevels() {
+        assertEquals(KernelLevel.Error, kernelLevel("<3>[ 1.0] bad", words = false))
+        assertEquals(KernelLevel.Warn, kernelLevel("<4>[ 1.0] hmm", words = false))
+        assertEquals(KernelLevel.Plain, kernelLevel("<6>[ 1.0] an error here", words = true), "a priority wins over words")
+        assertEquals(KernelLevel.Plain, kernelLevel("[ 1.0] open failed", words = false), "words only for the previous boot")
+        assertEquals(KernelLevel.Error, kernelLevel("[ 1.0] TZDEV ERR open", words = true))
+        assertEquals(KernelLevel.Error, kernelLevel("[ 1.0] Kernel panic - not syncing", words = true))
+        assertEquals(KernelLevel.Warn, kernelLevel("[ 1.0] <1>.(1)[333:x]warn:skip", words = true))
+        assertEquals(KernelLevel.Plain, kernelLevel("[ 1.0] errno: 2 interrupted", words = true))
+    }
+
     @Test
     fun missingSectionsReturnNull() = runTest {
         BugReportFile.open(zip(wrap(service("battery", "  level: 50"))), cache).use { f ->
@@ -160,6 +206,7 @@ HAL Thermal Thresholds:
             assertNull(readStorage(f))
             assertNull(readHeat(f))
             assertNull(readKernelLog(f))
+            assertNull(readKernelLogs(f))
         }
     }
 

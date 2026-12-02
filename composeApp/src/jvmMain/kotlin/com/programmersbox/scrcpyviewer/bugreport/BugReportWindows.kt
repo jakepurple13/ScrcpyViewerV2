@@ -24,21 +24,39 @@ import java.nio.file.Path
 import java.util.zip.ZipException
 import java.util.zip.ZipFile
 
-/** A report window's sidebar sections, in order. */
-enum class ReportSection(val label: String) {
-    Overview("Overview"),
-    Crashes("Crashes & ANRs"),
-    Logcat("Logcat"),
-    Battery("Battery"),
-    Memory("Memory"),
-    Properties("Properties"),
-    Files("Files"),
-    Apps("Apps"),
-    KeptAwake("Kept awake"),
-    Network("Network"),
-    Storage("Storage"),
-    Heat("Heat"),
-    KernelLog("Kernel log"),
+/** The sidebar's section groups, in order. */
+enum class ReportGroup(val label: String) {
+    Report("Report"),
+    Problems("Problems"),
+    Device("Device"),
+    Everything("Everything"),
+}
+
+/** A report window's sidebar sections, in order; entries stay sorted by [group]. */
+enum class ReportSection(val label: String, val group: ReportGroup) {
+    Overview("Overview", ReportGroup.Report),
+    Health("Report health", ReportGroup.Report),
+    Timeline("Timeline", ReportGroup.Report),
+    Crashes("Crashes & ANRs", ReportGroup.Problems),
+    Logcat("Logcat", ReportGroup.Problems),
+    KernelLog("Kernel log", ReportGroup.Problems),
+    Running("What was running", ReportGroup.Device),
+    Cpu("CPU", ReportGroup.Device),
+    Memory("Memory", ReportGroup.Device),
+    Graphics("Graphics", ReportGroup.Device),
+    Battery("Battery", ReportGroup.Device),
+    Power("Power & Doze", ReportGroup.Device),
+    KeptAwake("Kept awake", ReportGroup.Device),
+    Heat("Heat", ReportGroup.Device),
+    Network("Network", ReportGroup.Device),
+    Radios("Radios", ReportGroup.Device),
+    Storage("Storage", ReportGroup.Device),
+    Setup("Device setup", ReportGroup.Device),
+    Apps("Apps", ReportGroup.Device),
+    Trace("Trace", ReportGroup.Everything),
+    Services("All services", ReportGroup.Everything),
+    Properties("Properties", ReportGroup.Everything),
+    Files("Files", ReportGroup.Everything),
 }
 
 /** Where a report came from: taken from a connected phone, or a file the user opened. */

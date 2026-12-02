@@ -24,6 +24,8 @@ aboutlibraries = "15.3.0"
 ktor = "3.6.1"
 # Local SQLite engine for the mirror sheet's Data tab (database/LocalDatabase.kt).
 sqlite-jdbc = "3.47.1.0"
+# Protobuf for the bug report viewer: the Gradle plugin generates Kotlin from composeApp/src/jvmMain/proto.
+wire = "5.5.1"
 # The local MCP server for AI agents (agent/AgentServer.kt). 0.x: pinned; its Ktor resolves to ours (3.6.1).
 mcp-kotlin-sdk = "0.16.0"
 
@@ -68,6 +70,7 @@ ktor-server-sse = { module = "io.ktor:ktor-server-sse", version.ref = "ktor" }
 mcp-kotlin-sdk-server = { module = "io.modelcontextprotocol:kotlin-sdk-server", version.ref = "mcp-kotlin-sdk" }
 mcp-kotlin-sdk-client = { module = "io.modelcontextprotocol:kotlin-sdk-client", version.ref = "mcp-kotlin-sdk" }
 sqlite-jdbc = { module = "org.xerial:sqlite-jdbc", version.ref = "sqlite-jdbc" }
+wire-runtime = { module = "com.squareup.wire:wire-runtime", version.ref = "wire" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity-compose" }
 androidx-compose-bom = { module = "androidx.compose:compose-bom", version.ref = "compose-bom" }
 bouncycastle-bcpkix = { module = "org.bouncycastle:bcpkix-jdk18on", version.ref = "bouncycastle" }
@@ -84,3 +87,4 @@ composeMultiplatform = { id = "org.jetbrains.compose", version.ref = "compose-mu
 koinCompiler = { id = "io.insert-koin.compiler.plugin", version.ref = "koin-compiler" }
 nucleus = { id = "dev.nucleusframework", version.ref = "nucleus" }
 aboutLibraries = { id = "com.mikepenz.aboutlibraries.plugin", version.ref = "aboutlibraries" }
+wire = { id = "com.squareup.wire", version.ref = "wire" }

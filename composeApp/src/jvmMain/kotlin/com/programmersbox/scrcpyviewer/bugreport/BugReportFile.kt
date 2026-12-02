@@ -1,5 +1,8 @@
 package com.programmersbox.scrcpyviewer.bugreport
 
+import com.programmersbox.scrcpyviewer.bugreport.sections.EntryKind
+import com.programmersbox.scrcpyviewer.bugreport.sections.dumpsysParents
+import com.programmersbox.scrcpyviewer.bugreport.sections.kindOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.EOFException
@@ -49,6 +52,17 @@ class BugReportFile private constructor(
         sections.filter { it.title.equals("DUMPSYS $service", ignoreCase = true) }.maxByOrNull { it.end - it.start }
 
     /**
+     * Every `DUMP OF SERVICE` block for [service]: CRITICAL first, then HIGH, then the rest (NORMAL or unsplit), each
+     * group in report order. Android 11+ dumps some services (activity, window, notification) at two priorities, and
+     * some facts are only in the short CRITICAL block.
+     */
+    fun dumpsysAll(service: String): List<Section> {
+        val parents = dumpsysParents(sections)
+        return sections.filter { it.title.equals("DUMPSYS $service", ignoreCase = true) }
+            .sortedBy { parents.kindOf(it) ?: EntryKind.Service }
+    }
+
+    /**
      * Opens a stream over [s], passes its lines to [block] and closes the stream in `finally`,
      * whatever [block] consumed. The sequence is valid only inside [block] and can be read once.
      */
@@ -74,8 +88,19 @@ class BugReportFile private constructor(
     }
 
     /** Text of a small zip entry such as an ANR or tombstone; null if there is no such entry. */
-    fun entryText(name: String): String? = ZipFile(zipPath.toFile()).use { zip ->
-        zip.getEntry(name)?.let { zip.getInputStream(it).readBytes().toString(Charsets.UTF_8) }
+    fun entryText(name: String): String? = entryBytes(name)?.toString(Charsets.UTF_8)
+
+    /**
+     * Bytes of a small zip entry such as a protobuf tombstone; null if there is no such entry. At most [max] + 1 bytes
+     * are read, so a caller can tell an entry over [max] by its size.
+     */
+    fun entryBytes(name: String, max: Int = Int.MAX_VALUE - 1): ByteArray? = ZipFile(zipPath.toFile()).use { zip ->
+        zip.getEntry(name)?.let { e -> zip.getInputStream(e).use { it.readNBytes(max + 1) } }
+    }
+
+    /** At most [max] bytes from the start of zip entry [name] (to tell text from binary); null if there is no such entry. */
+    fun entryHead(name: String, max: Int = 8192): ByteArray? = ZipFile(zipPath.toFile()).use { zip ->
+        zip.getEntry(name)?.let { e -> zip.getInputStream(e).use { it.readNBytes(max) } }
     }
 
     override fun close() {
@@ -128,9 +153,12 @@ class BugReportFile private constructor(
             target
         }
 
-        /** The name of [zip]'s folder in the cache: its path and modified time, hashed. Throws if [zip] is gone. */
+        /**
+         * The name of [zip]'s folder in the cache: its path, modified time and size, hashed (the size tells apart two
+         * saves under one name within one modified-time tick). Throws if [zip] is gone.
+         */
         internal fun cacheKey(zip: Path): String {
-            val id = "${zip.toAbsolutePath().normalize()}|${zip.getLastModifiedTime().toMillis()}"
+            val id = "${zip.toAbsolutePath().normalize()}|${zip.getLastModifiedTime().toMillis()}|${Files.size(zip)}"
             return MessageDigest.getInstance("SHA-1").digest(id.toByteArray()).joinToString("") { "%02x".format(it) }
         }
     }

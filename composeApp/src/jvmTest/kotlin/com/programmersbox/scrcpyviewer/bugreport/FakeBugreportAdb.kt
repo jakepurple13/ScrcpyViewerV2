@@ -63,7 +63,15 @@ internal class FakeBugreportAdb : AdbClient(adbPath = { error("no real adb in te
         return if ("get-state" in args) getState else ProcessResult(0, "", "")
     }
 
+    /** When set, `startProcess` signals [startEntered] and then blocks its thread until this latch opens. */
+    var holdStart: java.util.concurrent.CountDownLatch? = null
+    val startEntered = CompletableDeferred<Unit>()
+
     override fun startProcess(output: Path, vararg args: String): Process {
+        holdStart?.let {
+            startEntered.complete(Unit)
+            it.await()
+        }
         pulls += args.toList()
         val dest = Path.of(args.last())
         Files.createDirectories(dest.parent)

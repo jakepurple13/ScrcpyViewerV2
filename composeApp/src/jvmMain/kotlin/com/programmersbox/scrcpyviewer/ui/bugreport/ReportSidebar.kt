@@ -29,17 +29,27 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.automirrored.outlined.Article
+import androidx.compose.material.icons.automirrored.outlined.ListAlt
 import androidx.compose.material.icons.outlined.BatteryStd
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.DeveloperBoard
+import androidx.compose.material.icons.outlined.Animation
+import androidx.compose.material.icons.outlined.PowerSettingsNew
+import androidx.compose.material.icons.outlined.Monitor
+import androidx.compose.material.icons.outlined.MonitorHeart
 import androidx.compose.material.icons.outlined.ReportProblem
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Thermostat
+import androidx.compose.material.icons.outlined.Timeline
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Wifi
+import androidx.compose.material.icons.outlined.CellTower
+import androidx.compose.material.icons.outlined.ManageAccounts
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -63,12 +73,15 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
+import com.programmersbox.scrcpyviewer.bugreport.ReportGroup
 import com.programmersbox.scrcpyviewer.bugreport.ReportSection
 import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
@@ -83,6 +96,8 @@ import com.programmersbox.scrcpyviewer.ui.settings.settingsSidebarWidth
 import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
 import com.programmersbox.scrcpyviewer.ui.theme.currentStyle
 import com.programmersbox.scrcpyviewer.ui.theme.listRow
+import com.programmersbox.scrcpyviewer.ui.theme.onWarnContainerColor
+import com.programmersbox.scrcpyviewer.ui.theme.warnContainerColor
 import com.programmersbox.scrcpyviewer.ui.theme.styledCorner
 
 /** The sidebar's test tag. */
@@ -92,16 +107,26 @@ const val ReportSidebarTag = "reportSidebar"
 val ReportSection.icon: ImageVector
     get() = when (this) {
         ReportSection.Overview -> Icons.Outlined.GridView
+        ReportSection.Health -> Icons.Outlined.MonitorHeart
+        ReportSection.Timeline -> Icons.Outlined.Timeline
         ReportSection.Crashes -> Icons.Outlined.ReportProblem
         ReportSection.Logcat -> Icons.AutoMirrored.Outlined.Article
+        ReportSection.Running -> Icons.Outlined.Monitor
+        ReportSection.Cpu -> Icons.Outlined.DeveloperBoard
+        ReportSection.Graphics -> Icons.Outlined.Animation
         ReportSection.Battery -> Icons.Outlined.BatteryStd
+        ReportSection.Power -> Icons.Outlined.PowerSettingsNew
         ReportSection.Memory -> Icons.Outlined.Memory
+        ReportSection.Trace -> Icons.Outlined.Insights
+        ReportSection.Services -> Icons.AutoMirrored.Outlined.ListAlt
         ReportSection.Properties -> Icons.Outlined.Tune
         ReportSection.Files -> Icons.Outlined.Folder
         ReportSection.Apps -> Icons.Outlined.Apps
         ReportSection.KeptAwake -> Icons.Outlined.LightMode
         ReportSection.Network -> Icons.Outlined.Wifi
+        ReportSection.Radios -> Icons.Outlined.CellTower
         ReportSection.Storage -> Icons.Outlined.Storage
+        ReportSection.Setup -> Icons.Outlined.ManageAccounts
         ReportSection.Heat -> Icons.Outlined.Thermostat
         ReportSection.KernelLog -> Icons.Outlined.Terminal
     }
@@ -110,7 +135,8 @@ val ReportSection.icon: ImageVector
  * A report window's section sidebar in a [width] window, the Settings sidebar's widths and switch point
  * ([settingsSidebarWidth], [settingsSidebarIcons]): named rows that narrow with the window, then a column of icons
  * named by their tooltips. The switch springs ([layoutFraction]); the forms cross-fade. Crashes & ANRs carries
- * its [badges] (crash, memory-kill and heat); while a search has [counts], each item shows its count instead. [parsing] items show a small spinner.
+ * its [badges] (crash, memory-kill and heat, Report health's amber problem count and All services' neutral entry
+ * count); while a search has [counts], each item shows its count instead. [parsing] items show a small spinner.
  * In the Material style the selection slides between rows (SelectionHighlight); other styles keep their own row look.
  */
 @Composable
@@ -149,8 +175,8 @@ fun ReportSidebar(
 
 /** What a sidebar item shows beside its name, apart from a search count. */
 sealed interface SectionBadge {
-    /** A count pill; [alert] paints it as an error. */
-    data class Count(val n: Int, val alert: Boolean) : SectionBadge
+    /** A count pill; [alert] paints it as an error, [warn] in amber (Report health), neither as a neutral total. */
+    data class Count(val n: Int, val alert: Boolean, val warn: Boolean = false) : SectionBadge
 
     /** A small amber dot. */
     data object Dot : SectionBadge
@@ -186,6 +212,7 @@ private fun SectionList(
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         for (s in ReportSection.entries) {
+            if (s.group != ReportSection.entries.getOrNull(s.ordinal - 1)?.group) GroupHeader(s.group)
             val isSelected = s == selected
             Row(
                 Modifier.fillMaxWidth().height(RowHeight)
@@ -205,6 +232,19 @@ private fun SectionList(
             }
         }
     }
+}
+
+/**
+ * A group's small uppercase title above its first row (the icon column has none), a heading for screen readers. With
+ * the column's 2 dp spacing the gaps are 8 dp above and 4 dp below.
+ */
+@Composable
+private fun GroupHeader(group: ReportGroup) {
+    Text(
+        group.label.uppercase(), style = MaterialTheme.typography.labelSmall, letterSpacing = 0.8.sp,
+        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.fillMaxWidth().padding(start = 10.dp, top = 6.dp, bottom = 2.dp).semantics { heading() },
+    )
 }
 
 /** A section as its icon, centred, with its badge at the top end; its name is the tooltip and description. */
@@ -274,6 +314,7 @@ private fun ItemBadge(s: ReportSection, badges: SidebarBadges, modifier: Modifie
                     val (container, content) = when {
                         wasSearching -> scheme.primary to scheme.onPrimary
                         shown.alert -> crash.container to crash.onContainer
+                        shown.warn -> warnContainerColor() to onWarnContainerColor()
                         else -> scheme.surfaceContainerHighest to scheme.onSurfaceVariant
                     }
                     Surface(shape = styledCorner(999.dp), color = container, contentColor = content) {

@@ -97,6 +97,25 @@ fun warnColor(scheme: ColorScheme): Color = if (isDarkScheme(scheme)) DarkWarn e
 @androidx.compose.runtime.Composable
 fun warnColor(): Color = warnColor(androidx.compose.material3.MaterialTheme.colorScheme)
 
+private val LightWarnContainer = Color(0xFFFFDDB8)
+private val LightOnWarnContainer = Color(0xFF2C1600)
+private val DarkWarnContainer = Color(0xFF6A3C00)
+private val DarkOnWarnContainer = Color(0xFFFFDDB8)
+
+/** The amber container behind "needs attention" badges and chips in [scheme], the warning twin of errorContainer. */
+fun warnContainerColor(scheme: ColorScheme): Color = if (isDarkScheme(scheme)) DarkWarnContainer else LightWarnContainer
+
+/** The amber container behind "needs attention" badges and chips, the warning twin of errorContainer. */
+@androidx.compose.runtime.Composable
+fun warnContainerColor(): Color = warnContainerColor(androidx.compose.material3.MaterialTheme.colorScheme)
+
+/** Text and icons on [warnContainerColor] in [scheme]. */
+fun onWarnContainerColor(scheme: ColorScheme): Color = if (isDarkScheme(scheme)) DarkOnWarnContainer else LightOnWarnContainer
+
+/** Text and icons on [warnContainerColor]. */
+@androidx.compose.runtime.Composable
+fun onWarnContainerColor(): Color = onWarnContainerColor(androidx.compose.material3.MaterialTheme.colorScheme)
+
 private val LightGood = Color(0xFF2F6B2B)
 private val DarkGood = Color(0xFF9DD893)
 

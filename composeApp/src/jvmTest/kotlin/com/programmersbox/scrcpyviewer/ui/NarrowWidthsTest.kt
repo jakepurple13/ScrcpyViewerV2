@@ -78,6 +78,11 @@ import com.programmersbox.scrcpyviewer.adb.ShellEvent
 import com.programmersbox.scrcpyviewer.adb.ShellResult
 import com.programmersbox.scrcpyviewer.adb.ShellRunner
 import com.programmersbox.scrcpyviewer.apps.DeviceApp
+import com.programmersbox.scrcpyviewer.bugreport.sections.EntryKind
+import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineData
+import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineEvent
+import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineLane
+import com.programmersbox.scrcpyviewer.bugreport.sections.ReportEntry
 import com.programmersbox.scrcpyviewer.files.DeviceEntry
 import com.programmersbox.scrcpyviewer.files.DeviceFiles
 import com.programmersbox.scrcpyviewer.files.DeviceSpace
@@ -545,6 +550,553 @@ class NarrowWidthsTest {
             try {
                 d.frames(150)
                 check(d, "Search whole report", window, "Report window at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
+    // Bug report window on All services: the find field and the list at every width; a picked file's header keeps
+    // Open in raw text window inside (its text is pushed over the list under two panes' width).
+
+    @Test
+    fun `Report window - All services find field and list at every window width`() {
+        val section = { title: String, at: Long -> com.programmersbox.scrcpyviewer.bugreport.Section(title, "", at, at + 100) }
+        val entries = listOf(
+            ReportEntry("activity", EntryKind.Critical, section("DUMPSYS activity", 0), null, 100),
+            ReportEntry("battery", EntryKind.Service, section("DUMPSYS battery", 200), null, 100),
+            ReportEntry("SYSTEM LOG", EntryKind.Section, section("SYSTEM LOG", 400), null, 100),
+            ReportEntry("FS/data/anr/anr_1", EntryKind.File, null, "FS/data/anr/anr_1", 2048),
+        )
+        for (window in windows) onEdt {
+            val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true) {
+                        Surface {
+                            Box(Modifier.width(window.dp).height(700.dp)) {
+                                com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindowContent(
+                                    source = com.programmersbox.scrcpyviewer.bugreport.ReportSource.Imported,
+                                    fileName = "bugreport-a15xus-UP1A.231005.007-2026-11-30-11-42-07.zip",
+                                    selected = com.programmersbox.scrcpyviewer.bugreport.ReportSection.Services,
+                                    onSelect = {}, badges = emptyMap(), counts = emptyMap(),
+                                    search = "", onSearch = {}, onEnter = {}, menu = emptyList(), servicesCount = entries.size,
+                                ) {
+                                    com.programmersbox.scrcpyviewer.ui.bugreport.sections.AllServicesScreen(
+                                        entries, "", textFor = { null }, onOpenRaw = {}, onShowInFinder = {},
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                d.assertPrimary("Find in list", window, "All services at $window")
+                check(d, "battery", window, "All services at $window")
+                d.clickText("FS/data/anr/anr_1", window)
+                check(d, "Open in raw text window", window, "All services file at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
+    // Bug report window on Apps: the list at every width; a picked app's page (pushed over the list under two panes'
+    // width) keeps its found cards inside, nothing squeezed.
+
+    @Test
+    fun `Report window - Apps page at every window width`() {
+        val pkg = "com.gabb.services"
+        val app = com.programmersbox.scrcpyviewer.bugreport.sections.AppInfo(pkg, "2.1", 21, "2026-11-01 10:00:00", 33, false, false)
+        val detail = com.programmersbox.scrcpyviewer.bugreport.sections.AppDetail(
+            app, emptyList(),
+            listOf(com.programmersbox.scrcpyviewer.bugreport.sections.ProcessExit(pkg, pkg, 1_000L, "Other", null, "remove task", null)),
+            com.programmersbox.scrcpyviewer.bugreport.sections.AppJank(pkg, 12, 216, 78, 36.11), 50_000, 2, 1.5,
+            listOf(com.programmersbox.scrcpyviewer.bugreport.sections.WakeLock(pkg, "*job*/x", 60_000)), 4, 2_000_000,
+            listOf(com.programmersbox.scrcpyviewer.bugreport.sections.AppPermission("android.permission.ACCESS_FINE_LOCATION", true)),
+            listOf(com.programmersbox.scrcpyviewer.bugreport.sections.AppOp("RUN_IN_BACKGROUND", "ignore")),
+        )
+        for (window in windows) onEdt {
+            val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true) {
+                        Surface {
+                            Box(Modifier.width(window.dp).height(700.dp)) {
+                                com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindowContent(
+                                    source = com.programmersbox.scrcpyviewer.bugreport.ReportSource.Imported,
+                                    fileName = "bugreport-a15xus-UP1A.231005.007-2026-11-30-11-42-07.zip",
+                                    selected = com.programmersbox.scrcpyviewer.bugreport.ReportSection.Apps,
+                                    onSelect = {}, badges = emptyMap(), counts = emptyMap(),
+                                    search = "", onSearch = {}, onEnter = {}, menu = emptyList(),
+                                ) {
+                                    com.programmersbox.scrcpyviewer.ui.bugreport.sections.AppsScreen(
+                                        listOf(app), "",
+                                        detailFor = {
+                                            kotlinx.coroutines.flow.MutableStateFlow(
+                                                com.programmersbox.scrcpyviewer.ui.bugreport.SectionState.Ready(detail),
+                                            )
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                check(d, pkg, window, "Apps list at $window")
+                d.clickText(pkg, window)
+                check(d, "janky frames", window, "Apps page at $window")
+                d.assertPrimary("From the report", window, "Apps page at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
+    // Bug report window on Files: Open as tree inside at every width; the opened tree (pushed over the list under two
+    // panes' width) shows its rows inside, nothing squeezed.
+
+    @Test
+    fun `Report window - Files tree at every window width`() {
+        val items = listOf(
+            com.programmersbox.scrcpyviewer.bugreport.ZipItem("bugreport-x.txt", 12_000_000),
+            com.programmersbox.scrcpyviewer.bugreport.ZipItem("proto/activity.proto", 4096),
+        )
+        // Field 1 "hello"; field 2 a message of field 1 = 7.
+        val bytes = byteArrayOf(0x0A, 0x05) + "hello".toByteArray() + byteArrayOf(0x12, 0x02, 0x08, 0x07)
+        for (window in windows) onEdt {
+            val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true) {
+                        Surface {
+                            Box(Modifier.width(window.dp).height(700.dp)) {
+                                com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindowContent(
+                                    source = com.programmersbox.scrcpyviewer.bugreport.ReportSource.Imported,
+                                    fileName = "bugreport-a15xus-UP1A.231005.007-2026-11-30-11-42-07.zip",
+                                    selected = com.programmersbox.scrcpyviewer.bugreport.ReportSection.Files,
+                                    onSelect = {}, badges = emptyMap(), counts = emptyMap(),
+                                    search = "", onSearch = {}, onEnter = {}, menu = emptyList(),
+                                ) {
+                                    com.programmersbox.scrcpyviewer.ui.bugreport.sections.FilesScreen(
+                                        items, "", "Show in Finder", onOpen = {}, onReveal = {},
+                                        treeFor = {
+                                            com.programmersbox.scrcpyviewer.bugreport.sections.FileTree.Proto(
+                                                com.programmersbox.scrcpyviewer.bugreport.sections.decodeProtoTree(bytes),
+                                            )
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                val open = com.programmersbox.scrcpyviewer.ui.bugreport.sections.OpenAsTree
+                d.assertPrimary(open, window, "Files at $window")
+                d.assertNoShortTexts("Files at $window")
+                val button = assertNotNull(
+                    d.nodes().firstOrNull { n ->
+                        SemanticsActions.OnClick in n.config && n.displayed(window) &&
+                            (n.described(open) || n.texts().contains(open) || n.children.any { open in it.texts() })
+                    },
+                    "Open as tree to click at $window",
+                )
+                button.config[SemanticsActions.OnClick].action?.invoke()
+                d.frames(150)
+                check(d, "\"hello\"", window, "Files tree at $window")
+                d.assertPrimary("field 2", window, "Files tree at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
+    // Bug report window on Timeline: the strip inside at every width; a drag across it shows Clear range.
+
+    @Test
+    fun `Report window - Timeline Clear range at every window width`() {
+        val zone = java.time.ZoneId.systemDefault()
+        fun at(h: Int, m: Int) = java.time.LocalDateTime.of(2026, 12, 1, h, m).atZone(zone).toInstant().toEpochMilli()
+        val data = TimelineData(
+            listOf(
+                TimelineEvent(at(3, 0), TimelineLane.Screen, "Screen on", ""),
+                TimelineEvent(at(3, 20), TimelineLane.AppsEnded, "com.example.notes", ""),
+                TimelineEvent(at(3, 40), TimelineLane.Battery, "Battery 80%", ""),
+                TimelineEvent(at(4, 0), TimelineLane.Report, "Report taken", ""),
+            ),
+            at(3, 0), at(4, 0), emptyList(),
+        )
+        for (window in windows) onEdt {
+            val info = object : WindowInfo {
+                override val isWindowFocused = true
+                override val containerSize get() = IntSize(window, 700)
+            }
+            val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                        Surface {
+                            Box(Modifier.width(window.dp).height(700.dp)) {
+                                com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindowContent(
+                                    source = com.programmersbox.scrcpyviewer.bugreport.ReportSource.Imported,
+                                    fileName = "bugreport-a15xus-UP1A.231005.007-2026-11-30-11-42-07.zip",
+                                    selected = com.programmersbox.scrcpyviewer.bugreport.ReportSection.Timeline,
+                                    onSelect = {}, badges = emptyMap(), counts = emptyMap(),
+                                    search = "", onSearch = {}, onEnter = {}, menu = emptyList(),
+                                ) {
+                                    com.programmersbox.scrcpyviewer.ui.bugreport.sections.TimelineScreen(data, "", onOpenCrash = {})
+                                }
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                val strip = d.nodes().single {
+                    it.config.getOrNull(SemanticsProperties.TestTag) ==
+                        com.programmersbox.scrcpyviewer.ui.bugreport.sections.TimelineStripTag
+                }
+                assertTrue(strip.displayed(window), "Timeline at $window: the strip inside the window")
+                val b = strip.unclipped()
+                d.drag(b.left + b.width / 3f, b.left + b.width * 2f / 3f, y = b.top + 10f)
+                check(d, "Clear range", window, "Timeline at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
+    // Bug report window on What was running: the window card inside at every width; clicking it shows its views.
+
+    @Test
+    fun `Report window - What was running window tree at every window width`() {
+        val leaf = com.programmersbox.scrcpyviewer.bugreport.ViewNode(
+            "android.widget.TextView", "id/title", 100, 40, "visible", mapOf("text:mText" to "Hello"), emptyList(),
+        )
+        val root = com.programmersbox.scrcpyviewer.bugreport.ViewNode(
+            "com.android.internal.policy.DecorView", null, 720, 1560, "visible", mapOf("drawing:alpha" to "1.0"), listOf(leaf),
+        )
+        val data = com.programmersbox.scrcpyviewer.bugreport.sections.RunningData(
+            "com.gabb.launcherphone", "app.lawnchair.LawnchairLauncher", 9, true, 0,
+            listOf(com.programmersbox.scrcpyviewer.bugreport.WindowDump("d7780d0 com.gabb.launcherphone/app.lawnchair.LawnchairLauncher", root, null, 4_096)),
+        )
+        for (window in windows) onEdt {
+            val info = object : WindowInfo {
+                override val isWindowFocused = true
+                override val containerSize get() = IntSize(window, 700)
+            }
+            val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                        Surface {
+                            Box(Modifier.width(window.dp).height(700.dp)) {
+                                com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindowContent(
+                                    source = com.programmersbox.scrcpyviewer.bugreport.ReportSource.Imported,
+                                    fileName = "bugreport-a15xus-UP1A.231005.007-2026-11-30-11-42-07.zip",
+                                    selected = com.programmersbox.scrcpyviewer.bugreport.ReportSection.Running,
+                                    onSelect = {}, badges = emptyMap(), counts = emptyMap(),
+                                    search = "", onSearch = {}, onEnter = {}, menu = emptyList(),
+                                ) {
+                                    com.programmersbox.scrcpyviewer.ui.bugreport.sections.RunningScreen(data)
+                                }
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                check(d, "LawnchairLauncher", window, "What was running at $window")
+                d.clickText("LawnchairLauncher", window)
+                check(d, "TextView", window, "What was running tree at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
+    // Bug report window on CPU: both cards inside at every width, no text squeezed.
+
+    @Test
+    fun `Report window - CPU cards at every window width`() {
+        val data = com.programmersbox.scrcpyviewer.bugreport.sections.CpuData(
+            Triple(11.32, 12.14, 12.82), 8, "04:05:01 to 04:06:21",
+            listOf(
+                com.programmersbox.scrcpyviewer.bugreport.sections.CpuProcess("com.gabb.child", 9273, 4.8, 3.3, 1.5),
+                com.programmersbox.scrcpyviewer.bugreport.sections.CpuProcess("system_server", 1202, 2.0, 0.9, 1.0),
+            ),
+            com.programmersbox.scrcpyviewer.bugreport.sections.Pressure(7.28, 2.65, 2.63),
+            com.programmersbox.scrcpyviewer.bugreport.sections.Pressure(0.59, 0.28, 0.09),
+            com.programmersbox.scrcpyviewer.bugreport.sections.Pressure(0.99, 0.39, 0.19),
+        )
+        for (window in windows) onEdt {
+            val info = object : WindowInfo {
+                override val isWindowFocused = true
+                override val containerSize get() = IntSize(window, 700)
+            }
+            val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                        Surface {
+                            Box(Modifier.width(window.dp).height(700.dp)) {
+                                com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindowContent(
+                                    source = com.programmersbox.scrcpyviewer.bugreport.ReportSource.Imported,
+                                    fileName = "bugreport-X6P_S-SP1A.210812.016-2026-12-01-04-06-31.zip",
+                                    selected = com.programmersbox.scrcpyviewer.bugreport.ReportSection.Cpu,
+                                    onSelect = {}, badges = emptyMap(), counts = emptyMap(),
+                                    search = "", onSearch = {}, onEnter = {}, menu = emptyList(),
+                                ) {
+                                    com.programmersbox.scrcpyviewer.ui.bugreport.sections.CpuScreen(data)
+                                }
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                check(d, "Busiest processes", window, "CPU at $window")
+                check(d, "Time stalled waiting (last 10 s)", window, "CPU stalls at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
+    // Bug report window on Graphics: the jank card and display facts inside at every width, no text squeezed.
+
+    @Test
+    fun `Report window - Graphics cards at every window width`() {
+        val data = com.programmersbox.scrcpyviewer.bugreport.sections.GraphicsData(
+            listOf(
+                com.programmersbox.scrcpyviewer.bugreport.sections.AppJank("com.gabb.services", 11960, 216, 78, 36.11),
+                com.programmersbox.scrcpyviewer.bugreport.sections.AppJank("com.programmersbox.animeworld", 11629, 8859, 124, 1.40),
+                com.programmersbox.scrcpyviewer.bugreport.sections.AppJank("com.android.settings", 22120, 18, 8, 44.44),
+            ),
+            listOf(com.programmersbox.scrcpyviewer.bugreport.sections.DisplayInfo("Built-in Screen", 720, 1560, listOf(60.0))),
+        )
+        for (window in windows) onEdt {
+            val info = object : WindowInfo {
+                override val isWindowFocused = true
+                override val containerSize get() = IntSize(window, 700)
+            }
+            val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                        Surface {
+                            Box(Modifier.width(window.dp).height(700.dp)) {
+                                com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindowContent(
+                                    source = com.programmersbox.scrcpyviewer.bugreport.ReportSource.Imported,
+                                    fileName = "bugreport-X6P_S-SP1A.210812.016-2026-12-01-04-06-31.zip",
+                                    selected = com.programmersbox.scrcpyviewer.bugreport.ReportSection.Graphics,
+                                    onSelect = {}, badges = emptyMap(), counts = emptyMap(),
+                                    search = "", onSearch = {}, onEnter = {}, menu = emptyList(),
+                                ) {
+                                    com.programmersbox.scrcpyviewer.ui.bugreport.sections.GraphicsScreen(data)
+                                }
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                check(d, "Janky frames", window, "Graphics at $window")
+                check(d, "Refresh rate", window, "Graphics display at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
+    // Bug report window on Power & Doze: the facts and the wake-source card inside at every width, no text squeezed.
+
+    @Test
+    fun `Report window - Power and Doze at every window width`() {
+        val data = com.programmersbox.scrcpyviewer.bugreport.sections.PowerData(
+            com.programmersbox.scrcpyviewer.bugreport.sections.Charger.Usb, 500, 5000, 4413, "Good", "Li-ion", 32.7, 74,
+            "Awake", "ACTIVE", "ACTIVE", 0, 128,
+            listOf(
+                com.programmersbox.scrcpyviewer.bugreport.sections.WakeSource("WLAN timeout", 44348, 15457972),
+                com.programmersbox.scrcpyviewer.bugreport.sections.WakeSource("WLAN main_thread", 34072, 128569),
+            ),
+        )
+        for (window in windows) onEdt {
+            val info = object : WindowInfo {
+                override val isWindowFocused = true
+                override val containerSize get() = IntSize(window, 700)
+            }
+            val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                        Surface {
+                            Box(Modifier.width(window.dp).height(700.dp)) {
+                                com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindowContent(
+                                    source = com.programmersbox.scrcpyviewer.bugreport.ReportSource.Imported,
+                                    fileName = "bugreport-X6P_S-SP1A.210812.016-2026-12-01-04-06-31.zip",
+                                    selected = com.programmersbox.scrcpyviewer.bugreport.ReportSection.Power,
+                                    onSelect = {}, badges = emptyMap(), counts = emptyMap(),
+                                    search = "", onSearch = {}, onEnter = {}, menu = emptyList(),
+                                ) {
+                                    com.programmersbox.scrcpyviewer.ui.bugreport.sections.PowerScreen(data)
+                                }
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                check(d, "USB · 500 mA max · 5 V", window, "Power & Doze charger at $window")
+                check(d, "What woke the CPU most", window, "Power & Doze wake sources at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
+    // Bug report window on Radios: the Show private details switch and the first cards inside at every width, no text squeezed.
+
+    @Test
+    fun `Report window - Radios at every window width`() {
+        val data = com.programmersbox.scrcpyviewer.bugreport.sections.RadiosData(
+            com.programmersbox.scrcpyviewer.bugreport.sections.WifiInfo(
+                "NETGEAR70", "24:e5:0f:2a:6d:f4", "42:96:96:99:65:ca", "192.168.86.134", -50, "Wi-Fi 5", 390, 390, 433,
+                "COMPLETED",
+            ),
+            com.programmersbox.scrcpyviewer.bugreport.sections.CellInfo("Verizon Wireless", "IN_SERVICE", "IN_SERVICE", "LTE", -109, -93, 1),
+            com.programmersbox.scrcpyviewer.bugreport.sections.BluetoothInfo(true, "Galaxy A15 5G", listOf("Pixel Buds")),
+        )
+        for (window in windows) onEdt {
+            val info = object : WindowInfo {
+                override val isWindowFocused = true
+                override val containerSize get() = IntSize(window, 700)
+            }
+            val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                        Surface {
+                            Box(Modifier.width(window.dp).height(700.dp)) {
+                                com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindowContent(
+                                    source = com.programmersbox.scrcpyviewer.bugreport.ReportSource.Imported,
+                                    fileName = "dumpstate-2026-11-30-17-28-24.zip",
+                                    selected = com.programmersbox.scrcpyviewer.bugreport.ReportSection.Radios,
+                                    onSelect = {}, badges = emptyMap(), counts = emptyMap(),
+                                    search = "", onSearch = {}, onEnter = {}, menu = emptyList(),
+                                ) {
+                                    com.programmersbox.scrcpyviewer.ui.bugreport.sections.RadiosScreen(data, false, {})
+                                }
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                check(d, "Show private details", window, "Radios switch at $window")
+                // One column under 700: the Bluetooth card scrolls into view below the fold at 360.
+                check(d, "390 / 433 Mbps", window, "Radios Wi-Fi card at $window")
+                check(d, "Verizon Wireless", window, "Radios cellular card at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
+    // Bug report window on Device setup: the facts and the changed-settings card inside at every width, no text squeezed.
+
+    @Test
+    fun `Report window - Device setup at every window width`() {
+        val data = com.programmersbox.scrcpyviewer.bugreport.sections.SetupData(
+            listOf(com.programmersbox.scrcpyviewer.bugreport.sections.UserEntry(0, "Owner", "ADMIN|FULL|PRIMARY", true)),
+            mapOf("com.google.work" to 1), "com.sds.emm.cloud.knox.samsung", emptyList(),
+            listOf("com.sds.emm.cloud.knox.samsung", "com.samsung.android.kgclient"),
+            listOf("com.sec.android.app.launcher", "com.android.settings"),
+            listOf("com.samsung.android.honeyboard", "com.google.android.tts"),
+            listOf("global/adb_enabled" to 5, "system/font_scale" to 2),
+        )
+        for (window in windows) onEdt {
+            val info = object : WindowInfo {
+                override val isWindowFocused = true
+                override val containerSize get() = IntSize(window, 700)
+            }
+            val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                        Surface {
+                            Box(Modifier.width(window.dp).height(700.dp)) {
+                                com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindowContent(
+                                    source = com.programmersbox.scrcpyviewer.bugreport.ReportSource.Imported,
+                                    fileName = "dumpstate-2026-11-30-17-28-24.zip",
+                                    selected = com.programmersbox.scrcpyviewer.bugreport.ReportSection.Setup,
+                                    onSelect = {}, badges = emptyMap(), counts = emptyMap(),
+                                    search = "", onSearch = {}, onEnter = {}, menu = emptyList(),
+                                ) {
+                                    com.programmersbox.scrcpyviewer.ui.bugreport.sections.SetupScreen(data)
+                                }
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                check(d, "com.sds.emm.cloud.knox.samsung", window, "Device setup owner at $window")
+                check(d, "Changed settings", window, "Device setup settings card at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
+    // Bug report window on Trace: Open in Perfetto UI inside at every width, and the no-trace card's health link.
+
+    @Test
+    fun `Report window - Trace at every window width`() {
+        val trace = com.programmersbox.scrcpyviewer.bugreport.sections.TraceFile(
+            "FS/data/misc/perfetto-traces/bugreport/systrace.pftrace", "systrace.pftrace", 48_200_000,
+        )
+        val cases = listOf(
+            com.programmersbox.scrcpyviewer.bugreport.sections.TraceData(listOf(trace), null) to "Open in Perfetto UI",
+            com.programmersbox.scrcpyviewer.bugreport.sections.TraceData(
+                emptyList(), com.programmersbox.scrcpyviewer.bugreport.sections.NoTraceReason.SaveFailed,
+            ) to "See Report health",
+        )
+        for ((data, primary) in cases) for (window in windows) onEdt {
+            val info = object : WindowInfo {
+                override val isWindowFocused = true
+                override val containerSize get() = IntSize(window, 700)
+            }
+            val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                        Surface {
+                            Box(Modifier.width(window.dp).height(700.dp)) {
+                                com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindowContent(
+                                    source = com.programmersbox.scrcpyviewer.bugreport.ReportSource.Imported,
+                                    fileName = "dumpstate-2026-11-30-17-28-24.zip",
+                                    selected = com.programmersbox.scrcpyviewer.bugreport.ReportSection.Trace,
+                                    onSelect = {}, badges = emptyMap(), counts = emptyMap(),
+                                    search = "", onSearch = {}, onEnter = {}, menu = emptyList(),
+                                ) {
+                                    com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceScreen(
+                                        data, com.programmersbox.scrcpyviewer.ui.bugreport.sections.PerfettoOpen.Idle(),
+                                        onOpen = {}, onReveal = {}, onRevealPath = {}, onOpenSite = {}, onOpenHealth = {},
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                check(d, primary, window, "Trace $primary at $window")
             } finally {
                 d.scene.close()
             }

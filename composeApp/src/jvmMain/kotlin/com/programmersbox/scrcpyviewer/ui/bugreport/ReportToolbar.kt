@@ -5,16 +5,19 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.TooltipArea
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -30,15 +33,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,12 +56,16 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -67,7 +77,9 @@ import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.common.layoutDp
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
+import com.programmersbox.scrcpyviewer.ui.theme.onWarnContainerColor
 import com.programmersbox.scrcpyviewer.ui.theme.styledCorner
+import com.programmersbox.scrcpyviewer.ui.theme.warnContainerColor
 
 /**
  * One ⋮ menu action of a report window. A [toolbar] item also shows as its own button beside the search from
@@ -93,7 +105,8 @@ const val SearchWholeReport = "Search whole report"
  * A report window's toolbar in a [width] window: the [source] badge, the [fileName], "Search whole report" (Enter
  * calls [onEnter]), the toolbar items of [menu], and ⋮ with every item of [menu]. Under [ToolbarFoldWindow] the file
  * name hides, toolbar items fold into ⋮ and the search becomes an icon that opens the field (it folds again when it
- * loses focus while empty). The field's width springs between the width tiers ([layoutSpring]).
+ * loses focus while empty). The field's width springs between the width tiers ([layoutSpring]). With [healthProblems],
+ * an amber chip before the search counts them and calls [onHealth].
  */
 @Composable
 fun ReportToolbar(
@@ -105,6 +118,8 @@ fun ReportToolbar(
     menu: List<ReportMenuItem>,
     width: Dp,
     modifier: Modifier = Modifier,
+    healthProblems: Int = 0,
+    onHealth: () -> Unit = {},
 ) {
     val reduceMotion = LocalReduceMotion.current
     val narrow = width < ToolbarFoldWindow
@@ -125,6 +140,7 @@ fun ReportToolbar(
                 )
             }
         }
+        HealthChip(healthProblems, showLabel = width >= HealthChipLabelWindow, onHealth, Modifier.padding(end = 6.dp))
         SearchBox(search, onSearch, onEnter, narrow, fieldWidth = if (narrow) 160.dp else if (width < ToolbarNarrowWindow) 170.dp else 220.dp)
         for (item in menu.filter { it.toolbar }) {
             AnimatedVisibility(
@@ -136,6 +152,70 @@ fun ReportToolbar(
             }
         }
         MoreMenu(menu, Modifier.padding(start = 4.dp))
+    }
+}
+
+/** The health chip's test tag. */
+const val HealthChipTag = "reportHealthChip"
+
+/** Under this window width the health chip drops its "missing" label. */
+private val HealthChipLabelWindow = 420.dp
+
+/**
+ * "[problems] missing" in an amber pill with a warning icon; [onClick] opens Report health. It pops in and out with a
+ * fade and a scale on [layoutSpring] and grows to 1.04 on hover (a fade, and no growth, under reduced motion). Without
+ * [showLabel] only the icon and the count show; the label folds away on the same spring.
+ */
+@Composable
+private fun HealthChip(problems: Int, showLabel: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val reduceMotion = LocalReduceMotion.current
+    val fade = tween<Float>(150)
+    // The last count stays while the chip leaves.
+    var shown by remember { mutableStateOf(problems) }
+    if (problems > 0) shown = problems
+    AnimatedVisibility(
+        problems > 0,
+        modifier = modifier,
+        enter = if (reduceMotion) fadeIn(fade) else fadeIn(fade) + scaleIn(layoutSpring(), initialScale = 0.6f),
+        exit = if (reduceMotion) fadeOut(fade) else fadeOut(fade) + scaleOut(layoutSpring(), targetScale = 0.6f),
+    ) {
+        val interaction = remember { MutableInteractionSource() }
+        val hovered by interaction.collectIsHoveredAsState()
+        val scale by animateFloatAsState(
+            if (hovered && !reduceMotion) 1.04f else 1f,
+            if (reduceMotion) snap() else layoutSpring(),
+            label = "healthChipHover",
+        )
+        // No 48 dp touch target: the chip keeps the toolbar's height.
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+            Surface(
+                onClick = onClick,
+                shape = styledCorner(999.dp),
+                color = warnContainerColor(),
+                contentColor = onWarnContainerColor(),
+                interactionSource = interaction,
+                modifier = Modifier.graphicsLayer { scaleX = scale; scaleY = scale }
+                    .pointerHoverIcon(PointerIcon.Hand).testTag(HealthChipTag),
+            ) {
+                Row(
+                    Modifier.height(28.dp).padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Outlined.WarningAmber, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Text(
+                        "$shown", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
+                        maxLines = 1, modifier = Modifier.padding(start = 6.dp),
+                    )
+                    AnimatedVisibility(
+                        showLabel,
+                        enter = if (reduceMotion) fadeIn(fade) else fadeIn(fade) + expandHorizontally(layoutSpring()),
+                        exit = if (reduceMotion) fadeOut(fade) else fadeOut(fade) + shrinkHorizontally(layoutSpring()),
+                    ) {
+                        Text(" missing", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    }
+                }
+            }
+        }
     }
 }
 

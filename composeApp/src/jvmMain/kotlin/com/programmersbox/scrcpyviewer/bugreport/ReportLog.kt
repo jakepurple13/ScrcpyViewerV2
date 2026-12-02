@@ -25,6 +25,9 @@ import java.time.ZoneId
 /** A logcat buffer of a saved report. [word] is its `buffer:` filter value. */
 enum class LogBuffer(val word: String) { Main("main"), System("system"), Crash("crash"), Events("events"), Radio("radio") }
 
+/** The zone a report's wall-clock times (log lines, header, dropbox) are read in: the viewer's own. */
+fun reportZone(): ZoneId = ZoneId.systemDefault()
+
 /** The marker logcat prints when the dump moves to another buffer: `--------- beginning of crash`. */
 internal const val BUFFER_MARK = "--------- beginning of "
 
@@ -233,7 +236,7 @@ class ReportLog private constructor(
     }
 
     private class Builder(private val file: BugReportFile, private val job: kotlinx.coroutines.Job) {
-        private val zone = ZoneId.systemDefault()
+        private val zone = reportZone()
         private val takenAt = file.header.takenAt
         private val year = takenAt?.year ?: LocalDate.now().year
 
