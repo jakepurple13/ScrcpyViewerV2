@@ -127,6 +127,10 @@ import com.programmersbox.scrcpyviewer.ui.bugreport.RawTextWindow
 import com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindow
 
 fun main() {
+    // Nucleus 3 sends macOS trackpad scrolling as PanStart/PanMove/PanEnd instead of Scroll. The mirror forwards only
+    // Scroll to the device (InputMapper, PointerCapture) and Shift+scroll pans a zoomed stage, so keep Scroll. Set
+    // before any window exists: Nucleus reads it once. A -D on the command line still wins.
+    if (System.getProperty("nucleus.tao.trackpadPanEvents") == null) System.setProperty("nucleus.tao.trackpadPanEvents", "false")
     // First, so a crash anywhere is reported: Telemetry is set below, once Koin has built it.
     val crashTelemetry = AtomicReference<Telemetry?>(null)
     CrashCapture.install(crashTelemetry::get)

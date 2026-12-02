@@ -2,7 +2,7 @@ package com.programmersbox.scrcpyviewer.ui.tray
 
 import com.programmersbox.scrcpyviewer.Os
 import com.programmersbox.scrcpyviewer.ui.mirror.arrange.ArrangeLayout
-import dev.nucleusframework.composenativetray.menu.api.TrayMenuBuilder
+import dev.nucleusframework.tray.menu.TrayMenuBuilder
 
 /** What a tray menu or tray popup item does. */
 sealed interface TrayAction {
