@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -46,6 +47,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameMillis
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -62,6 +65,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -98,6 +102,9 @@ const val TimelineListTag = "timelineList"
 /** The compact line pinned above the strip once the title has scrolled away. */
 const val TimelineCompactHeaderTag = "timelineCompactHeader"
 
+/** The block pinned above the list: the compact line, strip, chips (in tall windows) and count row. */
+const val TimelinePinnedTag = "timelinePinned"
+
 /** The compact line's height when open. */
 private val CompactHeight = 28.dp
 
@@ -117,6 +124,8 @@ private const val NothingTimed = "Nothing in this report has a time."
  * it). Hovering a dot lights its row and hovering a row rings its dot. Rows from Crashes & ANRs open it
  * ([onOpenCrash]). Events from before the log starts get a note under the strip. Rows fade in and out as the filter
  * changes (not under reduced motion) and the rest glide, except while the window is dragged. [search] is highlighted.
+ * Clicking a dot scrolls its row to just under the pinned block on the layout spring (a jump under reduced motion) and
+ * lights it for a second; a dot outside the range clears the range first.
  * [data] null: "Not in this report"; nothing but the report time, or no event at all: a line saying so, no strip.
  * The strip, chips and count row stay pinned while the list scrolls (chips scroll away in short windows). Once the
  * title has scrolled away a compact line opens above the strip: the title, the time range and, with events from
@@ -141,6 +150,8 @@ fun TimelineScreen(data: TimelineData?, search: String, onOpenCrash: (CrashEvent
     var hidden by remember(data) { mutableStateOf(emptySet<TimelineLane>()) }
     var range by remember(data) { mutableStateOf<LongRange?>(null) }
     var hovered by remember(data) { mutableStateOf<TimelineEvent?>(null) }
+    // The clicked dot's event, lit while its row is scrolled to and for a second after; a new click restarts it.
+    var jump by remember(data) { mutableStateOf<Jump?>(null) }
     val lanes = remember(data) { TimelineLane.entries.filter { l -> data.events.any { it.lane == l } } }
     val counts = remember(data) { data.events.groupingBy { it.lane }.eachCount() }
     val shown = remember(data, hidden, range) {
@@ -170,6 +181,36 @@ fun TimelineScreen(data: TimelineData?, search: String, onOpenCrash: (CrashEvent
         val compact by remember(listState, headerIndex) {
             derivedStateOf { listState.firstVisibleItemIndex >= headerIndex }
         }
+        // The pinned block's height below the compact line; the line is open once a row is scrolled to, so it adds on.
+        var pinnedBody by remember { mutableStateOf(0) }
+        val density = LocalDensity.current
+        LaunchedEffect(jump) {
+            val e = jump?.event ?: return@LaunchedEffect
+            // Let the list lay out first: a click that cleared the range has rows still pending, and scrolling the
+            // list before they are applied throws inside the lazy layout. It also makes the layout info below current.
+            withFrameNanos { }
+            // "Clear range" fades out of the count row and the pinned block shrinks with it: scroll once it has.
+            if (jump?.clearedRange == true) {
+                val cleared = withFrameMillis { it }
+                while (withFrameMillis { it } - cleared < ClearRangeFadeMillis) { }
+            }
+            val pinnedHeight = pinnedBody + with(density) { (CompactHeight + 4.dp).roundToPx() }
+            val i = data.events.indexOf(e)
+            val pos = shown.indexOf(i)
+            if (pos >= 0) {
+                val index = headerIndex + 1 + pos
+                val visible = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index && it.key == "event:$i" }
+                when {
+                    reduce -> listState.scrollToItem(index, -pinnedHeight)
+                    visible != null -> listState.animateScrollBy((visible.offset - pinnedHeight).toFloat(), layoutSpring())
+                    else -> listState.animateScrollToItem(index, -pinnedHeight)
+                }
+            }
+            // Timed on the frame clock, so scene tests (with their virtual clock) see it end too.
+            val start = withFrameMillis { it }
+            while (withFrameMillis { it } - start < JumpLitMillis) { }
+            jump = null
+        }
         val divider by animateColorAsState(
             if (stuck) MaterialTheme.colorScheme.outlineVariant else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0f),
             tween(120), label = "pinDivider",
@@ -198,35 +239,31 @@ fun TimelineScreen(data: TimelineData?, search: String, onOpenCrash: (CrashEvent
             if (!pinChips) item(key = "chips") { chips() }
             stickyHeader(key = "pinned") {
                 Column(
-                    Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).drawBehind {
+                    Modifier.fillMaxWidth().testTag(TimelinePinnedTag).background(MaterialTheme.colorScheme.surface).drawBehind {
                         drawLine(divider, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx())
                     }.padding(top = 4.dp),
                 ) {
                     CompactHeader(compact, rangeText, data.before, reduce)
-                    TimelineStrip(
-                        data, lanes, hidden, range, hovered,
-                        onRange = { range = it },
-                        onHover = { hovered = it },
-                    )
-                    if (pinChips) chips()
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(top = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            "${shown.size} of ${data.events.size} events", Modifier.weight(1f),
-                            style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Column(Modifier.onSizeChanged { pinnedBody = it.height }) {
+                        TimelineStrip(
+                            data, lanes, hidden, range, hovered,
+                            onRange = { range = it },
+                            onHover = { hovered = it },
+                            onClick = { e ->
+                                val outside = range?.contains(e.atMillis) == false
+                                if (outside) range = null
+                                jump = Jump(e, clearedRange = outside)
+                            },
                         )
-                        AnimatedVisibility(range != null, enter = fadeIn(tween(150)), exit = fadeOut(tween(120))) {
-                            TextButton(onClick = { range = null }) { Text("Clear range", maxLines = 1) }
-                        }
+                        if (pinChips) chips()
+                        CountRow(shown.size, data.events.size, range != null) { range = null }
                     }
                 }
             }
             items(shown, key = { "event:$it" }) { i ->
                 val e = data.events[i]
                 EventRow(
-                    e, dated, lit = e == hovered, search, match,
+                    e, dated, lit = e == hovered || e == jump?.event, search, match,
                     onHover = { over -> if (over) hovered = e else if (hovered == e) hovered = null },
                     onOpen = e.crash?.let { c -> { onOpenCrash(c) } },
                     modifier = Modifier.animateItem(fadeInSpec = fadeIn, fadeOutSpec = fadeOut, placementSpec = placement),
@@ -414,6 +451,35 @@ private fun BeforeNote(before: List<TimelineEvent>, modifier: Modifier = Modifie
         }
     }
 }
+
+/** "N of M events" and, while [ranged], a "Clear range" button ([onClear]) that fades in and out. */
+@Composable
+private fun CountRow(shown: Int, total: Int, ranged: Boolean, onClear: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(top = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "$shown of $total events", Modifier.weight(1f),
+            style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        AnimatedVisibility(ranged, enter = fadeIn(tween(150)), exit = fadeOut(tween(ClearRangeFadeMillis.toInt()))) {
+            TextButton(onClick = onClear) { Text("Clear range", maxLines = 1) }
+        }
+    }
+}
+
+/**
+ * A click on [event]'s dot; a new instance per click, so clicking the same dot again scrolls again. [clearedRange] when
+ * the click cleared the range to bring the row back.
+ */
+private class Jump(val event: TimelineEvent, val clearedRange: Boolean)
+
+/** How long "Clear range" takes to fade out. */
+private const val ClearRangeFadeMillis = 120L
+
+/** How long a jumped-to row stays lit after the scroll. */
+private const val JumpLitMillis = 1000L
 
 /** Titles listed per lane in the before note. */
 private const val BeforeParts = 4

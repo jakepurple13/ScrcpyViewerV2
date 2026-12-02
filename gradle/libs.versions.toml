@@ -88,3 +88,4 @@ koinCompiler = { id = "io.insert-koin.compiler.plugin", version.ref = "koin-comp
 nucleus = { id = "dev.nucleusframework", version.ref = "nucleus" }
 aboutLibraries = { id = "com.mikepenz.aboutlibraries.plugin", version.ref = "aboutlibraries" }
 wire = { id = "com.squareup.wire", version.ref = "wire" }
+testRetry = { id = "org.gradle.test-retry", version = "1.6.6" }

@@ -2,6 +2,8 @@ import dev.nucleusframework.desktop.application.dsl.ReleaseChannel
 import dev.nucleusframework.desktop.application.dsl.ReleaseType
 import dev.nucleusframework.desktop.application.dsl.TargetFormat
 import java.net.URI
+import java.net.URLClassLoader
+import java.util.concurrent.ConcurrentHashMap
 import java.security.MessageDigest
 import java.util.Properties
 import java.util.zip.ZipFile
@@ -15,6 +17,7 @@ plugins {
     alias(libs.plugins.nucleus)
     alias(libs.plugins.aboutLibraries)
     alias(libs.plugins.wire)
+    alias(libs.plugins.testRetry)
 }
 
 // Single source of truth: feeds packageVersion and the generated APP_VERSION constant shown in the window title.
@@ -410,6 +413,66 @@ tasks.withType<JavaExec>().configureEach {
     systemProperty("scrcpyviewer.bundledDir", bundledDir.asFile.absolutePath)
 }
 
+/** The most retries a @Flaky test may ask for (the test-retry plugin's cap for every test). */
+val FLAKY_MAX_RETRIES = 3
+val FLAKY_ANNOTATION = "com.programmersbox.scrcpyviewer.Flaky"
+
+/**
+ * The compiled test classes that use @Flaky on the class or any method: their class files name its descriptor. The
+ * test-retry plugin's own annotation filter reads class annotations only, so the retry filter takes these class names.
+ */
+fun flakyClasses(task: Test): List<String> {
+    val descriptor = "L${FLAKY_ANNOTATION.replace('.', '/')};".toByteArray()
+    fun ByteArray.contains(part: ByteArray): Boolean =
+        (0..size - part.size).any { i -> part.indices.all { this[i + it] == part[it] } }
+    return task.testClassesDirs.files.filter { it.isDirectory }.flatMap { dir ->
+        dir.walkTopDown()
+            .filter { it.isFile && it.extension == "class" && it.readBytes().contains(descriptor) }
+            .map { it.relativeTo(dir).path.removeSuffix(".class").replace(File.separatorChar, '.') }
+            .filter { it != FLAKY_ANNOTATION }
+            .toList()
+    }
+}
+
+/**
+ * After a passing run: logs each test that failed and then passed on a retry, with its @Flaky reason (and a GitHub
+ * Actions warning on CI), and fails the build when a test failed more times than its @Flaky(retries) allows. Retries
+ * run per class, so an unmarked test in a class with a @Flaky test may be retried too: its budget is 0, and a pass on
+ * retry still fails the build.
+ */
+fun checkFlakyRetries(task: Test, failures: Map<Pair<String, String>, Int>) {
+    if (failures.isEmpty()) return
+    val urls = (task.testClassesDirs.files + task.classpath.files).map { it.toURI().toURL() }.toTypedArray()
+    URLClassLoader(urls, ClassLoader.getPlatformClassLoader()).use { loader ->
+        @Suppress("UNCHECKED_CAST")
+        val flaky = loader.loadClass(FLAKY_ANNOTATION) as Class<out Annotation>
+        val overBudget = mutableListOf<String>()
+        for ((key, failed) in failures.toSortedMap(compareBy({ it.first }, { it.second }))) {
+            val (className, testName) = key
+            // Kotlin Multiplatform names a test "name[jvm]"; the JVM method keeps the backticked name with its spaces.
+            val method = testName.removeSuffix("[jvm]")
+            val type = runCatching { Class.forName(className, false, loader) }.getOrNull()
+            val mark = type?.let { t ->
+                t.methods.firstOrNull { it.name == method }?.getAnnotation(flaky) ?: t.getAnnotation(flaky)
+            }
+            val reason = mark?.let { it.javaClass.getMethod("reason").invoke(it) as String } ?: "(no @Flaky found)"
+            val retries = mark?.let { it.javaClass.getMethod("retries").invoke(it) as Int } ?: 0
+            val line = "Flaky test passed on retry: $className > $testName failed $failed time(s), " +
+                "@Flaky allows $retries. Reason: $reason"
+            task.logger.lifecycle(line)
+            if (System.getenv("GITHUB_ACTIONS") == "true") println("::warning title=Flaky test::$line")
+            if (failed > retries.coerceAtMost(FLAKY_MAX_RETRIES) || reason.isBlank()) overBudget += "$className > $testName"
+        }
+        if (overBudget.isNotEmpty()) {
+            throw GradleException(
+                "These tests passed only on a retry they are not allowed: more failures than @Flaky(retries), no " +
+                    "@Flaky on the test, or a blank reason: " +
+                    overBudget.joinToString("; "),
+            )
+        }
+    }
+}
+
 // Offscreen screenshot tests are slow; run them only with -Pscreenshots.
 // Real-device tests (*DeviceTest, *EndToEndTest) need attached devices; run them only with -PdeviceTests.
 // The macOS cursor smoke (*MacSmokeTest) moves the real pointer; run it only with -PmacCursorSmoke.
@@ -441,11 +504,38 @@ tasks.matching { it.name == "jvmTest" }.configureEach {
     // UncaughtExceptionsBeforeTest, and without this line nothing names the test that leaked.
     (this as Test).addTestOutputListener(object : TestOutputListener {
         override fun onOutput(test: TestDescriptor, event: TestOutputEvent) {
+            // One event per line; the reporter tags each line of the trace.
             if ("[leaked-coroutine-exception]" in event.message) {
-                logger.lifecycle("Leaked coroutine exception while running ${test.className ?: "-"} > ${test.name}:\n${event.message}")
+                logger.lifecycle("Leaked coroutine exception while running ${test.className ?: "-"} > ${test.name}: ${event.message.trimEnd()}")
             }
         }
     })
+    // @Flaky tests (jvmTest's Flaky.kt) that fail run again (the test-retry plugin, limited in doFirst to the classes
+    // that use the mark). The plugin's retry count is one cap for all, so the listener below holds each test to its own
+    // @Flaky(retries), and checkFlakyRetries logs every test that needed one.
+    val retry = (this as Test).extensions.getByType<org.gradle.testretry.TestRetryTaskExtension>()
+    // Many failures at once is a broken build, not flakes: don't spend time retrying it.
+    retry.maxFailures.set(10)
+    val flakyFailures = ConcurrentHashMap<Pair<String, String>, Int>()
+    (this as Test).addTestListener(object : TestListener {
+        override fun beforeSuite(suite: TestDescriptor) {}
+        override fun afterSuite(suite: TestDescriptor, result: TestResult) {}
+        override fun beforeTest(testDescriptor: TestDescriptor) {}
+        override fun afterTest(test: TestDescriptor, result: TestResult) {
+            val className = test.className ?: return
+            if (result.resultType == TestResult.ResultType.FAILURE) flakyFailures.merge(className to test.name, 1) { a, b -> a + b }
+        }
+    })
+    doFirst {
+        flakyFailures.clear()
+        // Read once the test classes are compiled. With no @Flaky test, nothing is retried (an empty filter would
+        // let the plugin retry every class).
+        val marked = flakyClasses(this as Test)
+        retry.maxRetries.set(if (marked.isEmpty()) 0 else FLAKY_MAX_RETRIES)
+        retry.filter.includeClasses.set(marked)
+    }
+    // Runs only when every test passed in the end, so each test counted here failed and then passed on a retry.
+    doLast { checkFlakyRetries(this as Test, flakyFailures) }
     // On CI, log each test as it starts: when a job hangs and times out, the last STARTED line names the test.
     if (System.getenv("CI") == "true") {
         testLogging { events("started", "failed", "skipped") }

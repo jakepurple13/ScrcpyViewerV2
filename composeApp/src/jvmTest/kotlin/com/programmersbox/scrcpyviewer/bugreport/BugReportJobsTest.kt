@@ -284,8 +284,7 @@ class BugReportJobsTest {
         val stream = adb.stream("R5CX12GDWPZ")
         stream.send("OK:/bugreports/x.zip\n")
         stream.close()
-        awaitState("R5CX12GDWPZ") { it is JobState.Copying }
-        val process = withTimeout(CEILING_MS) { adb.process.await() }
+        val process = awaitPullTracked()
         assertTrue(saveDir.resolve("x.zip.part").exists(), "the pull is writing its part file")
         jobs.shutdown()
         // Synchronous: done by the time it returns, with the app scope still alive (System.exit never cancels it).
@@ -318,8 +317,7 @@ class BugReportJobsTest {
         val stream = adb.stream("R5CX12GDWPZ")
         stream.send("OK:/bugreports/x.zip\n")
         stream.close()
-        awaitState("R5CX12GDWPZ") { it is JobState.Copying }
-        withTimeout(CEILING_MS) { adb.process.await() }
+        awaitPullTracked()
         val took = kotlin.system.measureTimeMillis { jobs.shutdown() }
         // The product bound is about 2 s (1.5 s rm cutoff plus the kill wait); slack for slow CI runners.
         assertTrue(took < 5_000, "shutdown took $took ms")
@@ -546,6 +544,17 @@ class BugReportJobsTest {
      * can stop the job before it ever opens the stream.
      */
     private suspend fun awaitStreamCollecting() = awaitState("R5CX12GDWPZ") { it == JobState.Collecting(0.01f) }
+
+    /**
+     * The pull runs and [BugReportJobs.shutdown] can see it. Not just `is Copying` or [FakeBugreportAdb.process]: the
+     * fake completes that from inside `startProcess`, before the job records the process and its `.part` file, so a
+     * shutdown right then finds nothing to kill or delete. The job polls the part file's size (a non-null
+     * [JobState.Copying.bytes]) only after it has recorded both.
+     */
+    private suspend fun awaitPullTracked(): FakeProcess {
+        awaitState("R5CX12GDWPZ") { it is JobState.Copying && it.bytes != null }
+        return withTimeout(CEILING_MS) { adb.process.await() }
+    }
 
     /** Subscribes to [BugReportJobs.finished] before returning (it has no replay), then waits for the first job. */
     private fun CoroutineScope.awaitFinished(of: BugReportJobs = jobs) =

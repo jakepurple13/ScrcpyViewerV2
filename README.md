@@ -536,3 +536,8 @@ Set the `scrcpyviewer.dataDir` system property to use a different folder.
   [hev-task-system](https://github.com/heiher/hev-task-system) (MIT), [lwIP](https://savannah.nongnu.org/projects/lwip/)
   (BSD 3-Clause) and [LibYAML](https://pyyaml.org/wiki/LibYAML) (MIT), for the phone companion's full tunnel. The
   companion builds them from source with a small patch; see `companion/src/main/cpp/README.md`.
+
+## License
+
+Scrcpy Vwr is licensed under the [Apache License 2.0](LICENSE). Bundled third-party code keeps its own license; see
+Acknowledgements above.

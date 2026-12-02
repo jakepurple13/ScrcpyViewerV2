@@ -64,6 +64,20 @@ may change; wide layouts stay as they are.
 - Screenshot tests (`-Pscreenshots`) render about 3 frames, so animated layouts must start at their target. Compare
   wide renders before and after a change; they should match.
 
+### Flaky tests
+
+- A test is flaky when it fails, then passes on a rerun of the same code, and the change didn't touch what it tests.
+  First look for the cause and fix it: usually a test waiting on the wrong signal, a timeout too short for a slow CI
+  runner, or a coroutine leaking past its test. `LeakedCoroutineReporter` names the leaking test in the CI log.
+- If you can't fix it now, mark it `@Flaky(reason = "...", retries = n)` (`jvmTest/.../Flaky.kt`). Say in `reason`
+  what races, and which CI run failed (or link an issue). Keep `retries` at the fewest that cover it (1 to 3,
+  `FLAKY_MAX_RETRIES` in `composeApp/build.gradle.kts`). Put the mark on the test, or on the class only when every
+  test in it is flaky.
+- `jvmTest` retries only marked tests. A test that passes on a retry is logged with its reason (a GitHub Actions
+  warning on CI). The build still fails when a test needs more retries than it allows, or when an unmarked test in
+  the same class passes only on a retry.
+- `@Flaky` is temporary. When you fix the cause, remove the mark in the same change.
+
 ## Releasing
 
 Follow the "Releasing" section of `README.md`.

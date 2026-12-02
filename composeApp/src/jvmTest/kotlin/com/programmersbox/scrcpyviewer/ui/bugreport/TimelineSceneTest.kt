@@ -13,6 +13,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -37,6 +38,7 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineLane
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TimelineCompactHeaderTag
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TimelineLaneHeight
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TimelinePinnedTag
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TimelineListTag
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TimelinePlotPad
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TimelineScreen
@@ -404,6 +406,76 @@ class TimelineSceneTest {
             scene.sendPointerEvent(PointerEventType.Move, Offset(dot.x, 690f), type = PointerType.Mouse)
             frames(30)
             assertTrue(highlighted().isEmpty(), "unlit when the pointer leaves the dot")
+        }
+    }
+
+    /** [data] plus a Battery reading each minute, so "Reading 10" starts off screen with a dozen rows under it. */
+    private val readings = data.copy(
+        events = (data.events + (1..59).map { TimelineEvent(ms(at(3, 0)) + it * 60_000L, TimelineLane.Battery, "Reading $it", "") })
+            .sortedBy { it.atMillis },
+    )
+
+    private fun SceneDriver.clickAt(at: Offset) {
+        scene.sendPointerEvent(PointerEventType.Move, at, type = PointerType.Mouse)
+        scene.sendPointerEvent(PointerEventType.Press, at, type = PointerType.Mouse, button = PointerButton.Primary)
+        frame()
+        scene.sendPointerEvent(PointerEventType.Release, at, type = PointerType.Mouse, button = PointerButton.Primary)
+    }
+
+    /** The "Reading 10" dot (03:10, outside the middle third, with about a dozen rows under its row). */
+    private fun SceneDriver.targetDot() = Offset(xOf(ms(at(3, 10))), yOf(TimelineLane.Battery))
+
+    /** The "Reading 10" title's top, minus the pinned block's bottom; null while the row is off screen. */
+    private fun SceneDriver.targetBelowPin(): Float? {
+        val pinned = nodes().single { it.tag() == TimelinePinnedTag }.bounds()
+        val row = text("Reading 10").firstOrNull()?.bounds() ?: return null
+        return row.top - pinned.bottom
+    }
+
+    private fun SceneDriver.targetLit() = nodes().any {
+        it.config.getOrNull(SemanticsProperties.Selected) == true && "Reading 10" in it.allTexts()
+    }
+
+    @Test
+    fun clickingADotScrollsToItsRow() {
+        for (w in widths) scene(w, data = readings) {
+            assertEquals(null, targetBelowPin(), "$w: Reading 10 starts off screen")
+            clickAt(targetDot())
+            frames(30)
+            val gap = assertNotNull(targetBelowPin(), "$w: Reading 10 scrolled into view")
+            assertTrue(gap in 0f..12f, "$w: Reading 10 just under the pinned block ($gap px)")
+            assertTrue(targetLit(), "$w: the row lit")
+            // Off the strip and the list, so hover lights nothing.
+            scene.sendPointerEvent(PointerEventType.Move, Offset(2f, 2f), type = PointerType.Mouse)
+            frames(90)
+            assertTrue(!targetLit(), "$w: unlit after a second")
+            assertTrue(text("Clear range").isEmpty(), "$w: a click is not a range")
+        }
+    }
+
+    @Test
+    fun clickingADotWithMotionGlidesThenSettles() {
+        scene(1000, data = readings, reduceMotion = false) {
+            val before = list().bounds()
+            clickAt(targetDot())
+            frames(3)
+            assertTrue(targetBelowPin() == null || targetBelowPin()!! > 20f, "mid-scroll, not there yet")
+            frames(90)
+            val gap = assertNotNull(targetBelowPin(), "settled on Reading 10")
+            assertTrue(gap in 0f..12f, "settled just under the pinned block ($gap px, list $before)")
+        }
+    }
+
+    @Test
+    fun clickingADotOutsideTheRangeClearsIt() {
+        scene(1000, data = readings) {
+            dragMiddleThird()
+            assertTrue(text("Clear range").isNotEmpty(), "a range is selected")
+            clickAt(targetDot())
+            frames(30)
+            assertTrue(text("Clear range").isEmpty(), "the range cleared")
+            val gap = assertNotNull(targetBelowPin(), "Reading 10 scrolled into view")
+            assertTrue(gap in 0f..12f, "Reading 10 just under the pinned block ($gap px)")
         }
     }
 

@@ -16,8 +16,11 @@ import kotlin.coroutines.CoroutineContext
 class LeakedCoroutineReporter : AbstractCoroutineContextElement(CoroutineExceptionHandler), CoroutineExceptionHandler {
     override fun handleException(context: CoroutineContext, exception: Throwable) {
         val trace = StringWriter().also { exception.printStackTrace(PrintWriter(it)) }
-        // One write, so the output listener gets the tag and the trace as one event.
-        System.err.print("$TAG thread ${Thread.currentThread().name}, $context\n$trace")
+        // Gradle hands the output listener one event per line, so every line carries the tag: with the tag on the
+        // first line only, CI logs showed the context line and lost the stack trace. One write keeps the lines
+        // together when other threads print.
+        val lines = listOf("thread ${Thread.currentThread().name}, $context") + trace.toString().trimEnd().lines()
+        System.err.print(lines.joinToString("") { "$TAG $it\n" })
         System.err.flush()
     }
 

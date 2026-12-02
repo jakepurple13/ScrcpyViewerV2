@@ -44,18 +44,28 @@ class CaptureProxyTest {
     private val latest = ConcurrentHashMap<Long, Exchange>()
     private val events = CopyOnWriteArrayList<Exchange>()
     private val scope = CoroutineScope(Job())
-    private val proxy = CaptureProxy(
+    // The default handshake and keep-alive timeouts: a slow CI runner can stall a TLS handshake for seconds, or pause
+    // between the handshake and the first request, and a short timeout then hangs up on the test (a SocketException
+    // in the client's handshake on Windows). Only the tests that need short timeouts use [shortProxy].
+    private val proxy = testProxy(ProxyTimeouts(connectMs = 2_000))
+
+    /** Short timeouts, so a test can show the proxy imposes none once an exchange is in progress. */
+    private val shortProxy by lazy {
+        testProxy(ProxyTimeouts(connectMs = 2_000, handshakeMs = SHORT_HANDSHAKE_MS, keepAliveIdleMs = SHORT_IDLE_MS))
+    }
+
+    private fun testProxy(timeouts: ProxyTimeouts) = CaptureProxy(
         ca = proxyCa,
         scope = scope,
         onExchange = { events += it; latest[it.id] = it },
         upstreamTrust = trustFor(originCa.caCert),
-        // Short, so tests can show the proxy imposes no timeout mid-exchange.
-        timeouts = ProxyTimeouts(connectMs = 2_000, handshakeMs = SHORT_HANDSHAKE_MS, keepAliveIdleMs = SHORT_IDLE_MS),
+        timeouts = timeouts,
         // The test origins listen on loopback; the blocking policy has its own tests below.
         upstreamPolicy = UpstreamPolicy.AllowAll,
     )
     private val closers = CopyOnWriteArrayList<AutoCloseable>()
     private val relayPort = startRelay()
+    private val shortRelayPort by lazy { startRelay { shortProxy } }
 
     @AfterTest
     fun tearDown() {
@@ -488,7 +498,7 @@ class CaptureProxyTest {
         assertTrue(latest.values.all { it.error == null && it.status == 200 })
     }
 
-    /** Longer than every proxy timeout in this test class. */
+    /** Longer than every timeout of [shortProxy]. */
     private val silence = SHORT_HANDSHAKE_MS + 500L
 
     @Test
@@ -497,7 +507,7 @@ class CaptureProxyTest {
             Thread.sleep(silence)
             respond(out, "late".toByteArray()); true
         }
-        val s = tls(connect(port), port, proxyCa.caCert)
+        val s = tls(connect(port, shortRelayPort), port, proxyCa.caCert)
         s.outputStream.write("GET /poll HTTP/1.1\r\nHost: localhost\r\n\r\n".toByteArray())
         assertEquals("late", String(readResponse(BufferedInputStream(s.inputStream)).body))
         val e = waitForExchange("long poll") { done(it) }
@@ -516,7 +526,7 @@ class CaptureProxyTest {
             out.flush()
             true
         }
-        val s = tls(connect(port), port, proxyCa.caCert)
+        val s = tls(connect(port, shortRelayPort), port, proxyCa.caCert)
         s.outputStream.write("GET /events HTTP/1.1\r\nHost: localhost\r\n\r\n".toByteArray())
         // readResponse keeps the chunk framing (copyBody forwards it unchanged).
         assertEquals("7\r\ndata: 1\r\n7\r\ndata: 2\r\n0\r\n\r\n", String(readResponse(BufferedInputStream(s.inputStream)).body))
@@ -528,7 +538,7 @@ class CaptureProxyTest {
     @Test
     fun appPausingMidUploadIsNotTimedOut() {
         val port = startOrigin(tls = true) { req, _, out, _ -> respond(out, req.body); true }
-        val s = tls(connect(port), port, proxyCa.caCert)
+        val s = tls(connect(port, shortRelayPort), port, proxyCa.caCert)
         s.outputStream.write("POST /up HTTP/1.1\r\nHost: localhost\r\nContent-Length: 10\r\n\r\nhello".toByteArray())
         s.outputStream.flush()
         Thread.sleep(SHORT_IDLE_MS + 500L)
@@ -759,7 +769,9 @@ class CaptureProxyTest {
     }
 
     private companion object {
-        const val SHORT_HANDSHAKE_MS = 2_000
-        const val SHORT_IDLE_MS = 300
+        // Still short enough to keep the silence tests quick, with room for a slow runner's handshake and its gap
+        // before the first request (300 ms and 2 s were too tight on Windows CI).
+        const val SHORT_HANDSHAKE_MS = 3_000
+        const val SHORT_IDLE_MS = 1_000
     }
 }

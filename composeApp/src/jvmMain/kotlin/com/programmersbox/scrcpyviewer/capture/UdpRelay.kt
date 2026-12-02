@@ -222,14 +222,15 @@ internal class UdpRelay(
             all.forEach { it.close(null) }
         }
 
-        /** Frames [data] from [flow]'s destination to the app; false (dropped) when too big for hev. */
-        fun toApp(flow: Flow, data: ByteArray): Boolean {
-            if (data.size > HevFrameBuffer - addressBytes(flow.shown)) return false
+        /** [data] from [flow]'s destination fits one frame hev takes; a bigger one is dropped. */
+        fun fitsApp(flow: Flow, data: ByteArray): Boolean = data.size <= HevFrameBuffer - addressBytes(flow.shown)
+
+        /** Frames [data] from [flow]'s destination to the app; check [fitsApp] first. */
+        fun toApp(flow: Flow, data: ByteArray) {
             synchronized(appOut) {
                 writeUdpFrame(appOut, UdpFrame(flow.shown, data))
                 appOut.flush()
             }
-            return true
         }
 
         private fun forget(flow: Flow) = synchronized(flows) {
@@ -381,31 +382,38 @@ internal class UdpRelay(
                 lastActive = System.nanoTime()
                 channels.touch(this)
                 val answer = if (dns) decodeDns(data)?.takeIf { it.response } else null
-                val delivered = try {
-                    toApp(this, data)
-                } catch (_: IOException) {
-                    close(null)
-                    return
-                }
-                if (answer != null && dnsAnswer(answer, data.size, delivered)) return
-                udpRecorder()
-                synchronized(this) {
+                // Recorded before it is forwarded, like a relayed TCP chunk: an app that hangs up on the reply it just
+                // got ends the flow at once, and the recording must already count that reply.
+                val delivered = fitsApp(this, data)
+                val dnsDone = answer != null && dnsAnswer(answer, data.size, delivered)
+                if (!dnsDone) {
+                    udpRecorder()
+                    synchronized(this) {
+                        if (delivered) {
+                            packetsDown++
+                            bytesDown += data.size
+                        } else {
+                            dropped++
+                        }
+                    }
                     if (delivered) {
-                        packetsDown++
-                        bytesDown += data.size
-                    } else {
-                        dropped++
+                        down!!.append(data, 0, data.size)
+                        if (firstDown) {
+                            firstDown = false
+                            val ttfb = rec!!.sinceStartMs()
+                            rec!!.update { it.copy(timing = it.timing.copy(ttfbMs = ttfb)) }
+                        }
                     }
                 }
                 if (delivered) {
-                    down!!.append(data, 0, data.size)
-                    if (firstDown) {
-                        firstDown = false
-                        val ttfb = rec!!.sinceStartMs()
-                        rec!!.update { it.copy(timing = it.timing.copy(ttfbMs = ttfb)) }
+                    try {
+                        toApp(this, data)
+                    } catch (_: IOException) {
+                        close(null)
+                        return
                     }
                 }
-                report(force = false)
+                if (!dnsDone) report(force = false)
             }
 
             private fun dnsQuery(query: DnsMessage, size: Int) {
