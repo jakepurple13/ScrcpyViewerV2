@@ -71,7 +71,10 @@ class OpenOnComputerTest {
         val session = ScrcpySession("SER", OptionValues(emptyMap()), LocalPairLauncher(), { _, _ -> null }, { _, _ -> null }, scope)
         val adb = object : AdbClient(adbPath = { error("no adb") }) {}
         val settings = AppSettings(Files.createTempDirectory("open-computer").resolve("settings.json"))
-        val transfers = FileTransfers(queue = null, pushTarget = "/sdcard/Download/") {}
+        // Disconnected, so the browser starts no folder listing: that ran adb calls on background threads that could
+        // still be failing after the scene closed, leaking an exception that runTest then pinned on a later test
+        // (LinksStateTest failed that way on CI). This test is about composing, not listing.
+        val transfers = FileTransfers(queue = null, pushTarget = "/sdcard/Download/") {}.apply { connected = false }
         var browser: FilesBrowser? = null
         val driver = SceneDriver(ImageComposeScene(200, 200, Density(1f)) {
             // No LocalUriHandler is provided here. (ImageComposeScene still supplies a default, unlike the Tao window,

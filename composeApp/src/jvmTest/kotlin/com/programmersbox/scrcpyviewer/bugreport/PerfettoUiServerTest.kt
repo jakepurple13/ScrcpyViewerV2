@@ -169,12 +169,15 @@ class PerfettoUiServerTest {
             // Slow CI runners can take seconds to bind and start; a server that ignored the cancel would only stop at its
             // 60 s timeout, so 10 s still catches that while leaving room for a slow runner.
             withTimeout(10_000) {
-                val port = freePort()
-                val ready = CompletableDeferred<String>()
-                val job = async(Dispatchers.IO) {
-                    PerfettoUiServer(port, timeoutMillis = 60_000).serveOnce(file) { ready.complete(it) }
-                }
-                ready.await()
+                // freePort() lets the port go before the server binds it: another process can take it in between.
+                // The server then ends with PortBusy and never calls onReady, so waiting on onReady alone would hang.
+                var port: Int
+                var job: Deferred<ServeResult>
+                do {
+                    port = freePort()
+                    job = start(port, timeoutMillis = 60_000, file = file)
+                } while (job.isCompleted && job.await() == ServeResult.PortBusy)
+                assertTrue(job.isActive, "listening, not ${job.takeIf { it.isCompleted }?.await()}")
                 job.cancel()
                 job.join()
                 assertTrue(job.isCancelled)
@@ -229,10 +232,14 @@ class PerfettoUiServerTest {
     }
 
     /** Starts a server on [port] and returns once it listens or has already ended (port busy). */
-    private suspend fun CoroutineScope.start(port: Int = freePort(), timeoutMillis: Long = 10_000): Deferred<ServeResult> {
+    private suspend fun CoroutineScope.start(
+        port: Int = freePort(),
+        timeoutMillis: Long = 10_000,
+        file: Path = trace(),
+    ): Deferred<ServeResult> {
         val ready = CompletableDeferred<Unit>()
         val result = async(Dispatchers.IO) {
-            PerfettoUiServer(port, timeoutMillis).serveOnce(trace()) { ready.complete(Unit) }
+            PerfettoUiServer(port, timeoutMillis).serveOnce(file) { ready.complete(Unit) }
         }
         result.invokeOnCompletion { ready.complete(Unit) }
         ready.await()
