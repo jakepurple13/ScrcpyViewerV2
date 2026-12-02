@@ -228,6 +228,19 @@ nucleus.application {
     // The app runs on the JDK that runs Gradle (Java 25, see gradle/gradle-daemon-jvm.properties): the Tao backend
     // needs no JBR. Compilation stays on jvmToolchain(21). Nucleus 3 defaults to the toolchain JDK, so name Gradle's.
     javaHome = System.getProperty("java.home")
+    // Nucleus' startup pack: a small starting heap capped at 25% of RAM, a GC while every window is idle or minimized,
+    // and (Linux) two malloc arenas. Not the Serial collector: its full pauses would stutter the mirror's video and the
+    // GIF export's frames, so G1 stays. Not singleJar: the flattened JAR keeps a signed dependency's (BouncyCastle's)
+    // signature files, and the JVM refuses to start ("Invalid signature file digest for Manifest main attributes").
+    // Not lastJdk: the app ships on JDK 25 (javaHome above turns it off anyway). Not partialRedraw yet: it is the
+    // rendering pack, tried on its own.
+    nucleusOptimization = true
+    nucleusOptimization {
+        serialGc = false
+        singleJar = false
+        lastJdk = false
+        partialRedraw = false
+    }
     // JDK 25 warns when JNI libraries (skiko, javacpp / ffmpeg) load without this.
     jvmArgs += "--enable-native-access=ALL-UNNAMED"
     // It also warns when javacpp's indexers call the terminally deprecated sun.misc.Unsafe memory methods.
