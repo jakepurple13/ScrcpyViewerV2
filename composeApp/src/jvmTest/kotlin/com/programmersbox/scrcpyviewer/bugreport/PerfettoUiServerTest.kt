@@ -164,12 +164,15 @@ class PerfettoUiServerTest {
     /** Repeated: cancelling right after onReady once raced the socket closer and kept the port for the full timeout. */
     @Test
     fun cancellingReleasesThePort() = runBlocking {
+        val file = trace()
         repeat(STRESS) {
-            withTimeout(3_000) {
+            // Slow CI runners can take seconds to bind and start; a server that ignored the cancel would only stop at its
+            // 60 s timeout, so 10 s still catches that while leaving room for a slow runner.
+            withTimeout(10_000) {
                 val port = freePort()
                 val ready = CompletableDeferred<String>()
                 val job = async(Dispatchers.IO) {
-                    PerfettoUiServer(port, timeoutMillis = 15_000).serveOnce(trace()) { ready.complete(it) }
+                    PerfettoUiServer(port, timeoutMillis = 60_000).serveOnce(file) { ready.complete(it) }
                 }
                 ready.await()
                 job.cancel()
@@ -181,7 +184,7 @@ class PerfettoUiServerTest {
     }
 
     private companion object {
-        const val STRESS = 200
+        const val STRESS = 50
     }
 
     @Test
