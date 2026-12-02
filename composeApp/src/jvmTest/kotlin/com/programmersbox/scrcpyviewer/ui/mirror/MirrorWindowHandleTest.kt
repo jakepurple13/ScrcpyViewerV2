@@ -73,4 +73,38 @@ class MirrorWindowHandleTest {
         assertEquals(1f, progress.last())
         assertEquals(280f, growth.value)
     }
+
+    @Test
+    fun sheetGrowth_native_animatesOnceAndSetsOnlyTheFinalBounds() = runBlocking {
+        val screenRight = 1920
+        val base = Rectangle(1200, 40, 600, 800)
+        val handle = FakeMirrorWindowHandle(Rectangle(1200, 40, 600, 830))
+        val growth = Animatable(0f)
+        val nativeTargets = mutableListOf<Rectangle>()
+        val shifts = mutableListOf<Int>()
+        val progress = mutableListOf<Float>()
+        withContext(Frames()) {
+            growForSheet(handle, growth, base, 280f, tween(160), screenRight, nativeFrame = { nativeTargets += it; true }) { shift, p ->
+                shifts += shift
+                progress += p
+            }
+        }
+        // One native animation to the final bounds; no setBounds per frame (each makes Nucleus render synchronously).
+        assertEquals(listOf(Rectangle(1040, 40, 880, 830)), nativeTargets)
+        assertEquals(listOf(Rectangle(1040, 40, 880, 830)), handle.sets)
+        // The stage pin still follows the animation frame by frame.
+        assertTrue(progress.size > 3, "onFrame per frame, got ${progress.size}")
+        assertEquals(1f, progress.last())
+        assertEquals(160, shifts.last())
+    }
+
+    @Test
+    fun sheetGrowth_nativeNotStarted_fallsBackToPerFrameBounds() = runBlocking {
+        val handle = FakeMirrorWindowHandle(Rectangle(100, 40, 600, 800))
+        withContext(Frames()) {
+            growForSheet(handle, Animatable(0f), Rectangle(100, 40, 600, 800), 280f, tween(160), 1920, nativeFrame = { false }) { _, _ -> }
+        }
+        assertTrue(handle.sets.size > 3, "one setBounds per frame, got ${handle.sets.size}")
+        assertEquals(Rectangle(100, 40, 880, 800), handle.sets.last())
+    }
 }
