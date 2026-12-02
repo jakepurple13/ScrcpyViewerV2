@@ -84,8 +84,7 @@ val LocalMirrorWindowHandle: ProvidableCompositionLocal<MirrorWindowHandle?> = s
  * Animates [growth] (window units the window has grown by for the quick actions sheet) to [to] along [spec], moving
  * and resizing [handle] once per frame: [base] grown by the growth, moved left only as far as [screenRight] needs, at
  * the window's current height (the user may drag it meanwhile). [onFrame] gets each frame's left shift (`base.x` less
- * the window's x) and how far along the animation is (0 to 1). With [animate] off the window jumps to [to] in one
- * step ([WINDOW_BOUNDS_MOTION]).
+ * the window's x) and how far along the animation is (0 to 1).
  */
 internal suspend fun growForSheet(
     handle: MirrorWindowHandle,
@@ -94,16 +93,8 @@ internal suspend fun growForSheet(
     to: Float,
     spec: AnimationSpec<Float>,
     screenRight: Int,
-    animate: Boolean = WINDOW_BOUNDS_MOTION,
     onFrame: (shift: Int, progress: Float) -> Unit,
 ) {
-    if (!animate) {
-        growth.snapTo(to)
-        val grown = sheetFrameBounds(base, to.roundToInt(), screenRight, handle.size.height)
-        handle.bounds = grown
-        onFrame(base.x - grown.x, 1f)
-        return
-    }
     val from = growth.value
     growth.animateTo(to, spec) {
         val grown = sheetFrameBounds(base, value.roundToInt(), screenRight, handle.size.height)

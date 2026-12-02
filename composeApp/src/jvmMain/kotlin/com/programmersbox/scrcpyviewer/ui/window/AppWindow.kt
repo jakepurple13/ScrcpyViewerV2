@@ -14,7 +14,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -186,18 +185,10 @@ fun NucleusApplicationScope.AppWindow(
                                     }
                                 }
                             }
-                            // Read in an effect, never here: Nucleus 3 recomposes inside Tao's resize callback while
-                            // holding the window's native lock, and nsWindowHandle takes it again (a main-thread hang).
-                            var nsWindow by remember(self) { mutableStateOf<Pointer?>(null) }
-                            if (Os.isMac) {
-                                LaunchedEffect(self) {
-                                    nsWindow = self.unsafe.taoWindow?.nsWindowHandle?.takeIf { it != 0L }?.let(::Pointer)
-                                }
-                            }
-                            nsWindow?.let { ns ->
-                                MacVibrancyEffect(ns, desktopBlur, dark)
+                            nucleusWindow.unsafe.taoWindow?.nsWindowHandle?.takeIf { it != 0L && Os.isMac }?.let { ns ->
+                                MacVibrancyEffect(Pointer(ns), desktopBlur, dark)
                                 // What a live resize uncovers before Compose draws: the theme's surface, not the system's.
-                                MacWindowBackgroundEffect(ns, MaterialTheme.colorScheme.surface, enabled = !desktopBlur)
+                                MacWindowBackgroundEffect(Pointer(ns), MaterialTheme.colorScheme.surface, enabled = !desktopBlur)
                             }
                             Box(
                                 Modifier

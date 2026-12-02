@@ -5,7 +5,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.runtime.MonotonicFrameClock
 import androidx.compose.ui.unit.IntSize
 import com.programmersbox.scrcpyviewer.ui.window.ScreenArea
-import com.programmersbox.scrcpyviewer.ui.window.ScreenGeometry
 import com.sun.jna.Pointer
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -61,7 +60,7 @@ class MirrorWindowHandleTest {
         val shifts = mutableListOf<Int>()
         val progress = mutableListOf<Float>()
         withContext(Frames()) {
-            growForSheet(handle, growth, base, 280f, tween(160), screenRight, animate = true) { shift, p ->
+            growForSheet(handle, growth, base, 280f, tween(160), screenRight) { shift, p ->
                 values += growth.value
                 shifts += shift
                 progress += p
@@ -74,31 +73,4 @@ class MirrorWindowHandleTest {
         assertEquals(1f, progress.last())
         assertEquals(280f, growth.value)
     }
-
-    @Test
-    fun sheetGrowth_withoutMotion_jumpsInOneSet() = runBlocking {
-        val screenRight = 1920
-        val base = Rectangle(1200, 40, 600, 800)
-        val handle = FakeMirrorWindowHandle(Rectangle(1200, 40, 600, 830))
-        val growth = Animatable(0f)
-        val calls = mutableListOf<Pair<Int, Float>>()
-        withContext(Frames()) {
-            growForSheet(handle, growth, base, 280f, tween(160), screenRight, animate = false) { shift, p -> calls += shift to p }
-        }
-        assertEquals(listOf(Rectangle(1040, 40, 880, 830)), handle.sets)
-        assertEquals(listOf(160 to 1f), calls)
-        assertEquals(280f, growth.value)
-    }
-
-    @Test
-    fun windowBounds_withoutMotion_jumpsInOneSet() = runBlocking {
-        val handle = FakeMirrorWindowHandle(Rectangle(100, 100, 40, 40))
-        val to = Rectangle(300, 200, 800, 600)
-        withContext(Frames()) { animateWindowBounds(handle, to, 300, grow = true, NoWindowScreens, animate = false) }
-        assertEquals(listOf(to), handle.sets)
-    }
-}
-
-private object NoWindowScreens : ScreenGeometry {
-    override fun screens(): List<ScreenArea> = emptyList()
 }

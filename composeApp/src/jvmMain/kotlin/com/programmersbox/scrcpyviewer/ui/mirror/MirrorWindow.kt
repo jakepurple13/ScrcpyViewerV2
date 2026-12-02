@@ -904,7 +904,7 @@ fun MirrorWindow(
         },
     ) {
         // Every move, resize, focus and native call on the window goes through this.
-        val handle = rememberTaoMirrorWindowHandle(nucleusWindow, screenGeometry)
+        val handle = remember(nucleusWindow) { TaoMirrorWindowHandle(nucleusWindow, screenGeometry) }
         LaunchedEffect(serial) {
             controller.focusRequests.filter { it == serial }.collect { handle.toFront() }
         }

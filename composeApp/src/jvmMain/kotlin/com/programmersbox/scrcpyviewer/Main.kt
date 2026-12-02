@@ -42,7 +42,7 @@ import dev.nucleusframework.window.material.MaterialDecoratedWindow
 import dev.nucleusframework.window.material.MaterialTitleBar
 import com.programmersbox.scrcpyviewer.adb.AdbClient
 import androidx.compose.runtime.CompositionLocalProvider
-import com.programmersbox.scrcpyviewer.ui.mirror.rememberTaoMirrorWindowHandle
+import com.programmersbox.scrcpyviewer.ui.mirror.TaoMirrorWindowHandle
 import com.programmersbox.scrcpyviewer.ui.mirror.LocalMirrorWindowHandle
 import com.programmersbox.scrcpyviewer.ui.mirror.MirrorController
 import com.programmersbox.scrcpyviewer.ui.window.ScreenGeometry
@@ -358,7 +358,7 @@ fun main() {
             val pcClipboard = remember { koin.get<PcClipboard>() }
             LaunchedEffect(clipboard) { pcClipboard.bind(clipboard, clipboardScope) }
             // The Mirror buttons' screen bounds (mirrorOrigin) are read through it.
-            val handle = rememberTaoMirrorWindowHandle(nucleusWindow, koin.get<ScreenGeometry>())
+            val handle = remember(nucleusWindow) { TaoMirrorWindowHandle(nucleusWindow, koin.get<ScreenGeometry>()) }
             // Arrange mirror windows lays them out on the screen the main window is on.
             DisposableEffect(handle) {
                 val windows = koin.get<MirrorWindows>()

@@ -56,31 +56,11 @@ private val ZOOM_IN_CURVE = floatArrayOf(0.2f, 0f, 0f, 1f)
 private val ZOOM_OUT_CURVE = floatArrayOf(0.3f, 0f, 0.8f, 0.15f)
 
 /**
- * Whether native windows animate their size and position ([animateWindowBounds], [growForSheet]). Off on Nucleus
- * 3.0.0: it renders a frame inside Tao's resize callback while holding the window's native lock, and pointer handling
- * in that frame (Compose's hover cursor, any bounds read) takes the lock again and hangs the main thread. Every
- * animated step is a resize, so an animation hits it almost every time; one jump to the final bounds rarely does.
- * Turn it back on once Nucleus fixes the re-entrant lock.
- */
-const val WINDOW_BOUNDS_MOTION = false
-
-/**
- * Moves and resizes [window] to [to] over [millis], growing ([grow]) or shrinking. With [animate] off it jumps there. On macOS AppKit animates the
+ * Moves and resizes [window] to [to] over [millis], growing ([grow]) or shrinking. On macOS AppKit animates the
  * frame (smooth even while the content redraws); elsewhere, or if that cannot start, one setBounds per frame.
  * [geometry] gives AppKit's flip its main screen.
  */
-internal suspend fun animateWindowBounds(
-    window: MirrorWindowHandle,
-    to: Rectangle,
-    millis: Int,
-    grow: Boolean,
-    geometry: ScreenGeometry,
-    animate: Boolean = WINDOW_BOUNDS_MOTION,
-) {
-    if (!animate) {
-        window.bounds = to
-        return
-    }
+internal suspend fun animateWindowBounds(window: MirrorWindowHandle, to: Rectangle, millis: Int, grow: Boolean, geometry: ScreenGeometry) {
     val curve = if (grow) ZOOM_IN_CURVE else ZOOM_OUT_CURVE
     val nsWindow = window.nsWindow
     if (nsWindow != null && animateMacFrame(nsWindow, to, millis, curve, geometry)) {
