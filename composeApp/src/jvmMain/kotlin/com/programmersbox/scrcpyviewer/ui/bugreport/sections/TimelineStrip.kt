@@ -102,6 +102,7 @@ internal fun laneColor(lane: TimelineLane): Color {
  * ticks under them, and one dot per event (hot ones in error). Dots of [hidden] lanes fade out; dots outside [range]
  * dim, and the range shows as a translucent primary band. Dragging across the plot selects a range ([onRange]); only
  * horizontal drags are taken. Hovering a dot reports it ([onHover]) with a hand pointer, and [hovered] gets a ring.
+ * A press released on a dot without passing the touch slop clicks it ([onClick]).
  * The plot is sized by the window, so a window drag redraws it in the same frame.
  */
 @Composable
@@ -113,6 +114,7 @@ internal fun TimelineStrip(
     hovered: TimelineEvent?,
     onRange: (LongRange) -> Unit,
     onHover: (TimelineEvent?) -> Unit,
+    onClick: (TimelineEvent) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val reduce = LocalReduceMotion.current
@@ -136,6 +138,7 @@ internal fun TimelineStrip(
     val current by rememberUpdatedState(Plot(data, lanes, hidden))
     val hover by rememberUpdatedState(onHover)
     val select by rememberUpdatedState(onRange)
+    val click by rememberUpdatedState(onClick)
     var overDot by remember { mutableStateOf(false) }
 
     Row(modifier.fillMaxWidth()) {
@@ -178,7 +181,14 @@ internal fun TimelineStrip(
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         val first = awaitHorizontalTouchSlopOrCancellation(down.id) { c, _ -> c.consume() }
-                            ?: return@awaitEachGesture
+                        if (first == null) {
+                            // Raised before a horizontal drag began: a click, if it stayed within the slop on a dot.
+                            val up = currentEvent.changes.firstOrNull { it.id == down.id }
+                            if (up != null && !up.pressed && (up.position - down.position).getDistance() <= viewConfiguration.touchSlop) {
+                                current.hit(down.position, this)?.let { click(it) }
+                            }
+                            return@awaitEachGesture
+                        }
                         fun emit(x: Float) {
                             val a = current.timeAt(down.position.x, size.width.toFloat(), TimelinePlotPad.toPx())
                             val b = current.timeAt(x, size.width.toFloat(), TimelinePlotPad.toPx())
