@@ -46,7 +46,7 @@ import com.programmersbox.scrcpyviewer.ui.mirror.MIRROR_ZOOM_OUT_MILLIS
 import com.programmersbox.scrcpyviewer.ui.mirror.MirrorWindowHandle
 import com.programmersbox.scrcpyviewer.ui.mirror.SCREEN_SLEEP_MILLIS
 import com.programmersbox.scrcpyviewer.ui.mirror.SCREEN_WAKE_MILLIS
-import com.programmersbox.scrcpyviewer.ui.mirror.TaoMirrorWindowHandle
+import com.programmersbox.scrcpyviewer.ui.mirror.rememberTaoMirrorWindowHandle
 import com.programmersbox.scrcpyviewer.ui.mirror.animateWindowBounds
 import com.programmersbox.scrcpyviewer.ui.mirror.showWindowAt
 import com.programmersbox.scrcpyviewer.ui.mirror.shots.ScreenshotThumbnailState
@@ -419,7 +419,7 @@ private fun EditorWindow(
         },
     ) {
         val window = nucleusWindow
-        val handle = remember(window) { TaoMirrorWindowHandle(window, screenGeometry) }
+        val handle = rememberTaoMirrorWindowHandle(window, screenGeometry)
         LaunchedEffect(editor) {
             // A request from before this window is not one to it.
             snapshotFlow { editor.raises }.drop(1).collect { bringToFront(window) }

@@ -40,7 +40,7 @@ import com.programmersbox.scrcpyviewer.media.RecordingInfo
 import com.programmersbox.scrcpyviewer.ui.bugreport.isOpenReportKey
 import com.programmersbox.scrcpyviewer.ui.mirror.LocalMirrorWindowHandle
 import com.programmersbox.scrcpyviewer.ui.mirror.MirrorWindowHandle
-import com.programmersbox.scrcpyviewer.ui.mirror.TaoMirrorWindowHandle
+import com.programmersbox.scrcpyviewer.ui.mirror.rememberTaoMirrorWindowHandle
 import com.programmersbox.scrcpyviewer.ui.mirror.animateWindowBounds
 import com.programmersbox.scrcpyviewer.ui.mirror.shots.ScreenshotThumbnailState
 import com.programmersbox.scrcpyviewer.ui.mirror.shots.Shot
@@ -255,7 +255,7 @@ private fun ExportWindow(
         },
     ) {
         val window = nucleusWindow
-        val handle = remember(window) { TaoMirrorWindowHandle(window, screenGeometry) }
+        val handle = rememberTaoMirrorWindowHandle(window, screenGeometry)
         LaunchedEffect(entry) {
             // A request from before this window is not one to it.
             snapshotFlow { entry.raises }.drop(1).collect { bringToFront(window) }

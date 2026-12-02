@@ -230,7 +230,7 @@ class MarkupEditorWindowTest {
         val frames = Frames { wakes += wake.value }
         val animate: AnimateBounds = { w, to, millis, grow ->
             moves += Move(to, millis, grow)
-            animateWindowBounds(w, to, millis, grow, NoScreens)
+            animateWindowBounds(w, to, millis, grow, NoScreens, animate = true)
         }
 
         fun open(plan: EditorWindowPlan) = runBlocking {

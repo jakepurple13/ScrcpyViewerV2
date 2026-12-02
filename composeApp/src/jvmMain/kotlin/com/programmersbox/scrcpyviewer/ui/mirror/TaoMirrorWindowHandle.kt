@@ -1,5 +1,8 @@
 package com.programmersbox.scrcpyviewer.ui.mirror
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import com.programmersbox.scrcpyviewer.Os
@@ -9,6 +12,7 @@ import com.programmersbox.scrcpyviewer.ui.window.ScreenGeometry
 import com.programmersbox.scrcpyviewer.ui.window.screenFor
 import com.sun.jna.Pointer
 import dev.nucleusframework.application.NucleusWindow
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -16,7 +20,21 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import java.awt.Rectangle
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.math.roundToInt
+
+/**
+ * A [TaoMirrorWindowHandle] for [window], with its native handles read in an effect ([TaoMirrorWindowHandle.resolveNative]),
+ * never during composition: Nucleus 3 recomposes inside Tao's resize callback while holding the window's native lock, and
+ * reading `nsWindowHandle` or `nativeHandle` there takes that lock again and hangs the main thread.
+ */
+@Composable
+fun rememberTaoMirrorWindowHandle(window: NucleusWindow, geometry: ScreenGeometry): TaoMirrorWindowHandle {
+    val handle = remember(window) { TaoMirrorWindowHandle(window, geometry) }
+    LaunchedEffect(handle) { handle.resolveNative() }
+    return handle
+}
 
 /**
  * A [MirrorWindowHandle] over a Nucleus window on the Tao backend. Tao reads bounds in physical pixels and sets them in
@@ -26,7 +44,16 @@ class TaoMirrorWindowHandle(private val window: NucleusWindow, private val geome
     private val tao = window.unsafe.taoWindow
     private val focusChanges = MutableSharedFlow<Boolean>(extraBufferCapacity = 16)
     private val moves = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
-    private val aspect = nsWindow?.let(::MacAspectLock)
+
+    // Read once by [resolveNative]; null until then (see [rememberTaoMirrorWindowHandle]).
+    @Volatile
+    private var ns: Pointer? = null
+
+    @Volatile
+    private var win: Pointer? = null
+
+    @Volatile
+    private var aspect: MacAspectLock? = null
 
     // Shown / hidden as Tao reports it; off macOS, where there is no NSWindow to ask. A window shown before this
     // handle existed sent its event already, so start from "shown".
@@ -41,26 +68,54 @@ class TaoMirrorWindowHandle(private val window: NucleusWindow, private val geome
         // contentAspectRatio is exact for the width it was computed at; recompute it after every step of a resize.
         tao?.onResized { _, _ ->
             aspect?.reapply()
+            refreshBounds()
             moves.tryEmit(Unit)
         }
-        tao?.onMoved { _, _ -> moves.tryEmit(Unit) }
+        tao?.onMoved { _, _ ->
+            refreshBounds()
+            moves.tryEmit(Unit)
+        }
     }
 
+    // Nucleus 3 renders a frame inside Tao's resize callback while holding the window's native lock, and every native
+    // window call (bounds, handles) takes that lock: called from that frame (a bounds animation's next step), it hangs
+    // the main thread. So reads come from this copy, and native reads and writes are posted to run after the callback.
+    @Volatile
+    private var cachedBounds: Rectangle? = null
+
+    // Writes posted and not yet applied: a refresh meanwhile would put back the bounds they replace.
+    private val pendingWrites = AtomicInteger()
+
     override var bounds: Rectangle
-        get() = window.boundsOnScreen()
-            ?.let { Rectangle(it.x.roundToInt(), it.y.roundToInt(), it.width.roundToInt(), it.height.roundToInt()) }
-            ?: Rectangle()
+        get() = cachedBounds?.let(::Rectangle) ?: readBounds()?.also { cachedBounds = it } ?: Rectangle()
         set(value) {
             val t = tao ?: return
-            t.setOuterPosition(value.x.toDouble(), value.y.toDouble())
-            t.setInnerSize(value.width.toDouble(), value.height.toDouble())
+            val target = Rectangle(value)
+            cachedBounds = target
+            pendingWrites.incrementAndGet()
+            postToMain {
+                try {
+                    t.setOuterPosition(target.x.toDouble(), target.y.toDouble())
+                    t.setInnerSize(target.width.toDouble(), target.height.toDouble())
+                } finally {
+                    pendingWrites.decrementAndGet()
+                }
+            }
         }
+
+    private fun readBounds(): Rectangle? = window.boundsOnScreen()
+        ?.let { Rectangle(it.x.roundToInt(), it.y.roundToInt(), it.width.roundToInt(), it.height.roundToInt()) }
+
+    /** Re-reads the bounds after Tao's callback returns (a user drag or an OS move), unless our own writes are queued. */
+    private fun refreshBounds() {
+        postToMain { if (pendingWrites.get() == 0) readBounds()?.let { cachedBounds = it } }
+    }
 
     override val size: IntSize get() = bounds.let { IntSize(it.width, it.height) }
 
     override val isShowing: Boolean
         get() {
-            val ns = nsWindow ?: return shownFlag && window.boundsOnScreen() != null
+            val ns = nsWindow ?: return shownFlag && bounds.width > 0
             return runCatching { ObjC.msgBool(ns, "isVisible") }.getOrDefault(shownFlag)
         }
 
@@ -68,19 +123,22 @@ class TaoMirrorWindowHandle(private val window: NucleusWindow, private val geome
     override val focused: StateFlow<Boolean> = window.focusFlow
     override val focusEvents: SharedFlow<Boolean> = focusChanges.asSharedFlow()
 
-    override val nsWindow: Pointer?
-        get() {
-            if (!Os.isMac) return null
-            val handle = tao?.nsWindowHandle ?: return null
-            return if (handle == 0L) null else Pointer(handle)
-        }
+    override val nsWindow: Pointer? get() = ns
 
-    override val hwnd: Pointer?
-        get() {
-            if (!Os.isWindows) return null
-            val handle = tao?.nativeHandle ?: return null
-            return if (handle == 0L) null else Pointer(handle)
+    override val hwnd: Pointer? get() = win
+
+    /**
+     * Reads the window's NSWindow (macOS) or HWND (Windows) once. Call it outside composition and outside Tao callbacks
+     * (an effect): the read takes the window's native lock, which Tao holds while it renders a resize step.
+     */
+    fun resolveNative() {
+        if (Os.isMac && ns == null) {
+            ns = tao?.nsWindowHandle?.takeIf { it != 0L }?.let(::Pointer)
+            aspect = ns?.let(::MacAspectLock)
         }
+        if (Os.isWindows && win == null) win = tao?.nativeHandle?.takeIf { it != 0L }?.let(::Pointer)
+        if (cachedBounds == null) cachedBounds = readBounds()
+    }
 
     override fun toFront() {
         window.toFront()
@@ -134,4 +192,12 @@ private class MacAspectLock(private val nsWindow: Pointer) {
             ObjC.msgVoid(nsWindow, "setContentAspectRatio:", ObjC.NSSize(content[2], contentHeight))
         }
     }
+}
+
+/**
+ * Runs [block] on the UI thread after the current native callback returns: the AppKit main queue on macOS, Nucleus'
+ * Tao main dispatcher (Dispatchers.Main under nucleusApplication) elsewhere.
+ */
+private fun postToMain(block: () -> Unit) {
+    if (Os.isMac) ObjC.onMain(block) else Dispatchers.Main.dispatch(EmptyCoroutineContext, Runnable(block))
 }
