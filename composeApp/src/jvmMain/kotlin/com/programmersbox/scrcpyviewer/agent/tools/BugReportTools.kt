@@ -18,6 +18,7 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.readCrashes
 import com.programmersbox.scrcpyviewer.bugreport.sections.readDropbox
 import com.programmersbox.scrcpyviewer.bugreport.sections.readOverview
 import com.programmersbox.scrcpyviewer.bugreport.sections.readProperties
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
@@ -52,6 +53,7 @@ data class BugReportSummaryDto(
 private const val MAX_CRASHES = 20
 private const val MAX_TRACE_LINES = 15
 private const val MAX_TIMELINE = 30
+private const val MAX_CRASH_MESSAGE = 500
 private const val MAX_SUMMARY_CHARS = 64 * 1024
 private const val UNAVAILABLE = "Bug reports aren't available in this build."
 
@@ -69,9 +71,14 @@ internal fun fitSummary(dto: BugReportSummaryDto): BugReportSummaryDto {
     if (size(dto) <= MAX_SUMMARY_CHARS) return dto
     val noTimeline = dto.copy(timeline = emptyList(), note = "Timeline left out: the summary was too large.")
     if (size(noTimeline) <= MAX_SUMMARY_CHARS) return noTimeline
-    return noTimeline.copy(
+    val noTraces = noTimeline.copy(
         crashes = dto.crashes.map { it.copy(trace = emptyList()) },
         note = "Timeline and crash traces left out: the summary was too large.",
+    )
+    if (size(noTraces) <= MAX_SUMMARY_CHARS) return noTraces
+    return noTraces.copy(
+        crashes = noTraces.crashes.map { it.copy(message = it.message.take(MAX_CRASH_MESSAGE), pkg = it.pkg.take(MAX_CRASH_MESSAGE)) },
+        note = "Timeline and crash traces left out, crash messages shortened: the summary was too large.",
     )
 }
 
@@ -115,7 +122,8 @@ internal fun AgentToolsImpl.bugReportTools(reg: AgentToolsImpl.Registrar) {
     ) {
         val serial = phoneSerial()
         val jobs = phone.bugReports ?: return@tool AgentToolsImpl.Reply.Error(UNAVAILABLE, "$serial · unavailable")
-        val device = phone.devices().first { it.serial == serial }
+        val device = phone.devices().firstOrNull { it.serial == serial }
+            ?: return@tool AgentToolsImpl.Reply.Error("$serial isn't attached any more.", "$serial · gone")
         when (val result = jobs.start(device, ReportOrigin.Agent)) {
             is StartResult.Refused -> AgentToolsImpl.Reply.Error(result.message, "$serial · refused")
             StartResult.Started -> ok(
@@ -133,7 +141,9 @@ internal fun AgentToolsImpl.bugReportTools(reg: AgentToolsImpl.Registrar) {
     ) {
         val serial = phoneSerial()
         val jobs = phone.bugReports ?: return@tool AgentToolsImpl.Reply.Error(UNAVAILABLE, "$serial · unavailable")
-        val dto = when (val state = jobs.jobs.value[serial]?.state) {
+        // A finished job leaves jobs at once, so an agent's last Done or Failed comes from lastAgentFinished.
+        val state = jobs.jobs.value[serial]?.state ?: jobs.lastAgentFinished.value[serial]?.state
+        val dto = when (state) {
             null -> BugReportStatusDto("none", path = newestZip(phone.bugReportDir())?.toString())
             is JobState.Collecting -> BugReportStatusDto("collecting", fraction = state.fraction)
             is JobState.Copying -> BugReportStatusDto("copying")
@@ -171,7 +181,13 @@ internal fun AgentToolsImpl.bugReportTools(reg: AgentToolsImpl.Registrar) {
             if (!real.fileName.toString().endsWith(".zip") || !Files.isRegularFile(real)) throw refusal
             real
         }
-        val dto = BugReportFile.open(zip, phone.cacheDir()).use { readSummary(zip, it) }
+        val dto = try {
+            BugReportFile.open(zip, phone.cacheDir()).use { readSummary(zip, it) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return@tool AgentToolsImpl.Reply.Error("${zip.fileName} isn't a readable bug report.", "${zip.fileName} · unreadable")
+        }
         ok(fitSummary(dto), "${zip.fileName} · ${dto.crashes.size} crashes")
     }
 }

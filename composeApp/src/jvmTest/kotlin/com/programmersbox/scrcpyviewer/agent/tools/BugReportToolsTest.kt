@@ -141,6 +141,59 @@ class BugReportToolsTest {
     }
 
     @Test
+    fun statusReportsAFailedAgentReport(): Unit = runBlocking {
+        fixtureZip("older.zip")
+        val h = harness()
+        val client = h.connect(h.start(), "claude-code")
+        client.call("bugreport_start", "serial" to serial).ok()
+        adb.stream(serial).send("FAIL:dumpstate broke\n")
+        withTimeout(10_000) { jobs.lastAgentFinished.first { it[serial] != null } }
+        withTimeout(10_000) { jobs.jobs.first { serial !in it } }
+        val r = client.call("bugreport_status", "serial" to serial).ok().obj
+        assertEquals("failed", r["state"]!!.jsonPrimitive.content)
+        assertTrue("dumpstate broke" in r["message"]!!.jsonPrimitive.content, r.toString())
+        // A newer start clears it.
+        adb.resetStream(serial)
+        client.call("bugreport_start", "serial" to serial).ok()
+        assertEquals("collecting", client.call("bugreport_status", "serial" to serial).ok().obj["state"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun statusReportsTheFinishedAgentReportsZip(): Unit = runBlocking {
+        val h = harness()
+        val client = h.connect(h.start(), "claude-code")
+        adb.pullGate.complete(Unit)
+        client.call("bugreport_start", "serial" to serial).ok()
+        val stream = adb.stream(serial)
+        stream.send("OK:/bugreports/x.zip\n")
+        stream.close()
+        val done = withTimeout(10_000) { jobs.lastAgentFinished.first { it[serial]?.state is JobState.Done } }
+        withTimeout(10_000) { jobs.jobs.first { serial !in it } }
+        val r = client.call("bugreport_status", "serial" to serial).ok().obj
+        assertEquals("done", r["state"]!!.jsonPrimitive.content)
+        assertEquals((done.getValue(serial).state as JobState.Done).zip.toString(), r["path"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun summaryOfACorruptZipIsAnError(): Unit = runBlocking {
+        Files.writeString(saveDir.resolve("bad.zip"), "not a zip")
+        val h = harness()
+        val client = h.connect(h.start(), "claude-code")
+        assertEquals("bad.zip isn't a readable bug report.", client.call("bugreport_summary").error())
+    }
+
+    @Test
+    fun startSaysSoWhenThePhoneWentAway(): Unit = runBlocking {
+        var attached = listOf(device)
+        val h = AgentHarness(
+            PhoneDeps(FakeAgentAdb(), { attached }, jobs, { saveDir }, { cache }, { emptyList() }, LogcatBuffers { null }),
+        ).also { harness = it }
+        val client = h.connect(h.start(), "claude-code")
+        attached = emptyList()
+        assertTrue("isn't attached" in client.call("bugreport_start", "serial" to serial).error())
+    }
+
+    @Test
     fun summaryAcceptsAZipInsideTheFolder(): Unit = runBlocking {
         val zip = fixtureZip("a.zip")
         val h = harness()
@@ -195,6 +248,17 @@ class BugReportToolsTest {
         assertTrue(fitted.crashes.all { it.trace.isEmpty() })
         val small = fitSummary(BugReportSummaryDto("/p.zip", null, null, null, null, null, emptyList(), emptyList()))
         assertNull(small.note)
+    }
+
+    @Test
+    fun hugeCrashMessagesAreShortenedAsALastResort() {
+        val huge = "y".repeat(10_000)
+        val crashes = List(20) { CrashDto("Crash", "2026-11-30T11:00:00", huge, huge, emptyList()) }
+        val fitted = fitSummary(BugReportSummaryDto("/p.zip", null, null, null, null, null, crashes, emptyList()))
+        val size = AgentToolsImpl.json.encodeToString(BugReportSummaryDto.serializer(), fitted).length
+        assertTrue(size <= 64 * 1024, "size $size")
+        assertTrue(fitted.note != null)
+        assertTrue(fitted.crashes.all { it.message.length == 500 })
     }
 
     @Test

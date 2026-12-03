@@ -118,6 +118,11 @@ class BugReportJobs(
     private val _finished = MutableSharedFlow<BugReportJob>(replay = 0, extraBufferCapacity = 16)
     val finished: SharedFlow<BugReportJob> = _finished.asSharedFlow()
 
+    private val _lastAgent = MutableStateFlow<Map<String, BugReportJob>>(emptyMap())
+
+    /** Each serial's most recent finished [ReportOrigin.Agent] job (Done or Failed), so an agent can still read how it ended; a newer start on that serial clears it. */
+    val lastAgentFinished: StateFlow<Map<String, BugReportJob>> = _lastAgent.asStateFlow()
+
     fun start(device: Device, origin: ReportOrigin = ReportOrigin.MainWindow): StartResult {
         val name = deviceTitle(device)
         if (bugReportSdkTooOld(device.info?.sdk)) return StartResult.Refused(BUG_REPORT_SDK_REASON)
@@ -126,6 +131,7 @@ class BugReportJobs(
             if (serial in running) return StartResult.Refused("A bug report is already running on $name")
             val job = scope.launch(start = CoroutineStart.LAZY) { run(serial, name, origin) }
             running[serial] = job
+            _lastAgent.update { it - serial }
             _jobs.update { it + (serial to BugReportJob(serial, name, JobState.Collecting(null), origin, clock())) }
             job.invokeOnCompletion {
                 synchronized(lock) {
@@ -233,7 +239,9 @@ class BugReportJobs(
             live.remove(me)
         }
         taken(if (end is JobState.Done) "saved" else "failed", origin)
-        _finished.emit(BugReportJob(serial, name, end, origin))
+        val finished = BugReportJob(serial, name, end, origin)
+        if (origin == ReportOrigin.Agent) _lastAgent.update { it + (serial to finished) }
+        _finished.emit(finished)
     }
 
     private suspend fun capture(serial: String, name: String, moved: AtomicReference<Path?>, state: Live): JobState {
