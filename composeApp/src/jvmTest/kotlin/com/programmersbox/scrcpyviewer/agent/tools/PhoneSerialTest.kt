@@ -81,7 +81,7 @@ class PhoneSerialTest {
             "logcat_query" to AgentSwitch.LogcatRead, "logcat_wait_for" to AgentSwitch.LogcatRead,
             "bugreport_start" to AgentSwitch.BugReports, "bugreport_status" to AgentSwitch.BugReports,
             "bugreport_summary" to AgentSwitch.BugReports,
-            "ui_tree" to AgentSwitch.ScreenLayout,
+            "ui_tree" to AgentSwitch.ScreenLayout, "screenshot" to AgentSwitch.Screenshots,
             "list_apps" to AgentSwitch.AppsList, "app_info" to AgentSwitch.AppsList,
             "device_state" to AgentSwitch.DeviceState, "list_actions" to AgentSwitch.ActionsList,
         )

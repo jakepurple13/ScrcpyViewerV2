@@ -7,6 +7,7 @@ import com.programmersbox.scrcpyviewer.agent.tools.bugReportTools
 import com.programmersbox.scrcpyviewer.agent.tools.deviceTools
 import com.programmersbox.scrcpyviewer.agent.tools.logTools
 import com.programmersbox.scrcpyviewer.agent.tools.screenTools
+import com.programmersbox.scrcpyviewer.agent.tools.screenshotTools
 import com.programmersbox.scrcpyviewer.agent.tools.resolvePhoneSerial
 import com.programmersbox.scrcpyviewer.capture.Kind
 import com.programmersbox.scrcpyviewer.capture.SessionState
@@ -106,6 +107,7 @@ class AgentToolsImpl(
         logTools(reg)
         bugReportTools(reg)
         screenTools(reg)
+        screenshotTools(reg)
         appTools(reg)
         deviceTools(reg)
         actionTools(reg)
@@ -653,6 +655,7 @@ class AgentToolsImpl(
             "bugreport_status" to "checked a bug report",
             "bugreport_summary" to "read a bug report",
             "ui_tree" to "read the screen layout",
+            "screenshot" to "took a screenshot",
             "list_apps" to "listed apps",
             "app_info" to "read an app",
             "device_state" to "read device state",
@@ -673,7 +676,7 @@ class AgentToolsImpl(
             "clear_capture", "save_har",
             "logcat_query", "logcat_wait_for",
             "bugreport_start", "bugreport_status", "bugreport_summary",
-            "ui_tree",
+            "ui_tree", "screenshot",
             "list_apps", "app_info", "device_state", "list_actions",
         )
 
