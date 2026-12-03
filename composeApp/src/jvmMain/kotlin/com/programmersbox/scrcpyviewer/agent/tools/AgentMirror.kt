@@ -32,7 +32,9 @@ interface AgentMirror {
 }
 
 /** [AgentMirror] over [MirrorController.open]. */
-class MirrorControllerAgentMirror(private val mirrors: MirrorController) : AgentMirror {
+class MirrorControllerAgentMirror(controller: Lazy<MirrorController>) : AgentMirror {
+    private val mirrors by controller
+
     private fun session(serial: String) = mirrors.open.value[serial]
 
     override fun isOpen(serial: String): Boolean = session(serial) != null

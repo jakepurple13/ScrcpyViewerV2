@@ -451,7 +451,7 @@ class AgentModule {
             cacheDir = { dataDir.path.resolve("agent-cache") },
             actions = { actions.actions.value },
             logcat = logcat,
-            mirror = MirrorControllerAgentMirror(mirrors.value),
+            mirror = MirrorControllerAgentMirror(mirrors),
             captureDir = { Path.of(settings.settings.value.captureDir) },
             agentDownloads = { Path.of(System.getProperty("user.home"), "Downloads", "Scrcpy Vwr", "agent") },
             databases = { serial -> DeviceDatabases(adb, ShellRunner(adb, serial), serial) },

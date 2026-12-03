@@ -6,9 +6,9 @@ import com.programmersbox.scrcpyviewer.agent.tools.appTools
 import com.programmersbox.scrcpyviewer.agent.tools.bugReportTools
 import com.programmersbox.scrcpyviewer.agent.tools.deviceTools
 import com.programmersbox.scrcpyviewer.agent.tools.logTools
+import com.programmersbox.scrcpyviewer.agent.tools.resolvePhoneSerial
 import com.programmersbox.scrcpyviewer.agent.tools.screenTools
 import com.programmersbox.scrcpyviewer.agent.tools.screenshotTools
-import com.programmersbox.scrcpyviewer.agent.tools.resolvePhoneSerial
 import com.programmersbox.scrcpyviewer.capture.Kind
 import com.programmersbox.scrcpyviewer.capture.SessionState
 import com.programmersbox.scrcpyviewer.capture.protocol.CaptureMode
@@ -42,13 +42,13 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.serializer
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
-import java.nio.file.StandardOpenOption
 import java.nio.file.Path
 import java.nio.file.Paths
+import java.nio.file.StandardOpenOption
 import java.time.Instant
 import java.time.LocalDateTime
-import java.util.Base64
 import java.time.format.DateTimeFormatter
+import java.util.Base64
 
 /** What a control tool reports: what happened in words, and the capture's status after it. */
 @Serializable
@@ -69,12 +69,6 @@ data class SavedDto(val path: String, val entries: Int)
 /** A wrong argument: answered as an error naming it. */
 internal class BadArgs(message: String) : Exception(message)
 
-/**
- * The MCP tools agents call (names are the contract): reading captures ([AgentCaptures]) at any time while the
- * server is on, and controlling them (start, stop, apps, mode) through [gate]; clearing and saving per "Clear and save
- * captures". A tool is the session's MCP client name ([AgentSessionContext.toolName]); sessions of one tool share its
- * watch list per device. Every call lands in the activity list with a short summary (never a header value or body).
- */
 /** What the agent receives for [this] reply. */
 internal fun AgentToolsImpl.Reply.toCallToolResult(): CallToolResult = when (this) {
     is AgentToolsImpl.Reply.Ok -> CallToolResult(content = listOf(TextContent(text = text)))
@@ -88,6 +82,12 @@ internal fun AgentToolsImpl.Reply.toCallToolResult(): CallToolResult = when (thi
     )
 }
 
+/**
+ * The MCP tools agents call (names are the contract): reading captures ([AgentCaptures]) at any time while the
+ * server is on, and controlling them (start, stop, apps, mode) through [gate]; clearing and saving per "Clear and save
+ * captures". A tool is the session's MCP client name ([AgentSessionContext.toolName]); sessions of one tool share its
+ * watch list per device. Every call lands in the activity list with a short summary (never a header value or body).
+ */
 class AgentToolsImpl(
     private val captures: AgentCaptures,
     private val gate: PermissionGate,

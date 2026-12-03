@@ -105,7 +105,7 @@ class AgentSessionContext internal constructor(
      */
     fun onClose(block: () -> Unit) {
         val now = synchronized(closeHooks) { if (closed) true else { closeHooks += block; false } }
-        if (now) runCatching(block)
+        if (now) runHook(block)
     }
 
     /** Ends the session's work: runs the [onClose] hooks (once, whichever of the close paths comes first). */
@@ -115,7 +115,17 @@ class AgentSessionContext internal constructor(
             closed = true
             closeHooks.toList().also { closeHooks.clear() }
         }
-        hooks.forEach { runCatching(it) }
+        hooks.forEach(::runHook)
+    }
+
+    private fun runHook(hook: () -> Unit) {
+        try {
+            hook()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            System.getLogger("scrcpyviewer.AgentSession").log(System.Logger.Level.WARNING, "Agent session close hook failed", e)
+        }
     }
 
     /** Logs a call; [summary] must be short and never hold a secret or a body. */
