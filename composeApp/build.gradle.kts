@@ -210,6 +210,8 @@ wire {
         srcDir("src/jvmMain/proto")
     }
     root("Tombstone")
+    // trace_processor_shell's HTTP RPC (bugreport/trace/TraceProcessorSession.kt).
+    root("perfetto.protos.QueryArgs", "perfetto.protos.QueryResult", "perfetto.protos.StatusResult")
     prune("Tombstone#guest_arch")
     prune("Tombstone#guest_threads")
     prune("Tombstone#crash_details")
@@ -549,6 +551,15 @@ tasks.matching { it.name == "jvmTest" }.configureEach {
         // The probe deletes the extracted (personal) text after the run unless -PrealReportKeep is set.
         if (project.hasProperty("realReportKeep")) systemProperty("scrcpyviewer.realReportKeep", "true")
         testLogging { showStandardStreams = true }
+        outputs.upToDateWhen { false }
+    }
+    // TraceProcessorSessionIntegrationTest runs a downloaded trace_processor_shell; local only, never on CI.
+    // -PtraceProcessorTrace optionally names a real .pftrace for it to load as well.
+    project.findProperty("traceProcessor")?.let {
+        systemProperty("scrcpyviewer.traceProcessor", it.toString())
+        project.findProperty("traceProcessorTrace")?.let { trace ->
+            systemProperty("scrcpyviewer.traceProcessorTrace", trace.toString())
+        }
         outputs.upToDateWhen { false }
     }
     if (deviceTests) {
