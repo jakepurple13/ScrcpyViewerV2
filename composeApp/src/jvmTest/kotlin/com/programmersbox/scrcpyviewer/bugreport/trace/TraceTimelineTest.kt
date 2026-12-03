@@ -89,10 +89,16 @@ class TraceTimelineTest {
 
     @Test
     fun instantsAreTheirOwnSmallQuery() = runBlocking {
-        val fake = FakeSession { rows("id", "utid", "ts", "dur", "name", "depth", body = listOf(listOf(9L, 2L, 5_000L, 0L, "vsync", 0L))) }
-        assertEquals(listOf(TraceSlice(9L, 2L, 5_000L, 0L, "vsync", 0)), TraceTimeline(fake::query).instants(1_000L, 9_000L))
+        val fake = FakeSession { rows("id", "utid", "first_ts", "name", "depth", "n", body = listOf(listOf(9L, 2L, 5_000L, "vsync", 0L, 4L))) }
+        assertEquals(
+            listOf(TraceSlice(9L, 2L, 5_000L, 0L, "vsync", 0, merged = 4)),
+            TraceTimeline(fake::query).instants(1_000L, 9_000L, minDur = 250L),
+        )
         val sql = fake.sql.single()
         assertContains(sql, "s.dur = 0 AND s.ts >= 1000 AND s.ts < 9000")
+        // One per thread, depth and pixel, so a zoomed-out view isn't only the earliest LIMIT of them.
+        assertContains(sql, "GROUP BY utid, depth, ts / 250")
+        assertContains(sql, "ORDER BY first_ts")
         assertContains(sql, "LIMIT $MAX_TIMELINE_INSTANTS")
     }
 

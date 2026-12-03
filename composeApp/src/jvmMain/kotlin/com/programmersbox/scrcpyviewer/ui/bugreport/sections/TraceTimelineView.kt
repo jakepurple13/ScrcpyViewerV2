@@ -51,6 +51,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
@@ -95,6 +98,9 @@ private const val LabelsWindowDp = 520
 private const val ButtonLabelsWindowDp = 700
 
 private val ZoomEase = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+
+/** The drawn span as a model window (whole nanoseconds). */
+private fun TimeAxis.window() = TimeWindow(start.toLong(), end.toLong())
 
 /** A window the view is easing from (start, end) to [to]. */
 private class Glide(val fromStart: Double, val fromEnd: Double, val to: TimeWindow) {
@@ -190,7 +196,7 @@ private fun TimelineBox(
     val labelPx = with(density) { labelWidth.coerceAtLeast(0.dp).toPx() }
 
     // The zoom eases from what is on screen to the new window; a drag (or reduce motion) lands at once.
-    val shownNow = remember { doubleArrayOf(target.start.toDouble(), target.end.toDouble()) }
+    val shownNow = remember(model) { doubleArrayOf(target.start.toDouble(), target.end.toDouble()) }
     val glide = remember(target, reduce) { if (target.glide && !reduce) Glide(shownNow[0], shownNow[1], target) else null }
     LaunchedEffect(glide) { glide?.progress?.animateTo(1f, tween(260, easing = ZoomEase)) }
     val start: Double
@@ -211,9 +217,9 @@ private fun TimelineBox(
     val maxBox = (windowHeightDp - 280f).coerceIn(240f, 760f)
     val boxH = with(density) { (header.ruler + header.jank + contentH + 6.dp.toPx()).toDp() }.coerceAtMost(maxBox.dp)
     var widthPx by remember { mutableFloatStateOf(0f) }
-    var scrollY by remember { mutableFloatStateOf(0f) }
+    var scrollY by remember(model) { mutableFloatStateOf(0f) }
     var hover by remember { mutableStateOf<Offset?>(null) }
-    val live = remember { Live() }
+    val live = remember(model) { Live() }
     val axis = TimeAxis(start, end, labelPx, (widthPx - labelPx - with(density) { 8.dp.toPx() }).coerceAtLeast(1f))
     val maxScroll = (contentH - (with(density) { boxH.toPx() } - header.ruler - header.jank)).coerceAtLeast(0f)
     // A taller window (or fewer lanes) may leave the last scroll past the end.
@@ -248,7 +254,8 @@ private fun TimelineBox(
             .onSizeChanged { widthPx = it.width.toFloat() }
             .focusRequester(focus).focusable()
             .onKeyEvent { e ->
-                if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
+                // ⌘W, Ctrl+S and the like belong to the window, not the timeline.
+                if (e.type != KeyEventType.KeyDown || e.isMetaPressed || e.isCtrlPressed || e.isAltPressed) return@onKeyEvent false
                 when (e.key) {
                     Key.W -> model.zoom(0.7)
                     Key.S -> model.zoom(1.4)
@@ -269,7 +276,7 @@ private fun TimelineBox(
                 detectDragGestures(onDragStart = { focus.requestFocus() }) { change, d ->
                     change.consume()
                     val a = live.axis
-                    model.panBy((-d.x / a.width * a.span).toLong())
+                    model.panBy((-d.x / a.width * a.span).toLong(), from = a.window())
                     scrollY = (scrollY.coerceAtMost(live.maxScroll) - d.y).coerceIn(0f, live.maxScroll)
                 }
             }
@@ -280,13 +287,15 @@ private fun TimelineBox(
                 val a = live.axis
                 when {
                     mods.isMetaPressed || mods.isCtrlPressed -> {
+                        // From the window on screen, landing at once: a trackpad sends many events, and the time
+                        // under the pointer must stay under it through all of them.
                         val anchor = ((change.position.x - a.left) / a.width).toDouble()
-                        model.zoom(1.2.pow(d.y.toDouble()), anchor)
+                        model.zoom(1.2.pow(d.y.toDouble()), anchor, glide = false, from = a.window())
                         change.consume()
                     }
                     mods.isShiftPressed || abs(d.x) > abs(d.y) -> {
                         val dx = if (mods.isShiftPressed && d.x == 0f) d.y else d.x
-                        model.pan(dx * 0.1)
+                        model.pan(dx * 0.1, glide = false, from = a.window())
                         change.consume()
                     }
                     else -> {

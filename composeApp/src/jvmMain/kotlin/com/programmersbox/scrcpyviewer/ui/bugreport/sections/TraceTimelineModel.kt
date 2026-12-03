@@ -2,7 +2,9 @@ package com.programmersbox.scrcpyviewer.ui.bugreport.sections
 
 import com.programmersbox.scrcpyviewer.bugreport.trace.CpuTrack
 import com.programmersbox.scrcpyviewer.bugreport.trace.JankFrame
+import com.programmersbox.scrcpyviewer.bugreport.trace.MAX_JANK_FRAMES
 import com.programmersbox.scrcpyviewer.bugreport.trace.MAX_SCHED_SLICES
+import com.programmersbox.scrcpyviewer.bugreport.trace.MAX_TIMELINE_INSTANTS
 import com.programmersbox.scrcpyviewer.bugreport.trace.MAX_TIMELINE_SLICES
 import com.programmersbox.scrcpyviewer.bugreport.trace.SchedSlice
 import com.programmersbox.scrcpyviewer.bugreport.trace.ThreadTrack
@@ -59,8 +61,9 @@ const val MinWindowNs = 1_000L
 /**
  * The built-in timeline's state for one loaded trace: the visible [window], what was fetched for it ([frame]) and the
  * picked item. Every window change asks [source] again, after [debounceMs] of quiet: one query at a time, kind after
- * kind, and a newer window cancels the queries of the older one. Slices narrower than a pixel ([setWidth]) are dropped
- * in SQL. Instants come from their own small query, so thousands of them never crowd longer slices out of the LIMIT.
+ * kind, and a newer window cancels the queries of the older one. Slices narrower than a pixel ([setWidth]) are merged
+ * in SQL into pixel-wide stand-ins. Instants come from their own query (one per pixel), so thousands of them never
+ * crowd longer slices out of the LIMIT.
  */
 class TraceTimelineModel(
     private val source: TimelineSource,
@@ -106,7 +109,7 @@ class TraceTimelineModel(
 
     private data class Request(val start: Long, val end: Long, val px: Int)
 
-    /** The tracks' drawing width in pixels; slices narrower than one pixel of it are left out. */
+    /** The tracks' drawing width in pixels; slices narrower than one pixel of it are merged per pixel. */
     fun setWidth(px: Int) {
         // In steps, so a window drag doesn't ask again for every pixel.
         width.value = if (px <= 0) 0 else maxOf(32, px / 32 * 32)
@@ -114,10 +117,11 @@ class TraceTimelineModel(
 
     /**
      * Zooms by [factor] (under 1 zooms in) around the time at [anchor] (0 = left edge, 1 = right edge of the window),
-     * which stays where it is on screen unless the window hits the trace's ends.
+     * which stays where it is on screen unless the window hits the trace's ends. [from]: the window to zoom from
+     * instead of the target (the one on screen mid-glide, for ⌘-scroll, which lands at once).
      */
-    fun zoom(factor: Double, anchor: Double = 0.5, glide: Boolean = true) {
-        val w = _window.value
+    fun zoom(factor: Double, anchor: Double = 0.5, glide: Boolean = true, from: TimeWindow? = null) {
+        val w = from ?: _window.value
         val at = w.start + w.span * anchor.coerceIn(0.0, 1.0)
         val span = (w.span * factor).toLong().coerceIn(MinWindowNs, full.span)
         val start = (at - span * anchor.coerceIn(0.0, 1.0)).toLong()
@@ -130,15 +134,18 @@ class TraceTimelineModel(
         _window.value = full.copy(glide = true)
     }
 
-    /** Moves the window by [fraction] of its span (A/D: ±0.2), easing. */
-    fun pan(fraction: Double) {
-        val w = _window.value
-        _window.value = clamp(w.start + (w.span * fraction).toLong(), w.span, glide = true)
+    /**
+     * Moves the window by [fraction] of its span: easing for A/D (±0.2); at once from [from] (the window on screen)
+     * for a scroll, which sends many small events.
+     */
+    fun pan(fraction: Double, glide: Boolean = true, from: TimeWindow? = null) {
+        val w = from ?: _window.value
+        _window.value = clamp(w.start + (w.span * fraction).toLong(), w.span, glide)
     }
 
-    /** Moves the window by [ns] at once (a drag). */
-    fun panBy(ns: Long) {
-        val w = _window.value
+    /** Moves the window by [ns] at once (a drag), from [from] (the window on screen) when given. */
+    fun panBy(ns: Long, from: TimeWindow? = null) {
+        val w = from ?: _window.value
         if (ns != 0L) _window.value = clamp(w.start + ns, w.span, glide = false)
     }
 
@@ -163,21 +170,28 @@ class TraceTimelineModel(
         val to = minOf(full.end, r.end + span / 2)
         val minDur = maxOf(1L, span / r.px)
         _loading.value = true
+        // Whether any kind of this fetch hit its LIMIT; a kind not asked for counts as complete.
+        var truncated = false
         try {
             if (cpus.isNotEmpty()) {
                 val sched = source.sched(from, to, minDur)
-                _frame.update { it.copy(sched = sched, truncated = sched.size >= MAX_SCHED_SLICES) }
+                truncated = sched.size >= MAX_SCHED_SLICES
+                _frame.update { it.copy(sched = sched, truncated = truncated) }
             }
             if (tracks.isNotEmpty()) {
                 val slices = source.slices(from, to, minDur)
-                _frame.update { it.copy(slices = slices, truncated = it.truncated || slices.size >= MAX_TIMELINE_SLICES) }
-                val instants = source.instants(from, to)
-                _frame.update { it.copy(instants = instants) }
+                truncated = truncated || slices.size >= MAX_TIMELINE_SLICES
+                _frame.update { it.copy(slices = slices, truncated = truncated) }
+                val instants = source.instants(from, to, minDur)
+                truncated = truncated || instants.size >= MAX_TIMELINE_INSTANTS
+                _frame.update { it.copy(instants = instants, truncated = truncated) }
             }
             if (hasJank) {
                 val jank = source.jank(from, to)
-                _frame.update { it.copy(jank = jank) }
+                truncated = truncated || jank.size >= MAX_JANK_FRAMES
+                _frame.update { it.copy(jank = jank, truncated = truncated) }
             }
+            _frame.update { it.copy(truncated = truncated) }
             _error.value = null
             _loading.value = false
         } catch (e: CancellationException) {

@@ -231,6 +231,33 @@ class TraceTimelineSceneTest {
     }
 
     @Test
+    fun commandScrollInsideAGlideKeepsTheTimeUnderThePointer() {
+        scene(1000, reduce = false) {
+            press("Zoom in", frames = 3)
+            val at = Offset(trackLeft(1000) + trackWidth(1000) * 0.3f, rowY(1, 0))
+            fun timeAt(): Double {
+                val (s, e) = shown()
+                return s + (at.x - trackLeft(1000)).toDouble() / trackWidth(1000) * (e - s)
+            }
+            val (s0, e0) = shown()
+            assertTrue(s0 > 0.0 && s0 < 250_000_000.0, "mid-glide ($s0)")
+            val before = timeAt()
+            driver.scene.sendPointerEvent(PointerEventType.Move, at, type = PointerType.Mouse)
+            repeat(2) {
+                driver.scene.sendPointerEvent(
+                    PointerEventType.Scroll, at, scrollDelta = Offset(0f, -1f), type = PointerType.Mouse,
+                    keyboardModifiers = PointerKeyboardModifiers(isMetaPressed = true, isCtrlPressed = true),
+                )
+                driver.frames(1)
+                val (s, e) = shown()
+                val pixel = (e - s) / trackWidth(1000)
+                assertEquals(before, timeAt(), pixel, "event ${it + 1}: within a pixel")
+            }
+            assertTrue(shown().let { (s, e) -> e - s } < e0 - s0, "zoomed in")
+        }
+    }
+
+    @Test
     fun dragPans() {
         scene(1000) {
             press("Zoom in")

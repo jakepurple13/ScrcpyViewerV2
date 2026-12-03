@@ -66,7 +66,7 @@ interface TimelineSource {
     suspend fun bounds(): TraceBounds
     suspend fun tracks(): List<ThreadTrack>
     suspend fun slices(start: Long, end: Long, minDur: Long): List<TraceSlice>
-    suspend fun instants(start: Long, end: Long): List<TraceSlice>
+    suspend fun instants(start: Long, end: Long, minDur: Long): List<TraceSlice>
     suspend fun jank(start: Long, end: Long): List<JankFrame>
     suspend fun hasJank(): Boolean
     suspend fun cpus(): List<CpuTrack>
@@ -76,7 +76,7 @@ interface TimelineSource {
 /**
  * The built-in timeline's view of a loaded trace: every call is one windowed or aggregated query to the processor,
  * so a fast zoom only ever asks for what's on screen. Slices shorter than `minDur` (narrower than a pixel) are
- * dropped in SQL. Only numbers are formatted into the SQL, never text.
+ * merged in SQL into pixel-wide stand-ins. Only numbers are formatted into the SQL, never text.
  *
  * Traces with no atrace data (a bug report trace with only `sched freq`) have no slices, so [tracks] and [slices]
  * come back empty; [cpus] and [sched] still draw a CPU timeline for them.
@@ -154,13 +154,20 @@ class TraceTimeline(private val query: suspend (String) -> QueryRows) : Timeline
         )
     }
 
-    /** Instants (zero-length thread slices) in [start, end), at most [MAX_TIMELINE_INSTANTS], earliest first. */
-    override suspend fun instants(start: Long, end: Long): List<TraceSlice> = query(
+    /**
+     * Instants (zero-length thread slices) in [start, end): one per thread, depth and [minDur]-wide pixel (the first in
+     * it, with [TraceSlice.merged] counting them), so a zoomed-out view spreads them over the whole window instead of
+     * showing only the earliest. At most [MAX_TIMELINE_INSTANTS], earliest first.
+     */
+    override suspend fun instants(start: Long, end: Long, minDur: Long): List<TraceSlice> = query(
         """
-        SELECT s.id, tt.utid, s.ts, 0 AS dur, s.name, s.depth
-        FROM slice s JOIN thread_track tt ON s.track_id = tt.id
-        WHERE s.dur = 0 AND s.ts >= $start AND s.ts < $end
-        ORDER BY s.ts
+        SELECT id, utid, min(ts) AS first_ts, name, depth, count(*) AS n FROM (
+          SELECT s.id, tt.utid, s.ts, s.name, s.depth
+          FROM slice s JOIN thread_track tt ON s.track_id = tt.id
+          WHERE s.dur = 0 AND s.ts >= $start AND s.ts < $end
+        )
+        GROUP BY utid, depth, ts / ${maxOf(1L, minDur)}
+        ORDER BY first_ts
         LIMIT $MAX_TIMELINE_INSTANTS
         """.trimIndent(),
     ).rows.map { r ->
@@ -169,8 +176,9 @@ class TraceTimeline(private val query: suspend (String) -> QueryRows) : Timeline
             trackUtid = r.long(1) ?: 0L,
             ts = r.long(2) ?: 0L,
             dur = 0L,
-            name = r.string(4).orEmpty(),
-            depth = (r.long(5) ?: 0L).toInt(),
+            name = r.string(3).orEmpty(),
+            depth = (r.long(4) ?: 0L).toInt(),
+            merged = (r.long(5) ?: 1L).toInt(),
         )
     }
 

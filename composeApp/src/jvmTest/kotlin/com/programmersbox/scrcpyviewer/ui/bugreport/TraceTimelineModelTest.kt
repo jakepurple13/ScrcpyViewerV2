@@ -1,6 +1,11 @@
 package com.programmersbox.scrcpyviewer.ui.bugreport
 
+import com.programmersbox.scrcpyviewer.bugreport.trace.JankFrame
+import com.programmersbox.scrcpyviewer.bugreport.trace.MAX_JANK_FRAMES
 import com.programmersbox.scrcpyviewer.bugreport.trace.MAX_SCHED_SLICES
+import com.programmersbox.scrcpyviewer.bugreport.trace.MAX_TIMELINE_INSTANTS
+import com.programmersbox.scrcpyviewer.bugreport.trace.MAX_TIMELINE_SLICES
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceSlice
 import com.programmersbox.scrcpyviewer.bugreport.trace.SchedSlice
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.MinWindowNs
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TimeWindow
@@ -105,6 +110,33 @@ class TraceTimelineModelTest {
         val model = source.model(scope)
         model.setWidth(1000)
         assertTrue(model.frame.value.truncated)
+    }
+
+    @Test
+    fun theLimitNoteClearsOnTheNextFetchWithoutCpus() {
+        source.cpuList = emptyList()
+        source.sliceRows = List(MAX_TIMELINE_SLICES) { TraceSlice(it.toLong(), 1, it * 1_000L, 10_000_000L, "s", 0) }
+        val model = source.model(scope)
+        model.setWidth(1000)
+        assertTrue(model.frame.value.truncated, "slices at their limit")
+        source.sliceRows = listOf(source.doFrame)
+        model.zoomIn()
+        assertFalse(model.frame.value.truncated, "the note is gone once a fetch fits")
+    }
+
+    @Test
+    fun instantsAndJankAtTheirLimitsShowTheNote() {
+        source.instantRows = List(MAX_TIMELINE_INSTANTS) { TraceSlice(it.toLong(), 1, it * 1_000L, 0L, "i", 0) }
+        val model = source.model(scope)
+        model.setWidth(1000)
+        assertTrue(model.frame.value.truncated, "instants at their limit")
+        source.instantRows = emptyList()
+        source.jankRows = List(MAX_JANK_FRAMES) { JankFrame(it * 1_000L, 500L, "App Deadline Missed", null) }
+        model.zoomIn()
+        assertTrue(model.frame.value.truncated, "jank at its limit")
+        source.jankRows = emptyList()
+        model.zoomOut()
+        assertFalse(model.frame.value.truncated)
     }
 
     @Test

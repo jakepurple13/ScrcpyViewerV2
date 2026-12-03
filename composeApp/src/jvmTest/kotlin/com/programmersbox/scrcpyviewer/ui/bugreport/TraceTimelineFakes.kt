@@ -22,7 +22,7 @@ private const val MS = 1_000_000L
  */
 class FakeTimelineSource : TimelineSource {
     val bounds = TraceBounds(0, 1_000 * MS)
-    val cpuList = listOf(CpuTrack(0), CpuTrack(1))
+    var cpuList = listOf(CpuTrack(0), CpuTrack(1))
     val trackList = listOf(
         ThreadTrack(1, 100, "main", 1, 100, "com.example", 1),
         ThreadTrack(2, 101, "RenderThread", 1, 100, "com.example", 0),
@@ -65,9 +65,11 @@ class FakeTimelineSource : TimelineSource {
         return sliceRows.filter { it.ts < end && it.ts + it.dur > start && it.dur >= minDur }
     }
 
-    override suspend fun instants(start: Long, end: Long): List<TraceSlice> {
+    var instantRows = emptyList<TraceSlice>()
+
+    override suspend fun instants(start: Long, end: Long, minDur: Long): List<TraceSlice> {
         calls += "instants $start $end"
-        return emptyList()
+        return instantRows.filter { it.ts in start until end }
     }
 
     override suspend fun jank(start: Long, end: Long): List<JankFrame> {

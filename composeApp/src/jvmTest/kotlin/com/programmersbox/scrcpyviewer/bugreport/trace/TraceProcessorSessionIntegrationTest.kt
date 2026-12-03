@@ -127,6 +127,7 @@ class TraceProcessorSessionIntegrationTest {
                     timeline.slices(0, 10_000_000, minDur = 1_000_000).map { Triple(it.name, it.dur, it.merged) },
                 )
                 assertEquals(emptyList(), timeline.jank(0, 30_000_000))
+                assertEquals(emptyList(), timeline.instants(0, 30_000_000, minDur = 1_000_000)) // the SQL runs
                 assertEquals(emptyList(), timeline.cpus())
             }
         }
