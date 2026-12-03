@@ -86,6 +86,31 @@ android {
     }
 
     buildFeatures { compose = true }
+
+    // Java 21: :remote-protocol is 21 bytecode with inline functions (iroh's jar needs 21); D8 accepts it.
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
+    }
+
+    // iroh-android and Bouncy Castle both ship these files.
+    packaging {
+        // iroh (remote access) ships for arm64 phones and x86_64 emulators only, as hev-socks5-tunnel (spec 5.10):
+        // about 13 MB per ABI. Other ABIs keep the APK installable (capture works there) without iroh or JNA, and
+        // remote access reports itself unavailable (AndroidIroh.available).
+        jniLibs {
+            for (abi in listOf("armeabi-v7a", "armeabi", "x86", "mips", "mips64")) {
+                excludes += listOf("lib/$abi/libiroh_ffi.so", "lib/$abi/libjnidispatch.so")
+            }
+        }
+        resources {
+            excludes += listOf("META-INF/LICENSE.md", "META-INF/NOTICE.md", "META-INF/versions/9/OSGI-INF/MANIFEST.MF")
+            // iroh-android depends on the desktop jar for its classes; drop that jar's desktop natives.
+            excludes += listOf("darwin-*/**", "linux-*/**", "win32-*/**")
+            // Bouncy Castle's post-quantum tables; only its Argon2 and HMAC are used.
+            excludes += "org/bouncycastle/pqc/**"
+        }
+    }
 }
 
 dependencies {

@@ -26,11 +26,25 @@ android {
     externalNativeBuild {
         ndkBuild { path = file("src/main/cpp/Android.mk") }
     }
+
+    // Java 21: :remote-protocol is 21 bytecode with inline functions (iroh's jar needs 21); D8 accepts it.
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
+    }
 }
 
 dependencies {
     api(project(":capture-protocol"))
+    // The desktop iroh jar (JNA + desktop natives) is swapped for iroh-android (the same computer.iroh classes, with
+    // the JNA AAR and every Android ABI); remote-protocol's code runs unchanged on top.
+    api(project(":remote-protocol")) {
+        exclude(group = "computer.iroh", module = "iroh")
+        exclude(group = "net.java.dev.jna")
+    }
+    implementation(libs.iroh.android)
     implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.kotlinx.coroutines.android)
     // For SerializationException from readControl on a malformed line.
     implementation(libs.kotlinx.serialization.json)
     testImplementation(libs.kotlin.test)
