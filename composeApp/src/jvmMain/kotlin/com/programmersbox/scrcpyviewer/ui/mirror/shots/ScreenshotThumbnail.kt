@@ -131,6 +131,9 @@ private val EDGE = 16.dp
 /** The card's three action buttons fit its width. */
 private val ACTION_SIZE = 40.dp
 
+/** The screenshot row holds four buttons in a [CARD_WIDTH] card, so its buttons are smaller than a recording's. */
+private val DENSE_ACTION_SIZE = 32.dp
+
 /** How far the close button sits out past the card's top-right corner (its centre is the corner). */
 private val CLOSE_SIZE = 24.dp
 private val CLOSE_OVERHANG = CLOSE_SIZE / 2
@@ -411,7 +414,7 @@ private fun ThumbnailCard(
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     Tip(if (copied) "Copied" else "Copy") {
-                        IconButton(modifier = Modifier.size(ACTION_SIZE), onClick = {
+                        IconButton(modifier = Modifier.size(DENSE_ACTION_SIZE), onClick = {
                             val file = currentShot.file
                             state.touch()
                             scope.launch { if (onCopy(file)) state.markCopied() }
@@ -427,7 +430,7 @@ private fun ThumbnailCard(
                     }
                     if (launcher.supported) Tip("Share") {
                         IconButton(
-                            modifier = Modifier.size(ACTION_SIZE).then(shareAnchor.modifier),
+                            modifier = Modifier.size(DENSE_ACTION_SIZE).then(shareAnchor.modifier),
                             enabled = !launcher.busy,
                             onClick = {
                                 state.touch()
@@ -441,14 +444,14 @@ private fun ThumbnailCard(
                     }
                     Tip("Edit") {
                         IconButton(
-                            modifier = Modifier.size(ACTION_SIZE).then(if (editButton != null) Modifier.screenBoundsOf(editButton) else Modifier),
+                            modifier = Modifier.size(DENSE_ACTION_SIZE).then(if (editButton != null) Modifier.screenBoundsOf(editButton) else Modifier),
                             onClick = { onEdit(currentShot) },
                         ) {
                             Icon(Icons.Filled.Edit, contentDescription = "Edit", Modifier.size(20.dp))
                         }
                     }
                     Tip("Show in folder") {
-                        IconButton(modifier = Modifier.size(ACTION_SIZE), onClick = {
+                        IconButton(modifier = Modifier.size(DENSE_ACTION_SIZE), onClick = {
                             state.touch()
                             onReveal(currentShot.file)
                         }) {

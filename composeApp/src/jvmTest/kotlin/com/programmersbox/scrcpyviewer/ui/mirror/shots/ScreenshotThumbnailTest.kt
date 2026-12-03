@@ -147,6 +147,13 @@ class ScreenshotThumbnailTest {
         it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(description) == true
     }
 
+    /** The bounds of the clickable that holds the icon described as [description]. */
+    private fun SceneDriver.button(description: String): androidx.compose.ui.geometry.Rect {
+        var node: SemanticsNode? = assertNotNull(described(description))
+        while (node != null && node.config.getOrNull(androidx.compose.ui.semantics.SemanticsActions.OnClick) == null) node = node.parent
+        return assertNotNull(node, "button around $description").boundsInRoot
+    }
+
     private fun SceneDriver.click(node: SemanticsNode) {
         val at = node.boundsInRoot.center
         scene.sendPointerEvent(PointerEventType.Move, at, type = PointerType.Mouse)
@@ -699,6 +706,34 @@ class ScreenshotThumbnailTest {
         d.frames(5)
         assertEquals(ShareItem.File(file.toString(), "image/png"), sharer.onlyFile())
         assertNotNull(sharer.anchors.single())
+        d.scene.close()
+    }
+
+    @Test
+    fun `screenshotActionsFitInsideCard`() = onEdt {
+        val d = scene(motion = true, sharer = RecordingSharer())
+        state.show(file, solid(Color.Red))
+        d.frames(30)
+        val card = d.described("Screenshot")!!.boundsInRoot
+        val buttons = listOf("Copy", "Share", "Edit", "Show in folder").map { d.button(it) }
+        // The card is wider than the image by its 6 dp padding on each side.
+        val left = card.left - 6f
+        val right = card.right + 6f
+        buttons.forEach { assertTrue(it.left >= left && it.right <= right, "inside the card ($left..$right): $it") }
+        buttons.zipWithNext().forEach { (a, b) -> assertTrue(a.right <= b.left, "no overlap: $a $b") }
+        d.scene.close()
+    }
+
+    @Test
+    fun `recording actions keep 40 dp buttons`() = onEdt {
+        val d = scene(motion = true, sharer = RecordingSharer())
+        state.showRecording(recording, solid(Color.Blue, 54, 117), info)
+        d.frames(30)
+        listOf("Export GIF", "Share", "Show in folder").forEach {
+            val b = d.button(it)
+            assertEquals(40f, b.width, 1f, it)
+            assertEquals(40f, b.height, 1f, it)
+        }
         d.scene.close()
     }
 
