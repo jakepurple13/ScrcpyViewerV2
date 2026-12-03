@@ -13,7 +13,7 @@ import kotlinx.coroutines.withTimeout
 import java.io.IOException
 import java.io.InputStream
 import kotlin.random.Random
-import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -152,11 +152,13 @@ class IrohTransportTest {
             val incoming = scope.async { b.incoming().first() }
             val linkA = a.connect(b.id, b.addressHints())
             val linkB = incoming.await()
-            val ctlA = linkA.openControl(scope, pingEvery = 200.milliseconds)
-            val ctlB = withTimeout(5_000) { linkB.acceptControl(scope, pingEvery = 200.milliseconds) }!!
+            val ctlA = linkA.openControl(scope, pingEvery = 1.seconds)
+            val ctlB = withTimeout(5_000) { linkB.acceptControl(scope, pingEvery = 1.seconds) }!!
             ctlA.send(RemoteControl.Busy("Studio MacBook"))
             assertEquals(RemoteControl.Busy("Studio MacBook"), withTimeout(5_000) { ctlB.messages.first() })
-            kotlinx.coroutines.delay(1_000) // five ping intervals: the heartbeat holds the link up
+            // Three ping intervals: the heartbeat holds the link up. 1 s, not less: a slow CI runner (Windows) can take
+            // longer than two 200 ms intervals to read a ping through iroh, which a heartbeat rightly calls dead.
+            kotlinx.coroutines.delay(3_000)
             assertTrue(ctlA.alive.value && ctlB.alive.value)
             ctlA.close()
             withTimeout(5_000) { while (ctlB.alive.value) kotlinx.coroutines.delay(10) }
