@@ -8,7 +8,6 @@ import kotlin.math.abs
 import androidx.compose.runtime.CompositionLocalProvider
 import com.programmersbox.scrcpyviewer.ui.common.LocalSharer
 import com.programmersbox.scrcpyviewer.ui.common.RecordingSharer
-import com.programmersbox.scrcpyviewer.ui.common.Sharer
 import dev.nucleusframework.share.ShareItem
 import androidx.compose.material3.Surface
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -244,9 +243,6 @@ class GifExportContentTest {
             it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(text) == true
         }
 
-        /** A button by its label, or, when the row folded the labels away, by its description. */
-        fun labelled(text: String): SemanticsNode? = texted(text) ?: described(text)
-
         fun tagged(tag: String): SemanticsNode? = nodes().firstOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == tag }
 
         fun click(node: SemanticsNode) {
@@ -292,7 +288,7 @@ class GifExportContentTest {
         assertNotNull(ui.texted("18.0 s"))
         assertNotNull(ui.texted("0:18.0"))
         assertNotNull(ui.described(gifEstimateLine(ui.state.options, video)))
-        assertNull(ui.labelled("Show in folder"), "only once done")
+        assertNull(ui.texted("Show in folder"), "only once done")
         // The strip's 12 frames over the whole clip, small; then the preview's frames for the part at 15 fps.
         assertEquals(listOf<Number>(0L, 18_000L, GIF_STRIP_FRAMES, GIF_STRIP_FRAME_WIDTH), ui.frames.calls[0])
         assertEquals(listOf<Number>(0L, 18_000L, GIF_PREVIEW_MAX_FRAMES.coerceAtMost(18 * 15), GIF_PREVIEW_FRAME_WIDTH), ui.frames.calls[1])
@@ -537,7 +533,7 @@ class GifExportContentTest {
         assertNull(ui.texted("Encoding…"), "the progress row folded")
         assertNotNull(ui.texted("4.1 MB · 480 × 1040 · 18.0 s"))
         assertNotNull(ui.texted("Export again"))
-        ui.click(assertNotNull(ui.labelled("Show in folder")))
+        ui.click("Show in folder")
         assertEquals(listOf(gif), ui.revealed)
         // Export again: the done row folds while the progress row unfolds.
         ui.export.gate = CompletableDeferred()
@@ -549,69 +545,45 @@ class GifExportContentTest {
     }
 
     @Test
-    fun `a finished GIF can be shared, and Share is not there while exporting`() = onEdt {
-        val ui = Ui(motion = true, w = GIF_WINDOW_MIN_SIZE.width.value.toInt(), h = GIF_WINDOW_MIN_SIZE.height.value.toInt())
-        val gif = Files.write(tmp.resolve("share.gif"), ByteArray(1000))
-        assertNull(ui.labelled("Share"), "not before an export")
-        ui.click("Export")
-        assertNull(ui.labelled("Share"), "not while exporting")
-        ui.export.gate.complete(Result.success(gif))
-        ui.until { ui.texted("share.gif") != null }
-        ui.d.frames(40)
-        val share = assertNotNull(ui.labelled("Share"))
-        // At the window's minimum width the row keeps Close and the primary button whole and in view.
-        val close = assertNotNull(ui.texted("Close")).boundsInRoot
-        val again = assertNotNull(ui.texted("Export again")).boundsInRoot
-        val folder = assertNotNull(ui.labelled("Show in folder")).boundsInRoot
-        val w = GIF_WINDOW_MIN_SIZE.width.value
-        assertTrue(share.boundsInRoot.left >= folder.right - 0.5f, "after Show in folder")
-        assertTrue(share.boundsInRoot.right <= close.left && close.right <= again.left && again.right <= w, "no clipping: $share $close $again")
-        ui.click(share)
-        ui.until { ui.sharer.requests.isNotEmpty() }
-        assertEquals(listOf<ShareItem>(ShareItem.File(gif.toString(), "image/gif")), ui.sharer.requests.single().items)
-        ui.close()
-    }
-
-    /** Done state at [w] x [h]: (Share label shown, Show in folder label shown, Export again width). */
-    private fun doneRow(w: Int, h: Int, share: Boolean): Triple<Boolean, Boolean, Float> {
-        val ui = Ui(motion = true, w = w, h = h, sharer = RecordingSharer(supported = share))
-        val gif = Files.write(tmp.resolve("row-$w-$share.gif"), ByteArray(1000))
-        ui.click("Export")
-        ui.export.gate.complete(Result.success(gif))
-        ui.until { ui.texted("row-$w-$share.gif") != null }
-        ui.d.frames(80)
-        val again = assertNotNull(ui.texted("Export again")).boundsInRoot.width
-        val result = Triple(ui.texted("Share") != null, ui.texted("Show in folder") != null, again)
-        if (share) assertNotNull(ui.labelled("Share"))
-        assertNotNull(ui.labelled("Show in folder"))
-        ui.close()
-        return result
+    fun `a finished GIF is shared from the done row, absent while exporting, and the bottom row is as before`() = onEdt {
+        val minW = GIF_WINDOW_MIN_SIZE.width.value.toInt()
+        for (w in listOf(minW, 720, 1100)) {
+            val ui = Ui(motion = true, w = w, h = 520)
+            val out = Files.write(tmp.resolve("share$w.gif"), ByteArray(1000))
+            assertNull(ui.described("Share"), "not before an export")
+            ui.click("Export")
+            assertNull(ui.described("Share"), "not while exporting")
+            ui.export.gate.complete(Result.success(out))
+            ui.until { ui.texted("share$w.gif") != null }
+            ui.d.frames(60)
+            val share = assertNotNull(ui.described("Share"))
+            // In the done row, above the unchanged bottom row: Show in folder, Close, Export again, no Share.
+            val folder = assertNotNull(ui.texted("Show in folder")).boundsInRoot
+            val close = assertNotNull(ui.texted("Close")).boundsInRoot
+            val again = assertNotNull(ui.texted("Export again")).boundsInRoot
+            assertNull(ui.texted("Share"), "no Share text in the bottom row")
+            assertTrue(share.boundsInRoot.bottom <= folder.top, "Share sits above the bottom row")
+            assertTrue(folder.right <= close.left && close.right <= again.left, "bottom row order at $w")
+            // The file name's text keeps room next to the button.
+            assertTrue(assertNotNull(ui.texted("share$w.gif")).boundsInRoot.width >= 40f, "info text at $w")
+            assertTrue(share.boundsInRoot.right <= w, "inside the window at $w")
+            ui.click(share)
+            ui.until { ui.sharer.requests.isNotEmpty() }
+            assertEquals(listOf<ShareItem>(ShareItem.File(out.toString(), "image/gif")), ui.sharer.requests.single().items)
+            ui.close()
+        }
     }
 
     @Test
-    fun `the done row folds Share's label first, then Show in folder's, and Export again never loses width`() = onEdt {
-        val min = GIF_WINDOW_MIN_SIZE.width.value.toInt()
-        val default = gifWindowBounds(1080, 2340, java.awt.Rectangle(0, 0, 3000, 2000)).let { it.width to it.height }
-        // Window widths: one with every label (row >= 504 dp), the default and the minimum.
-        val (wideShare, wideFolder, _) = doneRow(1300, 520, share = true)
-        assertTrue(wideShare && wideFolder, "all labels in a wide window")
-        // Folder's label is folded only when Share is there; Share's folds before it.
-        for ((w, h) in listOf(default, min to 520, 700 to 520, 900 to 520, 1000 to 520)) {
-            val (shareLabel, folderLabel, again) = doneRow(w, h, share = true)
-            assertTrue(folderLabel <= shareLabel || !shareLabel, "Share folds before Show in folder at $w: $shareLabel $folderLabel")
-            if (folderLabel) assertTrue(shareLabel || w >= 0, "")
-            val before = doneRow(w, h, share = false).third // the row as it was: no Share
-            assertTrue(again >= before - 0.5f, "Export again keeps its width at $w: $again vs $before")
-        }
-        // Between the two thresholds the order shows: Share is an icon while Show in folder keeps its text.
-        val middle = (700..1100 step 25).map { it to doneRow(it, 520, share = true) }
-        assertTrue(middle.any { (_, r) -> !r.first && r.second }, "a width with Share folded and Show in folder's label: $middle")
-        // At the minimum and the default the row cannot hold the labels: both are icons.
-        for ((w, h) in listOf(default, min to 520)) {
-            val (shareLabel, folderLabel, _) = doneRow(w, h, share = true)
-            assertFalse(shareLabel, "Share is an icon at $w")
-            assertFalse(folderLabel, "Show in folder is an icon at $w: Show in folder + Share icon + Close + Export again need 455 dp")
-        }
+    fun `no Share in the done row without a share sheet`() = onEdt {
+        val ui = Ui(motion = true, sharer = RecordingSharer(supported = false))
+        val out = Files.write(tmp.resolve("ns.gif"), ByteArray(1000))
+        ui.click("Export")
+        ui.export.gate.complete(Result.success(out))
+        ui.until { ui.texted("ns.gif") != null }
+        ui.d.frames(40)
+        assertNull(ui.described("Share"))
+        ui.close()
     }
 
     @Test
@@ -626,7 +598,7 @@ class GifExportContentTest {
         ui.d.frames(40)
         assertNotNull(ui.texted("Export"))
         assertNull(ui.texted("Making the palette…"))
-        assertNull(ui.labelled("Show in folder"))
+        assertNull(ui.texted("Show in folder"))
         ui.close()
     }
 
@@ -640,7 +612,7 @@ class GifExportContentTest {
         assertEquals(listOf("Couldn't make the GIF: moov atom not found"), ui.said)
         ui.d.frames(40)
         assertNotNull(ui.texted("Export"))
-        assertNull(ui.labelled("Show in folder"))
+        assertNull(ui.texted("Show in folder"))
         ui.close()
     }
 

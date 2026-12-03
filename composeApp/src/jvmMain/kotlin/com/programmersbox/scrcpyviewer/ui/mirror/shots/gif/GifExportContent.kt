@@ -115,13 +115,10 @@ import com.programmersbox.scrcpyviewer.media.decodePng
 import com.programmersbox.scrcpyviewer.media.estimateBytes
 import com.programmersbox.scrcpyviewer.media.gifHeight
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.animation.expandHorizontally
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
+import com.programmersbox.scrcpyviewer.ui.mirror.shots.Tip
+import com.programmersbox.scrcpyviewer.ui.common.ShareAnchorRef
+import com.programmersbox.scrcpyviewer.ui.common.ShareLauncher
 import com.programmersbox.scrcpyviewer.ui.common.rememberShareAnchor
 import com.programmersbox.scrcpyviewer.ui.common.rememberShareLauncher
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
@@ -599,14 +596,9 @@ fun GifExportContent(
                     }
                     Estimate(state, motion)
                     ProgressRow(state, motion)
-                    DoneRow(state.done.takeIf { !state.exporting }, motion, okColor, okBackground)
+                    DoneRow(state.done.takeIf { !state.exporting }, motion, okColor, okBackground, launcher, shareAnchor, active)
                 }
                 Spacer(Modifier.height(12.dp))
-                BoxWithConstraints(Modifier.fillMaxWidth()) {
-                // Labels fold away in priority order as the row narrows, so "Close" and the primary button are not
-                // squeezed: Share's first, then (only when Share is there to make room for) Show in folder's.
-                val shareCompact = maxWidth < GIF_ACTIONS_FULL_WIDTH
-                val folderCompact = launcher.supported && maxWidth < GIF_ACTIONS_FOLDER_WIDTH
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val done = state.done
                     AnimatedVisibility(
@@ -614,33 +606,10 @@ fun GifExportContent(
                         enter = fadeIn(tween(if (motion) GIF_ROW_MILLIS else GIF_FADE_MILLIS)),
                         exit = fadeOut(tween(if (motion) GIF_LABEL_MILLIS else GIF_FADE_MILLIS)),
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            TextButton(onClick = { if (active) done?.let { onReveal(it.file) } }) {
-                                Icon(
-                                    Icons.Filled.FolderOpen,
-                                    contentDescription = if (folderCompact) "Show in folder" else null,
-                                    Modifier.size(18.dp),
-                                )
-                                ActionLabel("Show in folder", !folderCompact, motion)
-                            }
-                            if (launcher.supported) {
-                                FilledTonalButton(
-                                    onClick = {
-                                        val gif = done?.file ?: return@FilledTonalButton
-                                        if (active) launcher.share(shareAnchor) { file(gif.toString(), "image/gif") }
-                                    },
-                                    enabled = !launcher.busy,
-                                    modifier = Modifier.then(shareAnchor.modifier),
-                                    contentPadding = if (shareCompact) PaddingValues(horizontal = 12.dp) else ButtonDefaults.ButtonWithIconContentPadding,
-                                ) {
-                                    Icon(
-                                        Icons.Filled.Share,
-                                        contentDescription = if (shareCompact) "Share" else null,
-                                        Modifier.size(18.dp),
-                                    )
-                                    ActionLabel("Share", !shareCompact, motion)
-                                }
-                            }
+                        TextButton(onClick = { if (active) done?.let { onReveal(it.file) } }) {
+                            Icon(Icons.Filled.FolderOpen, contentDescription = null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Show in folder")
                         }
                     }
                     Spacer(Modifier.weight(1f))
@@ -669,31 +638,7 @@ fun GifExportContent(
                         }
                     }
                 }
-                }
             }
-        }
-    }
-}
-
-/**
- * Done-row widths, measured (dp): Show in folder 146, Share 104 (icon only 58), Close 63, Export again 160, 4 + 3 x 8
- * of gaps. All labels need 501; Show in folder's label with Share's icon only needs 455; two icons need 367.
- * The thresholds sit a few dp above.
- */
-internal val GIF_ACTIONS_FULL_WIDTH = 504.dp
-internal val GIF_ACTIONS_FOLDER_WIDTH = 458.dp
-
-/** A button's label that folds away sideways (with its 6 dp gap) when the row is [shown] false; it snaps under reduced motion. */
-@Composable
-private fun ActionLabel(text: String, shown: Boolean, motion: Boolean) {
-    AnimatedVisibility(
-        shown,
-        enter = if (motion) fadeIn(tween(GIF_FADE_MILLIS)) + expandHorizontally(layoutSpring()) else EnterTransition.None,
-        exit = if (motion) fadeOut(tween(GIF_FADE_MILLIS)) + shrinkHorizontally(layoutSpring()) else ExitTransition.None,
-    ) {
-        Row {
-            Spacer(Modifier.width(6.dp))
-            Text(text, maxLines = 1)
         }
     }
 }
@@ -994,7 +939,15 @@ private fun ProgressRow(state: GifExportState, motion: Boolean) {
 
 /** Done: a green row with a check that pops and draws, the file's name and "4.1 MB · 480 × 1040 · 9.0 s". */
 @Composable
-private fun DoneRow(done: GifDone?, motion: Boolean, ok: Color, okBackground: Color) {
+private fun DoneRow(
+    done: GifDone?,
+    motion: Boolean,
+    ok: Color,
+    okBackground: Color,
+    launcher: ShareLauncher,
+    shareAnchor: ShareAnchorRef,
+    active: Boolean,
+) {
     val last = remember { arrayOfNulls<GifDone>(1) }
     done?.let { last[0] = it }
     AnimatedVisibility(
@@ -1026,6 +979,18 @@ private fun DoneRow(done: GifDone?, motion: Boolean, ok: Color, okBackground: Co
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(d.line, style = MaterialTheme.typography.bodySmall, color = ok)
+            }
+            // Comes and goes with this row (its enter and exit above).
+            if (launcher.supported) {
+                Tip("Share") {
+                    FilledTonalIconButton(
+                        onClick = { if (active) launcher.share(shareAnchor) { file(d.file.toString(), "image/gif") } },
+                        enabled = !launcher.busy,
+                        modifier = Modifier.size(36.dp).then(shareAnchor.modifier),
+                    ) {
+                        Icon(Icons.Filled.Share, contentDescription = "Share", Modifier.size(20.dp))
+                    }
+                }
             }
         }
     }
