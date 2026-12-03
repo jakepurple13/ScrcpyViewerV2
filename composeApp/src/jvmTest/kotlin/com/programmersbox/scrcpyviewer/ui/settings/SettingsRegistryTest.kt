@@ -31,7 +31,7 @@ class SettingsRegistryTest {
         assertEquals(listOf("adb-path"), hit("platform-tools"))
         assertEquals(listOf("updates"), hit("github"))
         assertEquals(listOf("welcome-guide"), hit("wifi"))
-        assertEquals(listOf("ai-skill", "agent-access"), hit("gemini"))
+        assertEquals(listOf("agent-access"), hit("gemini"))
         assertEquals(listOf("agent-access"), hit("mcp"))
         assertEquals(listOf("launch-quit-animation"), hit("animation"))
         assertEquals(listOf("launch-quit-animation"), hit("startup"))

@@ -110,6 +110,7 @@ fun SettingsScreen(
         onAgentEnabled = viewModel::setAgentEnabled,
         onAgentChangeMode = viewModel::setAgentChangeMode,
         onAgentSwitch = viewModel::setAgentSwitch,
+        onAgentGroup = viewModel::setAgentGroup,
         onAgentHideSecrets = viewModel::setAgentHideSecrets,
         onAgentAddSecretName = viewModel::addAgentSecretName,
         onAgentRemoveSecretName = viewModel::removeAgentSecretName,

@@ -9,6 +9,11 @@ import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.WindowInfo
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -29,7 +34,10 @@ import java.nio.file.Paths
 import java.time.Instant
 import kotlin.test.Test
 
-/** Settings › AI with agent access off and on, at 360, 700 and 1000 dp windows (`build/screenshots/agent-access-*`). */
+/**
+ * Settings › AI with agent access off, and on at each tab, at 360, 700 and 1000 dp windows
+ * (`build/screenshots/agent-access-*`).
+ */
 class AgentAccessScreenshotTest {
     private val outDir = Paths.get(System.getProperty("user.dir")).resolve("build/screenshots")
 
@@ -55,7 +63,17 @@ class AgentAccessScreenshotTest {
         ),
     )
 
-    private fun shot(name: String, window: Int, height: Int, state: SettingsUiState) = onEdt {
+    /** Opens Settings › AI's [label] tab, found by its description. */
+    private fun ImageComposeScene.openTab(label: String) {
+        fun walk(n: SemanticsNode): List<SemanticsNode> = listOf(n) + n.children.flatMap(::walk)
+        val tab = semanticsOwners.flatMap { walk(it.unmergedRootSemanticsNode) }.first { n ->
+            n.config.getOrNull(SemanticsProperties.Role) == Role.Tab &&
+                n.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(label) == true
+        }
+        tab.config[SemanticsActions.OnClick].action?.invoke()
+    }
+
+    private fun shot(name: String, window: Int, height: Int, state: SettingsUiState, tab: String? = null) = onEdt {
         val content = window - 61
         val info = object : WindowInfo {
             override val isWindowFocused = true
@@ -75,6 +93,10 @@ class AgentAccessScreenshotTest {
         try {
             var t = 0L
             repeat(120) { scene.render(t).close(); t += 16_000_000 }
+            if (tab != null) {
+                scene.openTab(tab)
+                repeat(120) { scene.render(t).close(); t += 16_000_000 }
+            }
             val image = scene.render(t)
             val out = outDir.resolve(name)
             Files.createDirectories(out.parent)
@@ -86,9 +108,11 @@ class AgentAccessScreenshotTest {
 
     @Test
     fun renders() {
-        for ((window, height) in listOf(360 to 4600, 700 to 2900, 1000 to 2200)) {
+        for ((window, height) in listOf(360 to 3200, 700 to 2000, 1000 to 1400)) {
             shot("agent-access-$window-off.png", window, 800, SettingsUiState())
             shot("agent-access-$window-on.png", window, height, on)
+            shot("agent-access-$window-network.png", window, height, on, tab = "Network")
+            shot("agent-access-$window-connection.png", window, height, on, tab = "Connection")
         }
     }
 }

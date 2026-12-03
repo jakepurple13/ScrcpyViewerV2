@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -15,12 +16,20 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.actions.AiSkillInstaller
 import com.programmersbox.scrcpyviewer.actions.AiTool
 import com.programmersbox.scrcpyviewer.agent.ActivityEvent
 import com.programmersbox.scrcpyviewer.agent.AgentAccess
 import com.programmersbox.scrcpyviewer.agent.AgentConfigStatus
+import com.programmersbox.scrcpyviewer.agent.AgentGroup
 import com.programmersbox.scrcpyviewer.agent.AgentSwitch
+import com.programmersbox.scrcpyviewer.agent.SwitchKind
+import com.programmersbox.scrcpyviewer.agent.withGroup
+import com.programmersbox.scrcpyviewer.agent.withSwitch
 import com.programmersbox.scrcpyviewer.agent.ChangeMode
 import com.programmersbox.scrcpyviewer.agent.AgentSession
 import com.programmersbox.scrcpyviewer.agent.AgentSettings
@@ -330,7 +339,11 @@ class AgentAccessSettingsTest {
             assertNotNull(hit, q)
             assertTrue("agent-access" in hit.entries.map { it.id }, q)
         }
-        assertEquals(listOf("ai-skill", "agent-access"), settingsCategories.single { it.id == SettingsCategoryId.Ai }.entries.map { it.id })
+        // The AI skill row lives on the Connection tab, so the page has one entry, found by the skill's words too.
+        assertEquals(listOf("agent-access"), settingsCategories.single { it.id == SettingsCategoryId.Ai }.entries.map { it.id })
+        for (q in listOf("skill", "custom actions")) {
+            assertNotNull(searchSettings(settingsCategories, q).firstOrNull { it.category.id == SettingsCategoryId.Ai }, q)
+        }
     }
 
     // Scenes.
@@ -388,6 +401,30 @@ class AgentAccessSettingsTest {
     private fun SceneDriver.text(label: String) = nodes().filter { n -> n.texts().any { label in it } }
     private fun SceneDriver.shown(label: String) = text(label).any { it.boundsInRoot.height > 0f }
 
+    private fun SemanticsNode.described(label: String): Boolean =
+        config.getOrNull(SemanticsProperties.ContentDescription)?.any { label in it } == true
+
+    /** Opens the [label] tab of Settings › AI (named by its description, as narrow tabs show only an icon). */
+    private fun SceneDriver.tab(label: String) {
+        val node = assertNotNull(
+            nodes().firstOrNull { it.config.getOrNull(SemanticsProperties.Role) == Role.Tab && it.described(label) },
+            "no $label tab",
+        )
+        node.config[SemanticsActions.OnClick].action?.invoke()
+        frames(60)
+    }
+
+    private fun SceneDriver.groupSwitch(group: AgentGroup = AgentGroup.Capture): SemanticsNode = assertNotNull(
+        nodes().firstOrNull { it.described("All ${group.title} tools") && SemanticsProperties.ToggleableState in it.config },
+        "no switch for ${group.title}",
+    )
+
+    /** The row of [s]'s own switch. */
+    private fun SceneDriver.toolSwitch(s: AgentSwitch): SemanticsNode = assertNotNull(
+        nodes().firstOrNull { SemanticsProperties.ToggleableState in it.config && it.has(s.title) && !it.described("All ") },
+        "no switch row for ${s.title}",
+    )
+
     private fun SceneDriver.click(label: String) {
         val node = assertNotNull(nodes().lastOrNull { SemanticsActions.OnClick in it.config && it.has(label) }, "no $label to click")
         node.config[SemanticsActions.OnClick].action?.invoke()
@@ -400,7 +437,7 @@ class AgentAccessSettingsTest {
         assertTrue(text("Off").isNotEmpty(), "the status line")
         val row = assertNotNull(nodes().lastOrNull { SemanticsProperties.ToggleableState in it.config && it.has(AGENT_ACCESS_TITLE) })
         assertEquals(ToggleableState.Off, row.config[SemanticsProperties.ToggleableState])
-        for (group in listOf("Connect a tool", "What agents can do", "Recent agent activity", "Access key")) {
+        for (group in listOf("AI tools", "Overview", "Recent activity", "Access key", "Read captures")) {
             assertFalse(shown(group), "$group is hidden while off")
         }
     }
@@ -415,19 +452,213 @@ class AgentAccessSettingsTest {
     }
 
     @Test
-    fun onShowsEveryGroup() = scene({ SettingsUiState(settings = on, agent = listening) }) {
+    fun onShowsEveryTab() = scene({ SettingsUiState(settings = on, agent = listening) }) {
         assertTrue(shown("Listening on 127.0.0.1:47321 · 2 tools connected"))
-        for (group in listOf("Connect a tool", "What agents can do", "Privacy", "Connection", "Recent agent activity")) {
-            assertTrue(shown(group), group)
-        }
+        // Overview.
         for (label in listOf(
-            "Claude Code", "Gemini CLI", "Codex", "Grok CLI", "Add to an AI tool…", "Copy settings", "Read captures", "Allowed",
-            "Start, stop and pick apps", "Watch every app (All apps)", "Clear and save captures", "Hide secrets from agents",
-            "Authorization", "?api_key", "Largest body an agent reads", "64 KB", "Port", "Use a free port if this one is taken",
-            "Access key", "sv_••••••••3f9a", "Disconnect all",
+            "Tools on", "4 of 5", "Server", "Listening", "AI tools", "2 connected", "When an agent wants to change something",
+            "Ask me", "Allow", "Preview the prompt", "Claude Code", "Gemini CLI", "Codex", "Grok CLI", "Add to an AI tool…",
+            "Copy settings", "Recent activity", "Disconnect all",
         )) {
-            assertTrue(shown(label), label)
+            assertTrue(shown(label), "Overview: $label")
         }
+        for (label in listOf("Read captures", "Access key", "Hide secrets")) assertFalse(shown(label), "not on Overview: $label")
+        tab("Network")
+        for (label in listOf(
+            "Network capture", "4 of 5 on", "Read captures", "Start, stop and pick apps", "Watch every app", "Clear and save captures",
+            "Copy as curl or mosquitto_pub", "Reads", "Private data", "Asks first", "What agents see in captures", "Hide secrets",
+            "Authorization", "?api_key", "Largest body an agent reads", "64 KB",
+        )) {
+            assertTrue(shown(label), "Network: $label")
+        }
+        tab("Connection")
+        for (label in listOf(
+            "Port", "Use a free port if this one is taken", "Access key", "sv_••••••••3f9a", "Other", "AI skill for custom actions",
+            "Add skill to an AI tool…",
+        )) {
+            assertTrue(shown(label), "Connection: $label")
+        }
+    }
+
+    @Test
+    fun `group switch shows mixed when some tools are off`() {
+        val s = on.copy(agent = on.agent.withSwitch(AgentSwitch.Export, false))
+        scene({ SettingsUiState(settings = s, agent = listening) }) {
+            tab("Network")
+            assertEquals(ToggleableState.Indeterminate, groupSwitch().config[SemanticsProperties.ToggleableState])
+            // Watch every app starts off, and Copy as curl is off here.
+            assertTrue(shown("3 of 5 on"))
+            assertEquals(ToggleableState.Off, toolSwitch(AgentSwitch.Export).config[SemanticsProperties.ToggleableState])
+            assertEquals(ToggleableState.On, toolSwitch(AgentSwitch.CaptureRead).config[SemanticsProperties.ToggleableState])
+        }
+    }
+
+    @Test
+    fun `group count says all on and all off`() {
+        val allOn = on.copy(agent = on.agent.withGroup(AgentGroup.Capture, true))
+        scene({ SettingsUiState(settings = allOn, agent = listening) }) {
+            tab("Network")
+            assertTrue(shown("All 5 on"))
+            assertEquals(ToggleableState.On, groupSwitch().config[SemanticsProperties.ToggleableState])
+        }
+        val allOff = on.copy(agent = on.agent.withGroup(AgentGroup.Capture, false))
+        scene({ SettingsUiState(settings = allOff, agent = listening) }) {
+            tab("Network")
+            assertTrue(shown("All off"))
+            assertEquals(ToggleableState.Off, groupSwitch().config[SemanticsProperties.ToggleableState])
+        }
+        assertEquals("All 4 on", groupCountText(4, 4))
+        assertEquals("2 of 3 on", groupCountText(2, 3))
+        assertEquals("All off", groupCountText(0, 3))
+    }
+
+    @Test
+    fun `group switch turns all on when mixed`() {
+        val calls = mutableListOf<Pair<AgentGroup, Boolean>>()
+        val actions = SettingsActions(onAgentGroup = { g, v -> calls += g to v })
+        scene({ SettingsUiState(settings = on, agent = listening) }, actions) {
+            tab("Network")
+            groupSwitch().config[SemanticsActions.OnClick].action?.invoke()
+            assertEquals(listOf(AgentGroup.Capture to true), calls)
+        }
+        calls.clear()
+        val allOn = on.copy(agent = on.agent.withGroup(AgentGroup.Capture, true))
+        scene({ SettingsUiState(settings = allOn, agent = listening) }, actions) {
+            tab("Network")
+            groupSwitch().config[SemanticsActions.OnClick].action?.invoke()
+            assertEquals(listOf(AgentGroup.Capture to false), calls, "all on: the group switch turns them off")
+        }
+    }
+
+    @Test
+    fun `a tool's switch calls back with its switch`() {
+        val calls = mutableListOf<Pair<AgentSwitch, Boolean>>()
+        scene({ SettingsUiState(settings = on, agent = listening) }, SettingsActions(onAgentSwitch = { s, v -> calls += s to v })) {
+            tab("Network")
+            toolSwitch(AgentSwitch.AllApps).config[SemanticsActions.OnClick].action?.invoke()
+            toolSwitch(AgentSwitch.ClearSave).config[SemanticsActions.OnClick].action?.invoke()
+            assertEquals(listOf(AgentSwitch.AllApps to true, AgentSwitch.ClearSave to false), calls)
+        }
+    }
+
+    @Test
+    fun `an old Off shows Start, stop and pick apps off`() {
+        val migrated = AgentSettings(enabled = true, key = "sv_x", control = com.programmersbox.scrcpyviewer.agent.AgentControl.Off).normalized()
+        scene({ SettingsUiState(settings = Settings(agent = migrated), agent = listening) }) {
+            tab("Network")
+            assertEquals(ToggleableState.Off, toolSwitch(AgentSwitch.CaptureControl).config[SemanticsProperties.ToggleableState])
+            assertEquals(ToggleableState.Off, toolSwitch(AgentSwitch.AllApps).config[SemanticsProperties.ToggleableState])
+            assertEquals(ToggleableState.On, toolSwitch(AgentSwitch.CaptureRead).config[SemanticsProperties.ToggleableState])
+        }
+    }
+
+    @Test
+    fun `changes tag follows the change mode`() {
+        assertEquals("Reads", kindTag(SwitchKind.Reads, ChangeMode.Ask))
+        assertEquals("Private data", kindTag(SwitchKind.PrivateData, ChangeMode.Allow))
+        assertEquals("Asks first", kindTag(SwitchKind.Changes, ChangeMode.Ask))
+        assertEquals("Changes the phone", kindTag(SwitchKind.Changes, ChangeMode.Allow))
+        var state by mutableStateOf(SettingsUiState(settings = on, agent = listening))
+        scene({ state }) {
+            tab("Network")
+            assertTrue(shown("Asks first"))
+            assertFalse(shown("Changes the phone"))
+            state = state.copy(settings = on.copy(agent = on.agent.copy(changeMode = ChangeMode.Allow)))
+            frames(60)
+            assertTrue(shown("Changes the phone"))
+            assertFalse(shown("Asks first"))
+        }
+    }
+
+    @Test
+    fun `tiles open their tab`() = scene({ SettingsUiState(settings = on, agent = listening) }) {
+        click("Tools on")
+        assertTrue(shown("Read captures"), "Tools on opens Network")
+        tab("Overview")
+        click("Server")
+        assertTrue(shown("Access key"), "Server opens Connection")
+    }
+
+    @Test
+    fun `the AI skill row is on Connection`() = scene({ SettingsUiState(settings = on, agent = listening) }) {
+        assertFalse(shown("AI skill for custom actions"), "not on Overview")
+        tab("Connection")
+        assertTrue(shown("AI skill for custom actions"))
+    }
+
+    @Test
+    fun `the tab goes back to Overview when access turns on again`() {
+        var state by mutableStateOf(SettingsUiState(settings = on, agent = listening))
+        scene({ state }) {
+            tab("Connection")
+            assertTrue(shown("Access key"))
+            state = state.copy(settings = Settings())
+            frames(90)
+            state = state.copy(settings = on)
+            frames(90)
+            assertTrue(shown("When an agent wants to change something"))
+            assertFalse(shown("Access key"))
+        }
+    }
+
+    @Test
+    fun `preview the prompt shows the real prompt and changes nothing`() {
+        val modes = mutableListOf<ChangeMode>()
+        scene({ SettingsUiState(settings = on, agent = listening) }, SettingsActions(onAgentChangeMode = { modes += it })) {
+            click("Preview the prompt")
+            val prompt = agentPromptPreview()
+            assertTrue(shown(prompt.title), prompt.title)
+            assertTrue(shown(prompt.message.take(30)))
+            click(prompt.dismiss)
+            assertFalse(shown(prompt.title), "closed")
+            click("Preview the prompt")
+            click(prompt.action)
+            assertFalse(shown(prompt.title), "closed")
+            assertEquals(emptyList(), modes)
+        }
+    }
+
+    /** The tab content's height before, a few frames into, and after [change]. */
+    private fun SceneDriver.heights(change: SceneDriver.() -> Unit): Triple<Float, Float, Float> {
+        fun height(): Float = nodes().single { it.config.getOrNull(SemanticsProperties.TestTag) == AgentTabContentTag }.size.height.toFloat()
+        val before = height()
+        change()
+        frames(4)
+        val mid = height()
+        frames(150)
+        return Triple(before, mid, height())
+    }
+
+    private fun SceneDriver.openTab(label: String) {
+        val node = nodes().first { it.config.getOrNull(SemanticsProperties.Role) == Role.Tab && it.described(label) }
+        node.config[SemanticsActions.OnClick].action?.invoke()
+    }
+
+    @Test
+    fun `switching tabs glides the height`() = scene({ SettingsUiState(settings = on, agent = listening) }) {
+        val (before, mid, after) = heights { openTab("Connection") }
+        assertTrue(after < before - 50f, "Connection is shorter than Overview: $before -> $after")
+        assertTrue(mid < before && mid > after, "mid-switch $mid strictly between $before and $after")
+    }
+
+    @Test
+    fun `under reduce motion switching tabs snaps the height`() = scene({ SettingsUiState(settings = on, agent = listening) }, reduceMotion = true) {
+        val (before, mid, after) = heights { openTab("Connection") }
+        assertTrue(after < before - 50f, "$before -> $after")
+        assertEquals(after, mid, "no glide")
+    }
+
+    @Test
+    fun `a group folds with a spring`() = scene({ SettingsUiState(settings = on, agent = listening) }) {
+        tab("Network")
+        fun chevron() = nodes().first { it.described("Network capture tools") && SemanticsActions.OnClick in it.config && SemanticsProperties.ToggleableState !in it.config }
+        val (open, mid, closed) = heights { chevron().config[SemanticsActions.OnClick].action?.invoke() }
+        assertTrue(closed < open - 150f, "folded: $open -> $closed")
+        assertTrue(mid < open && mid > closed, "mid-fold $mid strictly between $open and $closed")
+        assertFalse(shown("Read captures"))
+        val (_, midOpen, reopened) = heights { chevron().config[SemanticsActions.OnClick].action?.invoke() }
+        assertTrue(midOpen > closed && midOpen < reopened, "mid-unfold $midOpen")
+        assertEquals(open, reopened)
     }
 
     @Test
@@ -441,6 +672,7 @@ class AgentAccessSettingsTest {
     fun port80IsRejected() {
         val ports = mutableListOf<Int>()
         scene({ SettingsUiState(settings = on, agent = listening) }, SettingsActions(onAgentPort = { ports += it })) {
+            tab("Connection")
             val field = assertNotNull(nodes().firstOrNull { SemanticsActions.SetText in it.config && it.texts().contains("47321") }, "the port field")
             field.config[SemanticsActions.SetText].action?.invoke(AnnotatedString("80"))
             frames(30)
@@ -471,6 +703,7 @@ class AgentAccessSettingsTest {
     fun newKeyAsksFirst() {
         var made = 0
         scene({ SettingsUiState(settings = on, agent = listening) }, SettingsActions(onAgentNewKey = { made++ })) {
+            tab("Connection")
             click("New key")
             assertTrue(shown(NEW_KEY_WARNING), "asks first")
             assertEquals(0, made)
@@ -503,6 +736,7 @@ class AgentAccessSettingsTest {
             { SettingsUiState(settings = s, agent = listening) },
             SettingsActions(onAgentAddSecretName = { added += it }, onAgentRemoveSecretName = { removed += it }),
         ) {
+            tab("Network")
             fun SemanticsNode.described(): Boolean =
                 config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Remove X-Api-Key") == true || children.any { it.described() }
             val remove = nodes().last { SemanticsActions.OnClick in it.config && it.described() }
@@ -593,6 +827,7 @@ class AgentAccessSettingsTest {
 
     @Test
     fun portFieldAndKeyCopyAreNamedForScreenReaders() = scene({ SettingsUiState(settings = on, agent = listening) }) {
+        tab("Connection")
         fun described(label: String) = nodes().any { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(label) == true }
         assertTrue(described("Port"))
         assertTrue(described("Copy access key"))
@@ -622,6 +857,42 @@ class AgentAccessSettingsTest {
                 assertTrue(after > before, "pushed down: $before -> $after")
                 assertTrue(mid > before && mid < after, "mid-push $mid strictly between $before and $after")
                 assertTrue(driver.shown("POST /api/checkout 422"))
+            } finally {
+                driver.scene.close()
+            }
+        }
+    }
+
+    @Test
+    fun `a window drag resizes the tab content in the same frame`() {
+        onEdt {
+            var width by mutableStateOf(1280)
+            // Many secret names: their chips wrap onto more lines as the window narrows, which nothing animates.
+            val names = (1..24).map { "X-Secret-Header-$it" }
+            val s = on.copy(agent = on.agent.copy(extraSecretNames = names))
+            val driver = SceneDriver(ImageComposeScene(1280, 2400, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides false) {
+                        Surface {
+                            Box(Modifier.width(width.dp)) {
+                                SettingsContent(SettingsUiState(settings = s, agent = listening), UpdateUiState(), SettingsNav(selected = SettingsCategoryId.Ai), SettingsActions())
+                            }
+                        }
+                    }
+                }
+            })
+            fun height() = driver.nodes().single { it.config.getOrNull(SemanticsProperties.TestTag) == AgentTabContentTag }.size.height
+            try {
+                driver.frames(60)
+                driver.tab("Network")
+                val wide = height()
+                // Narrower, but still wide enough that no row stacks: the chips only wrap.
+                width = 1000
+                driver.frame()
+                val next = height()
+                assertTrue(next > wide, "the chips wrapped onto more lines: $wide -> $next")
+                driver.frames(60)
+                assertEquals(height(), next, "the height lands in the drag's frame")
             } finally {
                 driver.scene.close()
             }

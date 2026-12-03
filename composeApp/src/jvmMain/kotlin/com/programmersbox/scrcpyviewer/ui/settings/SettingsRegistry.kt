@@ -83,6 +83,7 @@ class SettingsActions(
     val onAgentEnabled: (Boolean) -> Unit = {},
     val onAgentChangeMode: (com.programmersbox.scrcpyviewer.agent.ChangeMode) -> Unit = {},
     val onAgentSwitch: (com.programmersbox.scrcpyviewer.agent.AgentSwitch, Boolean) -> Unit = { _, _ -> },
+    val onAgentGroup: (com.programmersbox.scrcpyviewer.agent.AgentGroup, Boolean) -> Unit = { _, _ -> },
     val onAgentHideSecrets: (Boolean) -> Unit = {},
     val onAgentAddSecretName: (String) -> Unit = {},
     val onAgentRemoveSecretName: (String) -> Unit = {},
@@ -250,17 +251,12 @@ val settingsCategories: List<SettingsCategory> = listOf(
         SettingsCategoryId.Ai, "AI", Icons.Outlined.AutoAwesome,
         listOf(
             SettingEntry(
-                "ai-skill", "AI skill for custom actions",
-                "Teach an AI tool on this computer to write quick actions. They show up here and in the mirror window as soon as the AI makes them.",
-                keywords = listOf("claude", "gemini", "codex", "chatgpt", "grok", "skill", "agent", "llm"),
-                layout = EntryLayout.Block,
-                content = { b, _ -> AiSkillControl(b) },
-            ),
-            SettingEntry(
                 "agent-access", AGENT_ACCESS_TITLE, AGENT_ACCESS_DESCRIPTION,
                 keywords = listOf(
                     "mcp", "agent", "claude", "codex", "gemini", "grok", "port", "key", "server", "network", "capture",
                     "access key", "localhost", "127.0.0.1",
+                    // The AI skill row sits on its Connection tab.
+                    "skill", "custom actions", "quick actions", "chatgpt", "llm",
                 ),
                 notes = { AgentStatusLine(it) },
                 rowModifier = { agentAccessToggle(it) },

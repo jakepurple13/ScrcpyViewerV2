@@ -1,0 +1,445 @@
+package com.programmersbox.scrcpyviewer.ui.settings
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.TooltipArea
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Cable
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material.icons.outlined.Wifi
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
+import com.programmersbox.scrcpyviewer.agent.AgentGroup
+import com.programmersbox.scrcpyviewer.agent.AgentSwitch
+import com.programmersbox.scrcpyviewer.agent.AgentTab
+import com.programmersbox.scrcpyviewer.agent.ChangeMode
+import com.programmersbox.scrcpyviewer.agent.ServerState
+import com.programmersbox.scrcpyviewer.agent.isOn
+import com.programmersbox.scrcpyviewer.ui.common.AdaptiveRow
+import com.programmersbox.scrcpyviewer.ui.common.AdaptiveSegmentedButtons
+import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
+import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
+import com.programmersbox.scrcpyviewer.ui.common.SegmentOption
+import com.programmersbox.scrcpyviewer.ui.common.layoutFraction
+import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
+import com.programmersbox.scrcpyviewer.ui.theme.AlertDialog
+import com.programmersbox.scrcpyviewer.ui.theme.Button
+import com.programmersbox.scrcpyviewer.ui.theme.TextButton
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.roundToInt
+
+/** Under this width the tabs show only the selected one's label, and the Overview tiles stack. */
+internal val AgentNarrowWidth = 520.dp
+
+/** The tabs Settings › AI shows: Phone only once it has groups. */
+internal val shownAgentTabs: List<AgentTab> =
+    AgentTab.entries.filter { t -> t == AgentTab.Overview || t == AgentTab.Connection || AgentGroup.entries.any { it.tab == t } }
+
+internal val AgentTab.icon: ImageVector
+    get() = when (this) {
+        AgentTab.Overview -> Icons.Outlined.Home
+        AgentTab.Phone -> Icons.Outlined.PhoneAndroid
+        AgentTab.Network -> Icons.Outlined.Wifi
+        AgentTab.Connection -> Icons.Outlined.Cable
+    }
+
+/** "Listening", "Starting…" or "Failed", for the Server tile. */
+fun serverTileText(server: ServerState): String = when (server) {
+    is ServerState.Listening -> "Listening"
+    is ServerState.Failed -> "Failed"
+    else -> "Starting…"
+}
+
+/** "N of M": the agent tools switched on, over all of them. */
+fun toolsOnText(on: Int, total: Int): String = "$on of $total"
+
+/** Test tag: the selected tab's content, whose height glides on a tab change. */
+const val AgentTabContentTag = "AgentTabContent"
+
+private val TabPadding = 14.dp
+private val TabLabelGap = 8.dp
+
+/** A tab without its label: its icon and padding. */
+private val TabIconWidth = TabPadding * 2 + 18.dp
+
+/** How far a tab's content slides in (or out) when the tab changes. */
+private val TabSlide = 28.dp
+
+/**
+ * The tab row and the selected tab's content. The content slides in from the side the tab is on and fades, while its
+ * height glides, all with [layoutSpring]; under reduce motion it fades and the height snaps. A window drag resizes it
+ * in the same frame: only a tab change glides.
+ */
+@Composable
+internal fun AgentTabs(b: SettingsBindings, tab: AgentTab, onTab: (AgentTab) -> Unit, width: Dp) {
+    val reduceMotion = LocalReduceMotion.current
+    val narrow = width < AgentNarrowWidth
+    val slide = with(LocalDensity.current) { TabSlide.roundToPx() }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        AgentTabRow(shownAgentTabs, tab, width, onTab)
+        AnimatedContent(
+            targetState = tab,
+            transitionSpec = {
+                // Only a tab change animates the size: at rest, AnimatedContent takes its content's new height at once.
+                val size = SizeTransform(clip = true) { _, _ -> if (reduceMotion) snap() else layoutSpring() }
+                if (reduceMotion) {
+                    (fadeIn(tween(150)) togetherWith fadeOut(tween(150))).using(size)
+                } else {
+                    val dir = if (targetState.ordinal > initialState.ordinal) 1 else -1
+                    (slideInHorizontally(layoutSpring()) { dir * slide } + fadeIn(tween(220, delayMillis = 60)))
+                        .togetherWith(slideOutHorizontally(layoutSpring()) { -dir * slide } + fadeOut(tween(120)))
+                        .using(size)
+                }
+            },
+            label = "agentTab",
+            modifier = Modifier.testTag(AgentTabContentTag),
+        ) { t ->
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                when (t) {
+                    AgentTab.Overview -> OverviewPane(b, narrow, onTab)
+                    AgentTab.Phone, AgentTab.Network -> GroupsPane(b, t)
+                    AgentTab.Connection -> ConnectionPane(b)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Icon tabs with a sliding underline. Wide, each tab shows its label; under [AgentNarrowWidth], only the selected one
+ * does, and narrower still, when even that label would not fit, none does. Hidden labels leave a tooltip, and labels
+ * open and close their width with [layoutSpring]. The underline slides between tabs with [layoutSpring] (snaps under
+ * reduce motion) and otherwise sits under its tab in the same frame.
+ */
+@Composable
+private fun AgentTabRow(tabs: List<AgentTab>, selected: AgentTab, width: Dp, onTab: (AgentTab) -> Unit) {
+    val reduceMotion = LocalReduceMotion.current
+    val scheme = MaterialTheme.colorScheme
+    val measurer = rememberTextMeasurer()
+    val labelStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+    val density = LocalDensity.current
+    val labels = when {
+        width >= AgentNarrowWidth -> tabs.toSet()
+        else -> {
+            val label = with(density) { measurer.measure(selected.title, labelStyle, softWrap = false).size.width.toDp() }
+            if (TabIconWidth * tabs.size + TabLabelGap + label <= width) setOf(selected) else emptySet()
+        }
+    }
+    val index = tabs.indexOf(selected).coerceAtLeast(0)
+    val position = remember { Animatable(index.toFloat()) }
+    LaunchedEffect(index, reduceMotion) {
+        if (reduceMotion) position.snapTo(index.toFloat()) else position.animateTo(index.toFloat(), layoutSpring())
+    }
+    Layout(
+        content = {
+            tabs.forEach { t -> AgentTabButton(t, t == selected, showLabel = t in labels) { onTab(t) } }
+            Box(Modifier.background(scheme.primary, RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)))
+            HorizontalDivider(color = scheme.outlineVariant)
+        },
+        modifier = Modifier.fillMaxWidth(),
+    ) { measurables, constraints ->
+        val buttons = measurables.dropLast(2)
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        // Too wide even so: the tabs share the width.
+        val fits = buttons.sumOf { it.maxIntrinsicWidth(Constraints.Infinity) } <= constraints.maxWidth
+        val max = if (fits) Constraints.Infinity else constraints.maxWidth / buttons.size
+        val placeables = buttons.map { it.measure(loose.copy(maxWidth = max)) }
+        val xs = placeables.runningFold(0) { x, p -> x + p.width }
+        val height = placeables.maxOf { it.height }
+        val p = position.value.coerceIn(0f, (buttons.size - 1).toFloat())
+        val lo = floor(p).toInt()
+        val hi = ceil(p).toInt()
+        val f = p - lo
+        val left = lerp(xs[lo].toFloat(), xs[hi].toFloat(), f)
+        val width = lerp(placeables[lo].width.toFloat(), placeables[hi].width.toFloat(), f).coerceAtLeast(0f)
+        val bar = measurables[buttons.size].measure(Constraints.fixed(width.roundToInt(), 3.dp.roundToPx()))
+        val line = measurables[buttons.size + 1].measure(Constraints.fixed(constraints.maxWidth, 1.dp.roundToPx().coerceAtLeast(1)))
+        layout(constraints.maxWidth, height) {
+            placeables.forEachIndexed { i, pl -> pl.place(xs[i], 0) }
+            line.place(0, height - line.height)
+            bar.place(left.roundToInt(), height - bar.height)
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun AgentTabButton(tab: AgentTab, selected: Boolean, showLabel: Boolean, onClick: () -> Unit) {
+    val reduceMotion = LocalReduceMotion.current
+    val scheme = MaterialTheme.colorScheme
+    val ink by animateColorAsState(if (selected) scheme.primary else scheme.onSurfaceVariant, tween(200), label = "tabInk")
+    TooltipArea(tooltip = { LabelTooltip(tab.title) }) {
+        Row(
+            Modifier
+                .height(44.dp)
+                .clip(MaterialTheme.shapes.small)
+                .selectable(selected = selected, role = Role.Tab, onClick = onClick)
+                .semantics { contentDescription = tab.title }
+                .padding(horizontal = TabPadding),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(tab.icon, contentDescription = null, tint = ink, modifier = Modifier.size(18.dp))
+            AnimatedVisibility(
+                visible = showLabel,
+                enter = if (reduceMotion) fadeIn(tween(150)) else expandHorizontally(layoutSpring()) + fadeIn(tween(200)),
+                exit = if (reduceMotion) fadeOut(tween(150)) else shrinkHorizontally(layoutSpring()) + fadeOut(tween(120)),
+                label = "tabLabel",
+            ) {
+                Text(
+                    tab.title, Modifier.padding(start = TabLabelGap), color = ink, maxLines = 1, softWrap = false,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                )
+            }
+        }
+    }
+}
+
+/** A white card with a hairline edge, as the groups use. */
+@Composable
+internal fun AgentCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Surface(
+        shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+    }
+}
+
+// Overview.
+
+@Composable
+private fun OverviewPane(b: SettingsBindings, narrow: Boolean, onTab: (AgentTab) -> Unit) {
+    val a = b.state.settings.agent
+    val reduceMotion = LocalReduceMotion.current
+    val stacked = layoutFraction(narrow, glide = !reduceMotion)
+    TilesRow({ stacked.value }) {
+        OverviewTile("Tools on", toolsOnText(AgentSwitch.entries.count(a::isOn), AgentSwitch.entries.size)) { onTab(AgentTab.Network) }
+        OverviewTile("Server", serverTileText(b.state.agent.server)) { onTab(AgentTab.Connection) }
+        OverviewTile("AI tools", "${b.state.agent.sessions.size} connected", onClick = null)
+    }
+    ChangeModeCard(b)
+    ConnectTools(b)
+    AgentActivityList(b)
+}
+
+/**
+ * Three tiles side by side, or one under another at [stacked] 1; in between, each tile's width and place are blended,
+ * so a switch glides while a drag lands in the same frame. Clamped at 0 against the spring's overshoot.
+ */
+@Composable
+private fun TilesRow(stacked: () -> Float, content: @Composable () -> Unit) {
+    Layout(content, Modifier.fillMaxWidth()) { measurables, constraints ->
+        val gap = 10.dp.roundToPx()
+        val full = constraints.maxWidth
+        val n = measurables.size
+        val third = ((full - gap * (n - 1)) / n).coerceAtLeast(0)
+        val t = stacked()
+        val s = t.coerceIn(0f, 1f)
+        val w = lerp(third.toFloat(), full.toFloat(), s).roundToInt().coerceAtLeast(0)
+        val placeables = measurables.map { it.measure(Constraints.fixedWidth(w)) }
+        var y = 0
+        val stackYs = placeables.map { p -> y.also { y += p.height + gap } }
+        val stackHeight = (y - gap).coerceAtLeast(0)
+        val rowHeight = placeables.maxOf { it.height }
+        val height = lerp(rowHeight.toFloat(), stackHeight.toFloat(), t).roundToInt().coerceAtLeast(0)
+        layout(full, height) {
+            placeables.forEachIndexed { i, p ->
+                val x = lerp((i * (third + gap)).toFloat(), 0f, s).roundToInt()
+                val yy = lerp(0f, stackYs[i].toFloat(), t).roundToInt().coerceAtLeast(0)
+                p.place(x, yy)
+            }
+        }
+    }
+}
+
+@Composable
+private fun OverviewTile(label: String, value: String, onClick: (() -> Unit)?) {
+    val reduceMotion = LocalReduceMotion.current
+    val shape = MaterialTheme.shapes.medium
+    val body: @Composable () -> Unit = {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            AnimatedContent(
+                targetState = value,
+                transitionSpec = {
+                    (fadeIn(tween(180)) togetherWith fadeOut(tween(110)))
+                        .using(SizeTransform(clip = false) { _, _ -> if (reduceMotion) snap() else layoutSpring() })
+                },
+                label = "tileValue",
+            ) { v ->
+                Text(v, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+    if (onClick != null) {
+        Surface(onClick = onClick, shape = shape, color = MaterialTheme.colorScheme.surfaceContainerHigh) { body() }
+    } else {
+        Surface(shape = shape, color = MaterialTheme.colorScheme.surfaceContainerHigh) { body() }
+    }
+}
+
+/** Ask me or Allow for every change, and a look at the prompt Ask me shows. */
+@Composable
+private fun ChangeModeCard(b: SettingsBindings) {
+    var preview by remember { mutableStateOf(false) }
+    AgentCard {
+        AdaptiveRow(
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("When an agent wants to change something", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                    Text(
+                        "“Ask me” shows a prompt in the mirror window the first time each tool acts on a phone.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton(onClick = { preview = true }) { Text("Preview the prompt", maxLines = 1) }
+                }
+            },
+            control = { size ->
+                AdaptiveSegmentedButtons(
+                    options = remember { listOf(SegmentOption(ChangeMode.Ask, "Ask me"), SegmentOption(ChangeMode.Allow, "Allow")) },
+                    selected = b.state.settings.agent.changeMode,
+                    onSelect = b.actions.onAgentChangeMode,
+                    size = size,
+                    wholeLabels = true,
+                )
+            },
+            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+            textMin = 160.dp,
+        )
+    }
+    if (preview) AgentPromptPreview(onDone = { preview = false })
+}
+
+/**
+ * The prompt an agent's first change shows under Ask me, read-only: its buttons only close it. It scales in with
+ * [layoutSpring] and fades; under reduce motion it only fades.
+ */
+@Composable
+private fun AgentPromptPreview(onDone: () -> Unit) {
+    val reduceMotion = LocalReduceMotion.current
+    val c = remember { agentPromptPreview() }
+    val scale = remember { Animatable(if (reduceMotion) 1f else 0.9f) }
+    val alpha = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { alpha.animateTo(1f, tween(150)) }
+    LaunchedEffect(Unit) { if (!reduceMotion) scale.animateTo(1f, layoutSpring()) }
+    AlertDialog(
+        onDismissRequest = onDone,
+        modifier = Modifier.graphicsLayer {
+            scaleX = scale.value
+            scaleY = scale.value
+            this.alpha = alpha.value
+        },
+        title = { Text(c.title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(c.message)
+                for (line in c.bullets) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("•")
+                        Text(line)
+                    }
+                }
+            }
+        },
+        confirmButton = { Button(onClick = onDone) { Text(c.action) } },
+        dismissButton = { TextButton(onClick = onDone) { Text(c.dismiss) } },
+    )
+}
+
+// Network (and, later, Phone): a card per group, then the tab's own settings.
+
+@Composable
+private fun GroupsPane(b: SettingsBindings, tab: AgentTab) {
+    val a = b.state.settings.agent
+    AgentGroup.entries.filter { it.tab == tab }.forEachIndexed { i, g ->
+        ToolGroupCard(g, a, a.changeMode, initiallyOpen = i == 0, onSwitch = b.actions.onAgentSwitch, onGroup = b.actions.onAgentGroup)
+    }
+    if (tab == AgentTab.Network) {
+        AgentGroupTitle("What agents see in captures")
+        AgentCard { AgentPrivacy(b) }
+    }
+}
+
+// Connection.
+
+@Composable
+private fun ConnectionPane(b: SettingsBindings) {
+    AgentCard { AgentConnection(b) }
+    AgentGroupTitle("Other")
+    AgentCard {
+        Column(Modifier.padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("AI skill for custom actions", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                Text(
+                    AI_SKILL_DESCRIPTION,
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            AiSkillControl(b)
+        }
+    }
+}
+
+const val AI_SKILL_DESCRIPTION =
+    "Teach an AI tool on this computer to write quick actions. They show up in the mirror window as soon as the AI makes them."
+
+@Composable
+internal fun AgentGroupTitle(text: String, top: Dp = 4.dp) {
+    Text(text, Modifier.padding(top = top), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+}
