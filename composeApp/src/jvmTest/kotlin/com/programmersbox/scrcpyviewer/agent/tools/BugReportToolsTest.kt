@@ -155,6 +155,7 @@ class BugReportToolsTest {
         // A newer start clears it.
         adb.resetStream(serial)
         client.call("bugreport_start", "serial" to serial).ok()
+        assertNull(jobs.lastAgentFinished.value[serial], "the old failure is cleared by the newer start")
         assertEquals("collecting", client.call("bugreport_status", "serial" to serial).ok().obj["state"]!!.jsonPrimitive.content)
     }
 
