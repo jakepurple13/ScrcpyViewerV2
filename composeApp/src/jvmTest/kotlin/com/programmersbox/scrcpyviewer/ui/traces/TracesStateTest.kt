@@ -5,6 +5,7 @@ import com.programmersbox.scrcpyviewer.bugreport.trace.TraceKey
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceLoad
 import com.programmersbox.scrcpyviewer.traces.TraceGroup
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlin.test.AfterTest
@@ -235,6 +236,40 @@ class TracesStateTest {
             }
             assertNull(state.selected.value, "a trace finishing with the dialog closed is listed, not opened")
         } finally {
+            watch.cancel()
+        }
+    }
+
+    @Test
+    fun failuresReportedUnlessTheDialogShowsThem() {
+        val finished = kotlinx.coroutines.flow.MutableSharedFlow<com.programmersbox.scrcpyviewer.traces.record.TraceRecordJob>(extraBufferCapacity = 4)
+        val watch = state.followFinished(finished)
+        val reported = java.util.Collections.synchronizedList(mutableListOf<com.programmersbox.scrcpyviewer.traces.record.TraceRecordJob>())
+        val listen = f.scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { state.failures.collect { reported += it } }
+        val options = com.programmersbox.scrcpyviewer.traces.record.TraceRecordOptions(preset = com.programmersbox.scrcpyviewer.traces.record.TracePreset.Memory)
+        fun failed(serial: String) = com.programmersbox.scrcpyviewer.traces.record.TraceRecordJob(
+            serial, "Galaxy A15", options,
+            com.programmersbox.scrcpyviewer.traces.record.RecordState.Failed("Galaxy A15 disconnected. The trace stopped."), 0L,
+        )
+        try {
+            runBlocking {
+                withTimeout(10_000) { finished.subscriptionCount.first { it > 0 } }
+                // The dialog shows A's job: its failure is already on screen there.
+                state.showingRecording("A")
+                finished.emit(failed("A"))
+                // No dialog for B: reported, with what Try again needs.
+                finished.emit(failed("B"))
+                withTimeout(10_000) { while (reported.isEmpty()) kotlinx.coroutines.delay(5) }
+                // The dialog closed: A's next failure is reported too.
+                state.showingRecording(null)
+                finished.emit(failed("A"))
+                withTimeout(10_000) { while (reported.size < 2) kotlinx.coroutines.delay(5) }
+            }
+            assertEquals(listOf("B", "A"), reported.map { it.serial })
+            assertEquals(options, reported.first().options)
+            assertEquals("Galaxy A15 disconnected. The trace stopped.", (reported.first().state as com.programmersbox.scrcpyviewer.traces.record.RecordState.Failed).message)
+        } finally {
+            listen.cancel()
             watch.cancel()
         }
     }

@@ -23,6 +23,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
@@ -57,7 +58,9 @@ import java.nio.file.Path
  * [onStarted] with the phone's serial; a refusal shows its message above the buttons. While the phone has a job the
  * dialog shows its running view instead of the form. Closing the dialog leaves the job running; opening it again for
  * that phone shows the running view. A trace that ends saved calls [onDone] with its file, then [onClose].
- * [listApps] reads a phone's apps for the app picker.
+ * [listApps] reads a phone's apps for the app picker. [onShowing] gets the serial whose running or failed view the
+ * dialog shows (null for the form, and when the dialog closes): pass [com.programmersbox.scrcpyviewer.ui.traces.TracesState.showingRecording]
+ * so a failure shown here isn't reported again.
  */
 @Composable
 fun RecordTraceDialog(
@@ -67,6 +70,7 @@ fun RecordTraceDialog(
     onDone: (Path) -> Unit,
     onStarted: (serial: String) -> Unit = {},
     listApps: suspend (serial: String) -> List<DeviceApp> = { emptyList() },
+    onShowing: (serial: String?) -> Unit = {},
 ) {
     Dialog(
         onDismissRequest = onClose,
@@ -76,6 +80,7 @@ fun RecordTraceDialog(
             form, jobs, onClose,
             onStarted = onStarted,
             listApps = listApps,
+            onShowing = onShowing,
             onDone = { file ->
                 onDone(file)
                 onClose()
@@ -105,6 +110,7 @@ internal fun RecordTraceCard(
     modifier: Modifier = Modifier,
     listApps: suspend (serial: String) -> List<DeviceApp> = { emptyList() },
     onDone: (Path) -> Unit = {},
+    onShowing: (serial: String?) -> Unit = {},
 ) {
     val reduce = LocalReduceMotion.current
     val density = LocalDensity.current
@@ -114,12 +120,13 @@ internal fun RecordTraceCard(
     // The phone whose job is shown: kept while the job runs and after it fails, even if the phone leaves the list.
     var pinned by remember { mutableStateOf<String?>(null) }
     var failure by remember { mutableStateOf<Failure?>(null) }
-    // The job's last look: a Done job leaves the jobs while Opening, and stays shown until onDone closes the dialog.
+    // The job's last look. A job that ends saved leaves the jobs (from Copying or Opening, whichever the last frame saw)
+    // before onDone closes the dialog: the running view holds until then, never sliding back to the form.
     var last by remember { mutableStateOf<Running?>(null) }
     val serial = pinned ?: formSerial
     val job = serial?.let { running[it] }
     val failed = failure?.takeIf { it.serial == serial }
-    val held = last?.takeIf { it.serial == serial && it.state == RecordState.Opening }
+    val held = last?.takeIf { it.serial == serial && (it.state is RecordState.Copying || it.state == RecordState.Opening) }
     val shown: Running? = when {
         failed != null -> Running(failed.serial, failed.deviceName, failed.options, RecordState.Failed(failed.message))
         job != null -> Running(job.serial, job.deviceName, job.options, job.state)
@@ -131,10 +138,17 @@ internal fun RecordTraceCard(
             last = Running(job.serial, job.deviceName, job.options, job.state)
             (job.state as? RecordState.Failed)?.let { failure = Failure(job.serial, job.deviceName, job.options, it.message) }
         } else if (shown == null && pinned != null) {
-            // Discarded (or gone some other way): back to the form.
+            // Cancelled while recording (by another caller): back to the form.
             pinned = null
             last = null
         }
+    }
+    // Tells the owner which phone's job (or failure) this dialog shows, so it doesn't report that failure again.
+    val showing = shown?.serial
+    val onShowingNow by rememberUpdatedState(onShowing)
+    DisposableEffect(showing) {
+        onShowingNow(showing)
+        onDispose { onShowingNow(null) }
     }
     val currentSerial by rememberUpdatedState(serial)
     val done by rememberUpdatedState(onDone)
@@ -175,7 +189,6 @@ internal fun RecordTraceCard(
                         state = view.state,
                         options = view.options,
                         onStop = { jobs.stop(view.serial) },
-                        onDiscard = { jobs.cancel(view.serial) },
                         onTryAgain = {
                             failure = null
                             pinned = null

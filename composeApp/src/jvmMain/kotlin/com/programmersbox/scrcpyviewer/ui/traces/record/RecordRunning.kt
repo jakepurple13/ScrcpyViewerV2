@@ -53,13 +53,12 @@ import com.programmersbox.scrcpyviewer.ui.theme.TextButton
 import java.util.Locale
 
 const val StopNowText = "Stop now"
-const val DiscardText = "Discard"
 const val TryAgainText = "Try again"
 const val CopyingTitle = "Copying from phone"
 const val OpeningTitle = "Opening"
 const val RecordFailedTitle = "The trace didn't finish"
 const val RecordingHintText = "Use the phone, or its mirror window, to do what you want to look at."
-const val OpeningHintText = "Loading the trace"
+const val OpeningHintText = "Opening the trace"
 
 /** The running view's test tag. */
 const val RecordRunningTag = "record-running"
@@ -135,7 +134,7 @@ private fun RecordState.step(): Step = when (this) {
 /**
  * The record dialog's running view for a job on [deviceName]: a ring (elapsed of total while recording, bytes of total
  * while copying, spinning while opening or for "Until I stop"), the step's title and line, and the steps. The footer
- * has Discard and Stop now while recording, Close while copying or opening, and Close and Try again after a failure.
+ * has Stop now while recording, Close while copying or opening, and Close and Try again after a failure.
  * The phone's buffer use is not read, so no buffer row shows.
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -145,7 +144,6 @@ internal fun RecordRunning(
     state: RecordState,
     options: TraceRecordOptions,
     onStop: () -> Unit,
-    onDiscard: () -> Unit,
     onTryAgain: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
@@ -236,7 +234,7 @@ internal fun RecordRunning(
             },
             label = "recordFooter",
         ) { shown ->
-            RunningFooter(shown, onStop, onDiscard, onTryAgain, onClose)
+            RunningFooter(shown, onStop, onTryAgain, onClose)
         }
     }
 }
@@ -272,7 +270,7 @@ private fun RunningRing(state: RecordState, options: TraceRecordOptions) {
 }
 
 @Composable
-private fun RunningFooter(step: Step, onStop: () -> Unit, onDiscard: () -> Unit, onTryAgain: () -> Unit, onClose: () -> Unit) {
+private fun RunningFooter(step: Step, onStop: () -> Unit, onTryAgain: () -> Unit, onClose: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val note = when (step) {
         Step.Recording -> "Closing this keeps it recording."
@@ -284,13 +282,10 @@ private fun RunningFooter(step: Step, onStop: () -> Unit, onDiscard: () -> Unit,
         control = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
                 when (step) {
-                    Step.Recording -> {
-                        TextButton(onClick = onDiscard) { Text(DiscardText, maxLines = 1) }
-                        Button(
-                            onClick = onStop,
-                            colors = ButtonDefaults.buttonColors(containerColor = colors.error, contentColor = colors.onError),
-                        ) { Text(StopNowText, maxLines = 1) }
-                    }
+                    Step.Recording -> Button(
+                        onClick = onStop,
+                        colors = ButtonDefaults.buttonColors(containerColor = colors.error, contentColor = colors.onError),
+                    ) { Text(StopNowText, maxLines = 1) }
                     Step.Copying, Step.Opening -> TextButton(onClick = onClose) { Text("Close", maxLines = 1) }
                     Step.Failed -> {
                         TextButton(onClick = onClose) { Text("Close", maxLines = 1) }

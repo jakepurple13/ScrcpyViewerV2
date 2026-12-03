@@ -83,25 +83,30 @@ class RecordRunningSceneTest {
         val form: RecordFormState,
         val done: List<Path>,
         val closed: List<Unit>,
+        val showing: List<String?> = emptyList(),
     )
 
-    private fun scene(width: Int, reduce: Boolean, block: Ctx.() -> Unit) {
+    private fun scene(width: Int, reduce: Boolean, top: Boolean = false, block: Ctx.() -> Unit) {
         val form = RecordFormState(settings, MutableStateFlow(listOf(a15)), null)
         val done = mutableListOf<Path>()
         val closed = mutableListOf<Unit>()
-        render(width, reduce, { Ctx(it, width, form, done, closed) }, block) {
-            RecordTraceCard(form, jobs, onClose = { closed.add(Unit) }, onStarted = {}, onDone = { done.add(it) })
+        val showing = mutableListOf<String?>()
+        render(width, reduce, { Ctx(it, width, form, done, closed, showing) }, block, top) {
+            RecordTraceCard(
+                form, jobs, onClose = { closed.add(Unit) }, onStarted = {}, onDone = { done.add(it) },
+                onShowing = { showing.add(it) },
+            )
         }
     }
 
     private fun running(width: Int, state: RecordState, options: TraceRecordOptions = TraceRecordOptions(), block: Ctx.() -> Unit) {
         val form = RecordFormState(settings, MutableStateFlow(listOf(a15)), null)
         render(width, true, { Ctx(it, width, form, emptyList(), emptyList()) }, block) {
-            RecordRunning("Galaxy A15", state, options, onStop = {}, onDiscard = {}, onTryAgain = {}, onClose = {})
+            RecordRunning("Galaxy A15", state, options, onStop = {}, onTryAgain = {}, onClose = {})
         }
     }
 
-    private fun render(width: Int, reduce: Boolean, ctx: (SceneDriver) -> Ctx, block: Ctx.() -> Unit, content: @Composable () -> Unit) = onEdt {
+    private fun render(width: Int, reduce: Boolean, ctx: (SceneDriver) -> Ctx, block: Ctx.() -> Unit, top: Boolean = false, content: @Composable () -> Unit) = onEdt {
         val height = 800
         val info = object : WindowInfo {
             override val isWindowFocused = true
@@ -111,7 +116,7 @@ class RecordRunningSceneTest {
             ScrcpyViewerTheme(ThemeMode.Light) {
                 CompositionLocalProvider(LocalReduceMotion provides reduce, LocalWindowInfo provides info) {
                     Surface {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { content() }
+                        Box(Modifier.fillMaxSize(), contentAlignment = if (top) Alignment.TopCenter else Alignment.Center) { content() }
                     }
                 }
             }
@@ -174,11 +179,28 @@ class RecordRunningSceneTest {
             assertTrue(withText(RecordText).isEmpty(), "the form left")
         }
         jobs.cancel(a15.serial)
-        scene(700, reduce = true) {
-            click(RecordText, frames = 2)
+        // Top-aligned, so the form stays put under the cross-fade and its pixels can be compared.
+        scene(700, reduce = true, top = true) {
+            val before = driver.snapshot()
+            click(RecordText, frames = 0)
+            val mids = List(20) { driver.snapshot() }
             val first = assertNotNull(tagged(RecordRunningTag), "the running view at once").positionInRoot.x
             driver.frames(60)
-            assertEquals(first, assertNotNull(tagged(RecordRunningTag)).positionInRoot.x, "no slide under reduce motion, only a fade")
+            assertEquals(first, assertNotNull(tagged(RecordRunningTag)).positionInRoot.x, "no slide under reduce motion")
+            // The view's opacity, read at a point inside Stop now: how far each frame's pixel has gone from the form's
+            // pixel there toward the settled one, on the channel that differs most.
+            val stop = assertNotNull(withText(StopNowText).firstOrNull()).bounds()
+            val x = (stop.left - 12f).toInt() // in the button's padding, left of its text
+            val y = stop.center.y.toInt()
+            val after = driver.snapshot()
+            val from = before[x, y]
+            val to = after[x, y]
+            val channels = listOf<(androidx.compose.ui.graphics.Color) -> Float>({ it.red }, { it.green }, { it.blue })
+            val ch = channels.maxBy { kotlin.math.abs(it(to) - it(from)) }
+            assertTrue(kotlin.math.abs(ch(to) - ch(from)) > 0.2f, "the form and Stop now differ there: $from vs $to")
+            val alphas = mids.map { (ch(it[x, y]) - ch(from)) / (ch(to) - ch(from)) }
+            assertTrue(alphas.any { it > 0.05f && it < 0.95f }, "fades in: $alphas")
+            assertEquals(1f, alphas.last(), 0.02f, "then fully shown")
         }
     }
 
@@ -192,8 +214,15 @@ class RecordRunningSceneTest {
             waitFor("kill -TERM") { adb.terms() > 0 }
             waitFor("Copying from phone") { withText(CopyingTitle).isNotEmpty() }
             adb.pullGate.complete(Unit)
-            waitFor("onDone") { done.isNotEmpty() }
+            // From Copying to Done the running view holds: it never slides back to the form before the dialog closes.
+            waitFor("onDone") {
+                assertTrue(tagged(RecordRunningTag) != null && withText(RecordText).isEmpty(), "the running view holds")
+                done.isNotEmpty()
+            }
+            driver.frames(60)
+            assertTrue(tagged(RecordRunningTag) != null && withText(RecordText).isEmpty(), "still held after Done")
             assertTrue(Files.exists(done.single()), "the trace is saved: ${done.single()}")
+            assertEquals(a15.serial, showing.last(), "tells the owner which phone it shows")
         }
     }
 
