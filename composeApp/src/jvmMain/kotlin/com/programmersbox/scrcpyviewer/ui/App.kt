@@ -149,6 +149,7 @@ import com.programmersbox.scrcpyviewer.bugreport.trace.TraceKey
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceSessions
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceTool
 import com.programmersbox.scrcpyviewer.traces.PerfettoLauncher
+import com.programmersbox.scrcpyviewer.traces.TraceWindows
 import com.programmersbox.scrcpyviewer.traces.TraceLibrary
 import com.programmersbox.scrcpyviewer.ui.bugreport.mainWindowDropTarget
 import com.programmersbox.scrcpyviewer.ui.traces.TracesScreen
@@ -351,6 +352,7 @@ fun App(
     traceLibrary: TraceLibrary = koinInject(),
     traceSessions: TraceSessions = koinInject(),
     traceTool: TraceTool = koinInject(),
+    traceWindows: TraceWindows = koinInject(),
     snackbar: SnackbarHostState = remember { SnackbarHostState() },
 ) {
     val update by updateViewModel.state.collectAsStateWithLifecycle()
@@ -427,9 +429,9 @@ fun App(
     // Traces: the list is read at launch and each time the screen shows. The panel's trace stays loaded across tab
     // switches; it is let go when the main window closes (app exit), as is the window's Perfetto UI handoff.
     LaunchedEffect(traceLibrary) { traceLibrary.refresh() }
-    // TODO(Task 7): TraceWindows.open(key) and TraceWindows.close(key); until then trace windows don't exist.
-    val openTraceWindow: (TraceKey) -> Unit = {}
-    val closeTraceWindow: (TraceKey) -> Unit = {}
+    // Each trace in its own window (Main.kt hosts them); a deleted trace's window closes.
+    val openTraceWindow: (TraceKey) -> Unit = traceWindows::open
+    val closeTraceWindow: (TraceKey) -> Unit = traceWindows::close
     val tracesState = remember(traceLibrary, traceSessions) { TracesState(traceLibrary, traceSessions, scope, closeTraceWindow) }
     val tracePerfetto = remember { PerfettoLauncher(scope) }
     DisposableEffect(tracesState, tracePerfetto) {

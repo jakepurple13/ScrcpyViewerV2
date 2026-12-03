@@ -126,6 +126,8 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.type
 import com.programmersbox.scrcpyviewer.ui.bugreport.RawTextWindow
 import com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindow
+import com.programmersbox.scrcpyviewer.ui.traces.TraceWindow
+import com.programmersbox.scrcpyviewer.traces.TraceWindows
 
 fun main() {
     // Nucleus 3 sends macOS trackpad scrolling as PanStart/PanMove/PanEnd instead of Scroll. The mirror forwards only
@@ -157,6 +159,7 @@ fun main() {
     val inputFollowing = koin.get<InputFollowing>()
     // Now, before any bug report job can finish: it opens finished reports, and those are not replayed.
     val bugReportWindows = koin.get<BugReportWindows>()
+    val traceWindows = koin.get<TraceWindows>()
     val bugReportCacheDir = koin.get<BugReportCacheDir>()
     val bugReportJobs = koin.get<BugReportJobs>().also { it.installShutdownHook() }
     // Reports started from the tray popup; their failures show in its rows, since the main window may be closed.
@@ -184,6 +187,7 @@ fun main() {
         val reports by bugReportWindows.open.collectAsState()
         val rawWindows by bugReportWindows.raw.collectAsState()
         val loadedReports by bugReportWindows.loaded.collectAsState()
+        val traceWindowsOpen by traceWindows.open.collectAsState()
         // Launch: the settings saved by the last run pick the effect, once.
         // A fade launch stays hidden until its opacity is 0 (macOS), so it never shows one opaque frame first.
         val launch = remember { LaunchHandoff(launchEffectNow(settings, fullscreen = false), hideForFade = Os.isMac) }
@@ -411,6 +415,16 @@ fun main() {
                     // The window it was opened from (focused last), else the main window: it opens on that screen.
                     opener = { LastActiveWindow.bounds() ?: mainWindow?.screenRect() },
                 ) { bugReportWindows.close(r.zip) }
+            }
+        }
+        // One window per open trace, each holding its own loaded trace; they close with the app.
+        for (t in traceWindowsOpen) {
+            key(t.key) {
+                TraceWindow(
+                    t, settings.appTheme, windows = traceWindows,
+                    // The window it was opened from (focused last), else the main window: it opens on that screen.
+                    opener = { LastActiveWindow.bounds() ?: mainWindow?.screenRect() },
+                ) { traceWindows.close(t.key) }
             }
         }
         // One raw text window per file per report; they close with their report.

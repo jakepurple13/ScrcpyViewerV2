@@ -219,6 +219,7 @@ fun TracesScreen(
                     key(shown) {
                         val entry = entries.firstOrNull { it.key == shown.key }
                         val filePath = (shown.key as? TraceKey.File)?.path
+                        val menuAnchor = rememberShareAnchor()
                         TraceViewer(
                             handle = shown,
                             header = traceHeader(shown.key, entry),
@@ -228,12 +229,13 @@ fun TracesScreen(
                             menu = TraceViewerMenu(
                                 onReveal = { actions.reveal(shown.key) },
                                 onShare = if (launcher.supported) {
-                                    { launcher.share { state.resolve(shown.key).let { file(it.toString(), mimeFor(it)) } } }
+                                    { launcher.share(menuAnchor) { state.resolve(shown.key).let { file(it.toString(), mimeFor(it)) } } }
                                 } else {
                                     null
                                 },
                                 onCopyPath = filePath?.let { p -> { state.scope.launch { clipboard.setClipEntry(ClipEntry(StringSelection(p.toString()))) } } },
                                 onClose = state::closeTrace,
+                                shareAnchor = menuAnchor,
                             ),
                             onOpenInNewWindow = { onOpenWindow(shown.key) },
                             onBack = onBack,

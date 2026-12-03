@@ -579,6 +579,45 @@ class NarrowWidthsTest {
         }
     }
 
+    // Trace window: its own window (no rail), only the viewer; Open in Perfetto UI at every width.
+
+    @Test
+    fun `Trace window - Open in Perfetto UI at every window width`() {
+        val f = com.programmersbox.scrcpyviewer.ui.traces.TracesFixture().standard()
+        try {
+            f.reload()
+            val key = f.key("a15-startup")
+            for (window in windows) onEdt {
+                val info = object : WindowInfo {
+                    override val isWindowFocused = true
+                    override val containerSize get() = IntSize(window, 700)
+                }
+                val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                    ScrcpyViewerTheme(ThemeMode.Light) {
+                        CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                            Surface {
+                                Box(Modifier.width(window.dp).height(700.dp)) {
+                                    com.programmersbox.scrcpyviewer.ui.traces.TraceWindowContent(
+                                        key = key, entry = f.library.entries.value.first { it.key == key },
+                                        sessions = f.sessions, library = f.library, tool = f.tool, onClose = {},
+                                    )
+                                }
+                            }
+                        }
+                    }
+                })
+                try {
+                    d.frames(150)
+                    check(d, com.programmersbox.scrcpyviewer.ui.traces.OpenInPerfettoText, window, "Trace window at $window")
+                } finally {
+                    d.scene.close()
+                }
+            }
+        } finally {
+            f.close()
+        }
+    }
+
     // Bug report window: its own window (no rail), the sidebar at every width and Search whole report.
 
     @Test

@@ -67,6 +67,7 @@ import com.programmersbox.scrcpyviewer.ui.common.BarItem
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.common.OpenPlatform
 import com.programmersbox.scrcpyviewer.ui.common.PriorityBar
+import com.programmersbox.scrcpyviewer.ui.common.ShareAnchorRef
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import com.programmersbox.scrcpyviewer.ui.common.revealLabel
 import com.programmersbox.scrcpyviewer.ui.theme.FilledTonalButton
@@ -89,12 +90,16 @@ enum class TraceTab(val label: String) { Overview("Overview"), Timeline("Timelin
 /** What the viewer's header says: the trace's [name] and a [meta] line (device · Android · length · size · when). */
 data class TraceHeader(val name: String, val meta: String)
 
-/** The ⋮ menu's items; a null one is left out. Close trace releases the trace for this view only. */
+/**
+ * The ⋮ menu's items; a null one is left out. Close trace releases the trace for this view only. [shareAnchor], when
+ * given, marks the ⋮ button, so the host's share sheet can point at it.
+ */
 data class TraceViewerMenu(
     val onReveal: (() -> Unit)?,
     val onShare: (() -> Unit)?,
     val onCopyPath: (() -> Unit)?,
     val onClose: () -> Unit,
+    val shareAnchor: ShareAnchorRef? = null,
 )
 
 const val OpenInNewWindowText = "Open in new window"
@@ -232,7 +237,9 @@ private fun TraceMenu(menu: TraceViewerMenu) {
     var open by remember { mutableStateOf(false) }
     val reveal = remember { revealLabel(OpenPlatform.current()) }
     Box {
-        IconButton(onClick = { open = true }) { Icon(Icons.Filled.MoreVert, contentDescription = TraceMenuText) }
+        IconButton(onClick = { open = true }, modifier = menu.shareAnchor?.modifier ?: Modifier) {
+            Icon(Icons.Filled.MoreVert, contentDescription = TraceMenuText)
+        }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             fun item(label: String, action: (() -> Unit)?) = action?.let { label to it }
             listOfNotNull(
