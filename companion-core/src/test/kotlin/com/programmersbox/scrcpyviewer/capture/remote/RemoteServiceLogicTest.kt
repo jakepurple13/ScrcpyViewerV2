@@ -19,4 +19,11 @@ class RemoteServiceLogicTest {
         assertEquals(DeviceKind.Tablet, deviceKind(isWatch = false, smallestWidthDp = 600))
         assertEquals(DeviceKind.Phone, deviceKind(isWatch = false, smallestWidthDp = 599))
     }
+
+    @Test fun refusedForegroundStopsInsteadOfCrashing() {
+        // Android 12+ may refuse startForeground when it restarts a sticky service after a kill
+        // (ForegroundServiceStartNotAllowedException, an IllegalStateException).
+        assertFalse(tryForeground { throw IllegalStateException("startForeground() not allowed") })
+        assertTrue(tryForeground { })
+    }
 }

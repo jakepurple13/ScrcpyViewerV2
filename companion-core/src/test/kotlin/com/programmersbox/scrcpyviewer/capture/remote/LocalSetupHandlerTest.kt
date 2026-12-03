@@ -26,12 +26,13 @@ class LocalSetupHandlerTest {
     private val phone = RemoteControl.Hello(REMOTE_PROTOCOL_VERSION, DeviceKind.Phone, Edition.Phone, "Pixel 9")
     private var enabled = 0
     private var disabled = 0
-    private val handler = LocalSetupHandler(deviceId, linked, prefs, { phone }, onEnable = { enabled++ }, onDisable = { disabled++ })
+    // The nonce adb passed to RemoteAccessService in its START intent, which needs DUMP: a squatter on the socket can't know it.
+    private val handler = LocalSetupHandler(deviceId, linked, prefs, { phone }, nonce = { "n1" }, onEnable = { enabled++ }, onDisable = { disabled++ })
 
     @AfterTest fun tearDown() { dir.deleteRecursively() }
 
     @Test fun usbLinkStoresAndEnables() {
-        assertEquals(LocalSetup.UsbLinked(phone, deviceId), handler.handle(LocalSetup.UsbLink(deskHello, desk)))
+        assertEquals(LocalSetup.UsbLinked(phone, deviceId, nonce = "n1"), handler.handle(LocalSetup.UsbLink(deskHello, desk)))
         assertEquals(LinkVia.Usb, linked.find(desk)?.via)
         assertEquals("Studio MacBook", linked.find(desk)?.name)
         assertTrue(prefs.enabled)
@@ -54,7 +55,7 @@ class LocalSetupHandlerTest {
 
     @Test fun statusReports() {
         handler.handle(LocalSetup.UsbLink(deskHello, desk))
-        assertEquals(LocalSetup.StatusReply(true, deviceId, listOf(desk)), handler.handle(LocalSetup.Status))
+        assertEquals(LocalSetup.StatusReply(true, deviceId, listOf(desk), nonce = "n1"), handler.handle(LocalSetup.Status))
     }
 
     @Test fun untrustedUidIsRefused() {

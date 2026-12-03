@@ -21,7 +21,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * End to end on a real device or emulator with the companion installed, adb in network mode (`adb tcpip 5555`) and
- * RemoteAccessService started. Skipped unless `REMOTE_PROBE_SERIAL` names the device:
+ * the companion's RemoteAccessService startable by adb. Skipped unless `REMOTE_PROBE_SERIAL` names the device:
  * links over the setup socket, dials the device through iroh (public relays), and checks adbd answers a CNXN.
  */
 class LiveCompanionProbeTest {
@@ -35,11 +35,20 @@ class LiveCompanionProbeTest {
         return out.trim()
     }
 
-    private fun setup(port: Int, m: LocalSetup): LocalSetup? =
-        Socket("127.0.0.1", port).use { s ->
-            writeLocalSetup(s.getOutputStream(), m)
-            readLocalSetup(s.getInputStream())
+    /** Retries for up to 10 s: right after START the companion's process may still be starting (no socket yet). */
+    private fun setup(port: Int, m: LocalSetup): LocalSetup? {
+        val end = System.currentTimeMillis() + 10_000
+        while (true) {
+            val answer = runCatching {
+                Socket("127.0.0.1", port).use { s ->
+                    writeLocalSetup(s.getOutputStream(), m)
+                    readLocalSetup(s.getInputStream())
+                }
+            }.getOrNull()
+            if (answer != null || System.currentTimeMillis() > end) return answer
+            Thread.sleep(250)
         }
+    }
 
     private fun InputStream.readFully(n: Int): ByteArray {
         val out = ByteArray(n)
@@ -68,11 +77,20 @@ class LiveCompanionProbeTest {
         val transport = IrohTransport()
         val desktopIdentity = SecretIdentity.generate()
         val endpoint = transport.bind(desktopIdentity, RelayConfig.Public, ALPN_REMOTE)
+        // What the desktop will do: start the service with a fresh nonce only the real companion can receive.
+        val nonce = java.util.UUID.randomUUID().toString()
+        adb(
+            "shell", "am", "start-foreground-service",
+            "-n", "com.programmersbox.scrcpyviewer.capture/.remote.RemoteAccessService",
+            "-a", "com.programmersbox.scrcpyviewer.capture.remote.START", "--es", EXTRA_SETUP_NONCE, nonce,
+        )
+        Thread.sleep(1_000)
         val port = adb("forward", "tcp:0", "localabstract:$REMOTE_SETUP_SOCKET").toInt()
         try {
             val desk = RemoteControl.Hello(REMOTE_PROTOCOL_VERSION, DeviceKind.Computer, Edition.Desktop, "Probe")
             val linked = assertIs<LocalSetup.UsbLinked>(withContext(Dispatchers.IO) { setup(port, LocalSetup.UsbLink(desk, endpoint.id)) })
             assertEquals(Edition.Phone, linked.device.edition)
+            assertEquals(nonce, linked.nonce, "answered by the companion that got the START intent")
 
             // The device binds when it's linked; its address reaches discovery a few seconds later.
             val started = System.currentTimeMillis()

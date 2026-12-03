@@ -10,6 +10,8 @@ class LocalSetupHandler(
     private val linked: LinkedComputers,
     private val prefs: RemotePrefs,
     private val hello: () -> RemoteControl.Hello,
+    /** The nonce from the last START intent (LocalSetup's doc); empty when none came. */
+    private val nonce: () -> String,
     private val onEnable: () -> Unit,
     private val onDisable: () -> Unit,
 ) {
@@ -18,7 +20,7 @@ class LocalSetupHandler(
             linked.add(m.desktopId, m.desktop.name, LinkVia.Usb)
             prefs.enabled = true
             onEnable()
-            LocalSetup.UsbLinked(hello(), deviceId)
+            LocalSetup.UsbLinked(hello(), deviceId, nonce())
         }
         LocalSetup.Disable -> {
             prefs.enabled = false
@@ -29,7 +31,7 @@ class LocalSetupHandler(
             linked.remove(m.desktopId)
             LocalSetup.Done(true)
         }
-        LocalSetup.Status -> LocalSetup.StatusReply(prefs.enabled, deviceId, linked.all.value.map { it.id })
+        LocalSetup.Status -> LocalSetup.StatusReply(prefs.enabled, deviceId, linked.all.value.map { it.id }, nonce())
         is LocalSetup.UsbLinked, is LocalSetup.StatusReply, is LocalSetup.Done -> LocalSetup.Done(false, "not a request")
     }
 }

@@ -57,9 +57,10 @@ class RemoteStoresTest {
         assertEquals(listOf(a), linked().all.value.map { it.id })
     }
 
-    @Test fun corruptFileReadsEmpty() {
-        File(dir, "linked.json").writeText("not json")
+    @Test fun corruptFileIsKeptAside() {
+        File(dir, "linked.json").writeText("not json") // e.g. a power cut landed the rename before the data
         assertEquals(emptyList(), linked().all.value)
+        assertEquals("not json", File(dir, "linked.json.bad").readText(), "kept for recovery, not overwritten")
     }
 
     @Test fun prefsPersist() {

@@ -17,9 +17,9 @@ class LocalSetupTest {
     @Test fun roundTripsEveryMessage() {
         val all = listOf(
             LocalSetup.UsbLink(desk, a),
-            LocalSetup.UsbLinked(phone, b),
+            LocalSetup.UsbLinked(phone, b, nonce = "n1"),
             LocalSetup.Status,
-            LocalSetup.StatusReply(true, b, listOf(a)),
+            LocalSetup.StatusReply(true, b, listOf(a), nonce = "n1"),
             LocalSetup.Disable,
             LocalSetup.Forget(a),
             LocalSetup.Done(false, "remote access unavailable"),

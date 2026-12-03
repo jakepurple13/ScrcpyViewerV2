@@ -9,17 +9,34 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.io.FileOutputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
 private val storeJson = Json { ignoreUnknownKeys = true }
 
-/** Writes [text] to a temporary file, then renames it over [file]: a crash mid-write leaves the old file whole. */
-internal fun writeAtomically(file: File, text: String) {
+/**
+ * Writes [bytes] to a temporary file, syncs it to disk, then renames it over [file]: a crash or power cut mid-write
+ * leaves the old file whole (without the sync, a power cut can land the rename before the data).
+ */
+internal fun writeAtomically(file: File, bytes: ByteArray) {
     file.parentFile?.mkdirs()
     val tmp = File(file.parentFile, file.name + ".tmp")
-    tmp.writeText(text)
+    FileOutputStream(tmp).use {
+        it.write(bytes)
+        it.fd.sync()
+    }
     Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+}
+
+internal fun writeAtomically(file: File, text: String) = writeAtomically(file, text.toByteArray(Charsets.UTF_8))
+
+/** Moves an unreadable [file] to `<name>.bad` (replacing an older one), so the next write can't destroy it. */
+internal fun keepAside(file: File) {
+    if (!file.exists()) return
+    runCatching {
+        Files.move(file.toPath(), File(file.parentFile, file.name + ".bad").toPath(), StandardCopyOption.REPLACE_EXISTING)
+    }
 }
 
 /** This device's lasting iroh identity: its id is what linked computers trust. */
@@ -28,11 +45,9 @@ class IdentityStore(private val dir: File) {
     fun loadOrCreate(): SecretIdentity {
         val file = File(dir, "identity.key")
         if (file.isFile && file.length() == 32L) return SecretIdentity(file.readBytes())
+        keepAside(file) // a damaged key: linked computers know the old id, so keep it for recovery
         val fresh = SecretIdentity.generate()
-        dir.mkdirs()
-        val tmp = File(dir, "identity.key.tmp")
-        tmp.writeBytes(fresh.bytes)
-        Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        writeAtomically(file, fresh.bytes)
         return fresh
     }
 }
@@ -50,8 +65,14 @@ class LinkedComputers(private val dir: File, private val clock: () -> Long = Sys
     private val _all = MutableStateFlow(load())
     val all: StateFlow<List<LinkedComputer>> = _all.asStateFlow()
 
-    private fun load(): List<LinkedComputer> =
-        runCatching { storeJson.decodeFromString(serializer, file.readText()) }.getOrDefault(emptyList())
+    /** Missing: empty. Unreadable: empty too, with the file kept aside as `linked.json.bad`, never overwritten. */
+    private fun load(): List<LinkedComputer> {
+        if (!file.exists()) return emptyList()
+        return runCatching { storeJson.decodeFromString(serializer, file.readText()) }.getOrElse {
+            keepAside(file)
+            emptyList()
+        }
+    }
 
     /** Adds [id], or renames it if already linked (keeping when it was first linked). */
     @Synchronized

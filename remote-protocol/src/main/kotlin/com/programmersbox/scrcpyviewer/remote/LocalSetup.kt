@@ -11,9 +11,17 @@ import java.io.OutputStream
 /** The companion's setup socket, reached with `adb forward tcp:0 localabstract:scrcpyvwr_remote_setup`. */
 const val REMOTE_SETUP_SOCKET = "scrcpyvwr_remote_setup"
 
+/** String extra of RemoteAccessService's START intent: the nonce setup answers must echo. */
+const val EXTRA_SETUP_NONCE = "com.programmersbox.scrcpyviewer.capture.remote.NONCE"
+
 /**
  * Setup over the cable (spec 5.3): one request line, one answer line per connection. Only adb (shell) or root may
  * connect, so a request here is as trusted as the USB cable. Both ends ship together, so an unknown type is an error.
+ *
+ * Abstract socket names are first come, first served: another app could bind this name before the companion and
+ * answer in its place. So the desktop starts `RemoteAccessService` with a fresh random [nonce] extra
+ * ([EXTRA_SETUP_NONCE]); that intent needs DUMP, which only adb holds, so only the real companion learns it. Answers
+ * echo it, and the desktop refuses an answer whose nonce doesn't match.
  */
 @Serializable
 sealed interface LocalSetup {
@@ -23,13 +31,18 @@ sealed interface LocalSetup {
 
     /** Device to desktop: linked; [deviceId] is the id to dial from now on. */
     @Serializable @SerialName("UsbLinked")
-    data class UsbLinked(val device: RemoteControl.Hello, val deviceId: PeerId) : LocalSetup
+    data class UsbLinked(val device: RemoteControl.Hello, val deviceId: PeerId, val nonce: String = "") : LocalSetup
 
     @Serializable @SerialName("Status")
     data object Status : LocalSetup
 
     @Serializable @SerialName("StatusReply")
-    data class StatusReply(val enabled: Boolean, val deviceId: PeerId, val linked: List<PeerId>) : LocalSetup
+    data class StatusReply(
+        val enabled: Boolean,
+        val deviceId: PeerId,
+        val linked: List<PeerId>,
+        val nonce: String = "",
+    ) : LocalSetup
 
     /** Turn remote access off; linked computers stay. */
     @Serializable @SerialName("Disable")
