@@ -15,6 +15,7 @@ enum class AgentTab(val title: String) {
 enum class AgentGroup(val title: String, val tab: AgentTab) {
     Logs("Logs and bug reports", AgentTab.Phone),
     Capture("Network capture", AgentTab.Network),
+    Screen("Screen", AgentTab.Phone),
 }
 
 /** One on/off switch for something an agent may do. [id] is the key stored in settings. */
@@ -33,6 +34,7 @@ enum class AgentSwitch(
     Export("export", "Copy as curl or mosquitto_pub", "Turn a request into a command", SwitchKind.Reads, AgentGroup.Capture, true),
     LogcatRead("logcat_read", "Read logcat", "Search the phone's log and wait for a line. Logs can hold tokens.", SwitchKind.Reads, AgentGroup.Logs, true),
     BugReports("bug_reports", "Bug reports", "Take a bug report and read its summary", SwitchKind.Reads, AgentGroup.Logs, true),
+    ScreenLayout("screen_layout", "Screen layout", "Read the elements on the phone's screen. Screens can show private text.", SwitchKind.PrivateData, AgentGroup.Screen, true),
 }
 
 /** Whether changes ask the user first or go through. */

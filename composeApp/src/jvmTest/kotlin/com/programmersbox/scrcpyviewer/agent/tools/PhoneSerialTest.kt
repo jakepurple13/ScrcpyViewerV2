@@ -81,6 +81,7 @@ class PhoneSerialTest {
             "logcat_query" to AgentSwitch.LogcatRead, "logcat_wait_for" to AgentSwitch.LogcatRead,
             "bugreport_start" to AgentSwitch.BugReports, "bugreport_status" to AgentSwitch.BugReports,
             "bugreport_summary" to AgentSwitch.BugReports,
+            "ui_tree" to AgentSwitch.ScreenLayout,
         )
         // list_devices and stop_capture are never refused, so no switch governs them.
         val unswitched = setOf("list_devices", "stop_capture")

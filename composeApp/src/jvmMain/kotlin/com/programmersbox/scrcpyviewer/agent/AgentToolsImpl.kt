@@ -3,6 +3,7 @@ package com.programmersbox.scrcpyviewer.agent
 import com.programmersbox.scrcpyviewer.agent.tools.PhoneDeps
 import com.programmersbox.scrcpyviewer.agent.tools.bugReportTools
 import com.programmersbox.scrcpyviewer.agent.tools.logTools
+import com.programmersbox.scrcpyviewer.agent.tools.screenTools
 import com.programmersbox.scrcpyviewer.agent.tools.resolvePhoneSerial
 import com.programmersbox.scrcpyviewer.capture.Kind
 import com.programmersbox.scrcpyviewer.capture.SessionState
@@ -86,6 +87,7 @@ class AgentToolsImpl(
         reg.readTools()
         logTools(reg)
         bugReportTools(reg)
+        screenTools(reg)
         reg.controlTools()
         reg.clearAndSaveTools()
     }
@@ -630,6 +632,7 @@ class AgentToolsImpl(
             "bugreport_start" to "started a bug report",
             "bugreport_status" to "checked a bug report",
             "bugreport_summary" to "read a bug report",
+            "ui_tree" to "read the screen layout",
         )
 
         /** The last line of a tool's description: the switch that governs it. */
@@ -646,6 +649,7 @@ class AgentToolsImpl(
             "clear_capture", "save_har",
             "logcat_query", "logcat_wait_for",
             "bugreport_start", "bugreport_status", "bugreport_summary",
+            "ui_tree",
         )
 
         const val SETTLE_MS = 5_000L
