@@ -12,6 +12,8 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.TooltipArea
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +30,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.FileOpen
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.rememberCoroutineScope
+import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
+import com.programmersbox.scrcpyviewer.ui.common.LocalSnackbarHostState
+import com.programmersbox.scrcpyviewer.ui.common.ShareAnchorRef
+import com.programmersbox.scrcpyviewer.ui.common.rememberShareAnchor
+import com.programmersbox.scrcpyviewer.ui.common.rememberShareLauncher
+import kotlinx.coroutines.launch
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -126,6 +139,18 @@ fun ReportsScreen(
     modifier: Modifier = Modifier,
 ) {
     val reduceMotion = LocalReduceMotion.current
+    val snackbar = LocalSnackbarHostState.current
+    val scope = rememberCoroutineScope()
+    val launcher = rememberShareLauncher(onFailed = { message ->
+        scope.launch {
+            snackbar?.currentSnackbarData?.dismiss()
+            snackbar?.showSnackbar(message)
+        }
+    })
+    // One Share per row; each row hands its own zip and its own button to the sheet.
+    val shareOf: (Path) -> ((ShareAnchorRef) -> Unit)? = { zip ->
+        if (launcher.supported) { anchor -> launcher.share(anchor) { file(zip.toString(), "application/zip") } } else null
+    }
     Box(modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Column(Modifier.fillMaxWidth().padding(ScreenPadding)) {
             AdaptiveRow(
@@ -174,6 +199,8 @@ fun ReportsScreen(
                         Box(Modifier.size(8.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
                     },
                     onClick = { onFocus(report.zip) },
+                    onShare = shareOf(report.zip),
+                    shareBusy = launcher.busy,
                 )
             }
 
@@ -203,6 +230,8 @@ fun ReportsScreen(
                         )
                     },
                     onClick = { onOpen(zip) },
+                    onShare = shareOf(zip),
+                    shareBusy = launcher.busy,
                 )
             }
         }
@@ -265,7 +294,15 @@ private fun JobRow(job: BugReportJob, now: State<Long>, onCancel: () -> Unit, mo
 
 /** An open or recent report file: [leading] mark, the file name and a [detail] line. */
 @Composable
-private fun FileRow(name: String, detail: String, leading: @Composable () -> Unit, onClick: () -> Unit) {
+@OptIn(ExperimentalFoundationApi::class)
+private fun FileRow(
+    name: String,
+    detail: String,
+    leading: @Composable () -> Unit,
+    onClick: () -> Unit,
+    onShare: ((ShareAnchorRef) -> Unit)? = null,
+    shareBusy: Boolean = false,
+) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -286,6 +323,21 @@ private fun FileRow(name: String, detail: String, leading: @Composable () -> Uni
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+        }
+        if (onShare != null) {
+            val anchor = rememberShareAnchor()
+            // 36 dp, the row's own content height: Share never makes a row taller.
+            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                TooltipArea(tooltip = { LabelTooltip("Share") }) {
+                    IconButton(
+                        onClick = { onShare(anchor) },
+                        modifier = Modifier.size(36.dp).then(anchor.modifier),
+                        enabled = !shareBusy,
+                    ) {
+                        Icon(Icons.Outlined.Share, contentDescription = "Share", Modifier.size(20.dp))
+                    }
+                }
             }
         }
     }

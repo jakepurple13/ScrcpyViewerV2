@@ -26,6 +26,7 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.CrashSource
 import com.programmersbox.scrcpyviewer.bugreport.sections.CrashSummary
 import com.programmersbox.scrcpyviewer.bugreport.sections.CrashType
 import com.programmersbox.scrcpyviewer.bugreport.sections.DropboxTag
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.badge
 import com.programmersbox.scrcpyviewer.bugreport.sections.ExitSummary
 import com.programmersbox.scrcpyviewer.bugreport.sections.ProcessExit
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
@@ -38,6 +39,12 @@ import com.programmersbox.scrcpyviewer.ui.bugreport.sections.dropboxCardTitle
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.dropboxValue
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.exitCardTitle
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
+import com.programmersbox.scrcpyviewer.ui.common.LocalSharer
+import com.programmersbox.scrcpyviewer.ui.common.RecordingSharer
+import com.programmersbox.scrcpyviewer.ui.common.Sharer
+import com.programmersbox.scrcpyviewer.ui.common.rememberShareLauncher
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.crashCopyText
+import dev.nucleusframework.share.ShareItem
 import com.programmersbox.scrcpyviewer.ui.onEdt
 import com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme
 import com.programmersbox.scrcpyviewer.ui.theme.ThemeMode
@@ -206,5 +213,85 @@ class CrashSummarySceneTest {
     fun theDropboxValueHasTheNewestTime() {
         val t = DropboxTag("x", 3, LocalDateTime.of(2026, 12, 1, 3, 53).atZone(reportZone()).toInstant().toEpochMilli())
         assertEquals("3 · Dec 1, 03:53", dropboxValue(t))
+    }
+
+    // Share on a crash card: shows only when the screen is given onShare.
+
+    private fun shareScene(width: Int, sharer: Sharer?, viaWindow: Boolean, onShare: (CrashEvent) -> Unit = {}, block: SceneDriver.() -> Unit) = onEdt {
+        val d = SceneDriver(ImageComposeScene(width, height, Density(1f)) {
+            ScrcpyViewerTheme(ThemeMode.Light) {
+                CompositionLocalProvider(
+                    LocalReduceMotion provides true,
+                    *(sharer?.let { arrayOf(LocalSharer provides it) } ?: emptyArray()),
+                ) {
+                    Surface {
+                        Box(Modifier.width(width.dp).height(height.dp)) {
+                            val launcher = rememberShareLauncher()
+                            CrashesScreen(
+                                crashes, "", null, {}, CrashGrouping.Time, {},
+                                onCopy = {}, onShowInLogcat = {}, onOpen = {},
+                                onShare = if (viaWindow) crashShareAction(launcher) else onShare,
+                            )
+                        }
+                    }
+                }
+            }
+        })
+        try {
+            d.frames(60)
+            d.block()
+        } finally {
+            d.scene.close()
+        }
+    }
+
+    private fun SceneDriver.openCard() {
+        click(text("com.example.shop").single())
+        frames(40)
+    }
+
+    private fun SceneDriver.pressShare(width: Int) {
+        // At 360 the bar folds Share into the menu.
+        val direct = text("Share").filter { it.bounds().let { b -> b.width > 0 && b.right <= width } }
+        if (direct.isNotEmpty()) click(direct.last()) else {
+            click(nodes().last { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("More") == true })
+            frames(10)
+            click(text("Share").last())
+        }
+        frames(10)
+    }
+
+    @Test
+    fun crashShareCallsOnShareWithThatCrash() {
+        for (w in widths) {
+            val got = mutableListOf<CrashEvent>()
+            shareScene(w, null, viaWindow = false, onShare = { got += it }) {
+                openCard()
+                pressShare(w)
+                assertEquals(crashes, got, "$w")
+            }
+        }
+    }
+
+    @Test
+    fun crashShareSendsText() {
+        for (w in widths) {
+            val sharer = RecordingSharer()
+            shareScene(w, sharer, viaWindow = true) {
+                openCard()
+                pressShare(w)
+                val request = sharer.requests.single()
+                assertEquals(listOf<ShareItem>(ShareItem.Text(crashCopyText(crashes.single()))), request.items, "$w")
+                assertEquals("${crashes.single().type.badge} com.example.shop", request.title, "$w")
+            }
+        }
+    }
+
+    @Test
+    fun noCrashShareWithoutSupport() {
+        for (w in widths) shareScene(w, null, viaWindow = true) {
+            openCard()
+            assertTrue(text("Share").isEmpty(), "$w: no Share action")
+        }
     }
 }

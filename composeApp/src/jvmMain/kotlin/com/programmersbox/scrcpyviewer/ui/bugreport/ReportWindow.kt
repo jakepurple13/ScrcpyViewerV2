@@ -131,6 +131,12 @@ import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.common.LocalSnackbarHostState
 import com.programmersbox.scrcpyviewer.ui.common.OpenPlatform
+import com.programmersbox.scrcpyviewer.ui.common.ShareLauncher
+import com.programmersbox.scrcpyviewer.ui.common.rememberShareLauncher
+import com.programmersbox.scrcpyviewer.bugreport.sections.CrashEvent
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.badge
+import androidx.compose.material.icons.outlined.Share
+import java.nio.file.Path
 import com.programmersbox.scrcpyviewer.ui.common.rememberCopyAction
 import com.programmersbox.scrcpyviewer.ui.common.rememberCopyActionWithMessage
 import com.programmersbox.scrcpyviewer.ui.common.revealInFolder
@@ -301,6 +307,21 @@ fun ReportWindow(
     }
 }
 
+/** "Share report": hands the report's zip to the system share sheet. Null where sharing isn't available. */
+internal fun reportShareItem(launcher: ShareLauncher, zip: Path): ReportMenuItem? =
+    if (!launcher.supported) null else ReportMenuItem("Share report", Icons.Outlined.Share, toolbar = true) {
+        launcher.share { file(zip.toString(), "application/zip") }
+    }
+
+/** A crash card's Share: the crash as text, titled like its copy. Null where sharing isn't available. */
+internal fun crashShareAction(launcher: ShareLauncher): ((CrashEvent) -> Unit)? =
+    if (!launcher.supported) null else { e ->
+        launcher.share {
+            title = "${e.type.badge} ${e.pkg}"
+            text(crashCopyText(e))
+        }
+    }
+
 /** The window's content for [vm]: the shell at once, the section bodies once the report has opened. */
 @Composable
 private fun ReportWindowBody(report: OpenReport, vm: ReportViewModel, state: ReportState, windows: BugReportWindows) {
@@ -314,10 +335,19 @@ private fun ReportWindowBody(report: OpenReport, vm: ReportViewModel, state: Rep
     val badges by vm.badges.collectAsState()
     val copy = rememberCopyAction()
     val platform = remember { OpenPlatform.current() }
-    val menu = remember(ready, platform) {
+    val snackbarHost = LocalSnackbarHostState.current
+    val shareScope = rememberCoroutineScope()
+    val launcher = rememberShareLauncher(onFailed = { message ->
+        shareScope.launch {
+            snackbarHost?.currentSnackbarData?.dismiss()
+            snackbarHost?.showSnackbar(message)
+        }
+    })
+    val menu = remember(ready, platform, launcher) {
         listOfNotNull(
             ready?.let { r -> ReportMenuItem("Copy device info", Icons.Outlined.ContentCopy) { copy(deviceInfoText(r.overview)) } },
             ready?.let { r -> ReportMenuItem("Open raw text", Icons.Outlined.Description) { windows.openRaw(report.zip, r.file.mainName, RawTarget.Top) } },
+            reportShareItem(launcher, report.zip),
             ReportMenuItem(revealLabel(platform), Icons.Outlined.FolderOpen, toolbar = true) { revealInFolder(report.zip) },
         )
     }
@@ -358,6 +388,12 @@ private fun ReadySection(
     val copyWithMessage = rememberCopyActionWithMessage()
     val scope = rememberCoroutineScope()
     val snackbar = LocalSnackbarHostState.current
+    val shareLauncher = rememberShareLauncher(onFailed = { message ->
+        scope.launch {
+            snackbar?.currentSnackbarData?.dismiss()
+            snackbar?.showSnackbar(message)
+        }
+    })
     // Copies the zip entry out and shows it in Finder (Files, All services, Trace).
     val reveal: (String) -> Unit = { name ->
         scope.launch {
@@ -492,6 +528,7 @@ private fun ReadySection(
                 filter = vm.crashFilter, onFilter = { vm.crashFilter = it },
                 grouping = vm.crashGrouping, onGrouping = { vm.crashGrouping = it },
                 onCopy = { copy(crashCopyText(it)) },
+                onShare = crashShareAction(shareLauncher),
                 onShowInLogcat = { vm.go(ReportSection.Logcat, "is:crash") },
                 onOpen = { e ->
                     when (val s = e.source) {
