@@ -23,7 +23,12 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceInfo
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceKey
+import com.programmersbox.scrcpyviewer.traces.TraceEntry
+import com.programmersbox.scrcpyviewer.traces.TraceGroup
+import java.nio.file.Path
+import java.time.Instant
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.onEdt
@@ -135,6 +140,34 @@ class TraceWindowSceneTest {
             assertTrue(nodes().none { OpenInNewWindowText in it.texts() || OpenInNewWindowText in it.described() }, "no Open in new window at $width")
             assertNoShortTexts("trace window at $width")
         }
+    }
+
+    @Test
+    fun windowTitleHasDevice() {
+        assertEquals("Login jank · Pixel 8 · Trace", traceWindowTitle("Login jank", "Pixel 8"))
+        // Not repeated when the (unrenamed) name already starts with it.
+        assertEquals("Pixel 8 · Scrolling and frames · Trace", traceWindowTitle("Pixel 8 · Scrolling and frames", "Pixel 8"))
+        assertEquals("Login jank · Trace", traceWindowTitle("Login jank", null))
+        val entry = TraceEntry(
+            TraceKey.File(Path.of("/t/a.perfetto-trace")), TraceGroup.Recorded, "Login jank", "Pixel 8 · 10 s · 1.2 MB",
+            Instant.EPOCH, 1, device = "Pixel 8",
+        )
+        assertEquals("Pixel 8", traceHeader(entry.key, entry).device)
+        assertEquals(null, traceHeader(entry.key, null).device)
+    }
+
+    @Test
+    fun traceInfoShowsSidecarDevice() {
+        val info = TraceInfo(
+            device = "samsung SM-A156U1", build = null, sdk = 36, recordedAt = null, durationNs = 1_000_000_000,
+            traceBytes = null, bufferUsedPct = null, droppedEvents = 0, overruns = 0, ftraceErrors = 0, config = null,
+            processorVersion = "v50",
+        )
+        val key = TraceKey.File(Path.of("/t/a.perfetto-trace"))
+        fun device(recorded: String?) = infoRows(info, emptySet(), key, 10, recorded).first.toMap().getValue("Device")
+        assertEquals("Galaxy A15", device("Galaxy A15"))
+        assertEquals("samsung SM-A156U1", device(null))
+        assertEquals(NotRecordedText, infoRows(info.copy(device = null), emptySet(), key, 10, null).first.toMap().getValue("Device"))
     }
 
     @Test

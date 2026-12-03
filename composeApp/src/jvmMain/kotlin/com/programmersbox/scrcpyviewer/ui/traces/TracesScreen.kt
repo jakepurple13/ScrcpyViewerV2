@@ -260,7 +260,11 @@ internal fun traceHeader(key: TraceKey, entry: TraceEntry?): TraceHeader {
         }
         return TraceHeader(name, "")
     }
-    return TraceHeader(entry.name, listOf(entry.detail, traceWhen(entry.modified)).filter { it.isNotEmpty() }.joinToString(" · "))
+    return TraceHeader(
+        entry.name,
+        listOf(entry.detail, traceWhen(entry.modified)).filter { it.isNotEmpty() }.joinToString(" · "),
+        entry.device,
+    )
 }
 
 /** The screen's actions that outlive a click: they run on the state's scope and report in the snackbar. */

@@ -6,6 +6,9 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.TraceFile
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceKey
 import com.programmersbox.scrcpyviewer.bugreport.writeFixtureZip
 import com.programmersbox.scrcpyviewer.state.AppSettings
+import com.programmersbox.scrcpyviewer.traces.record.TraceSidecar
+import com.programmersbox.scrcpyviewer.traces.record.sidecarPath
+import com.programmersbox.scrcpyviewer.traces.record.writeSidecar
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
@@ -419,6 +422,106 @@ class TraceLibraryTest {
         fail = false
         assertEquals(listOf("t.pftrace"), lib.reload().map { it.name })
         assertTrue(bad.exists())
+    }
+
+    /** A recorded trace of [bytes] bytes with its sidecar, as TraceRecordJobs leaves it. */
+    private fun recorded(name: String, bytes: Int, sidecar: TraceSidecar, ageSeconds: Long = 1): Path =
+        trace(tracesDir, name, ageSeconds, "x".repeat(bytes)).also { writeSidecar(it, sidecar) }
+
+    @Test
+    fun sidecarNamesRecordedRow() {
+        recorded("2026-12-03_10-00-00_Pixel-8.perfetto-trace", 1_200_000, TraceSidecar("Pixel 8", "Scrolling", 10))
+        val row = library().reload().single()
+        assertEquals("Pixel 8 · Scrolling and frames", row.name)
+        assertEquals("Pixel 8 · 10 s · 1.2 MB", row.detail)
+        assertEquals("Pixel 8", row.device)
+        assertEquals(TraceGroup.Recorded, row.group)
+    }
+
+    @Test
+    fun sidecarWithUnknownPresetShowsItAsIs() {
+        recorded("a.perfetto-trace", 500, TraceSidecar("Pixel 8", "Lunar", 75))
+        val row = library().reload().single()
+        assertEquals("Pixel 8 · Lunar", row.name)
+        assertEquals("Pixel 8 · 1 min 15 s · 500 B", row.detail)
+    }
+
+    @Test
+    fun rowWithoutSidecarIsUnchanged() {
+        trace(tracesDir, "a.perfetto-trace", 1, "abc")
+        val row = library().reload().single()
+        assertEquals("a", row.name)
+        assertEquals("3 B", row.detail)
+        assertEquals(null, row.device)
+    }
+
+    @Test
+    fun renameKeepsSidecar() {
+        val file = recorded("a.perfetto-trace", 1_200_000, TraceSidecar("Pixel 8", "Scrolling", 10))
+        val before = sidecarPath(file).readText()
+        val lib = library()
+        val key = lib.reload().single().key
+        lib.rename(key, "Login jank")
+        val row = lib.entries.value.single()
+        assertEquals("Login jank", row.name)
+        assertEquals("Pixel 8 · 10 s · 1.2 MB", row.detail)
+        assertEquals("Pixel 8", row.device)
+        assertEquals(before, sidecarPath(file).readText(), "the sidecar is never rewritten")
+        assertEquals(mapOf(key.settingsKey() to "Login jank"), settings.settings.value.traceNames)
+        lib.rename(key, "")
+        assertEquals("Pixel 8 · Scrolling and frames", lib.entries.value.single().name)
+    }
+
+    @Test
+    fun deleteTrashesSidecarToo() {
+        val file = recorded("a.perfetto-trace", 10, TraceSidecar("Pixel 8", "Scrolling", 10)).toAbsolutePath().normalize()
+        val lib = library()
+        val key = lib.reload().single().key
+        lib.remove(key)
+        lib.commitRemove(key)
+        await { while (trashed.size < 2) kotlinx.coroutines.yield() }
+        assertEquals(listOf(file, sidecarPath(file)), trashed.toList())
+    }
+
+    @Test
+    fun failedTrashKeepsBoth() {
+        val file = recorded("a.perfetto-trace", 10, TraceSidecar("Pixel 8", "Scrolling", 10)).toAbsolutePath().normalize()
+        val lib = library()
+        val key = lib.reload().single().key
+        trashWorks = false
+        val failed = CountDownLatch(1)
+        lib.remove(key)
+        lib.commitRemove(key) { failed.countDown() }
+        assertTrue(failed.await(10, TimeUnit.SECONDS))
+        assertEquals(listOf(file), trashed.toList(), "the sidecar isn't touched when the trace stays")
+        assertTrue(file.exists() && sidecarPath(file).exists())
+        assertEquals(listOf("Pixel 8 · Scrolling and frames"), lib.settled().map { it.name })
+    }
+
+    @Test
+    fun undoRestoresBoth() {
+        val file = recorded("a.perfetto-trace", 10, TraceSidecar("Pixel 8", "Scrolling", 10))
+        val lib = library()
+        val key = lib.reload().single().key
+        lib.remove(key)
+        assertEquals(emptyList(), lib.entries.value)
+        lib.undoRemove(key)
+        lib.commitRemove(key)
+        val row = lib.entries.value.single()
+        assertEquals("Pixel 8 · Scrolling and frames", row.name)
+        assertEquals("Pixel 8", row.device)
+        assertEquals(emptyList(), trashed.toList())
+        assertTrue(file.exists() && sidecarPath(file).exists())
+    }
+
+    @Test
+    fun sidecarNotListedAsTrace() {
+        val file = recorded("a.perfetto-trace", 10, TraceSidecar("Pixel 8", "Scrolling", 10))
+        // An orphan sidecar (its trace gone) is not a row either.
+        writeSidecar(tracesDir.resolve("gone.perfetto-trace"), TraceSidecar("Pixel 8", "Memory", 5))
+        val lib = library()
+        assertEquals(listOf(file.toAbsolutePath().normalize()), lib.reload().map { (it.key as TraceKey.File).path })
+        assertEquals(listOf(sidecarPath(file)), lib.addOpened(listOf(sidecarPath(file))))
     }
 
     @Test

@@ -41,6 +41,7 @@ import dev.nucleusframework.application.nucleusApplication
 import dev.nucleusframework.window.material.MaterialDecoratedWindow
 import dev.nucleusframework.window.material.MaterialTitleBar
 import com.programmersbox.scrcpyviewer.adb.AdbClient
+import com.programmersbox.scrcpyviewer.adb.DeviceTracker
 import androidx.compose.runtime.CompositionLocalProvider
 import com.programmersbox.scrcpyviewer.ui.mirror.TaoMirrorWindowHandle
 import com.programmersbox.scrcpyviewer.ui.mirror.LocalMirrorWindowHandle
@@ -128,6 +129,7 @@ import com.programmersbox.scrcpyviewer.ui.bugreport.RawTextWindow
 import com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindow
 import com.programmersbox.scrcpyviewer.ui.traces.TraceWindow
 import com.programmersbox.scrcpyviewer.traces.TraceWindows
+import com.programmersbox.scrcpyviewer.traces.record.TraceLeftovers
 import com.programmersbox.scrcpyviewer.traces.record.TraceRecordJobs
 
 fun main() {
@@ -165,6 +167,8 @@ fun main() {
     val bugReportJobs = koin.get<BugReportJobs>().also { it.installShutdownHook() }
     // A trace recording stops with the app and its phone is cleaned, like a bug report.
     val traceRecordJobs = koin.get<TraceRecordJobs>().also { it.installShutdownHook() }
+    // A phone that went away mid-trace (or an app killed while recording) is cleaned when it next connects.
+    TraceLeftovers(koin.get<DeviceTracker>().devices, traceRecordJobs::cleanLeftovers, koin.get<AppScope>()).start()
     // Reports started from the tray popup; their failures show in its rows, since the main window may be closed.
     val trayBugReports = TrayBugReports({ d, origin -> bugReportJobs.start(d, origin) }, bugReportJobs.finished, koin.get<AppScope>())
     val telemetry = koin.get<Telemetry>().also {
