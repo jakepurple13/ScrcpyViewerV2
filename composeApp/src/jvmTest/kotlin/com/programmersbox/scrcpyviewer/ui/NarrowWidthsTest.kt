@@ -562,6 +562,7 @@ class NarrowWidthsTest {
                 })
                 try {
                     d.frames(150)
+                    // The list pane before any click: Open file… inside the window, no text squeezed (check does both).
                     check(d, com.programmersbox.scrcpyviewer.ui.traces.OpenTraceFileText, content, "Traces list at $window")
                     d.assertPrimary("a15-startup", content, "Traces list at $window")
                     d.clickText("a15-startup", content)

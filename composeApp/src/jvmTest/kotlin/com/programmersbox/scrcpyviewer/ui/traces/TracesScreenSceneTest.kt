@@ -16,6 +16,11 @@ import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -34,7 +39,9 @@ import androidx.compose.ui.unit.toSize
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceKey
 import com.programmersbox.scrcpyviewer.traces.PerfettoLauncher
 import com.programmersbox.scrcpyviewer.traces.TraceGroup
+import com.programmersbox.scrcpyviewer.Os
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
+import com.programmersbox.scrcpyviewer.ui.bugreport.isOpenReportKey
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.common.LocalSnackbarHostState
 import com.programmersbox.scrcpyviewer.ui.common.rememberListDetailPanes
@@ -78,7 +85,13 @@ class TracesScreenSceneTest {
             ScrcpyViewerTheme(ThemeMode.Light) {
                 CompositionLocalProvider(LocalReduceMotion provides reduce, LocalWindowInfo provides info, LocalSnackbarHostState provides snackbar) {
                     Surface {
-                        Box(Modifier.width(width.dp).height(height.dp)) {
+                        // The main window's own handler (Main.kt): ⌘⇧O (Ctrl+Shift+O) opens the bug report picker,
+                        // seen before any content.
+                        Box(
+                            Modifier.width(width.dp).height(height.dp).onPreviewKeyEvent { event ->
+                                isOpenReportKey(event).also { if (it && event.type == KeyEventType.KeyDown) log += "reportPicker" }
+                            },
+                        ) {
                             val scope = rememberCoroutineScope()
                             val state = remember { TracesState(f.library, f.sessions, scope, closeWindow = { log += "closeWindow" }).also { made = it } }
                             val launcher = remember { PerfettoLauncher(scope) }
@@ -288,6 +301,71 @@ class TracesScreenSceneTest {
             assertTrue(tagged(TraceRenameFieldTag).isEmpty(), "back to a row")
             assertTrue(text("Login jank").isNotEmpty(), "renamed: ${nodes().flatMap { it.texts() }}")
             assertEquals("Login jank", f.library.entries.value.first { it.group == TraceGroup.Opened }.name)
+        }
+    }
+
+    @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+    private fun Ctx.keys(key: Key, command: Boolean = false, shift: Boolean = false) {
+        for (type in listOf(KeyEventType.KeyDown, KeyEventType.KeyUp)) {
+            driver.scene.sendKeyEvent(
+                KeyEvent(
+                    key = key, type = type,
+                    isMetaPressed = command && Os.isMac, isCtrlPressed = command && !Os.isMac, isShiftPressed = shift,
+                ),
+            )
+            driver.frame()
+        }
+        driver.frames(10)
+    }
+
+    private fun Ctx.focusRow(label: String) {
+        val at = assertNotNull(text(label).firstOrNull(), "row $label").bounds().center
+        val row = nodes().filter { SemanticsActions.RequestFocus in it.config && SemanticsActions.OnClick in it.config && it.bounds().contains(at) }
+            .minBy { it.bounds().width * it.bounds().height }
+        row.config[SemanticsActions.RequestFocus].action?.invoke()
+        driver.frames(5)
+        assertTrue(nodes().any { it.config.getOrNull(SemanticsProperties.Focused) == true && it.bounds().contains(at) }, "row focused")
+    }
+
+    /** Review: ⌘⇧O belongs to the main window (Open bug report); a focused row opens its window with ⌘↩ (Ctrl+Enter). */
+    @Test
+    fun commandEnterOnAFocusedRowOpensItsWindow() {
+        f.standard().reload()
+        scene(1000) {
+            focusRow("a15-startup")
+            keys(Key.Enter, command = true)
+            assertEquals(listOf("window:${f.key("a15-startup")}"), log, "the row's window, not the report picker")
+            assertEquals(null, state().selected.value, "the row's plain Enter click did not run")
+
+            log.clear()
+            keys(Key.O, command = true, shift = true)
+            assertEquals(listOf("reportPicker"), log, "⌘⇧O stays Open bug report")
+
+            log.clear()
+            keys(Key.Enter)
+            assertEquals(f.key("a15-startup"), state().selected.value, "plain Enter still opens the row")
+            assertTrue(log.isEmpty())
+            rightClick("pixel-scroll")
+            assertTrue(nodes().any { it.hasText(if (Os.isMac) "⌘↩" else "Ctrl+Enter") }, "the menu shows the shortcut")
+        }
+    }
+
+    @Test
+    fun escCancelsRename() {
+        f.standard().reload()
+        scene(1000) {
+            rightClick("mine.pftrace")
+            menuItem(RenameTraceText).config[SemanticsActions.OnClick].action?.invoke()
+            driver.frames(30)
+            val field = assertNotNull(tagged(TraceRenameFieldTag).singleOrNull(), "the row is a text field")
+            assertEquals(true, field.config.getOrNull(SemanticsProperties.Focused), "the field has focus")
+            field.config[SemanticsActions.SetText].action?.invoke(AnnotatedString("Throwaway"))
+            driver.frames(5)
+            keys(Key.Escape)
+            assertTrue(tagged(TraceRenameFieldTag).isEmpty(), "back to a row")
+            assertTrue(text("mine.pftrace").isNotEmpty(), "the old name stays")
+            assertTrue(text("Throwaway").isEmpty())
+            assertEquals("mine.pftrace", f.library.entries.value.first { it.group == TraceGroup.Opened }.name)
         }
     }
 

@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
@@ -68,13 +69,16 @@ const val TraceRenameFieldTag = "traceRenameField"
 /** A row's test tag. */
 fun traceRowTag(key: TraceKey) = "traceRow:${key.settingsKey()}"
 
-/** ⌘⇧O on macOS, Ctrl+Shift+O elsewhere: the focused row's trace opens in its own window. */
+/**
+ * ⌘↩ on macOS, Ctrl+Enter elsewhere (down or up): the focused row's trace opens in its own window. (⌘⇧O stays the
+ * main window's Open bug report; its window-level handler sees keys before any row.)
+ */
 internal fun isOpenInWindowKey(event: KeyEvent, mac: Boolean = Os.isMac): Boolean =
-    event.type == KeyEventType.KeyDown && event.key == Key.O && event.isShiftPressed &&
+    (event.key == Key.Enter || event.key == Key.NumPadEnter) && !event.isShiftPressed && !event.isAltPressed &&
         (if (mac) event.isMetaPressed && !event.isCtrlPressed else event.isCtrlPressed && !event.isMetaPressed)
 
 /** The shortcut as the menu shows it. */
-internal fun openInWindowShortcut(mac: Boolean = Os.isMac): String = if (mac) "⌘⇧O" else "Ctrl+Shift+O"
+internal fun openInWindowShortcut(mac: Boolean = Os.isMac): String = if (mac) "⌘↩" else "Ctrl+Enter"
 
 /** When a row's trace was made: the time today, the day this year, else the day and year. */
 internal fun traceWhen(at: Instant, now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault()): String {
@@ -97,7 +101,7 @@ internal val TraceGroup.icon: ImageVector
 
 /**
  * One trace in the list: its group's icon, the name, the [TraceEntry.detail] line and the date. Click opens it;
- * a right click calls [onMenu] (the menu lives in [menu], beside the row); ⌘⇧O (Ctrl+Shift+O) while it has focus
+ * a right click calls [onMenu] (the menu lives in [menu], beside the row); ⌘↩ (Ctrl+Enter) while it has focus
  * calls [onOpenWindow]. While [renaming] the name is a text field: Enter (or leaving it) saves, Esc cancels.
  * [modifier] carries the selection look (the sliding highlight or the style's selected row).
  */
@@ -123,8 +127,12 @@ internal fun TraceRow(
         Row(
             modifier
                 .fillMaxWidth()
+                // Before clickable, so it sees the key first: the row's own Enter click never fires with ⌘ (Ctrl).
+                // Up and down are both taken; the window opens on the down.
+                .onPreviewKeyEvent { event ->
+                    isOpenInWindowKey(event).also { if (it && event.type == KeyEventType.KeyDown) onOpenWindow() }
+                }
                 .clickable(enabled = !renaming, onClick = onClick)
-                .onPreviewKeyEvent { event -> isOpenInWindowKey(event).also { if (it) onOpenWindow() } }
                 .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),

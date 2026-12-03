@@ -7,6 +7,7 @@ import com.programmersbox.scrcpyviewer.traces.TraceEntry
 import com.programmersbox.scrcpyviewer.traces.TraceGroup
 import com.programmersbox.scrcpyviewer.traces.TraceLibrary
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -64,23 +65,26 @@ class TracesState(
 
     /**
      * Delete… / Remove from list: closes [key]'s trace window, and when the panel shows it, moves the panel to the next
-     * row (or the one before, at the end) and releases it, so its processor stops before the file is touched. The
-     * row is hidden; [commitDelete] (the undo window ended) or [undoDelete] finish it. A trace in a report is kept.
+     * row of [visible] (the rows on screen, in order: search applied), or the one before at the end, and releases it,
+     * so its processor stops before the file is touched. The row is hidden; [commitDelete] (the undo window ended) or
+     * [undoDelete] finish it. A trace in a report is kept.
      */
-    fun delete(key: TraceKey) {
+    fun delete(key: TraceKey, visible: List<TraceKey> = library.entries.value.map { it.key }) {
         if (key !is TraceKey.File) return
         closeWindow(key)
         if (_selected.value == key) {
-            val rows = library.entries.value
-            val at = rows.indexOfFirst { it.key == key }
-            val next = rows.getOrNull(at + 1) ?: rows.getOrNull(at - 1)
+            val at = visible.indexOf(key)
+            val next = if (at < 0) null else visible.getOrNull(at + 1) ?: visible.getOrNull(at - 1)
             _handle.value?.release()
             _handle.value = null
             _selected.value = null
-            if (at >= 0 && next != null) select(next.key)
+            if (next != null) select(next)
         }
         library.remove(key)
     }
+
+    /** The delete whose Undo snackbar is up or queued; kept here so it outlives the screen leaving composition. */
+    internal var pendingDelete: Job? = null
 
     /** The undo window ended: a recorded trace's file goes to the trash (an opened file was only forgotten). */
     fun commitDelete(key: TraceKey) = library.commitRemove(key)

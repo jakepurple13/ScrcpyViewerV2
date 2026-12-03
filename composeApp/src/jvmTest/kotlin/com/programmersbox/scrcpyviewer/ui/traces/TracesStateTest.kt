@@ -84,12 +84,44 @@ class TracesStateTest {
         runBlocking { withTimeout(10_000) { while (f.trashed.isEmpty()) kotlinx.coroutines.delay(10) } }
         assertEquals(listOf((a as TraceKey.File).path), f.trashed.toList())
 
-        // The last row deleted: the selection moves up to the row before it.
+        // An opened row: the next row is the report's trace below it.
         val opened = f.library.entries.value.first { it.group == TraceGroup.Opened }
         val report = f.library.entries.value.first { it.group == TraceGroup.InReports }
         state.select(opened.key)
         state.delete(opened.key)
         assertEquals(report.key, state.selected.value)
+    }
+
+    @Test
+    fun deleteLastVisibleRowMovesUp() {
+        val a = f.key("a15-startup")
+        val b = f.key("pixel-scroll")
+        // A search shows only the two recorded rows: b is the last row on screen.
+        state.select(b)
+        state.delete(b, visible = listOf(a, b))
+        assertEquals(a, state.selected.value, "the row before it")
+        assertEquals(a, state.handle.value?.key)
+        assertTrue(b !in f.sessions.loaded.value)
+    }
+
+    @Test
+    fun deleteMovesWithinTheSearchResults() {
+        val a = f.key("a15-startup")
+        val opened = f.library.entries.value.first { it.group == TraceGroup.Opened }.key
+        // pixel-scroll sits between them in the library but the search hides it.
+        state.select(a)
+        state.delete(a, visible = listOf(a, opened))
+        assertEquals(opened, state.selected.value, "the next row on screen, not the hidden one")
+    }
+
+    @Test
+    fun deleteOnlyVisibleRowEmptiesThePanel() {
+        val a = f.key("a15-startup")
+        state.select(a)
+        state.delete(a, visible = listOf(a))
+        assertNull(state.selected.value)
+        assertNull(state.handle.value)
+        assertTrue(f.sessions.loaded.value.isEmpty())
     }
 
     @Test

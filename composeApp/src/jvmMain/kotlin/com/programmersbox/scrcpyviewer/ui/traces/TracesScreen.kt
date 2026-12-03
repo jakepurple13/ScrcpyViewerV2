@@ -151,6 +151,9 @@ fun TracesScreen(
     val reduce = LocalReduceMotion.current
     val launcher = rememberSnackbarShareLauncher()
     var renaming by remember { mutableStateOf<TraceKey?>(null) }
+    var query by rememberSaveable { mutableStateOf("") }
+    // The rows on screen, in their order: a deleted shown trace hands the panel to the next of these.
+    val visible = entries.filter { it.matches(query) }
 
     val actions = remember(state, perfetto, snackbar) { ScreenActions(state, perfetto, snackbar) }
 
@@ -163,6 +166,9 @@ fun TracesScreen(
         list = {
             TraceList(
                 entries = entries,
+                shown = visible,
+                query = query,
+                onQuery = { query = it },
                 scanning = scanning,
                 selected = selected,
                 renaming = renaming,
@@ -191,7 +197,7 @@ fun TracesScreen(
                         } else {
                             null
                         },
-                        onDelete = { actions.delete(entry) },
+                        onDelete = { actions.delete(entry, visible.map { it.key }) },
                     )
                 },
                 onOpenWindow = onOpenWindow,
@@ -275,16 +281,19 @@ private class ScreenActions(val state: TracesState, val perfetto: PerfettoLaunch
         }
     }
 
-    /** Hides the row at once; Undo brings it back, the snackbar ending (or the window closing) commits it. */
-    fun delete(entry: TraceEntry) {
-        state.delete(entry.key)
+    /**
+     * Hides the row at once ([visible]: the rows on screen, in order); Undo brings it back, the snackbar ending (or
+     * the window closing) commits it.
+     */
+    fun delete(entry: TraceEntry, visible: List<TraceKey>) {
+        state.delete(entry.key, visible)
         if (snackbar == null) {
             state.commitDelete(entry.key)
             return
         }
-        // A delete already waiting on its Undo ends now: one snackbar at a time.
-        snackbar.currentSnackbarData?.dismiss()
-        state.scope.launch {
+        // A delete still waiting on its Undo ends now (and is committed); any other snackbar is left alone.
+        state.pendingDelete?.cancel()
+        state.pendingDelete = state.scope.launch {
             var result: SnackbarResult? = null
             try {
                 result = snackbar.showSnackbar(deletedMessage(entry), actionLabel = "Undo", duration = SnackbarDuration.Long)
@@ -310,6 +319,9 @@ private fun EmptyPanel() {
 @Composable
 private fun TraceList(
     entries: List<TraceEntry>,
+    shown: List<TraceEntry>,
+    query: String,
+    onQuery: (String) -> Unit,
     scanning: Boolean,
     selected: TraceKey?,
     renaming: TraceKey?,
@@ -321,8 +333,6 @@ private fun TraceList(
     onOpenWindow: (TraceKey) -> Unit,
 ) {
     val reduce = LocalReduceMotion.current
-    var query by rememberSaveable { mutableStateOf("") }
-    val shown = entries.filter { it.matches(query) }
     val material = currentStyle == ThemeStyle.Material
     val highlight = rememberSelectionHighlight()
     val shape = styledCorner(12.dp)
@@ -343,7 +353,7 @@ private fun TraceList(
                 },
                 textMin = 80.dp,
             )
-            SearchField(query, { query = it }, TraceSearchHint, Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp))
+            SearchField(query, onQuery, TraceSearchHint, Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp))
         }
         Column(
             Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
