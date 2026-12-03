@@ -20,7 +20,8 @@ import com.programmersbox.scrcpyviewer.actions.AiTool
 import com.programmersbox.scrcpyviewer.agent.ActivityEvent
 import com.programmersbox.scrcpyviewer.agent.AgentAccess
 import com.programmersbox.scrcpyviewer.agent.AgentConfigStatus
-import com.programmersbox.scrcpyviewer.agent.AgentControl
+import com.programmersbox.scrcpyviewer.agent.AgentSwitch
+import com.programmersbox.scrcpyviewer.agent.ChangeMode
 import com.programmersbox.scrcpyviewer.agent.AgentSession
 import com.programmersbox.scrcpyviewer.agent.AgentSettings
 import com.programmersbox.scrcpyviewer.agent.AgentToolConfigs
@@ -131,15 +132,15 @@ class AgentAccessSettingsTest {
     @Test
     fun theOtherSwitchesPersist() {
         val vm = vm()
-        vm.setAgentControl(AgentControl.Allow)
-        vm.setAgentAllApps(true)
-        vm.setAgentClearAndSave(false)
+        vm.setAgentChangeMode(ChangeMode.Allow)
+        vm.setAgentSwitch(AgentSwitch.AllApps, true)
+        vm.setAgentSwitch(AgentSwitch.ClearSave, false)
         vm.setAgentHideSecrets(false)
         vm.setAgentBodyLimit(256)
         vm.setAgentBodyLimit(100)
         vm.setAgentPortFallback(false)
         assertEquals(
-            AgentSettings(control = AgentControl.Allow, allApps = true, clearAndSave = false, hideSecrets = false, bodyLimitKb = 256, portFallback = false),
+            AgentSettings(changeMode = ChangeMode.Allow, switches = mapOf("all_apps" to true, "clear_save" to false), hideSecrets = false, bodyLimitKb = 256, portFallback = false),
             settings.settings.value.agent,
         )
     }

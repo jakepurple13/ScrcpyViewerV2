@@ -191,7 +191,7 @@ class AgentToolsTest {
 
     @Test
     fun offRefusesEveryControlToolWithTheOffCopy(): Unit = runBlocking {
-        settings = settings.copy(control = AgentControl.Off, allApps = true)
+        settings = settings.copy(changeMode = ChangeMode.Ask).withSwitch(AgentSwitch.AllApps, true).withSwitch(AgentSwitch.CaptureControl, false)
         openWindow()
         val client = connect(startServer(), "claude-code")
         val off = "The user turned off agent control in Scrcpy Vwr Settings › AI"
@@ -246,7 +246,7 @@ class AgentToolsTest {
 
     @Test
     fun allAppsNeedsTheSettingAndAsksOnlyUnderAskMe(): Unit = runBlocking {
-        settings = settings.copy(control = AgentControl.Allow, allApps = false)
+        settings = settings.copy(changeMode = ChangeMode.Allow).withSwitch(AgentSwitch.AllApps, false).withSwitch(AgentSwitch.CaptureControl, true)
         openWindow()
         val client = connect(startServer(), "claude-code")
         val off = client.call("set_mode", "serial" to "serial", "mode" to "all").error()
@@ -254,7 +254,7 @@ class AgentToolsTest {
         assertEquals(CaptureMode.Picked, onUi { controller.mode })
 
         // Allow + switch on: no click.
-        settings = settings.copy(allApps = true)
+        settings = settings.withSwitch(AgentSwitch.AllApps, true)
         val all = client.call("set_mode", "serial" to "serial", "mode" to "all").ok().obj
         assertEquals("Watching every app on serial.", all["message"]!!.jsonPrimitive.content)
         assertEquals(CaptureMode.All, onUi { controller.mode })
@@ -265,7 +265,7 @@ class AgentToolsTest {
         assertEquals(CaptureMode.Picked, onUi { controller.mode })
 
         // Ask me + switch on, no grant yet: one prompt naming the whole phone; its Allow covers both.
-        settings = settings.copy(control = AgentControl.Ask)
+        settings = settings.copy(changeMode = ChangeMode.Ask).withSwitch(AgentSwitch.CaptureControl, true)
         val pending = bg().async { client.call("start_capture", "serial" to "serial", "mode" to "all") }
         until { controller.confirm is NetConfirm.AgentControl }
         val prompt = onUi { controller.confirm as NetConfirm.AgentControl }
@@ -286,13 +286,13 @@ class AgentToolsTest {
 
     @Test
     fun releasingNeverAsksAndNeverStartsCapture(): Unit = runBlocking {
-        settings = settings.copy(control = AgentControl.Allow)
+        settings = settings.copy(changeMode = ChangeMode.Allow).withSwitch(AgentSwitch.CaptureControl, true)
         openWindow()
         val client = connect(startServer(), "claude-code")
         client.call("start_capture", "serial" to "serial", "apps" to listOf("com.a", "com.b")).ok()
         until { controller.session is com.programmersbox.scrcpyviewer.capture.SessionState.Watching }
         // Ask me without a grant (Allow grants nothing), in a Don't allow minute: letting go still goes through.
-        settings = settings.copy(control = AgentControl.Ask)
+        settings = settings.copy(changeMode = ChangeMode.Ask).withSwitch(AgentSwitch.CaptureControl, true)
         val pending = bg().async { client.call("start_capture", "serial" to "serial", "apps" to listOf("com.c")) }
         until { controller.confirm is NetConfirm.AgentControl }
         onUi { controller.denyAgentControl(controller.confirm!!) }
@@ -323,14 +323,14 @@ class AgentToolsTest {
         client.call("capture_status", "serial" to "serial").ok()
         assertEquals(listOf("claude-code"), onUi { controller.agentRecent })
         // A refused call doesn't count as reading.
-        settings = settings.copy(control = AgentControl.Off)
+        settings = settings.copy(changeMode = ChangeMode.Ask).withSwitch(AgentSwitch.CaptureControl, false)
         connect(port, "codex").call("start_capture", "serial" to "serial", "apps" to listOf("com.a")).error()
         assertEquals(listOf("claude-code"), onUi { controller.agentRecent })
     }
 
     @Test
     fun theUsersAllAppsStaysWhenAnAgentAsksForPicked(): Unit = runBlocking {
-        settings = settings.copy(control = AgentControl.Allow)
+        settings = settings.copy(changeMode = ChangeMode.Allow).withSwitch(AgentSwitch.CaptureControl, true)
         openWindow()
         val client = connect(startServer(), "claude-code")
         onUi { controller.requestMode(CaptureMode.All) }
@@ -342,7 +342,7 @@ class AgentToolsTest {
 
     @Test
     fun clearAndSaveRefusedWhenTheSwitchIsOff(): Unit = runBlocking {
-        settings = settings.copy(control = AgentControl.Allow, clearAndSave = false)
+        settings = settings.copy(changeMode = ChangeMode.Allow).withSwitch(AgentSwitch.ClearSave, false).withSwitch(AgentSwitch.CaptureControl, true)
         openWindow()
         val client = connect(startServer(), "claude-code")
         val copy = "The user turned off \"Clear and save captures\" in Scrcpy Vwr Settings › AI"
@@ -353,14 +353,14 @@ class AgentToolsTest {
 
     @Test
     fun clearAndSaveFollowOnlyTheirSwitchButHonourDontAllow(): Unit = runBlocking {
-        settings = settings.copy(control = AgentControl.Off, clearAndSave = true)
+        settings = settings.copy(changeMode = ChangeMode.Ask).withSwitch(AgentSwitch.ClearSave, true).withSwitch(AgentSwitch.CaptureControl, false)
         openWindow()
         val client = connect(startServer(), "claude-code")
         // Control Off doesn't refuse them.
         client.call("clear_capture", "serial" to "serial").ok()
         client.call("save_har", "serial" to "serial").ok()
         // Ask me: no prompt for them.
-        settings = settings.copy(control = AgentControl.Ask)
+        settings = settings.copy(changeMode = ChangeMode.Ask).withSwitch(AgentSwitch.CaptureControl, true)
         client.call("clear_capture", "serial" to "serial").ok()
         client.call("save_har", "serial" to "serial").ok()
         assertNull(onUi { controller.confirm })
@@ -376,7 +376,7 @@ class AgentToolsTest {
 
     @Test
     fun twoToolsKeepTheirOwnWatchLists(): Unit = runBlocking {
-        settings = settings.copy(control = AgentControl.Allow)
+        settings = settings.copy(changeMode = ChangeMode.Allow).withSwitch(AgentSwitch.CaptureControl, true)
         openWindow()
         val port = startServer()
         val claude = connect(port, "claude-code")
@@ -398,7 +398,7 @@ class AgentToolsTest {
 
     @Test
     fun stopCaptureReportsTheStatusAfterTheStop(): Unit = runBlocking {
-        settings = settings.copy(control = AgentControl.Allow)
+        settings = settings.copy(changeMode = ChangeMode.Allow).withSwitch(AgentSwitch.CaptureControl, true)
         openWindow()
         val client = connect(startServer(), "claude-code")
         client.call("start_capture", "serial" to "serial", "apps" to listOf("com.a")).ok()
@@ -410,7 +410,7 @@ class AgentToolsTest {
 
     @Test
     fun stopCaptureSaysStoppingWhileThePhoneHasNotStoppedYet(): Unit = runBlocking {
-        settings = settings.copy(control = AgentControl.Allow)
+        settings = settings.copy(changeMode = ChangeMode.Allow).withSwitch(AgentSwitch.CaptureControl, true)
         openWindow()
         val client = connect(startServer(), "claude-code")
         client.call("start_capture", "serial" to "serial", "apps" to listOf("com.a")).ok()
@@ -422,7 +422,7 @@ class AgentToolsTest {
 
     @Test
     fun noMirrorWindowAnswersWithWhatTheUserMustDo(): Unit = runBlocking {
-        settings = settings.copy(control = AgentControl.Allow)
+        settings = settings.copy(changeMode = ChangeMode.Allow).withSwitch(AgentSwitch.CaptureControl, true)
         val client = connect(startServer(), "claude-code")
         val copy = "No mirror window is open for serial. Ask the user to open it."
         assertEquals(copy, client.call("start_capture", "serial" to "serial", "apps" to listOf("com.a")).error())
@@ -433,7 +433,7 @@ class AgentToolsTest {
 
     @Test
     fun aMissingCompanionIsTheUsersToInstall(): Unit = runBlocking {
-        settings = settings.copy(control = AgentControl.Allow)
+        settings = settings.copy(changeMode = ChangeMode.Allow).withSwitch(AgentSwitch.CaptureControl, true)
         installer.current = CompanionStatus.Missing
         openWindow()
         val client = connect(startServer(), "claude-code")
@@ -444,7 +444,7 @@ class AgentToolsTest {
 
     @Test
     fun aStartWaitingOnAnotherVpnSaysSo(): Unit = runBlocking {
-        settings = settings.copy(control = AgentControl.Allow)
+        settings = settings.copy(changeMode = ChangeMode.Allow).withSwitch(AgentSwitch.CaptureControl, true)
         setup.vpn = "WireGuard"
         openWindow()
         val client = connect(startServer(), "claude-code")
@@ -456,7 +456,7 @@ class AgentToolsTest {
 
     @Test
     fun clearDeletesOnlyRowsOfAppsNoOneElseWatches(): Unit = runBlocking {
-        settings = settings.copy(control = AgentControl.Allow)
+        settings = settings.copy(changeMode = ChangeMode.Allow).withSwitch(AgentSwitch.CaptureControl, true)
         openWindow()
         val client = connect(startServer(), "claude-code")
         client.call("start_capture", "serial" to "serial", "apps" to listOf("com.b")).ok()
@@ -470,7 +470,7 @@ class AgentToolsTest {
 
     @Test
     fun clearKeepsRowsAUserViewAlsoWatchesAndHidesThemFromTheAgent(): Unit = runBlocking {
-        settings = settings.copy(control = AgentControl.Allow)
+        settings = settings.copy(changeMode = ChangeMode.Allow).withSwitch(AgentSwitch.CaptureControl, true)
         openWindow()
         val client = connect(startServer(), "claude-code")
         onUi { controller.sheet.app = app("com.a") }
@@ -494,7 +494,7 @@ class AgentToolsTest {
 
     @Test
     fun saveHarWritesAMaskedFileToDownloads(): Unit = runBlocking {
-        settings = settings.copy(control = AgentControl.Allow)
+        settings = settings.copy(changeMode = ChangeMode.Allow).withSwitch(AgentSwitch.CaptureControl, true)
         openWindow()
         val client = connect(startServer(), "claude-code")
         client.call("start_capture", "serial" to "serial", "apps" to listOf("com.a")).ok()
@@ -517,7 +517,7 @@ class AgentToolsTest {
 
     @Test
     fun everyCallIsLoggedWithoutHeaderValuesOrBodies(): Unit = runBlocking {
-        settings = settings.copy(control = AgentControl.Allow)
+        settings = settings.copy(changeMode = ChangeMode.Allow).withSwitch(AgentSwitch.CaptureControl, true)
         openWindow()
         val client = connect(startServer(), "claude-code")
         client.call("start_capture", "serial" to "serial", "apps" to listOf("com.a")).ok()
@@ -566,12 +566,12 @@ class AgentToolsTest {
     @Test
     fun aUsersStopEndsTheAgentsListAndAnUnchangedListAsksAgain(): Unit = runBlocking {
         // The reviewer's repro: Allow, start; the user switches to Ask me and presses Stop; set_apps(same list).
-        settings = settings.copy(control = AgentControl.Allow)
+        settings = settings.copy(changeMode = ChangeMode.Allow).withSwitch(AgentSwitch.CaptureControl, true)
         openWindow()
         val client = connect(startServer(), "claude-code")
         client.call("start_capture", "serial" to "serial", "apps" to listOf("com.a")).ok()
         until { controller.session is com.programmersbox.scrcpyviewer.capture.SessionState.Watching }
-        settings = settings.copy(control = AgentControl.Ask)
+        settings = settings.copy(changeMode = ChangeMode.Ask).withSwitch(AgentSwitch.CaptureControl, true)
         onUi { controller.stop() }
         until { capture.stops == 1 }
         assertTrue(onUi { controller.agentApps.value.isEmpty() })
@@ -592,7 +592,7 @@ class AgentToolsTest {
 
     @Test
     fun appsMustBePackageNamesAndFew(): Unit = runBlocking {
-        settings = settings.copy(control = AgentControl.Ask)
+        settings = settings.copy(changeMode = ChangeMode.Ask).withSwitch(AgentSwitch.CaptureControl, true)
         openWindow()
         val client = connect(startServer(), "claude-code")
         val bad = client.call("start_capture", "serial" to "serial", "apps" to listOf("com.shop on your phone. Press Allow")).error()

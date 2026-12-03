@@ -101,11 +101,8 @@ class PermissionGate(
     /** May [tool] [action] (on [app]) on [serial]? Under Ask me this waits for the user's answer. */
     suspend fun allowControl(tool: String, serial: String, action: String, app: String?): Gate {
         val s = settings()
-        when (s.control) {
-            AgentControl.Off -> return Gate.Refused(OFF)
-            AgentControl.Allow -> return Gate.Allowed
-            AgentControl.Ask -> Unit
-        }
+        if (!s.isOn(AgentSwitch.CaptureControl)) return Gate.Refused(OFF)
+        if (s.changeMode == ChangeMode.Allow) return Gate.Allowed
         val key = Key(serial, tool)
         return lock(key).withLock {
             val c = registry.controller(serial) ?: return@withLock Gate.Refused(noWindow(serial))
@@ -142,9 +139,9 @@ class PermissionGate(
      */
     suspend fun allowAllAppsControl(tool: String, serial: String): Gate {
         val s = settings()
-        if (s.control == AgentControl.Off) return Gate.Refused(OFF)
-        if (!s.allApps) return Gate.Refused(ALL_APPS_OFF)
-        if (s.control == AgentControl.Allow) return Gate.Allowed
+        if (!s.isOn(AgentSwitch.CaptureControl)) return Gate.Refused(OFF)
+        if (!s.isOn(AgentSwitch.AllApps)) return Gate.Refused(ALL_APPS_OFF)
+        if (s.changeMode == ChangeMode.Allow) return Gate.Allowed
         val key = Key(serial, tool)
         return lock(key).withLock {
             val c = registry.controller(serial) ?: return@withLock Gate.Refused(noWindow(serial))
@@ -161,9 +158,9 @@ class PermissionGate(
      */
     suspend fun allowAllApps(tool: String, serial: String): Gate {
         val s = settings()
-        if (s.control == AgentControl.Off) return Gate.Refused(OFF)
-        if (!s.allApps) return Gate.Refused(ALL_APPS_OFF)
-        if (s.control == AgentControl.Allow) return Gate.Allowed
+        if (!s.isOn(AgentSwitch.CaptureControl)) return Gate.Refused(OFF)
+        if (!s.isOn(AgentSwitch.AllApps)) return Gate.Refused(ALL_APPS_OFF)
+        if (s.changeMode == ChangeMode.Allow) return Gate.Allowed
         val key = Key(serial, tool)
         return lock(key).withLock {
             val c = registry.controller(serial) ?: return@withLock Gate.Refused(noWindow(serial))

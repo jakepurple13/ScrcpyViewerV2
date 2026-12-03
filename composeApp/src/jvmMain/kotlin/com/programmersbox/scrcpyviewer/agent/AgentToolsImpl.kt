@@ -374,7 +374,7 @@ class AgentToolsImpl(
                 schema(SERIAL to serialProp), readOnly = false,
             ) {
                 val serial = serial()
-                if (!settings().clearAndSave) return@tool Reply.Refused(CLEAR_OFF)
+                if (!settings().isOn(AgentSwitch.ClearSave)) return@tool Reply.Refused(CLEAR_OFF)
                 gate.blocked(tool, serial)?.let { return@tool Reply.Refused(it.message) }
                 val c = registry.controller(serial) ?: return@tool missing(serial)
                 val r = c.clearAgentRows(tool)
@@ -395,7 +395,7 @@ class AgentToolsImpl(
                 schema(SERIAL to serialProp, *filterProps), readOnly = false,
             ) {
                 val serial = serial()
-                if (!settings().clearAndSave) return@tool Reply.Refused(CLEAR_OFF)
+                if (!settings().isOn(AgentSwitch.ClearSave)) return@tool Reply.Refused(CLEAR_OFF)
                 val filter = filter()
                 gate.blocked(tool, serial)?.let { return@tool Reply.Refused(it.message) }
                 when (val r = captures.harExport(tool, serial, filter, appVersion)) {
@@ -429,7 +429,7 @@ class AgentToolsImpl(
             val message = if (apps.isEmpty()) "You watch no apps on $serial now." else "Watching $names on $serial."
             return control(message, tool, serial, "$serial · " + names.ifEmpty { "no apps" }.take(SUMMARY_CHARS))
         }
-        if (settings().control == AgentControl.Off) return Reply.Refused(PermissionGate.OFF)
+        if (!settings().isOn(AgentSwitch.CaptureControl)) return Reply.Refused(PermissionGate.OFF)
         if (replace && mode == null && apps.isEmpty() && mine.isEmpty()) {
             // Nothing to let go of: no prompt for a no-op (a tool in its Don't allow minute is still refused).
             gate.blocked(tool, serial)?.let { return Reply.Refused(it.message) }

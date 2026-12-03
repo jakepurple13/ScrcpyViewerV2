@@ -120,7 +120,7 @@ class AgentEndToEndTest {
         private val sessionScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         private val registry = CaptureRegistry(uiScope)
         private val key = AccessKey.generate()
-        private var settings = AgentSettings(enabled = true, key = key, control = AgentControl.Allow, hideSecrets = true)
+        private var settings = AgentSettings(enabled = true, key = key, hideSecrets = true, changeMode = ChangeMode.Allow)
         private var server: AgentServer? = null
         private var controller: NetworkController? = null
         private var own: CaptureSession? = null

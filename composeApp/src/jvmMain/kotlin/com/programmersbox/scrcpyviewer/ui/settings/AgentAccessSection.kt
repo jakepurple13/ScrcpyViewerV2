@@ -63,7 +63,9 @@ import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.actions.AiTool
 import com.programmersbox.scrcpyviewer.agent.ActivityEvent
 import com.programmersbox.scrcpyviewer.agent.AgentConfigStatus
-import com.programmersbox.scrcpyviewer.agent.AgentControl
+import com.programmersbox.scrcpyviewer.agent.AgentSwitch
+import com.programmersbox.scrcpyviewer.agent.ChangeMode
+import com.programmersbox.scrcpyviewer.agent.isOn
 import com.programmersbox.scrcpyviewer.agent.AgentLabels
 import com.programmersbox.scrcpyviewer.agent.AgentSession
 import com.programmersbox.scrcpyviewer.agent.BODY_LIMITS_KB
@@ -371,9 +373,9 @@ private fun WhatAgentsCanDo(b: SettingsBindings) {
         },
         control = { size ->
             AdaptiveSegmentedButtons(
-                options = remember { listOf(SegmentOption(AgentControl.Off, "Off"), SegmentOption(AgentControl.Ask, "Ask me"), SegmentOption(AgentControl.Allow, "Allow")) },
-                selected = a.control,
-                onSelect = b.actions.onAgentControl,
+                options = remember { listOf(SegmentOption(ChangeMode.Ask, "Ask me"), SegmentOption(ChangeMode.Allow, "Allow")) },
+                selected = a.changeMode,
+                onSelect = b.actions.onAgentChangeMode,
                 size = size,
                 wholeLabels = true,
             )
@@ -383,11 +385,11 @@ private fun WhatAgentsCanDo(b: SettingsBindings) {
     )
     SwitchRow(
         "Watch every app (All apps)", "Agents may switch a capture to the whole phone. Off: they can only watch apps by name.",
-        a.allApps, b.actions.onAgentAllApps,
+        a.isOn(AgentSwitch.AllApps), { b.actions.onAgentSwitch(AgentSwitch.AllApps, it) },
     )
     SwitchRow(
         "Clear and save captures", "Agents may clear a window's list or save it as a HAR file.",
-        a.clearAndSave, b.actions.onAgentClearAndSave,
+        a.isOn(AgentSwitch.ClearSave), { b.actions.onAgentSwitch(AgentSwitch.ClearSave, it) },
     )
 }
 

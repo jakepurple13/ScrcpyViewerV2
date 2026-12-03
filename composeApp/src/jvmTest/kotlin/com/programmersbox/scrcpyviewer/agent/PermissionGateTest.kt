@@ -68,7 +68,7 @@ class PermissionGateTest {
 
     @Test
     fun offRefusesWithTheSettingsCopy() = runTest {
-        val r = rig(AgentSettings(enabled = true, control = AgentControl.Off, allApps = true))
+        val r = rig(AgentSettings(enabled = true, switches = mapOf("all_apps" to true, "capture_control" to false)))
         assertEquals(Gate.Refused(PermissionGate.OFF), r.gate.allowControl("claude-code", "serial", "start watching", null))
         assertEquals(Gate.Refused(PermissionGate.OFF), r.gate.allowAllApps("claude-code", "serial"))
         assertEquals("The user turned off agent control in Scrcpy Vwr Settings › AI", PermissionGate.OFF)
@@ -77,7 +77,7 @@ class PermissionGateTest {
 
     @Test
     fun allowNeedsNoPrompt() = runTest {
-        val r = rig(AgentSettings(enabled = true, control = AgentControl.Allow))
+        val r = rig(AgentSettings(enabled = true, changeMode = ChangeMode.Allow))
         assertEquals(Gate.Allowed, r.gate.allowControl("claude-code", "serial", "start watching", "com.a"))
         assertNull(r.controller.confirm)
     }
@@ -225,21 +225,21 @@ class PermissionGateTest {
 
     @Test
     fun allAppsNeedsTheWatchEveryAppSwitch() = runTest {
-        val r = rig(AgentSettings(enabled = true, control = AgentControl.Allow, allApps = false))
+        val r = rig(AgentSettings(enabled = true, changeMode = ChangeMode.Allow, switches = mapOf("all_apps" to false)))
         val refused = assertIs<Gate.Refused>(r.gate.allowAllApps("claude-code", "serial"))
         assertTrue("\"Watch every app\"" in refused.message && "Settings › AI" in refused.message, refused.message)
     }
 
     @Test
     fun allAppsUnderAllowNeedsNoClick() = runTest {
-        val r = rig(AgentSettings(enabled = true, control = AgentControl.Allow, allApps = true))
+        val r = rig(AgentSettings(enabled = true, changeMode = ChangeMode.Allow, switches = mapOf("all_apps" to true)))
         assertEquals(Gate.Allowed, r.gate.allowAllApps("claude-code", "serial"))
         assertNull(r.controller.confirm)
     }
 
     @Test
     fun allAppsUnderAskShowsTheWholePhoneConfirm() = runTest {
-        val r = rig(AgentSettings(enabled = true, control = AgentControl.Ask, allApps = true))
+        val r = rig(AgentSettings(enabled = true, changeMode = ChangeMode.Ask, switches = mapOf("all_apps" to true)))
         val call = async { r.gate.allowAllApps("claude-code", "serial") }
         runCurrent()
         val ask = assertIs<NetConfirm.WholePhone>(r.controller.confirm)
@@ -269,7 +269,7 @@ class PermissionGateTest {
 
     @Test
     fun askPlusAllAppsAsksOnceNamingTheWholePhone() = runTest {
-        val r = rig(AgentSettings(enabled = true, control = AgentControl.Ask, allApps = true))
+        val r = rig(AgentSettings(enabled = true, changeMode = ChangeMode.Ask, switches = mapOf("all_apps" to true)))
         val call = async { r.gate.allowAllAppsControl("claude-code", "serial") }
         runCurrent()
         val prompt = assertIs<NetConfirm.AgentControl>(r.controller.confirm)
@@ -298,7 +298,7 @@ class PermissionGateTest {
 
     @Test
     fun escOrAClickOutsideRefusesThisCallOnly() = runTest {
-        val r = rig(AgentSettings(enabled = true, control = AgentControl.Ask, allApps = true))
+        val r = rig(AgentSettings(enabled = true, changeMode = ChangeMode.Ask, switches = mapOf("all_apps" to true)))
         val first = ask(r)
         runCurrent()
         r.controller.escapeConfirm()
@@ -317,7 +317,7 @@ class PermissionGateTest {
 
     @Test
     fun askPlusAllAppsDontAllowRefusesControlForAMinute() = runTest {
-        val r = rig(AgentSettings(enabled = true, control = AgentControl.Ask, allApps = true))
+        val r = rig(AgentSettings(enabled = true, changeMode = ChangeMode.Ask, switches = mapOf("all_apps" to true)))
         val call = async { r.gate.allowAllAppsControl("claude-code", "serial") }
         runCurrent()
         r.controller.dismissConfirm()
@@ -331,12 +331,12 @@ class PermissionGateTest {
 
     @Test
     fun allAppsControlFollowsOffAndTheWatchEveryAppSwitchFirst() = runTest {
-        val r = rig(AgentSettings(enabled = true, control = AgentControl.Off, allApps = true))
+        val r = rig(AgentSettings(enabled = true, switches = mapOf("all_apps" to true, "capture_control" to false)))
         assertEquals(Gate.Refused(PermissionGate.OFF), r.gate.allowAllAppsControl("claude-code", "serial"))
-        r.settings = AgentSettings(enabled = true, control = AgentControl.Ask, allApps = false)
+        r.settings = AgentSettings(enabled = true, changeMode = ChangeMode.Ask, switches = mapOf("all_apps" to false))
         assertEquals(Gate.Refused(PermissionGate.ALL_APPS_OFF), r.gate.allowAllAppsControl("claude-code", "serial"))
         assertNull(r.controller.confirm)
-        r.settings = AgentSettings(enabled = true, control = AgentControl.Allow, allApps = true)
+        r.settings = AgentSettings(enabled = true, changeMode = ChangeMode.Allow, switches = mapOf("all_apps" to true))
         assertEquals(Gate.Allowed, r.gate.allowAllAppsControl("claude-code", "serial"))
         assertNull(r.controller.confirm)
     }

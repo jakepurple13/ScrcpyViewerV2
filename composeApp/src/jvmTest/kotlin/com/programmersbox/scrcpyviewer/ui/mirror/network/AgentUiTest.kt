@@ -152,7 +152,7 @@ class AgentUiTest {
 
     @Test
     fun `asking for All apps names the whole phone and carries its warnings`() = onEdt {
-        val a = Agents(AgentSettings(enabled = true, allApps = true))
+        val a = Agents(AgentSettings(enabled = true, switches = mapOf("all_apps" to true)))
         a.rig.watching()
         try {
             val call = a.rig.scope.async { a.gate!!.allowAllAppsControl(claude, "serial") }
