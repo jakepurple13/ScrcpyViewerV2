@@ -1,6 +1,7 @@
 package com.programmersbox.scrcpyviewer.ui.devices
 
 import com.programmersbox.scrcpyviewer.adb.Device
+import com.programmersbox.scrcpyviewer.adb.DeviceInfo
 import com.programmersbox.scrcpyviewer.adb.DeviceState
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -12,7 +13,33 @@ class DeviceMotionTest {
     private fun device(serial: String, tcp: Boolean = false, state: DeviceState = DeviceState.Device) =
         Device(serial, state, "device", null, null, null, tcp)
 
-    private fun List<DeviceEntry>.summary() = map { "${it.serial}:${if (it.present) "" else "leaving,"}${if (it.arrived) "new" else "old"}" }
+    private fun List<DeviceEntry>.summary() = map { "${it.key}:${if (it.present) "" else "leaving,"}${if (it.arrived) "new" else "old"}" }
+
+    private val info = DeviceInfo("SM-A156U1", "15", 35, "R5CX12GDWPZ")
+    private val usb = Device("R5CX12GDWPZ", DeviceState.Device, "device", null, null, 1, false, info)
+    private val wifi = Device("192.168.1.42:5555", DeviceState.Device, "device", null, null, 2, true, info)
+
+    @Test
+    fun `pulling the cable keeps the same entry`() {
+        val first = nextDeviceEntries(null, listOf(usb, wifi), animateArrivals = false)
+        val next = nextDeviceEntries(first, listOf(wifi), animateArrivals = true)
+        assertEquals(listOf("R5CX12GDWPZ:old"), next.summary())
+        assertEquals(wifi, next.single().device)
+    }
+
+    @Test
+    fun `wifi info arriving merges with a fold-up exit`() {
+        val first = nextDeviceEntries(null, listOf(usb, wifi.copy(info = null)), animateArrivals = false)
+        val next = nextDeviceEntries(first, listOf(usb, wifi), animateArrivals = true)
+        assertEquals(listOf("R5CX12GDWPZ:old", "192.168.1.42:5555:leaving,old"), next.summary())
+        assertTrue(next[1].merged)
+        assertFalse(next[0].merged)
+    }
+
+    @Test
+    fun `a phone on both links counts once`() {
+        assertEquals("1 ready", deviceSummary(listOf(usb, wifi)))
+    }
 
     @Test
     fun `first load shows every device without arrival motion`() {

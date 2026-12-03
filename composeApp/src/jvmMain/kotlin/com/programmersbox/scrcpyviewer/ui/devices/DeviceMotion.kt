@@ -92,8 +92,18 @@ internal const val INITIAL_LOAD_GRACE_MILLIS = 600L
  * One row of the device list. [present] is false while a disconnected device plays its exit; [arrived] is true for
  * a device that connected after the first load, so its row slides in and glows.
  */
-internal data class DeviceEntry(val device: Device, val present: Boolean, val arrived: Boolean) {
-    val serial: String get() = device.serial
+internal data class DeviceEntry(
+    val link: LinkedDevice,
+    val present: Boolean,
+    val arrived: Boolean,
+    /** True while a row leaves because its device joined another phone's row (Wi-Fi info arrived): it folds up. */
+    val merged: Boolean = false,
+) {
+    /** The row's identity: its phone's key, the same while the cable comes and goes. */
+    val key: String get() = link.key
+
+    /** The link the row shows and acts on (USB first). */
+    val device: Device get() = link.primary
 }
 
 /**
@@ -104,26 +114,29 @@ internal data class DeviceEntry(val device: Device, val present: Boolean, val ar
  * on the first load nothing is.
  */
 internal fun nextDeviceEntries(previous: List<DeviceEntry>?, devices: List<Device>, animateArrivals: Boolean): List<DeviceEntry> {
-    if (previous == null) return devices.map { DeviceEntry(it, present = true, arrived = false) }
-    val old = previous.associateBy { it.serial }
-    val result = devices.mapTo(ArrayList()) { device ->
-        val before = old[device.serial]
-        DeviceEntry(device, present = true, arrived = before?.arrived ?: animateArrivals)
+    val links = linkDevices(devices)
+    if (previous == null) return links.map { DeviceEntry(it, present = true, arrived = false) }
+    val old = previous.associateBy { it.key }
+    val result = links.mapTo(ArrayList()) { link ->
+        val before = old[link.key]
+        DeviceEntry(link, present = true, arrived = before?.arrived ?: animateArrivals)
     }
     // Put each departed row back after the nearest row that preceded it before, so it leaves from where it was.
-    val current = devices.mapTo(HashSet()) { it.serial }
+    val current = links.mapTo(HashSet()) { it.key }
+    val listed = devices.mapTo(HashSet()) { it.serial }
     previous.forEachIndexed { index, entry ->
-        if (entry.serial in current) return@forEachIndexed
-        val anchor = (index - 1 downTo 0).map { previous[it].serial }.firstOrNull { s -> result.any { it.serial == s } }
-        val at = if (anchor == null) 0 else result.indexOfFirst { it.serial == anchor } + 1
-        result.add(at, entry.copy(present = false))
+        if (entry.key in current) return@forEachIndexed
+        val anchor = (index - 1 downTo 0).map { previous[it].key }.firstOrNull { k -> result.any { it.key == k } }
+        val at = if (anchor == null) 0 else result.indexOfFirst { it.key == anchor } + 1
+        // Every serial still listed: the row's device joined another phone's row (it folds in) rather than leaving adb.
+        result.add(at, entry.copy(present = false, merged = entry.link.serials.all { it in listed }))
     }
     return result
 }
 
-/** [entries] without [serial] once its exit has finished, unless it came back meanwhile. */
-internal fun dropDeparted(entries: List<DeviceEntry>, serial: String): List<DeviceEntry> =
-    entries.filterNot { it.serial == serial && !it.present }
+/** [entries] without the row [key] once its exit has finished, unless it came back meanwhile. */
+internal fun dropDeparted(entries: List<DeviceEntry>, key: String): List<DeviceEntry> =
+    entries.filterNot { it.key == key && !it.present }
 
 /**
  * The device list's rows for [devices], with departed devices kept until their exit ends. While adb is not
@@ -168,8 +181,8 @@ internal class DeviceEntriesState {
         current = next
     }
 
-    fun exited(serial: String) {
-        val next = dropDeparted(current, serial)
+    fun exited(key: String) {
+        val next = dropDeparted(current, key)
         if (next.size == current.size) return
         loaded = next
         current = next
@@ -183,7 +196,7 @@ internal class DeviceEntriesState {
  */
 @Composable
 internal fun AnimatedDeviceItem(entry: DeviceEntry, onExited: (String) -> Unit, content: @Composable (glow: Boolean) -> Unit) {
-    key(entry.serial) {
+    key(entry.key) {
         val visible = remember { MutableTransitionState(!entry.arrived) }
         visible.targetState = entry.present
         val slide = with(LocalDensity.current) { 16.dp.roundToPx() }
@@ -192,16 +205,22 @@ internal fun AnimatedDeviceItem(entry: DeviceEntry, onExited: (String) -> Unit, 
             enter = slideInHorizontally(tween(DEVICE_ARRIVE_MILLIS, easing = EmphasizedDecelerate)) { -slide } +
                 expandVertically(layoutSpring(), expandFrom = Alignment.Top) +
                 fadeIn(tween(DEVICE_ARRIVE_MILLIS, easing = EmphasizedDecelerate)),
-            exit = slideOutHorizontally(tween(DEVICE_LEAVE_MILLIS, easing = EmphasizedAccelerate)) { slide } +
+            // A row whose device joined another phone's row folds up into it; a device that left slides out.
+            exit = if (entry.merged) {
                 fadeOut(tween(DEVICE_LEAVE_MILLIS, easing = EmphasizedAccelerate)) +
-                shrinkVertically(layoutSpring(), shrinkTowards = Alignment.Top),
+                    shrinkVertically(layoutSpring(), shrinkTowards = Alignment.Top)
+            } else {
+                slideOutHorizontally(tween(DEVICE_LEAVE_MILLIS, easing = EmphasizedAccelerate)) { slide } +
+                    fadeOut(tween(DEVICE_LEAVE_MILLIS, easing = EmphasizedAccelerate)) +
+                    shrinkVertically(layoutSpring(), shrinkTowards = Alignment.Top)
+            },
         ) {
             content(entry.arrived)
         }
         if (!entry.present) {
             LaunchedEffect(visible) {
                 snapshotFlow { visible.isIdle && !visible.currentState }.first { it }
-                onExited(entry.serial)
+                onExited(entry.key)
             }
         }
     }

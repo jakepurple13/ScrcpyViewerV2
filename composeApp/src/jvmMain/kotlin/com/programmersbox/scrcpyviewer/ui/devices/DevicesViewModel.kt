@@ -408,8 +408,12 @@ class DevicesViewModel(
 fun isOnWifi(device: Device, devices: List<Device>): Boolean =
     !device.isTcp && linkOf(device.serial, devices)?.both == true
 
-/** "2 ready · 1 needs attention", with the second part left out when every device is ready. */
-fun deviceSummary(devices: List<Device>): String {
+/**
+ * "2 ready · 1 needs attention", with the second part left out when every device is ready. A phone on USB and Wi-Fi
+ * counts once, by its primary link.
+ */
+fun deviceSummary(all: List<Device>): String {
+    val devices = linkDevices(all).map { it.primary }
     if (devices.isEmpty()) return "No devices"
     val ready = devices.count { it.state == DeviceState.Device }
     val attention = devices.size - ready
