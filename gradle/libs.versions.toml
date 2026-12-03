@@ -30,7 +30,7 @@ wire = "5.5.1"
 # The local MCP server for AI agents (agent/AgentServer.kt). 0.x: pinned; its Ktor resolves to ours (3.6.1).
 mcp-kotlin-sdk = "0.16.0"
 
-# The :companion Android app (Scrcpy Vwr Capture).
+# The :companion Android app (Scrcpy Vwr Companion).
 agp = "9.5.3"
 activity-compose = "1.13.0"
 compose-bom = "2026.11.01"
@@ -38,8 +38,10 @@ bouncycastle = "1.80"
 
 [libraries]
 iroh = { module = "computer.iroh:iroh", version.ref = "iroh" }
+iroh-android = { module = "computer.iroh:iroh-android", version.ref = "iroh" }
 bouncycastle-prov = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bouncycastle" }
 kotlinx-coroutines-swing = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-swing", version.ref = "coroutines" }
+kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
@@ -82,6 +84,7 @@ kotlin-test-junit = { module = "org.jetbrains.kotlin:kotlin-test-junit", version
 
 [plugins]
 androidApplication = { id = "com.android.application", version.ref = "agp" }
+androidLibrary = { id = "com.android.library", version.ref = "agp" }
 kotlinJvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlinMultiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
 kotlinSerialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }

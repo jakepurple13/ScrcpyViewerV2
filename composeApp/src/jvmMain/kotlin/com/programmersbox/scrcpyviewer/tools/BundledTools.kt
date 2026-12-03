@@ -37,7 +37,7 @@ class BundledTools(
     val serverJar: Path
         get() = find("scrcpy-server")
 
-    /** The Scrcpy Vwr Capture companion APK (built by `:composeApp:copyCompanionApk`). */
+    /** The Scrcpy Vwr Companion companion APK (built by `:composeApp:copyCompanionApk`). */
     val companionApk: Path
         get() = find("scrcpy-vwr-capture.apk")
 

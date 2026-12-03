@@ -531,7 +531,7 @@ class AgentServer(
         val INSTRUCTIONS = """
             Scrcpy Vwr mirrors Android phones on this computer and captures their network traffic (HTTP, websockets,
             MQTT, DNS, raw TCP/UDP). Start with list_devices. Capture needs the phone's mirror window open in
-            Scrcpy Vwr and its companion app (Scrcpy Vwr Capture) installed; if either is missing, tell the user what
+            Scrcpy Vwr and its companion app (Scrcpy Vwr Companion) installed; if either is missing, tell the user what
             to do. Never install, update or uninstall the companion yourself (no adb install): ask the user to press
             Install or Update in the mirror window's Network tab.
             Read tools (capture_status, apps_seen, list_requests, get_request, wait_for_request, export_curl,

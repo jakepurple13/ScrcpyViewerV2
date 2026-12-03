@@ -192,7 +192,7 @@ Typical flows:
 Rules:
 
 - Capture needs the phone's mirror window open in Scrcpy Vwr. If it is closed, ask the user to open it.
-- Never install, update or uninstall the companion app (Scrcpy Vwr Capture) yourself, and never ask the user to
+- Never install, update or uninstall the companion app (Scrcpy Vwr Companion) yourself, and never ask the user to
   install it from you: when a tool says it is missing or old, tell the user to press **Install** or **Update** in
   the mirror window's **Network** tab.
 - Control tools follow the user's choice in **Settings › AI**: **Off** refuses them (tell the user; don't

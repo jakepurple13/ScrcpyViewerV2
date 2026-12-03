@@ -93,7 +93,7 @@ room, so the mirrored image keeps its size. Drag the sheet's edge to resize it. 
   Every connection the app opens goes through your computer while you watch, so nothing is missed: web requests
   (HTTP and HTTPS) with their URL, status, timing, headers and body, WebSocket messages both ways, MQTT messages,
   DNS lookups, and any other connection as raw bytes.
-  - **Set up once:** the tab needs a small companion app, **Scrcpy Vwr Capture**, on the device. Press **Install**
+  - **Set up once:** the tab needs a small companion app, **Scrcpy Vwr Companion**, on the device. Press **Install**
     to put it there. Nothing installs on its own: not when you open the tab, and not when you press **Start
     watching**.
   - **Watch an app:** pick it, then press **Start watching**. The list has every installed package, not only the
@@ -238,7 +238,7 @@ the running app.
 - **Troubleshooting:**
   - "Port 47321 is in use by another app": pick another port, or turn on **Use a free port if this one is taken**.
   - The agent says to open the mirror window: capture runs in a phone's mirror window, so open it first.
-  - The agent asks you to install the companion: agents never install, update or remove **Scrcpy Vwr Capture**.
+  - The agent asks you to install the companion: agents never install, update or remove **Scrcpy Vwr Companion**.
     Press **Install** (or **Update**) in the mirror window's Network tab yourself.
   - A tool shows **Update**, or can't connect after **New key**: press **Update** (or **Add to an AI tool…** again),
     then restart the tool.
@@ -505,8 +505,10 @@ composeApp/src/jvmMain/kotlin/com/programmersbox/scrcpyviewer/
 Beside it, outside `composeApp/`:
 
 ```
-companion/         the "Scrcpy Vwr Capture" Android app that captures a device's traffic (built into the app bundle)
+companion/         the "Scrcpy Vwr Companion" Android app: its screens (built into the app bundle)
+companion-core/    the companion's services: traffic capture, the native tunnel, and remote access
 capture-protocol/  the messages and version numbers the app and the companion share
+remote-protocol/   remote access: iroh links, control messages, pairing codes and USB setup
 ```
 
 ## Data location

@@ -141,5 +141,6 @@ internal fun readJsonLine(input: InputStream): String? {
         if (buf.size() >= MAX_REMOTE_CONTROL_LINE) throw IOException("control line too long")
         buf.write(b)
     }
-    return buf.toString(Charsets.UTF_8)
+    // Not buf.toString(Charset): that is Java 10 API, missing on Android before API 33 (the companion runs this).
+    return String(buf.toByteArray(), Charsets.UTF_8)
 }

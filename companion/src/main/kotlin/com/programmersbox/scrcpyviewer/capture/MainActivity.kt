@@ -148,6 +148,6 @@ private fun AppBar() {
             Image(painterResource(R.drawable.ic_launcher_background), null, Modifier.matchParentSize())
             Image(painterResource(R.drawable.ic_launcher_foreground), null, Modifier.requiredSize(45.dp))
         }
-        Text("Scrcpy Vwr Capture", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Text("Scrcpy Vwr Companion", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
     }
 }

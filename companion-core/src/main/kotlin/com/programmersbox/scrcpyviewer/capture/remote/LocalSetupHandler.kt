@@ -1,0 +1,37 @@
+package com.programmersbox.scrcpyviewer.capture.remote
+
+import com.programmersbox.scrcpyviewer.remote.LocalSetup
+import com.programmersbox.scrcpyviewer.remote.PeerId
+import com.programmersbox.scrcpyviewer.remote.RemoteControl
+
+/** Answers one setup request from the desktop over the cable (spec 5.3 step 2). */
+class LocalSetupHandler(
+    private val deviceId: PeerId,
+    private val linked: LinkedComputers,
+    private val prefs: RemotePrefs,
+    private val hello: () -> RemoteControl.Hello,
+    /** The nonce from the last START intent (LocalSetup's doc); empty when none came. */
+    private val nonce: () -> String,
+    private val onEnable: () -> Unit,
+    private val onDisable: () -> Unit,
+) {
+    fun handle(m: LocalSetup): LocalSetup = when (m) {
+        is LocalSetup.UsbLink -> {
+            linked.add(m.desktopId, m.desktop.name, LinkVia.Usb)
+            prefs.enabled = true
+            onEnable()
+            LocalSetup.UsbLinked(hello(), deviceId, nonce())
+        }
+        LocalSetup.Disable -> {
+            prefs.enabled = false
+            onDisable()
+            LocalSetup.Done(true)
+        }
+        is LocalSetup.Forget -> {
+            linked.remove(m.desktopId)
+            LocalSetup.Done(true)
+        }
+        LocalSetup.Status -> LocalSetup.StatusReply(prefs.enabled, deviceId, linked.all.value.map { it.id }, nonce())
+        is LocalSetup.UsbLinked, is LocalSetup.StatusReply, is LocalSetup.Done -> LocalSetup.Done(false, "not a request")
+    }
+}
