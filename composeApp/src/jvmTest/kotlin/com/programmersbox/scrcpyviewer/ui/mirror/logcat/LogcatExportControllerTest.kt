@@ -138,6 +138,46 @@ class LogcatExportControllerTest {
     }
 
     @Test
+    fun `share export calls onDone with the file`() = runTest {
+        val e = env()
+        feed(e, 3)
+        val target = dir.resolve("share.txt")
+        val done = mutableListOf<Path>()
+        e.controller.export(ExportFormat.Text, { _, _ -> target }, share = true, onDone = { done.add(it) })
+        advanceTimeBy(500)
+        runCurrent()
+        assertEquals(listOf(target), done)
+        assertEquals(LogcatExport.Done(target, 3, shared = true), e.controller.export)
+        val rows = e.controller.items.filterIsInstance<LogcatItem.Line>().map { ExportRow(it.entry, it.process) }
+        assertEquals(StringBuilder().also { writeThreadtime(it, rows) {} }.toString(), target.readText())
+    }
+
+    @Test
+    fun `plain export is not shared and still calls onDone`() = runTest {
+        val e = env()
+        feed(e, 1)
+        val target = dir.resolve("plain.txt")
+        val done = mutableListOf<Path>()
+        e.controller.export(ExportFormat.Text, { _, _ -> target }, share = false, onDone = { done.add(it) })
+        advanceTimeBy(500)
+        runCurrent()
+        assertEquals(LogcatExport.Done(target, 1), e.controller.export)
+        assertEquals(listOf(target), done)
+    }
+
+    @Test
+    fun `canceled share export does not call onDone`() = runTest {
+        val e = env()
+        feed(e, 2)
+        var called = false
+        e.controller.export(ExportFormat.Text, { _, _ -> null }, share = true, onDone = { called = true })
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(LogcatExport.Idle, e.controller.export)
+        assertTrue(!called)
+    }
+
+    @Test
     fun `picker cancel stays idle`() = runTest {
         val e = env()
         feed(e, 2)

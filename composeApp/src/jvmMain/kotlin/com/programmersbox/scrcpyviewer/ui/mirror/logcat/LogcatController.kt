@@ -80,8 +80,8 @@ sealed interface LogcatExport {
     /** Writing [done] of [total] lines. */
     data class Running(val format: ExportFormat, val done: Int, val total: Int) : LogcatExport
 
-    /** Finished: [lines] lines are in the file at [path]. */
-    data class Done(val path: Path, val lines: Int) : LogcatExport
+    /** Finished: [lines] lines are in the file at [path]; [shared] when it is a temp file made to share, not a save. */
+    data class Done(val path: Path, val lines: Int, val shared: Boolean = false) : LogcatExport
 
     data object Canceled : LogcatExport
 }
@@ -402,9 +402,16 @@ class LogcatController(
      * Exports every line in [items] (the filter never limits it) as [format]. The lines are those at this call;
      * later ones aren't in it. [pick] asks for the target file (null = canceled, nothing happens). The file is
      * written beside the target as `.part` and moved over it when complete. Does nothing unless idle with lines
-     * and no other export is asking for its file.
+     * and no other export is asking for its file. A finished export is [share]d when it was made to be shared (the
+     * result then reads "Ready to share"); [onDone] gets the target on the main thread once it is in place, never on
+     * cancel or failure.
      */
-    fun export(format: ExportFormat, pick: suspend (suggestedName: String, extension: String) -> Path?) {
+    fun export(
+        format: ExportFormat,
+        pick: suspend (suggestedName: String, extension: String) -> Path?,
+        share: Boolean,
+        onDone: (Path) -> Unit = {},
+    ) {
         if (export !is LogcatExport.Idle || exportJob?.isActive == true || totalLines == 0) return
         val rows = items.filterIsInstance<LogcatItem.Line>().map { ExportRow(it.entry, it.process) }
         val filter = query
@@ -456,9 +463,14 @@ class LogcatController(
                 exportMoving = false
             }
             exportPart = null
-            showExportResult(LogcatExport.Done(target, rows.size), EXPORT_DONE_MILLIS)
+            showExportResult(LogcatExport.Done(target, rows.size, shared = share), EXPORT_DONE_MILLIS)
+            onDone(target)
         }
     }
+
+    /** A plain save: [export] with the picker last, so a trailing lambda is the picker. */
+    fun export(format: ExportFormat, pick: suspend (suggestedName: String, extension: String) -> Path?) =
+        export(format, pick, share = false)
 
     /**
      * Stops a running export, removes its `.part` file and leaves any existing target as it was. Does nothing once

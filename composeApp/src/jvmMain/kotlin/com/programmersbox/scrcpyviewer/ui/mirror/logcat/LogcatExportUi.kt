@@ -39,11 +39,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -77,6 +79,10 @@ import com.programmersbox.scrcpyviewer.logcat.LogLevel
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedAccelerate
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
 import com.programmersbox.scrcpyviewer.ui.common.OpenPlatform
+import com.programmersbox.scrcpyviewer.ui.common.ShareFiles
+import com.programmersbox.scrcpyviewer.ui.common.mimeFor
+import com.programmersbox.scrcpyviewer.ui.common.rememberShareAnchor
+import com.programmersbox.scrcpyviewer.ui.common.rememberShareLauncher
 import com.programmersbox.scrcpyviewer.ui.common.nativeFileDialogs
 import com.programmersbox.scrcpyviewer.ui.common.onPickerThread
 import com.programmersbox.scrcpyviewer.ui.common.revealInFolder
@@ -97,13 +103,13 @@ fun defaultExportPick(onUnavailable: (String) -> Unit): suspend (String, String)
 }
 
 /**
- * The status bar's text for [state]: `Exporting 4,120 of 12,340 lines…`, `Saved <file name>`, `Export canceled ·
+ * The status bar's text for [state]: `Exporting 4,120 of 12,340 lines…`, `Saved <file name>` (`Ready to share <file name>` for a share), `Export canceled ·
  * partial file removed`; null while idle (the line counts show).
  */
 internal fun exportStatusText(state: LogcatExport): String? = when (state) {
     LogcatExport.Idle -> null
     is LogcatExport.Running -> "Exporting %,d of %,d lines…".format(state.done, state.total)
-    is LogcatExport.Done -> "Saved ${state.path.fileName}"
+    is LogcatExport.Done -> if (state.shared) "Ready to share ${state.path.fileName}" else "Saved ${state.path.fileName}"
     LogcatExport.Canceled -> "Export canceled · partial file removed"
 }
 
@@ -148,6 +154,8 @@ internal fun LogcatExportButton(controller: LogcatController, motion: Boolean, p
     // Only whether there are lines, so a new batch every 50 ms doesn't recompose the button.
     val hasLines by remember(controller) { derivedStateOf { controller.totalLines > 0 } }
     var menu by remember { mutableStateOf(false) }
+    val launcher = rememberShareLauncher(controller::toast)
+    val shareAnchor = rememberShareAnchor()
     val source = remember { MutableInteractionSource() }
     val hovered by source.collectIsHoveredAsState()
     val focused by source.collectIsFocusedAsState()
@@ -205,7 +213,7 @@ internal fun LogcatExportButton(controller: LogcatController, motion: Boolean, p
         },
     ) {
         Box(
-            Modifier.size(36.dp).clip(ExportShape).background(container).hoverable(source)
+            Modifier.size(36.dp).then(shareAnchor.modifier).clip(ExportShape).background(container).hoverable(source)
                 .clickable(source, LocalIndication.current, enabled = running || hasLines, role = Role.Button) {
                     when (controller.export) {
                         is LogcatExport.Running -> controller.cancelExport()
@@ -272,10 +280,26 @@ internal fun LogcatExportButton(controller: LogcatController, motion: Boolean, p
                 modifier = Modifier.width(MenuWidth),
                 offset = DpOffset(36.dp - MenuWidth, 4.dp),
             ) {
-                ExportMenu(controller.totalLines, controller.query, motion) { format ->
-                    menu = false
-                    controller.export(format, pick)
-                }
+                ExportMenu(
+                    controller.totalLines, controller.query, motion,
+                    onPick = { format ->
+                        menu = false
+                        controller.export(format, pick)
+                    },
+                    onShare = if (launcher.supported) {
+                        { format ->
+                            menu = false
+                            controller.export(
+                                format,
+                                { name, ext -> ShareFiles.newFile("$name.$ext") },
+                                share = true,
+                                onDone = { path -> launcher.share(shareAnchor) { file(path.toString(), mimeFor(path)) } },
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                )
             }
         }
     }
@@ -283,10 +307,17 @@ internal fun LogcatExportButton(controller: LogcatController, motion: Boolean, p
 
 /**
  * The menu's content: `Export N lines · all in memory`, then Android Studio (with the filter it saves, in a chip) and
- * Plain text. Each part fades and rises 4 dp, 30 / 70 / 110 ms after opening.
+ * Plain text. A row click saves ([onPick]); with [onShare], each row also has a trailing share icon ([ShareIcon]).
+ * Each part fades and rises 4 dp, 30 / 70 / 110 ms after opening.
  */
 @Composable
-private fun ExportMenu(lines: Int, filter: String, motion: Boolean, onPick: (ExportFormat) -> Unit) {
+private fun ExportMenu(
+    lines: Int,
+    filter: String,
+    motion: Boolean,
+    onPick: (ExportFormat) -> Unit,
+    onShare: ((ExportFormat) -> Unit)?,
+) {
     val scheme = MaterialTheme.colorScheme
     val small = MaterialTheme.typography.bodySmall
     Staggered(30, motion) {
@@ -316,13 +347,27 @@ private fun ExportMenu(lines: Int, filter: String, motion: Boolean, onPick: (Exp
                 }
             },
             onClick = { onPick(ExportFormat.Studio) },
+            trailingIcon = onShare?.let { share -> { ShareIcon(ExportFormat.Studio, motion, share) } },
         )
     }
     Staggered(110, motion) {
         DropdownMenuItem(
             text = { ExportItemText(ExportFormat.Text.label, "threadtime lines, same as adb logcat", "No filter saved") },
             onClick = { onPick(ExportFormat.Text) },
+            trailingIcon = onShare?.let { share -> { ShareIcon(ExportFormat.Text, motion, share) } },
         )
+    }
+}
+
+/** The row's share icon: 0.6 alpha, 1 while it is hovered or focused (150 ms; at once without [motion]). */
+@Composable
+private fun ShareIcon(format: ExportFormat, motion: Boolean, onShare: (ExportFormat) -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val hovered by source.collectIsHoveredAsState()
+    val focused by source.collectIsFocusedAsState()
+    val alpha by animateFloatAsState(if (hovered || focused) 1f else 0.6f, if (motion) tween(150) else snap())
+    IconButton(onClick = { onShare(format) }, Modifier.size(32.dp).hoverable(source), interactionSource = source) {
+        Icon(Icons.Filled.Share, "Share .${format.extension}", Modifier.size(18.dp).graphicsLayer { this.alpha = alpha })
     }
 }
 
@@ -384,7 +429,7 @@ internal fun LogcatExportToast(
 ) {
     val scheme = MaterialTheme.colorScheme
     val state = controller.export
-    val shown = state is LogcatExport.Done || state is LogcatExport.Canceled
+    val shown = (state is LogcatExport.Done && !state.shared) || state is LogcatExport.Canceled
     // What it shows, kept while it goes.
     val held = remember { arrayOfNulls<LogcatExport>(1) }
     if (shown) held[0] = state
