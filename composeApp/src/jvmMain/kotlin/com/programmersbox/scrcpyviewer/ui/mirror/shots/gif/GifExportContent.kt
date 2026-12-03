@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.mirror.shots.gif
 
+import com.programmersbox.scrcpyviewer.ui.common.shareBusyFade
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
@@ -114,6 +115,13 @@ import com.programmersbox.scrcpyviewer.media.RecordingInfo
 import com.programmersbox.scrcpyviewer.media.decodePng
 import com.programmersbox.scrcpyviewer.media.estimateBytes
 import com.programmersbox.scrcpyviewer.media.gifHeight
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.FilledTonalIconButton
+import com.programmersbox.scrcpyviewer.ui.mirror.shots.Tip
+import com.programmersbox.scrcpyviewer.ui.common.ShareAnchorRef
+import com.programmersbox.scrcpyviewer.ui.common.ShareLauncher
+import com.programmersbox.scrcpyviewer.ui.common.rememberShareAnchor
+import com.programmersbox.scrcpyviewer.ui.common.rememberShareLauncher
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
@@ -452,6 +460,8 @@ fun GifExportContent(
     val scope = rememberCoroutineScope()
     val currentExport by rememberUpdatedState(export)
     val currentSay by rememberUpdatedState(say)
+    val launcher = rememberShareLauncher(say)
+    val shareAnchor = rememberShareAnchor()
     val video = state.video
 
     // The film strip: decoded once, closed with the window.
@@ -587,7 +597,7 @@ fun GifExportContent(
                     }
                     Estimate(state, motion)
                     ProgressRow(state, motion)
-                    DoneRow(state.done.takeIf { !state.exporting }, motion, okColor, okBackground)
+                    DoneRow(state.done.takeIf { !state.exporting }, motion, okColor, okBackground, launcher, shareAnchor, active)
                 }
                 Spacer(Modifier.height(12.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -930,7 +940,15 @@ private fun ProgressRow(state: GifExportState, motion: Boolean) {
 
 /** Done: a green row with a check that pops and draws, the file's name and "4.1 MB · 480 × 1040 · 9.0 s". */
 @Composable
-private fun DoneRow(done: GifDone?, motion: Boolean, ok: Color, okBackground: Color) {
+private fun DoneRow(
+    done: GifDone?,
+    motion: Boolean,
+    ok: Color,
+    okBackground: Color,
+    launcher: ShareLauncher,
+    shareAnchor: ShareAnchorRef,
+    active: Boolean,
+) {
     val last = remember { arrayOfNulls<GifDone>(1) }
     done?.let { last[0] = it }
     AnimatedVisibility(
@@ -962,6 +980,18 @@ private fun DoneRow(done: GifDone?, motion: Boolean, ok: Color, okBackground: Co
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(d.line, style = MaterialTheme.typography.bodySmall, color = ok)
+            }
+            // Comes and goes with this row (its enter and exit above).
+            if (launcher.supported) {
+                Tip("Share") {
+                    FilledTonalIconButton(
+                        onClick = { if (active) launcher.share(shareAnchor) { file(d.file.toString(), "image/gif") } },
+                        enabled = !launcher.busy,
+                        modifier = Modifier.size(36.dp).then(shareAnchor.modifier),
+                    ) {
+                        Icon(Icons.Filled.Share, contentDescription = "Share", Modifier.size(20.dp).shareBusyFade(launcher.busy))
+                    }
+                }
             }
         }
     }

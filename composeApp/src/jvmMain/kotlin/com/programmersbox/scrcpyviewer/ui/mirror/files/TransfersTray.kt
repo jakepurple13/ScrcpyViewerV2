@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -333,6 +334,7 @@ private suspend fun awaitFrames(millis: Long) {
 
 private fun directionIcon(job: TransferJob): ImageVector = when {
     job.request.opensAfter -> Icons.AutoMirrored.Filled.OpenInNew
+    job.request.sharesAfter -> Icons.Filled.Share
     job.request.kind == TransferKind.Push -> Icons.Filled.FileUpload
     job.request.kind == TransferKind.Pull -> Icons.Filled.FileDownload
     else -> Icons.Filled.Android
@@ -343,6 +345,7 @@ internal fun destinationLabel(job: TransferJob, pushTarget: String, downloads: P
     val r = job.request
     return when {
         r.opensAfter -> "Opening"
+        r.sharesAfter -> "Preparing to share"
         r.kind == TransferKind.Push -> "To " + folderLabel(r.deviceDir ?: pushTarget)
         r.kind == TransferKind.Pull -> "To " + if (r.path == downloads) "Downloads" else (r.path.fileName?.toString() ?: r.path.toString())
         else -> "Installing"

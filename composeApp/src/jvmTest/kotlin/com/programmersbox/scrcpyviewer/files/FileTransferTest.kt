@@ -610,6 +610,24 @@ class FileTransferTest {
     }
 
     @Test
+    fun `share-after pulls into its own share folder and keeps the file name`() = runBlocking<Unit> {
+        val adb = FakeAdb { args -> java.nio.file.Files.writeString(Paths.get(args.last()), "pdf"); ProcessResult(0, "", "") }
+        val q = queue(adb)
+        val request = TransferRequest(tmp.resolve("unused"), TransferKind.Pull, deviceDir = "/sdcard/Download", deviceName = "a.pdf", sharesAfter = true)
+        val ids = q.enqueue(listOf(request, request.copy(deviceName = "b.pdf")))
+        val jobs = ids.map { id -> q.awaitJob(id) { it.state == JobState.Done } }
+        val share = tmp.resolve("scrcpy-vwr").resolve("SER").resolve("share")
+        val a = checkNotNull(jobs[0].hostResult)
+        val b = checkNotNull(jobs[1].hostResult)
+        assertEquals("a.pdf", a.fileName.toString())
+        assertEquals("b.pdf", b.fileName.toString())
+        assertEquals(share, a.parent.parent)
+        assertEquals(share, b.parent.parent)
+        assertTrue(a.parent != b.parent, "a folder per pull")
+        assertTrue(java.nio.file.Files.exists(a) && java.nio.file.Files.exists(b))
+    }
+
+    @Test
     fun `a drag-out pull goes into its drag folder and reports nothing`() = runBlocking<Unit> {
         val drag = java.nio.file.Files.createDirectories(tmp.resolve("drag"))
         val adb = FakeAdb { args -> java.nio.file.Files.writeString(Paths.get(args.last()), "data"); ProcessResult(0, "", "") }

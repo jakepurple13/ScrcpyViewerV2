@@ -87,6 +87,8 @@ import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import com.programmersbox.scrcpyviewer.ui.common.AdaptiveListDetail
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
 import com.programmersbox.scrcpyviewer.ui.common.ListDetailPanes
+import com.programmersbox.scrcpyviewer.ui.common.ShareFiles
+import com.programmersbox.scrcpyviewer.ui.common.rememberShareLauncher
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.common.nativeFileDialogs
 import com.programmersbox.scrcpyviewer.ui.common.onPickerThread
@@ -539,13 +541,28 @@ fun NetworkPanel(
         }
         Unit
     }
-    val actions = remember(clipboard, view) {
+    val launcher = rememberShareLauncher(::say)
+    val actions = remember(clipboard, view, launcher) {
         DetailActions(
             copy = { text, done ->
                 scope.launch { clipboard.setClipEntry(ClipEntry(StringSelection(text))) }
                 say(done)
             },
             saveHar = saveHar,
+            shareText = if (launcher.supported) { title, body -> launcher.share { this.title = title; text(body) } } else null,
+            shareHar = if (launcher.supported) {
+                {
+                    // The snapshot is taken here, on the UI thread; only the file write moves to IO.
+                    val rows = view.appRows
+                    val name = harFileName(view.app, LocalDate.now())
+                    launcher.share {
+                        val path = withContext(Dispatchers.IO) {
+                            ShareFiles.newFile(name).also { Files.writeString(it, harJson(rows, APP_VERSION)) }
+                        }
+                        file(path.toString(), "application/json")
+                    }
+                }
+            } else null,
         )
     }
     val selectedId = view.selected

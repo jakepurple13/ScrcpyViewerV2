@@ -5,6 +5,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
+import androidx.compose.runtime.CompositionLocalProvider
+import com.programmersbox.scrcpyviewer.ui.common.LocalSharer
+import com.programmersbox.scrcpyviewer.ui.common.RecordingSharer
+import dev.nucleusframework.share.ShareItem
 import androidx.compose.material3.Surface
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
@@ -198,6 +202,7 @@ class GifExportContentTest {
         val frames: FakeFrames = FakeFrames(),
         w: Int = 720,
         h: Int = 520,
+        val sharer: RecordingSharer = RecordingSharer(),
     ) {
         val export = FakeExport()
         val said = mutableListOf<String>()
@@ -205,15 +210,17 @@ class GifExportContentTest {
         var closed = 0
         val d = SceneDriver(ImageComposeScene(w, h, Density(1f)) {
             ScrcpyViewerTheme(ThemeMode.Light) {
-                Surface(Modifier.fillMaxSize()) {
-                    GifExportContent(
-                        state, motion, export.fn, frames,
-                        onClose = { closed++ },
-                        onReveal = { revealed.add(it) },
-                        say = { said += it },
-                        modifier = Modifier.fillMaxSize(),
-                        decode = EmptyCoroutineContext,
-                    )
+                CompositionLocalProvider(LocalSharer provides sharer) {
+                    Surface(Modifier.fillMaxSize()) {
+                        GifExportContent(
+                            state, motion, export.fn, frames,
+                            onClose = { closed++ },
+                            onReveal = { revealed.add(it) },
+                            say = { said += it },
+                            modifier = Modifier.fillMaxSize(),
+                            decode = EmptyCoroutineContext,
+                        )
+                    }
                 }
             }
         }).also { it.frames(4) }
@@ -534,6 +541,48 @@ class GifExportContentTest {
         ui.d.frames(60) // the fold follows the layout spring
         assertNull(ui.texted("Pixel 8 Pro #1 ü.gif"))
         assertNotNull(ui.texted("Making the palette…"))
+        ui.close()
+    }
+
+    @Test
+    fun `a finished GIF is shared from the done row, absent while exporting, and the bottom row is as before`() = onEdt {
+        val minW = GIF_WINDOW_MIN_SIZE.width.value.toInt()
+        for (w in listOf(minW, 720, 1100)) {
+            val ui = Ui(motion = true, w = w, h = 520)
+            val out = Files.write(tmp.resolve("share$w.gif"), ByteArray(1000))
+            assertNull(ui.described("Share"), "not before an export")
+            ui.click("Export")
+            assertNull(ui.described("Share"), "not while exporting")
+            ui.export.gate.complete(Result.success(out))
+            ui.until { ui.texted("share$w.gif") != null }
+            ui.d.frames(60)
+            val share = assertNotNull(ui.described("Share"))
+            // In the done row, above the unchanged bottom row: Show in folder, Close, Export again, no Share.
+            val folder = assertNotNull(ui.texted("Show in folder")).boundsInRoot
+            val close = assertNotNull(ui.texted("Close")).boundsInRoot
+            val again = assertNotNull(ui.texted("Export again")).boundsInRoot
+            assertNull(ui.texted("Share"), "no Share text in the bottom row")
+            assertTrue(share.boundsInRoot.bottom <= folder.top, "Share sits above the bottom row")
+            assertTrue(folder.right <= close.left && close.right <= again.left, "bottom row order at $w")
+            // The file name's text keeps room next to the button.
+            assertTrue(assertNotNull(ui.texted("share$w.gif")).boundsInRoot.width >= 40f, "info text at $w")
+            assertTrue(share.boundsInRoot.right <= w, "inside the window at $w")
+            ui.click(share)
+            ui.until { ui.sharer.requests.isNotEmpty() }
+            assertEquals(listOf<ShareItem>(ShareItem.File(out.toString(), "image/gif")), ui.sharer.requests.single().items)
+            ui.close()
+        }
+    }
+
+    @Test
+    fun `no Share in the done row without a share sheet`() = onEdt {
+        val ui = Ui(motion = true, sharer = RecordingSharer(supported = false))
+        val out = Files.write(tmp.resolve("ns.gif"), ByteArray(1000))
+        ui.click("Export")
+        ui.export.gate.complete(Result.success(out))
+        ui.until { ui.texted("ns.gif") != null }
+        ui.d.frames(40)
+        assertNull(ui.described("Share"))
         ui.close()
     }
 

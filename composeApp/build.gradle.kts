@@ -167,6 +167,7 @@ kotlin {
             implementation(libs.koin.compose.viewmodel)
             implementation(libs.nucleus.updater)
             implementation(libs.nucleus.application)
+            implementation(libs.nucleus.share)
             implementation(libs.nucleus.window.runtime)
             implementation(libs.nucleus.window.material3)
             implementation(libs.nucleus.taskbar.progress.tao)

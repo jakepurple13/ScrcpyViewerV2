@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.mirror.shots
 
+import com.programmersbox.scrcpyviewer.ui.common.shareBusyFade
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
@@ -43,6 +44,10 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Gif
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Share
+import com.programmersbox.scrcpyviewer.ui.common.mimeFor
+import com.programmersbox.scrcpyviewer.ui.common.rememberShareAnchor
+import com.programmersbox.scrcpyviewer.ui.common.rememberShareLauncher
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -127,6 +132,9 @@ private val EDGE = 16.dp
 /** The card's three action buttons fit its width. */
 private val ACTION_SIZE = 40.dp
 
+/** The screenshot row holds four buttons in a [CARD_WIDTH] card, so its buttons are smaller than a recording's. */
+private val DENSE_ACTION_SIZE = 32.dp
+
 /** How far the close button sits out past the card's top-right corner (its centre is the corner). */
 private val CLOSE_SIZE = 24.dp
 private val CLOSE_OVERHANG = CLOSE_SIZE / 2
@@ -210,6 +218,8 @@ fun ScreenshotThumbnail(
     onExportGif: (Shot) -> Unit = {},
     /** Where a recording's Export GIF button is on screen (its window grows from it). */
     gifButton: ScreenBoundsRef? = null,
+    /** Sharing failed (the sheet could not open): the window shows the message. */
+    onShareFailed: (String) -> Unit = {},
 ) {
     val shot by state.shown.collectAsState()
     // The card keeps showing the last screenshot while it leaves. A plain holder.
@@ -236,7 +246,7 @@ fun ScreenshotThumbnail(
         val current = shot ?: last[0] ?: return@AnimatedVisibility
         ThumbnailCard(
             state, current, motion, onCopy, onReveal, onOpen, dragStarter, onOsDrag, onEdit, editButton, card,
-            onExportGif, gifButton,
+            onExportGif, gifButton, onShareFailed,
         )
     }
 }
@@ -257,6 +267,7 @@ private fun ThumbnailCard(
     card: ScreenBoundsRef?,
     onExportGif: (Shot) -> Unit,
     gifButton: ScreenBoundsRef?,
+    onShareFailed: (String) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
@@ -264,6 +275,8 @@ private fun ThumbnailCard(
     val editingId by state.editingShotId.collectAsState()
     val gifIds by state.gifShotIds.collectAsState()
     val currentShot by rememberUpdatedState(shot)
+    val launcher = rememberShareLauncher(onShareFailed)
+    val shareAnchor = rememberShareAnchor()
     val hold = remember(state) { HoverHold(state) }
     // A card that leaves with the pointer on it gets no Exit: it must not hold the next one.
     DisposableEffect(hold) { onDispose(hold::clear) }
@@ -375,6 +388,20 @@ private fun ThumbnailCard(
                                 Icon(Icons.Filled.Gif, contentDescription = "Export GIF", Modifier.size(22.dp))
                             }
                         }
+                        if (launcher.supported) Tip("Share") {
+                            IconButton(
+                                modifier = Modifier.size(ACTION_SIZE).then(shareAnchor.modifier),
+                                enabled = !launcher.busy,
+                                onClick = {
+                                    state.touch()
+                                    launcher.share(shareAnchor) {
+                                        file(currentShot.file.toString(), mimeFor(currentShot.file))
+                                    }
+                                },
+                            ) {
+                                Icon(Icons.Filled.Share, contentDescription = "Share", Modifier.size(20.dp).shareBusyFade(launcher.busy))
+                            }
+                        }
                         Tip("Show in folder") {
                             IconButton(modifier = Modifier.size(ACTION_SIZE), onClick = {
                                 state.touch()
@@ -388,7 +415,7 @@ private fun ThumbnailCard(
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     Tip(if (copied) "Copied" else "Copy") {
-                        IconButton(modifier = Modifier.size(ACTION_SIZE), onClick = {
+                        IconButton(modifier = Modifier.size(DENSE_ACTION_SIZE), onClick = {
                             val file = currentShot.file
                             state.touch()
                             scope.launch { if (onCopy(file)) state.markCopied() }
@@ -402,16 +429,30 @@ private fun ThumbnailCard(
                             }
                         }
                     }
+                    if (launcher.supported) Tip("Share") {
+                        IconButton(
+                            modifier = Modifier.size(DENSE_ACTION_SIZE).then(shareAnchor.modifier),
+                            enabled = !launcher.busy,
+                            onClick = {
+                                state.touch()
+                                launcher.share(shareAnchor) {
+                                    file(currentShot.file.toString(), mimeFor(currentShot.file))
+                                }
+                            },
+                        ) {
+                            Icon(Icons.Filled.Share, contentDescription = "Share", Modifier.size(20.dp).shareBusyFade(launcher.busy))
+                        }
+                    }
                     Tip("Edit") {
                         IconButton(
-                            modifier = Modifier.size(ACTION_SIZE).then(if (editButton != null) Modifier.screenBoundsOf(editButton) else Modifier),
+                            modifier = Modifier.size(DENSE_ACTION_SIZE).then(if (editButton != null) Modifier.screenBoundsOf(editButton) else Modifier),
                             onClick = { onEdit(currentShot) },
                         ) {
                             Icon(Icons.Filled.Edit, contentDescription = "Edit", Modifier.size(20.dp))
                         }
                     }
                     Tip("Show in folder") {
-                        IconButton(modifier = Modifier.size(ACTION_SIZE), onClick = {
+                        IconButton(modifier = Modifier.size(DENSE_ACTION_SIZE), onClick = {
                             state.touch()
                             onReveal(currentShot.file)
                         }) {

@@ -39,6 +39,8 @@ import com.programmersbox.scrcpyviewer.Os
 import com.programmersbox.scrcpyviewer.telemetry.ReportWindowCrashes
 import com.programmersbox.scrcpyviewer.ui.common.ProvideAppClipboard
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
+import com.programmersbox.scrcpyviewer.ui.common.LocalSharer
+import com.programmersbox.scrcpyviewer.ui.common.NucleusSharer
 import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LocalLogcatWrap
 import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatWrap
 import org.koin.compose.koinInject
@@ -161,6 +163,7 @@ fun NucleusApplicationScope.AppWindow(
                     LocalThemeRevealOrigin provides reveal.origin,
                     LocalReduceMotion provides reduceMotion,
                     LocalLogcatWrap provides logcatWrap,
+                    LocalSharer provides remember(self) { NucleusSharer(self) },
                 ) {
                     ProvideAppClipboard {
                         ScrcpyViewerTheme(shown) {

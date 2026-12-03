@@ -1,11 +1,16 @@
 package com.programmersbox.scrcpyviewer.ui.mirror.logcat
 
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.material3.Surface
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
@@ -21,7 +26,11 @@ import com.programmersbox.scrcpyviewer.logcat.LogLevel
 import com.programmersbox.scrcpyviewer.logcat.LogcatLine
 import com.programmersbox.scrcpyviewer.logcat.LogcatSource
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
+import com.programmersbox.scrcpyviewer.ui.common.LocalSharer
 import com.programmersbox.scrcpyviewer.ui.common.OpenPlatform
+import com.programmersbox.scrcpyviewer.ui.common.RecordingSharer
+import com.programmersbox.scrcpyviewer.ui.common.Sharer
+import com.programmersbox.scrcpyviewer.ui.common.UnsupportedSharer
 import com.programmersbox.scrcpyviewer.ui.common.revealLabel
 import com.programmersbox.scrcpyviewer.ui.onEdt
 import com.programmersbox.scrcpyviewer.ui.theme.AppTheme
@@ -33,7 +42,9 @@ import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.io.path.createTempDirectory
+import dev.nucleusframework.share.ShareItem
 import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -76,16 +87,32 @@ class LogcatExportUiTest {
         target
     }
 
+    private val cacheProperty = "scrcpyviewer.cacheDir"
+    private var previousCache: String? = null
+
+    @BeforeTest
+    fun pointCacheAtTemp() {
+        previousCache = System.getProperty(cacheProperty)
+        System.setProperty(cacheProperty, dir.resolve("cache").toString())
+    }
+
     @AfterTest
     fun cleanup() {
+        if (previousCache == null) System.clearProperty(cacheProperty) else System.setProperty(cacheProperty, previousCache)
         dir.toFile().deleteRecursively()
     }
+
+    private var sharer: Sharer = UnsupportedSharer
 
     private fun withScene(block: SceneDriver.() -> Unit) {
         val driver = SceneDriver(
             ImageComposeScene(640, 600, Density(1f)) {
                 ScrcpyViewerTheme(AppTheme(mode = ThemeMode.Light)) {
-                    WithLogcatWrap { Surface(Modifier.fillMaxSize()) { LogcatTab(controller, 640.dp, motion = false, pick = pick) } }
+                    WithLogcatWrap {
+                        CompositionLocalProvider(LocalSharer provides sharer) {
+                            Surface(Modifier.fillMaxSize()) { LogcatTab(controller, 640.dp, motion = false, pick = pick) }
+                        }
+                    }
                 }
             },
         ).also { it.frames(5) }
@@ -220,6 +247,7 @@ class LogcatExportUiTest {
     fun `status text`() {
         assertEquals("Exporting 4,120 of 12,340 lines…", exportStatusText(LogcatExport.Running(ExportFormat.Studio, 4120, 12340)))
         assertEquals("Saved a.logcat", exportStatusText(LogcatExport.Done(Path.of("/x/a.logcat"), 3)))
+        assertEquals("Ready to share a.logcat", exportStatusText(LogcatExport.Done(Path.of("/x/a.logcat"), 3, shared = true)))
         assertEquals("Export canceled · partial file removed", exportStatusText(LogcatExport.Canceled))
         assertNull(exportStatusText(LogcatExport.Idle))
     }
@@ -270,6 +298,115 @@ class LogcatExportUiTest {
             assertEquals(LogcatExport.Idle, controller.export)
             frames(5)
             assertNotNull(text("Android Studio (.logcat)"), "menu open: ${texts()}")
+        }
+    }
+
+    @Test
+    fun `menu rows show share icons only with a sharer`() = onEdt {
+        feed(3)
+        sharer = RecordingSharer()
+        withScene {
+            click(checkNotNull(described("Export logs")))
+            frames(5)
+            assertNotNull(described("Share .logcat"), "studio share: ${texts()}")
+            assertNotNull(described("Share .txt"), "text share")
+        }
+        sharer = UnsupportedSharer
+        withScene {
+            click(checkNotNull(described("Export logs")))
+            frames(5)
+            assertNotNull(text("Plain text (.txt)"), "menu open")
+            assertNull(described("Share .logcat"))
+            assertNull(described("Share .txt"))
+        }
+    }
+
+    @Test
+    fun `share icon shares without the save dialog`() = onEdt {
+        feed(3)
+        val recording = RecordingSharer()
+        sharer = recording
+        withScene {
+            click(checkNotNull(described("Export logs")))
+            click(checkNotNull(described("Share .txt")))
+            settle(600)
+            frames(5)
+            assertTrue(picks.isEmpty(), "no save dialog: $picks")
+            val item = recording.requests.single().items.single()
+            assertIs<ShareItem.File>(item)
+            assertTrue(item.path.endsWith(".txt"), item.path)
+            assertEquals("text/plain", item.mimeType)
+            assertTrue(!item.path.endsWith(".txt.txt"), "extension doubled: ${item.path}")
+        }
+    }
+
+    @Test
+    fun `shared file names carry the extension once, in both formats`() = onEdt {
+        feed(3)
+        val recording = RecordingSharer()
+        sharer = recording
+        withScene {
+            click(checkNotNull(described("Export logs")))
+            click(checkNotNull(described("Share .logcat")))
+            settle(600)
+            frames(5)
+            val studio = (recording.requests.single().items.single() as ShareItem.File).path
+            assertTrue(studio.endsWith(".logcat") && !studio.endsWith(".logcat.logcat"), "extension doubled: $studio")
+        }
+    }
+
+    @Test
+    fun `shared export shows no saved toast`() = onEdt {
+        feed(3)
+        sharer = RecordingSharer()
+        withScene {
+            click(checkNotNull(described("Export logs")))
+            click(checkNotNull(described("Share .txt")))
+            settle(600)
+            frames(5)
+            assertIs<LogcatExport.Done>(controller.export)
+            assertTrue(texts().none { it.startsWith("Saved") }, "no Saved text: ${texts()}")
+            assertNotNull(texts().firstOrNull { it.startsWith("Ready to share ") }, "status: ${texts()}")
+        }
+    }
+
+    private fun SceneDriver.shareState(ext: String): String? = nodes()
+        .mapNotNull { it.config.getOrNull(SemanticsProperties.TestTag) }
+        .firstOrNull { it.startsWith("share-$ext-") }
+        ?.substringAfterLast('-')
+
+    @Test
+    fun `hovering the row text emphasizes its share icon`() = onEdt {
+        feed(3)
+        sharer = RecordingSharer()
+        withScene {
+            click(checkNotNull(described("Export logs")))
+            frames(5)
+            assertEquals("dimmed", shareState("txt"))
+            scene.sendPointerEvent(PointerEventType.Move, checkNotNull(text("Plain text (.txt)")).boundsInRoot.center, type = PointerType.Mouse)
+            frames(5)
+            assertEquals("emphasized", shareState("txt"), "row text hovered")
+            scene.sendPointerEvent(PointerEventType.Move, checkNotNull(text("Android Studio (.logcat)")).boundsInRoot.center, type = PointerType.Mouse)
+            frames(5)
+            assertEquals("dimmed", shareState("txt"), "other row hovered")
+            assertEquals("emphasized", shareState("logcat"))
+        }
+    }
+
+    @Test
+    fun `keyboard focus on a row emphasizes its share icon`() = onEdt {
+        feed(3)
+        sharer = RecordingSharer()
+        withScene {
+            click(checkNotNull(described("Export logs")))
+            frames(5)
+            assertEquals("dimmed", shareState("logcat"))
+            assertEquals("dimmed", shareState("txt"))
+            scene.sendKeyEvent(KeyEvent(Key.Tab, KeyEventType.KeyDown))
+            scene.sendKeyEvent(KeyEvent(Key.Tab, KeyEventType.KeyUp))
+            frames(5)
+            val states = listOf(shareState("logcat"), shareState("txt"))
+            assertEquals(1, states.count { it == "emphasized" }, "the focused row's icon only: $states")
         }
     }
 }

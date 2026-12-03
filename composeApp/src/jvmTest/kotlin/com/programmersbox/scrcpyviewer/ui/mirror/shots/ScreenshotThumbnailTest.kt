@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.dp
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -27,6 +28,10 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
+import com.programmersbox.scrcpyviewer.ui.common.LocalSharer
+import com.programmersbox.scrcpyviewer.ui.common.RecordingSharer
+import com.programmersbox.scrcpyviewer.ui.common.Sharer
+import dev.nucleusframework.share.ShareItem
 import com.programmersbox.scrcpyviewer.ui.mirror.files.OutboundDragStarter
 import com.programmersbox.scrcpyviewer.ui.onEdt
 import com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme
@@ -100,8 +105,10 @@ class ScreenshotThumbnailTest {
         calls: Calls = Calls(),
         starter: OutboundDragStarter = FakeStarter(dropped = true),
         copyWorks: Boolean = true,
+        sharer: Sharer? = null,
     ): SceneDriver = SceneDriver(ImageComposeScene(width, height, Density(1f)) {
         ScrcpyViewerTheme(ThemeMode.Light) {
+          CompositionLocalProvider(*(sharer?.let { arrayOf(LocalSharer provides it) } ?: emptyArray())) {
             Surface(Modifier.fillMaxSize()) {
                 // Room to the right, so a sliding card is never clipped by the scene (bounds in root are).
                 Box(Modifier.fillMaxSize().background(Color.Black).padding(end = AREA_END.dp)) {
@@ -118,6 +125,7 @@ class ScreenshotThumbnailTest {
                     )
                 }
             }
+          }
         }
     }).also { it.frames(2) }
 
@@ -137,6 +145,13 @@ class ScreenshotThumbnailTest {
 
     private fun SceneDriver.described(description: String): SemanticsNode? = nodes().firstOrNull {
         it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(description) == true
+    }
+
+    /** The bounds of the clickable that holds the icon described as [description]. */
+    private fun SceneDriver.button(description: String): androidx.compose.ui.geometry.Rect {
+        var node: SemanticsNode? = assertNotNull(described(description))
+        while (node != null && node.config.getOrNull(androidx.compose.ui.semantics.SemanticsActions.OnClick) == null) node = node.parent
+        return assertNotNull(node, "button around $description").boundsInRoot
     }
 
     private fun SceneDriver.click(node: SemanticsNode) {
@@ -675,6 +690,92 @@ class ScreenshotThumbnailTest {
     // The recording thumbnail.
 
     private val recording: Path = Paths.get("/tmp/caps/Pixel 8 Pro #2 ü.mp4")
+    private fun RecordingSharer.onlyFile() = requests.single().items.single() as ShareItem.File
+
+    @Test
+    fun `screenshotShareSendsFile`() = onEdt {
+        val sharer = RecordingSharer()
+        val d = scene(motion = true, sharer = sharer)
+        state.show(file, solid(Color.Red))
+        d.frames(30)
+        val copy = d.described("Copy")!!.boundsInRoot
+        val share = assertNotNull(d.described("Share")).boundsInRoot
+        val edit = d.described("Edit")!!.boundsInRoot
+        assertTrue(copy.right <= share.left && share.right <= edit.left, "Copy, Share, Edit: $copy $share $edit")
+        d.click(d.described("Share")!!)
+        d.frames(5)
+        assertEquals(ShareItem.File(file.toString(), "image/png"), sharer.onlyFile())
+        assertNotNull(sharer.anchors.single())
+        d.scene.close()
+    }
+
+    @Test
+    fun `screenshotActionsFitInsideCard`() = onEdt {
+        val d = scene(motion = true, sharer = RecordingSharer())
+        state.show(file, solid(Color.Red))
+        d.frames(30)
+        val card = d.described("Screenshot")!!.boundsInRoot
+        val buttons = listOf("Copy", "Share", "Edit", "Show in folder").map { d.button(it) }
+        // The card is wider than the image by its 6 dp padding on each side.
+        val left = card.left - 6f
+        val right = card.right + 6f
+        buttons.forEach { assertTrue(it.left >= left && it.right <= right, "inside the card ($left..$right): $it") }
+        buttons.zipWithNext().forEach { (a, b) -> assertTrue(a.right <= b.left, "no overlap: $a $b") }
+        d.scene.close()
+    }
+
+    @Test
+    fun `recording actions keep 40 dp buttons`() = onEdt {
+        val d = scene(motion = true, sharer = RecordingSharer())
+        state.showRecording(recording, solid(Color.Blue, 54, 117), info)
+        d.frames(30)
+        listOf("Export GIF", "Share", "Show in folder").forEach {
+            val b = d.button(it)
+            assertEquals(40f, b.width, 1f, it)
+            assertEquals(40f, b.height, 1f, it)
+        }
+        d.scene.close()
+    }
+
+    @Test
+    fun `recordingShareSendsVideo`() = onEdt {
+        val sharer = RecordingSharer()
+        val d = scene(motion = true, sharer = sharer)
+        state.showRecording(recording, solid(Color.Blue, 54, 117), info)
+        d.frames(30)
+        val gif = d.described("Export GIF")!!.boundsInRoot
+        val share = assertNotNull(d.described("Share")).boundsInRoot
+        val reveal = d.described("Show in folder")!!.boundsInRoot
+        assertTrue(gif.right <= share.left && share.right <= reveal.left, "GIF, Share, Show in folder")
+        d.click(d.described("Share")!!)
+        d.frames(5)
+        assertEquals(ShareItem.File(recording.toString(), "video/mp4"), sharer.onlyFile())
+        assertNotNull(sharer.anchors.single())
+        d.scene.close()
+    }
+
+    @Test
+    fun `editedShotSharesEditedFile`() = onEdt {
+        val sharer = RecordingSharer()
+        val d = scene(motion = true, sharer = sharer)
+        val editedFile = Paths.get("/tmp/caps/Pixel 8 Pro #1-edited.png")
+        state.showEdited(editedFile, solid(Color.Blue), original = file)
+        d.frames(30)
+        d.click(d.described("Share")!!)
+        d.frames(5)
+        assertEquals(editedFile.toString(), sharer.onlyFile().path)
+        d.scene.close()
+    }
+
+    @Test
+    fun `noShareWithoutSupport`() = onEdt {
+        val d = scene(motion = true)
+        state.show(file, solid(Color.Red))
+        d.frames(30)
+        assertNull(d.described("Share"))
+        d.scene.close()
+    }
+
     private val info = com.programmersbox.scrcpyviewer.media.RecordingInfo(18_030, 1080, 2340)
 
     @Test

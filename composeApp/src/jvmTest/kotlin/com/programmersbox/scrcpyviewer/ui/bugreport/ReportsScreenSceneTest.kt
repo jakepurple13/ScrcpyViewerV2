@@ -25,6 +25,10 @@ import com.programmersbox.scrcpyviewer.bugreport.JobState
 import com.programmersbox.scrcpyviewer.ui.Rail
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
+import com.programmersbox.scrcpyviewer.ui.common.LocalSharer
+import com.programmersbox.scrcpyviewer.ui.common.RecordingSharer
+import com.programmersbox.scrcpyviewer.ui.common.Sharer
+import dev.nucleusframework.share.ShareItem
 import com.programmersbox.scrcpyviewer.ui.navigation.TopLevelNavigator
 import com.programmersbox.scrcpyviewer.ui.onEdt
 import com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme
@@ -476,6 +480,85 @@ class ReportsScreenSceneTest {
             assertEquals(old, opened)
         } finally {
             d.scene.close()
+        }
+    }
+
+    // Share on the file rows.
+
+    private val zipA = Paths.get("/tmp/reports/bugreport-a.zip")
+    private val zipB = Paths.get("/tmp/reports/bugreport-b.zip")
+
+    private fun shareScene(width: Int, sharer: Sharer?, opened: MutableList<java.nio.file.Path> = mutableListOf()): SceneDriver =
+        scene(width) {
+            CompositionLocalProvider(*(sharer?.let { arrayOf(LocalSharer provides it) } ?: emptyArray())) {
+                ReportsScreen(
+                    jobs = emptyMap(), open = emptyList(), recent = listOf(zipA, zipB),
+                    onOpenFile = {}, onOpen = { opened.add(it) }, onFocus = {}, onCancel = {},
+                )
+            }
+        }
+
+    private fun SceneDriver.shareButtons() = nodes().filter {
+        it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Share") == true
+    }.sortedBy { it.positionInRoot.y }
+
+    private fun SceneDriver.press(node: SemanticsNode) {
+        val c = Rect(node.positionInRoot, node.size.toSize()).center
+        scene.sendPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Move, c, type = androidx.compose.ui.input.pointer.PointerType.Mouse)
+        scene.sendPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Press, c, type = androidx.compose.ui.input.pointer.PointerType.Mouse, button = androidx.compose.ui.input.pointer.PointerButton.Primary)
+        scene.sendPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Release, c, type = androidx.compose.ui.input.pointer.PointerType.Mouse, button = androidx.compose.ui.input.pointer.PointerButton.Primary)
+        frames(10)
+    }
+
+    @Test
+    fun `a recent row's Share shares that row's zip and does not open it`() = onEdt {
+        val sharer = RecordingSharer()
+        val opened = mutableListOf<java.nio.file.Path>()
+        val d = shareScene(700, sharer, opened)
+        try {
+            d.frames(40)
+            val buttons = d.shareButtons()
+            assertEquals(2, buttons.size, "one Share per row")
+            d.press(buttons[1])
+            assertEquals(ShareItem.File(zipB.toString(), "application/zip"), sharer.requests.single().items.single())
+            assertEquals(emptyList(), opened, "the row did not open")
+        } finally {
+            d.scene.close()
+        }
+    }
+
+    @Test
+    fun `no row Share without a sharer`() = onEdt {
+        for (sharer in listOf<Sharer?>(null, RecordingSharer(supported = false))) {
+            val d = shareScene(700, sharer)
+            try {
+                d.frames(40)
+                assertTrue(d.shareButtons().isEmpty(), "no Share button")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
+    @Test
+    fun `Share keeps the row's height and the name at least 40 px wide at every width`() = onEdt {
+        for (w in listOf(360, 520, 700, 1000)) {
+            val plain = shareScene(w, null)
+            val shared = shareScene(w, RecordingSharer())
+            try {
+                plain.frames(40)
+                shared.frames(40)
+                val before = plain.text("bugreport-b.zip")!!
+                val after = shared.text("bugreport-b.zip")!!
+                assertEquals(before.size.height, after.size.height, "$w: the row keeps its height")
+                assertEquals(before.positionInRoot.y, after.positionInRoot.y, 0.5f, "$w: and its place")
+                assertTrue(after.size.width >= 40, "$w: the name is ${after.size.width} px wide")
+                val share = shared.shareButtons().first()
+                assertTrue(share.inside(w), "$w: Share inside the window")
+            } finally {
+                plain.scene.close()
+                shared.scene.close()
+            }
         }
     }
 }

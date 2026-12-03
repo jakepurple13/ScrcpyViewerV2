@@ -17,7 +17,7 @@ private val PRIVATE_DIR = PosixFilePermissions.fromString("rwx------")
 
 /**
  * The per-user folder that holds files pulled from a device for the computer to use: per serial
- * ([serialPathSegment]), `drag/` (rows dragged out of the Files tab), `open/` (Open on computer) and `install/` (device
+ * ([serialPathSegment]), `drag/` (rows dragged out of the Files tab), `open/` (Open on computer), `share/` (files for the share sheet) and `install/` (device
  * APKs being installed). Never the shared temp folder: on Linux `/tmp` is shared, and another user could read the
  * pulled files or swap a pulled APK before `adb install`.
  *

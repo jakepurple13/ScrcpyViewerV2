@@ -1,6 +1,12 @@
 package com.programmersbox.scrcpyviewer.ui.mirror.network
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.unit.dp
+import com.programmersbox.scrcpyviewer.ui.common.LocalSharer
+import com.programmersbox.scrcpyviewer.ui.common.RecordingSharer
+import dev.nucleusframework.share.ShareItem
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import com.programmersbox.scrcpyviewer.capture.CompanionStatus
 import com.programmersbox.scrcpyviewer.capture.CompanionMismatch
 import com.programmersbox.scrcpyviewer.capture.SessionState
@@ -40,6 +46,44 @@ class NetworkTabTest {
         block(rig)
     } finally {
         rig.close()
+    }
+
+    @Test
+    fun `Share HAR in the detail menu shares one json file with every row`() = onEdt {
+        val prop = "scrcpyviewer.cacheDir"
+        val previous = System.getProperty(prop)
+        val temp = java.nio.file.Files.createTempDirectory("share-har")
+        System.setProperty(prop, temp.resolve("cache").toString())
+        try {
+            withRig(NetRig().watching()) { r ->
+                val sharer = RecordingSharer()
+                val d = netScene(r, 1000) {
+                    CompositionLocalProvider(LocalSharer provides sharer) { NetworkSheetTab(r.controller, 1000.dp, false) }
+                }
+                d.settle(r)
+                d.click("/v2/socket?device=a15")
+                d.settle(r)
+                d.click(
+                    assertNotNull(
+                        d.nodes().firstOrNull { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("More copy options") == true },
+                    ).boundsInRoot.center,
+                )
+                d.frames(10)
+                d.click("Share HAR")
+                repeat(300) { if (sharer.requests.isEmpty()) { d.frames(2); Thread.sleep(5) } }
+                val item = sharer.requests.single().items.single() as ShareItem.File
+                assertEquals("application/json", item.mimeType)
+                val rows = r.controller.sheet.appRows
+                assertEquals(harFileName(r.controller.sheet.app, LocalDate.now()), java.nio.file.Path.of(item.path).fileName.toString())
+                val entries = kotlinx.serialization.json.Json.parseToJsonElement(java.nio.file.Files.readString(java.nio.file.Path.of(item.path)))
+                    .jsonObject.getValue("log").jsonObject.getValue("entries").jsonArray
+                assertEquals(rows.size, entries.size)
+                d.scene.close()
+            }
+        } finally {
+            if (previous == null) System.clearProperty(prop) else System.setProperty(prop, previous)
+            temp.toFile().deleteRecursively()
+        }
     }
 
     @Test

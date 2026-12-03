@@ -42,6 +42,7 @@ import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.Icon
@@ -259,6 +260,8 @@ fun CrashesScreen(
     summary: CrashSummary? = null,
     focus: CrashEvent? = null,
     onFocusDone: () -> Unit = {},
+    /** When given, each expanded card offers Share. */
+    onShare: ((CrashEvent) -> Unit)? = null,
 ) {
     // Kept here, not in the cards: a card scrolled out of the list keeps its open state.
     val summaryOpen = remember(crashes) { mutableStateMapOf<String, Boolean>() }
@@ -373,6 +376,7 @@ fun CrashesScreen(
                                 },
                                 onFold = { block, fold, open -> folds[FoldKey(i, block, fold.id)] = open },
                                 onCopy = { onCopy(e) }, onShowInLogcat = onShowInLogcat, onOpen = { onOpen(e) },
+                                onShare = onShare?.let { share -> { share(e) } },
                                 flash = if (flashing == i) ({ flash.value }) else null,
                                 modifier = motion,
                             )
@@ -523,6 +527,7 @@ private fun CrashCard(
     onCopy: () -> Unit,
     onShowInLogcat: () -> Unit,
     onOpen: () -> Unit,
+    onShare: (() -> Unit)? = null,
     flash: (() -> Float)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -604,6 +609,13 @@ private fun CrashCard(
                                 BarItem("copy", priority = 2, menuLabel = "Copy", onMenuClick = onCopy) {
                                     Action("Copy", Icons.Outlined.ContentCopy, onCopy)
                                 },
+                            ) + listOfNotNull(
+                                onShare?.let { share ->
+                                    BarItem("share", priority = 3, menuLabel = "Share", onMenuClick = share) {
+                                        Action("Share", Icons.Outlined.Share, share)
+                                    }
+                                },
+                            ) + listOf(
                                 BarItem("logcat", priority = 1, menuLabel = "Show in Logcat", onMenuClick = onShowInLogcat) {
                                     Action("Show in Logcat", Icons.AutoMirrored.Outlined.Article, onShowInLogcat)
                                 },

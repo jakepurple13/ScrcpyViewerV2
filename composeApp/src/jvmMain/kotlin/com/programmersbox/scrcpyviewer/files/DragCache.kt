@@ -10,8 +10,8 @@ const val DRAG_SWEEP_MIN_AGE_MILLIS = 60 * 60 * 1000L
 
 private const val DRAG = "drag"
 
-/** The per-serial cache folders the start-up sweep clears: drags, opened files, device APKs being installed. */
-private val SWEPT = listOf(DRAG, "open", "install")
+/** The per-serial cache folders the start-up sweep clears: drags, opened files, device APKs being installed, files pulled to share. */
+private val SWEPT = listOf(DRAG, "open", "install", "share")
 
 /**
  * Where rows dragged out of the Files tab are pulled before the OS drag hands them to the computer:
@@ -23,7 +23,7 @@ private val SWEPT = listOf(DRAG, "open", "install")
  * The root is the per-user [transferCacheRoot], shared with the transfer queue's `open/` and `install/` folders, which
  * [sweep] also clears of old leftovers. Nothing here deletes through a symbolic link: a root that is a link (or, on
  * POSIX, another user's) is left alone, and an entry is only deleted when its real path is exactly
- * `<real root>/<serial>/<drag|open|install>[/<name>]`. Plain file I/O: call it off the UI thread.
+ * `<real root>/<serial>/<drag|open|install|share>[/<name>]`. Plain file I/O: call it off the UI thread.
  */
 class DragCache(
     private val root: Path = transferCacheRoot(),
@@ -64,7 +64,7 @@ class DragCache(
 
     /**
      * Removes, for every serial, the drag folders and the files opened or installed from the device (`open/`,
-     * `install/`) whose last change is older than [minAgeMillis]: leftovers of a run that crashed, was killed, or (for
+     * `install/`, `share/`) whose last change is older than [minAgeMillis]: leftovers of a run that crashed, was killed, or (for
      * opened files) ended. Younger ones may be another instance's transfer in progress, or a file still open in an app.
      * Nothing when the root is a link or another user's.
      */

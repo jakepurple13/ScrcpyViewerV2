@@ -126,6 +126,22 @@ class DragCacheTest {
     }
 
     @Test
+    fun `sweep clears an old shared file's folder, never a young one's`() {
+        fun shared(folder: String, ageMillis: Long): Path {
+            val dir = Files.createDirectories(root.resolve("A").resolve("share").resolve(folder))
+            Files.writeString(dir.resolve("a.pdf"), "x")
+            Files.setLastModifiedTime(dir, FileTime.fromMillis(System.currentTimeMillis() - ageMillis))
+            return dir
+        }
+        val old = shared("old1", 2 * DRAG_SWEEP_MIN_AGE_MILLIS)
+        val young = shared("new1", 60_000)
+        cache.sweep()
+        assertFalse(Files.exists(old))
+        assertTrue(Files.exists(young.resolve("a.pdf")))
+        assertTrue(Files.isDirectory(root.resolve("A").resolve("share")))
+    }
+
+    @Test
     fun `an opened file that is a link is not followed by the sweep`() {
         val v = victim()
         val open = Files.createDirectories(root.resolve("A").resolve("open"))

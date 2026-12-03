@@ -1019,6 +1019,7 @@ fun MirrorWindow(
                                 onReveal = { file -> revealInFolder(file) },
                                 onOpen = { file -> openExternally(file.toString()) },
                                 dragStarter = screenshotDragStarter,
+                                onShareFailed = ::notify,
                                 modifier = Modifier.align(Alignment.BottomEnd),
                                 // Dropped back on this window it would be pushed to the device: the drop targets refuse it.
                                 onOsDrag = { transfers.draggingOut = it },
