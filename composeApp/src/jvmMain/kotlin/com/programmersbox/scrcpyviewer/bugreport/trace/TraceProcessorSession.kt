@@ -92,8 +92,8 @@ class TraceProcessorSession private constructor(
             if (closed) return
             closed = true
         }
-        live.remove(this)
         killTrees(listOf(process))
+        live.remove(this)
     }
 
     /**

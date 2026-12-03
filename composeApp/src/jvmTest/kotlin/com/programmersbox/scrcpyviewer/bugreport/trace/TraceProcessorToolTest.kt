@@ -200,6 +200,21 @@ class TraceProcessorToolTest {
         assertFalse(dir.exists())
     }
 
+    @Test fun removeThatCantDeleteTheBinaryReadsReadyFromDisk() = runBlocking<Unit> {
+        val t = tool()
+        withTimeout(10_000) { t.download() }
+        val versionDir = dir.resolve(TraceProcessorManifest.VERSION)
+        val perms = java.nio.file.Files.getPosixFilePermissions(versionDir)
+        // A read-only folder keeps the binary, as a locked .exe does on Windows.
+        java.nio.file.Files.setPosixFilePermissions(versionDir, java.nio.file.attribute.PosixFilePermissions.fromString("r-xr-xr-x"))
+        try {
+            t.remove()
+            assertIs<ToolState.Ready>(t.state.value, "the file is still there, so the state says so")
+        } finally {
+            java.nio.file.Files.setPosixFilePermissions(versionDir, perms)
+        }
+    }
+
     @Test fun noBuildForThisComputerIsUnsupported() = runBlocking<Unit> {
         val t = tool(build = null)
         assertEquals(ToolState.Failed(ToolFailure.Unsupported), t.state.value)

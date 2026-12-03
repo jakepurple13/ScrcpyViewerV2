@@ -149,7 +149,8 @@ class TraceProcessorTool(
                 val running = synchronized(lock) {
                     job?.takeIf { !it.isCompleted } ?: run {
                         dir.toFile().deleteRecursively()
-                        _state.value = if (build == null) ToolState.Failed(ToolFailure.Unsupported) else ToolState.NotDownloaded
+                        // What is left on disk (a locked .exe on Windows survives the delete), not a forced NotDownloaded.
+                        _state.value = runCatching { scan() }.getOrDefault(ToolState.NotDownloaded)
                         null
                     }
                 } ?: return@withContext

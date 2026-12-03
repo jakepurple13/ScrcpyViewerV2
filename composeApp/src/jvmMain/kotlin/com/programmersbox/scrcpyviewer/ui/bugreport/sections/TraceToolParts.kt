@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.programmersbox.scrcpyviewer.bugreport.trace.ToolFailure
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.theme.styledCorner
 import java.util.Locale
@@ -203,9 +204,9 @@ internal fun recordedFor(durationNs: Long): String {
 internal fun counted(n: Int, one: String, many: String): String = String.format(Locale.US, "%,d %s", n, if (n == 1) one else many)
 
 /** The title and body for a failed download (not Unsupported), shared by the Trace card and Settings › Tools. */
-internal fun downloadFailureText(reason: com.programmersbox.scrcpyviewer.bugreport.trace.ToolFailure, bytes: Long): Pair<String, String> = when (reason) {
-    com.programmersbox.scrcpyviewer.bugreport.trace.ToolFailure.ChecksumMismatch -> MismatchTitle to MismatchBody
-    com.programmersbox.scrcpyviewer.bugreport.trace.ToolFailure.DiskFull -> DiskFullTitle to diskFullBody(bytes)
-    com.programmersbox.scrcpyviewer.bugreport.trace.ToolFailure.Offline -> OfflineTitle to OfflineBody
+internal fun downloadFailureText(reason: ToolFailure, bytes: Long): Pair<String, String> = when (reason) {
+    ToolFailure.ChecksumMismatch -> MismatchTitle to MismatchBody
+    ToolFailure.DiskFull -> DiskFullTitle to diskFullBody(bytes)
+    ToolFailure.Offline -> OfflineTitle to OfflineBody
     else -> OfflineTitle to OtherBody
 }

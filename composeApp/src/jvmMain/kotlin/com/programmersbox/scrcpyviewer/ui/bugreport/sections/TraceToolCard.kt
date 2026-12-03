@@ -224,6 +224,9 @@ private fun CardContent(view: ToolCardView, actions: ToolCardActions, stacked: B
                 val shown = loaded.coerceAtMost(view.traceBytes)
                 ProgressBlock(shown.toFloat() / view.traceBytes, megabytesOf(shown, view.traceBytes), "")
             }
+            CardButtons(stacked) { m ->
+                TextButton(onClick = actions.onOpenInPerfetto, modifier = m, enabled = perfetto) { Text("Open in Perfetto UI instead") }
+            }
         }
         is ToolCardView.Ready -> {
             Head(Icons.Filled.Check, ReadyTitle, readyBody(view.version, view.downloadedHere))

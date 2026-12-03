@@ -17,6 +17,8 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,7 +31,9 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.IOException
 import java.nio.file.Path
+import kotlin.time.Duration.Companion.seconds
 
 /** Where a report window's built-in trace is. The card under [trace]'s card shows it, with the tool's state. */
 sealed interface InAppPhase {
@@ -159,16 +163,20 @@ class InAppTrace(
     /** Download and open, Try again, Update and open: downloads the pinned build, or joins the running download. */
     fun download() {
         val p = _phase.value as? InAppPhase.Waiting ?: return
-        val joined = tool.state.value.isRunning
+        // A cancel still cleaning up leaves the tool running, but that download is the one being stopped, not another window's.
+        val joined = tool.state.value.isRunning && !p.canceling
         val asked = p.copy(asked = true, startedHere = !joined, pending = true, canceling = false)
         _phase.value = asked
-        downloadCall = scope.launch {
+        val call = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 tool.download()
             } finally {
+                if (downloadCall !== currentCoroutineContext()[Job]) return@launch
                 _phase.update { if (it is InAppPhase.Waiting && it.trace == p.trace && it.pending) it.copy(pending = false) else it }
             }
         }
+        downloadCall = call
+        call.start()
     }
 
     /** Cancel: stops the download (every window's) and goes back to asking. */
@@ -258,10 +266,17 @@ class InAppTrace(
         }
         val timeline = TraceTimeline(started::query)
         // One after another: the processor answers one query at a time anyway.
-        val bounds = timeline.bounds()
-        val cpus = timeline.cpus()
-        val tracks = timeline.tracks()
-        val hasJank = timeline.hasJank()
+        // A wedged processor must not leave the Reading card up for good: a timeout ends in ReadFailed.
+        val (bounds, cpus, tracks, hasJank) = try {
+            withTimeout(SummaryTimeout) {
+                val bounds = timeline.bounds()
+                val cpus = timeline.cpus()
+                val tracks = timeline.tracks()
+                SummaryParts(bounds, cpus, tracks, timeline.hasJank())
+            }
+        } catch (e: TimeoutCancellationException) {
+            throw IOException("The trace processor didn't answer within ${SummaryTimeout.inWholeSeconds} seconds", e)
+        }
         val summary = TraceSummary(
             durationNs = bounds.end - bounds.start,
             cpus = cpus.size,
@@ -304,6 +319,11 @@ class InAppTrace(
         val closer = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }
 }
+
+/** How long the summary queries after the load may take. */
+internal val SummaryTimeout = 60.seconds
+
+private data class SummaryParts<B, C, T>(val bounds: B, val cpus: C, val tracks: T, val hasJank: Boolean)
 
 private val ToolState.isRunning get() = this is ToolState.Downloading || this is ToolState.Verifying
 

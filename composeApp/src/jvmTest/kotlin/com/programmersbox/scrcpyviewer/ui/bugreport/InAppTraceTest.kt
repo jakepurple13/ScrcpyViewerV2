@@ -159,6 +159,27 @@ class InAppTraceTest {
     }
 
     @Test
+    fun downloadDuringACancelCleanupNeverSaysStartedElsewhere() = runBlocking<Unit> {
+        val tool = FakeTraceTool().apply { cancelDone = CompletableDeferred() }
+        val app = app(tool)
+        app.openHere(traceA)
+        app.download()
+        tool.state.value = ToolState.Downloading(5_000_000, build.bytes, 1_000_000)
+        app.awaitCard("downloading") { (it as? ToolCardView.Downloading)?.bytes == 5_000_000L }
+        app.cancel()
+        app.awaitCard("ask") { it is ToolCardView.Ask }
+        val seen = java.util.Collections.synchronizedList(mutableListOf<ToolCardView?>())
+        val watcher = launch(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) { app.card.collect { seen += it } }
+        app.download()
+        tool.cancelDone!!.complete(Unit)
+        app.awaitCard("downloading again") { it is ToolCardView.Downloading }
+        kotlinx.coroutines.delay(100)
+        watcher.cancel()
+        val joined = seen.filterIsInstance<ToolCardView.Downloading>().filter { it.joined }
+        assertTrue(joined.isEmpty(), "never \"started in another window\": $seen")
+    }
+
+    @Test
     fun cancelAsksAtOnceWhileTheToolStillStops() = runBlocking<Unit> {
         val tool = FakeTraceTool().apply { cancelDone = CompletableDeferred() }
         val app = app(tool)
@@ -346,5 +367,27 @@ class InAppTraceTest {
         assertEquals(12_340_000L, loadedBytes("Loading trace: 12.34 MB"))
         assertEquals(38_400_000L, loadedBytes("Trace loaded: 38.40 MB in 1.2s (32.0 MB/s)"))
         assertNull(loadedBytes("[HTTP] Starting HTTP server on 127.0.0.1:41234"))
+    }
+
+    @Test
+    fun summaryQueriesThatNeverAnswerEndInReadFailed() = kotlinx.coroutines.test.runTest {
+        val silent = object : com.programmersbox.scrcpyviewer.bugreport.trace.TraceQueries {
+            override val version: String? = "v59.1"
+            val closed = CompletableDeferred<Unit>()
+            override suspend fun query(sql: String): com.programmersbox.scrcpyviewer.bugreport.trace.QueryRows = kotlinx.coroutines.awaitCancellation()
+            override fun close() { closed.complete(Unit) }
+        }
+        val app = InAppTrace(
+            FakeTraceTool(initial = ready), backgroundScope, extract, { _, _, _ -> silent },
+            closeOffThread = { it.close() },
+        )
+        app.openHere(traceA)
+        testScheduler.advanceTimeBy(59_000)
+        testScheduler.runCurrent()
+        assertIs<ToolCardView.Reading>(app.card.value)
+        testScheduler.advanceTimeBy(2_000)
+        testScheduler.runCurrent()
+        assertIs<ToolCardView.ReadFailed>(app.card.value)
+        assertTrue(silent.closed.isCompleted, "the wedged processor is stopped")
     }
 }

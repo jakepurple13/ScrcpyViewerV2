@@ -219,7 +219,7 @@ class TraceToolCardSceneTest {
         ),
         Triple(ToolCardView.Downloading(6_000_000, bytes, 4_200_000, joined = true), listOf(JoinedTitle, "6.0 of 14.4 MB"), null),
         Triple(ToolCardView.Verifying("v59.1"), listOf(CheckTitle, checkBody("v59.1")) + ToolSteps, null),
-        Triple(ToolCardView.Reading(12_000_000, 38_400_000), listOf(ReadTitle, "12.0 of 38.4 MB") + ToolSteps, null),
+        Triple(ToolCardView.Reading(12_000_000, 38_400_000), listOf(ReadTitle, "12.0 of 38.4 MB", "Open in Perfetto UI instead") + ToolSteps, null),
         Triple(
             ToolCardView.Ready("v59.1", summary, downloadedHere = true),
             listOf(ReadyTitle, readyBody("v59.1", true), TimelineSlotText, "10.2 s recorded", "8 CPUs", "214 processes", "1,906 threads"),
