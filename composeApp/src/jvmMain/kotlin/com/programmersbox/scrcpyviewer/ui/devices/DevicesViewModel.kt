@@ -309,21 +309,28 @@ class DevicesViewModel(
 
     /** The Simple view's companion card for the selected device; null hides it. */
     val companionCard: StateFlow<CompanionCardState?> = combine(
-        state, companions.infos, companions.installing, remote.progress, remote.linked,
-    ) { s, infos, installing, progress, linked ->
-        companionCard(s.devices.firstOrNull { it.serial == s.selectedSerial }, s.devices, infos, installing, progress, linked)
+        combine(state, companions.infos, companions.installing, ::Triple),
+        remote.progress, remote.linked, companions.failed,
+    ) { (s, infos, installing), progress, linked, failed ->
+        companionCard(s.devices.firstOrNull { it.serial == s.selectedSerial }, s.devices, infos, installing, progress, linked, failed)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     init {
-        // Reads a device's companion when it is selected, and again once its info (the key) has loaded.
+        // Reads a device's companion each time it is selected, again once its info (the key) has loaded, and again when
+        // it comes back on a new transport (plugged in again), so an install or uninstall made elsewhere shows.
         viewModelScope.launch {
             state.map { s -> s.devices.firstOrNull { it.serial == s.selectedSerial && it.state == DeviceState.Device } }
-                .distinctUntilChangedBy { it?.let { d -> d.serial to d.setupKey() } }
-                .collect { it?.let { d -> companions.load(d) } }
+                .distinctUntilChangedBy { it?.let { d -> Triple(d.serial, d.setupKey(), d.transportId) } }
+                .collect { it?.let { d -> companions.load(d, force = true) } }
         }
     }
 
     private fun selectedDevice(): Device? = state.value.devices.firstOrNull { it.serial == state.value.selectedSerial }
+
+    /** Reads the selected device's companion again (the card's Check again). */
+    fun recheckCompanion() {
+        selectedDevice()?.let { companions.load(it, force = true) }
+    }
 
     /** Installs [edition] of the companion on the selected device (the card's split button). */
     fun installCompanion(edition: CompanionEdition) {

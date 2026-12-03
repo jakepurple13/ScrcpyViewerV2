@@ -1,6 +1,11 @@
 package com.programmersbox.scrcpyviewer.ui.devices
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -33,6 +38,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,6 +65,7 @@ internal data class CompanionActions(
     val onInstall: (com.programmersbox.scrcpyviewer.capture.CompanionEdition) -> Unit = {},
     val onSetUp: () -> Unit = {},
     val onTurnOff: () -> Unit = {},
+    val onRecheck: () -> Unit = {},
 )
 
 /**
@@ -73,6 +83,7 @@ internal fun CompanionCard(
     onTurnOn: () -> Unit,
     motion: Boolean,
     modifier: Modifier = Modifier,
+    onRecheck: () -> Unit = {},
 ) {
     Surface(
         modifier.semantics { contentDescription = "Scrcpy Vwr Companion card" },
@@ -100,6 +111,10 @@ internal fun CompanionCard(
                     CompanionCardState.Loading -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Checking the companion app…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         LinearProgressIndicator(Modifier.fillMaxWidth())
+                    }
+                    CompanionCardState.Unreadable -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Body("Couldn't check the companion app on this device.")
+                        OutlinedButton(onClick = onRecheck, modifier = Modifier.fillMaxWidth().height(40.dp)) { Text("Check again") }
                     }
                     is CompanionCardState.NotInstalled -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Body(
@@ -154,12 +169,14 @@ private fun Installed(
     val info = state.info
     val kind = info.kind.word
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        when (info.status) {
-            CompanionStatus.Outdated -> CompanionInstallButton(
+        // The update line comes and goes with its height springing (Outdated to Current once updated).
+        Unfolding(info.status == CompanionStatus.Outdated, motion) {
+            CompanionInstallButton(
                 info.edition ?: info.detected, update = true, busy = false, onInstall, motion, Modifier.fillMaxWidth(), fill = true,
             )
-            CompanionStatus.Newer -> Body("A newer companion app is installed. Update Scrcpy Vwr to match it.")
-            else -> Unit
+        }
+        Unfolding(info.status == CompanionStatus.Newer, motion) {
+            Body("A newer companion app is installed. Update Scrcpy Vwr to match it.")
         }
         val row = state.remote
         if (row != RemoteRow.None) {
@@ -207,7 +224,12 @@ private fun Installed(
         }
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             RowTitle("Network capture")
-            Body("Ready. Start it from the mirror window's Network tab.")
+            Body(
+                // The Wear OS edition has no capture screen yet (sub-PR 7); the phone & tablet edition runs it.
+                if (info.edition == com.programmersbox.scrcpyviewer.capture.CompanionEdition.Wear)
+                    "Needs the phone & tablet edition. Install it from the mirror window's Network tab."
+                else "Ready. Start it from the mirror window's Network tab.",
+            )
         }
     }
 }
@@ -222,7 +244,11 @@ private fun Steps(progress: SetupProgress, onRetry: () -> Unit, motion: Boolean)
         is SetupProgress.Failed -> progress.step to progress.message
         is SetupProgress.Done -> SetupStep.Testing to null
     }
-    val wireless = (progress as? SetupProgress.Running)?.wireless == true
+    val wireless = when (progress) {
+        is SetupProgress.Running -> progress.wireless
+        is SetupProgress.Failed -> progress.wireless
+        is SetupProgress.Done -> false
+    }
     RowTitle("Setting up remote access")
     SetupStep.entries.forEach { step ->
         val mark = when {
@@ -259,10 +285,25 @@ private fun Steps(progress: SetupProgress, onRetry: () -> Unit, motion: Boolean)
             )
         }
     }
-    if (failed != null) {
-        Text(failed, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-        OutlinedButton(onClick = onRetry, modifier = Modifier.fillMaxWidth().height(40.dp)) { Text("Try again") }
+    // The reason and Try again unfold under the steps, the card's height springing to fit.
+    var lastReason by remember { mutableStateOf(failed.orEmpty()) }
+    if (failed != null) lastReason = failed
+    Unfolding(failed != null, motion) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(lastReason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            OutlinedButton(onClick = onRetry, modifier = Modifier.fillMaxWidth().height(40.dp)) { Text("Try again") }
+        }
     }
+}
+
+/** Shows [content] while [visible], its height springing open and closed; without [motion] it appears and goes at once. */
+@Composable
+private fun Unfolding(visible: Boolean, motion: Boolean, content: @Composable () -> Unit) {
+    AnimatedVisibility(
+        visible,
+        enter = if (motion) expandVertically(layoutSpring(), expandFrom = Alignment.Top) + fadeIn(tween(CARD_FADE_MILLIS)) else EnterTransition.None,
+        exit = if (motion) shrinkVertically(layoutSpring(), shrinkTowards = Alignment.Top) + fadeOut(tween(CARD_FADE_MILLIS)) else ExitTransition.None,
+    ) { content() }
 }
 
 /** A setup step's line (spec 5.3, mockup). Over Wireless Debugging no cable proves anything, so step 2 says less. */

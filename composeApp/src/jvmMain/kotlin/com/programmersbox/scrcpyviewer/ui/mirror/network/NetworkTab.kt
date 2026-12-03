@@ -77,6 +77,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.APP_VERSION
+import com.programmersbox.scrcpyviewer.capture.CompanionEdition
 import com.programmersbox.scrcpyviewer.capture.CompanionStatus
 import com.programmersbox.scrcpyviewer.ui.devices.CompanionInstallButton
 import com.programmersbox.scrcpyviewer.capture.SessionState
@@ -379,8 +380,12 @@ private fun LocalContentColorOr(): Color = androidx.compose.material3.LocalConte
 private fun CompanionStep(controller: NetworkController, status: CompanionStatus?, busy: Boolean, motion: Boolean) {
     val host = LocalNetworkHost.current
     val colors = MaterialTheme.colorScheme
-    val installed = status == CompanionStatus.Current
+    // The Wear OS edition is installed and current, but only the phone & tablet edition captures.
+    val wearOnly = status == CompanionStatus.Current && controller.installedEdition == CompanionEdition.Wear
+    val installed = status == CompanionStatus.Current && !wearOnly
     val title = when {
+        wearOnly && busy -> "Installing companion app…"
+        wearOnly -> "Network capture needs the phone & tablet edition"
         busy && status == CompanionStatus.Current -> "Removing companion app…"
         busy -> "Installing companion app…"
         status == null -> "Checking the companion app…"
@@ -398,24 +403,36 @@ private fun CompanionStep(controller: NetworkController, status: CompanionStatus
             }
         },
         title = title,
-        body = "Scrcpy Vwr Companion · routes the apps you watch",
+        body = if (wearOnly) "The Wear OS companion is installed. It doesn't capture traffic yet." else "Scrcpy Vwr Companion · routes the apps you watch",
         done = installed, busy = busy || status == null, dim = false, motion = motion,
     ) {
-        when (status) {
-            CompanionStatus.Current -> TextButton(onClick = { controller.requestUninstall(host) }, enabled = !busy, colors = ButtonDefaults.textButtonColors(contentColor = colors.error)) {
-                Text("Uninstall")
+        when {
+            wearOnly -> Button(onClick = { controller.install(host, CompanionEdition.PhoneTablet) }, enabled = !busy) {
+                Text("Install phone & tablet edition")
             }
-            CompanionStatus.Outdated -> CompanionInstallButton(
-                detected = controller.detectedEdition, update = true, busy = busy,
-                onInstall = { controller.update(host, it) }, motion = motion, label = "Update",
-            )
-            CompanionStatus.Newer -> Button(onClick = { controller.requestReinstall(host) }, enabled = !busy) { Text("Reinstall") }
-            CompanionStatus.Missing -> CompanionInstallButton(
-                detected = controller.detectedEdition, update = false, busy = busy,
-                onInstall = { controller.install(host, it) }, motion = motion, label = "Install",
-            )
-            null -> Unit
+            else -> CompanionActionFor(controller, status, busy, host, motion)
         }
+    }
+}
+
+/** Step 1's button for [status]: Uninstall, Update, Reinstall or Install. */
+@Composable
+private fun CompanionActionFor(controller: NetworkController, status: CompanionStatus?, busy: Boolean, host: Int, motion: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    when (status) {
+        CompanionStatus.Current -> TextButton(onClick = { controller.requestUninstall(host) }, enabled = !busy, colors = ButtonDefaults.textButtonColors(contentColor = colors.error)) {
+            Text("Uninstall")
+        }
+        CompanionStatus.Outdated -> CompanionInstallButton(
+            detected = controller.installedEdition ?: controller.detectedEdition, update = true, busy = busy,
+            onInstall = { controller.update(host, it) }, motion = motion, label = "Update",
+        )
+        CompanionStatus.Newer -> Button(onClick = { controller.requestReinstall(host) }, enabled = !busy) { Text("Reinstall") }
+        CompanionStatus.Missing -> CompanionInstallButton(
+            detected = controller.detectedEdition, update = false, busy = busy,
+            onInstall = { controller.install(host, it) }, motion = motion, label = "Install",
+        )
+        null -> Unit
     }
 }
 

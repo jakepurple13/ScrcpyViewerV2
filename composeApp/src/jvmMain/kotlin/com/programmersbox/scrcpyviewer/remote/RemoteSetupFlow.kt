@@ -5,6 +5,7 @@ import com.programmersbox.scrcpyviewer.adb.Device
 import com.programmersbox.scrcpyviewer.adb.DeviceState
 import com.programmersbox.scrcpyviewer.adb.WirelessAdb
 import com.programmersbox.scrcpyviewer.capture.COMPANION_PACKAGE
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -22,7 +23,8 @@ enum class SetupStep { RemoteDebugging, Linking, Testing }
 sealed interface SetupProgress {
     /** [step] is running; [wireless] when the setup runs over Wireless Debugging instead of the cable. */
     data class Running(val step: SetupStep, val wireless: Boolean) : SetupProgress
-    data class Failed(val step: SetupStep, val message: String) : SetupProgress
+    /** [step] failed for [message]; [wireless] as in [Running], so the step lines stay worded the same. */
+    data class Failed(val step: SetupStep, val message: String, val wireless: Boolean = false) : SetupProgress
     data class Done(val record: RemoteDeviceRecord) : SetupProgress
 }
 
@@ -49,13 +51,31 @@ class RemoteSetupFlow(
     /** How long adbd takes to drop its connections after `tcpip`. */
     private val settle: Duration = 1.seconds,
 ) {
+    /**
+     * Runs the steps on [device]. Every failure, an unexpected error included, ends in [SetupProgress.Failed] at the
+     * step it hit, so no step spins for good.
+     */
     fun run(device: Device): Flow<SetupProgress> = flow {
+        var at = SetupStep.RemoteDebugging
+        try {
+            steps(device).collect { p ->
+                if (p is SetupProgress.Running) at = p.step
+                emit(p)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            emit(SetupProgress.Failed(at, "Setup stopped: ${e.message ?: e::class.simpleName}", device.isTcp))
+        }
+    }
+
+    private fun steps(device: Device): Flow<SetupProgress> = flow {
         val name = device.info?.model ?: device.model ?: device.serial
         val overWifi = device.isTcp
         emit(SetupProgress.Running(SetupStep.RemoteDebugging, overWifi))
         val ip = if (overWifi) {
             wifiAddress(device.serial) ?: return@flow emit(
-                SetupProgress.Failed(SetupStep.RemoteDebugging, "Couldn't find this device's Wi-Fi address. Connect it to Wi-Fi, then try again."),
+                SetupProgress.Failed(SetupStep.RemoteDebugging, "Couldn't find this device's Wi-Fi address. Connect it to Wi-Fi, then try again.", overWifi),
             )
         } else null
         if ((device.info?.sdk ?: 0) >= 30) {
@@ -63,25 +83,29 @@ class RemoteSetupFlow(
                 adb.execWithTimeout(ADB_TIMEOUT_MS, "-s", device.serial, "shell", "pm grant $COMPANION_PACKAGE android.permission.WRITE_SECURE_SETTINGS")
             }
         }
+        // An entry already on ip:5555 (turning remote access on again) stays listed while adbd restarts: wait for a new one.
+        val stale = ip?.let { address -> devices.value.firstOrNull { it.serial == "$address:5555" }?.transportId }
         val tcpip = adb.execWithTimeout(ADB_TIMEOUT_MS, "-s", device.serial, "tcpip", "5555")
         if (tcpip == null || tcpip.exitCode != 0) {
             val why = tcpip?.let { it.stderr.ifBlank { it.stdout }.trim() } ?: "adb didn't answer"
-            return@flow emit(SetupProgress.Failed(SetupStep.RemoteDebugging, "Couldn't turn on remote debugging on $name: $why"))
+            return@flow emit(SetupProgress.Failed(SetupStep.RemoteDebugging, "Couldn't turn on remote debugging on $name: $why", overWifi))
         }
         delay(settle)
-        val back = withTimeoutOrNull(backTimeout) { if (ip != null) reconnect("$ip:5555") else cableBack(device) }
+        val back = withTimeoutOrNull(backTimeout) { if (ip != null) reconnect("$ip:5555", stale) else cableBack(device) }
             ?: return@flow emit(
                 SetupProgress.Failed(
                     SetupStep.RemoteDebugging,
                     if (overWifi) "$name didn't come back on Wi-Fi. Check it's on the same network, then try again."
                     else "$name didn't come back. Plug it in again, then try again.",
+                    overWifi,
                 ),
             )
 
         emit(SetupProgress.Running(SetupStep.Linking, overWifi))
-        val record = when (val linked = setup.link(back)) {
+        // adb lists the entry before its info loads; the device is the same one, so its info (hardware serial) carries.
+        val record = when (val linked = setup.link(if (back.info == null) back.copy(info = device.info) else back)) {
             is SetupResult.Linked -> linked.record
-            is SetupResult.Failed -> return@flow emit(SetupProgress.Failed(SetupStep.Linking, linked.message))
+            is SetupResult.Failed -> return@flow emit(SetupProgress.Failed(SetupStep.Linking, linked.message, overWifi))
         }
 
         emit(SetupProgress.Running(SetupStep.Testing, overWifi))
@@ -89,7 +113,7 @@ class RemoteSetupFlow(
         if (!ok) {
             val reason = (status.value[record.id] as? BridgeStatus.Down)?.reason
                 ?: "Couldn't reach $name over the internet. Check it has a connection, then try again."
-            return@flow emit(SetupProgress.Failed(SetupStep.Testing, reason))
+            return@flow emit(SetupProgress.Failed(SetupStep.Testing, reason, overWifi))
         }
         emit(SetupProgress.Done(record))
     }
@@ -107,15 +131,17 @@ class RemoteSetupFlow(
         return devices.first { list -> list.any(::back) }.first(::back)
     }
 
-    /** `adb connect` to [address] each second until adb lists it ready (adbd takes a moment to listen). */
-    private suspend fun reconnect(address: String): Device {
+    /**
+     * `adb connect` to [address] each second until adb lists it ready (adbd takes a moment to listen); never the entry
+     * with transport [stale], which is the one from before the restart.
+     */
+    private suspend fun reconnect(address: String, stale: Long?): Device {
+        fun ready(d: Device) = d.serial == address && d.state == DeviceState.Device && (stale == null || d.transportId != stale)
         while (true) {
-            devices.value.firstOrNull { it.serial == address && it.state == DeviceState.Device }?.let { return it }
+            devices.value.firstOrNull(::ready)?.let { return it }
             runCatching { wireless.connect(address) }
-            val listed = withTimeoutOrNull(1.seconds) {
-                devices.first { list -> list.any { it.serial == address && it.state == DeviceState.Device } }
-            }
-            listed?.firstOrNull { it.serial == address }?.let { return it }
+            val listed = withTimeoutOrNull(1.seconds) { devices.first { list -> list.any(::ready) } }
+            listed?.firstOrNull(::ready)?.let { return it }
         }
     }
 

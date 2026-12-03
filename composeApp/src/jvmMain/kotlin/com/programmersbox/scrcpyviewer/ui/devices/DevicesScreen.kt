@@ -230,6 +230,7 @@ internal fun DevicesScreen(
         companion = viewModel.companionCard.collectAsStateWithLifecycle().value,
         companionActions = CompanionActions(
             onInstall = viewModel::installCompanion, onSetUp = viewModel::setUpSelected, onTurnOff = viewModel::turnOffSelected,
+            onRecheck = viewModel::recheckCompanion,
         ),
         onMirrorOver = viewModel::openDevice,
         canMirror = viewModel::canMirror,

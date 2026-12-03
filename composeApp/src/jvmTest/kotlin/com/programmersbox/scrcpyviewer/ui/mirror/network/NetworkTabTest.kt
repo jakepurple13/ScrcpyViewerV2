@@ -7,6 +7,7 @@ import com.programmersbox.scrcpyviewer.ui.common.RecordingSharer
 import dev.nucleusframework.share.ShareItem
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import com.programmersbox.scrcpyviewer.capture.CompanionEdition
 import com.programmersbox.scrcpyviewer.capture.CompanionStatus
 import com.programmersbox.scrcpyviewer.capture.CompanionMismatch
 import com.programmersbox.scrcpyviewer.capture.SessionState
@@ -119,6 +120,34 @@ class NetworkTabTest {
             d.click("Install the Wear OS version")
             d.settle(r)
             assertEquals(listOf("install wear"), r.installer.installs)
+            d.scene.close()
+        }
+    }
+
+    @Test
+    fun outdatedWearCompanionUpdatesTheWearEdition() = onEdt {
+        // A watch that reports itself as a phone, running the Wear edition: Update keeps it Wear.
+        withRig(NetRig(CompanionStatus.Outdated).also { it.installer.installedAs = CompanionEdition.Wear }) { r ->
+            r.controller.refreshCompanion()
+            val d = netScene(r, 700)
+            d.settle(r)
+            d.click("Update")
+            d.settle(r)
+            assertEquals(listOf("install wear"), r.installer.installs)
+            d.scene.close()
+        }
+    }
+
+    @Test
+    fun wearCompanionAsksForThePhoneEditionToCapture() = onEdt {
+        withRig(NetRig().also { it.installer.installedAs = CompanionEdition.Wear }) { r ->
+            r.controller.refreshCompanion()
+            val d = netScene(r, 700)
+            d.settle(r)
+            assertNotNull(d.node("Network capture needs the phone & tablet edition"), "the step says why")
+            d.click("Install phone & tablet edition")
+            d.settle(r)
+            assertEquals(listOf("install"), r.installer.installs)
             d.scene.close()
         }
     }

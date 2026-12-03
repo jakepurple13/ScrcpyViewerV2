@@ -207,6 +207,7 @@ internal fun SimpleDevicePane(
                         onRetry = companionActions.onSetUp,
                         onTurnOff = companionActions.onTurnOff,
                         onTurnOn = companionActions.onSetUp,
+                        onRecheck = companionActions.onRecheck,
                         motion = titleMotion,
                         modifier = Modifier.fillMaxWidth(),
                     )

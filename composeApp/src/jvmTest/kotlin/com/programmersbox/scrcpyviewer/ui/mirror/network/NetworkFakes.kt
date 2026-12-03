@@ -108,6 +108,11 @@ internal class FakeInstaller(
 
     override suspend fun detectedEdition(): CompanionEdition = detected
 
+    /** The edition on the phone; null for none. */
+    @Volatile var installedAs: CompanionEdition? = CompanionEdition.PhoneTablet
+
+    override suspend fun installedEdition(): CompanionEdition? = installedAs
+
     override suspend fun install(): InstallResult = install(detected)
 
     /** Logs "install" for the phone & tablet edition and "install wear" for the Wear OS one. */

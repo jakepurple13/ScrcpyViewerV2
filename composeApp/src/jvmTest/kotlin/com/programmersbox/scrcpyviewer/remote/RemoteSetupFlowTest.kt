@@ -56,10 +56,14 @@ class RemoteSetupFlowTest {
         scope.cancel()
     }
 
+    /** Set to make `adb tcpip` fail to start (an IOException, as when the adb binary can't run). */
+    @Volatile private var tcpipThrows = false
+
     private val adb = object : AdbClient({ Path.of("adb") }) {
         override suspend fun exec(vararg args: String): ProcessResult {
             val line = args.joinToString(" ")
             calls += line
+            if (tcpipThrows && "tcpip" in line) throw java.io.IOException("Cannot run program \"adb\"")
             return when {
                 "forward tcp:0" in line -> ProcessResult(0, "${companion.localPort}\n", "")
                 "ip -f inet addr show wlan0" in line -> wlan?.let { ProcessResult(0, it, "") } ?: ProcessResult(1, "", "Device \"wlan0\" does not exist.")
@@ -155,7 +159,7 @@ class RemoteSetupFlowTest {
         devices.value = listOf(wifi)
         val last = withTimeout(10.seconds) { flow().run(wifi).toList() }.last()
         assertEquals(
-            SetupProgress.Failed(SetupStep.RemoteDebugging, "Couldn't find this device's Wi-Fi address. Connect it to Wi-Fi, then try again."),
+            SetupProgress.Failed(SetupStep.RemoteDebugging, "Couldn't find this device's Wi-Fi address. Connect it to Wi-Fi, then try again.", wireless = true),
             last,
         )
         assertTrue(calls.none { "tcpip" in it }, "$calls")
@@ -186,5 +190,41 @@ class RemoteSetupFlowTest {
         }
         val last = withTimeout(10.seconds) { flow(testTimeout = 1.seconds).run(usb).toList() }.last()
         assertEquals(SetupProgress.Failed(SetupStep.Testing, "relay unreachable"), last)
+    }
+
+    @Test
+    fun wirelessPathKeysTheRecordByHardwareSerial(): Unit = runBlocking {
+        // adb lists the new ip:5555 entry before its info (ro.serialno) has loaded.
+        devices.value = listOf(wifi)
+        val back = Device("192.168.1.42:5555", DeviceState.Device, "device", "Pixel_8", "shiba", 6, isTcp = true, info = null)
+        device(null)
+        scope.launch {
+            while ("connect 192.168.1.42:5555" !in wireless.calls) delay(10)
+            devices.value = listOf(back) + devices.value.filter { it.serial.startsWith("127.") }
+        }
+        val p = withTimeout(15.seconds) { flow().run(wifi).toList() }
+        assertEquals("done", steps(p).last(), "$p")
+        assertEquals("3A28HW", store.devices.value.single().hardwareSerial)
+    }
+
+    @Test
+    fun turnOnAgainOnPort5555WaitsForTheNewTransport(): Unit = runBlocking {
+        // Turned off, then on again: the device is already on ip:5555, and that entry stays listed while adbd restarts.
+        val old = Device("192.168.1.42:5555", DeviceState.Device, "device", "Pixel_8", "shiba", 6, isTcp = true, info = info)
+        devices.value = listOf(old)
+        val result = async { flow().run(old).toList() }
+        delay(1_000)
+        assertTrue(calls.none { "am start-foreground-service" in it }, "linked against the restarting adbd: $calls")
+        device(old.copy(transportId = 7L))
+        assertEquals("done", steps(withTimeout(15.seconds) { result.await() }).last())
+    }
+
+    @Test
+    fun anErrorFailsTheStepInsteadOfSpinning(): Unit = runBlocking {
+        tcpipThrows = true
+        val last = withTimeout(10.seconds) { flow().run(usb).toList() }.last()
+        assertIs<SetupProgress.Failed>(last)
+        assertEquals(SetupStep.RemoteDebugging, last.step)
+        assertTrue("Cannot run program" in last.message, last.message)
     }
 }

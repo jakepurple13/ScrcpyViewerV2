@@ -41,6 +41,7 @@ class CompanionCardTest {
         var retry = 0
         var off = 0
         var on = 0
+        var recheck = 0
     }
 
     private fun SceneDriver.all(): List<SemanticsNode> {
@@ -86,6 +87,7 @@ class CompanionCardTest {
                             onRetry = { calls.retry++ },
                             onTurnOff = { calls.off++ },
                             onTurnOn = { calls.on++ },
+                            onRecheck = { calls.recheck++ },
                             motion = motion,
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -130,8 +132,10 @@ class CompanionCardTest {
             val t = texts()
             assertTrue("Installed · Wear OS" in t, "$t")
             assertTrue("Set up remote access" in t, "$t")
-            assertTrue("Ready. Start it from the mirror window's Network tab." in t, "$t")
             assertTrue(clickable("Set up remote access").enabled())
+        }
+        scene({ CompanionCardState.Installed(phone, RemoteRow.Available) }).use {
+            assertTrue("Ready. Start it from the mirror window's Network tab." in texts(), "${texts()}")
         }
     }
 
@@ -215,14 +219,65 @@ class CompanionCardTest {
         }
     }
 
-    /** The card's height each frame after it goes from Installed to SettingUp. */
-    private fun heights(motion: Boolean): List<Float> {
-        var state by mutableStateOf<CompanionCardState>(CompanionCardState.Installed(phone, RemoteRow.Available))
+    /** The card's height each frame after it goes from [from] to [to] (by default, Installed to SettingUp). */
+    private fun heights(
+        motion: Boolean,
+        from: CompanionCardState = CompanionCardState.Installed(phone, RemoteRow.Available),
+        to: CompanionCardState = CompanionCardState.Installed(phone, RemoteRow.SettingUp(SetupProgress.Running(SetupStep.RemoteDebugging, false))),
+    ): List<Float> {
+        var state by mutableStateOf(from)
         return scene({ state }, motion = motion).use {
             val card = { described("Scrcpy Vwr Companion card").first().boundsInRoot.height }
             val before = card()
-            state = CompanionCardState.Installed(phone, RemoteRow.SettingUp(SetupProgress.Running(SetupStep.RemoteDebugging, false)))
+            state = to
             listOf(before) + (1..60).map { frame(); card() }
+        }
+    }
+
+    private fun assertGlides(h: List<Float>) {
+        val (from, to) = h.first() to h.last()
+        assertTrue(to != from, "the height changes: $h")
+        assertTrue(h.drop(1).any { it > minOf(from, to) + 0.5f && it < maxOf(from, to) - 0.5f }, "strictly between, then settled: $h")
+    }
+
+    @Test
+    fun failedStepHeightAnimates() = onEdt {
+        val running = CompanionCardState.Installed(phone, RemoteRow.SettingUp(SetupProgress.Running(SetupStep.Linking, false)))
+        val failed = CompanionCardState.Installed(phone, RemoteRow.SettingUp(SetupProgress.Failed(SetupStep.Linking, "The companion app didn't answer.")))
+        assertGlides(heights(motion = true, running, failed))
+    }
+
+    @Test
+    fun updatedCompanionHeightAnimates() = onEdt {
+        val outdated = CompanionCardState.Installed(phone.copy(status = CompanionStatus.Outdated), RemoteRow.Available)
+        assertGlides(heights(motion = true, outdated, CompanionCardState.Installed(phone, RemoteRow.Available)))
+    }
+
+    @Test
+    fun failedWirelessStepKeepsWirelessWording() = onEdt {
+        val failed = SetupProgress.Failed(SetupStep.Testing, "relay unreachable", wireless = true)
+        scene({ CompanionCardState.Installed(phone, RemoteRow.SettingUp(failed)) }).use {
+            assertTrue("Linking to this computer" in texts(), "${texts()}")
+            assertFalse(texts().any { "cable" in it }, "${texts()}")
+        }
+    }
+
+    @Test
+    fun unreadableOffersCheckAgain() = onEdt {
+        val calls = Calls()
+        scene({ CompanionCardState.Unreadable }, calls).use {
+            assertTrue("Couldn't check the companion app on this device." in texts(), "${texts()}")
+            assertFalse("Checking the companion app…" in texts(), "${texts()}")
+            click("Check again")
+            assertEquals(1, calls.recheck)
+        }
+    }
+
+    @Test
+    fun wearEditionSaysCaptureNeedsThePhoneEdition() = onEdt {
+        scene({ CompanionCardState.Installed(watch, RemoteRow.None) }).use {
+            assertTrue("Needs the phone & tablet edition. Install it from the mirror window's Network tab." in texts(), "${texts()}")
+            assertFalse(texts().any { it.startsWith("Ready.") }, "${texts()}")
         }
     }
 

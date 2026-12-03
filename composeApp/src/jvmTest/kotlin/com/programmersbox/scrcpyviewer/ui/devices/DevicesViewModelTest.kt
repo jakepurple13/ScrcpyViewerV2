@@ -601,4 +601,29 @@ class DevicesViewModelTest {
         vm.select("R1")
         assertEquals(RemoteRow.SettingUp(running), (vm.companionCard.value as CompanionCardState.Installed).remote)
     }
+
+    @Test
+    fun reselectingOrReplugReadsTheCompanionAgain() {
+        val r1 = device("R1", info = DeviceInfo("Pixel 8", "15", 35, "R1"))
+        val r2 = device("R2", info = DeviceInfo("Pixel 7", "15", 35, "R2"))
+        devices.value = listOf(r1, r2)
+        val loads = mutableListOf<Pair<String, Boolean>>()
+        val companions = object : CompanionCards by CompanionCards.None {
+            override fun load(device: Device, force: Boolean) {
+                loads += device.serial to force
+            }
+        }
+        val vm = vm(companions = companions)
+        vm.select("R1")
+        vm.select("R2")
+        vm.select("R1")
+        assertEquals(listOf("R1" to true, "R2" to true, "R1" to true), loads.takeLast(3), "$loads")
+        // Plugged in again: a new transport, the same device.
+        devices.value = listOf(r1.copy(transportId = 99L), r2)
+        assertEquals("R1" to true, loads.last(), "$loads")
+        val before = loads.size
+        vm.recheckCompanion()
+        assertEquals(before + 1, loads.size)
+        assertEquals("R1" to true, loads.last())
+    }
 }

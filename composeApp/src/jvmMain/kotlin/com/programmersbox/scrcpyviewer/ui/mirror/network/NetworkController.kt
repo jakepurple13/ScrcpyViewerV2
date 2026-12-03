@@ -134,12 +134,20 @@ class NetworkController(
 
     /** True while an install, update, reinstall or uninstall runs. */
     var companionBusy by mutableStateOf(false)
+        private set
 
     /** The edition the Install button installs: Wear OS when the phone reports itself as a watch. Read once, when not current. */
     var detectedEdition by mutableStateOf(CompanionEdition.PhoneTablet)
         private set
     private var editionRead = false
+
+    /**
+     * The edition on the phone (null when missing). Update and Reinstall keep it; the Wear OS edition can't capture, so
+     * the tab offers the phone & tablet one instead. Read again when the status changes or after an install.
+     */
+    var installedEdition by mutableStateOf<CompanionEdition?>(null)
         private set
+    private var installedRead = false
     private var confirmState by mutableStateOf<NetConfirm?>(null)
 
     /**
@@ -1179,6 +1187,12 @@ class NetworkController(
             detectedEdition = withContext(io) { installer.detectedEdition() }
             editionRead = true
         }
+        if (status == CompanionStatus.Missing) {
+            installedEdition = null
+        } else if (status != companion || !installedRead) {
+            installedEdition = withContext(io) { installer.installedEdition() }
+            installedRead = true
+        }
         companion = status
         return status
     }
@@ -1188,6 +1202,7 @@ class NetworkController(
     }
 
     private suspend fun handleInstall(result: InstallResult) {
+        installedRead = false
         when (result) {
             // The bundled companion is on the phone now; the next start checks again.
             InstallResult.Ok -> companionMismatch = null
@@ -1208,6 +1223,10 @@ class NetworkController(
 
     private suspend fun startNow(checkVpn: Boolean, byUser: Boolean) {
         if (checkCompanion() != CompanionStatus.Current) return
+        if (installedEdition == CompanionEdition.Wear) {
+            notify("Network capture needs the phone & tablet companion. Install it from step 1.")
+            return
+        }
         if (checkVpn) {
             val other = withContext(io) { setup.otherVpn() }
             if (other != null) {

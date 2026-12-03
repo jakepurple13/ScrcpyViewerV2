@@ -26,7 +26,12 @@ class CompanionCardModelTest {
         installing: Map<String, CompanionEdition> = emptyMap(),
         progress: Map<String, SetupProgress> = emptyMap(),
         linked: Map<String, Boolean> = emptyMap(),
-    ) = companionCard(device, devices, infos, installing, progress, linked)
+        failed: Set<String> = emptySet(),
+    ) = companionCard(device, devices, infos, installing, progress, linked, failed)
+
+    @Test
+    fun aFailedReadIsUnreadableNotLoading() =
+        assertEquals(CompanionCardState.Unreadable, card(infos = emptyMap(), failed = setOf("3A28HW")))
 
     @Test
     fun noCardWithoutAReadyDevice() {

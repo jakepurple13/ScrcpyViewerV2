@@ -107,10 +107,14 @@ open class CompanionInstaller(
         }
     }
 
-    /** Removes the installed companion (and the system CA, see [uninstall]), then installs the bundled one. */
+    /**
+     * Removes the installed companion (and the system CA, see [uninstall]), then installs the bundled one of the same
+     * edition (the detected one when it can't be read), so a watch running the Wear edition keeps it.
+     */
     open suspend fun reinstall(root: RootAccess): ReinstallResult {
+        val edition = installedEdition() ?: detectedEdition()
         val rootCa = uninstall(root)
-        return ReinstallResult(install(), rootCa)
+        return ReinstallResult(install(edition), rootCa)
     }
 
     /**
