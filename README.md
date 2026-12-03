@@ -423,17 +423,17 @@ platform-tools adb for each OS.
 ## Releasing
 
 A release is built and published by the `release` job in `.github/workflows/build.yml` when a `v*` tag is pushed.
-The only file to change is `composeApp/build.gradle.kts`. These steps are written for people and AI agents alike;
+The only file to change is `gradle.properties`. These steps are written for people and AI agents alike;
 follow them in order.
 
 1. **Pick the version.** List what was merged since the last release:
    `git fetch --tags origin && git log $(git describe --tags --abbrev=0 origin/main)..origin/main --merges --oneline`.
    Bump the minor version (`1.23.0` to `1.24.0`) when anything user-visible was added or changed, and the patch
    version (`1.23.0` to `1.23.1`) for fixes only.
-2. **Bump it on a branch.** From the latest `main`, create `chore/release-<version>` and change the default in
-   `composeApp/build.gradle.kts`:
-   ```kotlin
-   val appVersion = (findProperty("appVersion") as String?) ?: "<version>"
+2. **Bump it on a branch.** From the latest `main`, create `chore/release-<version>` and change `appVersion` in
+   `gradle.properties` (shared by `composeApp` and `:companion`):
+   ```properties
+   appVersion=<version>
    ```
 3. **Open a PR** titled `chore: bump version to <version>`. In the body, list the merged PRs since the last tag
    (`- What changed (#123)`). Merge it once CI is green.
