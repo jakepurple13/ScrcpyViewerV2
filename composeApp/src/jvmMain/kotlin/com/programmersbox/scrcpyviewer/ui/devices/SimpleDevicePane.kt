@@ -101,6 +101,10 @@ internal fun SimpleDevicePane(
     reportJob: BugReportJob? = null,
     /** Take bug report, with the device's serial; null shows no button. */
     onTakeBugReport: ((String) -> Unit)? = null,
+    /** Mirrors over one link of a phone on USB and Wi-Fi (the split Mirror button's menu), by serial. */
+    onMirrorOver: (String) -> Unit = {},
+    /** Disconnects a Wi-Fi serial (the Wi-Fi button of a phone on both links). */
+    onDisconnect: (String) -> Unit = {},
 ) {
     val device = state.devices.firstOrNull { it.serial == state.selectedSerial } ?: return
     Column(modifier.fillMaxSize()) {
@@ -115,14 +119,29 @@ internal fun SimpleDevicePane(
                 DeviceHeader(device, avdName, titleMotion)
                 PresetSection(state, onPreset, presetMenuOpen, motion)
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(
-                        onClick = onMirror,
-                        enabled = state.canMirror,
-                        modifier = Modifier.sharedPart(motion, SharedPart.Mirror).mirrorOrigin(device.serial).fillMaxWidth().height(52.dp),
-                    ) {
-                        Icon(Icons.Filled.PlayArrow, contentDescription = null, Modifier.size(22.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Mirror", style = MaterialTheme.typography.titleMedium)
+                    // On USB and Wi-Fi, Mirror splits: its arrow picks the link (the menu opens under the button's end).
+                    val link = linkOf(device.serial, state.devices)
+                    var linkMenu by remember { mutableStateOf(false) }
+                    Box {
+                        MirrorSplitButton(
+                            both = link?.both == true,
+                            enabled = state.canMirror,
+                            onMirror = onMirror,
+                            onArrow = { linkMenu = true },
+                            motion = titleMotion,
+                            modifier = Modifier.sharedPart(motion, SharedPart.Mirror).mirrorOrigin(device.serial).fillMaxWidth(),
+                            height = 52.dp,
+                            fill = true,
+                        ) {
+                            Icon(Icons.Filled.PlayArrow, contentDescription = null, Modifier.size(22.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Mirror", style = MaterialTheme.typography.titleMedium)
+                        }
+                        if (link != null) {
+                            Box(Modifier.align(Alignment.BottomEnd)) {
+                                MirrorLinkMenu(link, linkMenu, onDismiss = { linkMenu = false }, onMirrorOver = onMirrorOver)
+                            }
+                        }
                     }
                     if (onTakeBugReport != null) {
                         TakeBugReportButton(
@@ -142,7 +161,7 @@ internal fun SimpleDevicePane(
                     // An emulator has no Wi-Fi to switch to: no button and no hint.
                     val wifi = if (isEmulatorSerial(device.serial)) null else wifiButtonState(device, state)
                     if (wifi != null) OutlinedButton(
-                        onClick = { onConnectWifi(device.serial) },
+                        onClick = { wifi.disconnect?.let(onDisconnect) ?: onConnectWifi(device.serial) },
                         enabled = wifi.enabled,
                         modifier = Modifier.sharedPart(motion, SharedPart.Wifi).fillMaxWidth().height(44.dp),
                     ) {
@@ -166,12 +185,20 @@ internal fun SimpleDevicePane(
     }
 }
 
-/** The Connect over Wi-Fi button's label, whether it can be pressed, and the line under it in the simple view. */
-internal data class WifiButtonState(val label: String, val enabled: Boolean, val hint: String?)
+/**
+ * The Connect over Wi-Fi button's label, whether it can be pressed, and the line under it in the simple view. On a phone
+ * on USB and Wi-Fi it disconnects the Wi-Fi link: [disconnect] is that serial.
+ */
+internal data class WifiButtonState(val label: String, val enabled: Boolean, val hint: String?, val disconnect: String? = null)
 
 internal fun wifiButtonState(device: Device, state: DevicesUiState): WifiButtonState {
     val switching = device.serial in state.switching
+    val link = linkOf(device.serial, state.devices)
     return when {
+        !device.isTcp && link?.wifi != null -> WifiButtonState(
+            "Disconnect Wi-Fi", enabled = true, hint = "Unplug the cable and this device stays connected over Wi-Fi.",
+            disconnect = link.wifi.serial,
+        )
         device.isTcp || isOnWifi(device, state.devices) ->
             WifiButtonState("Connected over Wi-Fi", enabled = false, hint = "This device is already on Wi-Fi.")
         switching -> WifiButtonState("Connecting over Wi-Fi…", enabled = false, hint = null)

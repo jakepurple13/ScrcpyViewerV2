@@ -220,6 +220,7 @@ internal fun DevicesScreen(
         onPairWifi = { pairing = true },
         onConnectWifi = viewModel::connectOverWifi,
         onDisconnect = viewModel::disconnect,
+        onMirrorOver = viewModel::openDevice,
         canMirror = viewModel::canMirror,
         onRestartAdb = viewModel::requestRestartAdb,
         restartSucceeded = pageState.restartSucceeded,
@@ -273,6 +274,8 @@ internal fun DevicesContent(
     onPairWifi: () -> Unit = {},
     onConnectWifi: (String) -> Unit = {},
     onDisconnect: (String) -> Unit = {},
+    /** Mirrors one link of a phone on USB and Wi-Fi, by serial (the split Mirror button's menu). */
+    onMirrorOver: (String) -> Unit = {},
     /** Whether the right-click Mirror item is enabled for a serial. */
     canMirror: (String) -> Boolean = { serial -> state.devices.any { it.serial == serial && it.state == DeviceState.Device } },
     /** Starts with this row's right-click menu open (for screenshots). */
@@ -364,6 +367,7 @@ internal fun DevicesContent(
                                         Footer(
                                             shown, onSave, onSaveAsNew, onMirror, onPreset, presetMenuOpen, onConnectWifi, motion,
                                             reportJob = shown.selectedSerial?.let(reportJobs::get), onTakeBugReport = onTakeBugReport,
+                                            onMirrorOver = onMirrorOver, onDisconnect = onDisconnect, arrowMotion = titleMotion,
                                         )
                                     }
                                 }
@@ -376,6 +380,8 @@ internal fun DevicesContent(
                                     titleMotion = titleMotion,
                                     reportJob = shown.selectedSerial?.let(reportJobs::get),
                                     onTakeBugReport = onTakeBugReport,
+                                    onMirrorOver = onMirrorOver,
+                                    onDisconnect = onDisconnect,
                                 )
                             }
                         }
@@ -989,9 +995,15 @@ private fun Footer(
     motion: ViewSwitchMotion? = null,
     reportJob: BugReportJob? = null,
     onTakeBugReport: ((String) -> Unit)? = null,
+    onMirrorOver: (String) -> Unit = {},
+    onDisconnect: (String) -> Unit = {},
+    /** Animates Mirror's arrow in and out (false under reduce motion). */
+    arrowMotion: Boolean = true,
 ) {
     var naming by rememberSaveable { mutableStateOf(false) }
     var presetOpen by remember { mutableStateOf(presetMenuOpen) }
+    var linkMenu by remember { mutableStateOf(false) }
+    val link = linkOf(state.selectedSerial, state.devices)
     val modified = state.isModified
     Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 12.dp)) {
         // Everything but the shared controls fades with the pane; those glide in from the simple view instead.
@@ -1018,7 +1030,7 @@ private fun Footer(
             // An emulator has no Wi-Fi to switch to: no button.
             state.devices.firstOrNull { it.serial == state.selectedSerial && !isEmulatorSerial(it.serial) }?.let { device ->
                 val wifi = wifiButtonState(device, state)
-                val connect = { onConnectWifi(device.serial) }
+                val connect = { wifi.disconnect?.let(onDisconnect) ?: onConnectWifi(device.serial) }
                 add(BarItem("wifi", priority = 1, menuLabel = wifi.label, onMenuClick = connect.takeIf { wifi.enabled }) {
                     OutlinedButton(
                         onClick = connect,
@@ -1033,9 +1045,13 @@ private fun Footer(
             }
             add(BarItem("mirror", priority = 0, menuLabel = "Mirror", onMenuClick = onMirror.takeIf { state.canMirror }) {
                 val probe = LocalBarProbe.current
-                Button(
-                    onClick = onMirror,
+                // Split on USB and Wi-Fi; its menu is outside the bar (below), so the measuring copy opens nothing.
+                MirrorSplitButton(
+                    both = link?.both == true,
                     enabled = state.canMirror,
+                    onMirror = onMirror,
+                    onArrow = { if (!probe) linkMenu = true },
+                    motion = arrowMotion,
                     modifier = if (probe) Modifier else Modifier.sharedPart(motion, SharedPart.Mirror).mirrorOrigin(state.selectedSerial),
                 ) {
                     Text("Mirror")
@@ -1058,6 +1074,12 @@ private fun Footer(
                 PresetMenuItem("No preset", checked = state.basePresetId == null) { presetOpen = false; onPreset(null) }
                 state.presets.forEach { preset ->
                     PresetMenuItem(preset.name, checked = state.basePresetId == preset.id) { presetOpen = false; onPreset(preset.id) }
+                }
+            }
+            // Mirror's link menu, also outside the bar; it opens under the bar's end, where Mirror sits.
+            if (link != null) {
+                Box(Modifier.align(Alignment.BottomEnd)) {
+                    MirrorLinkMenu(link, linkMenu, onDismiss = { linkMenu = false }, onMirrorOver = onMirrorOver)
                 }
             }
         }

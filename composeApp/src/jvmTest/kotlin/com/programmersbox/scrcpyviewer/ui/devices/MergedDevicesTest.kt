@@ -182,6 +182,113 @@ class MergedDevicesTest {
         }
     }
 
+    /** Calls from the detail pane's Mirror, its menu and the Wi-Fi button. */
+    private class Calls {
+        val mirrored = mutableListOf<String>()
+        val over = mutableListOf<String>()
+        val disconnected = mutableListOf<String>()
+    }
+
+    private fun detail(devices: () -> List<Device>, calls: Calls = Calls(), motion: Boolean = false, advanced: Boolean = false): SceneDriver =
+        SceneDriver(ImageComposeScene(1280, 800, Density(1f)) {
+            ScrcpyViewerTheme(ThemeMode.Light) {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+                    val list = devices()
+                    val state = DevicesUiState(
+                        devices = list, adbConnected = true, selectedSerial = linkOf(usb.serial, list)?.primary?.serial ?: list.first().serial,
+                        canMirror = true, advanced = advanced,
+                    )
+                    DevicesContent(
+                        state, {}, {}, {}, {}, { _, _ -> }, { _, _ -> }, {}, {}, { calls.mirrored += "main" },
+                        onDisconnect = { calls.disconnected += it }, onMirrorOver = { calls.over += it }, motion = motion,
+                    )
+                }
+            }
+        })
+
+    private fun SceneDriver.invoke(node: SemanticsNode) {
+        node.config[SemanticsActions.OnClick].action?.invoke()
+        frames(20)
+    }
+
+    private fun SemanticsNode.labelled(label: String): Boolean =
+        config.getOrNull(SemanticsProperties.ContentDescription)?.contains(label) == true ||
+            config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == label }
+
+    /** The last clickable node labelled [label] itself or by one of its descendants. */
+    private fun SceneDriver.clickable(label: String): SemanticsNode {
+        fun SemanticsNode.has(label: String): Boolean = labelled(label) || children.any { it.has(label) }
+        // Placed only: the toolbar's measuring copy of an item is never placed.
+        return assertNotNull(
+            all().lastOrNull { n -> SemanticsActions.OnClick in n.config && n.layoutInfo.isPlaced && n.has(label) },
+            "no clickable $label",
+        )
+    }
+
+    @Test
+    fun `a phone on both links shows the arrow, a usb-only phone does not`() = onEdt {
+        detail({ listOf(usb, wifi) }).use { assertTrue(described("Choose how to mirror").isNotEmpty()) }
+        detail({ listOf(usb) }).use { assertTrue(described("Choose how to mirror").isEmpty()) }
+    }
+
+    @Test
+    fun `the arrow opens USB cable and Wi-Fi, picking Wi-Fi mirrors over wifi once`() = onEdt {
+        val calls = Calls()
+        detail({ listOf(usb, wifi) }, calls).use {
+            invoke(clickable("Choose how to mirror"))
+            val texts = all().flatMap { n -> n.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } }
+            assertTrue("Mirror SM-A156U1 over" in texts && "USB cable" in texts && "192.168.1.42:5555" in texts, "$texts")
+            invoke(clickable("Wi-Fi"))
+            assertEquals(listOf(wifi.serial), calls.over)
+            invoke(clickable("Mirror"))
+            assertEquals(listOf("main"), calls.mirrored)
+        }
+    }
+
+    @Test
+    fun `the detail pane's Wi-Fi button disconnects wifi on both links`() = onEdt {
+        val calls = Calls()
+        detail({ listOf(usb, wifi) }, calls).use {
+            val texts = all().flatMap { n -> n.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } }
+            assertTrue("Disconnect Wi-Fi" in texts, "$texts")
+            assertTrue("Unplug the cable and this device stays connected over Wi-Fi." in texts, "$texts")
+            invoke(clickable("Disconnect Wi-Fi"))
+            assertEquals(listOf(wifi.serial), calls.disconnected)
+        }
+    }
+
+    /** The arrow's width each frame after Wi-Fi joins a USB phone. */
+    private fun arrowWidths(motion: Boolean): List<Float> {
+        var devices by mutableStateOf(listOf(usb))
+        return detail({ devices }, motion = motion).use {
+            devices = listOf(usb, wifi)
+            (1..40).map {
+                frame()
+                described("Choose how to mirror").maxOfOrNull { it.boundsInRoot.width } ?: 0f
+            }
+        }
+    }
+
+    @Test
+    fun `the arrow grows when wifi joins`() = onEdt {
+        val widths = arrowWidths(motion = true)
+        val final = widths.last()
+        assertTrue(final > 10f, "$widths")
+        assertTrue(widths.any { it > 0.5f && it < final - 0.5f }, "grows over several frames: $widths")
+        val snapped = arrowWidths(motion = false)
+        assertEquals(snapped.last(), snapped[1], 0.5f, "lands at once without motion: $snapped")
+    }
+
+    @Test
+    fun `the advanced footer shows the arrow too`() = onEdt {
+        val calls = Calls()
+        detail({ listOf(usb, wifi) }, calls, advanced = true).use {
+            invoke(clickable("Choose how to mirror"))
+            invoke(clickable("Wi-Fi"))
+            assertEquals(listOf(wifi.serial), calls.over)
+        }
+    }
+
     /** The Wi-Fi badge's width each frame after Wi-Fi joins a USB phone. */
     private fun badgeWidths(motion: Boolean): List<Float> {
         var devices by mutableStateOf(listOf(usb))
