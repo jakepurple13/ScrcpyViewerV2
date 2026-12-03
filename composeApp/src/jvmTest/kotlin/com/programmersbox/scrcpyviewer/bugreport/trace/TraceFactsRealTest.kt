@@ -55,7 +55,10 @@ class TraceFactsRealTest {
             assertTrue(info.durationNs in 5_000_000_000L..20_000_000_000L, "duration ${info.durationNs}")
             assertTrue(info.config.orEmpty().contains("linux.ftrace"))
             assertTrue(standOuts.any { it.kind == StandOutKind.JankyFrames }, "janky frames")
-            assertTrue(standOuts.any { it.kind == StandOutKind.LongestMainThreadBlock }, "main thread block")
+            val block = standOuts.single { it.kind == StandOutKind.LongestMainThreadBlock }
+            // The longest main-thread slice overall is the shell's `cmd` (106 ms); the app-scoped answer must not be it.
+            assertTrue(!block.detail.contains(" in cmd at"), "app process, got ${block.detail}")
+            println("main thread block: $block")
         }
     }
 

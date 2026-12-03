@@ -120,9 +120,71 @@ class TraceFactsTest {
     fun longestMainThreadBlockIsMaxDepth0OnMainThread() = runBlocking {
         val fake = Fake { none }
         TraceFacts(fake::query).standOuts()
-        val sql = fake.sql.single { "t.tid = p.pid" in it }
+        val sql = fake.sql.first { "t.tid = p.pid" in it }
         assertContains(sql, "s.depth = 0")
         assertContains(sql, "ORDER BY s.dur DESC LIMIT 1")
+        assertContains(sql, "p.android_appid >= 10000")
+    }
+
+    @Test
+    fun appMainThreadBeatsLongerSystemOne() = runBlocking {
+        val fake = Fake { q ->
+            when {
+                "FROM trace_bounds" in q -> rows(listOf(0L))
+                // A real query would never return the longer system row for the app-only SQL.
+                "android_appid" in q -> rows(listOf(2_000_000_000L, 20_000_000L, "doFrame", "com.example"))
+                "t.tid = p.pid" in q -> rows(listOf(1_000_000_000L, 90_000_000L, "binder", "surfaceflinger"))
+                else -> none
+            }
+        }
+        val block = TraceFacts(fake::query).standOuts().single()
+        assertEquals("20.0 ms", block.value)
+        assertContains(block.detail, "com.example")
+    }
+
+    @Test
+    fun noAppSlicesFallsBackToAllMainThreads() = runBlocking {
+        val fake = Fake { q ->
+            when {
+                "FROM trace_bounds" in q -> rows(listOf(0L))
+                "android_appid" in q -> none
+                "t.tid = p.pid" in q -> rows(listOf(1_000_000_000L, 90_000_000L, "binder", "surfaceflinger"))
+                else -> none
+            }
+        }
+        val block = TraceFacts(fake::query).standOuts().single()
+        assertEquals("90.0 ms", block.value)
+        assertContains(block.detail, "surfaceflinger")
+    }
+
+    @Test
+    fun coldStartIsPreferredAndAsked() = runBlocking {
+        val fake = Fake { q ->
+            when {
+                "FROM trace_bounds" in q -> rows(listOf(0L))
+                "FROM android_startups" in q -> rows(listOf(7L, "com.example", 900_000_000L, "cold"))
+                else -> none
+            }
+        }
+        val out = TraceFacts(fake::query).standOuts().single()
+        assertEquals(StandOutKind.ColdStart, out.kind)
+        assertEquals("com.example", out.detail)
+        assertContains(fake.sql.first { "FROM android_startups" in it }, "(startup_type = 'cold') DESC, ts")
+    }
+
+    @Test
+    fun warmOnlyStartIsAppStartup() = runBlocking {
+        val fake = Fake { q ->
+            when {
+                "FROM trace_bounds" in q -> rows(listOf(0L))
+                "FROM android_startups" in q -> rows(listOf(7L, "com.example", 300_000_000L, "warm"))
+                else -> none
+            }
+        }
+        val out = TraceFacts(fake::query).standOuts().single()
+        assertEquals(StandOutKind.AppStartup, out.kind)
+        assertEquals("com.example (warm start)", out.detail)
+        assertEquals("warm", TraceFacts(fake::query).startup()?.type)
     }
 
     @Test

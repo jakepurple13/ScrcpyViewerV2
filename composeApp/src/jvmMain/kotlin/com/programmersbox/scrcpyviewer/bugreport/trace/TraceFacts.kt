@@ -22,13 +22,13 @@ data class TraceInfo(
     val processorVersion: String,
 )
 
-enum class StandOutKind { JankyFrames, LongestMainThreadBlock, ColdStart }
+enum class StandOutKind { JankyFrames, LongestMainThreadBlock, ColdStart, AppStartup }
 
 /** One headline fact for the Overview: [value] is the big text, [detail] the line under it, [atNs] where to jump to. */
 data class StandOut(val kind: StandOutKind, val value: String, val detail: String, val atNs: Long?)
 
-/** An app start: its total time and the named phases it spent that time in, longest first. */
-data class StartupPhases(val app: String, val totalNs: Long, val phases: List<Pair<String, Long>>)
+/** An app start of [type] ("cold", "warm" or "hot"): its total time and the named phases it spent that time in, longest first. */
+data class StartupPhases(val app: String, val totalNs: Long, val phases: List<Pair<String, Long>>, val type: String = "cold")
 
 /** "48.2 ms" for a duration in nanoseconds. */
 internal fun formatMillis(ns: Long): String = String.format(Locale.ROOT, "%.1f ms", ns / 1_000_000.0)
@@ -79,7 +79,17 @@ class TraceFacts(private val query: suspend (String) -> QueryRows) {
         val start = rowsOrEmpty("SELECT start_ts FROM trace_bounds").firstOrNull()?.long(0) ?: 0L
         jankyFrames(start)?.let(::add)
         longestMainThreadBlock(start)?.let(::add)
-        startup()?.let { add(StandOut(StandOutKind.ColdStart, formatMillis(it.totalNs), it.app, null)) }
+        startup()?.let {
+            val cold = it.type == "cold"
+            add(
+                StandOut(
+                    if (cold) StandOutKind.ColdStart else StandOutKind.AppStartup,
+                    formatMillis(it.totalNs),
+                    if (cold) it.app else "${it.app} (${it.type} start)",
+                    null,
+                ),
+            )
+        }
     }
 
     private suspend fun jankyFrames(start: Long): StandOut? {
@@ -97,17 +107,21 @@ class TraceFacts(private val query: suspend (String) -> QueryRows) {
         return StandOut(StandOutKind.JankyFrames, "$janky of $total", detail, at)
     }
 
-    /** The longest top-level slice on a process's main thread (the thread whose tid is the pid). */
+    /**
+     * The longest top-level slice on an app process's main thread (the thread whose tid is the pid; app = appid 10000
+     * or more). A trace with no app slices falls back to every process, so a system-only trace still has an answer.
+     */
     private suspend fun longestMainThreadBlock(start: Long): StandOut? {
-        val row = rowsOrEmpty(
+        suspend fun longest(appsOnly: Boolean) = rowsOrEmpty(
             """
             SELECT s.ts, s.dur, s.name, p.name
             FROM slice s JOIN thread_track tt ON s.track_id = tt.id
               JOIN thread t USING (utid) JOIN process p USING (upid)
-            WHERE t.tid = p.pid AND s.depth = 0 AND s.dur > 0
+            WHERE t.tid = p.pid AND s.depth = 0 AND s.dur > 0${if (appsOnly) " AND p.android_appid >= 10000" else ""}
             ORDER BY s.dur DESC LIMIT 1
             """.trimIndent(),
-        ).firstOrNull() ?: return null
+        ).firstOrNull()
+        val row = longest(appsOnly = true) ?: longest(appsOnly = false) ?: return null
         val ts = row.long(0) ?: return null
         val name = row.string(2) ?: "slice"
         val process = row.string(3)
@@ -120,11 +134,12 @@ class TraceFacts(private val query: suspend (String) -> QueryRows) {
         )
     }
 
-    /** The first app start in the trace, or null when the trace has none or the startup module isn't there. */
+    /** The first cold app start in the trace, else the first of any type; null when the trace has none or the startup module isn't there. */
     suspend fun startup(): StartupPhases? {
         val row = rowsOrEmpty(
             "INCLUDE PERFETTO MODULE android.startup.startups;\n" +
-                "SELECT startup_id, package, dur FROM android_startups ORDER BY ts LIMIT 1",
+                "SELECT startup_id, package, dur, startup_type FROM android_startups " +
+                "ORDER BY (startup_type = 'cold') DESC, ts LIMIT 1",
         ).firstOrNull() ?: return null
         val id = row.long(0) ?: return null
         val phases = rowsOrEmpty(
@@ -132,7 +147,7 @@ class TraceFacts(private val query: suspend (String) -> QueryRows) {
                 "SELECT reason, sum(dur) AS total FROM android_startup_opinionated_breakdown WHERE startup_id = $id " +
                 "GROUP BY reason ORDER BY total DESC",
         ).mapNotNull { r -> r.string(0)?.let { it to (r.long(1) ?: 0L) } }
-        return StartupPhases(row.string(1) ?: "", row.long(2) ?: 0L, phases)
+        return StartupPhases(row.string(1) ?: "", row.long(2) ?: 0L, phases, row.string(3) ?: "cold")
     }
 
     private suspend fun rowsOrEmpty(sql: String): List<List<Any?>> = try {
