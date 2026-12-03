@@ -14,6 +14,9 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.unit.Constraints
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
+import com.programmersbox.scrcpyviewer.ui.common.mimeFor
+import com.programmersbox.scrcpyviewer.ui.common.rememberShareAnchor
+import com.programmersbox.scrcpyviewer.ui.common.rememberShareLauncher
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.AnimatedVisibility
@@ -349,6 +352,8 @@ internal fun FilesTab(
             pullHitsToDownloads = { hits -> browser.pullHits(hits, downloads) },
         )
     }
+    val shareLauncher = rememberShareLauncher(onFailed = browser::showMessage)
+    val shareAnchor = rememberShareAnchor()
     fun openSearch() {
         menu = null
         browser.clearSelection()
@@ -621,6 +626,17 @@ internal fun FilesTab(
                     onPull = { actions.pullToDownloads(browser.visible.map { it.name }.filter { it in browser.selection.names }) },
                     onMore = { at -> menu = FilesMenu.Item(toTab(at), browser.selection.names, renameDeleteFirst = layout.foldRenameDelete) },
                     modifier = Modifier.align(Alignment.BottomCenter),
+                    onShare = if (shareLauncher.supported) {
+                        {
+                            val names = browser.visible.map { it.name }.filter { it in browser.selection.names }
+                            browser.pullForShare(names) { paths ->
+                                shareLauncher.share(shareAnchor) { paths.forEach { file(it.toString(), mimeFor(it)) } }
+                            }
+                        }
+                    } else null,
+                    shareEnabled = browser.visible.none { it.isDir && it.name in browser.selection.names },
+                    shareBusy = browser.sharePulling || shareLauncher.busy,
+                    shareAnchor = shareAnchor.modifier,
                 )
                 DropChip(
                     drop.hover?.label, motion,

@@ -250,6 +250,11 @@ class FilesBrowser(
     private val currentNames: Set<String>?
         get() = (listing as? Listing.Entries)?.takeIf { listingPath == path }?.entries?.mapTo(HashSet()) { it.name }
 
+    private var shareWait: ShareWait? = null
+
+    /** The newest job list the collector saw: a pull that ended before [pullForShare] began waiting is found here. */
+    private var lastJobs: List<TransferJob> = emptyList()
+
     init {
         saveLocation()
         if (connected) load()
@@ -263,6 +268,8 @@ class FilesBrowser(
                     for (job in list) if (job.request.opensAfter && job.state == JobState.Done) opened.add(job.id)
                 }
                 var refresh = false
+                lastJobs = list
+                checkShares(list)
                 for (job in list) {
                     openWhenDone(job, opened)
                     if (job.state != JobState.Done || !seen.add(job.id) || first) continue
@@ -282,6 +289,56 @@ class FilesBrowser(
         val name = job.request.name
         post(Snack(if (openOnComputer(file)) "Opened $name on your computer" else "Could not open $name"))
     }
+
+    /** A [pullForShare] waiting for its pulls: [ids] in name order, the [done] ones' files so far. */
+    private class ShareWait(val ids: List<Long>, val onReady: (List<Path>) -> Unit) {
+        val done = HashMap<Long, Path>()
+    }
+
+    /** Files are being pulled for the share sheet (a second Share waits for them). */
+    var sharePulling by mutableStateOf(false)
+        private set
+
+    /**
+     * Pulls the files [names] of the open folder to a private cache folder (one pull each, so each keeps its real
+     * name), then calls [onReady] once with their host paths in [names] order. A pull that fails or is cancelled ends
+     * the wait: [onReady] is never called (the tray shows the failure). Folders can't be shared: nothing happens.
+     */
+    fun pullForShare(names: List<String>, onReady: (List<Path>) -> Unit) {
+        if (!connected || sharePulling || names.isEmpty()) return
+        val entries = names.map { entry(it) ?: return }
+        if (entries.any { it.isDir }) return
+        val ids = enqueue(entries.map { TransferRequest(Paths.get(""), TransferKind.Pull, path, it.name, sharesAfter = true, size = it.size) })
+        if (ids.size != entries.size) return
+        shareWait = ShareWait(ids, onReady)
+        sharePulling = true
+        checkShares(queueJobsNow?.invoke() ?: lastJobs)
+    }
+
+    /** Settles the [pullForShare] in flight from [list]: ready when every pull is done, over when one failed. */
+    private fun checkShares(list: List<TransferJob>) {
+        val wait = shareWait ?: return
+        for (id in wait.ids) {
+            val job = list.firstOrNull { it.id == id } ?: continue
+            when (job.state) {
+                JobState.Done -> job.hostResult?.let { wait.done[id] = it }
+                is JobState.Failed, JobState.Cancelled -> {
+                    shareWait = null
+                    sharePulling = false
+                    return
+                }
+                else -> {}
+            }
+        }
+        if (wait.ids.all { it in wait.done }) {
+            shareWait = null
+            sharePulling = false
+            wait.onReady(wait.ids.map { wait.done.getValue(it) })
+        }
+    }
+
+    /** Shows [text] in the tab's snackbar. */
+    fun showMessage(text: String) = post(Snack(text))
 
     /** The window's transfers, for the tray: newest last. */
     val transferJobs: List<TransferJob> get() = transfers.jobs

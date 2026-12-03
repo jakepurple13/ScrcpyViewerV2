@@ -8,6 +8,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.TooltipArea
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.text.style.TextOverflow
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
@@ -23,6 +25,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -45,6 +48,7 @@ import com.programmersbox.scrcpyviewer.ui.common.CLOSE_MILLIS
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedAccelerate
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
 import com.programmersbox.scrcpyviewer.ui.common.OPEN_MILLIS
+import com.programmersbox.scrcpyviewer.ui.common.OpenPlatform
 import com.programmersbox.scrcpyviewer.ui.theme.TextButton
 import com.programmersbox.scrcpyviewer.ui.theme.styledCorner
 
@@ -58,7 +62,9 @@ private val BAR_RISE = 70.dp
 
 /**
  * Floats over the bottom of the list while anything is selected (inverse surface): Clear, "2 selected", Pull (to the
- * computer's Downloads), Rename (one item only), Delete, and ⋮ ([onMore] with the button's bottom-left corner, in
+ * computer's Downloads), Share (files only: [onShare], null hides it; [shareEnabled] false (a folder is selected) or [shareBusy] greys it out with a tooltip;
+ * hidden for several items on Linux, where the share sheet takes one; [shareAnchor] marks it for the sheet to point
+ * at), Rename (one item only), Delete, and ⋮ ([onMore] with the button's bottom-left corner, in
  * window coordinates). Narrow, Rename and Delete fold into ⋮. Slides up [BAR_RISE] and fades in with the open
  * timing; out with the close timing.
  */
@@ -69,6 +75,11 @@ internal fun SelectionBar(
     onPull: () -> Unit,
     onMore: (Offset) -> Unit,
     modifier: Modifier = Modifier,
+    onShare: (() -> Unit)? = null,
+    shareEnabled: Boolean = true,
+    shareBusy: Boolean = false,
+    shareAnchor: Modifier = Modifier,
+    platform: OpenPlatform = OpenPlatform.current(),
 ) {
     val count = browser.selection.names.size
     // The last count, so the bar keeps its label while it slides away. A plain holder.
@@ -91,12 +102,18 @@ internal fun SelectionBar(
             ExitTransition.None
         },
     ) {
-        Bar(browser, kept[0], motion, onPull, onMore)
+        // Hidden, not just disabled, where the sheet takes a single item (Linux) and the selection has several.
+        val shareShown = onShare != null && !(platform == OpenPlatform.Linux && kept[0] > 1)
+        Bar(browser, kept[0], motion, onPull, onMore, onShare, shareShown, shareEnabled, shareBusy, shareAnchor)
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Bar(browser: FilesBrowser, count: Int, motion: Boolean, onPull: () -> Unit, onMore: (Offset) -> Unit) {
+private fun Bar(
+    browser: FilesBrowser, count: Int, motion: Boolean, onPull: () -> Unit, onMore: (Offset) -> Unit,
+    onShare: (() -> Unit)?, shareShown: Boolean, shareEnabled: Boolean, shareBusy: Boolean, shareAnchor: Modifier,
+) {
     val colors = MaterialTheme.colorScheme
     val enabled = browser.connected
     val more = remember { arrayOfNulls<LayoutCoordinates>(1) }
@@ -137,6 +154,58 @@ private fun Bar(browser: FilesBrowser, count: Int, motion: Boolean, onPull: () -
                     Icon(Icons.Filled.Download, contentDescription = null, Modifier.size(16.dp))
                     Spacer(Modifier.size(4.dp))
                     Text("Pull", fontSize = 13.sp)
+                }
+            }
+            // Appears and leaves with the selection (a folder joins it) like the folding buttons; narrow, it is an icon button.
+            FoldingSlot(shareShown, glide) {
+                val tip = when {
+                    !shareEnabled -> "Folders can't be shared"
+                    shareBusy -> "Preparing files to share"
+                    else -> "Share the selected files"
+                }
+                TooltipArea(
+                    tooltip = {
+                        Surface(shape = styledCorner(4.dp), color = colors.surface) {
+                            Text(
+                                tip, Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                style = MaterialTheme.typography.bodySmall, color = colors.onSurface,
+                            )
+                        }
+                    },
+                    modifier = gap,
+                ) {
+                    val canShare = enabled && shareEnabled && !shareBusy
+                    // Wide: icon and label. Narrow: only the icon (a text button is 58 dp at least). The two glide past each other.
+                    Row {
+                        FoldingSlot(!fold, glide) {
+                            TextButton(
+                                onClick = { onShare?.invoke() },
+                                modifier = shareAnchor,
+                                enabled = canShare,
+                                colors = ButtonDefaults.textButtonColors(
+                                    contentColor = colors.inversePrimary,
+                                    disabledContentColor = colors.inverseOnSurface.copy(alpha = 0.38f),
+                                ),
+                                contentPadding = ButtonDefaults.TextButtonWithIconContentPadding,
+                            ) {
+                                Icon(Icons.Filled.Share, contentDescription = null, Modifier.size(16.dp))
+                                Spacer(Modifier.size(4.dp))
+                                Text("Share", fontSize = 13.sp)
+                            }
+                        }
+                        FoldingSlot(fold, glide) {
+                            IconButton(
+                                onClick = { onShare?.invoke() },
+                                Modifier.size(34.dp).then(shareAnchor), enabled = canShare,
+                                colors = IconButtonDefaults.iconButtonColors(
+                                    contentColor = colors.inversePrimary,
+                                    disabledContentColor = colors.inverseOnSurface.copy(alpha = 0.38f),
+                                ),
+                            ) {
+                                Icon(Icons.Filled.Share, contentDescription = "Share", Modifier.size(18.dp))
+                            }
+                        }
+                    }
                 }
             }
             FoldingSlot(!fold, glide) {

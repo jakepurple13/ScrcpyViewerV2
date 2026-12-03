@@ -809,6 +809,75 @@ class FilesBrowserTest {
         )
     }
 
+    private fun shareJob(id: Long, name: String, state: JobState, host: Path? = null) = TransferJob(
+        id, TransferRequest(Paths.get(""), TransferKind.Pull, "/sdcard/Download", name, sharesAfter = true),
+        state, 0, null, null, host,
+    )
+
+    @Test
+    fun pullForShareCallsOnReadyWithAllFiles() = runTest {
+        val b = browser()
+        val ready = mutableListOf<List<Path>>()
+        b.pullForShare(listOf("notes.txt", "a.jpg", "app.apk")) { ready += it }
+        assertEquals(
+            listOf("notes.txt", "a.jpg", "app.apk"),
+            requests.map { it.deviceName },
+        )
+        assertTrue(requests.all { it.sharesAfter && it.kind == TransferKind.Pull && it.deviceDir == "/sdcard/Download" })
+        assertTrue(b.sharePulling)
+        val share = Paths.get("/cache/SER/share")
+        val paths = listOf("a", "b", "c").zip(listOf("notes.txt", "a.jpg", "app.apk")).map { (dir, n) -> share.resolve(dir).resolve(n) }
+        // Finish out of order: the last one first.
+        jobs.value = listOf(shareJob(3, "app.apk", JobState.Done, paths[2]), shareJob(1, "notes.txt", JobState.Running))
+        runCurrent()
+        assertTrue(ready.isEmpty(), "waits for every pull")
+        jobs.value = listOf(
+            shareJob(3, "app.apk", JobState.Done, paths[2]),
+            shareJob(2, "a.jpg", JobState.Done, paths[1]),
+            shareJob(1, "notes.txt", JobState.Done, paths[0]),
+        )
+        runCurrent()
+        assertEquals(listOf(paths), ready, "once, in the order of the names")
+        jobs.value = jobs.value.toList()
+        runCurrent()
+        assertEquals(1, ready.size)
+        assertFalse(b.sharePulling)
+    }
+
+    @Test
+    fun failedPullDoesNotShare() = runTest {
+        val b = browser()
+        var ready = 0
+        b.pullForShare(listOf("notes.txt", "a.jpg")) { ready++ }
+        jobs.value = listOf(
+            shareJob(1, "notes.txt", JobState.Done, Paths.get("/cache/x/notes.txt")),
+            shareJob(2, "a.jpg", JobState.Failed("device offline")),
+        )
+        runCurrent()
+        jobs.value = listOf(
+            shareJob(1, "notes.txt", JobState.Done, Paths.get("/cache/x/notes.txt")),
+            shareJob(2, "a.jpg", JobState.Cancelled),
+        )
+        runCurrent()
+        assertEquals(0, ready)
+        assertFalse(b.sharePulling, "Share is available again")
+    }
+
+    @Test
+    fun pullForShareRefusesFolders() = runTest {
+        val b = browser()
+        b.pullForShare(listOf("notes.txt", "Telegram")) { error("nothing to share") }
+        assertTrue(requests.isEmpty())
+        assertFalse(b.sharePulling)
+    }
+
+    @Test
+    fun `Pull leaves the share results to the pull`() = runTest {
+        val b = browser()
+        b.pull(listOf("notes.txt"), Paths.get("/home/me/Downloads"))
+        assertFalse(requests.single().sharesAfter)
+    }
+
     @Test
     fun pullPassesSizeAndFolderFlag() = runTest {
         val b = browser()
