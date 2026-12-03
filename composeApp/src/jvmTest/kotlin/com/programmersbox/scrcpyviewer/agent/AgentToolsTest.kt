@@ -194,11 +194,11 @@ class AgentToolsTest {
         settings = settings.copy(changeMode = ChangeMode.Ask).withSwitch(AgentSwitch.AllApps, true).withSwitch(AgentSwitch.CaptureControl, false)
         openWindow()
         val client = connect(startServer(), "claude-code")
-        val off = "The user turned off agent control in Scrcpy Vwr Settings › AI"
+        val off = AgentToolsImpl.switchOff(AgentSwitch.CaptureControl)
         assertEquals(off, client.call("start_capture", "serial" to "serial", "apps" to listOf("com.a")).error())
         assertEquals(off, client.call("set_apps", "serial" to "serial", "apps" to listOf("com.a")).error())
         assertEquals(off, client.call("set_mode", "serial" to "serial", "mode" to "all").error())
-        // Letting go is always allowed, even under Off.
+        // Letting go is always allowed, even with Start, stop and pick apps off.
         client.call("stop_capture", "serial" to "serial").ok()
         client.call("set_mode", "serial" to "serial", "mode" to "picked").ok()
         // Reading still works.
@@ -206,6 +206,57 @@ class AgentToolsTest {
         assertTrue(onUi { controller.agentApps.value.isEmpty() })
         val refused = activity.events.value.filter { it.refused }
         assertTrue(refused.isNotEmpty() && refused.all { it.tool == "claude-code" })
+    }
+
+    @Test
+    fun aToolWithItsSwitchOffIsRefusedWithTheSwitchCopy(): Unit = runBlocking {
+        settings = settings.withSwitch(AgentSwitch.CaptureRead, false)
+        openWindow()
+        val client = connect(startServer(), "claude-code")
+        assertEquals(
+            "\"Read captures\" is off in Scrcpy Vwr Settings › AI › Network. Ask the user to turn it on.",
+            client.call("list_requests", "serial" to "serial").error(),
+        )
+    }
+
+    @Test
+    fun stopCaptureWorksWithStartStopAndPickAppsOff(): Unit = runBlocking {
+        settings = settings.withSwitch(AgentSwitch.CaptureControl, false)
+        openWindow()
+        val client = connect(startServer(), "claude-code")
+        client.call("stop_capture", "serial" to "serial").ok()
+    }
+
+    @Test
+    fun allAppsRefusedWhenItsSwitchIsOff(): Unit = runBlocking {
+        settings = settings.copy(changeMode = ChangeMode.Allow).withSwitch(AgentSwitch.AllApps, false)
+        openWindow()
+        val client = connect(startServer(), "claude-code")
+        val copy = AgentToolsImpl.switchOff(AgentSwitch.AllApps)
+        assertEquals(copy, client.call("set_mode", "serial" to "serial", "mode" to "all").error())
+        assertEquals(copy, client.call("start_capture", "serial" to "serial", "mode" to "all").error())
+    }
+
+    @Test
+    fun listDevicesListsTheSwitchesThatAreOn(): Unit = runBlocking {
+        settings = settings.withSwitch(AgentSwitch.Export, false)
+        openWindow()
+        val client = connect(startServer(), "claude-code")
+        val caps = Json.parseToJsonElement(client.call("list_devices").ok().text).jsonArray.single()
+            .jsonObject["capabilities"]!!.jsonArray.map { it.jsonPrimitive.content }
+        assertFalse("export" in caps)
+        assertTrue("capture_read" in caps)
+    }
+
+    @Test
+    fun aRefusedCallIsInTheActivityList(): Unit = runBlocking {
+        settings = settings.withSwitch(AgentSwitch.CaptureRead, false)
+        openWindow()
+        val client = connect(startServer(), "claude-code")
+        client.call("list_requests", "serial" to "serial").error()
+        val e = activity.events.value.last()
+        assertTrue(e.refused)
+        assertTrue(e.summary.startsWith("Refused: \"Read captures\" is off"), e.summary)
     }
 
     @Test
@@ -250,7 +301,7 @@ class AgentToolsTest {
         openWindow()
         val client = connect(startServer(), "claude-code")
         val off = client.call("set_mode", "serial" to "serial", "mode" to "all").error()
-        assertTrue("\"Watch every app\"" in off && "Settings › AI" in off, off)
+        assertEquals(AgentToolsImpl.switchOff(AgentSwitch.AllApps), off)
         assertEquals(CaptureMode.Picked, onUi { controller.mode })
 
         // Allow + switch on: no click.
@@ -345,7 +396,7 @@ class AgentToolsTest {
         settings = settings.copy(changeMode = ChangeMode.Allow).withSwitch(AgentSwitch.ClearSave, false).withSwitch(AgentSwitch.CaptureControl, true)
         openWindow()
         val client = connect(startServer(), "claude-code")
-        val copy = "The user turned off \"Clear and save captures\" in Scrcpy Vwr Settings › AI"
+        val copy = AgentToolsImpl.switchOff(AgentSwitch.ClearSave)
         assertEquals(copy, client.call("clear_capture", "serial" to "serial").error())
         assertEquals(copy, client.call("save_har", "serial" to "serial").error())
         assertTrue(Files.list(downloads).use { it.count() } == 0L)
@@ -356,7 +407,7 @@ class AgentToolsTest {
         settings = settings.copy(changeMode = ChangeMode.Ask).withSwitch(AgentSwitch.ClearSave, true).withSwitch(AgentSwitch.CaptureControl, false)
         openWindow()
         val client = connect(startServer(), "claude-code")
-        // Control Off doesn't refuse them.
+        // Start, stop and pick apps off doesn't refuse them.
         client.call("clear_capture", "serial" to "serial").ok()
         client.call("save_har", "serial" to "serial").ok()
         // Ask me: no prompt for them.

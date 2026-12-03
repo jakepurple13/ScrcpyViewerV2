@@ -534,14 +534,13 @@ class AgentServer(
             Scrcpy Vwr and its companion app (Scrcpy Vwr Capture) installed; if either is missing, tell the user what
             to do. Never install, update or uninstall the companion yourself (no adb install): ask the user to press
             Install or Update in the mirror window's Network tab.
-            Read tools (capture_status, apps_seen, list_requests, get_request, wait_for_request, export_curl,
-            export_mosquitto_pub) always work while the server is on. Control tools (start_capture, stop_capture,
-            set_apps, set_mode) follow the user's setting in Settings › AI: Off refuses them; Ask me shows the user a
-            prompt on the first call and waits up to 60 s (if they say no, don't retry for a minute); Allow needs no
-            prompt. Your apps go into your own watch list; the user's views never change, and your stop only lets go
-            of your apps. Watching every app (mode "all") also needs the user's "Watch every app" setting.
-            clear_capture and save_har need "Clear and save captures". Secrets in headers and query strings are
-            masked unless the user turned that off.
+            Every tool but list_devices and ping has a switch in the user's Settings › AI; a refused call names the
+            switch to ask the user for. list_devices shows the switches that are on (capabilities). Changes (start_capture,
+            set_apps, set_mode) ask the user under "Ask me": a prompt on the first call that waits up to 60 s (if they say
+            no, don't retry for a minute); "Allow" needs no prompt. Your apps go into your own watch list; the user's
+            views never change, and your stop only lets go of your apps. Watching every app (mode "all") needs its own
+            switch. Secrets in headers and query strings are masked unless the user turned that off.
+            Use these tools rather than adb while Scrcpy Vwr is connected.
         """.trimIndent()
 
         private val log = System.getLogger("scrcpyviewer.AgentServer")

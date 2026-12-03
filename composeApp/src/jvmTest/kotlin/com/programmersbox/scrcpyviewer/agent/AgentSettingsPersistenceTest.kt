@@ -80,6 +80,20 @@ class AgentSettingsPersistenceTest {
     }
 
     @Test
+    fun `old Off beats old allApps true`() {
+        Files.writeString(file, """{"agent":{"control":"Off","allApps":true,"key":"sv_k"}}""")
+        assertFalse(AppSettings(file).settings.value.agent.isOn(AgentSwitch.AllApps))
+    }
+
+    @Test
+    fun `explicit switch entry beats old Off`() {
+        Files.writeString(file, """{"agent":{"control":"Off","switches":{"capture_control":true},"key":"sv_k"}}""")
+        val a = AppSettings(file).settings.value.agent
+        assertTrue(a.isOn(AgentSwitch.CaptureControl))
+        assertFalse(a.isOn(AgentSwitch.AllApps))
+    }
+
+    @Test
     fun `old Allow becomes change mode Allow`() {
         Files.writeString(file, """{"agent":{"control":"Allow","key":"sv_k"}}""")
         val a = AppSettings(file).settings.value.agent

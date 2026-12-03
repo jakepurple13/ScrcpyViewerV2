@@ -172,11 +172,14 @@ class AgentToolsImpl(
     }
 
     private inner class Registrar(private val server: Server, private val session: AgentSessionContext) {
-        fun tool(name: String, description: String, schema: ToolSchema, readOnly: Boolean, block: suspend Call.() -> Reply) {
+        fun tool(
+            name: String, description: String, schema: ToolSchema, readOnly: Boolean, switch: AgentSwitch?,
+            block: suspend Call.() -> Reply,
+        ) {
             server.addTool(name, description, schema, null, null, ToolAnnotations(readOnlyHint = readOnly)) { request ->
                 val call = Call(session.toolName, request.arguments ?: JsonObject(emptyMap()))
                 val reply = try {
-                    call.block()
+                    if (switch != null && !settings().isOn(switch)) Reply.Refused(switchOff(switch)) else call.block()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: BadArgs) {
@@ -201,7 +204,7 @@ class AgentToolsImpl(
                 "list_devices",
                 "Lists the connected Android phones: serial, name, model, Android version, whether a mirror window is " +
                     "open (capture needs one), capture state, mode, watched apps and companion status.",
-                schema(), readOnly = true,
+                schema(), readOnly = true, switch = null,
             ) {
                 val list = captures.listDevices()
                 ok(list, "${list.size} devices")
@@ -210,7 +213,7 @@ class AgentToolsImpl(
                 "capture_status",
                 "A phone's capture: state, mode, watched apps (and yours), requests stored per kind, and notices of " +
                     "anything the user must do.",
-                schema(SERIAL to serialProp), readOnly = true,
+                schema(SERIAL to serialProp), readOnly = true, switch = AgentSwitch.CaptureRead,
             ) {
                 val serial = serial()
                 result(captures.captureStatus(tool, serial)) { "$serial · ${it.state}" }
@@ -218,7 +221,7 @@ class AgentToolsImpl(
             tool(
                 "apps_seen",
                 "The apps with captured requests on a phone, most requests first: package, label, count, system app.",
-                schema(SERIAL to serialProp), readOnly = true,
+                schema(SERIAL to serialProp), readOnly = true, switch = AgentSwitch.CaptureRead,
             ) {
                 val serial = serial()
                 result(captures.appsSeen(serial)) { "$serial · ${it.size} apps" }
@@ -229,7 +232,7 @@ class AgentToolsImpl(
                     "Filters combine. Rows: id, time, app, kind, method, host, path/topic/name, status, duration, sizes.",
                 schema(SERIAL to serialProp, *filterProps, "limit" to int("Rows per page, 1 to 200 (default 50).", 1, 200),
                     "cursor" to str("next_cursor from the previous page.")),
-                readOnly = true,
+                readOnly = true, switch = AgentSwitch.CaptureRead,
             ) {
                 val serial = serial()
                 val page = captures.listRequests(tool, serial, filter(), limit = int("limit") ?: 50, cursor = string("cursor"))
@@ -245,7 +248,7 @@ class AgentToolsImpl(
                     "message_offset" to int("First websocket/MQTT message to return (next_message_offset).", 0),
                     required = listOf("id"),
                 ),
-                readOnly = true,
+                readOnly = true, switch = AgentSwitch.CaptureRead,
             ) {
                 val serial = serial()
                 val id = long("id") ?: throw BadArgs("Pass id: a request id from list_requests.")
@@ -260,7 +263,7 @@ class AgentToolsImpl(
                 "Waits for the first request after this call that matches the filters (or, with since/since_id, one " +
                     "already captured), up to timeout_s (max 120). A timeout is a normal result, not an error.",
                 schema(SERIAL to serialProp, *filterProps, "timeout_s" to int("Seconds to wait, 1 to 120 (default 30).", 1, 120)),
-                readOnly = true,
+                readOnly = true, switch = AgentSwitch.CaptureRead,
             ) {
                 val serial = serial()
                 val timeout = (int("timeout_s") ?: 30).coerceIn(1, AgentCaptures.MAX_WAIT_S)
@@ -281,7 +284,7 @@ class AgentToolsImpl(
                 "A cURL (bash) command that repeats an HTTP request, as the Copy menu makes it; secrets masked per " +
                     "the user's setting.",
                 schema(SERIAL to serialProp, "id" to int("The request's id."), required = listOf("id")),
-                readOnly = true,
+                readOnly = true, switch = AgentSwitch.Export,
             ) {
                 val serial = serial()
                 val id = long("id") ?: throw BadArgs("Pass id: a request id from list_requests.")
@@ -296,7 +299,7 @@ class AgentToolsImpl(
                     "packet_index" to int("The PUBLISH packet's index from get_request (default the last PUBLISH).", 0),
                     required = listOf("id"),
                 ),
-                readOnly = true,
+                readOnly = true, switch = AgentSwitch.Export,
             ) {
                 val serial = serial()
                 val id = long("id") ?: throw BadArgs("Pass id: a request id from list_requests.")
@@ -315,13 +318,13 @@ class AgentToolsImpl(
                     "apps" to strList("Package names to watch, e.g. [\"com.example.shop\"]."),
                     "mode" to str("\"picked\" (the apps given, default) or \"all\" (every app).", listOf("picked", "all")),
                 ),
-                readOnly = false,
+                readOnly = false, switch = AgentSwitch.CaptureControl,
             ) { start(this, string("mode")?.let { mode() }, packages("apps").orEmpty().toSet(), replace = false) }
             tool(
                 "stop_capture",
                 "Stops watching your apps on a phone and lets go of All apps. Capture keeps running if the user or " +
                     "another tool still watches something.",
-                schema(SERIAL to serialProp), readOnly = false,
+                schema(SERIAL to serialProp), readOnly = false, switch = null,
             ) {
                 // Releasing never asks and is never refused: the tool only lets go.
                 val serial = serial()
@@ -339,7 +342,7 @@ class AgentToolsImpl(
                 "Replaces your watch list on a phone with these apps (an empty list watches none). Starts capture if " +
                     "needed. May wait for the user to allow it.",
                 schema(SERIAL to serialProp, "apps" to strList("Package names to watch."), required = listOf("apps")),
-                readOnly = false,
+                readOnly = false, switch = null,
             ) {
                 val apps = packages("apps") ?: throw BadArgs("Pass apps: a list of package names (may be empty).")
                 start(this, null, apps.toSet(), replace = true)
@@ -353,7 +356,7 @@ class AgentToolsImpl(
                     "mode" to str("\"picked\" or \"all\".", listOf("picked", "all")),
                     required = listOf("mode"),
                 ),
-                readOnly = false,
+                readOnly = false, switch = null,
             ) {
                 val mode = mode() ?: throw BadArgs("Pass mode: \"picked\" or \"all\".")
                 if (mode == CaptureMode.All) return@tool start(this, CaptureMode.All, emptySet(), replace = false)
@@ -371,10 +374,9 @@ class AgentToolsImpl(
                 "Deletes the captured requests of your own apps on a phone (in All apps without a list: those captured " +
                     "since you switched). Requests of apps the user or another tool also watches stay for them; you " +
                     "stop seeing them.",
-                schema(SERIAL to serialProp), readOnly = false,
+                schema(SERIAL to serialProp), readOnly = false, switch = AgentSwitch.ClearSave,
             ) {
                 val serial = serial()
-                if (!settings().isOn(AgentSwitch.ClearSave)) return@tool Reply.Refused(CLEAR_OFF)
                 gate.blocked(tool, serial)?.let { return@tool Reply.Refused(it.message) }
                 val c = registry.controller(serial) ?: return@tool missing(serial)
                 val r = c.clearAgentRows(tool)
@@ -392,10 +394,9 @@ class AgentToolsImpl(
                 "save_har",
                 "Saves the captured requests (filtered like list_requests) as a HAR file in the user's Downloads " +
                     "folder and returns its path. Secrets are masked per the user's setting.",
-                schema(SERIAL to serialProp, *filterProps), readOnly = false,
+                schema(SERIAL to serialProp, *filterProps), readOnly = false, switch = AgentSwitch.ClearSave,
             ) {
                 val serial = serial()
-                if (!settings().isOn(AgentSwitch.ClearSave)) return@tool Reply.Refused(CLEAR_OFF)
                 val filter = filter()
                 gate.blocked(tool, serial)?.let { return@tool Reply.Refused(it.message) }
                 when (val r = captures.harExport(tool, serial, filter, appVersion)) {
@@ -423,13 +424,14 @@ class AgentToolsImpl(
         val before = c.agentState()
         val mine = before.agentApps[tool].orEmpty()
         if (replace && mode == null && apps.size < mine.size && mine.containsAll(apps)) {
-            // Only dropping apps: a release, never asked or refused (even under Off), never starting a capture.
+            // Only dropping apps: a release, never asked or refused (even with Start, stop and pick apps off), never starting a capture.
             c.setAgentApps(tool, apps, start = false)
             val names = apps.sorted().joinToString(", ")
             val message = if (apps.isEmpty()) "You watch no apps on $serial now." else "Watching $names on $serial."
             return control(message, tool, serial, "$serial · " + names.ifEmpty { "no apps" }.take(SUMMARY_CHARS))
         }
-        if (!settings().isOn(AgentSwitch.CaptureControl)) return Reply.Refused(PermissionGate.OFF)
+        if (!settings().isOn(AgentSwitch.CaptureControl)) return Reply.Refused(switchOff(AgentSwitch.CaptureControl))
+        if (mode == CaptureMode.All && !settings().isOn(AgentSwitch.AllApps)) return Reply.Refused(switchOff(AgentSwitch.AllApps))
         if (replace && mode == null && apps.isEmpty() && mine.isEmpty()) {
             // Nothing to let go of: no prompt for a no-op (a tool in its Don't allow minute is still refused).
             gate.blocked(tool, serial)?.let { return Reply.Refused(it.message) }
@@ -576,7 +578,9 @@ class AgentToolsImpl(
     }
 
     companion object {
-        const val CLEAR_OFF = "The user turned off \"Clear and save captures\" in Scrcpy Vwr Settings › AI"
+        /** The refusal for a call whose switch [s] is off: names the switch and the tab to find it on. */
+        fun switchOff(s: AgentSwitch): String =
+            "\"${s.title}\" is off in Scrcpy Vwr Settings › AI › ${s.group.tab.title}. Ask the user to turn it on."
 
         /** The tool names: the contract with agents and the AI skill. */
         val TOOL_NAMES = listOf(

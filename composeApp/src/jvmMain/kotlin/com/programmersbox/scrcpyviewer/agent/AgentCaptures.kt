@@ -96,6 +96,8 @@ class AgentCaptures(
     suspend fun listDevices(): List<DeviceDto> = withContext(io) {
         val connected = devices()
         val controllers = registry.controllers.value
+        val on = settings()
+        val capabilities = AgentSwitch.entries.filter { on.isOn(it) }.map { it.id }
         val serials = connected.map { it.serial } + controllers.keys.filter { s -> connected.none { it.serial == s } }
         serials.distinct().map { serial ->
             val d = connected.firstOrNull { it.serial == serial }
@@ -114,6 +116,7 @@ class AgentCaptures(
                 watchedApps = st?.watched?.sorted().orEmpty(),
                 companion = st?.let { companionName(it.companion) },
                 tunnelAvailable = st?.tunnelAvailable,
+                capabilities = capabilities,
             )
         }
     }

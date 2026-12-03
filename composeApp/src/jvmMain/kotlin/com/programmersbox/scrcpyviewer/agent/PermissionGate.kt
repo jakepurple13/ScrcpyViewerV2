@@ -54,7 +54,7 @@ object AgentLabels {
 /**
  * Whether an agent may control capture ("Start, stop and pick apps" in Settings › AI) and watch every app.
  *
- * Off refuses. Allow lets every call through. Ask me shows "Let <tool> control capture?" in the device's mirror
+ * With "Start, stop and pick apps" off every call is refused. Allow lets every call through. Ask me shows "Let <tool> control capture?" in the device's mirror
  * window ([NetworkController.askAgentControl]) on a tool's first control call: Allow grants that tool control of that
  * window until it closes (or the user takes it back, [takeBack]); Don't allow refuses this call and the tool's further
  * calls on that device for [DENY_MS] without asking again; no answer in [answerTimeoutMs] refuses with "No answer from
@@ -65,7 +65,7 @@ object AgentLabels {
  * naming the whole phone ([allowAllAppsControl]); its Allow answers both.
  *
  * Calls that only let go (stop_capture, set_mode picked, set_apps dropping apps) never come here: releasing is always
- * allowed, even under Off or in a Don't allow minute.
+ * allowed, even with the switch off or in a Don't allow minute.
  */
 class PermissionGate(
     private val settings: () -> AgentSettings,
@@ -132,8 +132,8 @@ class PermissionGate(
     }
 
     /**
-     * May [tool] take control of [serial] and switch it to All apps (start_capture or set_mode with mode all)? Off
-     * refuses, then "Watch every app" must be on; Allow lets it through. Under Ask me a tool holding a grant confirms
+     * May [tool] take control of [serial] and switch it to All apps (start_capture or set_mode with mode all)? "Start,
+     * stop and pick apps" must be on, then "Watch every app"; Allow lets it through. Under Ask me a tool holding a grant confirms
      * "Watch every app?" ([allowAllApps]); one without asks once, "Let <tool> control capture?" naming the whole phone
      * ("wants to watch every app on <device>"), and that Allow grants control and All apps for this call.
      */
