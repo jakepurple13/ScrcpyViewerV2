@@ -506,6 +506,7 @@ internal fun MarkupEditorWindowBody(
             active = !leaving,
             onCloseDeclined = editor::declined,
             wakeFades = !plan.full,
+            onShareFailed = say,
         )
         // Copy and Save failures, in this window (it covers the mirror window's snackbar); above the footer.
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = 40.dp))
