@@ -1,0 +1,185 @@
+package com.programmersbox.scrcpyviewer.capture.remote
+
+import com.programmersbox.scrcpyviewer.remote.ALPN_REMOTE
+import com.programmersbox.scrcpyviewer.remote.ControlChannel
+import com.programmersbox.scrcpyviewer.remote.PeerId
+import com.programmersbox.scrcpyviewer.remote.RelayConfig
+import com.programmersbox.scrcpyviewer.remote.RemoteControl
+import com.programmersbox.scrcpyviewer.remote.RemoteEndpoint
+import com.programmersbox.scrcpyviewer.remote.RemoteLink
+import com.programmersbox.scrcpyviewer.remote.RemoteStream
+import com.programmersbox.scrcpyviewer.remote.RemoteTransport
+import com.programmersbox.scrcpyviewer.remote.SecretIdentity
+import com.programmersbox.scrcpyviewer.remote.acceptControl
+import com.programmersbox.scrcpyviewer.remote.pipe
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
+import java.net.Socket
+import kotlin.time.Duration.Companion.seconds
+
+sealed interface RemoteState {
+    data object Off : RemoteState
+    data object Starting : RemoteState
+    data class Online(val id: PeerId) : RemoteState
+    data class InSession(val id: PeerId, val computer: LinkedComputer, val since: Long) : RemoteState
+}
+
+/** What the control stream asks of the device that the service carries out. */
+sealed interface RemoteEvent {
+    data object DisableRequested : RemoteEvent
+    data class Forgotten(val id: PeerId) : RemoteEvent
+}
+
+/**
+ * The device side of remote access, without Android: an endpoint that takes links only from [linked] computers, one
+ * at a time (another gets [RemoteControl.Busy]), and pipes every stream after the control stream to [adbd].
+ */
+class RemoteAccessCore(
+    private val transport: RemoteTransport,
+    private val identity: SecretIdentity,
+    private val linked: LinkedComputers,
+    private val hello: () -> RemoteControl.Hello,
+    private val scope: CoroutineScope,
+    private val relay: RelayConfig = RelayConfig.Public,
+    private val adbd: () -> Socket = { Socket("127.0.0.1", 5555) },
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    private class Session(val computer: LinkedComputer, val link: RemoteLink, val control: ControlChannel) {
+        lateinit var job: Job
+    }
+
+    private val _state = MutableStateFlow<RemoteState>(RemoteState.Off)
+    val state: StateFlow<RemoteState> = _state.asStateFlow()
+
+    private val _events = MutableSharedFlow<RemoteEvent>(extraBufferCapacity = 16)
+    val events: Flow<RemoteEvent> = _events.asSharedFlow()
+
+    private val lock = Mutex()
+    private val startLock = Mutex()
+    @Volatile private var endpoint: RemoteEndpoint? = null
+    @Volatile private var acceptJob: Job? = null
+    @Volatile private var session: Session? = null
+
+    /** Binds the endpoint and starts taking links; does nothing if already started. */
+    suspend fun start() = startLock.withLock {
+        if (endpoint != null) return@withLock
+        _state.value = RemoteState.Starting
+        val ep = try {
+            transport.bind(identity, relay, ALPN_REMOTE)
+        } catch (e: IOException) {
+            _state.value = RemoteState.Off
+            throw e
+        }
+        endpoint = ep
+        _state.value = RemoteState.Online(ep.id)
+        acceptJob = scope.launch { ep.incoming().collect { link -> launch { handle(ep.id, link) } } }
+    }
+
+    private suspend fun handle(deviceId: PeerId, link: RemoteLink) {
+        val computer = linked.find(link.peer) ?: return link.close("not linked")
+        val control = withTimeoutOrNull(15.seconds) { link.acceptControl(scope) }
+            ?: return link.close("no control stream")
+        runCatching { control.send(hello()) }
+        val busyWith = lock.withLock {
+            val current = session
+            if (current != null && current.computer.id != computer.id && current.control.alive.value) {
+                current.computer.name
+            } else {
+                current?.link?.close("replaced") // the same computer redialing, or a session already gone
+                begin(deviceId, Session(computer, link, control))
+                null
+            }
+        }
+        if (busyWith != null) {
+            runCatching { control.send(RemoteControl.Busy(busyWith)) }
+            // Let the computer read it; it closes its side once it has.
+            withTimeoutOrNull(5.seconds) { link.awaitClosed() }
+            control.close()
+        }
+    }
+
+    /** Called with [lock] held. */
+    private fun begin(deviceId: PeerId, s: Session) {
+        session = s
+        _state.value = RemoteState.InSession(deviceId, s.computer, clock())
+        s.job = scope.launch {
+            launch {
+                while (true) {
+                    val stream = s.link.acceptStream() ?: break
+                    launch(Dispatchers.IO) { toAdbd(stream) }
+                }
+            }
+            launch {
+                s.control.messages.collect { m ->
+                    when (m) {
+                        RemoteControl.Disable -> _events.emit(RemoteEvent.DisableRequested)
+                        RemoteControl.Forget -> {
+                            linked.remove(s.computer.id)
+                            _events.emit(RemoteEvent.Forgotten(s.computer.id))
+                            s.control.close()
+                        }
+                        else -> Unit
+                    }
+                }
+            }
+            s.link.awaitClosed()
+            coroutineContext.cancelChildren()
+        }
+        s.job.invokeOnCompletion {
+            scope.launch {
+                lock.withLock {
+                    if (session === s) {
+                        session = null
+                        val ep = endpoint
+                        _state.value = if (ep != null) RemoteState.Online(ep.id) else RemoteState.Off
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun toAdbd(stream: RemoteStream) {
+        val socket = try {
+            adbd().apply { tcpNoDelay = true }
+        } catch (_: IOException) {
+            // adbd isn't in network mode (nothing on 5555): only this stream fails.
+            withContext(Dispatchers.IO) { runCatching { stream.close() } }
+            return
+        }
+        pipe(stream, socket)
+    }
+
+    /** Tells the computer the owner ended the session, then closes the link. The computer may dial again. */
+    fun endSession() {
+        val s = session ?: return
+        scope.launch {
+            runCatching { s.control.send(RemoteControl.EndSession("ended by owner")) }
+            withTimeoutOrNull(2.seconds) { s.link.awaitClosed() }
+            s.control.close()
+        }
+    }
+
+    /** Ends any session and closes the endpoint. */
+    fun stop() {
+        session?.let { it.link.close("remote access off") }
+        acceptJob?.cancel()
+        acceptJob = null
+        endpoint?.close()
+        endpoint = null
+        _state.value = RemoteState.Off
+    }
+}

@@ -50,4 +50,6 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     testImplementation(libs.kotlin.test)
     testImplementation(libs.kotlin.test.junit)
+    testImplementation(testFixtures(project(":remote-protocol")))
+    testImplementation(libs.kotlinx.coroutines.test)
 }

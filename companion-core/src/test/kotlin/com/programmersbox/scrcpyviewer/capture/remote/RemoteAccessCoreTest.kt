@@ -1,0 +1,188 @@
+package com.programmersbox.scrcpyviewer.capture.remote
+
+import com.programmersbox.scrcpyviewer.remote.ALPN_REMOTE
+import com.programmersbox.scrcpyviewer.remote.ControlChannel
+import com.programmersbox.scrcpyviewer.remote.DeviceKind
+import com.programmersbox.scrcpyviewer.remote.Edition
+import com.programmersbox.scrcpyviewer.remote.InMemoryTransport
+import com.programmersbox.scrcpyviewer.remote.PeerId
+import com.programmersbox.scrcpyviewer.remote.REMOTE_PROTOCOL_VERSION
+import com.programmersbox.scrcpyviewer.remote.RelayConfig
+import com.programmersbox.scrcpyviewer.remote.RemoteControl
+import com.programmersbox.scrcpyviewer.remote.RemoteEndpoint
+import com.programmersbox.scrcpyviewer.remote.RemoteLink
+import com.programmersbox.scrcpyviewer.remote.SecretIdentity
+import com.programmersbox.scrcpyviewer.remote.openControl
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import java.io.File
+import java.net.ConnectException
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import kotlin.concurrent.thread
+import kotlin.io.path.createTempDirectory
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+
+/** Real time on InMemoryTransport; a loopback echo server stands in for adbd. */
+class RemoteAccessCoreTest {
+    private val transport = InMemoryTransport()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val dir: File = createTempDirectory("remote-core").toFile()
+    private val linked = LinkedComputers(dir)
+    private val hello = RemoteControl.Hello(REMOTE_PROTOCOL_VERSION, DeviceKind.Phone, Edition.Phone, "Pixel 9")
+    private val adbd = ServerSocket(0, 50, InetAddress.getLoopbackAddress())
+    private var adbdUp = true
+
+    init {
+        thread(isDaemon = true) {
+            while (!adbd.isClosed) {
+                val s = runCatching { adbd.accept() }.getOrNull() ?: break
+                thread(isDaemon = true) { runCatching { s.getInputStream().copyTo(s.getOutputStream()) }; s.close() }
+            }
+        }
+    }
+
+    private val core = RemoteAccessCore(
+        transport, SecretIdentity.generate(), linked, { hello }, scope,
+        adbd = { if (adbdUp) Socket(InetAddress.getLoopbackAddress(), adbd.localPort) else throw ConnectException("refused") },
+    )
+
+    @AfterTest fun tearDown() {
+        core.stop()
+        scope.cancel()
+        adbd.close()
+        dir.deleteRecursively()
+    }
+
+    private class Desktop(val endpoint: RemoteEndpoint, val link: RemoteLink, val control: ControlChannel?)
+
+    private suspend fun deviceId(): PeerId {
+        core.start()
+        return when (val st = core.state.value) {
+            is RemoteState.Online -> st.id
+            is RemoteState.InSession -> st.id
+            else -> error("not started: $st")
+        }
+    }
+
+    private suspend fun desktop(name: String, link: Boolean = true, control: Boolean = true): Desktop {
+        val ep = transport.bind(SecretIdentity.generate(), RelayConfig.Public, ALPN_REMOTE)
+        if (link) linked.add(ep.id, name, LinkVia.Usb)
+        val l = ep.connect(deviceId())
+        return Desktop(ep, l, if (control) l.openControl(scope) else null)
+    }
+
+    private suspend fun until(what: String, cond: () -> Boolean) =
+        withTimeout(5.seconds) { while (!cond()) delay(10) }.also { assertTrue(cond(), what) }
+
+    @Test fun unlinkedComputerIsClosed(): Unit = runBlocking {
+        val d = desktop("Stranger", link = false, control = false)
+        assertEquals("closed by peer: not linked", withTimeout(5.seconds) { d.link.awaitClosed() })
+        assertIs<RemoteState.Online>(core.state.value)
+    }
+
+    @Test fun linkedComputerGetsHelloAndSession(): Unit = runBlocking {
+        val d = desktop("Studio MacBook")
+        assertEquals(hello, withTimeout(5.seconds) { d.control!!.messages.first() })
+        until("in session") { (core.state.value as? RemoteState.InSession)?.computer?.id == d.endpoint.id }
+    }
+
+    @Test fun streamsArePipedToAdbd(): Unit = runBlocking {
+        val d = desktop("Studio MacBook")
+        val stream = d.link.openStream()
+        val back = withContext(Dispatchers.IO) {
+            stream.output.write("ping".toByteArray())
+            stream.output.flush()
+            ByteArray(4).also { buf -> var n = 0; while (n < 4) n += stream.input.read(buf, n, 4 - n) }
+        }
+        assertEquals("ping", String(back))
+    }
+
+    @Test fun adbdDownClosesStreamOnly(): Unit = runBlocking {
+        adbdUp = false
+        val d = desktop("Studio MacBook")
+        assertEquals(hello, withTimeout(5.seconds) { d.control!!.messages.first() })
+        val stream = d.link.openStream()
+        val r = withContext(Dispatchers.IO) {
+            stream.output.write(1)
+            withTimeout(5.seconds) { runCatching { stream.input.read() } }
+        }
+        assertTrue(r.isFailure || r.getOrNull() == -1, "stream ended: $r")
+        assertTrue(d.control!!.alive.value)
+        assertIs<RemoteState.InSession>(core.state.value)
+    }
+
+    @Test fun secondComputerIsBusy(): Unit = runBlocking {
+        val a = desktop("Studio MacBook")
+        until("a in session") { core.state.value is RemoteState.InSession }
+        val b = desktop("Desk PC")
+        val messages = mutableListOf<RemoteControl>()
+        withTimeout(5.seconds) { b.control!!.messages.collect { messages += it; if (it is RemoteControl.Busy) b.link.close() } }
+        assertEquals(RemoteControl.Busy("Studio MacBook"), messages.last())
+        assertTrue(a.control!!.alive.value)
+        assertEquals(a.endpoint.id, (core.state.value as RemoteState.InSession).computer.id)
+    }
+
+    @Test fun sameComputerRedialReplacesOldLink(): Unit = runBlocking {
+        val first = desktop("Studio MacBook")
+        until("first in session") { core.state.value is RemoteState.InSession }
+        val again = first.endpoint.connect(deviceId())
+        val control = again.openControl(scope)
+        assertEquals(hello, withTimeout(5.seconds) { control.messages.first() })
+        assertEquals("closed by peer: replaced", withTimeout(5.seconds) { first.link.awaitClosed() })
+        delay(200)
+        assertTrue(control.alive.value)
+        assertIs<RemoteState.InSession>(core.state.value)
+    }
+
+    @Test fun endSessionTellsTheComputer(): Unit = runBlocking {
+        val d = desktop("Studio MacBook")
+        until("in session") { core.state.value is RemoteState.InSession }
+        core.endSession()
+        val end = withTimeout(5.seconds) { d.control!!.messages.first { it is RemoteControl.EndSession } }
+        assertEquals(RemoteControl.EndSession("ended by owner"), end)
+        d.link.close()
+        until("back online") { core.state.value is RemoteState.Online }
+    }
+
+    @Test fun disableEmitsEvent(): Unit = runBlocking {
+        val d = desktop("Studio MacBook")
+        until("in session") { core.state.value is RemoteState.InSession }
+        val event = scope.async(start = CoroutineStart.UNDISPATCHED) { core.events.first() } // subscribed before the send
+        d.control!!.send(RemoteControl.Disable)
+        assertEquals(RemoteEvent.DisableRequested, withTimeout(5.seconds) { event.await() })
+    }
+
+    @Test fun forgetRemovesComputer(): Unit = runBlocking {
+        val d = desktop("Studio MacBook")
+        until("in session") { core.state.value is RemoteState.InSession }
+        val event = scope.async(start = CoroutineStart.UNDISPATCHED) { core.events.first() } // subscribed before the send
+        d.control!!.send(RemoteControl.Forget)
+        assertEquals(RemoteEvent.Forgotten(d.endpoint.id), withTimeout(5.seconds) { event.await() })
+        assertNull(linked.find(d.endpoint.id))
+        withTimeout(5.seconds) { d.link.awaitClosed() }
+    }
+
+    @Test fun sessionEndsWhenComputerLeaves(): Unit = runBlocking {
+        val d = desktop("Studio MacBook")
+        until("in session") { core.state.value is RemoteState.InSession }
+        d.link.close()
+        until("back online") { core.state.value is RemoteState.Online }
+    }
+}
