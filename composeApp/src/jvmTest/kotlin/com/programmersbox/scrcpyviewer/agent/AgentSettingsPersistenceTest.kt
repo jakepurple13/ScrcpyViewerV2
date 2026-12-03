@@ -113,6 +113,18 @@ class AgentSettingsPersistenceTest {
     }
 
     @Test
+    fun `a saved file has no legacy keys an older build would reject`() {
+        Files.writeString(file, """{"agent":{"control":"Allow","allApps":true,"clearAndSave":false,"key":"sv_k"}}""")
+        AppSettings(file).update { it.copy(agent = it.agent.copy(enabled = true)) }
+        val saved = Files.readString(file)
+        for (legacy in listOf("control", "allApps", "clearAndSave")) assertFalse("\"$legacy\"" in saved, "$legacy in $saved")
+        val a = AppSettings(file).settings.value.agent
+        assertEquals(ChangeMode.Allow, a.changeMode)
+        assertTrue(a.isOn(AgentSwitch.AllApps))
+        assertFalse(a.isOn(AgentSwitch.ClearSave))
+    }
+
+    @Test
     fun `defaults have every switch on but Watch every app`() {
         val a = AgentSettings()
         assertFalse(a.isOn(AgentSwitch.AllApps))

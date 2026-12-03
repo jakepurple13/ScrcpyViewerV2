@@ -1,21 +1,27 @@
 package com.programmersbox.scrcpyviewer.agent
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 
 /** How much an AI agent may do on its own. */
 enum class AgentControl { Off, Ask, Allow }
 
 /** Settings for the local MCP server that lets AI agents use Scrcpy Vwr. Off by default. */
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class AgentSettings(
     val enabled: Boolean = false,
     /** Per-tool switches by [AgentSwitch.id]; a missing id means the switch's default. */
     val switches: Map<String, Boolean> = emptyMap(),
     val changeMode: ChangeMode = ChangeMode.Ask,
-    /** Legacy fields, read only to migrate old files in [normalized]; null afterwards. */
-    val control: AgentControl? = null,
-    val allApps: Boolean? = null,
-    val clearAndSave: Boolean? = null,
+    /**
+     * Legacy fields, read only to migrate old files in [normalized]; null afterwards and never written (an older build
+     * decodes a null `control` as invalid and resets the whole file).
+     */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val control: AgentControl? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val allApps: Boolean? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val clearAndSave: Boolean? = null,
     val hideSecrets: Boolean = true,
     val extraSecretNames: List<String> = emptyList(),
     val bodyLimitKb: Int = DEFAULT_BODY_LIMIT_KB,
