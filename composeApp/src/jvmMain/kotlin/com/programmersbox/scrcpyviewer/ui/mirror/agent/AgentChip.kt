@@ -45,6 +45,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -313,18 +314,39 @@ private fun AgentBlock(agent: AgentPresence, reduce: Boolean, onTakeBack: () -> 
 }
 
 /**
- * The agent chip's state for the window of [network]: every tool holding a grant or that called a tool in the last
- * minute ([NetworkController.agentsGranted], [NetworkController.agentRecent]); null with none, or with no controller.
+ * The agents on a phone: every tool that holds a grant, watches apps, holds All apps or called a tool in the last
+ * minute. A tool that holds a grant, watches apps or holds All apps can change the phone (Allow mode records no
+ * grant, so a watch list or All is the sign); the rest only read.
+ */
+fun agentPresences(
+    granted: List<String>,
+    recent: List<String>,
+    watching: Collection<String>,
+    holdingAll: List<String>,
+    last: Map<String, String>,
+): List<AgentPresence> {
+    val canChange = (granted + watching + holdingAll).toSet()
+    return (granted + recent + watching + holdingAll).distinct()
+        .map { AgentPresence(it, AgentLabels.label(it), last[it], granted = it in canChange) }
+}
+
+/**
+ * The agent chip's state for the window of [network]: every tool holding a grant, watching apps or holding All apps,
+ * or that called a tool in the last minute ([agentPresences]); null with none, or with no controller.
  */
 @Composable
 fun rememberAgentStrip(network: NetworkController?, reduceMotion: Boolean): AgentStrip? {
     val scope = rememberCoroutineScope()
     val onTakeBack = remember(network) { { tool: String -> network?.let { scope.launch { it.takeBackAgent(tool) } }; Unit } }
     if (network == null) return null
-    val granted = network.agentsGranted
-    val tools = (granted + network.agentRecent).distinct()
-    if (tools.isEmpty()) return null
-    val last = network.agentLast
-    val agents = tools.map { AgentPresence(it, AgentLabels.label(it), last[it], granted = it in granted) }
+    val apps by network.agentApps.collectAsState()
+    val agents = agentPresences(
+        granted = network.agentsGranted,
+        recent = network.agentRecent,
+        watching = apps.filterValues { it.isNotEmpty() }.keys,
+        holdingAll = network.agentsHoldingAll,
+        last = network.agentLast,
+    )
+    if (agents.isEmpty()) return null
     return AgentStrip(agents, reduceMotion, onTakeBack)
 }

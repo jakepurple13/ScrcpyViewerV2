@@ -448,8 +448,8 @@ class NetworkController(
     }
 
     /**
-     * The tools holding an Ask me grant on this window ([noteAgentGranted]), until Take back, the user's Stop or the
-     * window closing. The banner stays while any does, so Take back stays reachable.
+     * The tools holding an Ask me grant on this window ([noteAgentGranted]), until Take back or the window closing
+     * (the user's Stop leaves grants alone). The banner stays while any does, so Take back stays reachable.
      */
     var agentsGranted by mutableStateOf<List<String>>(emptyList())
         private set
@@ -915,7 +915,8 @@ class NetworkController(
     }
 
     /**
-     * The user's Stop. It takes back All apps from the agents too: the next start asks the user again.
+     * The user's Stop. Every agent lets go of its apps and All apps, and a call in flight is dropped. Grants stay: the
+     * next start asks nothing again until Take back or the window closes.
      *
      * Called from a click, on the UI thread: that is [home] (the mirror window's composition scope runs on the Swing
      * thread), so its writes to the agents' lists never interleave with an agent call's step on [home].
@@ -1475,7 +1476,7 @@ class NetworkController(
         const val NO_TUNNEL = "This phone can't run the full tunnel; watching picked apps only"
 
         /** How long after an agent's last call on a device the mirror window's agent banner stays. */
-        const val AGENT_RECENT_MS = 30_000L
+        const val AGENT_RECENT_MS = 60_000L
 
         private val log: System.Logger = System.getLogger("scrcpyviewer.NetworkController")
 

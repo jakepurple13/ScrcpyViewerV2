@@ -334,7 +334,31 @@ class AgentUiTest {
     }
 
     @Test
-    fun `a reading-only banner goes 30 s after the last call`() = onEdt {
+    fun `an Allow mode agent that watches apps keeps the chip with no recent call`() = onEdt {
+        val a = Agents()
+        a.rig.watching()
+        try {
+            // Allow mode records no grant: only the watch list shows the agent can change the phone.
+            a.agent { setAgentApps(claude, setOf(CHROME.packageName)) }
+            a.rig.advance(61_000)
+            var seen: List<com.programmersbox.scrcpyviewer.ui.mirror.agent.AgentPresence>? = null
+            val d = netScene(a.rig, 700) {
+                seen = com.programmersbox.scrcpyviewer.ui.mirror.agent.rememberAgentStrip(a.controller, true)?.agents
+            }
+            d.settle(a.rig)
+            assertEquals(listOf<String>(), a.controller.agentRecent, "no recent call")
+            assertEquals(listOf<String>(), a.controller.agentsGranted, "no grant")
+            val agent = assertNotNull(seen?.singleOrNull(), "chip still lists the watching agent")
+            assertEquals(claude, agent.tool)
+            assertTrue(agent.granted, "listed as able to change the phone")
+            d.scene.close()
+        } finally {
+            a.rig.close()
+        }
+    }
+
+    @Test
+    fun `a reading-only banner goes a minute after the last call`() = onEdt {
         val a = Agents()
         a.rig.watching()
         try {
@@ -342,15 +366,15 @@ class AgentUiTest {
             a.agent { noteAgentCall(claude, "read requests") }
             d.frames(20)
             assertTrue(d.shownContaining("Claude Code is reading captures"), "banner for a reading tool")
-            a.rig.advance(20_000)
+            a.rig.advance(50_000)
             a.agent { noteAgentCall("codex", "read requests") }
             d.frames(20)
             assertTrue(d.shownContaining("Codex is reading captures · 2 agents reading"), "two tools")
             a.rig.advance(10_100)
             d.frames(20)
             assertTrue(d.shownContaining("Codex is reading captures"), "Codex still recent")
-            assertFalse(d.shownContaining("2 agents reading"), "Claude Code's 30 s are over")
-            a.rig.advance(20_000)
+            assertFalse(d.shownContaining("2 agents reading"), "Claude Code's minute is over")
+            a.rig.advance(50_000)
             d.frames(20)
             assertEquals(listOf<String>(), a.controller.agentRecent)
             assertFalse(d.shownContaining("is reading captures"), "banner gone")
@@ -369,7 +393,7 @@ class AgentUiTest {
             a.grant(claude)
             a.agent { noteAgentCall(claude, "set_apps Chrome") }
             assertEquals(mapOf("codex" to "read requests", claude to "set_apps Chrome"), a.controller.agentLast)
-            a.rig.advance(31_000)
+            a.rig.advance(61_000)
             assertEquals(mapOf(claude to "set_apps Chrome"), a.controller.agentLast, "no grant: pruned; grant: kept")
             a.controller.close()
             assertEquals(emptyMap(), a.controller.agentLast)
@@ -379,7 +403,7 @@ class AgentUiTest {
     }
 
     @Test
-    fun `the banner stays while an agent controls, past its 30 s`() = onEdt {
+    fun `the banner stays while an agent controls, past its minute`() = onEdt {
         val a = Agents()
         a.rig.watching()
         try {
@@ -390,7 +414,7 @@ class AgentUiTest {
             }
             val d = window(a, 1000)
             d.settle(a.rig)
-            a.rig.advance(31_000)
+            a.rig.advance(61_000)
             d.frames(20)
             assertTrue(d.shownContaining("Claude Code started watching Chrome"), "watching, no recent call")
             assertFalse(d.shownContaining("agents reading") || d.shownContaining("agent reading"), "nobody read lately")
@@ -407,7 +431,7 @@ class AgentUiTest {
 
             // All apps held by a tool with no grant (Allow) keeps it too.
             a.agent { setAgentMode("codex", CaptureMode.All) }
-            a.rig.advance(31_000)
+            a.rig.advance(61_000)
             d.frames(20)
             assertTrue(d.shownContaining("Codex started watching every app"), "holding All apps")
             d.scene.close()
