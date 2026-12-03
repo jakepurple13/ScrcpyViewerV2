@@ -1,5 +1,7 @@
 package com.programmersbox.scrcpyviewer.ui.mirror.network
 
+import com.programmersbox.scrcpyviewer.agent.DeviceWindow
+import com.programmersbox.scrcpyviewer.agent.DeviceWindows
 import com.programmersbox.scrcpyviewer.capture.protocol.CaptureMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
@@ -16,7 +18,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  * on [NetworkController.close]. Lets the app (quit, and later a local automation server) reach capture without the
  * UI. [scope] lives as long as the app; stops run on it, so they finish even after a window's scope is cancelled.
  */
-class CaptureRegistry(val scope: CoroutineScope) {
+class CaptureRegistry(val scope: CoroutineScope) : DeviceWindows {
     private val _controllers = MutableStateFlow<Map<String, NetworkController>>(emptyMap())
     val controllers: StateFlow<Map<String, NetworkController>> = _controllers.asStateFlow()
 
@@ -27,7 +29,7 @@ class CaptureRegistry(val scope: CoroutineScope) {
     private val closedListeners = CopyOnWriteArrayList<(String) -> Unit>()
 
     /** Calls [listener] with the serial each time a mirror window's controller closes (agent bookkeeping ends). */
-    fun onClosed(listener: (serial: String) -> Unit) {
+    override fun onClosed(listener: (serial: String) -> Unit) {
         closedListeners += listener
     }
 
@@ -43,6 +45,8 @@ class CaptureRegistry(val scope: CoroutineScope) {
 
     /** [serial]'s controller, or null when no mirror window has it open. */
     fun controller(serial: String): NetworkController? = _controllers.value[serial]
+
+    override fun window(serial: String): DeviceWindow? = controller(serial)
 
     /** The AI tools any open mirror window holds ([NetworkController.agentToolsInUse]). */
     fun agentToolsInUse(): Set<String> = _controllers.value.values.flatMapTo(HashSet()) { it.agentToolsInUse() }

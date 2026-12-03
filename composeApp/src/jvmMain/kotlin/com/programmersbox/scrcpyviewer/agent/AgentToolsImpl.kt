@@ -190,7 +190,7 @@ class AgentToolsImpl(
                 }
                 session.record(name, reply.summary, refused = reply is Reply.Refused)
                 // The mirror window's banner: this tool read or controlled the device just now.
-                if (reply is Reply.Ok) call.device?.let { registry.controller(it)?.noteAgentCall(call.tool) }
+                if (reply is Reply.Ok) call.device?.let { registry.controller(it)?.noteAgentCall(call.tool, ACTION_WORDS[name] ?: name) }
                 when (reply) {
                     is Reply.Ok -> CallToolResult(content = listOf(TextContent(text = reply.text)))
                     is Reply.Error -> CallToolResult(content = listOf(TextContent(text = reply.message)), isError = true)
@@ -487,7 +487,7 @@ class AgentToolsImpl(
 
     /** The gate's refusal for [tool] doing [verb] (on [app]) on [serial], or null when it may. */
     private suspend fun gated(tool: String, serial: String, verb: String, app: String? = null): Reply? =
-        (gate.allowControl(tool, serial, verb, app) as? Gate.Refused)?.let { Reply.Refused(it.message) }
+        (gate.allowChange(tool, serial, verb, app) as? Gate.Refused)?.let { Reply.Refused(it.message) }
 
     /** Up to [PROMPT_NAMES] package names for the prompt, then "and N more"; null when none. */
     private fun namesForPrompt(apps: Set<String>): String? {
@@ -578,6 +578,24 @@ class AgentToolsImpl(
     }
 
     companion object {
+        /** A few words for the agent chip's "last action", per tool name. */
+        private val ACTION_WORDS: Map<String, String> = mapOf(
+            "list_devices" to "listed devices",
+            "capture_status" to "checked capture",
+            "apps_seen" to "listed apps",
+            "list_requests" to "read requests",
+            "get_request" to "read a request",
+            "wait_for_request" to "waited for a request",
+            "export_curl" to "exported curl",
+            "export_mosquitto_pub" to "exported mosquitto_pub",
+            "start_capture" to "started watching",
+            "stop_capture" to "stopped watching",
+            "set_apps" to "changed apps",
+            "set_mode" to "changed mode",
+            "clear_capture" to "cleared requests",
+            "save_har" to "saved a HAR",
+        )
+
         /** The refusal for a call whose switch [s] is off: names the switch and the tab to find it on. */
         fun switchOff(s: AgentSwitch): String =
             "\"${s.title}\" is off in Scrcpy Vwr Settings › AI › ${s.group.tab.title}. Ask the user to turn it on."

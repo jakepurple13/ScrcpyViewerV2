@@ -125,7 +125,7 @@ sealed interface NetConfirm {
         override val message: String
             get() = "$tool wants to $verb${app?.let { " $it" } ?: ""} on $device. " +
                 (if (wholePhone) WholePhone(device).message + " " else "") +
-                "It can then start, stop and change apps in this window until you close it."
+                "Allow lets it make any change you've switched on in Settings › AI until this window closes."
         override val bullets: List<String> get() = if (wholePhone) WholePhone(device).bullets else emptyList()
         override val action: String get() = "Allow"
         override val dismiss: String get() = "Don't allow"

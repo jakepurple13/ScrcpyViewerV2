@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.programmersbox.scrcpyviewer.agent.DeviceWindow
 import com.programmersbox.scrcpyviewer.apps.DeviceApp
 import com.programmersbox.scrcpyviewer.capture.COMPANION_PACKAGE
 import com.programmersbox.scrcpyviewer.capture.CaptureControl
@@ -82,7 +83,7 @@ import kotlin.coroutines.EmptyCoroutineContext
  */
 @Stable
 class NetworkController(
-    val serial: String,
+    override val serial: String,
     private val installer: CompanionInstaller,
     private val setup: PhoneSetup,
     sessionFactory: (onExchange: (Exchange) -> Unit) -> CaptureControl,
@@ -110,7 +111,7 @@ class NetworkController(
      * ([com.programmersbox.scrcpyviewer.agent.PermissionGate.takeBack]) before [takeBackAgent] drops its watch list.
      */
     private val agentTakeBack: (tool: String) -> Unit = {},
-) {
+) : DeviceWindow {
     private val scope = CoroutineScope(
         parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job]) +
             CoroutineExceptionHandler { _, e -> notify(e.message ?: e.toString()) },
@@ -412,8 +413,9 @@ class NetworkController(
     private val recentTimers = HashMap<String, Job>()
 
     /** [tool] read or controlled this device's capture just now: it shows in the agent banner for [AGENT_RECENT_MS]. */
-    suspend fun noteAgentCall(tool: String): Unit = withContext(home) {
+    override suspend fun noteAgentCall(tool: String, action: String): Unit = withContext(home) {
         if (closed) return@withContext
+        agentLast = agentLast + (tool to action)
         agentRecent = agentRecent - tool + tool
         recentTimers.remove(tool)?.cancel()
         recentTimers[tool] = scope.launch {
@@ -422,6 +424,10 @@ class NetworkController(
             agentRecent = agentRecent - tool
         }
     }
+
+    /** What each tool in [agentRecent] last did, in a few words ([noteAgentCall]'s action); cleared on Take back. */
+    var agentLast by mutableStateOf<Map<String, String>>(emptyMap())
+        private set
 
     /**
      * The banner's Take back: [tool] loses its Ask me grant (its next control call asks again), leaves the banner, and
@@ -434,6 +440,7 @@ class NetworkController(
             agentsGranted = agentsGranted - tool
             recentTimers.remove(tool)?.cancel()
             agentRecent = agentRecent - tool
+            agentLast = agentLast - tool
         }
         removeAgent(tool)
     }
@@ -446,7 +453,7 @@ class NetworkController(
         private set
 
     /** The user allowed [tool] to control this window ([com.programmersbox.scrcpyviewer.agent.PermissionGate]). */
-    suspend fun noteAgentGranted(tool: String): Unit = withContext(home) {
+    override suspend fun noteAgentGranted(tool: String): Unit = withContext(home) {
         if (!closed && tool !in agentsGranted) agentsGranted = agentsGranted + tool
     }
 
@@ -604,10 +611,10 @@ class NetworkController(
     }
 
     /** [askAgent] with "Let [tool] watch every app?" for this phone. */
-    suspend fun askAgentWholePhone(tool: String): AgentAnswer = askAgent(NetConfirm.WholePhone(deviceName(), tool))
+    override suspend fun askAgentWholePhone(tool: String): AgentAnswer = askAgent(NetConfirm.WholePhone(deviceName(), tool))
 
     /** [askAgent] with "Let [tool] control capture?" for this phone. */
-    suspend fun askAgentControl(tool: String, action: String, app: String?): AgentAnswer =
+    override suspend fun askAgentChange(tool: String, action: String, app: String?): AgentAnswer =
         askAgent(NetConfirm.AgentControl(tool, action, app, deviceName()))
 
     /**
@@ -914,9 +921,8 @@ class NetworkController(
     fun stop() {
         applyMode(if (tunnelAvailable) userMode else CaptureMode.Picked)
         closeAllWindows()
-        // The user is in charge: every agent lets go of this phone and must ask again to start.
+        // The user is in charge: every agent lets go of this phone (a call in flight is dropped). Grants stay.
         userStops++
-        agentsGranted = emptyList()
         if (_agentApps.value.isNotEmpty()) {
             _agentApps.value = emptyMap()
             watchedChanged()
@@ -925,8 +931,8 @@ class NetworkController(
     }
 
     /**
-     * How many times the user pressed Stop in this window; agent grants made before a Stop no longer count
-     * ([com.programmersbox.scrcpyviewer.agent.PermissionGate]).
+     * How many times the user pressed Stop in this window; an agent call in flight when it moves on is dropped
+     * ([agentEpoch]). Grants stay.
      */
     @Volatile
     var userStops = 0
