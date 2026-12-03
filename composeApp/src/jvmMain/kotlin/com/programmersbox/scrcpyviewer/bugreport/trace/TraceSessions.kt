@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
@@ -60,6 +61,13 @@ sealed interface TraceLoad {
 interface TraceHandle {
     val key: TraceKey
     val state: StateFlow<TraceLoad>
+
+    /**
+     * While the tool has an older processor installed and an update is offered, reads the trace with the installed one
+     * instead of waiting for the update; the shared load then goes ahead for every holder. Otherwise does nothing.
+     */
+    fun keepInstalled()
+
     fun release()
 }
 
@@ -119,10 +127,14 @@ class TraceSessions(
         var holders = 0
         var job: Job? = null
         var session: TraceQueries? = null
+
+        /** The older installed processor (path, version) a holder chose over the update, or null. */
+        val installed = MutableStateFlow<Pair<Path, String>?>(null)
     }
 
     /** A handle on [key]'s trace; [resolve] gives its file on disk, called only when no session exists yet. */
-    fun acquire(key: TraceKey, resolve: suspend () -> Path): TraceHandle {
+    fun acquire(rawKey: TraceKey, resolve: suspend () -> Path): TraceHandle {
+        val key = rawKey.normalized()
         var starting = false
         val entry = synchronized(lock) {
             val e = entries[key] ?: Entry(key).also { entries[key] = it; starting = true }
@@ -135,6 +147,8 @@ class TraceSessions(
             override val key: TraceKey = entry.key
             override val state: StateFlow<TraceLoad> = entry.state.asStateFlow()
             private val released = AtomicBoolean(false)
+
+            override fun keepInstalled() = this@TraceSessions.keepInstalled(entry.key)
 
             override fun release() {
                 if (released.compareAndSet(false, true)) release(entry)
@@ -160,16 +174,26 @@ class TraceSessions(
                 publish(entry, me, TraceLoad.Failed(message))
             }
         }
-        synchronized(lock) { entry.job = job }
-        job.start()
+        // A release that came first dropped the entry: the job must not start, or nothing would stop it.
+        val recorded = synchronized(lock) { (entries[entry.key] === entry).also { if (it) entry.job = job } }
+        if (recorded) job.start() else job.cancel()
+    }
+
+    /** Reads [key]'s trace with the older installed processor when an update is on offer; else does nothing. */
+    fun keepInstalled(key: TraceKey) {
+        val entry = synchronized(lock) { entries[key.normalized()] } ?: return
+        val update = tool.state.value as? ToolState.UpdateAvailable ?: return
+        entry.installed.value = update.installed.path to update.installed.version
     }
 
     private suspend fun load(entry: Entry, me: Job?, resolve: suspend () -> Path) {
-        val ready = combine(tool.state, tool.scanned) { s, scanned -> s.takeIf { scanned } }
-            .first { it is ToolState.Ready } as ToolState.Ready
+        // The tool once scanned and ready, or the older processor a holder chose over the update.
+        val (binary, version) = combine(tool.state, tool.scanned, entry.installed) { s, scanned, installed ->
+            if (scanned && s is ToolState.Ready) s.path to s.version else installed
+        }.filterNotNull().first()
         publish(entry, me, TraceLoad.Reading(null))
         val path = resolve().toRealPath()
-        val started = startSession(ready.path, path) { line ->
+        val started = startSession(binary, path) { line ->
             val bytes = loadedBytes(line) ?: return@startSession
             publish(entry, me, TraceLoad.Reading(bytes))
         }
@@ -181,7 +205,7 @@ class TraceSessions(
             closeOffThread(started)
             throw CancellationException("Trace released while it opened")
         }
-        val trace = summarizeTrace(started, ready.version)
+        val trace = summarizeTrace(started, version)
         publish(entry, me, TraceLoad.Ready(trace))
     }
 
@@ -215,4 +239,9 @@ class TraceSessions(
 private fun TraceKey.displayName(): String = when (this) {
     is TraceKey.File -> path.fileName?.toString() ?: path.toString()
     is TraceKey.InReport -> entry.substringAfterLast('/')
+}
+
+private fun TraceKey.normalized(): TraceKey = when (this) {
+    is TraceKey.File -> TraceKey.File(path.toAbsolutePath().normalize())
+    is TraceKey.InReport -> this
 }

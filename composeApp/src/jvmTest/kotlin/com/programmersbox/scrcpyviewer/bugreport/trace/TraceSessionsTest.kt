@@ -32,6 +32,7 @@ class TraceSessionsTest {
     private val key = TraceKey.File(file.toAbsolutePath().normalize())
     private val resolve: suspend () -> Path = { file }
     private val closed = Collections.synchronizedList(mutableListOf<AutoCloseable>())
+    private val firstClosed = CompletableDeferred<Unit>()
 
     @AfterTest
     fun tearDown() {
@@ -40,7 +41,7 @@ class TraceSessionsTest {
     }
 
     private fun sessions(tool: FakeTraceTool, starter: FakeStarter = FakeStarter()) =
-        TraceSessions(tool, scope, starter.start) { closed += it }
+        TraceSessions(tool, scope, starter.start) { closed += it; firstClosed.complete(Unit) }
 
     private suspend fun StateFlow<TraceLoad>.await(what: String, test: (TraceLoad) -> Boolean): TraceLoad =
         try {
@@ -97,11 +98,11 @@ class TraceSessionsTest {
         starter.gate = gate
         val s = sessions(FakeTraceTool(initial = ready), starter)
         val h = s.acquire(key, resolve)
-        starter.started.await()
+        withTimeout(10_000) { starter.started.await() }
         h.release()
         assertTrue(s.loaded.value.isEmpty())
         gate.complete(Unit)
-        withTimeout(10_000) { while (closed.isEmpty()) kotlinx.coroutines.yield() }
+        withTimeout(10_000) { firstClosed.await() }
         assertEquals(1, closed.size)
         assertSame(starter.sessions.single(), closed.single())
         assertTrue(s.loaded.value.isEmpty())
@@ -156,5 +157,89 @@ class TraceSessionsTest {
         val h = s.acquire(key, resolve)
         val r = h.state.await("bytes") { it is TraceLoad.Reading && it.loadedBytes != null }
         assertEquals(TraceLoad.Reading(12_500_000), r)
+    }
+
+    @Test
+    fun updateAvailableWaitsUntilKeepInstalled() = runBlocking<Unit> {
+        val installed = ToolState.Ready(dir.resolve("v50.0/trace_processor_shell"), "v50.0", 1)
+        val tool = FakeTraceTool(initial = ToolState.UpdateAvailable(installed, build))
+        val starter = FakeStarter(progress = listOf("Loading trace: 1.00 MB"), version = null)
+        val s = sessions(tool, starter)
+        val h = s.acquire(key, resolve)
+        val other = s.acquire(key, resolve)
+        assertEquals(TraceLoad.WaitingForTool, h.state.value)
+        assertTrue(starter.starts.isEmpty())
+        h.keepInstalled()
+        h.state.await("reading") { it is TraceLoad.Reading }
+        val r = assertIs<TraceLoad.Ready>(other.state.await("ready for every holder") { it is TraceLoad.Ready })
+        assertEquals(installed.path, starter.starts.single().first)
+        assertEquals("v50.0", r.trace.version)
+    }
+
+    @Test
+    fun keepInstalledIgnoredWhenNotUpdateAvailable() = runBlocking<Unit> {
+        val tool = FakeTraceTool()
+        val starter = FakeStarter()
+        val s = sessions(tool, starter)
+        val h = s.acquire(key, resolve)
+        h.keepInstalled()
+        s.keepInstalled(key)
+        assertEquals(TraceLoad.WaitingForTool, h.state.value)
+        // Once the tool is ready the read starts with it, not with anything keepInstalled left behind.
+        tool.state.value = ready
+        h.state.await("ready") { it is TraceLoad.Ready }
+        assertEquals(ready.path, starter.starts.single().first)
+    }
+
+    @Test
+    fun releaseWhileWaitingForToolNeverStarts() = runBlocking<Unit> {
+        val tool = FakeTraceTool()
+        val starter = FakeStarter()
+        val s = sessions(tool, starter)
+        val first = s.acquire(key, resolve)
+        first.release()
+        assertTrue(s.loaded.value.isEmpty())
+        // A second trace reaching Ready shows the tool did turn ready, and the released one did not start.
+        val otherFile = dir.resolve("b.pftrace").also { it.writeText("trace") }
+        val second = s.acquire(TraceKey.File(otherFile), { otherFile })
+        tool.state.value = ready
+        second.state.await("ready") { it is TraceLoad.Ready }
+        assertEquals(1, starter.starts.size)
+        assertEquals(otherFile.toRealPath(), starter.starts.single().second)
+    }
+
+    @Test
+    fun releaseDuringSummaryClosesOnce() = runBlocking<Unit> {
+        val querying = CompletableDeferred<Unit>()
+        val session = object : TraceQueries {
+            override val version: String? = "v59.1"
+            override suspend fun query(sql: String): QueryRows {
+                querying.complete(Unit)
+                kotlinx.coroutines.awaitCancellation()
+            }
+
+            override fun close() {}
+        }
+        val s = TraceSessions(FakeTraceTool(initial = ready), scope, { _, _, _ -> session }) {
+            closed += it
+            firstClosed.complete(Unit)
+        }
+        val h = s.acquire(key, resolve)
+        withTimeout(10_000) { querying.await() }
+        h.release()
+        withTimeout(10_000) { firstClosed.await() }
+        assertEquals(listOf<AutoCloseable>(session), closed.toList())
+        assertTrue(s.loaded.value.isEmpty())
+    }
+
+    @Test
+    fun equalPathsShareOneSession() = runBlocking<Unit> {
+        val starter = FakeStarter()
+        val s = sessions(FakeTraceTool(initial = ready), starter)
+        val a = s.acquire(key, resolve)
+        val b = s.acquire(TraceKey.File(dir.resolve("x/../a.pftrace")), resolve)
+        a.state.await("ready") { it is TraceLoad.Ready }
+        b.state.await("ready") { it is TraceLoad.Ready }
+        assertEquals(1, starter.starts.size)
     }
 }
