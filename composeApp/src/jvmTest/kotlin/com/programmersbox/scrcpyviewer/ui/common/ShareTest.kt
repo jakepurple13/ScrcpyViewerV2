@@ -5,6 +5,7 @@ import androidx.compose.ui.ImageComposeScene
 import dev.nucleusframework.share.ShareAnchor
 import dev.nucleusframework.share.ShareError
 import dev.nucleusframework.share.ShareException
+import dev.nucleusframework.share.ShareItem
 import dev.nucleusframework.share.ShareRequest
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -133,11 +134,17 @@ class ShareTest {
         withLauncher(sharer) { launcher ->
             launcher.share {
                 val text = withContext(Dispatchers.IO) { "from io" }
+                title = "T"
                 text(text)
+                file("/x/a.png", "image/png")
             }
             waitUntil("share") { sharer.requests.size == 1 && !launcher.busy }
             val request: ShareRequest = sharer.requests.single()
-            assertEquals(1, request.items.size)
+            assertEquals("T", request.title)
+            assertEquals(
+                listOf<ShareItem>(ShareItem.Text("from io"), ShareItem.File("/x/a.png", "image/png")),
+                request.items,
+            )
             assertEquals(listOf<ShareAnchor?>(null), sharer.anchors)
         }
     }

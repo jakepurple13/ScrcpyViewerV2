@@ -22,16 +22,11 @@ import dev.nucleusframework.share.ShareAnchor
 import dev.nucleusframework.share.ShareError
 import dev.nucleusframework.share.ShareException
 import dev.nucleusframework.share.ShareRequest
-import dev.nucleusframework.share.ShareRequestBuilder
+import dev.nucleusframework.share.ShareItem
 import dev.nucleusframework.share.ShareSheet
-import dev.nucleusframework.share.shareRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -90,14 +85,14 @@ class ShareLauncher internal constructor(
      * Builds the request with [prepare] (on the composition's dispatcher: do file work inside
      * `withContext(Dispatchers.IO)`) and opens the sheet. Ignored while [busy] or when not [supported].
      */
-    fun share(anchor: ShareAnchorRef? = null, prepare: suspend ShareRequestBuilder.() -> Unit) {
+    fun share(anchor: ShareAnchorRef? = null, prepare: suspend ShareContent.() -> Unit) {
         if (busy || !supported) return
         busy = true
         // Read here, on the main thread, before the sheet or the layout can change.
         val point = anchor?.current()
         scope.launch {
             try {
-                sharer.share(buildRequest(prepare), point)
+                sharer.share(ShareContent().apply { prepare() }.build(), point)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ShareException) {
@@ -111,16 +106,20 @@ class ShareLauncher internal constructor(
     }
 }
 
-/**
- * [shareRequest] takes a plain lambda and its builder cannot be made outside the library, so the suspending [prepare]
- * runs inside it through [runBlocking] in the caller's own context: [prepare] stays on the caller's dispatcher, and the
- * thread that waits is a pool thread, not the UI one.
- */
-private suspend fun buildRequest(prepare: suspend ShareRequestBuilder.() -> Unit): ShareRequest {
-    val caller = currentCoroutineContext()
-    return withContext(Dispatchers.Default) {
-        shareRequest { runBlocking(caller) { prepare() } }
+/** What to share. Member names match Nucleus's builder; an empty one is rejected by the sharer (`ShareError.Empty`). */
+class ShareContent {
+    var title: String? = null
+    private val items = mutableListOf<ShareItem>()
+
+    fun text(text: String) {
+        items += ShareItem.Text(text)
     }
+
+    fun file(path: String, mimeType: String? = null) {
+        items += ShareItem.File(path, mimeType)
+    }
+
+    internal fun build(): ShareRequest = ShareRequest(items.toList(), title)
 }
 
 @Composable
