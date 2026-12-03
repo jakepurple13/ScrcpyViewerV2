@@ -300,7 +300,7 @@ class InAppTrace(
     }
 }
 
-private val ToolState.isRunning get() = this is ToolState.Downloading || this is ToolState.Verifying
+internal val ToolState.isRunning get() = this is ToolState.Downloading || this is ToolState.Verifying
 
 /** The card for [phase] given the tool's [state]; null when there is none. */
 internal fun cardView(phase: InAppPhase, state: ToolState, scanned: Boolean, tool: TraceTool): ToolCardView? = when (phase) {
@@ -308,24 +308,42 @@ internal fun cardView(phase: InAppPhase, state: ToolState, scanned: Boolean, too
     is InAppPhase.Reading -> ToolCardView.Reading(phase.loadedBytes, phase.trace.bytes)
     is InAppPhase.Ready -> ToolCardView.Ready(phase.version, phase.summary, phase.downloadedHere, phase.model)
     is InAppPhase.ReadFailed -> ToolCardView.ReadFailed(phase.message)
-    is InAppPhase.Waiting -> {
-        val build = tool.build
-        when {
-            build == null || (state as? ToolState.Failed)?.reason == ToolFailure.Unsupported ->
-                ToolCardView.DownloadFailed(ToolFailure.Unsupported, 0)
-            !scanned -> ToolCardView.Checking
-            // Cancel pressed: ask again, while the tool still finishes the download it is stopping.
-            phase.canceling -> ToolCardView.Ask(build.bytes, platformLabel(build.platform))
-            state is ToolState.Downloading -> ToolCardView.Downloading(state.bytes, state.total, state.bytesPerSecond, joined = !phase.startedHere)
-            state == ToolState.Verifying -> ToolCardView.Verifying(build.version)
-            // About to open: the collector starts the session in the same turn.
-            state is ToolState.Ready -> ToolCardView.Reading(null, phase.trace.bytes)
-            // Asked, the tool not yet downloading: the download, not the last error or the ask.
-            phase.pending -> ToolCardView.Downloading(0, build.bytes, 0, joined = false)
-            state is ToolState.UpdateAvailable -> ToolCardView.Update(state.installed.version, build.version, build.bytes)
-            state is ToolState.Failed && phase.asked -> ToolCardView.DownloadFailed(state.reason, build.bytes)
-            else -> ToolCardView.Ask(build.bytes, platformLabel(build.platform))
-        }
+    is InAppPhase.Waiting ->
+        waitingCardView(state, scanned, tool, phase.asked, phase.startedHere, phase.pending, phase.canceling, phase.trace.bytes)
+}
+
+/**
+ * The card while a trace of [traceBytes] waits for the [tool] (in [state]; [scanned] once it has looked at the disk).
+ * [asked]: the user asked for the download (or joined one), so a failure shows its error card; [startedHere]: this
+ * view started it; [pending]: asked, the download call not yet returned; [canceling]: Cancel pressed, the tool still
+ * leaving the download. Shared by the bug report's built-in trace and the trace viewer.
+ */
+internal fun waitingCardView(
+    state: ToolState,
+    scanned: Boolean,
+    tool: TraceTool,
+    asked: Boolean,
+    startedHere: Boolean,
+    pending: Boolean,
+    canceling: Boolean,
+    traceBytes: Long,
+): ToolCardView {
+    val build = tool.build
+    return when {
+        build == null || (state as? ToolState.Failed)?.reason == ToolFailure.Unsupported ->
+            ToolCardView.DownloadFailed(ToolFailure.Unsupported, 0)
+        !scanned -> ToolCardView.Checking
+        // Cancel pressed: ask again, while the tool still finishes the download it is stopping.
+        canceling -> ToolCardView.Ask(build.bytes, platformLabel(build.platform))
+        state is ToolState.Downloading -> ToolCardView.Downloading(state.bytes, state.total, state.bytesPerSecond, joined = !startedHere)
+        state == ToolState.Verifying -> ToolCardView.Verifying(build.version)
+        // About to open: the collector starts the session in the same turn.
+        state is ToolState.Ready -> ToolCardView.Reading(null, traceBytes)
+        // Asked, the tool not yet downloading: the download, not the last error or the ask.
+        pending -> ToolCardView.Downloading(0, build.bytes, 0, joined = false)
+        state is ToolState.UpdateAvailable -> ToolCardView.Update(state.installed.version, build.version, build.bytes)
+        state is ToolState.Failed && asked -> ToolCardView.DownloadFailed(state.reason, build.bytes)
+        else -> ToolCardView.Ask(build.bytes, platformLabel(build.platform))
     }
 }
 

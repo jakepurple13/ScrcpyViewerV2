@@ -1,0 +1,382 @@
+package com.programmersbox.scrcpyviewer.ui.traces
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.FilterNone
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceHandle
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceKey
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceLoad
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceTool
+import com.programmersbox.scrcpyviewer.ui.bugreport.isRunning
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.NoBrowserText
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.OpenedText
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PerfettoOpen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PortBusyText
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.StartingText
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ToolCardActions
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ToolCardView
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceToolCard
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.WaitingText
+import com.programmersbox.scrcpyviewer.ui.bugreport.waitingCardView
+import com.programmersbox.scrcpyviewer.ui.common.BackArrowRow
+import com.programmersbox.scrcpyviewer.ui.common.BarItem
+import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
+import com.programmersbox.scrcpyviewer.ui.common.OpenPlatform
+import com.programmersbox.scrcpyviewer.ui.common.PriorityBar
+import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
+import com.programmersbox.scrcpyviewer.ui.common.revealLabel
+import com.programmersbox.scrcpyviewer.ui.theme.FilledTonalButton
+import com.programmersbox.scrcpyviewer.ui.theme.OutlinedButton
+import com.programmersbox.scrcpyviewer.ui.theme.warnColor
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.nio.file.Files
+
+/** The viewer's tabs, in order. More come in sub-PR 3. */
+enum class TraceTab(val label: String) { Overview("Overview"), Timeline("Timeline"), Info("Trace info") }
+
+/** What the viewer's header says: the trace's [name] and a [meta] line (device · Android · length · size · when). */
+data class TraceHeader(val name: String, val meta: String)
+
+/** The ⋮ menu's items; a null one is left out. Close trace releases the trace for this view only. */
+data class TraceViewerMenu(
+    val onReveal: (() -> Unit)?,
+    val onShare: (() -> Unit)?,
+    val onCopyPath: (() -> Unit)?,
+    val onClose: () -> Unit,
+)
+
+const val OpenInNewWindowText = "Open in new window"
+const val OpenInPerfettoText = "Open in Perfetto UI"
+const val TraceMenuText = "Trace options"
+const val ShareTraceText = "Share…"
+const val CopyPathText = "Copy path"
+const val CloseTraceText = "Close trace"
+
+/** The tab switcher's test tag; each tab's page has [traceTabTag]. */
+const val TraceViewerContentTag = "traceViewerContent"
+
+fun traceTabTag(tab: TraceTab) = "traceTab:${tab.name}"
+
+/** From this viewer width the header buttons show their labels; narrower, icons with descriptions. */
+private val HeaderLabelsMinWidth = 600.dp
+
+/** Under this viewer width the download card's buttons stack, full width. */
+private val StackButtonsWidth = 520.dp
+
+/**
+ * One trace, shared by the Traces screen's detail pane and a trace window: a header (back arrow when [onBack], the
+ * name and [TraceHeader.meta], Open in new window when [onOpenInNewWindow], Open in Perfetto UI, and the ⋮ [menu]),
+ * then [handle]'s trace. Until it is ready the trace processor card shows in place of the tabs: the [tool]'s download
+ * (asked for, followed or joined here, or the installed older version kept), the read's progress, or why it failed
+ * (Try again when [onRetry]). Ready, it shows Overview, Timeline and Trace info.
+ *
+ * [perfetto] is the host's Perfetto UI handoff: the button is off while it is busy, and its status shows under the
+ * header. The labels drop under 600 dp of viewer width; the card's buttons stack under 520.
+ */
+@Composable
+fun TraceViewer(
+    handle: TraceHandle,
+    header: TraceHeader,
+    tool: TraceTool,
+    onOpenInPerfetto: () -> Unit,
+    perfetto: PerfettoOpen,
+    menu: TraceViewerMenu,
+    modifier: Modifier = Modifier,
+    onOpenInNewWindow: (() -> Unit)? = null,
+    onBack: (() -> Unit)? = null,
+    onRetry: (() -> Unit)? = null,
+) {
+    val load by handle.state.collectAsState()
+    val reduce = LocalReduceMotion.current
+    // The handoff ignores a click while a server runs; the buttons are off then too.
+    val busy = perfetto is PerfettoOpen.Starting || perfetto is PerfettoOpen.Waiting || perfetto is PerfettoOpen.NoBrowser
+    val scope = rememberCoroutineScope()
+    val wait = remember(tool) { ToolWait(tool, scope) }
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        val width = maxWidth
+        Column(Modifier.fillMaxSize()) {
+            ViewerHeader(header, width >= HeaderLabelsMinWidth, !busy, onOpenInPerfetto, onOpenInNewWindow, onBack, menu)
+            PerfettoStatus(perfetto)
+            // Not ready ↔ ready cross-fades; the card's own states glide inside it.
+            AnimatedContent(
+                targetState = load,
+                modifier = Modifier.fillMaxSize(),
+                contentKey = { it is TraceLoad.Ready },
+                transitionSpec = {
+                    (fadeIn(tween(if (reduce) 120 else 220, delayMillis = if (reduce) 0 else 60)) togetherWith fadeOut(tween(120)))
+                        .using(SizeTransform(clip = true) { _, _ -> if (reduce) snap() else layoutSpring() })
+                },
+                label = "traceLoad",
+            ) { shown ->
+                if (shown is TraceLoad.Ready) {
+                    ReadyViewer(shown.trace, handle.key, header, onOpenInPerfetto, !busy)
+                } else {
+                    NotReady(shown, handle, tool, wait, width < StackButtonsWidth, !busy, onOpenInPerfetto, onRetry)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ViewerHeader(
+    header: TraceHeader,
+    labels: Boolean,
+    perfettoEnabled: Boolean,
+    onOpenInPerfetto: () -> Unit,
+    onOpenInNewWindow: (() -> Unit)?,
+    onBack: (() -> Unit)?,
+    menu: TraceViewerMenu,
+) {
+    val reduce = LocalReduceMotion.current
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val items = buildList {
+        if (onOpenInNewWindow != null) {
+            add(
+                BarItem("window", priority = 2, menuLabel = OpenInNewWindowText, onMenuClick = onOpenInNewWindow) {
+                    HeaderButton(Icons.Outlined.FilterNone, OpenInNewWindowText, labels, tonal = false, enabled = true, onOpenInNewWindow)
+                },
+            )
+        }
+        add(
+            BarItem("perfetto", priority = 1, menuLabel = OpenInPerfettoText, onMenuClick = onOpenInPerfetto.takeIf { perfettoEnabled }) {
+                HeaderButton(Icons.AutoMirrored.Outlined.OpenInNew, OpenInPerfettoText, labels, tonal = true, enabled = perfettoEnabled, onOpenInPerfetto)
+            },
+        )
+    }
+    Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 4.dp)) {
+        BackArrowRow(onBack) { m ->
+            Row(m, verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(header.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(header.meta, style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+                // The buttons drop or regain their labels at one width: the bar's width glides there.
+                PriorityBar(items, if (reduce) Modifier else Modifier.animateContentSize(layoutSpring()))
+                TraceMenu(menu)
+            }
+        }
+    }
+}
+
+/** A header button: icon and label, or the icon alone (described by [label]) when not [labels]. */
+@Composable
+private fun HeaderButton(icon: ImageVector, label: String, labels: Boolean, tonal: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    if (!labels) {
+        IconButton(onClick = onClick, enabled = enabled) { Icon(icon, contentDescription = label, modifier = Modifier.size(20.dp)) }
+        return
+    }
+    val content: @Composable () -> Unit = {
+        Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+        Text(label, Modifier.padding(start = 8.dp), maxLines = 1)
+    }
+    if (tonal) FilledTonalButton(onClick = onClick, enabled = enabled) { content() }
+    else OutlinedButton(onClick = onClick, enabled = enabled) { content() }
+}
+
+/** The ⋮ button and its menu, outside the [PriorityBar] (menus never go in bar items). */
+@Composable
+private fun TraceMenu(menu: TraceViewerMenu) {
+    var open by remember { mutableStateOf(false) }
+    val reveal = remember { revealLabel(OpenPlatform.current()) }
+    Box {
+        IconButton(onClick = { open = true }) { Icon(Icons.Filled.MoreVert, contentDescription = TraceMenuText) }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            fun item(label: String, action: (() -> Unit)?) = action?.let { label to it }
+            listOfNotNull(
+                item(reveal, menu.onReveal),
+                item(ShareTraceText, menu.onShare),
+                item(CopyPathText, menu.onCopyPath),
+                item(CloseTraceText, menu.onClose),
+            ).forEach { (label, action) ->
+                DropdownMenuItem(text = { Text(label) }, onClick = {
+                    open = false
+                    action()
+                })
+            }
+        }
+    }
+}
+
+private val PerfettoOpen.statusText: String?
+    get() = when (this) {
+        is PerfettoOpen.Idle -> note
+        PerfettoOpen.Starting -> StartingText
+        is PerfettoOpen.Waiting -> WaitingText
+        PerfettoOpen.Opened -> OpenedText
+        is PerfettoOpen.PortBusy -> PortBusyText
+        is PerfettoOpen.NoBrowser -> NoBrowserText
+        is PerfettoOpen.Failed -> message
+    }
+
+/** The Perfetto UI handoff's status under the header, sliding open and shut (a fade under reduce motion). */
+@Composable
+private fun PerfettoStatus(perfetto: PerfettoOpen) {
+    val reduce = LocalReduceMotion.current
+    val text = perfetto.statusText
+    // While it slides shut, the last status stays on it.
+    var last by remember { mutableStateOf(perfetto) }
+    SideEffect { if (text != null) last = perfetto }
+    val shown = if (text != null) perfetto else last
+    AnimatedVisibility(
+        text != null,
+        enter = if (reduce) fadeIn(tween(120)) else expandVertically(layoutSpring(), expandFrom = Alignment.Top) + fadeIn(tween(150)),
+        exit = if (reduce) fadeOut(tween(120)) else shrinkVertically(layoutSpring(), shrinkTowards = Alignment.Top) + fadeOut(tween(120)),
+    ) {
+        val color = when (shown) {
+            is PerfettoOpen.Failed -> MaterialTheme.colorScheme.error
+            is PerfettoOpen.Idle, is PerfettoOpen.PortBusy -> warnColor()
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
+        }
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+            Text(shown.statusText.orEmpty(), style = MaterialTheme.typography.bodySmall, color = color)
+            val url = (shown as? PerfettoOpen.Waiting)?.url ?: (shown as? PerfettoOpen.NoBrowser)?.url
+            if (url != null) {
+                SelectionContainer {
+                    Text(url, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
+                }
+            }
+        }
+    }
+}
+
+/** The trace processor card until the trace is ready: the tool's download, the read's progress, or the failure. */
+@Composable
+private fun NotReady(
+    load: TraceLoad,
+    handle: TraceHandle,
+    tool: TraceTool,
+    wait: ToolWait,
+    stacked: Boolean,
+    perfettoEnabled: Boolean,
+    onOpenInPerfetto: () -> Unit,
+    onRetry: (() -> Unit)?,
+) {
+    val state by tool.state.collectAsState()
+    val scanned by tool.scanned.collectAsState()
+    val flags by wait.flags.collectAsState()
+    val traceBytes by produceState(0L, handle.key) { value = fileSize(handle.key) }
+    val view = when (load) {
+        TraceLoad.WaitingForTool -> waitingCardView(
+            state, scanned, tool, flags.asked, flags.startedHere, flags.pending,
+            canceling = flags.canceling && state.isRunning, traceBytes,
+        )
+        is TraceLoad.Reading -> ToolCardView.Reading(load.loadedBytes, traceBytes)
+        is TraceLoad.Failed -> ToolCardView.ReadFailed(load.message, retry = onRetry != null, back = false)
+        // Only while the ready content fades in.
+        is TraceLoad.Ready -> ToolCardView.Reading(traceBytes, traceBytes)
+    }
+    val actions = remember(wait, handle, onOpenInPerfetto, onRetry) {
+        ToolCardActions(
+            onDownload = wait::download,
+            onCancel = wait::cancel,
+            onBack = wait::back,
+            onOpenInPerfetto = onOpenInPerfetto,
+            onKeepInstalled = handle::keepInstalled,
+            onRetryRead = { onRetry?.invoke() },
+        )
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        TraceToolCard(view, actions, stacked, perfetto = perfettoEnabled)
+    }
+}
+
+/** The trace file's size for the read's progress; 0 when it isn't a file on disk or can't be read. */
+internal suspend fun fileSize(key: TraceKey): Long = when (key) {
+    is TraceKey.File -> withContext(Dispatchers.IO) { runCatching { Files.size(key.path) }.getOrDefault(0L) }
+    is TraceKey.InReport -> 0L
+}
+
+/**
+ * This view's side of the app-wide download while its trace waits for the tool (as the bug report's built-in trace
+ * does): whether the user asked here, whether this view started it, a download call not yet returned, and a cancel
+ * the tool is still cleaning up.
+ */
+internal class ToolWait(private val tool: TraceTool, private val scope: CoroutineScope) {
+    data class Flags(val asked: Boolean, val startedHere: Boolean, val pending: Boolean = false, val canceling: Boolean = false)
+
+    val flags = MutableStateFlow(Flags(asked = tool.state.value.isRunning, startedHere = false))
+    private var call: Job? = null
+
+    /** Download and open, Try again, Update and open: downloads the pinned build, or joins the running download. */
+    fun download() {
+        val f = flags.value
+        val canceling = f.canceling && tool.state.value.isRunning
+        // A cancel still cleaning up leaves the tool running, but that download is the one being stopped, not another view's.
+        val joined = tool.state.value.isRunning && !canceling
+        flags.value = Flags(asked = true, startedHere = !joined, pending = true)
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                tool.download()
+            } finally {
+                if (call === currentCoroutineContext()[Job]) flags.update { it.copy(pending = false) }
+            }
+        }
+        call = job
+        job.start()
+    }
+
+    /** Cancel: stops the download (every view's) and asks again. */
+    fun cancel() {
+        call?.cancel()
+        tool.cancel()
+        flags.value = Flags(asked = false, startedHere = false, canceling = tool.state.value.isRunning)
+    }
+
+    /** Back from a download error to the ask card. */
+    fun back() {
+        flags.update { it.copy(asked = false, startedHere = false, pending = false) }
+    }
+}

@@ -149,6 +149,16 @@ class TraceTimelineModel(
         if (ns != 0L) _window.value = clamp(w.start + ns, w.span, glide = false)
     }
 
+    /**
+     * Eases to [startNs]..[endNs] (a stand-out's spot) and picks nothing. A range past the trace's ends keeps its
+     * span and moves inside; one longer than the trace shows all of it.
+     */
+    fun showRange(startNs: Long, endNs: Long) {
+        val span = (endNs - startNs).coerceIn(MinWindowNs, full.span)
+        _window.value = clamp(startNs, span, glide = true)
+        _picked.value = null
+    }
+
     fun pick(pick: TimelinePick?) {
         _picked.value = pick
     }
