@@ -74,6 +74,10 @@ internal class AgentHarness(
 
     lateinit var controller: NetworkController
     lateinit var agentServer: AgentServer
+
+    /** The port [start] listened on. */
+    var port: Int = 0
+        private set
     val transports = HashMap<Client, StreamableHttpClientTransport>()
     lateinit var capture: FakeCapture
     val installer = FakeInstaller()
@@ -114,8 +118,11 @@ internal class AgentHarness(
         val server = AgentServer(flow, tools, activity, appVersion = "9.9.9").also { agentServer = it }
         cleanup += { server.stop() }
         server.start()
-        return assertIs<ServerState.Listening>(server.state.value).port
+        return assertIs<ServerState.Listening>(server.state.value).port.also { this.port = it }
     }
+
+    /** A client for [name] on the port [start] returned. */
+    suspend fun connect(name: String): Client = connect(port, name)
 
     /** A client for [name] on [port] (from [start]). */
     suspend fun connect(port: Int, name: String): Client {

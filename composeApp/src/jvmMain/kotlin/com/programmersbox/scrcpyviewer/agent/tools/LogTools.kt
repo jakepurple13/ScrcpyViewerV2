@@ -1,0 +1,138 @@
+package com.programmersbox.scrcpyviewer.agent.tools
+
+import com.programmersbox.scrcpyviewer.agent.AgentSwitch
+import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl
+import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.int
+import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.schema
+import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.serialProp
+import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.str
+import com.programmersbox.scrcpyviewer.agent.BadArgs
+import com.programmersbox.scrcpyviewer.logcat.EntryInfo
+import com.programmersbox.scrcpyviewer.logcat.LineSplitter
+import com.programmersbox.scrcpyviewer.logcat.LogcatEntry
+import com.programmersbox.scrcpyviewer.logcat.LogcatLine
+import com.programmersbox.scrcpyviewer.logcat.LogcatQuery
+import com.programmersbox.scrcpyviewer.logcat.packageOf
+import com.programmersbox.scrcpyviewer.logcat.parsePs
+import com.programmersbox.scrcpyviewer.logcat.parseThreadtime
+import com.programmersbox.scrcpyviewer.logcat.sinceFormat
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.transform
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class LogLineDto(val time: String, val pid: Int, val pkg: String?, val level: String, val tag: String, val message: String)
+
+/** [source] is "mirror" (the window's Logcat tab) or "device" (read from the phone). */
+@Serializable
+data class LogPageDto(val source: String, val lines: List<LogLineDto>, val note: String? = null)
+
+@Serializable
+data class LogWaitDto(val line: LogLineDto?, val timedOut: Boolean)
+
+private const val DEFAULT_LIMIT = 200
+private const val MAX_LIMIT = 1000
+private const val DEVICE_TAIL = 5000
+private const val MAX_MESSAGE = 2000
+private const val DEFAULT_WAIT_MS = 30_000L
+private const val MAX_WAIT_MS = 120_000L
+private const val PS_COMMAND = "ps -A -o PID,NAME"
+
+private fun LogcatLine.dto(pkg: String?) = LogLineDto(
+    time = timestamp, pid = pid, pkg = pkg, level = level.word, tag = tag,
+    message = if (message.length > MAX_MESSAGE) message.take(MAX_MESSAGE) + "…" else message,
+)
+
+/** Pid to process name; empty when `ps` fails, so a log read still answers (without packages). */
+private suspend fun PhoneDeps.processes(serial: String): Map<Int, String> = try {
+    parsePs(adb.shell(serial, PS_COMMAND))
+} catch (e: CancellationException) {
+    throw e
+} catch (e: Exception) {
+    emptyMap()
+}
+
+/** `logcat_query` and `logcat_wait_for`: a phone's log, from the open mirror Logcat tab or straight from the phone. */
+internal fun AgentToolsImpl.logTools(reg: AgentToolsImpl.Registrar) {
+    reg.tool(
+        "logcat_query",
+        "Searches a phone's logcat, newest last. Uses the mirror window's Logcat tab when it has lines, else reads the " +
+            "phone's log. filter is the Logcat tab's search (e.g. \"package:com.example level:warn crash\"); since is a " +
+            "device time (MM-DD HH:MM:SS.mmm) and keeps later lines only; limit is 1 to 1000 (default 200).",
+        schema(
+            AgentToolsImpl.SERIAL to serialProp,
+            "filter" to str("Logcat search: words, package:, tag:, level:, message:, age:, is:crash."),
+            "since" to str("Only lines after this device time, MM-DD HH:MM:SS.mmm."),
+            "limit" to int("Newest lines to return, 1 to 1000 (default 200).", 1, MAX_LIMIT),
+        ),
+        readOnly = true, switch = AgentSwitch.LogcatRead,
+    ) {
+        val serial = phoneSerial()
+        val query = LogcatQuery.parse(string("filter").orEmpty())
+        query.error?.let { return@tool AgentToolsImpl.Reply.Error(it, "$serial · bad filter") }
+        val since = string("since")
+        if (since != null && !sinceFormat.matches(since)) {
+            throw BadArgs("since must look like 12-03 10:00:01.000 (MM-DD HH:MM:SS.mmm).")
+        }
+        val limit = (int("limit") ?: DEFAULT_LIMIT).coerceIn(1, MAX_LIMIT)
+        val now = System.currentTimeMillis()
+
+        val mirror = phone.logcat.lines(serial)
+        val rows: List<Pair<LogcatEntry, EntryInfo>> = mirror?.map { it.entry to EntryInfo(it.pkg, it.process) }
+            ?: run {
+                val command = if (since == null) "logcat -d -v threadtime -t $DEVICE_TAIL" else "logcat -d -v threadtime -T '$since'"
+                val ps = phone.processes(serial)
+                phone.adb.shell(serial, command).lineSequence().mapNotNull { raw -> parseThreadtime(raw.trimEnd('\r')) }
+                    .mapIndexed { i, line ->
+                        val process = ps[line.pid]
+                        LogcatEntry(i.toLong(), line, now) to EntryInfo(process?.let(::packageOf), process)
+                    }.toList()
+            }
+        val matching = rows.filter { (entry, info) ->
+            (since == null || entry.line.timestamp > since) && query.matches(entry, info, null, now)
+        }
+        val kept = matching.takeLast(limit)
+        val page = LogPageDto(
+            source = if (mirror != null) "mirror" else "device",
+            lines = kept.map { (entry, info) -> entry.line.dto(info.pkg) },
+            note = if (matching.size > kept.size) "Showing the newest $limit of ${matching.size} matching lines." else null,
+        )
+        ok(page, "$serial · ${page.lines.size} lines")
+    }
+    reg.tool(
+        "logcat_wait_for",
+        "Waits for the first new logcat line that matches filter (the Logcat tab's search), up to timeout_ms " +
+            "(max 120000). A timeout is a normal result (timedOut true), not an error.",
+        schema(
+            AgentToolsImpl.SERIAL to serialProp,
+            "filter" to str("Logcat search: words, package:, tag:, level:, message:, is:crash."),
+            "timeout_ms" to int("Milliseconds to wait, 1 to 120000 (default 30000).", 1, MAX_WAIT_MS.toInt()),
+            required = listOf("filter"),
+        ),
+        readOnly = true, switch = AgentSwitch.LogcatRead,
+    ) {
+        val serial = phoneSerial()
+        val text = string("filter") ?: throw BadArgs("Pass filter: the Logcat tab's search, e.g. \"package:com.example level:error\".")
+        val query = LogcatQuery.parse(text)
+        query.error?.let { return@tool AgentToolsImpl.Reply.Error(it, "$serial · bad filter") }
+        val timeout = (long("timeout_ms") ?: DEFAULT_WAIT_MS).coerceIn(1, MAX_WAIT_MS)
+        val ps = phone.processes(serial)
+        val splitter = LineSplitter()
+        var seq = 0L
+        val hit = withTimeoutOrNull(timeout) {
+            phone.adb.stream(serial, "logcat -v threadtime -T 1")
+                .transform { chunk -> splitter.feed(chunk).forEach { emit(it) } }
+                .mapNotNull { parseThreadtime(it) }
+                .firstOrNull { line ->
+                    val process = ps[line.pid]
+                    val now = System.currentTimeMillis()
+                    query.matches(LogcatEntry(seq++, line, now), EntryInfo(process?.let(::packageOf), process), null, now)
+                }
+        }
+        val dto = hit?.let { it.dto(ps[it.pid]?.let(::packageOf)) }
+        ok(LogWaitDto(dto, timedOut = dto == null), "$serial · ${if (dto == null) "timed out" else "1 line"}")
+    }
+}

@@ -13,6 +13,7 @@ enum class AgentTab(val title: String) {
 
 /** A set of switches shown together on one tab. */
 enum class AgentGroup(val title: String, val tab: AgentTab) {
+    Logs("Logs and bug reports", AgentTab.Phone),
     Capture("Network capture", AgentTab.Network),
 }
 
@@ -30,6 +31,7 @@ enum class AgentSwitch(
     AllApps("all_apps", "Watch every app", "Capture may switch to the whole phone", SwitchKind.Changes, AgentGroup.Capture, false),
     ClearSave("clear_save", "Clear and save captures", "Clear a window’s list or save it as a HAR file", SwitchKind.PrivateData, AgentGroup.Capture, true),
     Export("export", "Copy as curl or mosquitto_pub", "Turn a request into a command", SwitchKind.Reads, AgentGroup.Capture, true),
+    LogcatRead("logcat_read", "Read logcat", "Search the phone's log and wait for a line. Logs can hold tokens.", SwitchKind.Reads, AgentGroup.Logs, true),
 }
 
 /** Whether changes ask the user first or go through. */

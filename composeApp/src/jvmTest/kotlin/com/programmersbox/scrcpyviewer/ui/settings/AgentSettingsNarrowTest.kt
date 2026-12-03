@@ -161,7 +161,7 @@ class AgentSettingsNarrowTest {
     @Test
     fun `every tab fits at every width`() {
         for (window in windows) scene(window) { content ->
-            for (tab in listOf("Overview", "Network", "Connection")) {
+            for (tab in listOf("Overview", "Phone", "Network", "Connection")) {
                 open(tab)
                 val where = "$tab at $window"
                 assertNoShortTexts(where)
@@ -179,10 +179,10 @@ class AgentSettingsNarrowTest {
     @Test
     fun `only the selected tab has a label under 520`() {
         for (window in windows) scene(window) {
-            // At 360 the page is too narrow for even the selected tab's label (about 150 dp): icons only.
+            // At 360 and 520 the page is too narrow for even the selected tab's label next to four icons: icons only.
             fun expected(selected: String) = when {
-                window >= 1000 -> listOf("Overview", "Network", "Connection")
-                window <= 360 -> emptyList()
+                window >= 1000 -> listOf("Overview", "Phone", "Network", "Connection")
+                window <= 520 -> emptyList()
                 else -> listOf(selected)
             }
             assertEquals(expected("Overview"), tabLabels(), "at $window")

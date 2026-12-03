@@ -70,11 +70,24 @@ class PhoneSerialTest {
     fun everyToolDescriptionNamesItsSwitch(): Unit = runBlocking {
         val client = harness.connect(harness.start(), "claude-code")
         val tools = client.listTools().tools
-        val lines = AgentSwitch.entries.map(AgentToolsImpl::switchLine)
+        val governing = mapOf(
+            "capture_status" to AgentSwitch.CaptureRead, "apps_seen" to AgentSwitch.CaptureRead,
+            "list_requests" to AgentSwitch.CaptureRead, "get_request" to AgentSwitch.CaptureRead,
+            "wait_for_request" to AgentSwitch.CaptureRead,
+            "export_curl" to AgentSwitch.Export, "export_mosquitto_pub" to AgentSwitch.Export,
+            "start_capture" to AgentSwitch.CaptureControl, "set_apps" to AgentSwitch.CaptureControl,
+            "set_mode" to AgentSwitch.CaptureControl,
+            "clear_capture" to AgentSwitch.ClearSave, "save_har" to AgentSwitch.ClearSave,
+            "logcat_query" to AgentSwitch.LogcatRead, "logcat_wait_for" to AgentSwitch.LogcatRead,
+        )
         // list_devices and stop_capture are never refused, so no switch governs them.
         val unswitched = setOf("list_devices", "stop_capture")
         tools.filter { it.name !in unswitched }.forEach { tool ->
-            assertTrue(lines.any { tool.description.orEmpty().endsWith(it) }, "${tool.name} names no switch: ${tool.description}")
+            val switch = governing[tool.name] ?: error("${tool.name} has no governing switch in this test")
+            assertTrue(
+                tool.description.orEmpty().endsWith(AgentToolsImpl.switchLine(switch)),
+                "${tool.name} must end with ${switch.title}'s line: ${tool.description}",
+            )
         }
         assertTrue(tools.filter { it.name in unswitched }.none { "Switch:" in it.description.orEmpty() })
         assertTrue(

@@ -1,0 +1,22 @@
+package com.programmersbox.scrcpyviewer.agent.tools
+
+import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatController
+import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatItem
+import java.util.concurrent.ConcurrentHashMap
+
+/** The mirror windows' Logcat tabs by serial: what agents read before asking the phone. */
+class LogcatBufferRegistry : LogcatBuffers {
+    private val controllers = ConcurrentHashMap<String, LogcatController>()
+
+    fun register(serial: String, c: LogcatController) {
+        controllers[serial] = c
+    }
+
+    /** Drops [c] only while it is still the one registered, so a newer window of the same phone stays. */
+    fun unregister(serial: String, c: LogcatController) {
+        controllers.remove(serial, c)
+    }
+
+    override fun lines(serial: String): List<LogcatItem.Line>? =
+        controllers[serial]?.items?.filterIsInstance<LogcatItem.Line>()?.takeIf { it.isNotEmpty() }
+}

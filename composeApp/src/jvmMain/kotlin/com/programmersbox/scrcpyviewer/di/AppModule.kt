@@ -17,7 +17,7 @@ import com.programmersbox.scrcpyviewer.agent.AgentCaptures
 import com.programmersbox.scrcpyviewer.agent.AgentTools
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl
 import com.programmersbox.scrcpyviewer.agent.tools.AdbAgentAdb
-import com.programmersbox.scrcpyviewer.agent.tools.LogcatBuffers
+import com.programmersbox.scrcpyviewer.agent.tools.LogcatBufferRegistry
 import com.programmersbox.scrcpyviewer.agent.tools.PhoneDeps
 import com.programmersbox.scrcpyviewer.agent.PermissionGate
 import com.programmersbox.scrcpyviewer.adb.DeviceTracker
@@ -409,6 +409,10 @@ class AgentModule {
     @Singleton
     fun agentActivity(): AgentActivity = AgentActivity()
 
+    /** The mirror windows' Logcat tabs; agents read them before asking the phone. */
+    @Singleton
+    fun logcatBuffers(): LogcatBufferRegistry = LogcatBufferRegistry()
+
     /** What agents read of the captures. */
     @Singleton
     fun agentCaptures(registry: CaptureRegistry, tracker: DeviceTracker, settings: AppSettings): AgentCaptures =
@@ -431,6 +435,7 @@ class AgentModule {
         saveDir: BugReportSaveDir,
         actions: ActionStore,
         dataDir: DataDir,
+        logcat: LogcatBufferRegistry,
     ): AgentTools = AgentToolsImpl(
         captures, gate, registry, { settings.settings.value.agent }, APP_VERSION,
         phone = PhoneDeps(
@@ -440,8 +445,7 @@ class AgentModule {
             bugReportDir = { saveDir.path },
             cacheDir = { dataDir.path.resolve("agent-cache") },
             actions = { actions.actions.value },
-            // Replaced when the mirror logcat exposes its lines to agents.
-            logcat = LogcatBuffers { null },
+            logcat = logcat,
         ),
     )
 

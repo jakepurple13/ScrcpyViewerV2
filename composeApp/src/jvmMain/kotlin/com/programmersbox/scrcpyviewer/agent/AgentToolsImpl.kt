@@ -1,6 +1,7 @@
 package com.programmersbox.scrcpyviewer.agent
 
 import com.programmersbox.scrcpyviewer.agent.tools.PhoneDeps
+import com.programmersbox.scrcpyviewer.agent.tools.logTools
 import com.programmersbox.scrcpyviewer.agent.tools.resolvePhoneSerial
 import com.programmersbox.scrcpyviewer.capture.Kind
 import com.programmersbox.scrcpyviewer.capture.SessionState
@@ -82,6 +83,7 @@ class AgentToolsImpl(
     override fun register(server: Server, session: AgentSessionContext) {
         val reg = Registrar(server, session)
         reg.readTools()
+        logTools(reg)
         reg.controlTools()
         reg.clearAndSaveTools()
     }
@@ -621,12 +623,14 @@ class AgentToolsImpl(
             "set_mode" to "changed mode",
             "clear_capture" to "cleared requests",
             "save_har" to "saved a HAR",
+            "logcat_query" to "read logcat",
+            "logcat_wait_for" to "waited for a log line",
         )
 
-        /** The refusal for a call whose switch [s] is off: names the switch and the tab to find it on. */
         /** The last line of a tool's description: the switch that governs it. */
         fun switchLine(s: AgentSwitch): String = "Switch: ${s.title} (Settings › AI › ${s.group.tab.title})."
 
+        /** The refusal for a call whose switch [s] is off: names the switch and the tab to find it on. */
         fun switchOff(s: AgentSwitch): String =
             "\"${s.title}\" is off in Scrcpy Vwr Settings › AI › ${s.group.tab.title}. Ask the user to turn it on."
 
@@ -635,6 +639,7 @@ class AgentToolsImpl(
             "list_devices", "capture_status", "apps_seen", "list_requests", "get_request", "wait_for_request",
             "export_curl", "export_mosquitto_pub", "start_capture", "stop_capture", "set_apps", "set_mode",
             "clear_capture", "save_har",
+            "logcat_query", "logcat_wait_for",
         )
 
         const val SETTLE_MS = 5_000L
@@ -665,13 +670,13 @@ class AgentToolsImpl(
             throw BadArgs("since must be an ISO-8601 time (2026-12-01T10:00:00Z) or epoch milliseconds.")
         }
 
-        private fun str(description: String, enum: List<String>? = null) = buildJsonObject {
+        internal fun str(description: String, enum: List<String>? = null) = buildJsonObject {
             put("type", "string")
             put("description", description)
             enum?.let { put("enum", JsonArray(it.map(::JsonPrimitive))) }
         }
 
-        private fun int(description: String, min: Int? = null, max: Int? = null) = buildJsonObject {
+        internal fun int(description: String, min: Int? = null, max: Int? = null) = buildJsonObject {
             put("type", "integer")
             put("description", description)
             min?.let { put("minimum", it) }
@@ -703,7 +708,7 @@ class AgentToolsImpl(
             "since" to str("Only requests started at or after this time (ISO-8601 or epoch milliseconds)."),
         )
 
-        private fun schema(vararg props: Pair<String, JsonElement>, required: List<String> = emptyList()) =
+        internal fun schema(vararg props: Pair<String, JsonElement>, required: List<String> = emptyList()) =
             ToolSchema(properties = buildJsonObject { props.forEach { (k, v) -> put(k, v) } }, required = required)
     }
 }
