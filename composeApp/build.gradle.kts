@@ -1,7 +1,6 @@
 import dev.nucleusframework.desktop.application.dsl.ReleaseChannel
 import dev.nucleusframework.desktop.application.dsl.ReleaseType
 import dev.nucleusframework.desktop.application.dsl.TargetFormat
-import dev.nucleusframework.desktop.application.tasks.AbstractElectronBuilderPackageTask
 import java.net.URI
 import java.net.URLClassLoader
 import java.util.concurrent.ConcurrentHashMap
@@ -149,7 +148,7 @@ kotlin {
         }
         jvmMain.dependencies {
             implementation(compose.desktop.currentOs)
-            implementation(compose.material3)
+            implementation(libs.compose.material3)
             implementation(compose.materialIconsExtended)
             implementation(libs.kotlinx.serialization.json)
             implementation(libs.ktor.client.core)
@@ -168,10 +167,10 @@ kotlin {
             implementation(libs.koin.compose.viewmodel)
             implementation(libs.nucleus.updater)
             implementation(libs.nucleus.application)
-            implementation(libs.nucleus.window.tao)
+            implementation(libs.nucleus.window.runtime)
             implementation(libs.nucleus.window.material3)
             implementation(libs.nucleus.taskbar.progress.tao)
-            implementation(libs.composenativetray)
+            implementation(libs.nucleus.tray)
             implementation(libs.jna)
             implementation(libs.aboutlibraries.core)
             implementation(libs.aboutlibraries.compose.core)
@@ -230,7 +229,21 @@ wire {
 nucleus.application {
     mainClass = "com.programmersbox.scrcpyviewer.MainKt"
     // The app runs on the JDK that runs Gradle (Java 25, see gradle/gradle-daemon-jvm.properties): the Tao backend
-    // needs no JBR. Compilation stays on jvmToolchain(21).
+    // needs no JBR. Compilation stays on jvmToolchain(21). Nucleus 3 defaults to the toolchain JDK, so name Gradle's.
+    javaHome = System.getProperty("java.home")
+    // Nucleus' startup pack: a small starting heap capped at 25% of RAM, a GC while every window is idle or minimized,
+    // and (Linux) two malloc arenas. Not the Serial collector: its full pauses would stutter the mirror's video and the
+    // GIF export's frames, so G1 stays. Not singleJar: the flattened JAR keeps a signed dependency's (BouncyCastle's)
+    // signature files, and the JVM refuses to start ("Invalid signature file digest for Manifest main attributes").
+    // Not lastJdk: the app ships on JDK 25 (javaHome above turns it off anyway). Not partialRedraw yet: it is the
+    // rendering pack, tried on its own.
+    nucleusOptimization = true
+    nucleusOptimization {
+        serialGc = false
+        singleJar = false
+        lastJdk = false
+        partialRedraw = false
+    }
     // JDK 25 warns when JNI libraries (skiko, javacpp / ffmpeg) load without this.
     jvmArgs += "--enable-native-access=ALL-UNNAMED"
     // It also warns when javacpp's indexers call the terminally deprecated sun.misc.Unsafe memory methods.
@@ -393,14 +406,6 @@ tasks.matching { it.name == "prepareAppResources" }.configureEach { dependsOn(do
 
 // Explicit as well as through the resource dir's builtBy: resources are processed after the licence export.
 tasks.matching { it.name == "jvmProcessResources" }.configureEach { dependsOn(exportLicenses) }
-
-// Nucleus 2.5.18 writes the package.json electron-builder reads its version from only when the file is missing, so
-// after an appVersion change an incremental build names the files and latest-*.yml after the old version. Fixed
-// upstream after 2.5.18 (Nucleus 85204103); remove this when upgrading. Clean CI builds never hit it.
-tasks.withType<AbstractElectronBuilderPackageTask>().configureEach {
-    val packageJson = destinationDir.file("package.json")
-    doFirst { packageJson.get().asFile.delete() }
-}
 
 // Every JavaExec task (run, hot-reload, IDE-generated run tasks) gets the tools and the dev lookup dir.
 tasks.withType<JavaExec>().configureEach {

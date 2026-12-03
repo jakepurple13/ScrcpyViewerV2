@@ -184,11 +184,14 @@ import com.programmersbox.scrcpyviewer.ui.common.CopyButton
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedAccelerate
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
 import com.programmersbox.scrcpyviewer.ui.common.OPEN_MILLIS
+import com.programmersbox.scrcpyviewer.ui.common.EMPHASIZED_ACCELERATE_CURVE
+import com.programmersbox.scrcpyviewer.ui.common.EMPHASIZED_DECELERATE_CURVE
 import com.programmersbox.scrcpyviewer.ui.common.mapState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.programmersbox.scrcpyviewer.actions.ActionInbox
 import com.programmersbox.scrcpyviewer.ui.window.ScreenArea
 import com.programmersbox.scrcpyviewer.ui.window.ScreenGeometry
+import com.programmersbox.scrcpyviewer.ui.window.animateMacFrame
 import com.programmersbox.scrcpyviewer.ui.common.PcClipboard
 import org.koin.compose.koinInject
 import androidx.compose.ui.input.key.KeyEventType
@@ -1168,7 +1171,19 @@ fun MirrorWindow(
             val pinTo = pinFrom + ((sheetFromStage[0] - split.fromStage.value) * density.density).roundToInt()
             sheetFromStage[0] = split.fromStage.value
             pinnedStage = pinFrom
-            growForSheet(handle, sheetGrowth, base, target, sheetWidthSpec(sheetGrowth.value.dp, target.dp), screenRight) { shift, progress ->
+            // macOS: AppKit animates the window frame along the same curve and duration as the sheet (sheetWidthSpec).
+            val growing = target > sheetGrowth.value
+            val nativeFrame = handle.nsWindow?.let { ns ->
+                { to: java.awt.Rectangle ->
+                    animateMacFrame(
+                        ns, to, if (growing) OPEN_MILLIS else CLOSE_MILLIS,
+                        if (growing) EMPHASIZED_DECELERATE_CURVE else EMPHASIZED_ACCELERATE_CURVE, screenGeometry,
+                    )
+                }
+            }
+            growForSheet(
+                handle, sheetGrowth, base, target, sheetWidthSpec(sheetGrowth.value.dp, target.dp), screenRight, nativeFrame,
+            ) { shift, progress ->
                 sheetShift[0] = shift
                 pinnedStage = pinFrom + ((pinTo - pinFrom) * progress).roundToInt()
             }
