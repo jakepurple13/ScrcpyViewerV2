@@ -98,10 +98,12 @@ internal data class DeviceEntry(
     val arrived: Boolean,
     /** True while a row leaves because its device joined another phone's row (Wi-Fi info arrived): it folds up. */
     val merged: Boolean = false,
+    /**
+     * The row's identity: its phone's key when the row first showed, kept while the phone keeps one of its links (the
+     * cable coming and going, or a Wi-Fi phone's key turning into its serial number when its info loads).
+     */
+    val key: String = link.key,
 ) {
-    /** The row's identity: its phone's key, the same while the cable comes and goes. */
-    val key: String get() = link.key
-
     /** The link the row shows and acts on (USB first). */
     val device: Device get() = link.primary
 }
@@ -117,12 +119,19 @@ internal fun nextDeviceEntries(previous: List<DeviceEntry>?, devices: List<Devic
     val links = linkDevices(devices)
     if (previous == null) return links.map { DeviceEntry(it, present = true, arrived = false) }
     val old = previous.associateBy { it.key }
+    val linkKeys = links.mapTo(HashSet()) { it.key }
+    val claimed = HashSet<String>()
     val result = links.mapTo(ArrayList()) { link ->
-        val before = old[link.key]
-        DeviceEntry(link, present = true, arrived = before?.arrived ?: animateArrivals)
+        // The row with this key, else a row whose key no phone has now but that shares a link with this phone: the
+        // same phone under a new key (its Wi-Fi info loaded, or its cable joined), so the row stays put.
+        val before = old[link.key] ?: previous.firstOrNull { e ->
+            e.present && e.key !in linkKeys && e.key !in claimed && e.link.serials.any { it in link.serials }
+        }
+        before?.let { claimed += it.key }
+        DeviceEntry(link, present = true, arrived = before?.arrived ?: animateArrivals, key = before?.key ?: link.key)
     }
     // Put each departed row back after the nearest row that preceded it before, so it leaves from where it was.
-    val current = links.mapTo(HashSet()) { it.key }
+    val current = result.mapTo(HashSet()) { it.key }
     val listed = devices.mapTo(HashSet()) { it.serial }
     previous.forEachIndexed { index, entry ->
         if (entry.key in current) return@forEachIndexed

@@ -184,6 +184,30 @@ class MergedDevicesTest {
         }
     }
 
+    @Test
+    fun `a wifi phone's info loading does not swap the detail pane`() = onEdt {
+        var devices by mutableStateOf(listOf(wifi.copy(info = null)))
+        val d = SceneDriver(ImageComposeScene(1280, 800, Density(1f)) {
+            ScrcpyViewerTheme(ThemeMode.Light) {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+                    val state = DevicesUiState(devices = devices, adbConnected = true, selectedSerial = wifi.serial)
+                    DevicesContent(state, {}, {}, {}, {}, { _, _ -> }, { _, _ -> }, {}, {}, {}, motion = true)
+                }
+            }
+        })
+        d.use {
+            // The title itself crossfades to the loaded name; the pane around it must not swap (two panes at once).
+            devices = listOf(wifi)
+            repeat(30) {
+                frame()
+                val panes = all().count { n ->
+                    n.positionInRoot.x > 400f && n.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "Advanced options" }
+                }
+                assertEquals(1, panes, "one detail pane, no device-switch transition")
+            }
+        }
+    }
+
     /** Calls from the detail pane's Mirror, its menu and the Wi-Fi button. */
     private class Calls {
         val mirrored = mutableListOf<String>()

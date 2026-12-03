@@ -254,6 +254,19 @@ private val DeviceListPreferredWidth = 270.dp
 private val TwoOptionColumnsWidth = 560.dp
 
 /** Stateless Devices screen (Concept C: device column, searchable option grid, command footer). */
+/** The detail pane's page: the screen's state and its selected phone's stable key ([stablePhoneKey]). */
+private data class PhonePage(val state: DevicesUiState, val key: String?)
+
+/** The selected phone's key, kept while the phone keeps a link (see [stablePhoneKey]). */
+@Composable
+private fun rememberStablePhoneKey(state: DevicesUiState): PhoneKey? {
+    // A plain holder worked out from the inputs during composition, like the device rows: no snapshot writes.
+    val last = remember { arrayOfNulls<PhoneKey>(1) }
+    val next = stablePhoneKey(last[0], linkOf(state.selectedSerial, state.devices))
+    last[0] = next
+    return next
+}
+
 @Composable
 internal fun DevicesContent(
     state: DevicesUiState,
@@ -342,9 +355,14 @@ internal fun DevicesContent(
                 Column(Modifier.fillMaxSize()) {
                     DetailTabRow(state.selectedSerial != null, detailTab, onDetailTab, onBack = onBack, reduceMotion = LocalReduceMotion.current)
                     // Each phone's content (and none) animates in and out as a whole; `shown` is that phone's state. Keyed
-                    // by phone, so pulling the cable of a phone also on Wi-Fi keeps its content in place.
+                    // by phone, and the key holds while the phone keeps a link, so pulling the cable of a phone also on
+                    // Wi-Fi, or a Wi-Fi phone's info loading, keeps its content in place.
+                    val phone = rememberStablePhoneKey(state)
+                    val phoneKeys = linkDevices(state.devices).map { link ->
+                        if (phone != null && link.serials.any { it in phone.serials }) phone.key else link.key
+                    }
                     DetailPane(
-                        state, ::selectedPhoneKey, linkDevices(state.devices).map { it.key }, detailTab, info, onInfoActive, onInfoRetry,
+                        PhonePage(state, phone?.key), { it.key }, phoneKeys, detailTab, info, onInfoActive, onInfoRetry,
                         Modifier.weight(1f).fillMaxWidth(),
                         empty = { emptyModifier ->
                             Box(emptyModifier, contentAlignment = Alignment.Center) {
@@ -352,8 +370,9 @@ internal fun DevicesContent(
                             }
                         },
                         // Info is read per adb link: compare it with the selected serial, not the phone key.
-                        infoSerialOf = { it.selectedSerial },
-                    ) { shown, tabModifier ->
+                        infoSerialOf = { it.state.selectedSerial },
+                    ) { page, tabModifier ->
+                        val shown = page.state
                         ViewSwitch(shown.advanced, tabModifier) { advanced, motion ->
                             if (advanced) {
                                 Box(Modifier.fillMaxSize()) {
