@@ -35,6 +35,7 @@ import java.nio.file.Files
 import java.nio.file.Paths
 import java.time.Instant
 import kotlin.test.Test
+import kotlin.test.assertEquals
 
 /**
  * Settings › AI with agent access off, and on at each tab, at 360, 700 and 1000 dp windows
@@ -112,6 +113,7 @@ class AgentAccessScreenshotTest {
      * The group switch (off, mixed, on) beside the themed Switch (off, on) in each style, neon on so the glow shows
      * (`build/screenshots/agent-mixed-switch-<style>.png`).
      */
+    @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
     @Test
     fun mixedSwitchInEveryStyle() {
         for (style in com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle.entries) onEdt {
@@ -138,6 +140,16 @@ class AgentAccessScreenshotTest {
             try {
                 var t = 0L
                 repeat(30) { scene.render(t).close(); t += 16_000_000 }
+                val states = mutableListOf<ToggleableState>()
+                fun walk(node: SemanticsNode) {
+                    node.config.getOrNull(SemanticsProperties.ToggleableState)?.let { states += it }
+                    node.children.forEach(::walk)
+                }
+                scene.semanticsOwners.forEach { walk(it.unmergedRootSemanticsNode) }
+                assertEquals(
+                    listOf(ToggleableState.Off, ToggleableState.Indeterminate, ToggleableState.On),
+                    states.take(3), "$style: the group switch's three states",
+                )
                 val out = outDir.resolve("agent-mixed-switch-${style.name.lowercase()}.png")
                 Files.createDirectories(out.parent)
                 Files.write(out, scene.render(t).encodeToData(org.jetbrains.skia.EncodedImageFormat.PNG)!!.bytes)
