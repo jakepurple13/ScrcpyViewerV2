@@ -143,7 +143,7 @@ fun NucleusApplicationScope.AppWindow(
                 onCloseRequest = onCloseRequest,
                 state = state,
                 visible = visible,
-                title = title,
+                title = DevLabel.windowTitle(title),
                 icon = icon,
                 alwaysOnTop = alwaysOnTop,
                 onPreviewKeyEvent = onPreviewKeyEvent,
@@ -180,8 +180,11 @@ fun NucleusApplicationScope.AppWindow(
                                     }
                                 }
                                 BoundedSlot {
-                                    CompositionLocalProvider(LocalContentColor provides bar.content) {
-                                        CustomTitleBarScope.titleBar()
+                                    // Development runs only: the "DEV" chip after the slot's content (DevLabel.kt).
+                                    WithDevChip {
+                                        CompositionLocalProvider(LocalContentColor provides bar.content) {
+                                            CustomTitleBarScope.titleBar()
+                                        }
                                     }
                                 }
                             }
