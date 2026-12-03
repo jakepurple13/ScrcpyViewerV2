@@ -1,6 +1,5 @@
 package com.programmersbox.scrcpyviewer.ui.bugreport
 
-import com.programmersbox.scrcpyviewer.Flaky
 import com.programmersbox.scrcpyviewer.bugreport.sections.TraceFile
 import com.programmersbox.scrcpyviewer.bugreport.trace.ToolFailure
 import com.programmersbox.scrcpyviewer.bugreport.trace.ToolState
@@ -31,12 +30,6 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-@Flaky(
-    reason = "Each test waits on cards driven by coroutines on Dispatchers.Default; on the 2-core CI runners a random one " +
-        "times out (offline, session switch, try again). Failed on ubuntu-latest and macos-15, runs 47145159450 and " +
-        "47150442410 (PR #131).",
-    retries = 2,
-)
 class InAppTraceTest {
     private val dir: Path = createTempDirectory("in-app-trace")
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -65,6 +58,18 @@ class InAppTraceTest {
         } catch (e: Exception) {
             throw AssertionError("$what; card is ${card.value}", e)
         }
+
+    /**
+     * Waits until [tool]'s [n]th download call is running (its state is Downloading). The card shows a pending
+     * "Downloading" at the click, before the tool is called; a test that moves the state sooner has its write
+     * overwritten when the fake download starts.
+     */
+    private suspend fun awaitDownloadRunning(tool: FakeTraceTool, n: Int = 1) {
+        withTimeout(10_000) {
+            while (tool.downloads < n) kotlinx.coroutines.delay(5)
+            tool.state.first { it is ToolState.Downloading }
+        }
+    }
 
     @Test
     fun checksUntilTheToolHasScannedThenAsks() = runBlocking<Unit> {
@@ -124,6 +129,7 @@ class InAppTraceTest {
         app.awaitCard("ask") { it is ToolCardView.Ask }
         app.download()
         app.awaitCard("downloading") { it is ToolCardView.Downloading }
+        awaitDownloadRunning(tool)
         assertEquals(1, tool.downloads)
         tool.state.value = ToolState.Downloading(build.bytes / 2, build.bytes, 4_000_000)
         val dl = assertIs<ToolCardView.Downloading>(app.awaitCard("half") { (it as? ToolCardView.Downloading)?.bytes == build.bytes / 2 })
@@ -225,6 +231,7 @@ class InAppTraceTest {
         app.openHere(traceA)
         app.download()
         app.awaitCard("downloading") { it is ToolCardView.Downloading }
+        awaitDownloadRunning(tool)
         tool.state.value = ToolState.Failed(ToolFailure.Offline)
         app.awaitCard("offline") { it is ToolCardView.DownloadFailed }
         // Try again; the tool hasn't started the download yet (still Failed).
@@ -234,7 +241,7 @@ class InAppTraceTest {
         assertEquals(ToolCardView.Downloading(0, build.bytes, 0, joined = false), pending)
         assertIs<ToolState.Failed>(tool.state.value)
         tool.downloadGate!!.complete(Unit)
-        withTimeout(5_000) { while (tool.downloads < 2) kotlinx.coroutines.delay(5) }
+        awaitDownloadRunning(tool, 2)
         tool.state.value = ToolState.Failed(ToolFailure.Offline)
         app.awaitCard("offline again") { it is ToolCardView.DownloadFailed }
     }
@@ -268,6 +275,7 @@ class InAppTraceTest {
         app.openHere(traceA)
         app.download()
         app.awaitCard("downloading") { it is ToolCardView.Downloading }
+        awaitDownloadRunning(tool)
         tool.state.value = ToolState.Failed(ToolFailure.Offline)
         app.awaitCard("offline") { it == ToolCardView.DownloadFailed(ToolFailure.Offline, build.bytes) }
         app.back()
@@ -275,6 +283,7 @@ class InAppTraceTest {
         // Try again from the error downloads once more.
         app.download()
         app.awaitCard("downloading again") { it is ToolCardView.Downloading }
+        awaitDownloadRunning(tool, 2)
         assertEquals(2, tool.downloads)
     }
 
@@ -314,7 +323,8 @@ class InAppTraceTest {
         app.awaitCard("A ready") { it is ToolCardView.Ready }
         app.openHere(traceB)
         withTimeout(10_000) { starter.sessions.first().closed.await() }
-        app.awaitCard("B ready") { it is ToolCardView.Ready && app.phase.value.trace == traceB }
+        // The phase, not the card: the card is derived on another thread and can still show A's Ready for a moment.
+        withTimeout(10_000) { app.phase.first { it is InAppPhase.Ready && it.trace == traceB } }
         assertEquals(2, starter.starts.size)
         assertTrue(!starter.sessions[1].closed.isCompleted, "B's session stays open")
     }
