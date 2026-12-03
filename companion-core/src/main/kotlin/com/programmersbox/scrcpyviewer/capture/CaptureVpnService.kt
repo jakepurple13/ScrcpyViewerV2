@@ -338,7 +338,7 @@ class CaptureVpnService : VpnService() {
             return false
         }
         val builder = Builder()
-            .setSession("Scrcpy Vwr Capture")
+            .setSession("Scrcpy Vwr Companion")
             .addAddress("10.111.222.1", 32)
             .addRoute("10.111.222.0", 30)
             .setHttpProxy(ProxyInfo.buildDirectProxy("127.0.0.1", RELAY_DEVICE_PORT))

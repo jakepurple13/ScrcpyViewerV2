@@ -519,7 +519,7 @@ class AgentToolsImpl(
 
     private fun companionProblem(st: AgentCaptureState, serial: String): String? = when (st.companion) {
         com.programmersbox.scrcpyviewer.capture.CompanionStatus.Missing ->
-            "The companion app (Scrcpy Vwr Capture) isn't installed on $serial. Ask the user to press Install in the " +
+            "The companion app (Scrcpy Vwr Companion) isn't installed on $serial. Ask the user to press Install in the " +
                 "mirror window's Network tab; never install it yourself."
         com.programmersbox.scrcpyviewer.capture.CompanionStatus.Outdated ->
             "The companion app on $serial is out of date. Ask the user to press Update in the mirror window's Network tab."

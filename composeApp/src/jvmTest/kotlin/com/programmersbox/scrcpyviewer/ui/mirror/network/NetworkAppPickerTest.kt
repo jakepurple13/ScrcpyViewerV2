@@ -14,7 +14,7 @@ class NetworkAppPickerTest {
     private val debug = DeviceApp("com.programmersbox.mangaworld.debug", "Manga World Debug", false, "1.0", 1, debuggable = true)
     private val user = DeviceApp("com.gabb.messenger.android.parent", "Messenger", false, "2.0", 2)
     private val settings = DeviceApp("com.android.settings", "Settings", true, "14", 34)
-    private val companion = DeviceApp(COMPANION_PACKAGE, "Scrcpy Vwr Capture", false, "1", 1)
+    private val companion = DeviceApp(COMPANION_PACKAGE, "Scrcpy Vwr Companion", false, "1", 1)
 
     private val installed = listOf(
         InstalledPackage(debug.packageName, listOf(10330), system = false),

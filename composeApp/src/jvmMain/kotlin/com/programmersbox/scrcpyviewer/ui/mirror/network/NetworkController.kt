@@ -194,7 +194,7 @@ sealed interface NetConfirm {
     data object Uninstall : NetConfirm {
         override val title: String = "Uninstall the companion app?"
         override val message: String =
-            "Capture stops, the certificate is removed, and Scrcpy Vwr Capture is uninstalled from this phone. On a " +
+            "Capture stops, the certificate is removed, and Scrcpy Vwr Companion is uninstalled from this phone. On a " +
                 "phone without root, remove the user certificate by hand in Settings (Encryption & credentials, User " +
                 "credentials). You can install it again any time from this tab."
         override val action: String = "Uninstall"
@@ -204,7 +204,7 @@ sealed interface NetConfirm {
     data object ReinstallToMatch : NetConfirm {
         override val title: String = "Reinstall the companion app?"
         override val message: String =
-            "Scrcpy Vwr Capture is uninstalled from this phone and this Scrcpy Vwr's version installed in its place. " +
+            "Scrcpy Vwr Companion is uninstalled from this phone and this Scrcpy Vwr's version installed in its place. " +
                 "Its VPN permission and the HTTPS certificate are lost; you may need to install the certificate again."
         override val action: String = "Reinstall"
     }
@@ -1356,7 +1356,7 @@ class NetworkController(
             // The bundled companion is on the phone now; the next start checks again.
             InstallResult.Ok -> companionMismatch = null
             InstallResult.SignatureMismatch -> confirm = NetConfirm.Reinstall
-            is InstallResult.Failed -> notify("Couldn't install Scrcpy Vwr Capture: ${result.msg}")
+            is InstallResult.Failed -> notify("Couldn't install Scrcpy Vwr Companion: ${result.msg}")
         }
         checkCompanion()
     }

@@ -153,7 +153,7 @@ class FullTunnel(
             it.start()
         }
         val builder = service.Builder()
-            .setSession("Scrcpy Vwr Capture")
+            .setSession("Scrcpy Vwr Companion")
             .setMtu(next.mtu)
             .setBlocking(false)
         next.addresses.forEach { builder.addAddress(it.address, it.prefix) }
