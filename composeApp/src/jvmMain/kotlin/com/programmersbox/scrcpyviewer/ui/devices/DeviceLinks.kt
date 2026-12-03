@@ -70,5 +70,12 @@ internal fun linkDevices(devices: List<Device>): List<LinkedDevice> {
 internal fun linkOf(serial: String?, devices: List<Device>): LinkedDevice? =
     serial?.let { s -> linkDevices(devices).firstOrNull { it.has(s) } }
 
+/**
+ * True when the phone last shown in the detail pane ([serial], options key [key]) has no link left in [devices]:
+ * pulling its cable while it is on Wi-Fi does not count.
+ */
+internal fun phoneGone(serial: String, key: String?, devices: List<Device>): Boolean =
+    devices.none { it.serial == serial || (key != null && it.optionsKey() == key) }
+
 /** A Wi-Fi link's address for badges and facts: its IP, or "Wi-Fi" for an mDNS serial. */
 internal fun wifiLabel(device: Device): String = wifiHost(device.serial) ?: "Wi-Fi"

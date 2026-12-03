@@ -111,6 +111,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.adb.Device
 import com.programmersbox.scrcpyviewer.adb.DeviceState
+import com.programmersbox.scrcpyviewer.adb.optionsKey
 import com.programmersbox.scrcpyviewer.bugreport.BugReportJob
 import com.programmersbox.scrcpyviewer.ui.bugreport.TAKE_BUG_REPORT_LABEL
 import com.programmersbox.scrcpyviewer.ui.bugreport.TakeBugReportButton
@@ -391,12 +392,16 @@ internal fun DevicesContent(
  */
 @Composable
 private fun BackToListWhenGone(state: DevicesUiState, backToList: () -> Unit) {
-    val open = remember { arrayOf(state.selectedSerial) }
+    val key = state.devices.firstOrNull { it.serial == state.selectedSerial }?.optionsKey()
+    val open = remember { arrayOf(state.selectedSerial, key) }
     val serials = state.devices.map { it.serial }
     LaunchedEffect(state.selectedSerial, serials) {
         val was = open[0]
+        val wasKey = open[1]
         open[0] = state.selectedSerial
-        if (was != null && was !in serials) backToList()
+        open[1] = key
+        // Pulling the cable of a phone still on Wi-Fi keeps its detail open: the same phone stays selected.
+        if (was != null && phoneGone(was, wasKey, state.devices)) backToList()
     }
 }
 
