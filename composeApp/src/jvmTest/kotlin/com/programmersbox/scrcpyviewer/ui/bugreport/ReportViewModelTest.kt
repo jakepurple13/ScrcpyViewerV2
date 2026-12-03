@@ -9,6 +9,8 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.CrashEvent
 import com.programmersbox.scrcpyviewer.bugreport.sections.CrashSource
 import com.programmersbox.scrcpyviewer.bugreport.sections.CrashType
 import com.programmersbox.scrcpyviewer.bugreport.writeFixtureZip
+import com.programmersbox.scrcpyviewer.bugreport.sections.TraceFile
+import com.programmersbox.scrcpyviewer.bugreport.trace.ToolState
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.CrashGrouping
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -307,5 +309,49 @@ class ReportViewModelTest {
         assertEquals(first, again)
         assertFalse(first === again, "read again after another section showed")
         vm.close()
+    }
+
+    @Test
+    fun closingTheWindowCancelsATraceProcessorStillStarting() = runBlocking<Unit> {
+        val entry = "FS/data/misc/perfetto-traces/bugreport/systrace.pftrace"
+        val traced = writeFixtureZip(
+            dir.resolve("traced.zip"),
+            "main_entry.txt" to "bugreport-x.txt",
+            "bugreport-x.txt" to "== dumpstate: 2026-11-30 11:42:07\n",
+            entry to "not really a trace",
+        )
+        val tool = FakeTraceTool(initial = ToolState.Ready(dir.resolve("tps"), "v59.1", 1))
+        val starter = FakeStarter(hold = true)
+        val vm = ReportViewModel(traced, dir.resolve("cache-trace"), scope, traceTool = tool, startTraceSession = starter.start)
+        withTimeout(30_000) { vm.state.first { it is ReportState.Ready } }
+        vm.inApp!!.openHere(TraceFile(entry, "systrace.pftrace", 18))
+        withTimeout(30_000) { starter.started.await() }
+        // The processor gets the copied-out file, by its real path.
+        val trace = starter.starts.single().second
+        assertEquals("not really a trace", Files.readString(trace))
+        assertEquals(trace, trace.toRealPath())
+        vm.close()
+        withTimeout(30_000) { starter.cancelled.await() }
+    }
+
+    @Test
+    fun closingTheWindowStopsItsTraceProcessor() = runBlocking<Unit> {
+        val entry = "FS/data/misc/perfetto-traces/bugreport/systrace.pftrace"
+        val traced = writeFixtureZip(
+            dir.resolve("traced2.zip"),
+            "main_entry.txt" to "bugreport-x.txt",
+            "bugreport-x.txt" to "== dumpstate: 2026-11-30 11:42:07\n",
+            entry to "not really a trace",
+        )
+        val starter = FakeStarter()
+        val vm = ReportViewModel(
+            traced, dir.resolve("cache-trace2"), scope,
+            traceTool = FakeTraceTool(initial = ToolState.Ready(dir.resolve("tps"), "v59.1", 1)), startTraceSession = starter.start,
+        )
+        withTimeout(30_000) { vm.state.first { it is ReportState.Ready } }
+        vm.inApp!!.openHere(TraceFile(entry, "systrace.pftrace", 18))
+        withTimeout(30_000) { vm.inApp!!.phase.first { it is InAppPhase.Ready } }
+        vm.close()
+        withTimeout(30_000) { starter.sessions.single().closed.await() }
     }
 }

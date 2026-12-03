@@ -241,6 +241,7 @@ unknown fields show by number.
   location with Show in Finder/Explorer/Files, Remove (or Download).
 - Run: `trace_processor_shell --httpd --http-port <random, never 9001> <trace>` bound to localhost, queried over its HTTP RPC, or
   `-q` with SQL queries; builder's choice. Process is killed when the window closes.
+  Limit: a hard kill of the app (SIGKILL or a crash) can leave `trace_processor_shell` running until the OS reaps it; normal close and quit kill it.
 
 ### Timeline view
 Process groups with thread tracks, slices nested by depth, time ruler, frame deadline lines, jank frames flagged.

@@ -25,6 +25,8 @@ import com.programmersbox.scrcpyviewer.bugreport.BugReportJobs
 import com.programmersbox.scrcpyviewer.bugreport.BugReportSaveDir
 import com.programmersbox.scrcpyviewer.bugreport.BugReportCacheDir
 import com.programmersbox.scrcpyviewer.bugreport.BugReportWindows
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceProcessorTool
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceTool
 import com.programmersbox.scrcpyviewer.capture.CertAuthority
 import com.programmersbox.scrcpyviewer.emulator.EmulatorEnvironment
 import com.programmersbox.scrcpyviewer.emulator.EmulatorLauncher
@@ -81,6 +83,9 @@ import org.koin.core.annotation.Module
 import org.koin.core.annotation.Provided
 import org.koin.core.annotation.Singleton
 import org.koin.plugin.module.dsl.startKoin
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.cio.CIO
+import io.ktor.client.plugins.HttpTimeout
 import java.nio.file.Path
 import java.nio.file.Paths
 
@@ -163,6 +168,22 @@ class StorageModule {
 
     @Singleton
     fun bundledTools(dataDir: DataDir): BundledTools = BundledTools(dataDir = dataDir.path)
+
+    /**
+     * Perfetto's trace processor, downloaded (after asking) on first use. App-wide: one download at a time, and every
+     * report window joins it. No request timeout, as the binary is about 15 MB; connect and read stalls still fail.
+     * Also bound as [TraceTool], which Settings and the report windows ask for.
+     */
+    @Singleton(binds = [TraceTool::class])
+    fun traceProcessorTool(dataDir: DataDir): TraceProcessorTool = TraceProcessorTool(
+        client = HttpClient(CIO) {
+            install(HttpTimeout) {
+                connectTimeoutMillis = 15_000
+                socketTimeoutMillis = 30_000
+            }
+        },
+        dir = dataDir.path.resolve("tools").resolve("trace_processor"),
+    )
 
     /** [Telemetry.Noop] in a build without a key: no files under `telemetry/` and no HTTP client. `main()` starts it. */
     @Singleton

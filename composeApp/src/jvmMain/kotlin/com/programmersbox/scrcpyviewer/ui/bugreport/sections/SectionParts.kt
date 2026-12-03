@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -127,12 +129,14 @@ internal fun SectionList(
     sub: String?,
     modifier: Modifier = Modifier,
     action: (@Composable () -> Unit)? = null,
+    state: LazyListState? = null,
     content: LazyListScope.(stacked: Boolean) -> Unit,
 ) {
     BoxWithConstraints(modifier.fillMaxSize()) {
         val stacked = barsStacked(maxWidth - SectionPadding * 2)
         LazyColumn(
             Modifier.fillMaxSize(),
+            state = state ?: rememberLazyListState(),
             contentPadding = PaddingValues(SectionPadding),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
