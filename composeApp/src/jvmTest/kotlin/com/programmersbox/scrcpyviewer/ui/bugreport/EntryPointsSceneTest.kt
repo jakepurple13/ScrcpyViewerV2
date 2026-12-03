@@ -432,4 +432,23 @@ class EntryPointsSceneTest {
         }
         assertFalse(ReportZipDropTarget({ opened += it }) { text }.accepts(dropEvent()))
     }
+
+    @Test
+    fun `the main window takes trace files too`() {
+        val zips = mutableListOf<Path>()
+        val traces = mutableListOf<Path>()
+        val trace = Paths.get("/tmp/a.perfetto-trace").toAbsolutePath()
+        val notes = Paths.get("/tmp/notes.txt").toAbsolutePath()
+        val target = ReportZipDropTarget({ zips += it }, { traces += it }) { filesOf(trace, notes) }
+        target.onEntered(dropEvent())
+        assertEquals(ReportDropHint(DROP_TRACE_LABEL, allowed = true), target.hint)
+        assertTrue(target.onDrop(dropEvent()))
+        assertEquals(listOf(trace), traces)
+        assertEquals(emptyList(), zips)
+
+        val neither = ReportZipDropTarget({ zips += it }, { traces += it }) { filesOf(notes) }
+        neither.onEntered(dropEvent())
+        assertEquals(ReportDropHint(DROP_NOT_A_REPORT_OR_TRACE_LABEL, allowed = false), neither.hint)
+        assertFalse(neither.onDrop(dropEvent()))
+    }
 }

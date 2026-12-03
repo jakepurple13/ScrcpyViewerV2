@@ -1,0 +1,154 @@
+package com.programmersbox.scrcpyviewer.ui.traces
+
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceHandle
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceKey
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceLoad
+import com.programmersbox.scrcpyviewer.traces.TraceGroup
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** The Traces panel's selection and its one loaded trace (spec: Loaded-trace lifetime, pick B). */
+class TracesStateTest {
+    private val f = TracesFixture(ready = true).standard()
+    private val windowsClosed = mutableListOf<TraceKey>()
+    private val state = TracesState(f.library, f.sessions, f.scope, closeWindow = { windowsClosed += it })
+
+    init {
+        f.reload()
+    }
+
+    @AfterTest
+    fun tearDown() {
+        state.dispose()
+        f.close()
+    }
+
+    private fun TraceHandle.awaitLoad(what: String, test: (TraceLoad) -> Boolean): TraceLoad = runBlocking {
+        try {
+            withTimeout(10_000) { state.first(test) }
+        } catch (e: Exception) {
+            throw AssertionError("$what; state is ${state.value}", e)
+        }
+    }
+
+    @Test
+    fun selectReleasesPrevious() {
+        val a = f.key("a15-startup")
+        val b = f.key("pixel-scroll")
+        state.select(a)
+        val first = assertNotNull(state.handle.value)
+        assertEquals(a, first.key)
+        first.awaitLoad("a ready") { it is TraceLoad.Ready }
+        assertEquals(setOf(a), f.sessions.loaded.value)
+
+        state.select(b)
+        // Released at the click, before the new trace has loaded: its processor is already closed.
+        assertEquals(1, f.closed.size, "a's processor stopped at once")
+        assertTrue(a !in f.sessions.loaded.value, "a released")
+        assertEquals(b, state.selected.value)
+        val second = assertNotNull(state.handle.value)
+        assertEquals(b, second.key)
+        second.awaitLoad("b ready") { it is TraceLoad.Ready }
+        assertEquals(setOf(b), f.sessions.loaded.value)
+
+        // Picking the shown trace again keeps its handle.
+        state.select(b)
+        assertTrue(second === state.handle.value)
+        assertEquals(1, f.closed.size)
+    }
+
+    @Test
+    fun deleteSelectedMovesToNextAndReleases() {
+        val a = f.key("a15-startup")
+        val b = f.key("pixel-scroll")
+        state.select(a)
+        assertNotNull(state.handle.value).awaitLoad("a ready") { it is TraceLoad.Ready }
+
+        state.delete(a)
+        assertEquals(listOf(a), windowsClosed, "its trace window closes")
+        assertTrue(a !in f.sessions.loaded.value, "released before the file is touched")
+        assertEquals(b, state.selected.value, "the next row")
+        assertEquals(b, state.handle.value?.key)
+        assertTrue(f.library.entries.value.none { it.key == a }, "hidden from the list")
+        assertTrue(f.trashed.isEmpty(), "nothing trashed until the undo window ends")
+
+        state.commitDelete(a)
+        runBlocking { withTimeout(10_000) { while (f.trashed.isEmpty()) kotlinx.coroutines.delay(10) } }
+        assertEquals(listOf((a as TraceKey.File).path), f.trashed.toList())
+
+        // The last row deleted: the selection moves up to the row before it.
+        val opened = f.library.entries.value.first { it.group == TraceGroup.Opened }
+        val report = f.library.entries.value.first { it.group == TraceGroup.InReports }
+        state.select(opened.key)
+        state.delete(opened.key)
+        assertEquals(report.key, state.selected.value)
+    }
+
+    @Test
+    fun deleteOtherRowKeepsSelection() {
+        val a = f.key("a15-startup")
+        val b = f.key("pixel-scroll")
+        state.select(a)
+        val held = state.handle.value
+        state.delete(b)
+        assertEquals(a, state.selected.value)
+        assertTrue(held === state.handle.value)
+    }
+
+    @Test
+    fun undoDeleteRestoresOpenedRowWithItsName() {
+        val opened = f.library.entries.value.first { it.group == TraceGroup.Opened }
+        state.rename(opened.key, "Login jank")
+        val renamed = f.library.entries.value.first { it.key == opened.key }
+        assertEquals("Login jank", renamed.name)
+        state.delete(opened.key)
+        assertTrue(f.library.entries.value.none { it.key == opened.key })
+        state.undoDelete(renamed)
+        runBlocking { withTimeout(10_000) { f.library.entries.first { e -> e.any { it.key == opened.key } } } }
+        assertEquals("Login jank", f.library.entries.value.first { it.key == opened.key }.name)
+    }
+
+    @Test
+    fun closeTraceReleases() {
+        val a = f.key("a15-startup")
+        state.select(a)
+        assertNotNull(state.handle.value).awaitLoad("ready") { it is TraceLoad.Ready }
+        state.closeTrace()
+        assertNull(state.selected.value)
+        assertNull(state.handle.value)
+        assertTrue(f.sessions.loaded.value.isEmpty())
+        assertEquals(1, f.closed.size)
+    }
+
+    @Test
+    fun retryReacquires() {
+        f.starter.fail = java.io.IOException("Failed to parse trace")
+        val a = f.key("a15-startup")
+        state.select(a)
+        val failed = assertNotNull(state.handle.value)
+        assertIs<TraceLoad.Failed>(failed.awaitLoad("failed") { it is TraceLoad.Failed })
+        f.starter.fail = null
+        state.retry()
+        val again = assertNotNull(state.handle.value)
+        assertTrue(again !== failed, "a new handle")
+        assertEquals(a, state.selected.value)
+        again.awaitLoad("ready after retry") { it is TraceLoad.Ready }
+    }
+
+    @Test
+    fun disposeReleases() {
+        state.select(f.key("a15-startup"))
+        assertNotNull(state.handle.value).awaitLoad("ready") { it is TraceLoad.Ready }
+        state.dispose()
+        assertTrue(f.sessions.loaded.value.isEmpty())
+        assertNull(state.handle.value)
+    }
+}
