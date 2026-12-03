@@ -12,6 +12,7 @@ import com.programmersbox.scrcpyviewer.ui.devices.deviceTitle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -113,6 +114,9 @@ class TraceRecordJobs(
     // By job, not serial: a cancelled job may still be cleaning up when the next one on its phone starts.
     private val live = ConcurrentHashMap<Job, Live>()
 
+    // Leftover cleans in flight, by serial: a job started meanwhile waits for its phone's clean before touching it.
+    private val cleaning = mutableMapOf<String, Deferred<Unit>>()
+
     @Volatile
     private var shuttingDown = false
 
@@ -136,7 +140,8 @@ class TraceRecordJobs(
             if (shuttingDown) return StartResult.Refused("The app is quitting.")
             if (serial in running) return StartResult.Refused("A trace is already recording on $name.")
             val startedAt = clock()
-            val job = scope.launch(start = CoroutineStart.LAZY) { run(serial, name, options, sdk, enableTraced, startedAt) }
+            val clean = cleaning[serial]
+            val job = scope.launch(start = CoroutineStart.LAZY) { run(serial, name, options, sdk, enableTraced, startedAt, clean) }
             running[serial] = job
             live[job] = Live(serial)
             _jobs.update {
@@ -177,16 +182,24 @@ class TraceRecordJobs(
 
     /**
      * Stops a `perfetto` the app started on [serial] earlier (its pid kept in settings, checked to still be `perfetto`)
-     * and removes the app's `scrcpy-vwr-` files there. Does nothing while a job records on [serial]; a phone that
-     * doesn't answer keeps its leftovers for next time.
+     * and removes the app's `scrcpy-vwr-` files there. Does nothing while a job records on [serial] (or another clean
+     * runs there); a phone that doesn't answer keeps its leftovers for next time. A job started on [serial] while this
+     * runs waits for it before touching the phone, so this never removes that job's files or stops its `perfetto`.
      */
     suspend fun cleanLeftovers(serial: String) {
-        if (synchronized(lock) { serial in running }) return
+        val done = CompletableDeferred<Unit>()
+        synchronized(lock) {
+            if (serial in running || serial in cleaning) return
+            cleaning[serial] = done
+        }
         try {
             withTimeoutOrNull(RM_TIMEOUT_MS) { cleanPhone(serial) }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
+        } finally {
+            synchronized(lock) { if (cleaning[serial] === done) cleaning.remove(serial) }
+            done.complete(Unit)
         }
     }
 
@@ -255,13 +268,21 @@ class TraceRecordJobs(
         @Volatile var part: Path? = null
     }
 
-    private suspend fun run(serial: String, name: String, options: TraceRecordOptions, sdk: Int?, enableTraced: Boolean, startedAt: Long) {
+    private suspend fun run(
+        serial: String,
+        name: String,
+        options: TraceRecordOptions,
+        sdk: Int?,
+        enableTraced: Boolean,
+        startedAt: Long,
+        clean: Deferred<Unit>?,
+    ) {
         // The trace once it is (being) moved into the folder: a cancel from then on deletes it and its sidecar.
         val moved = AtomicReference<Path?>(null)
         val me = currentCoroutineContext()[Job]!!
         val state = live[me] ?: return
         val end = try {
-            record(serial, name, options, sdk, enableTraced, startedAt, state, moved).also {
+            record(serial, name, options, sdk, enableTraced, startedAt, state, moved, clean).also {
                 // A Done job shows Opening in [jobs] until it leaves; Done itself only goes to [finished].
                 if (it !is RecordState.Done) setState(serial, it)
                 currentCoroutineContext().ensureActive()
@@ -290,6 +311,7 @@ class TraceRecordJobs(
         startedAt: Long,
         state: Live,
         moved: AtomicReference<Path?>,
+        clean: Deferred<Unit>?,
     ): RecordState {
         val app = options.app?.takeIf { it.isNotBlank() }
         val coldApp = app?.takeIf { options.coldStart }
@@ -310,7 +332,7 @@ class TraceRecordJobs(
         state.tracePath = tracePath
         try {
             return try {
-                recordOnPhone(serial, name, options, knownSdk, enableTraced, startedAt, state, moved, coldApp, tracePath, configPath)
+                recordOnPhone(serial, name, options, knownSdk, enableTraced, startedAt, state, moved, coldApp, tracePath, configPath, clean)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -344,7 +366,10 @@ class TraceRecordJobs(
         coldApp: String?,
         tracePath: String,
         configPath: String,
+        clean: Deferred<Unit>?,
     ): RecordState {
+        // A leftover clean still running on this phone would remove this job's files: it ends first (it is bounded).
+        if (clean != null) withTimeoutOrNull(RM_TIMEOUT_MS + GET_STATE_TIMEOUT_MS) { clean.await() }
         cleanPhone(serial)
         val sdk = knownSdk ?: adb.shell(serial, "getprop ro.build.version.sdk").trim().toIntOrNull()
             ?: return if (stillConnected(serial)) RecordState.Failed("Couldn't read the phone's Android version.") else disconnected(name)
@@ -450,11 +475,12 @@ class TraceRecordJobs(
         "${stopIfPerfetto(pid)}rm -f ${shellQuote(tracePath)} ${shellQuote(configPath)}"
 
     /**
-     * Whether [pid] is still a `perfetto` (exit status 0), read from `/proc`. Not `kill -0`: SELinux lets the shell
-     * send `perfetto` a TERM but denies signal 0 and KILL (seen on a Galaxy A15, Android 16). The name check also
-     * keeps a reused pid from being signalled.
+     * Whether [pid] is still the app's `perfetto` (exit status 0), read from `/proc`: its command line holds the
+     * `scrcpy-vwr-` output path, so another `perfetto` (Android Studio's profiler) that reused the pid is never
+     * signalled. Not `kill -0`: SELinux lets the shell send `perfetto` a TERM but denies signal 0 and KILL (seen on a
+     * Galaxy A15, Android 16).
      */
-    private fun isPerfetto(pid: Int) = "grep -q perfetto ${shellQuote("/proc/$pid/cmdline")} 2>/dev/null"
+    private fun isPerfetto(pid: Int) = "grep -q $TRACE_PHONE_PREFIX ${shellQuote("/proc/$pid/cmdline")} 2>/dev/null"
 
     /** TERM to [pid] when it is still a `perfetto`, as a command prefix; empty without a pid. TERM is all shell may send. */
     private fun stopIfPerfetto(pid: Int?) = pid?.let { "${isPerfetto(it)} && kill -TERM ${shellQuote(it.toString())}; " } ?: ""

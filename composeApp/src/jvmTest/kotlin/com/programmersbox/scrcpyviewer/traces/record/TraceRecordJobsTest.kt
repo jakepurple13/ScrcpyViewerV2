@@ -13,11 +13,13 @@ import com.programmersbox.scrcpyviewer.traces.TracesDir
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -293,7 +295,7 @@ class TraceRecordJobsTest {
         awaitPolling()
         jobs.shutdown()
         val trace = adb.tracePath()
-        assertTrue(adb.shells.any { "grep -q perfetto '/proc/8754/cmdline'" in it && "kill -TERM '8754'" in it }, "${adb.shells}")
+        assertTrue(adb.shells.any { "grep -q scrcpy-vwr- '/proc/8754/cmdline'" in it && "kill -TERM '8754'" in it }, "${adb.shells}")
         assertTrue(adb.shells.any { "rm -f" in it && trace in it && adb.configPath() in it }, "${adb.shells}")
         assertEquals(emptyMap(), settings.settings.value.tracePids)
         assertTrue(jobs.jobs.value.isEmpty())
@@ -327,7 +329,7 @@ class TraceRecordJobsTest {
         withTimeout(CEILING_MS) { while (adb.shells.none { "rm -f" in it && trace in it }) delay(10) }
         val cleanup = adb.shells.last { "rm -f" in it && trace in it }
         // perfetto is stopped with the cmdline-guarded TERM, not a bare one.
-        assertTrue(cleanup.startsWith("grep -q perfetto '/proc/8754/cmdline' 2>/dev/null && kill -TERM '8754'; "), cleanup)
+        assertTrue(cleanup.startsWith("grep -q scrcpy-vwr- '/proc/8754/cmdline' 2>/dev/null && kill -TERM '8754'; "), cleanup)
         assertEquals(0, adb.terms())
         assertTrue(adb.pulls.isEmpty())
     }
@@ -358,11 +360,33 @@ class TraceRecordJobsTest {
         val first = adb.shells.indexOfFirst { "4321" in it }
         assertTrue(first >= 0, "${adb.shells}")
         assertEquals(
-            "grep -q perfetto '/proc/4321/cmdline' 2>/dev/null && kill -TERM '4321'; " +
+            "grep -q scrcpy-vwr- '/proc/4321/cmdline' 2>/dev/null && kill -TERM '4321'; " +
                 "rm -f '/data/misc/perfetto-traces/scrcpy-vwr-'* '/data/local/tmp/scrcpy-vwr-'*.pbtx",
             adb.shells[first],
         )
         assertTrue(first < adb.shells.indexOfFirst { "perfetto --txt" in it })
+    }
+
+    @Test
+    fun recordingWaitsForALeftoverCleanInFlight() = runBlocking<Unit> {
+        settings.update { it.copy(tracePids = mapOf(SERIAL to 4321)) }
+        // Hold the leftover clean's rm open; the job's own rm (later) is not held.
+        val rm = CompletableDeferred<Unit>()
+        adb.holdRm = rm
+        val cleaning = launch(Dispatchers.Default) { jobs.cleanLeftovers(SERIAL) }
+        withTimeout(CEILING_MS) { while (adb.shells.none { "rm -f" in it }) delay(10) }
+        adb.holdRm = null
+        assertEquals(TraceRecordJobs.StartResult.Started, jobs.start(pixel, TraceRecordOptions()))
+        delay(500)
+        assertTrue(adb.pushes.isEmpty(), "no push while the leftover clean runs: ${adb.pushes}")
+        assertTrue(adb.starts().isEmpty(), "no perfetto while the leftover clean runs: ${adb.shells}")
+        rm.complete(Unit)
+        withTimeout(CEILING_MS) { cleaning.join() }
+        awaitPolling()
+        val leftoverRm = adb.shells.indexOfFirst { "rm -f" in it && "4321" in it }
+        assertEquals(0, leftoverRm, "${adb.shells}")
+        assertTrue(adb.shells.indexOfFirst { "perfetto --txt" in it } > leftoverRm)
+        assertEquals(1, adb.pushes.size)
     }
 
     @Test
@@ -525,7 +549,7 @@ internal class FakeTraceAdb : AdbClient(adbPath = { error("no real adb in tests"
     val perfettoEntered = CompletableDeferred<Unit>()
 
     /** The job's liveness check of its `perfetto` (a `/proc` read; SELinux denies `kill -0`). */
-    fun isPoll(cmd: String) = cmd.startsWith("grep -q perfetto '/proc/") && cmd.endsWith("; echo $?")
+    fun isPoll(cmd: String) = cmd.startsWith("grep -q scrcpy-vwr- '/proc/") && cmd.endsWith("; echo $?")
 
     fun polls() = synchronized(shells) { shells.count(::isPoll) }
 

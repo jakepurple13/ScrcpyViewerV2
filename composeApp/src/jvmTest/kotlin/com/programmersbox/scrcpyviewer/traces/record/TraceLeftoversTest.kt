@@ -68,7 +68,7 @@ class TraceLeftoversTest {
         awaitCleans(1)
         assertEquals(
             listOf(
-                "grep -q perfetto '/proc/4321/cmdline' 2>/dev/null && kill -TERM '4321'; " +
+                "grep -q scrcpy-vwr- '/proc/4321/cmdline' 2>/dev/null && kill -TERM '4321'; " +
                     "rm -f '/data/misc/perfetto-traces/scrcpy-vwr-'* '/data/local/tmp/scrcpy-vwr-'*.pbtx",
             ),
             cleans(),
