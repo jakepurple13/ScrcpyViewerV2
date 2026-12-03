@@ -1,0 +1,284 @@
+package com.programmersbox.scrcpyviewer.ui.mirror.agent
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.TooltipArea
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
+import com.programmersbox.scrcpyviewer.agent.AgentLabels
+import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
+import com.programmersbox.scrcpyviewer.ui.mirror.network.NetworkController
+
+/** One AI agent acting on this phone: [last] is a few words of its last action, [granted] when it may change things. */
+@Immutable
+data class AgentPresence(val tool: String, val label: String, val last: String?, val granted: Boolean)
+
+/** What the mirror window's title bar needs for the agent chip: the agents now on this phone, and Take back. */
+@Immutable
+data class AgentStrip(
+    val agents: List<AgentPresence>,
+    val reduceMotion: Boolean,
+    val onTakeBack: (tool: String) -> Unit,
+)
+
+/** The strip width under which the chip is its dot only. */
+val AGENT_COMPACT_BELOW = 520.dp
+
+/** The chip's width when compact: its dot and padding. */
+val AGENT_CHIP_COMPACT = 28.dp
+
+private val DOT = 8.dp
+private val CHIP_PADDING = 10.dp
+private val CHIP_DOT_GAP = 6.dp
+private val POPOVER_WIDTH = 280.dp
+private const val POPOVER_SCALE = 0.85f
+private const val FADE_MILLIS = 150
+
+/** What the chip says: the agent's name, or a count when several are on this phone. */
+fun agentChipText(agents: List<AgentPresence>): String =
+    if (agents.size == 1) agents[0].label else "${agents.size} agents"
+
+/** The chip's description (and the dot's tooltip). */
+fun agentChipDescription(agents: List<AgentPresence>): String =
+    if (agents.size == 1) "${agents[0].label} is using this phone" else "${agents.size} agents are using this phone"
+
+/** The chip's width (dot, name and padding) for [agents]; [compact] is the dot alone. Measured once per text. */
+@Composable
+fun rememberAgentChipWidth(agents: List<AgentPresence>, compact: Boolean): Dp {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val style = MaterialTheme.typography.labelMedium
+    val text = if (agents.isEmpty()) "" else agentChipText(agents)
+    val full = remember(text, style, density) {
+        val w = with(density) { measurer.measure(text, style, maxLines = 1, softWrap = false).size.width.toDp() }
+        CHIP_PADDING * 2 + DOT + CHIP_DOT_GAP + w
+    }
+    return if (compact) AGENT_CHIP_COMPACT else full
+}
+
+/**
+ * The title bar chip while an AI agent uses this phone: a dot and the agent's name (only the dot when [compact]). A
+ * click opens the popover with each agent's last action and Take back. The caller animates it in and out with the
+ * strip's expand + fade; this holds the popover.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun AgentChip(strip: AgentStrip, compact: Boolean, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    var open by remember { mutableStateOf(false) }
+    val agents = strip.agents
+    LaunchedEffect(agents.isEmpty()) { if (agents.isEmpty()) open = false }
+    val description = agentChipDescription(agents)
+    Box(modifier) {
+        val click = Modifier
+            .testTag("agent chip")
+            .clip(CircleShape)
+            .clickable(role = Role.Button) { open = !open }
+            .semantics { contentDescription = description }
+        if (compact) {
+            TooltipArea(tooltip = {
+                Surface(shape = RoundedCornerShape(4.dp), color = colors.inverseSurface) {
+                    Text(
+                        description, Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.bodySmall, color = colors.inverseOnSurface,
+                    )
+                }
+            }) {
+                Box(click.size(AGENT_CHIP_COMPACT, 32.dp), contentAlignment = Alignment.Center) { AgentDot() }
+            }
+        } else {
+            Row(
+                click.height(32.dp).background(colors.primaryContainer).padding(horizontal = CHIP_PADDING),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AgentDot()
+                Spacer(Modifier.size(CHIP_DOT_GAP))
+                Text(
+                    agentChipText(agents),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.onPrimaryContainer,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+        AgentPopover(open, { open = false }, strip)
+    }
+}
+
+@Composable
+private fun AgentDot() {
+    Box(Modifier.size(DOT).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
+}
+
+/** Under the chip, its right edge on the chip's, kept inside the window. */
+private object BelowChipRightAligned : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize,
+    ): IntOffset {
+        val x = (anchorBounds.right - popupContentSize.width).coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0))
+        return IntOffset(x, anchorBounds.bottom + 4)
+    }
+}
+
+/**
+ * One block per agent: its dot and "<label> can change this phone" (or "read this phone"), "Last: <last>" and Take
+ * back. It scales in from 0.85 with [layoutSpring], from its top-right corner, and fades out; under reduced motion it
+ * only fades. Esc and a click outside close it.
+ */
+@Composable
+private fun AgentPopover(open: Boolean, onDismiss: () -> Unit, strip: AgentStrip) {
+    val state = remember { MutableTransitionState(false) }
+    state.targetState = open
+    if (!state.currentState && !state.targetState) return
+    // The blocks it last showed: the agent list can empty while the popover fades out. A plain holder.
+    val shown = remember { arrayOfNulls<List<AgentPresence>>(1) }
+    if (strip.agents.isNotEmpty()) shown[0] = strip.agents
+    val reduce = strip.reduceMotion
+    val fade = tween<Float>(FADE_MILLIS, easing = LinearEasing)
+    val origin = TransformOrigin(1f, 0f)
+    Popup(
+        popupPositionProvider = BelowChipRightAligned,
+        onDismissRequest = onDismiss,
+        properties = PopupProperties(focusable = true),
+    ) {
+        AnimatedVisibility(
+            visibleState = state,
+            enter = if (reduce) fadeIn(fade) else scaleIn(layoutSpring(), POPOVER_SCALE, origin) + fadeIn(fade),
+            exit = if (reduce) fadeOut(fade) else scaleOut(layoutSpring(), POPOVER_SCALE, origin) + fadeOut(fade),
+        ) {
+            // Esc closes it: the popup takes focus on opening, so the key reaches it.
+            val focus = remember { FocusRequester() }
+            LaunchedEffect(Unit) { focus.requestFocus() }
+            Surface(
+                Modifier.widthIn(max = POPOVER_WIDTH).testTag("agent popover")
+                    .focusRequester(focus)
+                    .focusable()
+                    .onPreviewKeyEvent {
+                        val esc = it.key == Key.Escape
+                        if (esc && it.type == KeyEventType.KeyDown) onDismiss()
+                        esc
+                    },
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shadowElevation = 6.dp,
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    (shown[0] ?: emptyList()).forEach { agent -> AgentBlock(agent) { strip.onTakeBack(agent.tool) } }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AgentBlock(agent: AgentPresence, onTakeBack: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AgentDot()
+            Text(
+                if (agent.granted) "${agent.label} can change this phone" else "${agent.label} read this phone",
+                style = MaterialTheme.typography.titleSmall,
+            )
+        }
+        // The last action fades to the next one.
+        AnimatedContent(
+            agent.last,
+            transitionSpec = { fadeIn(tween(FADE_MILLIS, easing = LinearEasing)) togetherWith fadeOut(tween(FADE_MILLIS, easing = LinearEasing)) },
+            label = "agentLast",
+        ) { last ->
+            if (last != null) {
+                Text(
+                    "Last: $last",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        TextButton(onClick = onTakeBack) { Text("Take back") }
+    }
+}
+
+/**
+ * The agent chip's state for the window of [network]: every tool holding a grant or that called a tool in the last
+ * minute ([NetworkController.agentsGranted], [NetworkController.agentRecent]); null with none, or with no controller.
+ */
+@Composable
+fun rememberAgentStrip(network: NetworkController?, reduceMotion: Boolean): AgentStrip? {
+    val scope = rememberCoroutineScope()
+    val onTakeBack = remember(network) { { tool: String -> network?.let { scope.launch { it.takeBackAgent(tool) } }; Unit } }
+    if (network == null) return null
+    val granted = network.agentsGranted
+    val tools = (granted + network.agentRecent).distinct()
+    if (tools.isEmpty()) return null
+    val last = network.agentLast
+    val agents = tools.map { AgentPresence(it, AgentLabels.label(it), last[it], granted = it in granted) }
+    return AgentStrip(agents, reduceMotion, onTakeBack)
+}

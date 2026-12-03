@@ -361,6 +361,24 @@ class AgentUiTest {
     }
 
     @Test
+    fun `a tool's last action goes with its recent timer unless it holds a grant, and on close`() = onEdt {
+        val a = Agents()
+        a.rig.watching()
+        try {
+            a.agent { noteAgentCall("codex", "read requests") }
+            a.grant(claude)
+            a.agent { noteAgentCall(claude, "set_apps Chrome") }
+            assertEquals(mapOf("codex" to "read requests", claude to "set_apps Chrome"), a.controller.agentLast)
+            a.rig.advance(31_000)
+            assertEquals(mapOf(claude to "set_apps Chrome"), a.controller.agentLast, "no grant: pruned; grant: kept")
+            a.controller.close()
+            assertEquals(emptyMap(), a.controller.agentLast)
+        } finally {
+            a.rig.close()
+        }
+    }
+
+    @Test
     fun `the banner stays while an agent controls, past its 30 s`() = onEdt {
         val a = Agents()
         a.rig.watching()

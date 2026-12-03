@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import com.programmersbox.scrcpyviewer.ui.mirror.agent.rememberAgentStrip
 import com.programmersbox.scrcpyviewer.ui.mirror.arrange.ArrangeWindow
 import com.programmersbox.scrcpyviewer.ui.mirror.arrange.MirrorWindows
 import com.programmersbox.scrcpyviewer.ui.mirror.arrange.WindowArranger
@@ -492,6 +493,7 @@ fun MirrorWindow(
         control = control,
     )
     val arrangeStrip = rememberArrangeStrip(serial, arranger, controller.open, reduceMotion)
+    val agentStrip = rememberAgentStrip(quickActions.network, reduceMotion)
     val followRings = remember(session) { ClickIndicator(mapper::displayedRect) }
     FollowedTouchRings(serial, following, followRings, mapper::toView)
 
@@ -641,7 +643,7 @@ fun MirrorWindow(
         },
         titleBar = {
             // The overflow menu's Copy command shows its "Copied" message in the window's snackbar.
-            CompositionLocalProvider(LocalSnackbarHostState provides snackbar) { TopStrip(state, followStrip, arrangeStrip, applyZoom) }
+            CompositionLocalProvider(LocalSnackbarHostState provides snackbar) { TopStrip(state, followStrip, arrangeStrip, agentStrip, applyZoom) }
         },
     ) {
         // Every move, resize, focus and native call on the window goes through this.

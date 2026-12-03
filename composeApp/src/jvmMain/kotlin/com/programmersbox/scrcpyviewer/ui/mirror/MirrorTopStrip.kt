@@ -24,6 +24,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
+import com.programmersbox.scrcpyviewer.ui.mirror.agent.AGENT_COMPACT_BELOW
+import com.programmersbox.scrcpyviewer.ui.mirror.agent.AgentChip
+import com.programmersbox.scrcpyviewer.ui.mirror.agent.AgentStrip
+import com.programmersbox.scrcpyviewer.ui.mirror.agent.rememberAgentChipWidth
 import com.programmersbox.scrcpyviewer.ui.mirror.arrange.ARRANGE_LABEL
 import com.programmersbox.scrcpyviewer.ui.mirror.arrange.ArrangeButton
 import com.programmersbox.scrcpyviewer.ui.mirror.arrange.ArrangeMenu
@@ -100,7 +104,8 @@ internal object NoTitleBarScope : AppTitleBarScope {
  *
  * With [follow]: the "Following" chip after the model while this window follows, and the "Send input to…" button
  * before the copy button while other mirror windows are open (never on a follower). With [arrange] (two or more mirror
- * windows open): the Arrange button before the copy button, in the ⋮ menu when narrow. Which parts show is [stripRoom];
+ * windows open): the Arrange button before the copy button, in the ⋮ menu when narrow. With [agent]: the agent chip
+ * before the zoom controls while an AI agent uses the phone (its name from 520 dp up, else only its dot). Which parts show is [stripRoom];
  * every part that comes or goes expands or shrinks with a fade ([stripEnter], [stripExit]), so starting or stopping
  * following, opening a second window or resizing never changes the bar in one frame.
  */
@@ -109,11 +114,12 @@ internal fun AppTitleBarScope.TopStrip(
     state: MirrorUiState,
     follow: FollowStrip? = null,
     arrange: ArrangeStrip? = null,
+    agent: AgentStrip? = null,
     onZoom: (ZoomCommand) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val custom = chrome == WindowChrome.Custom
-    val reduce = (follow?.reduceMotion ?: arrange?.reduceMotion) == true
+    val reduce = (follow?.reduceMotion ?: arrange?.reduceMotion ?: agent?.reduceMotion) == true
     val modelStyle = stripModelStyle()
     val chip = rememberChipWidths(state.model, modelStyle, follow)
     // The chip's widths while it leaves (following stopped, chip already null), so its width cap does not jump. A
@@ -123,9 +129,18 @@ internal fun AppTitleBarScope.TopStrip(
     // The same for the Arrange button while it shrinks away (the second window closed, arrange already null).
     val lastArrange = remember { arrayOfNulls<ArrangeStrip>(1) }
     if (arrange != null) lastArrange[0] = arrange
+    // The same for the agent chip while it leaves (the last agent taken back, agent already null).
+    val lastAgent = remember { arrayOfNulls<AgentStrip>(1) }
+    if (agent != null && agent.agents.isNotEmpty()) lastAgent[0] = agent
     BoxWithConstraints(Modifier.fillMaxWidth().background(if (custom) Color.Transparent else colors.surfaceContainer)) {
         val w = maxWidth
-        val room = stripRoom(w, STRIP_MINS, state.details.isNotEmpty(), follow, chip, arrange = arrange != null)
+        val agentCompact = w < AGENT_COMPACT_BELOW
+        val agentShown = agent != null && agent.agents.isNotEmpty()
+        val agentWidth = rememberAgentChipWidth((agent ?: lastAgent[0])?.agents.orEmpty(), agentCompact)
+        val room = stripRoom(
+            w, STRIP_MINS, state.details.isNotEmpty(), follow, chip, arrange = arrange != null,
+            agent = if (agentShown) agentWidth + STRIP_GAP else 0.dp,
+        )
         val following = follow?.role is FollowRole.Follower
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = if (custom) 0.dp else 4.dp).heightIn(min = 40.dp),
@@ -168,6 +183,9 @@ internal fun AppTitleBarScope.TopStrip(
                         softWrap = false,
                     )
                 }
+            }
+            StripSlot(agentShown, reduce) {
+                (agent?.takeIf { it.agents.isNotEmpty() } ?: lastAgent[0])?.let { AgentChip(it, agentCompact, Modifier.interactive("agent")) }
             }
             StripSlot(room.zoom, reduce) { ZoomControls(state, onZoom) }
             StripSlot(room.fit, reduce) {

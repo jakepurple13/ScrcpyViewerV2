@@ -422,10 +422,12 @@ class NetworkController(
             delay(AGENT_RECENT_MS)
             recentTimers.remove(tool)
             agentRecent = agentRecent - tool
+            // A tool holding a grant keeps its last action: the title bar chip stays for it.
+            if (tool !in agentsGranted) agentLast = agentLast - tool
         }
     }
 
-    /** What each tool in [agentRecent] last did, in a few words ([noteAgentCall]'s action); cleared on Take back. */
+    /** What each tool in [agentRecent] last did, in a few words ([noteAgentCall]'s action); cleared on Take back, when a tool without a grant leaves [agentRecent], and on close. */
     var agentLast by mutableStateOf<Map<String, String>>(emptyMap())
         private set
 
@@ -1102,6 +1104,7 @@ class NetworkController(
     fun close() {
         if (closed) return
         closed = true
+        agentLast = emptyMap()
         registry.unregister(this)
         val asks = agentAsks.toList()
         agentAsks.clear()
