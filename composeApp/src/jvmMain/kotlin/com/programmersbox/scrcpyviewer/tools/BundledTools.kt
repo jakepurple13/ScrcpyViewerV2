@@ -45,6 +45,14 @@ class BundledTools(
     val companionApkOrNull: Path?
         get() = findOrNull("scrcpy-vwr-capture.apk")
 
+    /** The Wear OS edition of the companion (built by `:composeApp:copyCompanionWearApk`). */
+    val companionWearApk: Path
+        get() = find("scrcpy-vwr-companion-wear.apk")
+
+    /** [companionWearApk], or null when it is missing. */
+    val companionWearApkOrNull: Path?
+        get() = findOrNull("scrcpy-vwr-companion-wear.apk")
+
     /** [serverJar], or null when it is missing. */
     val serverJarOrNull: Path?
         get() = findOrNull("scrcpy-server")

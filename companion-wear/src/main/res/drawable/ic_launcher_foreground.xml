@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The two phones of composeApp/icons/app-icon.svg (same 512 viewport), scaled into the 66 dp safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <group
+        android:pivotX="256"
+        android:pivotY="256"
+        android:scaleX="0.75"
+        android:scaleY="0.75"
+        android:translateY="4">
+        <path
+            android:pathData="M234,128 H324 A30,30 0 0 1 354,158 V368 A30,30 0 0 1 324,398 H234 A30,30 0 0 1 204,368 V158 A30,30 0 0 1 234,128 Z"
+            android:strokeWidth="14"
+            android:strokeColor="#4CDADA"
+            android:strokeAlpha="0.55" />
+        <path android:pathData="M188,104 H278 A30,30 0 0 1 308,134 V344 A30,30 0 0 1 278,374 H188 A30,30 0 0 1 158,344 V134 A30,30 0 0 1 188,104 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:type="linear"
+                    android:startX="0"
+                    android:startY="104"
+                    android:endX="0"
+                    android:endY="374"
+                    android:startColor="#9CF1F0"
+                    android:endColor="#4CDADA" />
+            </aapt:attr>
+        </path>
+        <path
+            android:fillColor="#004F4F"
+            android:pathData="M190,128 H276 A14,14 0 0 1 290,142 V324 A14,14 0 0 1 276,338 H190 A14,14 0 0 1 176,324 V142 A14,14 0 0 1 190,128 Z" />
+    </group>
+</vector>

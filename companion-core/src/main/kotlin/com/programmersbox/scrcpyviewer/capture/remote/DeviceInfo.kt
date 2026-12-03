@@ -16,11 +16,24 @@ fun deviceKind(isWatch: Boolean, smallestWidthDp: Int): DeviceKind = when {
     else -> DeviceKind.Phone
 }
 
+/** The manifest meta-data naming the app's edition: "Wear" in the Wear OS app, "Phone" in the phone & tablet one. */
+const val EDITION_META = "com.programmersbox.scrcpyviewer.EDITION"
+
+/** The edition an app's [EDITION_META] value names; the phone & tablet edition when it names none. */
+fun editionOf(meta: String?): Edition = if (meta == "Wear") Edition.Wear else Edition.Phone
+
+/** This app's edition, from its manifest. */
+fun appEdition(context: Context): Edition = editionOf(
+    runCatching {
+        context.packageManager.getApplicationInfo(context.packageName, PackageManager.GET_META_DATA).metaData?.getString(EDITION_META)
+    }.getOrNull(),
+)
+
 /**
  * What this device tells computers about itself. The serial stays null: apps can't read it, and the desktop has it
  * from adb when it links over the cable.
  */
-fun deviceHello(context: Context, edition: Edition = Edition.Phone): RemoteControl.Hello {
+fun deviceHello(context: Context, edition: Edition = appEdition(context)): RemoteControl.Hello {
     val kind = deviceKind(
         isWatch = context.packageManager.hasSystemFeature(PackageManager.FEATURE_WATCH),
         smallestWidthDp = context.resources.configuration.smallestScreenWidthDp,

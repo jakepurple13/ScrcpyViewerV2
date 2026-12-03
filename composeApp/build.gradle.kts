@@ -407,7 +407,16 @@ val copyCompanionApk = tasks.register<Copy>("copyCompanionApk") {
     rename { "scrcpy-vwr-capture.apk" }
 }
 
-tasks.matching { it.name == "prepareAppResources" }.configureEach { dependsOn(downloadBundledTools, copyCompanionApk) }
+// The :companion-wear release APK, the Wear OS edition (BundledTools.companionWearApk).
+val copyCompanionWearApk = tasks.register<Copy>("copyCompanionWearApk") {
+    description = "Builds the Wear OS companion and copies its APK into composeApp/bundled/common."
+    dependsOn(":companion-wear:assembleRelease")
+    from(rootProject.layout.projectDirectory.file("companion-wear/build/outputs/apk/release/companion-wear-release.apk"))
+    into(bundledDir.dir("common"))
+    rename { "scrcpy-vwr-companion-wear.apk" }
+}
+
+tasks.matching { it.name == "prepareAppResources" }.configureEach { dependsOn(downloadBundledTools, copyCompanionApk, copyCompanionWearApk) }
 
 // Explicit as well as through the resource dir's builtBy: resources are processed after the licence export.
 tasks.matching { it.name == "jvmProcessResources" }.configureEach { dependsOn(exportLicenses) }
@@ -424,7 +433,7 @@ val devLabel: Provider<String> = providers.gradleProperty("devLabel").orElse(
 
 // Every JavaExec task (run, hot-reload, IDE-generated run tasks) gets the tools, the dev lookup dir and the dev label.
 tasks.withType<JavaExec>().configureEach {
-    dependsOn(downloadBundledTools, copyCompanionApk)
+    dependsOn(downloadBundledTools, copyCompanionApk, copyCompanionWearApk)
     systemProperty("scrcpyviewer.bundledDir", bundledDir.asFile.absolutePath)
     jvmArgumentProviders += CommandLineArgumentProvider { listOf("-Dscrcpyviewer.devLabel=${devLabel.get()}") }
 }
@@ -494,7 +503,7 @@ fun checkFlakyRetries(task: Test, failures: Map<Pair<String, String>, Int>) {
 // The macOS cursor smoke (*MacSmokeTest) moves the real pointer; run it only with -PmacCursorSmoke.
 // Frame-time benchmarks (*PerfTest) take minutes; run them only with -PperfTests.
 tasks.matching { it.name == "jvmTest" }.configureEach {
-    dependsOn(copyCompanionApk)
+    dependsOn(copyCompanionApk, copyCompanionWearApk)
     val screenshots = project.hasProperty("screenshots")
     val deviceTests = project.hasProperty("deviceTests")
     val macCursorSmoke = project.hasProperty("macCursorSmoke")
