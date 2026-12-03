@@ -15,6 +15,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.toSize
@@ -26,6 +27,7 @@ import com.programmersbox.scrcpyviewer.di.AppScope
 import com.programmersbox.scrcpyviewer.state.AppSettings
 import com.programmersbox.scrcpyviewer.traces.TracesDir
 import com.programmersbox.scrcpyviewer.traces.record.FakeTraceAdb
+import com.programmersbox.scrcpyviewer.traces.record.TraceLength
 import com.programmersbox.scrcpyviewer.traces.record.TraceRecordJobs
 import com.programmersbox.scrcpyviewer.traces.record.TraceRecordOptions
 import com.programmersbox.scrcpyviewer.traces.record.TraceSource
@@ -65,11 +67,14 @@ class RecordTraceDialogSceneTest {
 
     private val a15 = phone("R5CX12GDWPZ", 36, "Galaxy A15")
     private val android11 = phone("ANDROID11", 30, "Pixel 4a")
+    private val android9 = phone("ANDROID9", 28, "Moto G7")
+    private val old = phone("OLD8", 27, "Nexus 5X")
 
     @AfterTest
     fun tearDown() {
         jobs.jobs.value.keys.forEach(jobs::cancel)
         adb.pullGate.complete(Unit)
+        adb.perfettoGate?.complete(Unit)
         scope.cancel()
         runBlocking { withTimeoutOrNull(5_000) { scope.coroutineContext[Job]!!.join() } }
         tmp.toFile().deleteRecursively()
@@ -204,11 +209,63 @@ class RecordTraceDialogSceneTest {
     fun recordStartsAndRemembers() {
         scene(700, reduce = true) {
             click("Memory")
+            adb.perfettoGate = kotlinx.coroutines.CompletableDeferred()
             assertEquals(null, settings.settings.value.lastTraceRecord)
             click(RecordText)
             assertEquals(listOf(a15.serial), started)
             assertEquals(form.options.value, settings.settings.value.lastTraceRecord)
-            assertTrue(a15.serial in jobs.jobs.value || adb.shells.isNotEmpty(), "the job started")
+            // perfetto is held at its start, so the job is still listed.
+            assertEquals(form.options.value, jobs.jobs.value[a15.serial]?.options, "the job started with the form's options")
         }
+    }
+
+    @Test
+    fun oldPhoneDisabledInMenu() {
+        scene(1000, reduce = true, devices = listOf(a15, old)) {
+            click("Galaxy A15 · Android x")
+            fun SemanticsNode.has(text: String): Boolean = text in texts() || children.any { it.has(text) }
+            val item = assertNotNull(nodes().lastOrNull { SemanticsActions.OnClick in it.config && it.has("Nexus 5X · Android x") }, "the old phone is listed")
+            assertTrue(SemanticsProperties.Disabled in item.config, "the old phone can't be picked")
+            assertTrue(item.has("Needs Android 9 or newer"), "with its reason")
+        }
+    }
+
+    @Test
+    fun android9CheckboxSetsEnableTraced() {
+        scene(1000, reduce = true, devices = listOf(android9)) {
+            assertTrue(form.enableTraced.value)
+            click(TurnOnTracingText)
+            assertEquals(false, form.enableTraced.value)
+            click(TurnOnTracingText)
+            assertEquals(true, form.enableTraced.value)
+        }
+    }
+
+    @Test
+    fun lengthChipsShowAllAndWrap() {
+        val labels = TraceLength.entries.map { it.label }
+        scene(1000, reduce = true) {
+            val tops = labels.map { l ->
+                val n = assertNotNull(withText(l).firstOrNull(), "$l shows at 1000")
+                assertTrue(n.bounds().width > 0f && n.bounds().right <= width + 0.5f, "$l inside the window")
+                n.bounds().top
+            }
+            assertEquals(1, tops.distinct().size, "one row at 1000: $tops")
+        }
+        scene(360, reduce = true) {
+            val tops = labels.map { l -> assertNotNull(withText(l).firstOrNull(), "$l shows at 360").bounds().top }
+            assertTrue(tops.distinct().size > 1, "the chips wrap at 360: $tops")
+            assertNoShortTexts("Length at 360")
+        }
+    }
+
+    private fun Ctx.assertNoShortTexts(where: String) {
+        val squeezed = nodes().filter { node ->
+            if (node.size.width !in 1..39 || node.size.height <= 0 || node.texts().none { it.length > 3 }) return@filter false
+            val layouts = mutableListOf<TextLayoutResult>()
+            node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(layouts)
+            layouts.isEmpty() || layouts.any { l -> l.lineCount > 1 || (0 until l.lineCount).any(l::isLineEllipsized) }
+        }
+        assertTrue(squeezed.isEmpty(), "$where: texts squeezed under 40 px: ${squeezed.map { it.texts() to it.size.width }}")
     }
 }

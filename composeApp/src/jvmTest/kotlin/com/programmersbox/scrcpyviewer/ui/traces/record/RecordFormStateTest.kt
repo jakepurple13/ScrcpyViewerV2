@@ -11,6 +11,7 @@ import com.programmersbox.scrcpyviewer.traces.record.TraceSource
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.nio.file.Path
 import kotlin.io.path.createTempDirectory
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -28,6 +29,11 @@ class RecordFormStateTest {
     private val pixel = phone("39121FDJH004AB", 35, "Pixel 8 Pro")
     private val old = phone("OLD123", 27, "Nexus 5X")
     private val devices = MutableStateFlow(listOf(a15, pixel, old))
+
+    @AfterTest
+    fun tearDown() {
+        tmp.toFile().deleteRecursively()
+    }
 
     @Test
     fun remembersLastChoices() {

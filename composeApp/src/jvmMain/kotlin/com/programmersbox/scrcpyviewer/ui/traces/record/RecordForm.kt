@@ -3,6 +3,7 @@ package com.programmersbox.scrcpyviewer.ui.traces.record
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -46,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.LookaheadScope
 import androidx.compose.ui.layout.Layout
@@ -55,6 +58,7 @@ import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.stateDescription
@@ -75,12 +79,13 @@ import com.programmersbox.scrcpyviewer.traces.record.tabsFedBy
 import com.programmersbox.scrcpyviewer.traces.record.unavailableReason
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ReflowGrid
 import com.programmersbox.scrcpyviewer.ui.common.AdaptiveRow
-import com.programmersbox.scrcpyviewer.ui.common.AdaptiveSegmentedButtons
 import com.programmersbox.scrcpyviewer.ui.common.CopyButton
 import com.programmersbox.scrcpyviewer.ui.common.FlipNotingPolicy
 import com.programmersbox.scrcpyviewer.ui.common.LayoutFlips
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.common.SegmentOption
+import com.programmersbox.scrcpyviewer.ui.common.AdaptiveSegmentedButtons
+import com.programmersbox.scrcpyviewer.ui.theme.FilterChip
 import com.programmersbox.scrcpyviewer.ui.common.glideOnFlip
 import com.programmersbox.scrcpyviewer.ui.common.layoutFraction
 import com.programmersbox.scrcpyviewer.ui.devices.deviceTitle
@@ -101,6 +106,10 @@ const val Android9NoteText =
 const val YoullGetTitle = "You'll get these tabs"
 const val PerfettoConfigTitle = "Perfetto config"
 const val NoPhoneText = "No phone connected"
+const val UnknownAndroidText = "Android version unknown"
+
+/** Test tag of the Length chip row. */
+const val LengthChipsTag = "record-length"
 const val SavedToText = "Saved to ~/Downloads/Scrcpy Vwr/Traces/"
 
 /** State description of a "You'll get" chip whose tab gets data from the ticked sources. */
@@ -181,7 +190,13 @@ internal fun RecordForm(form: RecordFormState, options: TraceRecordOptions, phon
         Layout(
             content = {
                 Column(Modifier.glideOnFlip(scope, flips, enabled = !reduce), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Field("Phone") { PhoneField(phones, phone, form::pickPhone) }
+                    Field("Phone") {
+                        PhoneField(phones, phone, form::pickPhone)
+                        // A phone that hasn't said its Android version is taken as current; say so.
+                        Expand(phone != null && phone.info == null) {
+                            Text(UnknownAndroidText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
                     Expand(phone?.info?.sdk == 28) { Android9Note(enableTraced, form::setEnableTraced) }
                     Field("What are you looking into?") {
                         scope.ReflowGrid(
@@ -206,19 +221,14 @@ internal fun RecordForm(form: RecordFormState, options: TraceRecordOptions, phon
                             onChange = form::setColdStart,
                         )
                     }
-                    AdaptiveRow(
-                        text = { FieldLabel("Length") },
-                        control = { size ->
-                            AdaptiveSegmentedButtons(TraceLength.entries.map { SegmentOption(it, it.label) }, options.length, form::setLength, size, wholeLabels = true)
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        textMin = 56.dp,
-                    )
+                    Field("Length") { LengthChips(options.length, form::setLength) }
                     Advanced(options, sdk, form)
                 }
                 Column(Modifier.glideOnFlip(scope, flips, enabled = !reduce), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    YoullGet(tabsFedBy(recordedSources(options, sdk)))
-                    ConfigBox(buildTraceConfig(options, sdk))
+                    val fed = remember(options, sdk) { tabsFedBy(recordedSources(options, sdk)) }
+                    val config = remember(options, sdk) { buildTraceConfig(options, sdk) }
+                    YoullGet(fed)
+                    ConfigBox(config)
                 }
             },
             modifier = Modifier.fillMaxWidth().glideOnFlip(scope, flips, enabled = !reduce),
@@ -276,20 +286,44 @@ private fun Field(label: String, content: @Composable () -> Unit) {
 }
 
 /**
- * [content] shown while [visible]: its height and opacity follow [layoutFraction] (the layout spring; at once under
+ * The lengths as single-choice chips that wrap onto more rows when the form is narrow (following a window drag at once).
+ * The picked chip's fill fades and its check grows in (the shared [FilterChip]).
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LengthChips(length: TraceLength, onPick: (TraceLength) -> Unit) {
+    FlowRow(
+        Modifier.fillMaxWidth().testTag(LengthChipsTag).selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        for (l in TraceLength.entries) {
+            FilterChip(
+                selected = l == length,
+                onClick = { onPick(l) },
+                label = { Text(l.label, maxLines = 1, softWrap = false) },
+                modifier = Modifier.semantics { role = Role.RadioButton },
+            )
+        }
+    }
+}
+
+/**
+ * [content] shown while [visible]: its height (its width when [horizontal]) and opacity follow [layoutFraction] (the layout spring; at once under
  * reduce motion), clipped, never below 0. Gone from the composition once hidden and settled.
  */
 @Composable
-internal fun Expand(visible: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+internal fun Expand(visible: Boolean, modifier: Modifier = Modifier, horizontal: Boolean = false, content: @Composable () -> Unit) {
     val reduce = LocalReduceMotion.current
     val shown by layoutFraction(visible, glide = !reduce)
     if (!visible && shown <= 0f) return
     Box(
         modifier
             .layout { measurable, constraints ->
-                val p = measurable.measure(constraints.copy(minHeight = 0))
+                val p = measurable.measure(if (horizontal) constraints.copy(minWidth = 0) else constraints.copy(minHeight = 0))
                 val f = shown.coerceIn(0f, 1f)
-                layout(p.width, (p.height * f).roundToInt().coerceAtLeast(0)) { p.place(0, 0) }
+                fun part(px: Int) = (px * f).roundToInt().coerceAtLeast(0)
+                if (horizontal) layout(part(p.width), p.height) { p.place(0, 0) } else layout(p.width, part(p.height)) { p.place(0, 0) }
             }
             .clipToBounds()
             .graphicsLayer { alpha = shown.coerceIn(0f, 1f) },
@@ -324,7 +358,8 @@ private fun PhoneField(phones: List<Device>, phone: Device?, onPick: (String) ->
                     text = {
                         Column {
                             Text(phoneLine(d), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (reason != null) Text(reason, style = MaterialTheme.typography.bodySmall)
+                            val hint = reason ?: UnknownAndroidText.takeIf { d.info == null }
+                            if (hint != null) Text(hint, style = MaterialTheme.typography.bodySmall)
                         }
                     },
                     onClick = {
@@ -355,7 +390,7 @@ private fun Android9Note(enableTraced: Boolean, onChange: (Boolean) -> Unit) {
 @Composable
 private fun PresetCard(preset: TracePreset, picked: Boolean, onPick: () -> Unit, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
-    val tint = tween<androidx.compose.ui.graphics.Color>(200)
+    val tint = tween<Color>(200)
     val container by animateColorAsState(if (picked) colors.primaryContainer else colors.surfaceContainerLowest, tint, label = "presetFill")
     val border by animateColorAsState(if (picked) colors.primary else colors.outlineVariant, tint, label = "presetBorder")
     val content by animateColorAsState(if (picked) colors.onPrimaryContainer else colors.onSurface, tint, label = "presetText")
@@ -365,7 +400,7 @@ private fun PresetCard(preset: TracePreset, picked: Boolean, onPick: () -> Unit,
         shape = styledCorner(12.dp),
         color = container,
         contentColor = content,
-        border = androidx.compose.foundation.BorderStroke(1.dp, border),
+        border = BorderStroke(1.dp, border),
     ) {
         Column(Modifier.padding(horizontal = 10.dp, vertical = 9.dp)) {
             Text(preset.label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
@@ -391,7 +426,7 @@ private fun AppField(app: String?, apps: PickerApps, motion: Boolean, onPick: (S
             placeholder = "Any app",
             clickLabel = "Choose an app to focus on",
         )
-        Expand(app != null) {
+        Expand(app != null, horizontal = true) {
             IconButton(onClick = { onPick(null) }) { Icon(Icons.Filled.Close, contentDescription = "Clear app") }
         }
     }
@@ -463,7 +498,7 @@ private fun Advanced(options: TraceRecordOptions, sdk: Int, form: RecordFormStat
 @Composable
 private fun YoullGet(fed: Set<String>) {
     val colors = MaterialTheme.colorScheme
-    Surface(Modifier.fillMaxWidth(), shape = styledCorner(12.dp), color = colors.surfaceContainerLow, border = androidx.compose.foundation.BorderStroke(1.dp, colors.outlineVariant)) {
+    Surface(Modifier.fillMaxWidth(), shape = styledCorner(12.dp), color = colors.surfaceContainerLow, border = BorderStroke(1.dp, colors.outlineVariant)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(YoullGetTitle, style = MaterialTheme.typography.titleSmall)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

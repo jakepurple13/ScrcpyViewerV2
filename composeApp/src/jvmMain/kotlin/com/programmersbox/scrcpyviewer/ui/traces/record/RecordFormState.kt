@@ -10,15 +10,11 @@ import com.programmersbox.scrcpyviewer.traces.record.TracePreset
 import com.programmersbox.scrcpyviewer.traces.record.TraceRecordOptions
 import com.programmersbox.scrcpyviewer.traces.record.TraceSource
 import com.programmersbox.scrcpyviewer.traces.record.toggle
+import com.programmersbox.scrcpyviewer.ui.common.combineState
 import com.programmersbox.scrcpyviewer.ui.common.mapState
-import kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi
-import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 
 /** Why [device] can't record a trace (older than Android 9), or null when it can. */
@@ -48,7 +44,7 @@ class RecordFormState(
     private val picked = MutableStateFlow(initialSerial)
 
     /** The phone the trace records on; null when no listed phone can record. */
-    val serial: StateFlow<String?> = Combined(picked, phones) { pick, list ->
+    val serial: StateFlow<String?> = combineState(picked, phones) { pick, list ->
         val usable = list.filter { phoneUnavailableReason(it) == null }
         usable.firstOrNull { it.serial == pick }?.serial ?: usable.firstOrNull()?.serial
     }
@@ -102,22 +98,5 @@ class RecordFormState(
     // Cold start is only an App startup option: any other preset drops it.
     private fun set(change: (TraceRecordOptions) -> TraceRecordOptions) = _options.update { old ->
         change(old).let { if (it.preset != TracePreset.AppStartup && it.coldStart) it.copy(coldStart = false) else it }
-    }
-}
-
-/** [a] and [b] through [transform], current the moment either changes (no coroutine in between, like `mapState`). */
-@OptIn(ExperimentalForInheritanceCoroutinesApi::class)
-private class Combined<A, B, R>(
-    private val a: StateFlow<A>,
-    private val b: StateFlow<B>,
-    private val transform: (A, B) -> R,
-) : StateFlow<R> {
-    override val value: R get() = transform(a.value, b.value)
-
-    override val replayCache: List<R> get() = listOf(value)
-
-    override suspend fun collect(collector: FlowCollector<R>): Nothing {
-        combine(a, b, transform).distinctUntilChanged().collect(collector)
-        awaitCancellation()
     }
 }
