@@ -91,6 +91,83 @@ class AppToolsTest {
         assertEquals("serial · com.android.settings", h.activity.events.value.single().summary)
     }
 
+    private val sharedDump = """
+        Packages:
+          Package [com.example.shared] (aa):
+            userId=10050
+            sharedUser=SharedUserSetting{bb com.example.uid/10050}
+            versionCode=7 minSdk=24 targetSdk=34
+            versionName=1.0
+            flags=[ HAS_CODE ALLOW_CLEAR_USER_DATA ]
+            requested permissions:
+              android.permission.CAMERA
+              android.permission.READ_CONTACTS
+              android.permission.INTERNET
+            User 0: ceDataInode=1 installed=true
+              gids=[3003]
+            User 10: ceDataInode=2 installed=true
+          Package [com.example.multi] (cc):
+            userId=10060
+            versionCode=3 minSdk=24 targetSdk=34
+            versionName=2.0
+            flags=[ HAS_CODE ]
+            requested permissions:
+              android.permission.CAMERA
+              android.permission.RECORD_AUDIO
+            User 0: ceDataInode=3 installed=true
+              runtime permissions:
+                android.permission.CAMERA: granted=true, flags=[ USER_SET ]
+                android.permission.RECORD_AUDIO: granted=false, flags=[ ]
+            User 10: ceDataInode=4 installed=true
+              runtime permissions:
+                android.permission.CAMERA: granted=false, flags=[ ]
+                android.permission.RECORD_AUDIO: granted=true, flags=[ USER_SET ]
+
+        Shared users:
+          SharedUser [com.example.uid] (bb):
+            userId=10050
+            Packages:
+              PackageSetting{dd com.example.shared/10050}
+            install permissions:
+              android.permission.INTERNET: granted=true
+            User 0:
+              gids=[3003]
+              runtime permissions:
+                android.permission.CAMERA: granted=true, flags=[ USER_SET ]
+                android.permission.READ_CONTACTS: granted=false, flags=[ ]
+            User 10:
+              runtime permissions:
+                android.permission.READ_CONTACTS: granted=true, flags=[ USER_SET ]
+    """.trimIndent()
+
+    @Test
+    fun sharedUserAppsReadTheSharedUsersGrants() {
+        val info = assertNotNull(parseAppInfo(sharedDump, "com.example.shared"))
+        assertEquals(
+            mapOf(
+                "android.permission.CAMERA" to true,
+                "android.permission.READ_CONTACTS" to false,
+                "android.permission.INTERNET" to true,
+            ),
+            info.permissions.associate { it.name to it.granted },
+        )
+    }
+
+    @Test
+    fun userZerosGrantsWinOverOtherUsers() {
+        val info = assertNotNull(parseAppInfo(sharedDump, "com.example.multi"))
+        assertEquals(
+            mapOf("android.permission.CAMERA" to true, "android.permission.RECORD_AUDIO" to false),
+            info.permissions.associate { it.name to it.granted },
+        )
+        // No User 0 (a work profile only): the lowest user's grants count.
+        val noOwner = sharedDump.replace("User 0: ceDataInode=3", "User 11: ceDataInode=3")
+        assertEquals(
+            mapOf("android.permission.CAMERA" to false, "android.permission.RECORD_AUDIO" to true),
+            assertNotNull(parseAppInfo(noOwner, "com.example.multi")).permissions.associate { it.name to it.granted },
+        )
+    }
+
     @Test
     fun missingAppIsBadArgs(): Unit = runBlocking {
         val h = harness(FakeAgentAdb("dumpsys package" to "Unable to find package: com.nope.app\n"))

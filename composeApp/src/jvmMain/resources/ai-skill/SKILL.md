@@ -202,3 +202,12 @@ Rules:
 - Your apps go into your own watch list. The user's views never change, and `stop_capture` only lets go of yours.
 - Secrets (Authorization, cookies, tokens in query strings) are masked as `•••`. Don't ask the user to turn
   masking off unless they offer; never repeat a secret they show you.
+
+## Phone tools
+
+The `scrcpy-vwr` server also reads the phone itself: `logcat_query` and `logcat_wait_for` (the log),
+`bugreport_start`, `bugreport_status` and `bugreport_summary` (bug reports), `ui_tree` (what is on screen),
+`list_apps` and `app_info` (installed apps and their permissions), `device_state` (battery, network, language,
+display) and `list_actions` (the user's quick actions). Use these instead of `adb` while Scrcpy Vwr is connected:
+they need no mirror window, and each follows its switch in **Settings › AI › Phone**. A refused call names the
+switch to ask the user for.

@@ -64,6 +64,8 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.AlignmentLine
+import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
@@ -84,6 +86,7 @@ import com.programmersbox.scrcpyviewer.ui.common.AdaptiveRow
 import com.programmersbox.scrcpyviewer.ui.common.ControlSize
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.common.layoutDp
+import com.programmersbox.scrcpyviewer.ui.common.layoutFraction
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import com.programmersbox.scrcpyviewer.ui.mirror.network.NetConfirm
 import com.programmersbox.scrcpyviewer.ui.theme.Switch
@@ -323,6 +326,86 @@ private fun KindTag(kind: SwitchKind, mode: ChangeMode, alpha: State<Float>, wid
                     if (alpha.value > 0.001f) allow.place(0, 0)
                 }
             }
+        }
+    }
+}
+
+/** What a tag means, after the tag itself in the Phone tab's legend. A change goes ahead without asking under Allow. */
+fun kindLegendText(kind: SwitchKind, mode: ChangeMode): String = when (kind) {
+    SwitchKind.Reads -> "only looks."
+    SwitchKind.PrivateData -> "can show private things."
+    SwitchKind.Changes -> if (mode == ChangeMode.Ask) "changes the phone, after you allow it." else "goes ahead without asking."
+}
+
+/** Under this width a legend line puts its text under its tag. */
+private val LegendInlineMinWidth = 300.dp
+
+/**
+ * The Phone tab's legend: each tag with one line on what it means. The Changes tag and its line follow [mode] as a
+ * tool row's tag does (the texts crossfade and the pill's width glides with [layoutSpring]). In a narrow pane the
+ * lines go under their tags, gliding there with [layoutSpring]; under reduce motion everything snaps and fades.
+ */
+@Composable
+internal fun KindLegend(mode: ChangeMode) {
+    val reduceMotion = LocalReduceMotion.current
+    val tagAlpha = animateFloatAsState(if (mode == ChangeMode.Allow) 1f else 0f, tween(TOOL_FADE_MILLIS), label = "legendTagFade")
+    val tagWidth = animateFloatAsState(
+        if (mode == ChangeMode.Allow) 1f else 0f, if (reduceMotion) snap() else layoutSpring(), label = "legendTagWidth",
+    )
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val stacked = layoutFraction(maxWidth < LegendInlineMinWidth, glide = !reduceMotion)
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (kind in SwitchKind.entries) {
+                LegendLine({ stacked.value }) {
+                    KindTag(kind, mode, tagAlpha, tagWidth)
+                    AnimatedContent(
+                        targetState = kindLegendText(kind, mode),
+                        transitionSpec = {
+                            (fadeIn(tween(TOOL_FADE_MILLIS)) togetherWith fadeOut(tween(TOOL_FADE_MILLIS / 2)))
+                                .using(SizeTransform(clip = false) { _, _ -> if (reduceMotion) snap() else layoutSpring() })
+                        },
+                        label = "legendLine",
+                    ) { t ->
+                        Text(t, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * A tag then its text: beside it, their first baselines lined up, or at [stacked] 1 under it. In between, the text's
+ * width and both places blend, so a switch glides while a drag lands in the same frame. Clamped at 0 against the
+ * spring's overshoot.
+ */
+@Composable
+private fun LegendLine(stacked: () -> Float, content: @Composable () -> Unit) {
+    Layout(content, Modifier.fillMaxWidth()) { measurables, constraints ->
+        val gap = 8.dp.roundToPx()
+        val drop = 4.dp.roundToPx()
+        val full = constraints.maxWidth
+        val t = stacked()
+        val s = t.coerceIn(0f, 1f)
+        val tag = measurables[0].measure(Constraints(maxWidth = full))
+        val inlineWidth = (full - tag.width - gap).coerceAtLeast(0)
+        val textWidth = lerp(inlineWidth.toFloat(), full.toFloat(), s).roundToInt().coerceIn(0, full)
+        val text = measurables[1].measure(Constraints(maxWidth = textWidth))
+        val textBase = text[FirstBaseline]
+        val tagBase = tag[FirstBaseline]
+        // Beside: the baselines line up (or, without them, the tag sits centered on a one-line text).
+        val shift = if (textBase != AlignmentLine.Unspecified && tagBase != AlignmentLine.Unspecified) textBase - tagBase else (text.height - tag.height) / 2
+        val inlineTagY = shift.coerceAtLeast(0)
+        val inlineTextY = (-shift).coerceAtLeast(0)
+        val inlineHeight = max(inlineTagY + tag.height, inlineTextY + text.height)
+        val stackHeight = tag.height + drop + text.height
+        val height = lerp(inlineHeight.toFloat(), stackHeight.toFloat(), t).roundToInt().coerceAtLeast(0)
+        layout(full, height) {
+            tag.place(0, lerp(inlineTagY.toFloat(), 0f, s).roundToInt())
+            text.place(
+                lerp((tag.width + gap).toFloat(), 0f, s).roundToInt(),
+                lerp(inlineTextY.toFloat(), (tag.height + drop).toFloat(), t).roundToInt().coerceAtLeast(0),
+            )
         }
     }
 }

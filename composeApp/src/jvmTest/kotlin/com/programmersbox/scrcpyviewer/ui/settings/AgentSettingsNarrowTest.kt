@@ -176,22 +176,61 @@ class AgentSettingsNarrowTest {
         }
     }
 
+    /** The width of [tab]'s label text as it shows when selected. */
+    private fun SceneDriver.labelWidth(tab: String): Int {
+        fun SemanticsNode.all(): List<SemanticsNode> = listOf(this) + children.flatMap { it.all() }
+        val node = assertNotNull(tabs().firstOrNull { it.described(tab) }, "no $tab tab")
+        return assertNotNull(node.all().firstOrNull { it.texts() == listOf(tab) }, "$tab shows no label").size.width
+    }
+
+    private fun SceneDriver.paneWidth(): Int =
+        assertNotNull(nodes().firstOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == AgentTabContentTag }).size.width
+
     @Test
-    fun `only the selected tab has a label under 520`() {
+    fun `only the selected tab has a label under 520, when the room left after the other icons holds it`() {
+        val tested = listOf("Overview", "Phone", "Connection")
+        // Each label's width as the selected tab shows it, read in a wide window: no font width is assumed (Linux's
+        // is wider than macOS's).
+        val widths = mutableMapOf<String, Int>()
+        scene(1000) {
+            for (t in tested) {
+                open(t)
+                widths[t] = labelWidth(t)
+            }
+        }
         for (window in windows) scene(window) {
-            // Whether the selected tab's label fits depends on the font (Linux's is wider), so narrow windows only
-            // promise that no other tab shows one; at 360 not even the selected tab's label fits next to four icons.
-            fun check(selected: String) {
+            for (selected in tested) {
+                open(selected)
                 val labels = tabLabels()
-                when {
-                    window >= 1000 -> assertEquals(AgentTab.entries.map { it.title }.sorted(), labels.sorted(), "at $window")
-                    window <= 360 -> assertEquals(emptyList(), labels, "at $window, $selected")
-                    else -> assertTrue(labels.all { it == selected }, "at $window, $selected: only the selected tab has a label, got $labels")
+                if (window >= 1000) {
+                    assertEquals(AgentTab.entries.map { it.title }.sorted(), labels.sorted(), "at $window")
+                    continue
+                }
+                assertTrue(labels.all { it == selected }, "at $window, $selected: only the selected tab has a label, got $labels")
+                // The other three tabs take an icon's room each; the selected one gets the rest.
+                val icon = AgentTabIconMinWidth.value.toInt()
+                val room = paneWidth() - 3 * icon
+                val need = icon + AgentTabLabelGap.value.toInt() + widths.getValue(selected)
+                if (need + 1 <= room) {
+                    assertEquals(listOf(selected), labels, "at $window: $selected's label ($need) fits the room left ($room)")
                 }
             }
-            check("Overview")
-            open("Connection")
-            check("Connection")
+        }
+    }
+
+    @Test
+    fun `the Phone tab opens its first group and keeps the legend inside`() {
+        for (window in windows) scene(window) { content ->
+            open("Phone")
+            val where = "Phone at $window"
+            assertTrue(nodes().any { it.described("Hide Logs and bug reports tools") }, "$where: the first group starts open")
+            for (g in listOf("Screen", "Apps", "Device", "Quick actions")) {
+                assertTrue(nodes().any { it.described("Show $g tools") }, "$where: $g starts closed")
+            }
+            for (line in listOf("only looks.", "can show private things.", "changes the phone, after you allow it.")) {
+                val n = assertNotNull(nodes().firstOrNull { line in it.texts() }, "$where: legend line $line")
+                assertTrue(n.displayed(content), "$where: legend line $line inside the window")
+            }
         }
     }
 }

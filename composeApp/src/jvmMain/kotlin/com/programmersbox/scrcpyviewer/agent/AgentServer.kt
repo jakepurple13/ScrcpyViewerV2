@@ -543,6 +543,15 @@ class AgentServer(
             no, don't retry for a minute); "Allow" needs no prompt. Your apps go into your own watch list; the user's
             views never change, and your stop only lets go of your apps. Watching every app (mode "all") needs its own
             switch. Secrets in headers and query strings are masked unless the user turned that off.
+            Phone tools work on any attached phone, mirror window or not; leave serial out when only one phone has a
+            mirror window open, or only one is attached:
+            - Logs and bug reports: logcat_query searches the log, logcat_wait_for waits for a new line;
+              bugreport_start takes a bug report, bugreport_status follows it, bugreport_summary reads it.
+            - Screen: ui_tree reads the text, buttons and layout on screen.
+            - Apps: list_apps lists installed packages, app_info reads one app's version and permissions.
+            - Device: device_state reads battery, network, language, display and animation settings.
+            - Quick actions: list_actions lists the quick actions the user made.
+            No Phone tool changes the phone yet.
             Use these tools rather than adb while Scrcpy Vwr is connected.
         """.trimIndent()
 

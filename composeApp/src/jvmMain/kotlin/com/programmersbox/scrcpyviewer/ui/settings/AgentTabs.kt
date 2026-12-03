@@ -91,6 +91,9 @@ internal val AgentNarrowWidth = 520.dp
 internal val shownAgentTabs: List<AgentTab> =
     AgentTab.entries.filter { t -> t == AgentTab.Overview || t == AgentTab.Connection || AgentGroup.entries.any { it.tab == t } }
 
+/** Where the Overview's "Tools on" tile goes: the first tab with tool groups. */
+private val firstToolsTab: AgentTab = shownAgentTabs.first { t -> AgentGroup.entries.any { it.tab == t } }
+
 internal val AgentTab.icon: ImageVector
     get() = when (this) {
         AgentTab.Overview -> Icons.Outlined.Home
@@ -112,11 +115,16 @@ fun toolsOnText(on: Int, total: Int): String = "$on of $total"
 /** Test tag: the selected tab's content, whose height glides on a tab change. */
 const val AgentTabContentTag = "AgentTabContent"
 
+/** A tab's padding on each side, and its icon's size. */
 private val TabPadding = 14.dp
-private val TabLabelGap = 8.dp
+private val TabIconSize = 18.dp
 
-/** A tab without its label: its icon and padding. */
-private val TabIconWidth = TabPadding * 2 + 18.dp
+/** The space between a tab's icon and its label. */
+internal val AgentTabLabelGap = 8.dp
+
+/** The narrowest an icon-only tab gets: its icon and the least padding. */
+internal val AgentTabIconMinWidth = 34.dp
+private val TabMinPadding = (AgentTabIconMinWidth - TabIconSize) / 2
 
 /** How far a tab's content slides in (or out) when the tab changes. */
 private val TabSlide = 28.dp
@@ -162,10 +170,12 @@ internal fun AgentTabs(b: SettingsBindings, tab: AgentTab, onTab: (AgentTab) -> 
 }
 
 /**
- * Icon tabs with a sliding underline. Wide, each tab shows its label; under [AgentNarrowWidth], only the selected one
- * does, and narrower still, when even that label would not fit, none does. Hidden labels leave a tooltip, and labels
- * open and close their width with [layoutSpring]. The underline slides between tabs with [layoutSpring] (snaps under
- * reduce motion) and otherwise sits under its tab in the same frame.
+ * Icon tabs with a sliding underline. Wide, each tab shows its label. Under [AgentNarrowWidth] only the selected one
+ * does: the other tabs narrow their padding (down to [AgentTabIconMinWidth] each) so the selected one gets the room
+ * left, and when even that does not hold its label, no tab shows one. The padding follows the width only, so a drag
+ * moves it in the same frame and a tab change leaves it alone. Hidden labels leave a tooltip; labels open and close
+ * their width with [layoutSpring] and fade (only fade under reduce motion). The underline slides between tabs with
+ * [layoutSpring] (snaps under reduce motion) and otherwise sits under its tab in the same frame.
  */
 @Composable
 private fun AgentTabRow(tabs: List<AgentTab>, selected: AgentTab, width: Dp, onTab: (AgentTab) -> Unit) {
@@ -174,12 +184,22 @@ private fun AgentTabRow(tabs: List<AgentTab>, selected: AgentTab, width: Dp, onT
     val measurer = rememberTextMeasurer()
     val labelStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
     val density = LocalDensity.current
-    val labels = when {
-        width >= AgentNarrowWidth -> tabs.toSet()
-        else -> {
-            val label = with(density) { measurer.measure(selected.title, labelStyle, softWrap = false).size.width.toDp() }
-            if (TabIconWidth * tabs.size + TabLabelGap + label <= width) setOf(selected) else emptySet()
-        }
+    val labelWidths = remember(tabs, labelStyle, density, measurer) {
+        tabs.associateWith { t -> measurer.measure(t.title, labelStyle, softWrap = false, density = density).size.width }
+    }
+    val narrow = width < AgentNarrowWidth
+    // Narrow: as much padding (in whole pixels) as still leaves room for the widest label, so each tab's label fits
+    // when it is selected.
+    val (padding, labels) = with(density) {
+        if (!narrow) return@with TabPadding to tabs.toSet()
+        val n = tabs.size
+        val row = width.toPx().toInt()
+        val icon = TabIconSize.roundToPx()
+        val gap = AgentTabLabelGap.roundToPx()
+        val spare = row - icon * n - gap - labelWidths.values.max()
+        val pad = (spare / (2 * n)).coerceIn(TabMinPadding.roundToPx(), TabPadding.roundToPx())
+        val fits = (icon + 2 * pad) * n + gap + labelWidths.getValue(selected) <= row
+        pad.toDp() to if (fits) setOf(selected) else emptySet()
     }
     val index = tabs.indexOf(selected).coerceAtLeast(0)
     val position = remember { Animatable(index.toFloat()) }
@@ -188,7 +208,7 @@ private fun AgentTabRow(tabs: List<AgentTab>, selected: AgentTab, width: Dp, onT
     }
     Layout(
         content = {
-            tabs.forEach { t -> AgentTabButton(t, t == selected, showLabel = t in labels) { onTab(t) } }
+            tabs.forEach { t -> AgentTabButton(t, t == selected, showLabel = t in labels, padding) { onTab(t) } }
             Box(Modifier.background(scheme.primary, RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp)))
             HorizontalDivider(color = scheme.outlineVariant)
         },
@@ -220,7 +240,7 @@ private fun AgentTabRow(tabs: List<AgentTab>, selected: AgentTab, width: Dp, onT
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun AgentTabButton(tab: AgentTab, selected: Boolean, showLabel: Boolean, onClick: () -> Unit) {
+private fun AgentTabButton(tab: AgentTab, selected: Boolean, showLabel: Boolean, padding: Dp, onClick: () -> Unit) {
     val reduceMotion = LocalReduceMotion.current
     val scheme = MaterialTheme.colorScheme
     val ink by animateColorAsState(if (selected) scheme.primary else scheme.onSurfaceVariant, tween(200), label = "tabInk")
@@ -231,10 +251,10 @@ private fun AgentTabButton(tab: AgentTab, selected: Boolean, showLabel: Boolean,
                 .clip(MaterialTheme.shapes.small)
                 .selectable(selected = selected, role = Role.Tab, onClick = onClick)
                 .semantics { contentDescription = tab.title }
-                .padding(horizontal = TabPadding),
+                .padding(horizontal = padding),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(tab.icon, contentDescription = null, tint = ink, modifier = Modifier.size(18.dp))
+            Icon(tab.icon, contentDescription = null, tint = ink, modifier = Modifier.size(TabIconSize))
             AnimatedVisibility(
                 visible = showLabel,
                 enter = if (reduceMotion) fadeIn(tween(150)) else expandHorizontally(layoutSpring()) + fadeIn(tween(200)),
@@ -242,7 +262,7 @@ private fun AgentTabButton(tab: AgentTab, selected: Boolean, showLabel: Boolean,
                 label = "tabLabel",
             ) {
                 Text(
-                    tab.title, Modifier.padding(start = TabLabelGap), color = ink, maxLines = 1, softWrap = false,
+                    tab.title, Modifier.padding(start = AgentTabLabelGap), color = ink, maxLines = 1, softWrap = false,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 )
@@ -270,7 +290,7 @@ private fun OverviewPane(b: SettingsBindings, narrow: Boolean, onTab: (AgentTab)
     val reduceMotion = LocalReduceMotion.current
     val stacked = layoutFraction(narrow, glide = !reduceMotion)
     TilesRow({ stacked.value }) {
-        OverviewTile("Tools on", toolsOnText(AgentSwitch.entries.count(a::isOn), AgentSwitch.entries.size)) { onTab(AgentTab.Network) }
+        OverviewTile("Tools on", toolsOnText(AgentSwitch.entries.count(a::isOn), AgentSwitch.entries.size)) { onTab(firstToolsTab) }
         OverviewTile("Server", serverTileText(b.state.agent.server)) { onTab(AgentTab.Connection) }
         OverviewTile("AI tools", "${b.state.agent.sessions.size} connected", onClick = null)
     }
@@ -415,11 +435,12 @@ private fun AgentPromptPreview(visible: Boolean, onDone: () -> Unit) {
     )
 }
 
-// Network (and, later, Phone): a card per group, then the tab's own settings.
+// Phone and Network: a card per group, then the tab's own settings. Phone starts with the tags' legend.
 
 @Composable
 private fun GroupsPane(b: SettingsBindings, tab: AgentTab) {
     val a = b.state.settings.agent
+    if (tab == AgentTab.Phone) KindLegend(a.changeMode)
     AgentGroup.entries.filter { it.tab == tab }.forEachIndexed { i, g ->
         ToolGroupCard(g, a, a.changeMode, initiallyOpen = i == 0, onSwitch = b.actions.onAgentSwitch, onGroup = b.actions.onAgentGroup)
     }

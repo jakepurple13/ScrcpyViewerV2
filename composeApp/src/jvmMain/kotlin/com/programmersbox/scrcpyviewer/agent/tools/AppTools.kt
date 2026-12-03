@@ -12,7 +12,7 @@ import kotlinx.serialization.Serializable
 @Serializable
 data class AppListDto(val packages: List<String>, val note: String? = null)
 
-private const val MAX_APPS = 500
+private const val MAX_PACKAGES = 500
 
 /** `list_apps` and `app_info`: what is installed on a phone, and one app's version and permissions. */
 internal fun AgentToolsImpl.appTools(reg: AgentToolsImpl.Registrar) {
@@ -20,7 +20,7 @@ internal fun AgentToolsImpl.appTools(reg: AgentToolsImpl.Registrar) {
         "list_apps",
         "Lists the package names installed on a phone, sorted. By default only apps the user installed " +
             "(third_party_only); pass false to include system apps. filter keeps names containing it " +
-            "(case-insensitive). At most 500 come back.",
+            "(case-insensitive). At most $MAX_PACKAGES come back.",
         schema(
             AgentToolsImpl.SERIAL to serialProp,
             "filter" to str("Only package names containing this (case-insensitive)."),
@@ -36,8 +36,8 @@ internal fun AgentToolsImpl.appTools(reg: AgentToolsImpl.Registrar) {
             .filter { it.isNotEmpty() && !it.contains(' ') }
             .filter { filter == null || it.contains(filter, ignoreCase = true) }
             .sorted().toList()
-        val note = if (all.size > MAX_APPS) "Showing $MAX_APPS of ${all.size} packages. Use filter to narrow the list." else null
-        ok(AppListDto(all.take(MAX_APPS), note), "$serial · ${minOf(all.size, MAX_APPS)} apps")
+        val note = if (all.size > MAX_PACKAGES) "Showing $MAX_PACKAGES of ${all.size} packages. Use filter to narrow the list." else null
+        ok(AppListDto(all.take(MAX_PACKAGES), note), "$serial · ${minOf(all.size, MAX_PACKAGES)} apps")
     }
     reg.tool(
         "app_info",

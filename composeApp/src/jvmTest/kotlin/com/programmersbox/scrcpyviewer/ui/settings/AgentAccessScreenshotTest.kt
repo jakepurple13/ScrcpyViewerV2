@@ -164,6 +164,7 @@ class AgentAccessScreenshotTest {
         for ((window, height) in listOf(360 to 3200, 700 to 2000, 1000 to 1400)) {
             shot("agent-access-$window-off.png", window, 800, SettingsUiState())
             shot("agent-access-$window-on.png", window, height, on)
+            shot("agent-access-$window-phone.png", window, height, on, tab = "Phone")
             shot("agent-access-$window-network.png", window, height, on, tab = "Network")
             shot("agent-access-$window-connection.png", window, height, on, tab = "Connection")
         }

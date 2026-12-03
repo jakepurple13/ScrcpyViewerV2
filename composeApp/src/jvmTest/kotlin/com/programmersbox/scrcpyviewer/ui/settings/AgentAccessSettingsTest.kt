@@ -571,7 +571,8 @@ class AgentAccessSettingsTest {
     @Test
     fun `tiles open their tab`() = scene({ SettingsUiState(settings = on, agent = listening) }) {
         click("Tools on")
-        assertTrue(shown("Read captures"), "Tools on opens Network")
+        assertTrue(shown("Read logcat"), "Tools on opens Phone, the first tab with tools")
+        assertFalse(shown("Read captures"))
         tab("Overview")
         click("Server")
         assertTrue(shown("Access key"), "Server opens Connection")
@@ -585,9 +586,69 @@ class AgentAccessSettingsTest {
 
     @Test
     fun `the AI skill row is in one place only`() = scene({ SettingsUiState(settings = on, agent = listening) }) {
-        for (t in listOf("Overview", "Network", "Connection")) {
+        for (t in listOf("Overview", "Phone", "Network", "Connection")) {
             tab(t)
             assertEquals(1, text("AI skill for custom actions").size, "on $t")
+        }
+    }
+
+    @Test
+    fun `the Phone tab shows the tag legend, then its groups with the first open`() =
+        scene({ SettingsUiState(settings = on, agent = listening) }) {
+            tab("Phone")
+            for (label in listOf(
+                "Reads", "only looks.", "Private data", "can show private things.", "Asks first",
+                "changes the phone, after you allow it.",
+            )) {
+                assertTrue(shown(label), "legend: $label")
+            }
+            for (g in listOf(AgentGroup.Logs, AgentGroup.Screen, AgentGroup.Apps, AgentGroup.Device, AgentGroup.QuickActions)) {
+                assertTrue(shown(g.title), "group ${g.title}")
+            }
+            assertTrue(shown("All 2 on"), "the Logs count")
+            assertTrue(shown("Read logcat"), "the first group starts open")
+            assertTrue(shown("Bug reports"))
+            assertFalse(shown("Screen layout"), "the other groups start closed")
+            assertFalse(shown("See your quick actions"))
+            assertFalse(shown("Read captures"), "Network's tools stay on Network")
+        }
+
+    @Test
+    fun `the legend's change tag and line follow the change mode`() {
+        var state by mutableStateOf(SettingsUiState(settings = on, agent = listening))
+        scene({ state }) {
+            tab("Phone")
+            assertTrue(shown("Asks first"))
+            assertTrue(shown("changes the phone, after you allow it."))
+            assertFalse(shown("Changes the phone"))
+            state = state.copy(settings = on.copy(agent = on.agent.copy(changeMode = ChangeMode.Allow)))
+            frames(60)
+            assertTrue(shown("Changes the phone"))
+            assertTrue(shown("goes ahead without asking."))
+            assertFalse(shown("Asks first"))
+            assertFalse(shown("changes the phone, after you allow it."))
+        }
+    }
+
+    @Test
+    fun `the Phone group switch flips its tools`() {
+        val calls = mutableListOf<Pair<AgentGroup, Boolean>>()
+        val actions = SettingsActions(onAgentGroup = { g, v -> calls += g to v })
+        scene({ SettingsUiState(settings = on, agent = listening) }, actions) {
+            tab("Phone")
+            assertEquals(ToggleableState.On, groupSwitch(AgentGroup.Logs).config[SemanticsProperties.ToggleableState])
+            groupSwitch(AgentGroup.Logs).config[SemanticsActions.OnClick].action?.invoke()
+            assertEquals(listOf(AgentGroup.Logs to false), calls, "all on: the group switch turns them off")
+        }
+        calls.clear()
+        val some = on.copy(agent = on.agent.withSwitch(AgentSwitch.BugReports, false))
+        scene({ SettingsUiState(settings = some, agent = listening) }, actions) {
+            tab("Phone")
+            assertTrue(shown("1 of 2 on"))
+            assertEquals(ToggleableState.Indeterminate, groupSwitch(AgentGroup.Logs).config[SemanticsProperties.ToggleableState])
+            assertEquals(ToggleableState.Off, toolSwitch(AgentSwitch.BugReports).config[SemanticsProperties.ToggleableState])
+            groupSwitch(AgentGroup.Logs).config[SemanticsActions.OnClick].action?.invoke()
+            assertEquals(listOf(AgentGroup.Logs to true), calls, "mixed: the group switch turns them all on")
         }
     }
 

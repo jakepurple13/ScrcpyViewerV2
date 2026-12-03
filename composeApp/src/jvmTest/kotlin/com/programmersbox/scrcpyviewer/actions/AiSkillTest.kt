@@ -31,7 +31,7 @@ class AiSkillTest {
         assertTrue(rendered.startsWith("---\nname: scrcpy-vwr-actions\n"))
         val frontmatter = rendered.substringAfter("---\n").substringBefore("\n---\n")
         assertTrue(frontmatter.lines().any { it.startsWith("description: ") })
-        assertTrue("scrcpy-vwr-skill-version: 2" in frontmatter)
+        assertTrue("scrcpy-vwr-skill-version: 3" in frontmatter)
         assertTrue("network" in frontmatter.lines().first { it.startsWith("description: ") })
     }
 

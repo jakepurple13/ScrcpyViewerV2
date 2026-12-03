@@ -17,6 +17,7 @@ import com.programmersbox.scrcpyviewer.logcat.parsePs
 import com.programmersbox.scrcpyviewer.logcat.parseThreadtime
 import com.programmersbox.scrcpyviewer.logcat.sinceFormat
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.transform
@@ -105,7 +106,8 @@ internal fun AgentToolsImpl.logTools(reg: AgentToolsImpl.Registrar) {
     reg.tool(
         "logcat_wait_for",
         "Waits for the first new logcat line that matches filter (the Logcat tab's search), up to timeout_ms " +
-            "(max 120000). A timeout is a normal result (timedOut true), not an error.",
+            "(max 120000). A timeout is a normal result (timedOut true), not an error. Package names are read once " +
+            "when the wait starts, so a line from an app started later has no package (package: can't match it).",
         schema(
             AgentToolsImpl.SERIAL to serialProp,
             "filter" to str("Logcat search: words, package:, tag:, level:, message:, is:crash."),
@@ -123,9 +125,11 @@ internal fun AgentToolsImpl.logTools(reg: AgentToolsImpl.Registrar) {
         val splitter = LineSplitter()
         var seq = 0L
         val hit = withTimeoutOrNull(timeout) {
+            // `-T 1` starts with the newest line already in the log; only the lines after it are new.
             phone.adb.stream(serial, "logcat -v threadtime -T 1")
                 .transform { chunk -> splitter.feed(chunk).forEach { emit(it) } }
                 .mapNotNull { parseThreadtime(it) }
+                .drop(1)
                 .firstOrNull { line ->
                     val process = ps[line.pid]
                     val now = System.currentTimeMillis()

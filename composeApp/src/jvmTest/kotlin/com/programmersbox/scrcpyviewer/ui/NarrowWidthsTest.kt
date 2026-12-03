@@ -1257,6 +1257,8 @@ class NarrowWidthsTest {
                 for (label in listOf("Add to an AI tool…", "Disconnect all", "Tools set up for 47321 need Update.")) {
                     d.assertPrimary(label, content, "AI at $window")
                 }
+                d.openAgentTab("Phone", content)
+                check(d, "All Logs and bug reports tools", content, "AI › Phone at $window")
                 d.openAgentTab("Network", content)
                 check(d, "Hide secrets from agents", content, "AI › Network at $window")
                 d.openAgentTab("Connection", content)

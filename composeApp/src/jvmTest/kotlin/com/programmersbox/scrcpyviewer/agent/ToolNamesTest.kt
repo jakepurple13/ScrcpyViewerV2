@@ -39,4 +39,17 @@ class ToolNamesTest {
         assertFalse(names.claim(Any(), "z"))
         assertTrue(names.claim(Any(), "x"))
     }
+
+    @Test
+    fun `the server instructions name every Phone tool and keep the adb line`() {
+        val text = AgentServer.INSTRUCTIONS
+        for (tool in listOf(
+            "logcat_query", "logcat_wait_for", "bugreport_start", "bugreport_status", "bugreport_summary", "ui_tree",
+            "list_apps", "app_info", "device_state", "list_actions",
+        )) {
+            assertTrue(tool in text, "instructions name $tool")
+        }
+        assertTrue("Use these tools rather than adb" in text)
+        assertTrue("No Phone tool changes the phone" in text)
+    }
 }

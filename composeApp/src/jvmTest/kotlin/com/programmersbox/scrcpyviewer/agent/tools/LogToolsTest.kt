@@ -157,6 +157,21 @@ class LogToolsTest {
     }
 
     @Test
+    fun waitSkipsTheLineLogcatReplays(): Unit = runBlocking {
+        // `-T 1` prints the newest line already in the log before any new one: an old match is not news.
+        val adb = FakeAgentAdb("ps" to ps)
+        adb.streams["logcat -v threadtime -T 1"] = flowOf(
+            "--------- beginning of main\n",
+            l("09:59:59.000", 1234, 'E', "B", "old boom") + "\n",
+            l("10:00:04.000", 1234, 'E', "B", "new boom") + "\n",
+        )
+        val h = harness(adb)
+        val client = h.connect(h.start(), "claude-code")
+        val r = client.call("logcat_wait_for", "serial" to "serial", "filter" to "boom").ok().obj
+        assertEquals("new boom", r["line"]!!.jsonObject["message"]!!.jsonPrimitive.content)
+    }
+
+    @Test
     fun waitTimesOut(): Unit = runBlocking {
         val adb = FakeAgentAdb("ps" to ps)
         adb.streams["logcat -v threadtime -T 1"] = flow { awaitCancellation() }
