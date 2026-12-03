@@ -1,6 +1,7 @@
 package com.programmersbox.scrcpyviewer.ui.devices
 
 import com.programmersbox.scrcpyviewer.remote.RemoteDevices
+import com.programmersbox.scrcpyviewer.remote.SetupProgress
 import com.programmersbox.scrcpyviewer.adb.isWifi
 import com.programmersbox.scrcpyviewer.adb.Device
 import com.programmersbox.scrcpyviewer.adb.AdbOutcome
@@ -131,21 +132,13 @@ class DevicesViewModel(
     /** Linked phones by hardware serial: true while remote access is on for them. */
     val remoteLinks: StateFlow<Map<String, Boolean>> get() = remote.linked
 
-    private val remoteBusy = MutableStateFlow<Set<String>>(emptySet())
+    /** Setups started this run, by hardware serial (see [RemoteDevices.progress]). */
+    val remoteSetups: StateFlow<Map<String, SetupProgress>> get() = remote.progress
 
-    /** Sets up remote access on the phone on cable [serial] (right-click; sub-PR 4's card replaces it). */
+    /** Sets up remote access on [serial], a phone on its cable or on Wireless Debugging (right-click, the card). */
     fun setUpRemote(serial: String) {
-        val device = state.value.devices.firstOrNull { it.serial == serial && !it.isTcp } ?: return
-        var started = false
-        remoteBusy.update { if (serial in it) it else { started = true; it + serial } }
-        if (!started) return
-        viewModelScope.launch {
-            try {
-                _notices.emit(WifiNotice(remote.setUp(device)))
-            } finally {
-                remoteBusy.update { it - serial }
-            }
-        }
+        val device = state.value.devices.firstOrNull { it.serial == serial && it.remote == null } ?: return
+        remote.start(device)
     }
 
     /** Turns remote access off for the phone of [link] (over its cable when it has one). */
@@ -160,6 +153,24 @@ class DevicesViewModel(
 
     /** Results of Wi-Fi actions, for the snackbar. */
     val notices: SharedFlow<WifiNotice> = _notices.asSharedFlow()
+
+    init {
+        // A setup that ends says so in the snackbar, whichever device is selected by then.
+        viewModelScope.launch {
+            var before = remote.progress.value
+            remote.progress.collect { now ->
+                now.forEach { (key, p) ->
+                    if (before[key] == p) return@forEach
+                    when (p) {
+                        is SetupProgress.Done -> _notices.emit(WifiNotice("Remote access is on for ${p.record.name}."))
+                        is SetupProgress.Failed -> _notices.emit(WifiNotice(p.message))
+                        is SetupProgress.Running -> Unit
+                    }
+                }
+                before = now
+            }
+        }
+    }
 
     private val _query = MutableStateFlow("")
 

@@ -60,11 +60,24 @@ class DevicesViewModelTest {
 
     private val telemetry = FakeTelemetry()
 
-    private fun vm(options: DeviceOptionsStore = this.options, wireless: WirelessAdb = this.wireless) =
+    private fun vm(
+        options: DeviceOptionsStore = this.options,
+        wireless: WirelessAdb = this.wireless,
+        remote: com.programmersbox.scrcpyviewer.remote.RemoteDevices = com.programmersbox.scrcpyviewer.remote.RemoteDevices.None,
+    ) =
         DevicesViewModel(
             DeviceSelection(devices, connected, scope), options, presets, MirrorRequests(mirrorRequests), wireless,
-            OpenMirrors { openMirrors }, settings, telemetry, com.programmersbox.scrcpyviewer.remote.RemoteDevices.None, scope,
+            OpenMirrors { openMirrors }, settings, telemetry, remote, scope,
         )
+
+    /** Remote access that records starts and lets the test drive progress. */
+    private class FakeRemote : com.programmersbox.scrcpyviewer.remote.RemoteDevices {
+        override val linked = MutableStateFlow<Map<String, Boolean>>(emptyMap())
+        override val progress = MutableStateFlow<Map<String, com.programmersbox.scrcpyviewer.remote.SetupProgress>>(emptyMap())
+        val started = mutableListOf<String>()
+        override fun start(device: Device) { started += device.serial }
+        override suspend fun turnOff(hardwareSerial: String, usb: Device?) = "off"
+    }
 
     private val pixel = device("R1", info = DeviceInfo("Pixel 8 Pro", "15", 35, "R1"))
     private val usbAbc = device("ABC")
@@ -545,5 +558,19 @@ class DevicesViewModelTest {
         vm.setAdvanced(false)
         assertFalse(vm.state.value.advanced)
         assertFalse(AppSettings(dir.resolve("settings.json")).settings.value.advancedDeviceOptions)
+    }
+
+    @Test
+    fun setupEndShowsSnackbar() {
+        val fake = FakeRemote()
+        devices.value = listOf(ready)
+        val vm = vm(remote = fake)
+        val seen = notices(vm)
+        vm.setUpRemote(ready.serial)
+        assertEquals(listOf(ready.serial), fake.started)
+        val step = com.programmersbox.scrcpyviewer.remote.SetupStep.Linking
+        fake.progress.value = mapOf("R1" to com.programmersbox.scrcpyviewer.remote.SetupProgress.Running(step, false))
+        fake.progress.value = mapOf("R1" to com.programmersbox.scrcpyviewer.remote.SetupProgress.Failed(step, "The companion app didn't answer."))
+        assertEquals(listOf("The companion app didn't answer."), seen.map { it.text })
     }
 }

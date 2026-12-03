@@ -1,26 +1,26 @@
 package com.programmersbox.scrcpyviewer.remote
 
-import com.programmersbox.scrcpyviewer.adb.AdbClient
 import com.programmersbox.scrcpyviewer.adb.Device
-import com.programmersbox.scrcpyviewer.adb.DeviceState
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 /** What the Devices screen asks of remote access: which phones are linked, setting one up, turning it off. */
 interface RemoteDevices {
     /** Linked devices by hardware serial: true while remote access is on for them. */
     val linked: StateFlow<Map<String, Boolean>>
 
-    /** Sets up remote access on [usb], a phone on its cable; the snackbar text. */
-    suspend fun setUp(usb: Device): String
+    /** Each setup started this run, by the device's hardware serial: kept after it ends, so the card can show it. */
+    val progress: StateFlow<Map<String, SetupProgress>>
+
+    /** Sets up remote access on [device] (on its cable or Wireless Debugging); nothing while it is already running. */
+    fun start(device: Device)
 
     /**
      * Turns remote access off for the phone with [hardwareSerial]: over its cable when [usb] is given, else over its
@@ -31,46 +31,42 @@ interface RemoteDevices {
     /** No remote access (tests). */
     object None : RemoteDevices {
         override val linked: StateFlow<Map<String, Boolean>> = MutableStateFlow(emptyMap())
-        override suspend fun setUp(usb: Device): String = "Remote access isn't available."
+        override val progress: StateFlow<Map<String, SetupProgress>> = MutableStateFlow(emptyMap())
+        override fun start(device: Device) = Unit
         override suspend fun turnOff(hardwareSerial: String, usb: Device?): String = "Remote access isn't available."
     }
 }
 
-/**
- * [RemoteDevices] for the app. Setting up runs `adb tcpip 5555` (adbd then listens on every interface until the
- * phone restarts, spec 4), waits for the cable entry to come back, and links over the setup socket. Sub-PR 4's
- * companion card replaces the right-click entry point with the three-step setup.
- */
+/** The key [RemoteDevices.progress] keeps a device's setup under: its hardware serial, as remote access stores it. */
+fun Device.setupKey(): String = info?.serialNo ?: serial
+
+/** [RemoteDevices] for the app: setup runs [RemoteSetupFlow] in [scope], so it outlives the screen that started it. */
 class RemoteAccess(
-    private val adb: AdbClient,
     private val store: RemoteDeviceStore,
     private val setup: RemoteSetupClient,
     private val bridge: RemoteBridge,
-    private val devices: StateFlow<List<Device>>,
-    scope: CoroutineScope,
+    private val flow: RemoteSetupFlow,
+    private val scope: CoroutineScope,
 ) : RemoteDevices {
     override val linked: StateFlow<Map<String, Boolean>> = store.devices
         .map { list -> list.associate { it.hardwareSerial to it.enabled } }
         .stateIn(scope, SharingStarted.Eagerly, store.devices.value.associate { it.hardwareSerial to it.enabled })
 
-    override suspend fun setUp(usb: Device): String {
-        val name = usb.info?.model ?: usb.model ?: usb.serial
-        val tcpip = adb.execWithTimeout(15_000, "-s", usb.serial, "tcpip", "5555")
-        if (tcpip == null || tcpip.exitCode != 0) {
-            return "Couldn't turn on remote debugging on $name: ${tcpip?.let { it.stderr.ifBlank { it.stdout }.trim() } ?: "adb didn't answer"}"
+    private val _progress = MutableStateFlow<Map<String, SetupProgress>>(emptyMap())
+    override val progress: StateFlow<Map<String, SetupProgress>> = _progress.asStateFlow()
+
+    override fun start(device: Device) {
+        val key = device.setupKey()
+        var started = false
+        _progress.update {
+            if (it[key] is SetupProgress.Running) it
+            else {
+                started = true
+                it + (key to SetupProgress.Running(SetupStep.RemoteDebugging, device.isTcp))
+            }
         }
-        // adbd restarts in network mode: the cable entry drops and comes back as a new transport. Until it does, the
-        // old entry may still be listed, and adb commands against it fail.
-        delay(1_000)
-        fun back(d: Device) = d.serial == usb.serial && d.state == DeviceState.Device &&
-            (usb.transportId == null || d.transportId != usb.transportId)
-        val back = withTimeoutOrNull(20.seconds) {
-            devices.first { list -> list.any(::back) }.first(::back)
-        } ?: return "$name didn't come back on its cable. Plug it in again, then try again."
-        return when (val result = setup.link(back)) {
-            is SetupResult.Linked -> "Remote access is on for $name."
-            is SetupResult.Failed -> result.message
-        }
+        if (!started) return
+        scope.launch { flow.run(device).collect { p -> _progress.update { it + (key to p) } } }
     }
 
     override suspend fun turnOff(hardwareSerial: String, usb: Device?): String {
