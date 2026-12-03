@@ -1,13 +1,21 @@
 package com.programmersbox.scrcpyviewer.agent.tools
 
+import androidx.compose.ui.graphics.ImageBitmap
 import com.programmersbox.scrcpyviewer.actions.CustomAction
 import com.programmersbox.scrcpyviewer.adb.AdbClient
 import com.programmersbox.scrcpyviewer.adb.Device
 import com.programmersbox.scrcpyviewer.adb.DeviceState
 import com.programmersbox.scrcpyviewer.agent.BadArgs
 import com.programmersbox.scrcpyviewer.bugreport.BugReportJobs
+import com.programmersbox.scrcpyviewer.database.DeviceDatabases
+import com.programmersbox.scrcpyviewer.database.RootProbe
+import com.programmersbox.scrcpyviewer.files.adbErrorLine
+import com.programmersbox.scrcpyviewer.files.pullArgs
+import com.programmersbox.scrcpyviewer.media.RecordResult
+import com.programmersbox.scrcpyviewer.scrcpy.RecordingInfo
 import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatItem
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import java.nio.file.Path
 
 /** The adb shell the phone tools run through: a seam so tests answer commands without a phone. */
@@ -15,12 +23,25 @@ interface AgentAdb {
     suspend fun shell(serial: String, cmd: String): String
 
     fun stream(serial: String, cmd: String): Flow<String>
+
+    /** `exec:<cmd>`: the output byte for byte (a PNG from `screencap -p`, a file read with `cat`). */
+    suspend fun execOut(serial: String, cmd: String): ByteArray
+
+    /** `adb pull [source] [target]`: null on success, else adb's error line. */
+    suspend fun pull(serial: String, source: String, target: Path): String?
 }
 
 class AdbAgentAdb(private val client: AdbClient) : AgentAdb {
     override suspend fun shell(serial: String, cmd: String): String = client.shell(serial, cmd)
 
     override fun stream(serial: String, cmd: String): Flow<String> = client.shellStream(serial, cmd)
+
+    override suspend fun execOut(serial: String, cmd: String): ByteArray = client.execOut(serial, cmd)
+
+    override suspend fun pull(serial: String, source: String, target: Path): String? {
+        val result = client.exec(*pullArgs(serial, source, target).toTypedArray())
+        return if (result.exitCode == 0) null else adbErrorLine(result)
+    }
 }
 
 /** The lines of a phone's open mirror logcat; null when it has no mirror logcat with lines. */
@@ -37,9 +58,17 @@ class PhoneDeps(
     val cacheDir: () -> Path,
     val actions: () -> List<CustomAction>,
     val logcat: LogcatBuffers,
+    /** The mirror windows: screenshots of the shown frame and screen recording. */
+    val mirror: AgentMirror = NoMirror,
+    /** `Settings.captureDir`: where recordings go. */
+    val captureDir: () -> Path = { Path.of("") },
+    /** `~/Downloads/Scrcpy Vwr/agent`: the only place files the agent pulls land. */
+    val agentDownloads: () -> Path = { Path.of("") },
+    val databases: (serial: String) -> DeviceDatabases = { throw IllegalStateException(UNAVAILABLE) },
+    val rootProbe: (serial: String) -> RootProbe = { throw IllegalStateException(UNAVAILABLE) },
 ) {
     companion object {
-        private const val UNAVAILABLE = "Phone tools aren't available"
+        internal const val UNAVAILABLE = "Phone tools aren't available"
 
         /** No phone tools available: adb refuses, nothing is attached. */
         val None = PhoneDeps(
@@ -47,6 +76,10 @@ class PhoneDeps(
                 override suspend fun shell(serial: String, cmd: String): String = throw IllegalStateException(UNAVAILABLE)
 
                 override fun stream(serial: String, cmd: String): Flow<String> = throw IllegalStateException(UNAVAILABLE)
+
+                override suspend fun execOut(serial: String, cmd: String): ByteArray = throw IllegalStateException(UNAVAILABLE)
+
+                override suspend fun pull(serial: String, source: String, target: Path): String? = throw IllegalStateException(UNAVAILABLE)
             },
             devices = { emptyList() },
             bugReports = null,
@@ -82,4 +115,21 @@ fun resolvePhoneSerial(arg: String?, windows: Set<String>, devices: List<Device>
         throw BadArgs("$serial is $state. Ask the user to unlock it and allow USB debugging.")
     }
     return serial
+}
+
+/** No mirror windows: nothing is open, nothing records. */
+internal object NoMirror : AgentMirror {
+    override fun isOpen(serial: String) = false
+
+    override fun latestFrame(serial: String): ImageBitmap? = null
+
+    override fun recording(serial: String): RecordingInfo? = null
+
+    override fun startRecording(serial: String, file: Path) = throw IllegalStateException(PhoneDeps.UNAVAILABLE)
+
+    override fun stopRecording(serial: String) = Unit
+
+    override fun results(serial: String): Flow<RecordResult> = emptyFlow()
+
+    override fun model(serial: String): String? = null
 }

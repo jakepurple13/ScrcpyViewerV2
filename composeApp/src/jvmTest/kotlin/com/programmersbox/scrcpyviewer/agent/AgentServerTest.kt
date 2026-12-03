@@ -52,12 +52,15 @@ class AgentServerTest {
     private val activity = AgentActivity()
     private val toolStarted = CompletableDeferred<Unit>()
     private val hanging = MutableStateFlow(0)
+    private val transports = HashMap<Client, StreamableHttpClientTransport>()
+    private val closeHookRuns = MutableStateFlow(0)
     private val cleanup = mutableListOf<suspend () -> Unit>()
 
     /** The stub ping tool, plus a `hang` tool that never returns, for the pending-call test. */
     private val tools = object : AgentTools {
         override fun register(server: Server, session: AgentSessionContext) {
             PingTools.register(server, session)
+            session.onClose { closeHookRuns.update { it + 1 } }
             server.addTool(name = "hang", description = "Never returns") {
                 toolStarted.complete(Unit)
                 hanging.update { it + 1 }
@@ -143,6 +146,7 @@ class AgentServerTest {
         }
         cleanup += { runCatching { client.close() }; http.close() }
         client.connect(transport)
+        transports[client] = transport
         return client
     }
 
@@ -175,6 +179,19 @@ class AgentServerTest {
         val sessions = withTimeout(10_000) { server.sessions.first { s -> s.any { it.lastCallAt != null } } }
         assertEquals("Claude Code", sessions.single().toolName)
         assertTrue(activity.events.value.none { it.refused })
+    }
+
+    @Test
+    fun sessionCloseRunsTheHooks(): Unit = runBlocking {
+        val (server, _) = startServer()
+        val client = connectClient(listeningPort(server.state))
+        client.callTool("ping", emptyMap())
+        assertEquals(0, closeHookRuns.value)
+        transports.getValue(client).terminateSession()
+        withTimeout(10_000) { closeHookRuns.first { it >= 1 } }
+        server.stop()
+        delay(200)
+        assertEquals(1, closeHookRuns.value, "the hook runs once, however the session ends")
     }
 
     @Test

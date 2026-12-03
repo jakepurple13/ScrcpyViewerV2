@@ -16,6 +16,7 @@ import com.programmersbox.scrcpyviewer.ui.mirror.network.CaptureRegistry
 import com.programmersbox.scrcpyviewer.ui.mirror.network.NetworkController
 import io.modelcontextprotocol.kotlin.sdk.server.Server
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
+import io.modelcontextprotocol.kotlin.sdk.types.ImageContent
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
 import io.modelcontextprotocol.kotlin.sdk.types.ToolAnnotations
 import io.modelcontextprotocol.kotlin.sdk.types.ToolSchema
@@ -45,6 +46,7 @@ import java.nio.file.Path
 import java.nio.file.Paths
 import java.time.Instant
 import java.time.LocalDateTime
+import java.util.Base64
 import java.time.format.DateTimeFormatter
 
 /** What a control tool reports: what happened in words, and the capture's status after it. */
@@ -72,6 +74,19 @@ internal class BadArgs(message: String) : Exception(message)
  * captures". A tool is the session's MCP client name ([AgentSessionContext.toolName]); sessions of one tool share its
  * watch list per device. Every call lands in the activity list with a short summary (never a header value or body).
  */
+/** What the agent receives for [this] reply. */
+internal fun AgentToolsImpl.Reply.toCallToolResult(): CallToolResult = when (this) {
+    is AgentToolsImpl.Reply.Ok -> CallToolResult(content = listOf(TextContent(text = text)))
+    is AgentToolsImpl.Reply.Error -> CallToolResult(content = listOf(TextContent(text = message)), isError = true)
+    is AgentToolsImpl.Reply.Refused -> CallToolResult(content = listOf(TextContent(text = message)), isError = true)
+    is AgentToolsImpl.Reply.Image -> CallToolResult(
+        content = listOfNotNull(
+            ImageContent(Base64.getEncoder().encodeToString(bytes), mime),
+            caption?.let { TextContent(text = it) },
+        ),
+    )
+}
+
 class AgentToolsImpl(
     private val captures: AgentCaptures,
     private val gate: PermissionGate,
@@ -105,6 +120,9 @@ class AgentToolsImpl(
         class Ok(val text: String, override val summary: String) : Reply
 
         class Error(val message: String, override val summary: String) : Reply
+
+        /** A picture: [bytes] of [mime], then [caption] as text when given (what was cut or scaled). */
+        class Image(val bytes: ByteArray, val mime: String, override val summary: String, val caption: String? = null) : Reply
 
         class Refused(val message: String) : Reply {
             override val summary: String get() = "Refused: ${message.substringBefore('.').take(SUMMARY_CHARS)}"
@@ -222,12 +240,8 @@ class AgentToolsImpl(
                 }
                 session.record(name, reply.summary, refused = reply is Reply.Refused)
                 // The mirror window's banner: this tool read or controlled the device just now.
-                if (reply is Reply.Ok) call.device?.let { registry.controller(it)?.noteAgentCall(call.tool, ACTION_WORDS[name] ?: name) }
-                when (reply) {
-                    is Reply.Ok -> CallToolResult(content = listOf(TextContent(text = reply.text)))
-                    is Reply.Error -> CallToolResult(content = listOf(TextContent(text = reply.message)), isError = true)
-                    is Reply.Refused -> CallToolResult(content = listOf(TextContent(text = reply.message)), isError = true)
-                }
+                if (reply is Reply.Ok || reply is Reply.Image) call.device?.let { registry.controller(it)?.noteAgentCall(call.tool, ACTION_WORDS[name] ?: name) }
+                reply.toCallToolResult()
             }
         }
 

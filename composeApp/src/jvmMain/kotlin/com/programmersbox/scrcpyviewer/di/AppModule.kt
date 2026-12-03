@@ -18,6 +18,7 @@ import com.programmersbox.scrcpyviewer.agent.AgentTools
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl
 import com.programmersbox.scrcpyviewer.agent.tools.AdbAgentAdb
 import com.programmersbox.scrcpyviewer.agent.tools.LogcatBufferRegistry
+import com.programmersbox.scrcpyviewer.agent.tools.MirrorControllerAgentMirror
 import com.programmersbox.scrcpyviewer.agent.tools.PhoneDeps
 import com.programmersbox.scrcpyviewer.agent.PermissionGate
 import com.programmersbox.scrcpyviewer.adb.DeviceTracker
@@ -89,6 +90,9 @@ import org.koin.plugin.module.dsl.startKoin
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.HttpTimeout
+import com.programmersbox.scrcpyviewer.adb.ShellRunner
+import com.programmersbox.scrcpyviewer.database.DeviceDatabases
+import com.programmersbox.scrcpyviewer.database.RootProbe
 import java.nio.file.Path
 import java.nio.file.Paths
 
@@ -436,6 +440,7 @@ class AgentModule {
         actions: ActionStore,
         dataDir: DataDir,
         logcat: LogcatBufferRegistry,
+        mirrors: Lazy<MirrorController>,
     ): AgentTools = AgentToolsImpl(
         captures, gate, registry, { settings.settings.value.agent }, APP_VERSION,
         phone = PhoneDeps(
@@ -446,6 +451,11 @@ class AgentModule {
             cacheDir = { dataDir.path.resolve("agent-cache") },
             actions = { actions.actions.value },
             logcat = logcat,
+            mirror = MirrorControllerAgentMirror(mirrors.value),
+            captureDir = { Path.of(settings.settings.value.captureDir) },
+            agentDownloads = { Path.of(System.getProperty("user.home"), "Downloads", "Scrcpy Vwr", "agent") },
+            databases = { serial -> DeviceDatabases(adb, ShellRunner(adb, serial), serial) },
+            rootProbe = { serial -> RootProbe(ShellRunner(adb, serial)) },
         ),
     )
 

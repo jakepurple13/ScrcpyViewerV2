@@ -96,6 +96,28 @@ class AgentSessionContext internal constructor(
 
     internal fun cancelCalls() = calls.toList().forEach { it.cancel() }
 
+    private val closeHooks = ArrayList<() -> Unit>()
+    private var closed = false
+
+    /**
+     * Runs [block] once when this agent's session ends (its transport closed or the server stopped). Added after it
+     * ended, it runs at once. A throwing block never stops the others.
+     */
+    fun onClose(block: () -> Unit) {
+        val now = synchronized(closeHooks) { if (closed) true else { closeHooks += block; false } }
+        if (now) runCatching(block)
+    }
+
+    /** Ends the session's work: runs the [onClose] hooks (once, whichever of the close paths comes first). */
+    internal fun runCloseHooks() {
+        val hooks = synchronized(closeHooks) {
+            if (closed) return
+            closed = true
+            closeHooks.toList().also { closeHooks.clear() }
+        }
+        hooks.forEach { runCatching(it) }
+    }
+
     /** Logs a call; [summary] must be short and never hold a secret or a body. */
     fun record(call: String, summary: String, refused: Boolean = false) =
         activity.record(ActivityEvent(clock(), toolName, call, summary, refused))
@@ -351,6 +373,7 @@ class AgentServer(
             session.onClose {
                 // A pending wait or Ask me prompt ends with its client; the prompt is withdrawn.
                 context.cancelCalls()
+                context.runCloseHooks()
                 toolNames.release(context)
                 servers -= server
                 _sessions.update { list -> list.filterNot { it.id == session.sessionId } }
@@ -358,6 +381,7 @@ class AgentServer(
         }
         server.onClose {
             context.cancelCalls()
+            context.runCloseHooks()
             toolNames.release(context)
             servers -= server
         }
