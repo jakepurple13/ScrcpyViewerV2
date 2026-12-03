@@ -2,6 +2,7 @@ package com.programmersbox.scrcpyviewer.state
 
 import com.programmersbox.scrcpyviewer.Os
 import com.programmersbox.scrcpyviewer.agent.AgentSettings
+import com.programmersbox.scrcpyviewer.traces.record.TraceRecordOptions
 import com.programmersbox.scrcpyviewer.ui.devices.info.DetailTab
 import com.programmersbox.scrcpyviewer.ui.theme.AppTheme
 import com.programmersbox.scrcpyviewer.ui.theme.CustomNeon
@@ -116,6 +117,8 @@ data class Settings(
      * pid left here (the app quit or the phone went away mid-trace) is stopped when that phone is next cleaned.
      */
     val tracePids: Map<String, Int> = emptyMap(),
+    /** The record dialog's choices when Record was last pressed: preset, sources, app, length, buffer. */
+    val lastTraceRecord: TraceRecordOptions? = null,
     /** The AI agent (MCP server) settings; defaults when absent from older files. */
     val agent: AgentSettings = AgentSettings(),
     /** Soft wrap for log lines: shared by the live Logcat tab, a bug report's Logcat and its Kernel log. */
