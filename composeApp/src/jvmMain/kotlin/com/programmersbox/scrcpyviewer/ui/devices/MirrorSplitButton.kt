@@ -35,6 +35,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.programmersbox.scrcpyviewer.ui.common.collapseSpring
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import com.programmersbox.scrcpyviewer.ui.theme.Button
 
@@ -74,7 +75,7 @@ internal fun MirrorSplitButton(
         AnimatedVisibility(
             visible = both,
             enter = expandHorizontally(if (motion) layoutSpring() else snap()) + fadeIn(if (motion) tween(150) else snap()),
-            exit = shrinkHorizontally(if (motion) layoutSpring() else snap()) + fadeOut(if (motion) tween(150) else snap()),
+            exit = shrinkHorizontally(if (motion) collapseSpring() else snap()) + fadeOut(if (motion) tween(150) else snap()),
             modifier = if (height != null) Modifier.fillMaxHeight() else Modifier,
             label = "mirror arrow",
         ) {

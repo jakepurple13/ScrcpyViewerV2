@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.programmersbox.scrcpyviewer.ui.common.collapseSpring
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import com.programmersbox.scrcpyviewer.ui.theme.styledCorner
 
@@ -66,7 +67,7 @@ internal fun LinkChip(link: LinkedDevice, switching: Boolean, motion: Boolean, m
         AnimatedVisibility(
             visible = both,
             enter = expandHorizontally(if (motion) layoutSpring() else snap(), expandFrom = Alignment.Start) + fadeIn,
-            exit = shrinkHorizontally(if (motion) layoutSpring() else snap(), shrinkTowards = Alignment.Start) + fadeOut,
+            exit = shrinkHorizontally(if (motion) collapseSpring() else snap(), shrinkTowards = Alignment.Start) + fadeOut,
             modifier = Modifier.semantics { contentDescription = description },
             label = "wifi badge",
         ) {

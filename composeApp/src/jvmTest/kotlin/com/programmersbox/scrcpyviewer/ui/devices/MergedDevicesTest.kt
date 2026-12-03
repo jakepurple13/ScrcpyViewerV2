@@ -289,6 +289,45 @@ class MergedDevicesTest {
         }
     }
 
+    private fun SceneDriver.detailTexts() =
+        all().filter { it.positionInRoot.x > 400f }.flatMap { n -> n.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } }
+
+    @Test
+    fun `the simple view says Connected · USB + Wi-Fi with both serials`() = onEdt {
+        detail({ listOf(usb, wifi) }).use {
+            val texts = detailTexts()
+            assertTrue("Connected · USB + Wi-Fi" in texts && "R5CX12GDWPZ" in texts && "192.168.1.42:5555" in texts, "$texts")
+        }
+        detail({ listOf(usb) }).use {
+            val texts = detailTexts()
+            assertTrue("Connected · USB" in texts && "R5CX12GDWPZ" in texts, "$texts")
+            assertFalse(texts.any { "192.168" in it }, "$texts")
+        }
+    }
+
+    /** The Wi-Fi fact's width each frame after Wi-Fi leaves a phone on both links. */
+    private fun wifiFactWidths(motion: Boolean): List<Float> {
+        var devices by mutableStateOf(listOf(usb, wifi))
+        return detail({ devices }, motion = motion).use {
+            devices = listOf(usb)
+            (1..40).map {
+                frame()
+                described("Wi-Fi link").filter { it.positionInRoot.x > 400f }.maxOfOrNull { it.boundsInRoot.width } ?: 0f
+            }
+        }
+    }
+
+    @Test
+    fun `the wifi fact leaves when wifi disconnects`() = onEdt {
+        val widths = wifiFactWidths(motion = true)
+        val start = widths.first()
+        assertTrue(start > 10f, "$widths")
+        assertTrue(widths.any { it > 0.5f && it < start - 0.5f }, "shrinks over several frames: $widths")
+        assertEquals(0f, widths.last(), 0.5f, "gone: $widths")
+        val snapped = wifiFactWidths(motion = false)
+        assertEquals(0f, snapped[1], 0.5f, "gone at once without motion: $snapped")
+    }
+
     /** The Wi-Fi badge's width each frame after Wi-Fi joins a USB phone. */
     private fun badgeWidths(motion: Boolean): List<Float> {
         var devices by mutableStateOf(listOf(usb))

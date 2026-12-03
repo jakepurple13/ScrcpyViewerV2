@@ -33,6 +33,13 @@ fun <T> layoutSpring(): FiniteAnimationSpec<T> =
     spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow)
 
 /**
+ * [layoutSpring] without its overshoot, for sizes that shrink to nothing (a `shrinkHorizontally` exit): the layout
+ * spring would carry them below zero, which a layout cannot take.
+ */
+fun <T> collapseSpring(): FiniteAnimationSpec<T> =
+    spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+
+/**
  * 1 when [on], else 0: gliding there with [layoutSpring] when [glide], else the target itself in the same frame (an
  * animation's snap lands a frame later, so parts of a screen would arrive one after another). Without [glide] no
  * animation is composed.
