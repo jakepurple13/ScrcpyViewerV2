@@ -65,10 +65,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -366,18 +366,22 @@ private fun ExportMenu(
 
 /**
  * The row's share icon: 0.6 alpha, 1 while its [row] (or the icon itself) is hovered or focused (150 ms; at once
- * without [motion]). The target shows in semantics as the state "emphasized" or "dimmed".
+ * without [motion]). Its test tag says the target (`share-<ext>-emphasized` or `-dimmed`); a tag, unlike a state description, isn't read out.
  */
 @Composable
 private fun ShareIcon(format: ExportFormat, motion: Boolean, row: MutableInteractionSource, onShare: (ExportFormat) -> Unit) {
     val own = remember { MutableInteractionSource() }
-    val active = row.collectIsHoveredAsState().value || row.collectIsFocusedAsState().value ||
-        own.collectIsHoveredAsState().value || own.collectIsFocusedAsState().value
+    // All four are read first: `||` would skip the later composable calls once one is true.
+    val rowHovered by row.collectIsHoveredAsState()
+    val rowFocused by row.collectIsFocusedAsState()
+    val ownHovered by own.collectIsHoveredAsState()
+    val ownFocused by own.collectIsFocusedAsState()
+    val active = rowHovered || rowFocused || ownHovered || ownFocused
     val alpha by animateFloatAsState(if (active) 1f else 0.6f, if (motion) tween(150) else snap())
     IconButton(onClick = { onShare(format) }, Modifier.size(32.dp).hoverable(own), interactionSource = own) {
         Icon(
             Icons.Filled.Share, "Share .${format.extension}",
-            Modifier.size(18.dp).semantics { stateDescription = if (active) "emphasized" else "dimmed" }
+            Modifier.size(18.dp).testTag("share-${format.extension}-${if (active) "emphasized" else "dimmed"}")
                 .graphicsLayer { this.alpha = alpha },
         )
     }

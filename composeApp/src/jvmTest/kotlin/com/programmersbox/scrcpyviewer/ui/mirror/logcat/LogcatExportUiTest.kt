@@ -7,6 +7,10 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
@@ -350,6 +354,11 @@ class LogcatExportUiTest {
         }
     }
 
+    private fun SceneDriver.shareState(ext: String): String? = nodes()
+        .mapNotNull { it.config.getOrNull(SemanticsProperties.TestTag) }
+        .firstOrNull { it.startsWith("share-$ext-") }
+        ?.substringAfterLast('-')
+
     @Test
     fun `hovering the row text emphasizes its share icon`() = onEdt {
         feed(3)
@@ -357,14 +366,31 @@ class LogcatExportUiTest {
         withScene {
             click(checkNotNull(described("Export logs")))
             frames(5)
-            fun state() = checkNotNull(described("Share .txt")).config.getOrNull(SemanticsProperties.StateDescription)
-            assertEquals("dimmed", state())
+            assertEquals("dimmed", shareState("txt"))
             scene.sendPointerEvent(PointerEventType.Move, checkNotNull(text("Plain text (.txt)")).boundsInRoot.center, type = PointerType.Mouse)
             frames(5)
-            assertEquals("emphasized", state(), "row text hovered")
+            assertEquals("emphasized", shareState("txt"), "row text hovered")
             scene.sendPointerEvent(PointerEventType.Move, checkNotNull(text("Android Studio (.logcat)")).boundsInRoot.center, type = PointerType.Mouse)
             frames(5)
-            assertEquals("dimmed", state(), "other row hovered")
+            assertEquals("dimmed", shareState("txt"), "other row hovered")
+            assertEquals("emphasized", shareState("logcat"))
+        }
+    }
+
+    @Test
+    fun `keyboard focus on a row emphasizes its share icon`() = onEdt {
+        feed(3)
+        sharer = RecordingSharer()
+        withScene {
+            click(checkNotNull(described("Export logs")))
+            frames(5)
+            assertEquals("dimmed", shareState("logcat"))
+            assertEquals("dimmed", shareState("txt"))
+            scene.sendKeyEvent(KeyEvent(Key.Tab, KeyEventType.KeyDown))
+            scene.sendKeyEvent(KeyEvent(Key.Tab, KeyEventType.KeyUp))
+            frames(5)
+            val states = listOf(shareState("logcat"), shareState("txt"))
+            assertEquals(1, states.count { it == "emphasized" }, "the focused row's icon only: $states")
         }
     }
 }
