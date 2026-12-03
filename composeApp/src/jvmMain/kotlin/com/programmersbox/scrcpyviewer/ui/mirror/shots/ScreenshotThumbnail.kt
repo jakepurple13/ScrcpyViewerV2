@@ -43,6 +43,10 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Gif
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Share
+import com.programmersbox.scrcpyviewer.ui.common.mimeFor
+import com.programmersbox.scrcpyviewer.ui.common.rememberShareAnchor
+import com.programmersbox.scrcpyviewer.ui.common.rememberShareLauncher
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -210,6 +214,8 @@ fun ScreenshotThumbnail(
     onExportGif: (Shot) -> Unit = {},
     /** Where a recording's Export GIF button is on screen (its window grows from it). */
     gifButton: ScreenBoundsRef? = null,
+    /** Sharing failed (the sheet could not open): the window shows the message. */
+    onShareFailed: (String) -> Unit = {},
 ) {
     val shot by state.shown.collectAsState()
     // The card keeps showing the last screenshot while it leaves. A plain holder.
@@ -236,7 +242,7 @@ fun ScreenshotThumbnail(
         val current = shot ?: last[0] ?: return@AnimatedVisibility
         ThumbnailCard(
             state, current, motion, onCopy, onReveal, onOpen, dragStarter, onOsDrag, onEdit, editButton, card,
-            onExportGif, gifButton,
+            onExportGif, gifButton, onShareFailed,
         )
     }
 }
@@ -257,6 +263,7 @@ private fun ThumbnailCard(
     card: ScreenBoundsRef?,
     onExportGif: (Shot) -> Unit,
     gifButton: ScreenBoundsRef?,
+    onShareFailed: (String) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
@@ -264,6 +271,8 @@ private fun ThumbnailCard(
     val editingId by state.editingShotId.collectAsState()
     val gifIds by state.gifShotIds.collectAsState()
     val currentShot by rememberUpdatedState(shot)
+    val launcher = rememberShareLauncher(onShareFailed)
+    val shareAnchor = rememberShareAnchor()
     val hold = remember(state) { HoverHold(state) }
     // A card that leaves with the pointer on it gets no Exit: it must not hold the next one.
     DisposableEffect(hold) { onDispose(hold::clear) }
@@ -375,6 +384,20 @@ private fun ThumbnailCard(
                                 Icon(Icons.Filled.Gif, contentDescription = "Export GIF", Modifier.size(22.dp))
                             }
                         }
+                        if (launcher.supported) Tip("Share") {
+                            IconButton(
+                                modifier = Modifier.size(ACTION_SIZE).then(shareAnchor.modifier),
+                                enabled = !launcher.busy,
+                                onClick = {
+                                    state.touch()
+                                    launcher.share(shareAnchor) {
+                                        file(currentShot.file.toString(), mimeFor(currentShot.file))
+                                    }
+                                },
+                            ) {
+                                Icon(Icons.Filled.Share, contentDescription = "Share", Modifier.size(20.dp))
+                            }
+                        }
                         Tip("Show in folder") {
                             IconButton(modifier = Modifier.size(ACTION_SIZE), onClick = {
                                 state.touch()
@@ -400,6 +423,20 @@ private fun ThumbnailCard(
                                     Icon(Icons.Filled.ContentCopy, contentDescription = "Copy", Modifier.size(20.dp))
                                 }
                             }
+                        }
+                    }
+                    if (launcher.supported) Tip("Share") {
+                        IconButton(
+                            modifier = Modifier.size(ACTION_SIZE).then(shareAnchor.modifier),
+                            enabled = !launcher.busy,
+                            onClick = {
+                                state.touch()
+                                launcher.share(shareAnchor) {
+                                    file(currentShot.file.toString(), mimeFor(currentShot.file))
+                                }
+                            },
+                        ) {
+                            Icon(Icons.Filled.Share, contentDescription = "Share", Modifier.size(20.dp))
                         }
                     }
                     Tip("Edit") {
