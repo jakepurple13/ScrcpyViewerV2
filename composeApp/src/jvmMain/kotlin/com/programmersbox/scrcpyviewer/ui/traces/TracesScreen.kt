@@ -110,6 +110,9 @@ private val Groups = listOf(
 internal fun deletedMessage(entry: TraceEntry): String =
     if (entry.group == TraceGroup.Opened) "Removed ${entry.name} from the list" else "Deleted ${entry.name}"
 
+/** The snackbar when a deleted trace's file couldn't go to the trash (it is kept). */
+internal fun trashFailedMessage(entry: TraceEntry): String = "Couldn't move ${entry.name} to the trash"
+
 /** Whether [entry] matches the search [query]: its name, its detail line, its report or its file name. */
 internal fun TraceEntry.matches(query: String): Boolean {
     val q = query.trim()
@@ -289,8 +292,9 @@ private class ScreenActions(val state: TracesState, val perfetto: PerfettoLaunch
      */
     fun delete(entry: TraceEntry, visible: List<TraceKey>) {
         state.delete(entry.key, visible)
+        val failed = { trashFailed(entry) }
         if (snackbar == null) {
-            state.commitDelete(entry.key)
+            state.commitDelete(entry.key, failed)
             return
         }
         // A delete still waiting on its Undo ends now (and is committed); any other snackbar is left alone.
@@ -300,9 +304,14 @@ private class ScreenActions(val state: TracesState, val perfetto: PerfettoLaunch
             try {
                 result = snackbar.showSnackbar(deletedMessage(entry), actionLabel = "Undo", duration = SnackbarDuration.Long)
             } finally {
-                if (result == SnackbarResult.ActionPerformed) state.undoDelete(entry) else state.commitDelete(entry.key)
+                if (result == SnackbarResult.ActionPerformed) state.undoDelete(entry) else state.commitDelete(entry.key, failed)
             }
         }
+    }
+
+    /** The file couldn't go to the trash: it is kept and its row is back; say so. */
+    private fun trashFailed(entry: TraceEntry) {
+        state.scope.launch { snackbar?.showSnackbar(trashFailedMessage(entry)) }
     }
 }
 

@@ -3,7 +3,8 @@ package com.programmersbox.scrcpyviewer.ui.traces
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -43,7 +44,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -83,6 +86,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.nio.file.Files
+import kotlin.math.roundToInt
 
 /** The viewer's tabs, in order. More come in sub-PR 3. */
 enum class TraceTab(val label: String) { Overview("Overview"), Timeline("Timeline"), Info("Trace info") }
@@ -208,9 +212,63 @@ private fun ViewerHeader(
                     Text(header.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(header.meta, style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
-                // The buttons drop or regain their labels at one width: the bar's width glides there.
-                PriorityBar(items, if (reduce) Modifier else Modifier.animateContentSize(layoutSpring()))
+                // The buttons drop or regain their labels at one width: only then does the bar's width glide; a
+                // window drag otherwise moves it in the same frame.
+                PriorityBar(items, Modifier.glideWidthOnFlip(labels, enabled = !reduce))
                 TraceMenu(menu)
+            }
+        }
+    }
+}
+
+/**
+ * The width this lays out at: the content's own, in the same frame, except after [flip] changes (the header's labels
+ * on or off), when it glides there with [layoutSpring] from the width shown before. Content wider than the width shown
+ * mid-glide is clipped. A width change during a glide re-aims it. Instant without [enabled] (reduced motion).
+ */
+@Composable
+private fun Modifier.glideWidthOnFlip(flip: Any, enabled: Boolean): Modifier {
+    if (!enabled) return this
+    val scope = rememberCoroutineScope()
+    val glide = remember { WidthGlide() }
+    return clipToBounds().layout { measurable, constraints ->
+        val placeable = measurable.measure(constraints)
+        val width = glide.widthFor(placeable.width, flip, scope)
+        layout(width, placeable.height) { placeable.place(0, 0) }
+    }
+}
+
+/** [glideWidthOnFlip]'s width: its target, or on the way there after a flip. */
+private class WidthGlide {
+    private var shape: Any? = null
+    private var last: Int? = null
+    private var anim: Animatable<Float, AnimationVector1D>? = null
+
+    // Counted at once (not when the coroutine first runs), so the frame that starts a glide already shows it.
+    private var running = 0
+
+    fun widthFor(target: Int, flip: Any, scope: CoroutineScope): Int {
+        val flipped = shape != null && shape != flip
+        shape = flip
+        val shown = anim?.takeIf { running > 0 }?.value?.roundToInt() ?: last
+        last = target
+        val a = anim
+        if (flipped && shown != null && shown != target) {
+            animate(Animatable(shown.toFloat()).also { anim = it }, target, scope)
+        } else if (a != null && running > 0 && a.targetValue != target.toFloat()) {
+            animate(a, target, scope)
+        }
+        val now = anim?.takeIf { running > 0 }?.value?.roundToInt() ?: target
+        return now.coerceAtLeast(0)
+    }
+
+    private fun animate(a: Animatable<Float, AnimationVector1D>, target: Int, scope: CoroutineScope) {
+        running++
+        scope.launch {
+            try {
+                a.animateTo(target.toFloat(), layoutSpring())
+            } finally {
+                running--
             }
         }
     }

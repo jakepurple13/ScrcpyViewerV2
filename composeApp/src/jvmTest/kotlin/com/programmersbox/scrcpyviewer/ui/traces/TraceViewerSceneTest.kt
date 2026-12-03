@@ -379,6 +379,46 @@ class TraceViewerSceneTest {
         }
     }
 
+    /** Dragging the width without a label flip: the header buttons land in the same frame, no glide behind it. */
+    @Test
+    fun headerFollowsADragAtOnce() {
+        val box = androidx.compose.runtime.mutableStateOf(900)
+        scene(1000, reduce = false, boxWidth = box) {
+            frames(30)
+            for (w in listOf(860, 800, 740, 680, 640)) {
+                box.value = w
+                frame()
+                val now = (text(OpenInPerfettoText) + described(OpenInPerfettoText)).first().bounds()
+                frames(60)
+                val settled = (text(OpenInPerfettoText) + described(OpenInPerfettoText)).first().bounds()
+                assertEquals(settled.left, now.left, 0.5f, "$w: in place the same frame")
+                assertEquals(settled.width, now.width, 0.5f, "$w: its own width the same frame")
+            }
+        }
+    }
+
+    /** The labels drop at one width: the bar's width glides there (its buttons move strictly between, then settle). */
+    @Test
+    fun headerLabelFlipGlides() {
+        val box = androidx.compose.runtime.mutableStateOf(1000)
+        scene(1000, reduce = false, boxWidth = box) {
+            frames(30)
+            fun perfettoLeft() = (text(OpenInPerfettoText) + described(OpenInPerfettoText)).first().bounds().left
+            box.value = 560
+            frame()
+            val lefts = mutableListOf<Float>()
+            repeat(90) {
+                frame()
+                lefts += perfettoLeft()
+            }
+            val end = lefts.last()
+            frames(60)
+            assertEquals(end, perfettoLeft(), 0.5f, "settled")
+            val first = lefts.first()
+            assertTrue(lefts.any { kotlin.math.abs(it - first) > 1f && kotlin.math.abs(it - end) > 1f }, "glides between: $lefts")
+        }
+    }
+
     /** The cards go to one column: the parts under them glide down, each at its own size (not a shared glide's). */
     @Test
     fun overviewFlipGlidesEachPartAtItsOwnSize() {

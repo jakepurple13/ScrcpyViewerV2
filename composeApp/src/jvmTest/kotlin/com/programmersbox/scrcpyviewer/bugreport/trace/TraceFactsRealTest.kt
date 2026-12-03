@@ -36,7 +36,6 @@ class TraceFactsRealTest {
             val info = facts.info(TraceProcessorManifest.VERSION)
             val sources = facts.sources()
             val standOuts = facts.standOuts()
-            println("facts: $info, $sources, $standOuts, ${facts.startup()}")
             assertTrue(
                 sources.containsAll(
                     setOf(
@@ -58,7 +57,6 @@ class TraceFactsRealTest {
             val block = standOuts.single { it.kind == StandOutKind.LongestMainThreadBlock }
             // The longest main-thread slice overall is the shell's `cmd` (106 ms); the app-scoped answer must not be it.
             assertTrue(!block.detail.contains(" in cmd at"), "app process, got ${block.detail}")
-            println("main thread block: $block")
         }
     }
 

@@ -173,6 +173,25 @@ class TracesStateTest {
         assertTrue(again !== failed, "a new handle")
         assertEquals(a, state.selected.value)
         again.awaitLoad("ready after retry") { it is TraceLoad.Ready }
+        assertEquals(setOf(a), f.sessions.loaded.value, "the old handle was let go")
+    }
+
+    @Test
+    fun retryWithAWindowOnTheSameTraceLoadsItForBoth() {
+        f.starter.fail = java.io.IOException("Failed to parse trace")
+        val a = f.key("a15-startup")
+        state.select(a)
+        // A trace window holds the same trace.
+        val window = f.sessions.acquire(a) { f.library.resolve(a) }
+        try {
+            assertIs<TraceLoad.Failed>(assertNotNull(state.handle.value).awaitLoad("failed") { it is TraceLoad.Failed })
+            f.starter.fail = null
+            state.retry()
+            assertNotNull(state.handle.value).awaitLoad("panel ready after retry") { it is TraceLoad.Ready }
+            window.awaitLoad("window ready after retry") { it is TraceLoad.Ready }
+        } finally {
+            window.release()
+        }
     }
 
     @Test

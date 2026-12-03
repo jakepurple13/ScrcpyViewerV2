@@ -102,7 +102,8 @@ fun traceWindowTitle(name: String, device: String?): String =
 
 /**
  * One trace window's own claim on [key]'s trace: acquired when remembered, released when forgotten (the window
- * closed) or abandoned. [retry] lets go and asks again, so a failed read starts over.
+ * closed) or abandoned. [retry] takes a new handle and restarts the shared failed load, so it starts over for
+ * every holder.
  */
 private class WindowTrace(
     private val sessions: TraceSessions,
@@ -117,9 +118,12 @@ private class WindowTrace(
     fun retry() {
         synchronized(lock) {
             if (released) return
-            _handle.value.release()
+            // The new handle first, so the shared session stays; then that session loads again for every holder.
+            val old = _handle.value
             _handle.value = sessions.acquire(key, resolve)
+            old.release()
         }
+        sessions.retry(key)
     }
 
     private fun release() {
@@ -252,8 +256,15 @@ fun TraceWindow(
     var closing by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val close by rememberUpdatedState(onClose)
+    // Marked closing in the same call, not a frame later from an effect: an open meanwhile makes a new window.
+    val startClosing = {
+        if (!closing) {
+            windows.closing(open.key)
+            closing = true
+        }
+    }
     LocalNucleusApplicationScope.current.AppWindow(
-        onCloseRequest = { closing = true },
+        onCloseRequest = startClosing,
         title = title,
         theme = theme,
         state = windowState,
@@ -288,8 +299,7 @@ fun TraceWindow(
         }
         LaunchedEffect(window, closing) {
             if (!closing) return@LaunchedEffect
-            // Opened again while it fades, the trace gets a new window (TraceWindows.open).
-            windows.closing(open.key)
+            // Opened again while it fades, the trace gets a new window (TraceWindows.open); startClosing told it.
             if (!reduce) {
                 val ns = window.nsPointer()
                 val from = window.screenRect()
@@ -323,7 +333,7 @@ fun TraceWindow(
                         sessions = windows.sessions,
                         library = library,
                         tool = tool,
-                        onClose = { closing = true },
+                        onClose = startClosing,
                     )
                 }
                 FlashOutline(flash.value)

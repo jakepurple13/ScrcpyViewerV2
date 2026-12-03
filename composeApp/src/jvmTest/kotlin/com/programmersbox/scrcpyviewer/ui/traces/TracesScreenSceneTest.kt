@@ -269,6 +269,29 @@ class TracesScreenSceneTest {
     }
 
     @Test
+    fun trashFailureKeepsTheRowAndSaysSo() {
+        f.standard().reload()
+        f.trashWorks = false
+        scene(1000) {
+            rightClick("pixel-scroll")
+            menuItem(DeleteTraceText).config[SemanticsActions.OnClick].action?.invoke()
+            driver.frames(30)
+            snackbar.currentSnackbarData?.dismiss()
+            val message = "Couldn't move pixel-scroll to the trash"
+            // The trash runs on the library's IO scope; frames let the snackbar it asks for show.
+            val deadline = System.nanoTime() + 10_000_000_000L
+            while (snackbar.currentSnackbarData?.visuals?.message != message && System.nanoTime() < deadline) {
+                driver.frame()
+                Thread.sleep(10)
+            }
+            assertEquals(message, snackbar.currentSnackbarData?.visuals?.message)
+            driver.frames(60)
+            assertTrue(text("pixel-scroll").isNotEmpty(), "the row is back")
+            assertTrue(f.tracesDir.resolve("pixel-scroll.pftrace").toFile().exists(), "the file is kept")
+        }
+    }
+
+    @Test
     fun rowMoveDuringDeleteRowCollapsesWithMotion() {
         f.standard().reload()
         scene(1000, reduce = false) {

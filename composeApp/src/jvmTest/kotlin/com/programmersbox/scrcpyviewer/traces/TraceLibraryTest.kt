@@ -8,7 +8,9 @@ import com.programmersbox.scrcpyviewer.bugreport.writeFixtureZip
 import com.programmersbox.scrcpyviewer.state.AppSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -49,9 +51,11 @@ class TraceLibraryTest {
     private val io = executor.asCoroutineDispatcher()
     private val scope = CoroutineScope(SupervisorJob() + io)
     private val trashed = Collections.synchronizedList(mutableListOf<Path>())
+    @Volatile private var trashWorks = true
     private val trash = object : TraceTrash {
-        override fun trash(path: Path) {
+        override fun trash(path: Path): Boolean {
             trashed.add(path)
+            return trashWorks
         }
     }
     private var scanThreads = Collections.synchronizedList(mutableListOf<String>())
@@ -186,6 +190,21 @@ class TraceLibraryTest {
     }
 
     @Test
+    fun trashFailureBringsTheRowBack() {
+        trace(tracesDir, "a.pftrace", 1)
+        val lib = library()
+        val key = lib.reload().single().key
+        lib.rename(key, "Startup")
+        trashWorks = false
+        val failed = CountDownLatch(1)
+        lib.remove(key)
+        lib.commitRemove(key) { failed.countDown() }
+        assertTrue(failed.await(10, TimeUnit.SECONDS), "the failure is reported")
+        val entries = lib.settled()
+        assertEquals(listOf("Startup"), entries.map { it.name }, "the row is back, with its name")
+    }
+
+    @Test
     fun removeOpenedForgets() {
         val opened = trace(elsewhere, "b.pftrace", 1)
         val lib = library()
@@ -213,6 +232,23 @@ class TraceLibraryTest {
             await { lib.resolve(TraceKey.File(elsewhere.resolve("nope.pftrace").toAbsolutePath().normalize())) }
         }
         assertEquals(zip.toAbsolutePath().normalize(), (entry.key as TraceKey.InReport).zip)
+    }
+
+    @Test
+    fun concurrentResolvesOfOneReportTraceShareOneCopy() {
+        val body = "T".repeat(4_000_000)
+        reportZip("r.zip", 1, "bugreport/big.pftrace" to body)
+        val lib = library()
+        val key = lib.reload().single().key
+        val paths = await {
+            kotlinx.coroutines.coroutineScope {
+                List(6) { async(kotlinx.coroutines.Dispatchers.Default) { lib.resolve(key) } }.awaitAll()
+            }
+        }
+        assertEquals(1, paths.toSet().size)
+        assertEquals(body, paths.first().readText())
+        val leftovers = paths.first().parent.toFile().listFiles().orEmpty().filter { it.name.endsWith(".part") }
+        assertEquals(emptyList(), leftovers)
     }
 
     @Test

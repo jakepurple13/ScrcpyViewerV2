@@ -76,6 +76,7 @@ import com.programmersbox.scrcpyviewer.ui.common.OvershootEasing
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -461,7 +462,11 @@ fun App(
         }
     }
     // A report .zip dropped anywhere on the window opens it; a trace file opens in Traces.
-    val reportDrop = remember(bugReportWindows) { mainWindowDropTarget({ zips -> zips.forEach { bugReportWindows.open(it) } }, { openTraces(it) }) }
+    // The drop target lives across recompositions; it calls the latest openTraces, not the first.
+    val latestOpenTraces by rememberUpdatedState(openTraces)
+    val reportDrop = remember(bugReportWindows) {
+        mainWindowDropTarget({ zips -> zips.forEach { bugReportWindows.open(it) } }, { latestOpenTraces(it) })
+    }
     // A file that isn't a report, or a job that ended: said in this window whichever screen is up.
     LaunchedEffect(bugReportWindows) { bugReportWindows.errors.collect { snackbar.showSnackbar(it) } }
     LaunchedEffect(bugReportJobs) {

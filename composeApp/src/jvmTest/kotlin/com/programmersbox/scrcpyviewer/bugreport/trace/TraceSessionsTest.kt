@@ -151,6 +151,22 @@ class TraceSessionsTest {
     }
 
     @Test
+    fun retryRestartsAFailedLoadForEveryHolder() = runBlocking<Unit> {
+        val starter = FakeStarter(fail = TraceProcessorStartException("trace processor stopped (exit code 1)"))
+        val s = sessions(FakeTraceTool(initial = ready), starter)
+        val a = s.acquire(key, resolve)
+        val b = s.acquire(key, resolve)
+        a.state.await("failed") { it is TraceLoad.Failed }
+        starter.fail = null
+        s.retry(key)
+        a.state.await("a ready after retry") { it is TraceLoad.Ready }
+        b.state.await("b ready after retry") { it is TraceLoad.Ready }
+        assertEquals(2, starter.starts.size)
+        s.retry(key)
+        assertEquals(2, starter.starts.size, "a retry of a load that didn't fail does nothing")
+    }
+
+    @Test
     fun readingReportsBytes() = runBlocking<Unit> {
         val starter = FakeStarter(progress = listOf("Loading trace: 12.50 MB"), hold = true)
         val s = sessions(FakeTraceTool(initial = ready), starter)

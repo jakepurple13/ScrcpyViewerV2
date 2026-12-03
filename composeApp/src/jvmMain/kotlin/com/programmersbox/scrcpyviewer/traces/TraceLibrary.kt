@@ -19,6 +19,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
@@ -97,6 +100,9 @@ class TraceLibrary internal constructor(
     private var reports: List<TraceEntry> = emptyList()
     private var hidden: Set<TraceKey> = emptySet()
     private val zipCache = HashMap<Path, Pair<Long, List<TraceFile>>>()
+
+    /** One lock per extracted trace (cache folder and entry), so one copy runs per target. */
+    private val extracting = HashMap<String, Mutex>()
     private var scan: Job? = null
 
     private val _entries = MutableStateFlow<List<TraceEntry>>(emptyList())
@@ -182,15 +188,23 @@ class TraceLibrary internal constructor(
         }
     }
 
-    /** The undo window ended: the hidden Recorded file goes to the trash. */
-    fun commitRemove(key: TraceKey) {
+    /**
+     * The undo window ended: the hidden Recorded file goes to the trash. When moving it fails the file is kept, its
+     * row comes back (with its name), and [onFailed] runs (on [io]).
+     */
+    fun commitRemove(key: TraceKey, onFailed: () -> Unit = {}) {
         if (key !is TraceKey.File) return
         if (synchronized(lock) { key !in hidden }) return
         scope.launch(io) {
-            runCatching { trash.trash(key.path) }
-            settings.update { s -> s.copy(traceNames = s.traceNames - key.settingsKey()) }
-            synchronized(lock) { hidden = hidden - key }
+            val gone = runCatching { trash.trash(key.path) }.getOrDefault(false)
+            if (gone) settings.update { s -> s.copy(traceNames = s.traceNames - key.settingsKey()) }
+            synchronized(lock) {
+                hidden = hidden - key
+                // Kept: shown again now. Gone: the refresh drops it (publishing first would flash it back).
+                if (!gone) publish()
+            }
             refresh()
+            if (!gone) onFailed()
         }
     }
 
@@ -201,12 +215,19 @@ class TraceLibrary internal constructor(
         }
     }
 
-    /** The trace as a file on disk. A trace inside a report is copied out of the zip into a cache folder once. */
-    suspend fun resolve(key: TraceKey): Path = when (key) {
-        is TraceKey.File -> if (key.path.exists()) key.path else throw NoSuchFileException(key.path.toString())
-        is TraceKey.InReport -> {
-            val zip = key.zip.norm()
-            BugReportFile.extractOnce(zip, key.entry, extractDir.resolve(BugReportFile.cacheKey(zip)))
+    /**
+     * The trace as a file on disk. A trace inside a report is copied out of the zip into a cache folder once; two
+     * callers asking for one trace at once share that copy (they would write the same `.part` file). Runs on [io].
+     */
+    suspend fun resolve(key: TraceKey): Path = withContext(io) {
+        when (key) {
+            is TraceKey.File -> if (key.path.exists()) key.path else throw NoSuchFileException(key.path.toString())
+            is TraceKey.InReport -> {
+                val zip = key.zip.norm()
+                val folder = extractDir.resolve(BugReportFile.cacheKey(zip))
+                val mutex = synchronized(lock) { extracting.getOrPut("$folder!${key.entry}") { Mutex() } }
+                mutex.withLock { BugReportFile.extractOnce(zip, key.entry, folder) }
+            }
         }
     }
 

@@ -43,6 +43,9 @@ class TracesFixture(ready: Boolean = false) : AutoCloseable {
     val settings = AppSettings(root.resolve("settings.json"))
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val trashed: MutableList<Path> = Collections.synchronizedList(mutableListOf())
+
+    /** False: the fake trash fails to move the file (it is kept). */
+    @Volatile var trashWorks = true
     val closed: MutableList<AutoCloseable> = Collections.synchronizedList(mutableListOf())
     val starter = FakeStarter()
     private val build = TraceProcessorManifest.builds.getValue(ToolPlatform.MacArm64)
@@ -53,8 +56,9 @@ class TracesFixture(ready: Boolean = false) : AutoCloseable {
         TracesDir(tracesDir), BugReportSaveDir(reportsDir), BugReportCacheDir(root.resolve("cache")),
         MutableStateFlow(emptyList()), settings, scope,
         object : TraceTrash {
-            override fun trash(path: Path) {
+            override fun trash(path: Path): Boolean {
                 trashed.add(path)
+                return trashWorks
             }
         },
     )

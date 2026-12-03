@@ -55,12 +55,16 @@ class TracesState(
         _selected.value = null
     }
 
-    /** The load failed: lets go and loads the same trace again (a failed session lasts until every holder lets go). */
+    /**
+     * The load failed: loads the same trace again, in the shared session, so a trace window showing it loads too. The
+     * panel takes a new handle (its viewer state starts over) before letting go of the old one, so the session stays.
+     */
     fun retry() {
         val key = _selected.value ?: return
-        _handle.value?.release()
-        _handle.value = null
+        val old = _handle.value
         _handle.value = acquire(key)
+        old?.release()
+        sessions.retry(key)
     }
 
     /**
@@ -86,8 +90,11 @@ class TracesState(
     /** The delete whose Undo snackbar is up or queued; kept here so it outlives the screen leaving composition. */
     internal var pendingDelete: Job? = null
 
-    /** The undo window ended: a recorded trace's file goes to the trash (an opened file was only forgotten). */
-    fun commitDelete(key: TraceKey) = library.commitRemove(key)
+    /**
+     * The undo window ended: a recorded trace's file goes to the trash (an opened file was only forgotten). When the
+     * move fails the file and its row stay, and [onFailed] runs (off the UI thread).
+     */
+    fun commitDelete(key: TraceKey, onFailed: () -> Unit = {}) = library.commitRemove(key, onFailed)
 
     /** Undo: the row comes back; an opened file is remembered again, with the name it had. */
     fun undoDelete(entry: TraceEntry) {

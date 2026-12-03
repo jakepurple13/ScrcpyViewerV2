@@ -122,7 +122,8 @@ class TraceSessions(
     /** Keys with a session, whether still starting or ready. */
     val loaded: StateFlow<Set<TraceKey>> = _loaded.asStateFlow()
 
-    private class Entry(val key: TraceKey) {
+    /** [resolve] is the first holder's, used again by [retry]. */
+    private class Entry(val key: TraceKey, val resolve: suspend () -> Path) {
         val state = MutableStateFlow<TraceLoad>(TraceLoad.WaitingForTool)
         var holders = 0
         var job: Job? = null
@@ -137,12 +138,12 @@ class TraceSessions(
         val key = rawKey.normalized()
         var starting = false
         val entry = synchronized(lock) {
-            val e = entries[key] ?: Entry(key).also { entries[key] = it; starting = true }
+            val e = entries[key] ?: Entry(key, resolve).also { entries[key] = it; starting = true }
             e.holders++
             _loaded.value = entries.keys.toSet()
             e
         }
-        if (starting) start(entry, resolve)
+        if (starting) start(entry)
         return object : TraceHandle {
             override val key: TraceKey = entry.key
             override val state: StateFlow<TraceLoad> = entry.state.asStateFlow()
@@ -156,7 +157,27 @@ class TraceSessions(
         }
     }
 
-    private fun start(entry: Entry, resolve: suspend () -> Path) {
+    /**
+     * When [key]'s load failed, starts it again in the same shared entry, so every holder (the Traces panel and a
+     * trace window alike) sees the new load. Otherwise does nothing.
+     */
+    fun retry(key: TraceKey) {
+        val (entry, old) = synchronized(lock) {
+            val e = entries[key.normalized()] ?: return
+            if (e.state.value !is TraceLoad.Failed) return
+            val old = e.job to e.session
+            e.job = null
+            e.session = null
+            e.state.value = TraceLoad.WaitingForTool
+            e to old
+        }
+        old.first?.cancel()
+        old.second?.let(closeOffThread)
+        start(entry)
+    }
+
+    private fun start(entry: Entry) {
+        val resolve = entry.resolve
         // Lazy, so the job is recorded before its first line runs.
         val job = scope.launch(start = CoroutineStart.LAZY) {
             val me = currentCoroutineContext()[Job]
