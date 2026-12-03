@@ -18,7 +18,7 @@ private const val TAG = "RemoteSetup"
  * The setup socket (`localabstract:scrcpyvwr_remote_setup`): one request, one answer per connection. Any app can
  * reach an abstract socket, so only adb (shell) and root are answered; the cable is what proves ownership.
  */
-class LocalSetupServer(private val handler: LocalSetupHandler) {
+class LocalSetupServer(private val handle: (LocalSetup) -> LocalSetup) {
     private val server = LocalServerSocket(REMOTE_SETUP_SOCKET)
     @Volatile private var closed = false
 
@@ -55,7 +55,7 @@ class LocalSetupServer(private val handler: LocalSetupHandler) {
         try {
             socket.use {
                 val request = readLocalSetup(it.inputStream) ?: return
-                val answer = runCatching { handler.handle(request) }
+                val answer = runCatching { handle(request) }
                     .getOrElse { e -> LocalSetup.Done(false, e.message ?: e.javaClass.simpleName) }
                 writeLocalSetup(it.outputStream, answer)
             }
