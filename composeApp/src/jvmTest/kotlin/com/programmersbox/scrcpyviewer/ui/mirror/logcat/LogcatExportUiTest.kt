@@ -336,6 +336,22 @@ class LogcatExportUiTest {
             assertIs<ShareItem.File>(item)
             assertTrue(item.path.endsWith(".txt"), item.path)
             assertEquals("text/plain", item.mimeType)
+            assertTrue(!item.path.endsWith(".txt.txt"), "extension doubled: ${item.path}")
+        }
+    }
+
+    @Test
+    fun `shared file names carry the extension once, in both formats`() = onEdt {
+        feed(3)
+        val recording = RecordingSharer()
+        sharer = recording
+        withScene {
+            click(checkNotNull(described("Export logs")))
+            click(checkNotNull(described("Share .logcat")))
+            settle(600)
+            frames(5)
+            val studio = (recording.requests.single().items.single() as ShareItem.File).path
+            assertTrue(studio.endsWith(".logcat") && !studio.endsWith(".logcat.logcat"), "extension doubled: $studio")
         }
     }
 

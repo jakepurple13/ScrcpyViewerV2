@@ -178,6 +178,24 @@ class LogcatExportControllerTest {
     }
 
     @Test
+    fun `picker that throws reports a failure and never calls onDone`() = runTest {
+        val e = env()
+        feed(e, 2)
+        var called = false
+        e.controller.export(
+            ExportFormat.Text,
+            { _, _ -> throw java.io.IOException("no space") },
+            share = true,
+            onDone = { called = true },
+        )
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(LogcatExport.Idle, e.controller.export)
+        assertTrue(!called)
+        assertEquals(listOf("Could not export: no space"), e.toasts)
+    }
+
+    @Test
     fun `picker cancel stays idle`() = runTest {
         val e = env()
         feed(e, 2)

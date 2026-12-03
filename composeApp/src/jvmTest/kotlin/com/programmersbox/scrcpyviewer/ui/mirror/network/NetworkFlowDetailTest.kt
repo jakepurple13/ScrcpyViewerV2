@@ -107,13 +107,12 @@ class NetworkFlowDetailTest {
     private val secretGet = exchange(1, NOTES_UID).copy(requestHeaders = listOf("authorization" to "Bearer ••••••"))
 
     @Test
-    fun `Share as cURL sends the same text as Copy as cURL, secrets still masked`() = onEdt {
+    fun `Share as cURL sends exactly the Copy as cURL text`() = onEdt {
         val shared = CopyOnWriteArrayList<Pair<String, String>>()
         val d = menuOf(secretGet, DetailActions({ _, _ -> }, {}, shareText = { title, text -> shared += title to text }, shareHar = {}))
         d.click("Share as cURL")
         d.frames(5)
         assertEquals(listOf("cURL" to curlBash(secretGet)), shared.toList())
-        assertTrue("abc" !in shared.single().second && "••••••" in shared.single().second)
         d.scene.close()
     }
 

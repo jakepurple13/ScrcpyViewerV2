@@ -419,7 +419,14 @@ class LogcatController(
         exportJob = scope.launch {
             val device = source?.exportDevice() ?: parseExportDevice("", "", ZonedDateTime.now())
             val ext = format.extension
-            val target = pick(exportFileName(device, now(), ext), ext) ?: return@launch
+            val target = try {
+                pick(exportFileName(device, now(), ext), ext) ?: return@launch
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                toast("Could not export: ${exportFailureReason(e)}")
+                return@launch
+            }
             val part = target.resolveSibling(target.fileName.toString() + ".part")
             exportPart = part
             val startedAt = clock()

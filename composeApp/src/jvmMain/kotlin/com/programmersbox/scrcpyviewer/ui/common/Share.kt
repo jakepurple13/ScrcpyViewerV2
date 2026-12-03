@@ -13,6 +13,7 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import com.programmersbox.scrcpyviewer.files.DRAG_SWEEP_MIN_AGE_MILLIS
 import com.programmersbox.scrcpyviewer.files.ensurePrivateDir
 import com.programmersbox.scrcpyviewer.files.transferCacheRoot
 import dev.nucleusframework.application.NucleusWindow
@@ -29,9 +30,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.util.Locale
 import java.util.UUID
+
+private val log = System.getLogger("Share")
 
 /** Opens the system share sheet. A seam, so tests can record what would be shared. */
 interface Sharer {
@@ -99,6 +103,9 @@ class ShareLauncher internal constructor(
                 onFailed(shareErrorText(e))
             } catch (e: IOException) {
                 onFailed("Couldn't prepare the file to share")
+            } catch (e: Exception) {
+                log.log(System.Logger.Level.WARNING, "Sharing failed", e)
+                onFailed("Couldn't share")
             } finally {
                 busy = false
             }
@@ -140,10 +147,16 @@ object ShareFiles {
         return folder.resolve(name)
     }
 
-    /** Empties the share folder: what was shared in an earlier run is no longer needed. Errors are ignored. */
-    fun clearStale() {
+    /**
+     * Removes what was shared in an earlier run, keeping entries younger than [minAgeMillis]: another running
+     * instance may have just handed them to a share sheet. Errors are ignored.
+     */
+    fun clearStale(minAgeMillis: Long = DRAG_SWEEP_MIN_AGE_MILLIS, now: Long = System.currentTimeMillis()) {
         runCatching {
             Files.list(dir()).use { it.toList() }.forEach { entry ->
+                val modified = runCatching { Files.getLastModifiedTime(entry, LinkOption.NOFOLLOW_LINKS).toMillis() }
+                    .getOrDefault(now)
+                if (now - modified < minAgeMillis) return@forEach
                 runCatching {
                     Files.walk(entry).use { walk -> walk.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
                 }
@@ -167,5 +180,6 @@ fun shareErrorText(e: ShareException): String = when (e.error) {
     ShareError.NoHandler -> "No app can receive this"
     ShareError.Unsupported -> "Sharing isn't available here"
     ShareError.Io -> "Couldn't read the file to share"
+    ShareError.AlreadyOpen -> "A share sheet is already open"
     else -> "Couldn't share: ${e.message}"
 }

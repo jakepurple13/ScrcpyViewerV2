@@ -2,6 +2,7 @@ package com.programmersbox.scrcpyviewer.ui.common
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.ImageComposeScene
+import com.programmersbox.scrcpyviewer.files.DRAG_SWEEP_MIN_AGE_MILLIS
 import dev.nucleusframework.share.ShareAnchor
 import dev.nucleusframework.share.ShareError
 import dev.nucleusframework.share.ShareException
@@ -22,19 +23,22 @@ import kotlin.test.assertTrue
 
 class ShareTest {
     private val property = "scrcpyviewer.cacheDir"
+    private lateinit var tempDir: Path
     private lateinit var root: Path
     private var previous: String? = null
 
     @BeforeTest
     fun pointCacheAtTemp() {
         previous = System.getProperty(property)
-        root = Files.createTempDirectory("share-test").resolve("cache")
+        tempDir = Files.createTempDirectory("share-test")
+        root = tempDir.resolve("cache")
         System.setProperty(property, root.toString())
     }
 
     @AfterTest
     fun restoreCache() {
         if (previous == null) System.clearProperty(property) else System.setProperty(property, previous)
+        tempDir.toFile().deleteRecursively()
     }
 
     @Test
@@ -60,6 +64,7 @@ class ShareTest {
         assertEquals("No app can receive this", shareErrorText(ShareException(ShareError.NoHandler)))
         assertEquals("Sharing isn't available here", shareErrorText(ShareException(ShareError.Unsupported)))
         assertEquals("Couldn't read the file to share", shareErrorText(ShareException(ShareError.Io)))
+        assertEquals("A share sheet is already open", shareErrorText(ShareException(ShareError.AlreadyOpen)))
         assertEquals("Couldn't share: boom", shareErrorText(ShareException(ShareError.Platform, "boom")))
     }
 
@@ -79,12 +84,23 @@ class ShareTest {
     fun clearStaleEmptiesShareDir() {
         val file = ShareFiles.newFile("old.txt")
         Files.writeString(file, "x")
+        Files.setLastModifiedTime(file.parent, java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis() - 2 * DRAG_SWEEP_MIN_AGE_MILLIS))
         ShareFiles.clearStale()
         assertTrue(Files.isDirectory(ShareFiles.dir()))
         Files.list(ShareFiles.dir()).use { assertEquals(0, it.count()) }
     }
 
-    /** Composes [launcherOwner] with [sharer] and hands back the launcher once. */
+    @Test
+    fun clearStaleKeepsAYoungEntryAndRemovesAnOldOne() {
+        val young = ShareFiles.newFile("young.txt").also { Files.writeString(it, "x") }
+        val old = ShareFiles.newFile("old.txt").also { Files.writeString(it, "x") }
+        Files.setLastModifiedTime(old.parent, java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis() - 2 * DRAG_SWEEP_MIN_AGE_MILLIS))
+        ShareFiles.clearStale()
+        assertTrue(Files.exists(young), "another instance may have just handed it to a share sheet")
+        assertFalse(Files.exists(old.parent))
+    }
+
+    /** Composes a [rememberShareLauncher] with [sharer] and hands the launcher to [body]. */
     private fun withLauncher(sharer: Sharer, onFailed: (String) -> Unit = {}, body: (ShareLauncher) -> Unit) {
         var launcher: ShareLauncher? = null
         val scene = ImageComposeScene(width = 100, height = 100)
@@ -174,5 +190,52 @@ class ShareTest {
             assertFalse(launcher.busy)
             assertEquals(0, sharer.requests.size)
         }
+    }
+
+    private fun failingPrepare(error: Exception): Pair<List<String>, Boolean> {
+        val sharer = RecordingSharer()
+        val messages = java.util.Collections.synchronizedList(mutableListOf<String>())
+        var busyAfter = true
+        withLauncher(sharer, onFailed = { messages += it }) { launcher ->
+            launcher.share { throw error }
+            waitUntil("failure") { messages.isNotEmpty() && !launcher.busy }
+            busyAfter = launcher.busy
+            assertEquals(0, sharer.requests.size)
+        }
+        return messages.toList() to busyAfter
+    }
+
+    @Test
+    fun anUnexpectedPrepareFailureIsReportedAndClearsBusy() {
+        val (messages, busy) = failingPrepare(IllegalStateException("boom"))
+        assertEquals(listOf("Couldn't share"), messages)
+        assertFalse(busy)
+    }
+
+    @Test
+    fun anIoFailureInPrepareIsReportedAndClearsBusy() {
+        val (messages, busy) = failingPrepare(java.io.IOException("disk"))
+        assertEquals(listOf("Couldn't prepare the file to share"), messages)
+        assertFalse(busy)
+    }
+
+    @Test
+    fun cancellationClearsBusy() {
+        val gate = CompletableDeferred<Unit>()
+        val sharer = RecordingSharer(gate = gate)
+        var launcher: ShareLauncher? = null
+        val scene = ImageComposeScene(width = 100, height = 100)
+        try {
+            scene.setContent {
+                CompositionLocalProvider(LocalSharer provides sharer) { launcher = rememberShareLauncher() }
+            }
+            scene.render(0L)
+            launcher!!.share { text("x") }
+            waitUntil("share") { sharer.requests.size == 1 }
+            assertTrue(launcher!!.busy)
+        } finally {
+            scene.close()
+        }
+        waitUntil("busy to clear") { !launcher!!.busy }
     }
 }
