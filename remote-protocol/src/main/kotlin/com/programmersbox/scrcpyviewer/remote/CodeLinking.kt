@@ -14,6 +14,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.security.MessageDigest
+import java.security.SecureRandom
 import java.util.Base64
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
@@ -25,6 +26,13 @@ sealed interface PairMessage {
     /** Desktop to device. [proof] is base64 of `proof(confirmKey, "desktop", codeEndpoint, desktopId)`. */
     @Serializable @SerialName("Request")
     data class Request(val desktopHello: RemoteControl.Hello, val desktopId: PeerId, val proof: String) : PairMessage
+
+    /**
+     * Device to desktop, once the desktop's proof checks out and before the owner is asked: [nonce] (base64, 16
+     * bytes) feeds [matchCode], which both screens show.
+     */
+    @Serializable @SerialName("Challenge")
+    data class Challenge(val nonce: String) : PairMessage
 
     /** Device to desktop, after the owner tapped Allow. [deviceId] is the device's real, lasting id. */
     @Serializable @SerialName("Accepted")
@@ -75,8 +83,8 @@ private fun matches(expected: ByteArray, got: String): Boolean =
 /**
  * Device side. Binds the code endpoint for [lifetime] and answers the **first** desktop that reaches it, then closes
  * the endpoint whatever happened: one attempt per code. A desktop that proves the code is shown to the owner through
- * [approve] (the "Allow *Studio MacBook* to connect?" prompt); the owner's time to decide doesn't count against
- * [lifetime].
+ * [approve] (the "Allow *Studio MacBook* to connect?" prompt) with the [matchCode] its screen should be showing too;
+ * the owner's time to decide doesn't count against [lifetime].
  */
 suspend fun offerCode(
     transport: RemoteTransport,
@@ -84,7 +92,7 @@ suspend fun offerCode(
     keys: PairingKeys,
     device: RemoteControl.Hello,
     deviceId: PeerId,
-    approve: suspend (RemoteControl.Hello) -> Boolean,
+    approve: suspend (desktop: RemoteControl.Hello, matchCode: String) -> Boolean,
     lifetime: Duration = 2.minutes,
 ): OfferResult {
     val endpoint = transport.bind(keys.endpoint, relay, ALPN_PAIR)
@@ -108,7 +116,7 @@ private suspend fun answer(
     keys: PairingKeys,
     device: RemoteControl.Hello,
     deviceId: PeerId,
-    approve: suspend (RemoteControl.Hello) -> Boolean,
+    approve: suspend (desktop: RemoteControl.Hello, matchCode: String) -> Boolean,
 ): OfferResult {
     val stream = withTimeoutOrNull(15.seconds) { link.acceptStream() } ?: return OfferResult.WrongCode
     val request = readWithTimeout(link, stream, 15.seconds) as? PairMessage.Request
@@ -119,7 +127,10 @@ private suspend fun answer(
         runCatching { reply(stream, PairMessage.Rejected(WRONG_CODE)) }
         return OfferResult.WrongCode
     }
-    if (!approve(provenBy.desktopHello)) {
+    val nonce = ByteArray(16).also { SecureRandom().nextBytes(it) }
+    withContext(Dispatchers.IO) { writePairMessage(stream.output, PairMessage.Challenge(b64(nonce))) }
+    val match = matchCode(keys.confirmKey, codeEndpoint, provenBy.desktopId, nonce)
+    if (!approve(provenBy.desktopHello, match)) {
         runCatching { reply(stream, PairMessage.Rejected(DECLINED)) }
         return OfferResult.Declined
     }
@@ -144,8 +155,8 @@ private suspend fun readWithTimeout(link: RemoteLink, stream: RemoteStream, time
     }
 
 /**
- * Desktop side. Derives the code's keys, finds the device's code endpoint, proves the code, and waits up to
- * [approvalTimeout] for the owner to answer. [endpoint] is the desktop's own lasting endpoint: its id is what the
+ * Desktop side. Derives the code's keys, finds the device's code endpoint, proves the code, shows the device's
+ * [matchCode] through [onMatchCode], and waits up to [approvalTimeout] for the owner to answer. [endpoint] is the desktop's own lasting endpoint: its id is what the
  * device will trust from now on.
  */
 suspend fun linkByCode(
@@ -155,6 +166,7 @@ suspend fun linkByCode(
     desktop: RemoteControl.Hello,
     timeout: Duration = 15.seconds,
     approvalTimeout: Duration = 2.minutes,
+    onMatchCode: (String) -> Unit = {},
 ): LinkResult {
     val keys = withContext(Dispatchers.Default) { code.deriveKeys() }
     val codeEndpoint = transport.peerIdOf(keys.endpoint)
@@ -167,14 +179,21 @@ suspend fun linkByCode(
         withContext(Dispatchers.IO) {
             writePairMessage(stream.output, PairMessage.Request(desktop, endpoint.id, b64(myProof)))
         }
-        return when (val answer = readWithTimeout(link, stream, approvalTimeout)) {
+        var answer = readWithTimeout(link, stream, timeout)
+        if (answer is PairMessage.Challenge) {
+            val nonce = runCatching { Base64.getDecoder().decode(answer.nonce) }.getOrNull()
+                ?: return LinkResult.Failed("bad challenge from the device")
+            onMatchCode(matchCode(keys.confirmKey, codeEndpoint, endpoint.id, nonce))
+            answer = readWithTimeout(link, stream, approvalTimeout)
+        }
+        return when (answer) {
             is PairMessage.Accepted -> {
                 val expected = proof(keys.confirmKey, "device", codeEndpoint, endpoint.id)
                 if (matches(expected, answer.proof)) LinkResult.Linked(answer.deviceHello, answer.deviceId)
                 else LinkResult.Failed("device could not prove the code")
             }
             is PairMessage.Rejected -> if (answer.reason == DECLINED) LinkResult.Declined else LinkResult.WrongCodeOrGone
-            is PairMessage.Request -> LinkResult.Failed("unexpected request from device")
+            is PairMessage.Request, is PairMessage.Challenge -> LinkResult.Failed("unexpected message from device")
             null -> LinkResult.Failed("no answer from the device")
         }
     } catch (e: IOException) {

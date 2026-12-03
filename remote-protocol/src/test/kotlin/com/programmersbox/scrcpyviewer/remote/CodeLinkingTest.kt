@@ -28,7 +28,7 @@ class CodeLinkingTest {
         val keys = code.deriveKeys() // before the offer starts, so it binds at once; the desktop derives after
         val desktop = desktopEndpoint()
         val offer = async(Dispatchers.Default) {
-            offerCode(transport, RelayConfig.Public, keys, deviceHello, deviceId, approve = { true })
+            offerCode(transport, RelayConfig.Public, keys, deviceHello, deviceId, approve = { _, _ -> true })
         }
         delay(100)
         val result = withTimeout(30.seconds) { linkByCode(transport, desktop, code, desktopHello) }
@@ -36,11 +36,34 @@ class CodeLinkingTest {
         assertEquals(OfferResult.Linked(desktopHello, desktop.id), withTimeout(30.seconds) { offer.await() })
     }
 
+    @Test fun bothSidesShowTheSameMatchCode(): Unit = runBlocking {
+        val code = PairingCode.parse("482913")!!
+        val keys = code.deriveKeys()
+        val desktop = desktopEndpoint()
+        val onDevice = java.util.concurrent.atomic.AtomicReference<String>()
+        val onDesktop = java.util.concurrent.atomic.AtomicReference<String>()
+        val offer = async(Dispatchers.Default) {
+            offerCode(transport, RelayConfig.Public, keys, deviceHello, deviceId, approve = { _, match ->
+                onDevice.set(match)
+                withTimeout(5.seconds) { while (onDesktop.get() == null) delay(10) }
+                onDesktop.get() == match // the owner compares the two screens
+            })
+        }
+        delay(100)
+        val result = withTimeout(30.seconds) {
+            linkByCode(transport, desktop, code, desktopHello, onMatchCode = { onDesktop.set(it) })
+        }
+        assertIs<LinkResult.Linked>(result)
+        assertEquals(onDesktop.get(), onDevice.get())
+        assertTrue(onDevice.get().matches(Regex("\\d{4}")))
+        assertIs<OfferResult.Linked>(withTimeout(30.seconds) { offer.await() })
+    }
+
     @Test fun wrongCodeFindsNothing(): Unit = runBlocking {
         val keys = PairingCode.parse("482913")!!.deriveKeys()
         val desktop = desktopEndpoint()
         val offer = async(Dispatchers.Default) {
-            offerCode(transport, RelayConfig.Public, keys, deviceHello, deviceId, approve = { true })
+            offerCode(transport, RelayConfig.Public, keys, deviceHello, deviceId, approve = { _, _ -> true })
         }
         delay(100)
         assertEquals(LinkResult.WrongCodeOrGone, linkByCode(transport, desktop, PairingCode.parse("482914")!!, desktopHello))
@@ -52,7 +75,7 @@ class CodeLinkingTest {
         val code = PairingCode.parse("482913")!!
         val keys = code.deriveKeys()
         val offer = async(Dispatchers.Default) {
-            offerCode(transport, RelayConfig.Public, keys, deviceHello, deviceId, approve = { true })
+            offerCode(transport, RelayConfig.Public, keys, deviceHello, deviceId, approve = { _, _ -> true })
         }
         delay(500)
         val attacker = desktopEndpoint()
@@ -75,7 +98,7 @@ class CodeLinkingTest {
         val keys = code.deriveKeys()
         val desktop = desktopEndpoint()
         val offer = async(Dispatchers.Default) {
-            offerCode(transport, RelayConfig.Public, keys, deviceHello, deviceId, approve = { false })
+            offerCode(transport, RelayConfig.Public, keys, deviceHello, deviceId, approve = { _, _ -> false })
         }
         delay(100)
         assertEquals(LinkResult.Declined, withTimeout(30.seconds) { linkByCode(transport, desktop, code, desktopHello) })
@@ -84,7 +107,7 @@ class CodeLinkingTest {
 
     @Test fun expires(): Unit = runBlocking {
         val keys = PairingCode.parse("555555")!!.deriveKeys()
-        val result = offerCode(transport, RelayConfig.Public, keys, deviceHello, deviceId, approve = { true }, lifetime = 300.milliseconds)
+        val result = offerCode(transport, RelayConfig.Public, keys, deviceHello, deviceId, approve = { _, _ -> true }, lifetime = 300.milliseconds)
         assertIs<OfferResult.Expired>(result)
         // The endpoint is gone: the same identity can be bound again.
         transport.bind(keys.endpoint, RelayConfig.Public, ALPN_PAIR).close()

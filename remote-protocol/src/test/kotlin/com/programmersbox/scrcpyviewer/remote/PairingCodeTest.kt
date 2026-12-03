@@ -4,6 +4,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -55,5 +56,18 @@ class PairingCodeTest {
     private companion object {
         const val KNOWN_ENDPOINT_HEX = "7104d15f4f2797e56052e620592e71ed744d9efc140c5931a2b1ce9912c2e83d"
         const val KNOWN_CONFIRM_HEX = "99cdb0be6d5ebdbfbffe4cb25beb580b3447fa8d7081fba8e4a8f39f7ef47f2f"
+    }
+
+    @Test fun matchCodeIsFourDigitsAndBindsEverything() {
+        val key = ByteArray(32) { 7 }
+        val ep = PeerId("a".repeat(64))
+        val desk = PeerId("b".repeat(64))
+        val nonce = ByteArray(16) { 1 }
+        val code = matchCode(key, ep, desk, nonce)
+        assertTrue(code.matches(Regex("\\d{4}")), code)
+        assertEquals(code, matchCode(key, ep, desk, nonce.copyOf()))
+        // Any other desktop id or nonce gives another code (for these fixed inputs).
+        assertNotEquals(code, matchCode(key, ep, PeerId("c".repeat(64)), nonce))
+        assertNotEquals(code, matchCode(key, ep, desk, ByteArray(16) { 2 }))
     }
 }

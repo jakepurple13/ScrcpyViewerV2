@@ -57,3 +57,18 @@ fun proof(confirmKey: ByteArray, role: String, codeEndpoint: PeerId, desktop: Pe
     mac.update(msg, 0, msg.size)
     return ByteArray(mac.macSize).also { mac.doFinal(it, 0) }
 }
+
+/**
+ * The 4 digits both screens show before the owner taps Allow. The device picks [nonce] at random only after the
+ * desktop's id is fixed by the link, so someone who precomputed the code's keys can't grind an id whose digits match
+ * the real desktop's: if they reach the device first, the owner sees digits their computer isn't showing.
+ */
+fun matchCode(confirmKey: ByteArray, codeEndpoint: PeerId, desktop: PeerId, nonce: ByteArray): String {
+    val mac = HMac(SHA256Digest()).apply { init(KeyParameter(confirmKey)) }
+    val msg = "match|${codeEndpoint.hex}|${desktop.hex}|".toByteArray(Charsets.UTF_8) + nonce
+    mac.update(msg, 0, msg.size)
+    val out = ByteArray(mac.macSize).also { mac.doFinal(it, 0) }
+    val n = ((out[0].toLong() and 0xff) shl 24) or ((out[1].toLong() and 0xff) shl 16) or
+        ((out[2].toLong() and 0xff) shl 8) or (out[3].toLong() and 0xff)
+    return "%04d".format(n % 10_000)
+}
