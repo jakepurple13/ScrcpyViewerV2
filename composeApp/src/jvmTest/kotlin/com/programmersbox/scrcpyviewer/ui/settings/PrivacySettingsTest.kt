@@ -1,5 +1,7 @@
 package com.programmersbox.scrcpyviewer.ui.settings
 
+import com.programmersbox.scrcpyviewer.ui.bugreport.FakeTraceTool
+
 import com.programmersbox.scrcpyviewer.agent.AgentAccess
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
@@ -78,14 +80,14 @@ class PrivacySettingsTest {
             override suspend fun version(path: Path): String? = null
             override fun restartTracker() = Unit
         },
-        AiSkillInstaller(dir.resolve("home"), dir.resolve("inbox"), dir.resolve("actions.json")), telemetry, AgentAccess.None, scope,
+        AiSkillInstaller(dir.resolve("home"), dir.resolve("inbox"), dir.resolve("actions.json")), telemetry, AgentAccess.None, FakeTraceTool(), scope,
     )
 
     private fun <T> StateFlow<T>.await(until: (T) -> Boolean): T = runBlocking { withTimeout(5_000) { first(until) } }
 
     @Test
     fun privacyCategorySitsBetweenUpdatesAndHelp() =
-        assertEquals(listOf(Appearance, Mirroring, Adb, SettingsCategoryId.Network, Ai, Updates, Privacy, Help), settingsCategories.map { it.id })
+        assertEquals(listOf(Appearance, Mirroring, Adb, SettingsCategoryId.Network, Ai, SettingsCategoryId.Tools, Updates, Privacy, Help), settingsCategories.map { it.id })
 
     @Test
     fun usageSwitchPersists() {

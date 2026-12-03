@@ -20,6 +20,9 @@ interface TraceTool {
 
     /** Stops a running download, from whichever window started it. */
     fun cancel()
+
+    /** Stops a running download, waits for it to clean up, then deletes every installed version. */
+    suspend fun remove()
 }
 
 /** A running trace processor that answers SQL for one trace; [close] stops it (blocks up to 3 s). */

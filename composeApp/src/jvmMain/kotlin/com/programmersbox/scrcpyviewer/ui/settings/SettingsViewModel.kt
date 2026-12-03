@@ -5,6 +5,11 @@ import androidx.lifecycle.viewModelScope
 import com.programmersbox.scrcpyviewer.actions.AiSkillInstaller
 import com.programmersbox.scrcpyviewer.actions.AiTool
 import com.programmersbox.scrcpyviewer.agent.AccessKey
+import com.programmersbox.scrcpyviewer.bugreport.trace.ToolBuild
+import com.programmersbox.scrcpyviewer.bugreport.trace.ToolPlatform
+import com.programmersbox.scrcpyviewer.bugreport.trace.ToolState
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceProcessorManifest
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceTool
 import com.programmersbox.scrcpyviewer.agent.ActivityEvent
 import com.programmersbox.scrcpyviewer.agent.AgentAccess
 import com.programmersbox.scrcpyviewer.agent.AgentConfigStatus
@@ -85,6 +90,18 @@ data class SettingsUiState(
     val installId: String = "",
     /** The agent server: its state, who is connected, what agents did, and the Connect a tool rows. */
     val agent: AgentUiState = AgentUiState(),
+    /** The downloaded tools Settings › Tools manages. */
+    val tools: ToolsUiState = ToolsUiState(),
+)
+
+/**
+ * The Perfetto trace processor as Settings › Tools shows it. [scanned] is false until the first look at the disk is
+ * done; [build] is null on a computer Perfetto ships no build for.
+ */
+data class ToolsUiState(
+    val trace: ToolState = ToolState.NotDownloaded,
+    val scanned: Boolean = true,
+    val build: ToolBuild? = TraceProcessorManifest.builds.getValue(ToolPlatform.MacArm64),
 )
 
 /** One AI tool of Connect a tool and whether its settings point at this app. */
@@ -182,6 +199,7 @@ class SettingsViewModel(
     // Required (no default): the Koin compiler plugin does not inject a parameter that has one.
     private val telemetry: Telemetry,
     private val agent: AgentAccess,
+    private val traceTool: TraceTool,
     scope: CoroutineScope = defaultViewModelScope(),
 ) : ViewModel(scope) {
     private val agentTools = MutableStateFlow(AiTool.entries.map { AgentToolRow(it, AgentConfigStatus.NotAdded) })
@@ -216,6 +234,7 @@ class SettingsViewModel(
         .combine(telemetry.recent) { s, r -> s.copy(telemetryEnabled = telemetry.enabled, recent = r) }
         .combine(installId) { s, id -> s.copy(installId = id) }
         .combine(agentState) { s, a -> s.copy(agent = a) }
+        .combine(combine(traceTool.state, traceTool.scanned) { t, scanned -> ToolsUiState(t, scanned, traceTool.build) }) { s, t -> s.copy(tools = t) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, SettingsUiState(telemetryEnabled = telemetry.enabled))
 
     init {
@@ -245,6 +264,17 @@ class SettingsViewModel(
         }
         agentTools.value = rows
         agentSnippet.value = snippet
+    }
+
+    /** Settings › Tools: the download runs in the app's scope, so leaving Settings doesn't stop it. */
+    fun downloadTraceTool() {
+        viewModelScope.launch { traceTool.download() }
+    }
+
+    fun cancelTraceTool() = traceTool.cancel()
+
+    fun removeTraceTool() {
+        viewModelScope.launch { traceTool.remove() }
     }
 
     private fun agentChange(change: (AgentSettings) -> AgentSettings) = appSettings.update { it.copy(agent = change(it.agent)) }

@@ -142,7 +142,7 @@ class TraceProcessorTool(
      * Stops a running download, waits until it has cleaned up, then deletes every installed version; the state
      * becomes [ToolState.NotDownloaded].
      */
-    suspend fun remove() {
+    override suspend fun remove() {
         initialScan.join()
         withContext(Dispatchers.IO) {
             while (true) {

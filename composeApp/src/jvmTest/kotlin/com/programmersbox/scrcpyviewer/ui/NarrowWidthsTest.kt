@@ -1259,6 +1259,50 @@ class NarrowWidthsTest {
         }
     }
 
+    // Settings › Tools: every state of the trace processor row, as a scene per window.
+
+    @Test
+    fun `Settings - Tools at every window width`() {
+        val build = com.programmersbox.scrcpyviewer.bugreport.trace.TraceProcessorManifest.builds.getValue(com.programmersbox.scrcpyviewer.bugreport.trace.ToolPlatform.MacArm64)
+        val path = java.nio.file.Paths.get("/Users/someone/Library/Application Support/Scrcpy Vwr/tools/trace_processor/v59.1/trace_processor_shell")
+        val ready = com.programmersbox.scrcpyviewer.bugreport.trace.ToolState.Ready(path, "v59.1", build.bytes)
+        val old = com.programmersbox.scrcpyviewer.bugreport.trace.ToolState.Ready(path, "v58.0", build.bytes)
+        val states = listOf(
+            "Ready" to (ready to "Remove"),
+            "NotDownloaded" to (com.programmersbox.scrcpyviewer.bugreport.trace.ToolState.NotDownloaded to "Download"),
+            "Downloading" to (com.programmersbox.scrcpyviewer.bugreport.trace.ToolState.Downloading(4_000_000, build.bytes, 2_000_000) to "Cancel"),
+            "Update" to (com.programmersbox.scrcpyviewer.bugreport.trace.ToolState.UpdateAvailable(old, build) to "Update to v59.1"),
+            "Offline" to (com.programmersbox.scrcpyviewer.bugreport.trace.ToolState.Failed(com.programmersbox.scrcpyviewer.bugreport.trace.ToolFailure.Offline) to "Try again"),
+        )
+        for ((name, pair) in states) for (window in windows) onEdt {
+            val (toolState, primary) = pair
+            val content = window - RAIL
+            val info = object : WindowInfo {
+                override val isWindowFocused = true
+                override val containerSize get() = IntSize(window, 2000)
+            }
+            val state = SettingsUiState(tools = ToolsUiState(toolState, scanned = true, build = build))
+            val d = SceneDriver(ImageComposeScene(1280, 2000, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                        Surface {
+                            Box(Modifier.width(content.dp).height(2000.dp)) {
+                                SettingsContent(state, UpdateUiState(), SettingsNav(selected = SettingsCategoryId.Tools), SettingsActions())
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                check(d, primary, content, "Tools $name at $window")
+                check(d, TRACE_PROCESSOR_TITLE, content, "Tools $name at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
     // The nav rail.
 
     private fun railTexts(window: Int): List<String> {

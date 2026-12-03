@@ -32,6 +32,7 @@ class FakeTraceTool(
 
     @Volatile var downloads = 0
     @Volatile var cancels = 0
+    @Volatile var removes = 0
     var cancelDone: CompletableDeferred<Unit>? = null
     var downloadGate: CompletableDeferred<Unit>? = null
 
@@ -50,6 +51,12 @@ class FakeTraceTool(
             done.await()
             state.value = ToolState.NotDownloaded
         }
+    }
+
+    /** Like the real one: every version is gone, so the state is [ToolState.NotDownloaded] (or Unsupported without a build). */
+    override suspend fun remove() {
+        removes++
+        state.value = if (build == null) ToolState.Failed(com.programmersbox.scrcpyviewer.bugreport.trace.ToolFailure.Unsupported) else ToolState.NotDownloaded
     }
 }
 

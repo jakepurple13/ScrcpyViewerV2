@@ -1,5 +1,7 @@
 package com.programmersbox.scrcpyviewer.ui.settings
 
+import com.programmersbox.scrcpyviewer.ui.bugreport.FakeTraceTool
+
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -77,7 +79,7 @@ class AgentAccessSettingsTest {
             override suspend fun version(path: Path): String? = null
             override fun restartTracker() = Unit
         },
-        AiSkillInstaller(dir.resolve("home"), dir.resolve("inbox"), dir.resolve("actions.json")), Telemetry.Noop, access, scope,
+        AiSkillInstaller(dir.resolve("home"), dir.resolve("inbox"), dir.resolve("actions.json")), Telemetry.Noop, access, FakeTraceTool(), scope,
     )
 
     private fun <T> StateFlow<T>.await(until: (T) -> Boolean): T = runBlocking { withTimeout(5_000) { first(until) } }
@@ -526,10 +528,10 @@ class AgentAccessSettingsTest {
                     }
                 }
             })
-            // The lowest text shown (clipped while folding) below the switch's title.
+            // The lowest text of the page (not the sidebar beside it), clipped while folding, below the switch's title.
             fun height(): Float {
                 val top = driver.text(AGENT_ACCESS_TITLE).first().boundsInRoot.top
-                return driver.nodes().filter { it.texts().isNotEmpty() }.maxOf { it.boundsInRoot.bottom } - top
+                return driver.nodes().filter { it.texts().isNotEmpty() && it.boundsInRoot.left > 240f }.maxOf { it.boundsInRoot.bottom } - top
             }
             try {
                 driver.frames(30)

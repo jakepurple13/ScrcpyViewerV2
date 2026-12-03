@@ -26,6 +26,7 @@ import com.programmersbox.scrcpyviewer.bugreport.BugReportSaveDir
 import com.programmersbox.scrcpyviewer.bugreport.BugReportCacheDir
 import com.programmersbox.scrcpyviewer.bugreport.BugReportWindows
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceProcessorTool
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceTool
 import com.programmersbox.scrcpyviewer.capture.CertAuthority
 import com.programmersbox.scrcpyviewer.emulator.EmulatorEnvironment
 import com.programmersbox.scrcpyviewer.emulator.EmulatorLauncher
@@ -171,8 +172,9 @@ class StorageModule {
     /**
      * Perfetto's trace processor, downloaded (after asking) on first use. App-wide: one download at a time, and every
      * report window joins it. No request timeout, as the binary is about 15 MB; connect and read stalls still fail.
+     * Also bound as [TraceTool], which Settings and the report windows ask for.
      */
-    @Singleton
+    @Singleton(binds = [TraceTool::class])
     fun traceProcessorTool(dataDir: DataDir): TraceProcessorTool = TraceProcessorTool(
         client = HttpClient(CIO) {
             install(HttpTimeout) {
