@@ -1,0 +1,246 @@
+package com.programmersbox.scrcpyviewer.remote
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+
+/** One linked device's link as the bridge sees it. */
+sealed interface BridgeStatus {
+    /** Dialing the device. */
+    data object Connecting : BridgeStatus
+
+    /** Linked since [since] (wall clock), over [path]: adb can reach the device on its local port. */
+    data class Up(val path: LinkPath, val since: Long) : BridgeStatus
+
+    /** Not linked since [since]; the bridge tries again after a backoff. */
+    data class Down(val reason: String, val since: Long) : BridgeStatus
+
+    /** The device is in a session with another linked [computer]. */
+    data class Busy(val computer: String) : BridgeStatus
+
+    /** Remote access is off for the device, or it was removed: no port, no dialing. */
+    data object Off : BridgeStatus
+}
+
+/**
+ * Makes every enabled linked device reachable by adb as `127.0.0.1:<port>` (spec 5.1): one iroh endpoint for this
+ * computer, one link per device (dialed, kept with the control channel's heartbeat, redialed with [backoff]), and a
+ * loopback [ServerSocket] per device whose every accepted socket is piped to a new stream on that device's link. A
+ * socket accepted while the link is down is closed at once; adb sees the device offline until the link is back.
+ */
+class RemoteBridge(
+    private val transport: RemoteTransport,
+    private val identity: SecretIdentity,
+    parent: CoroutineScope,
+    private val relay: RelayConfig = RelayConfig.Public,
+    private val backoff: List<Duration> = listOf(1.seconds, 2.seconds, 5.seconds, 10.seconds, 30.seconds, 60.seconds),
+    private val helloTimeout: Duration = 10.seconds,
+    private val pingEvery: Duration = 5.seconds,
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
+    private val _status = MutableStateFlow<Map<PeerId, BridgeStatus>>(emptyMap())
+    val status: StateFlow<Map<PeerId, BridgeStatus>> = _status.asStateFlow()
+
+    /** Bound on the first dial, so a computer with no linked device never starts iroh. */
+    private val endpoint: Deferred<RemoteEndpoint> =
+        scope.async(Dispatchers.IO, start = CoroutineStart.LAZY) { transport.bind(identity, relay, ALPN_REMOTE) }
+    private val lock = Any()
+    private val workers = HashMap<PeerId, Worker>()
+
+    /** Keeps one worker per enabled record in [devices]; a removed or disabled device's worker stops. */
+    fun follow(devices: Flow<List<RemoteDeviceRecord>>) {
+        scope.launch { devices.collect(::reconcile) }
+    }
+
+    /** Asks [peer] to turn remote access off, over its live control channel; false when it isn't linked now. */
+    suspend fun sendDisable(peer: PeerId): Boolean {
+        val control = synchronized(lock) { workers[peer] }?.control ?: return false
+        return runCatching { control.send(RemoteControl.Disable) }.isSuccess
+    }
+
+    fun close() {
+        synchronized(lock) {
+            workers.values.forEach { it.stop() }
+            workers.clear()
+        }
+        @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+        if (endpoint.isCompleted) runCatching { endpoint.getCompleted().close() }
+        scope.cancel()
+    }
+
+    private fun reconcile(list: List<RemoteDeviceRecord>) = synchronized(lock) {
+        val wanted = list.filter { it.enabled }.associateBy { it.id }
+        workers.entries.removeAll { (id, w) ->
+            val keep = wanted[id]?.port == w.record.port
+            if (!keep) {
+                w.stop()
+                set(id, BridgeStatus.Off)
+            }
+            !keep
+        }
+        list.filter { !it.enabled && it.id !in workers }.forEach { set(it.id, BridgeStatus.Off) }
+        _status.update { m -> m.filterKeys { id -> list.any { it.id == id } } }
+        wanted.values.filter { it.id !in workers }.forEach { r -> workers[r.id] = Worker(r).also { it.start() } }
+    }
+
+    private fun set(id: PeerId, s: BridgeStatus) = _status.update { it + (id to s) }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private inner class Worker(val record: RemoteDeviceRecord) {
+        private val job = SupervisorJob(scope.coroutineContext[Job])
+        private val wscope = CoroutineScope(scope.coroutineContext + job)
+        private val sockets = ConcurrentHashMap.newKeySet<Socket>()
+        @Volatile var link: RemoteLink? = null
+        @Volatile var control: ControlChannel? = null
+        @Volatile private var server: ServerSocket? = null
+        private var step = 0
+
+        fun start() {
+            wscope.launch { run() }
+        }
+
+        fun stop() {
+            runCatching { server?.close() }
+            runCatching { control?.close() }
+            runCatching { link?.close("remote access off") }
+            closeSockets()
+            job.cancel()
+        }
+
+        private fun status(s: BridgeStatus) {
+            if (job.isActive) set(record.id, s)
+        }
+
+        private suspend fun pause() {
+            delay(backoff[step.coerceAtMost(backoff.lastIndex)])
+            step++
+        }
+
+        private suspend fun run() {
+            while (wscope.isActive) {
+                val bound = runCatching {
+                    runInterruptible(Dispatchers.IO) { ServerSocket(record.port, 50, InetAddress.getLoopbackAddress()) }
+                }.getOrNull()
+                if (bound != null) {
+                    server = bound
+                    break
+                }
+                status(BridgeStatus.Down("Port ${record.port} is in use by another program", clock()))
+                pause()
+            }
+            step = 0
+            val srv = server ?: return
+            wscope.launch(Dispatchers.IO) { accept(srv) }
+            while (wscope.isActive) {
+                status(BridgeStatus.Connecting)
+                val reason = try {
+                    session()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    e.message ?: e.toString()
+                }
+                closeSockets()
+                if (reason == null) {
+                    // Busy: the other computer's session may last; try again after the longest wait.
+                    delay(backoff.last())
+                } else {
+                    status(BridgeStatus.Down(reason, clock()))
+                    pause()
+                }
+            }
+        }
+
+        /** One link from dial to close: the reason it ended, or null when the device said it was busy. */
+        private suspend fun session(): String? {
+            val ep = endpoint.await()
+            val l = ep.connect(record.id, alpn = ALPN_REMOTE)
+            val c = l.openControl(wscope, pingEvery)
+            try {
+                val hello = withTimeoutOrNull(helloTimeout) { c.messages.first { it is RemoteControl.Hello } }
+                    ?: return "The device didn't answer"
+                check(hello is RemoteControl.Hello)
+                link = l
+                control = c
+                step = 0
+                status(BridgeStatus.Up(l.path.value, clock()))
+                var busy: String? = null
+                c.messages.collect { m ->
+                    when (m) {
+                        is RemoteControl.Busy -> {
+                            busy = m.computerName
+                            status(BridgeStatus.Busy(m.computerName))
+                            c.close()
+                        }
+                        is RemoteControl.EndSession -> c.close()
+                        else -> Unit
+                    }
+                }
+                if (busy != null) return null
+                return withTimeoutOrNull(2.seconds) { l.awaitClosed() } ?: "The link ended"
+            } finally {
+                link = null
+                control = null
+                c.close()
+            }
+        }
+
+        private fun accept(srv: ServerSocket) {
+            while (!srv.isClosed) {
+                val socket = try {
+                    srv.accept()
+                } catch (_: IOException) {
+                    return
+                }
+                val l = link
+                if (l == null) {
+                    runCatching { socket.close() }
+                    continue
+                }
+                sockets += socket
+                wscope.launch(Dispatchers.IO) {
+                    try {
+                        pipe(l.openStream(), socket)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // The link went away between accept and open.
+                    } finally {
+                        runCatching { socket.close() }
+                        sockets -= socket
+                    }
+                }
+            }
+        }
+
+        private fun closeSockets() {
+            sockets.forEach { runCatching { it.close() } }
+            sockets.clear()
+        }
+    }
+}
