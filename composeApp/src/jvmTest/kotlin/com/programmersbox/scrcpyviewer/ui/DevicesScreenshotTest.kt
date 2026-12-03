@@ -17,6 +17,8 @@ import com.programmersbox.scrcpyviewer.ui.devices.DevicesContent
 import com.programmersbox.scrcpyviewer.ui.devices.DevicesUiState
 import com.programmersbox.scrcpyviewer.ui.devices.PairingTab
 import com.programmersbox.scrcpyviewer.ui.devices.DeviceMenu
+import com.programmersbox.scrcpyviewer.ui.devices.linkOf
+import kotlin.test.assertNotNull
 import com.programmersbox.scrcpyviewer.ui.devices.RowActions
 import com.programmersbox.scrcpyviewer.ui.devices.RestartAdbDialog
 import com.programmersbox.scrcpyviewer.ui.devices.RestartAdbImpact
@@ -226,6 +228,24 @@ class DevicesScreenshotTest {
     fun `devices simple narrow detail`() =
         render("devices-simple-light-narrow-detail.png", ThemeMode.Light, simple, width = 640, pushed = true)
 
+    /** The Pixel on USB and Wi-Fi: one row with its IP badge, a split Mirror, and both links in the details. */
+    private val bothLinks = simple.copy(
+        devices = listOf(
+            Device("39121FDJH004AB", DeviceState.Device, "device", "Pixel_8_Pro", null, 1, false, DeviceInfo("Pixel 8 Pro", "15", 35, "39121FDJH004AB")),
+            Device("192.168.1.42:5555", DeviceState.Device, "device", "Pixel_8_Pro", null, 4, true, DeviceInfo("Pixel 8 Pro", "15", 35, "39121FDJH004AB")),
+        ) + simple.devices.drop(1),
+    )
+
+    @Test
+    fun `devices both links light`() = render("devices-both-links-light.png", ThemeMode.Light, bothLinks)
+
+    @Test
+    fun `devices both links dark advanced`() = render("devices-both-links-dark-advanced.png", ThemeMode.Dark, bothLinks.copy(advanced = true))
+
+    @Test
+    fun `devices both links phone width`() =
+        render("devices-both-links-phone.png", ThemeMode.Light, bothLinks, width = 360, pushed = true)
+
     @Test
     fun `devices simple wifi device`() = render(
         "devices-simple-light-wifi.png", ThemeMode.Light,
@@ -276,7 +296,7 @@ class DevicesScreenshotTest {
     /** Popups do not render offscreen, so the menu's items are drawn on a menu-like surface instead. */
     private fun renderMenu(name: String, mode: ThemeMode, serial: String, state: DevicesUiState = this.state) {
         val out = outDir.resolve(name)
-        val device = state.devices.first { it.serial == serial }
+        val device = assertNotNull(linkOf(serial, state.devices), serial)
         val actions = RowActions(onOpen = {}, onConnectWifi = {}, onDisconnect = {}, canMirror = { it == "39121FDJH004AB" })
         renderToPng(400, 200, out, settleMillis = 500) {
             ScrcpyViewerTheme(mode) {
