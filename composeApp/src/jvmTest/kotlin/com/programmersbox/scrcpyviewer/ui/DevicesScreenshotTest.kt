@@ -17,6 +17,8 @@ import com.programmersbox.scrcpyviewer.ui.devices.DevicesContent
 import com.programmersbox.scrcpyviewer.ui.devices.DevicesUiState
 import com.programmersbox.scrcpyviewer.ui.devices.PairingTab
 import com.programmersbox.scrcpyviewer.ui.devices.DeviceMenu
+import com.programmersbox.scrcpyviewer.ui.devices.linkOf
+import kotlin.test.assertNotNull
 import com.programmersbox.scrcpyviewer.ui.devices.RowActions
 import com.programmersbox.scrcpyviewer.ui.devices.RestartAdbDialog
 import com.programmersbox.scrcpyviewer.ui.devices.RestartAdbImpact
@@ -276,7 +278,7 @@ class DevicesScreenshotTest {
     /** Popups do not render offscreen, so the menu's items are drawn on a menu-like surface instead. */
     private fun renderMenu(name: String, mode: ThemeMode, serial: String, state: DevicesUiState = this.state) {
         val out = outDir.resolve(name)
-        val device = state.devices.first { it.serial == serial }
+        val device = assertNotNull(linkOf(serial, state.devices), serial)
         val actions = RowActions(onOpen = {}, onConnectWifi = {}, onDisconnect = {}, canMirror = { it == "39121FDJH004AB" })
         renderToPng(400, 200, out, settleMillis = 500) {
             ScrcpyViewerTheme(mode) {

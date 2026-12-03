@@ -1,6 +1,8 @@
 package com.programmersbox.scrcpyviewer.ui.devices
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.getValue
@@ -99,6 +101,60 @@ class MergedDevicesTest {
         scene({ listOf(usb, mdns) }).use {
             assertTrue("Wi-Fi" in listTexts(), "${listTexts()}")
         }
+    }
+
+    /** The right-click menu of [link]: its texts, and what clicking [click] (if any) opened or disconnected. */
+    private fun menu(link: LinkedDevice, click: String? = null): Triple<List<String>, List<String>, List<String>> {
+        val opened = mutableListOf<String>()
+        val dropped = mutableListOf<String>()
+        val state = DevicesUiState(devices = listOfNotNull(link.usb, link.wifi), adbConnected = true)
+        val actions = RowActions(onOpen = { opened += it }, onConnectWifi = {}, onDisconnect = { dropped += it }, canMirror = { true })
+        val d = SceneDriver(ImageComposeScene(400, 300, Density(1f)) {
+            ScrcpyViewerTheme(ThemeMode.Light) {
+                Surface(Modifier.fillMaxSize()) { Column { DeviceMenu(link, state, actions, onDismiss = {}) } }
+            }
+        })
+        return try {
+            d.frames(3)
+            val texts = d.all().flatMap { n -> n.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } }
+            if (click != null) {
+                val item = assertNotNull(
+                    d.all().lastOrNull { n ->
+                        SemanticsActions.OnClick in n.config &&
+                            n.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == click }
+                    } ?: d.all().firstOrNull { n ->
+                        SemanticsActions.OnClick in n.config && n.children.any { c ->
+                            c.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == click }
+                        }
+                    },
+                    "no $click item",
+                )
+                item.config[SemanticsActions.OnClick].action?.invoke()
+                d.frames(3)
+            }
+            Triple(texts, opened, dropped)
+        } finally {
+            d.scene.close()
+        }
+    }
+
+    @Test
+    fun `a phone on both links offers both mirrors`() = onEdt {
+        val (texts) = menu(LinkedDevice(usb, wifi))
+        assertEquals(listOf("Mirror over USB", "double-click", "Mirror over Wi-Fi", "192.168.1.42:5555", "Disconnect Wi-Fi"), texts)
+    }
+
+    @Test
+    fun `picking Mirror over Wi-Fi opens the wifi serial`() = onEdt {
+        assertEquals(listOf(wifi.serial), menu(LinkedDevice(usb, wifi), click = "Mirror over Wi-Fi").second)
+        assertEquals(listOf(usb.serial), menu(LinkedDevice(usb, wifi), click = "Mirror over USB").second)
+        assertEquals(listOf(wifi.serial), menu(LinkedDevice(usb, wifi), click = "Disconnect Wi-Fi").third)
+    }
+
+    @Test
+    fun `with usb unauthorized double-click marks the wifi item`() = onEdt {
+        val (texts) = menu(LinkedDevice(usb.copy(state = DeviceState.Unauthorized), wifi))
+        assertEquals(listOf("Mirror over USB", "Mirror over Wi-Fi", "192.168.1.42:5555", "double-click", "Disconnect Wi-Fi"), texts)
     }
 
     /** The Wi-Fi badge's width each frame after Wi-Fi joins a USB phone. */

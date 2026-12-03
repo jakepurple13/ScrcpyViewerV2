@@ -487,7 +487,7 @@ private fun DeviceColumn(
                             selected = link.has(state.selectedSerial),
                             onClick = { onSelect(device.serial) },
                             onSecondaryClick = { onHighlight(device.serial) },
-                            menu = { onDismiss -> DeviceMenu(device, state, actions, onDismiss) },
+                            menu = { onDismiss -> DeviceMenu(link, state, actions, onDismiss) },
                             menuInitiallyOpen = entry.present && link.has(contextMenuSerial),
                             onDoubleClick = { actions.onOpen(device.serial) },
                             // A leaving row is already gone from adb: no clicks, double-clicks or menu while it exits.
@@ -540,11 +540,53 @@ internal fun connectedRows(devices: List<Device>, hidden: Set<String>): List<Dev
     if (hidden.isEmpty()) devices else devices.filter { it.serial !in hidden }
 
 /**
- * The right-click menu's items: Mirror, plus Connect over Wi-Fi (USB) or Disconnect (Wi-Fi); an emulator gets no Wi-Fi
- * item. Internal for screenshots.
+ * The right-click menu's items. A phone on USB and Wi-Fi: Mirror over USB, Mirror over Wi-Fi (its address under it)
+ * and Disconnect Wi-Fi, with "double-click" on the primary link's item. One link: Mirror, plus Connect over Wi-Fi (USB)
+ * or Disconnect (Wi-Fi); an emulator gets no Wi-Fi item. Internal for screenshots.
  */
 @Composable
-internal fun DeviceMenu(device: Device, state: DevicesUiState, actions: RowActions, onDismiss: () -> Unit) {
+internal fun DeviceMenu(link: LinkedDevice, state: DevicesUiState, actions: RowActions, onDismiss: () -> Unit) {
+    val usb = link.usb
+    val wifi = link.wifi
+    if (usb != null && wifi != null) {
+        val doubleClick = @Composable {
+            Text("double-click", style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace)
+        }
+        DropdownMenuItem(
+            text = { Text("Mirror over USB") },
+            onClick = { onDismiss(); actions.onOpen(usb.serial) },
+            enabled = actions.canMirror(usb.serial),
+            leadingIcon = { Icon(Icons.Filled.Usb, contentDescription = null, Modifier.size(18.dp)) },
+            trailingIcon = if (link.primary == usb) doubleClick else null,
+        )
+        DropdownMenuItem(
+            text = {
+                Column {
+                    Text("Mirror over Wi-Fi")
+                    Text(
+                        wifi.serial,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            },
+            onClick = { onDismiss(); actions.onOpen(wifi.serial) },
+            enabled = actions.canMirror(wifi.serial),
+            leadingIcon = { Icon(Icons.Filled.Wifi, contentDescription = null, Modifier.size(18.dp)) },
+            trailingIcon = if (link.primary == wifi) doubleClick else null,
+        )
+        HorizontalDivider()
+        DropdownMenuItem(
+            text = { Text("Disconnect Wi-Fi") },
+            onClick = { onDismiss(); actions.onDisconnect(wifi.serial) },
+            leadingIcon = { Icon(Icons.Filled.LinkOff, contentDescription = null, Modifier.size(18.dp)) },
+        )
+        return
+    }
+    val device = link.primary
     DropdownMenuItem(
         text = { Text("Mirror") },
         onClick = { onDismiss(); actions.onOpen(device.serial) },
