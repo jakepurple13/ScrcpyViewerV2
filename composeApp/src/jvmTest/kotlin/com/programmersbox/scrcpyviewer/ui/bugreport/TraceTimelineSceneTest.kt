@@ -257,6 +257,63 @@ class TraceTimelineSceneTest {
         }
     }
 
+    /** Mouse moves of a drag by [steps] (px each) with no frame between them, after one move past the touch slop. */
+    private fun View.dragBurst(fromX: Float, y: Float, steps: List<Float>): Long {
+        val s = driver.scene
+        s.sendPointerEvent(PointerEventType.Move, Offset(fromX, y), type = PointerType.Mouse)
+        s.sendPointerEvent(PointerEventType.Press, Offset(fromX, y), type = PointerType.Mouse, button = PointerButton.Primary)
+        driver.frame()
+        var x = fromX - 40f
+        s.sendPointerEvent(PointerEventType.Move, Offset(x, y), type = PointerType.Mouse)
+        driver.frame()
+        val start = model.window.value.start
+        for (dx in steps) {
+            x += dx
+            s.sendPointerEvent(PointerEventType.Move, Offset(x, y), type = PointerType.Mouse)
+        }
+        driver.frame()
+        val moved = model.window.value.start - start
+        s.sendPointerEvent(PointerEventType.Release, Offset(x, y), type = PointerType.Mouse, button = PointerButton.Primary)
+        driver.frames(5)
+        return moved
+    }
+
+    @Test
+    fun dragMovesBetweenFramesAddUp() {
+        for (reduce in listOf(true, false)) scene(1000, reduce = reduce) {
+            press("Zoom in", frames = 60)
+            val steps = listOf(-30f, -45f, -25f)
+            val moved = dragBurst(trackLeft(1000) + 500f, rowY(3, 0), steps)
+            val pixel = 500_000_000.0 / trackWidth(1000)
+            assertEquals(100 * pixel, moved.toDouble(), pixel, "reduce=$reduce: all three moves applied")
+        }
+    }
+
+    @Test
+    fun commandScrollsBetweenFramesAddUpAroundThePointer() {
+        for (reduce in listOf(true, false)) scene(1000, reduce = reduce) {
+            // Mid-glide with motion on (settled under reduce motion).
+            press("Zoom in", frames = 3)
+            val at = Offset(trackLeft(1000) + trackWidth(1000) * 0.3f, rowY(1, 0))
+            val (s0, e0) = shown()
+            val before = s0 + 0.3 * (e0 - s0)
+            driver.scene.sendPointerEvent(PointerEventType.Move, at, type = PointerType.Mouse)
+            repeat(3) {
+                driver.scene.sendPointerEvent(
+                    PointerEventType.Scroll, at, scrollDelta = Offset(0f, -1f), type = PointerType.Mouse,
+                    keyboardModifiers = PointerKeyboardModifiers(isMetaPressed = true, isCtrlPressed = true),
+                )
+            }
+            driver.frames(1)
+            val (s, e) = shown()
+            val expected = (e0 - s0) / 1.2 / 1.2 / 1.2
+            assertEquals(expected, e - s, expected * 0.001, "reduce=$reduce: three zoom steps applied")
+            val pixel = (e - s) / trackWidth(1000)
+            val after = s + (at.x - trackLeft(1000)).toDouble() / trackWidth(1000) * (e - s)
+            assertEquals(before, after, pixel, "reduce=$reduce: the time under the pointer stays within a pixel")
+        }
+    }
+
     @Test
     fun dragPans() {
         scene(1000) {

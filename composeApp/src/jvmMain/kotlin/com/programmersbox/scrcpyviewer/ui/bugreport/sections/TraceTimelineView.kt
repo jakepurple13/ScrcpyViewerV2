@@ -102,6 +102,14 @@ private val ZoomEase = CubicBezierEasing(0.2f, 0f, 0f, 1f)
 /** The drawn span as a model window (whole nanoseconds). */
 private fun TimeAxis.window() = TimeWindow(start.toLong(), end.toLong())
 
+/**
+ * Where a drag or scroll event starts: from the drawn window while the target is one the view glides to (mid-glide
+ * the screen isn't there yet, and the input snaps from what is shown); otherwise from the target itself, so several
+ * events between two frames add up instead of each starting from the same drawn window.
+ */
+private fun startFrom(model: TraceTimelineModel, drawn: TimeAxis): TimeWindow? =
+    if (model.window.value.glide) drawn.window() else null
+
 /** A window the view is easing from (start, end) to [to]. */
 private class Glide(val fromStart: Double, val fromEnd: Double, val to: TimeWindow) {
     val progress = Animatable(0f)
@@ -276,7 +284,7 @@ private fun TimelineBox(
                 detectDragGestures(onDragStart = { focus.requestFocus() }) { change, d ->
                     change.consume()
                     val a = live.axis
-                    model.panBy((-d.x / a.width * a.span).toLong(), from = a.window())
+                    model.panBy((-d.x / a.width * a.span).toLong(), from = startFrom(model, a))
                     scrollY = (scrollY.coerceAtMost(live.maxScroll) - d.y).coerceIn(0f, live.maxScroll)
                 }
             }
@@ -290,12 +298,12 @@ private fun TimelineBox(
                         // From the window on screen, landing at once: a trackpad sends many events, and the time
                         // under the pointer must stay under it through all of them.
                         val anchor = ((change.position.x - a.left) / a.width).toDouble()
-                        model.zoom(1.2.pow(d.y.toDouble()), anchor, glide = false, from = a.window())
+                        model.zoom(1.2.pow(d.y.toDouble()), anchor, glide = false, from = startFrom(model, a))
                         change.consume()
                     }
                     mods.isShiftPressed || abs(d.x) > abs(d.y) -> {
                         val dx = if (mods.isShiftPressed && d.x == 0f) d.y else d.x
-                        model.pan(dx * 0.1, glide = false, from = a.window())
+                        model.pan(dx * 0.1, glide = false, from = startFrom(model, a))
                         change.consume()
                     }
                     else -> {
