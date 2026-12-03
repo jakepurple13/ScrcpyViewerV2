@@ -228,6 +228,24 @@ class DevicesScreenshotTest {
     fun `devices simple narrow detail`() =
         render("devices-simple-light-narrow-detail.png", ThemeMode.Light, simple, width = 640, pushed = true)
 
+    /** The Pixel on USB and Wi-Fi: one row with its IP badge, a split Mirror, and both links in the details. */
+    private val bothLinks = simple.copy(
+        devices = listOf(
+            Device("39121FDJH004AB", DeviceState.Device, "device", "Pixel_8_Pro", null, 1, false, DeviceInfo("Pixel 8 Pro", "15", 35, "39121FDJH004AB")),
+            Device("192.168.1.42:5555", DeviceState.Device, "device", "Pixel_8_Pro", null, 4, true, DeviceInfo("Pixel 8 Pro", "15", 35, "39121FDJH004AB")),
+        ) + simple.devices.drop(1),
+    )
+
+    @Test
+    fun `devices both links light`() = render("devices-both-links-light.png", ThemeMode.Light, bothLinks)
+
+    @Test
+    fun `devices both links dark advanced`() = render("devices-both-links-dark-advanced.png", ThemeMode.Dark, bothLinks.copy(advanced = true))
+
+    @Test
+    fun `devices both links phone width`() =
+        render("devices-both-links-phone.png", ThemeMode.Light, bothLinks, width = 360, pushed = true)
+
     @Test
     fun `devices simple wifi device`() = render(
         "devices-simple-light-wifi.png", ThemeMode.Light,
