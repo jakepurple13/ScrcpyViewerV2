@@ -17,7 +17,7 @@ class DevicesScreenTest {
         if (info) DeviceInfo("sdk_gphone64_arm64", "16", 36) else null,
     )
 
-    private fun List<DeviceEntry>.summary() = map { "${it.serial}:${if (it.present) "" else "leaving,"}${if (it.arrived) "new" else "old"}" }
+    private fun List<DeviceEntry>.summary() = map { "${it.key}:${if (it.present) "" else "leaving,"}${if (it.arrived) "new" else "old"}" }
 
     @Test
     fun `booting emulators are left out of the connected rows`() {

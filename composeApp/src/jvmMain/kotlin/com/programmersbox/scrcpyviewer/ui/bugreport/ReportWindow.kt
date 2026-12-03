@@ -124,6 +124,11 @@ import com.programmersbox.scrcpyviewer.ui.bugreport.sections.RadiosScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.SetupScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PerfettoSite
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.InAppTraceUi
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ToolCardActions
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ToolCardView
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceProcessorTool
+import kotlinx.coroutines.flow.MutableStateFlow
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TimelineScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.crashCopyText
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedAccelerate
@@ -131,6 +136,12 @@ import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.common.LocalSnackbarHostState
 import com.programmersbox.scrcpyviewer.ui.common.OpenPlatform
+import com.programmersbox.scrcpyviewer.ui.common.ShareLauncher
+import com.programmersbox.scrcpyviewer.ui.common.rememberShareLauncher
+import com.programmersbox.scrcpyviewer.bugreport.sections.CrashEvent
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.badge
+import androidx.compose.material.icons.outlined.Share
+import java.nio.file.Path
 import com.programmersbox.scrcpyviewer.ui.common.rememberCopyAction
 import com.programmersbox.scrcpyviewer.ui.common.rememberCopyActionWithMessage
 import com.programmersbox.scrcpyviewer.ui.common.revealInFolder
@@ -195,12 +206,15 @@ fun ReportWindow(
     windows: BugReportWindows = koinInject(),
     cacheDir: BugReportCacheDir = koinInject(),
     screenGeometry: ScreenGeometry = koinInject(),
+    traceTool: TraceProcessorTool = koinInject(),
     opener: () -> Rectangle? = { null },
     onClose: () -> Unit,
 ) {
     val motion = remember { !systemReducesMotion() }
     val scope = rememberCoroutineScope()
-    val vm = remember(report.zip) { ReportViewModel(report.zip, cacheDir.path, scope, report.start, report.logcatQuery) }
+    val vm = remember(report.zip) {
+        ReportViewModel(report.zip, cacheDir.path, scope, report.start, report.logcatQuery, traceTool = traceTool)
+    }
     DisposableEffect(vm) { onDispose { vm.close() } }
     val state by vm.state.collectAsState()
     val ready = state as? ReportState.Ready
@@ -233,6 +247,8 @@ fun ReportWindow(
             snackbar.showSnackbar(message)
         }
     }
+    // "Download canceled…" and other notes from the built-in trace.
+    LaunchedEffect(vm) { vm.inApp?.notices?.collect { toast(it) } }
     val openReport = rememberOpenReportPicker(windows, onError = toast)
     val drop = remember(windows) { ReportZipDropTarget({ zips -> zips.forEach { windows.open(it, onError = toast) } }) }
     LocalNucleusApplicationScope.current.AppWindow(
@@ -301,6 +317,21 @@ fun ReportWindow(
     }
 }
 
+/** "Share report": hands the report's zip to the system share sheet. Null where sharing isn't available. */
+internal fun reportShareItem(launcher: ShareLauncher, zip: Path): ReportMenuItem? =
+    if (!launcher.supported) null else ReportMenuItem("Share report", Icons.Outlined.Share, toolbar = true) {
+        launcher.share { file(zip.toString(), "application/zip") }
+    }
+
+/** A crash card's Share: the crash as text, titled like its copy. Null where sharing isn't available. */
+internal fun crashShareAction(launcher: ShareLauncher): ((CrashEvent) -> Unit)? =
+    if (!launcher.supported) null else { e ->
+        launcher.share {
+            title = "${e.type.badge} ${e.pkg}"
+            text(crashCopyText(e))
+        }
+    }
+
 /** The window's content for [vm]: the shell at once, the section bodies once the report has opened. */
 @Composable
 private fun ReportWindowBody(report: OpenReport, vm: ReportViewModel, state: ReportState, windows: BugReportWindows) {
@@ -312,12 +343,16 @@ private fun ReportWindowBody(report: OpenReport, vm: ReportViewModel, state: Rep
     val services by remember(vm) { vm.section(ReportSection.Services) }.collectAsState()
     val servicesCount = ((services as? SectionState.Ready<*>)?.data as? List<*>)?.size ?: 0
     val badges by vm.badges.collectAsState()
+    val ring by (vm.inApp?.downloadProgress ?: remember { MutableStateFlow<Float?>(null) }).collectAsState()
+    val progress = remember(ring) { ring?.let { mapOf(ReportSection.Trace to it) } ?: emptyMap() }
     val copy = rememberCopyAction()
     val platform = remember { OpenPlatform.current() }
-    val menu = remember(ready, platform) {
+    val launcher = rememberSnackbarShareLauncher()
+    val menu = remember(ready, platform, launcher) {
         listOfNotNull(
             ready?.let { r -> ReportMenuItem("Copy device info", Icons.Outlined.ContentCopy) { copy(deviceInfoText(r.overview)) } },
             ready?.let { r -> ReportMenuItem("Open raw text", Icons.Outlined.Description) { windows.openRaw(report.zip, r.file.mainName, RawTarget.Top) } },
+            reportShareItem(launcher, report.zip),
             ReportMenuItem(revealLabel(platform), Icons.Outlined.FolderOpen, toolbar = true) { revealInFolder(report.zip) },
         )
     }
@@ -333,6 +368,7 @@ private fun ReportWindowBody(report: OpenReport, vm: ReportViewModel, state: Rep
         onEnter = { ReportSection.entries.firstOrNull { (counts[it] ?: 0) > 0 }?.let { vm.go(it) } },
         menu = menu,
         parsing = parsing,
+        progress = progress,
         health = health,
         servicesCount = servicesCount,
     ) { section ->
@@ -358,6 +394,7 @@ private fun ReadySection(
     val copyWithMessage = rememberCopyActionWithMessage()
     val scope = rememberCoroutineScope()
     val snackbar = LocalSnackbarHostState.current
+    val shareLauncher = rememberSnackbarShareLauncher()
     // Copies the zip entry out and shows it in Finder (Files, All services, Trace).
     val reveal: (String) -> Unit = { name ->
         scope.launch {
@@ -466,6 +503,22 @@ private fun ReadySection(
             val sectionState by remember(section) { vm.section(section) }.collectAsState()
             val perfetto by vm.perfettoState.collectAsState()
             val active by vm.perfettoTrace.collectAsState()
+            val inApp = vm.inApp
+            val phase by (inApp?.phase ?: remember { MutableStateFlow<InAppPhase>(InAppPhase.Idle) }).collectAsState()
+            val card by (inApp?.card ?: remember { MutableStateFlow<ToolCardView?>(null) }).collectAsState()
+            val scrollPending by (inApp?.scrollPending ?: remember { MutableStateFlow(false) }).collectAsState()
+            val inAppUi = inApp?.let { app ->
+                val t = phase.trace
+                InAppTraceUi(
+                    trace = t, card = card, onOpenHere = app::openHere,
+                    actions = ToolCardActions(
+                        onDownload = app::download, onCancel = app::cancel, onBack = app::back,
+                        onOpenInPerfetto = { t?.let(vm::openInPerfettoFromCard) },
+                        onKeepInstalled = app::keepInstalled, onRetryRead = app::retryRead,
+                    ),
+                    scrollPending = scrollPending, onScrolled = app::scrolled,
+                )
+            }
             if (sectionState is SectionState.Loading) {
                 SectionPlaceholder(section, sectionState)
             } else {
@@ -482,6 +535,7 @@ private fun ReadySection(
                     },
                     onOpenHealth = { vm.go(ReportSection.Health) },
                     activeTrace = active,
+                    inApp = inAppUi,
                 )
             }
         }
@@ -492,6 +546,7 @@ private fun ReadySection(
                 filter = vm.crashFilter, onFilter = { vm.crashFilter = it },
                 grouping = vm.crashGrouping, onGrouping = { vm.crashGrouping = it },
                 onCopy = { copy(crashCopyText(it)) },
+                onShare = crashShareAction(shareLauncher),
                 onShowInLogcat = { vm.go(ReportSection.Logcat, "is:crash") },
                 onOpen = { e ->
                     when (val s = e.source) {
@@ -622,6 +677,7 @@ fun ReportWindowContent(
     menu: List<ReportMenuItem>,
     modifier: Modifier = Modifier,
     parsing: Set<ReportSection> = emptySet(),
+    progress: Map<ReportSection, Float> = emptyMap(),
     health: ReportHealth? = null,
     servicesCount: Int = 0,
     body: @Composable (ReportSection) -> Unit = { SectionPlaceholder(it) },
@@ -646,7 +702,7 @@ fun ReportWindowContent(
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Row(Modifier.weight(1f).fillMaxWidth()) {
-                ReportSidebar(selected, counts, sidebarBadges, onSelect, width, parsing = parsing)
+                ReportSidebar(selected, counts, sidebarBadges, onSelect, width, parsing = parsing, progress = progress)
                 // Hairline so the divider reads in the light theme too.
                 Box(Modifier.width(1.dp).fillMaxHeight().background(MaterialTheme.colorScheme.outlineVariant))
                 val enterOffset = with(density) { SectionEnterOffset.roundToPx() }

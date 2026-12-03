@@ -9,6 +9,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.key.Key
@@ -38,6 +39,11 @@ import com.programmersbox.scrcpyviewer.files.TransferRequest
 import com.programmersbox.scrcpyviewer.state.AppSettings
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
+import com.programmersbox.scrcpyviewer.ui.common.LocalSharer
+import com.programmersbox.scrcpyviewer.ui.common.OpenPlatform
+import com.programmersbox.scrcpyviewer.ui.common.RecordingSharer
+import com.programmersbox.scrcpyviewer.ui.common.Sharer
+import com.programmersbox.scrcpyviewer.ui.common.UnsupportedSharer
 import com.programmersbox.scrcpyviewer.ui.mirror.FileTransfers
 import com.programmersbox.scrcpyviewer.ui.mirror.QuickActionsMemory
 import com.programmersbox.scrcpyviewer.ui.onEdt
@@ -45,7 +51,9 @@ import com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme
 import com.programmersbox.scrcpyviewer.ui.theme.ThemeMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import dev.nucleusframework.share.ShareItem
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import java.nio.file.Files
@@ -104,27 +112,42 @@ class FilesNarrowTest {
         dirs["/sdcard/Download/Telegram"] = Listing.Entries(listOf(DeviceEntry("voice.ogg", false, 91_000, PHOTO_TIME)))
     }
 
-    private fun browser(transfers: FileTransfers = FileTransfers(queue = null, pushTarget = "/sdcard/Download/") {}) = FilesBrowser(
+    private val tempDirs = mutableListOf<java.nio.file.Path>()
+
+    private fun tempDir(prefix: String) = Files.createTempDirectory(prefix).also { tempDirs.add(it) }
+
+    @kotlin.test.AfterTest
+    fun deleteTempDirs() {
+        tempDirs.forEach { it.toFile().deleteRecursively() }
+        tempDirs.clear()
+    }
+
+    private fun browser(
+        transfers: FileTransfers = FileTransfers(queue = null, pushTarget = "/sdcard/Download/") {},
+        enqueue: (List<TransferRequest>) -> List<Long> = { emptyList() },
+        jobs: Flow<List<TransferJob>> = emptyFlow(),
+    ) = FilesBrowser(
         "SER", files, transfers, QuickActionsMemory(),
-        AppSettings(Files.createTempDirectory("files-narrow").resolve("settings.json")), "/sdcard/Download",
-        CoroutineScope(Dispatchers.Unconfined), {}, enqueue = { emptyList() }, jobs = emptyFlow(),
+        AppSettings(tempDir("files-narrow").resolve("settings.json")), "/sdcard/Download",
+        CoroutineScope(Dispatchers.Unconfined), {}, enqueue = enqueue, jobs = jobs,
     )
 
     /** The tab at [width] dp (a state, so a test can resize it) in a 440 × 640 scene. */
-    private fun scene(browser: FilesBrowser, width: MutableState<Int>, motion: Boolean = false): SceneDriver =
+    private fun scene(browser: FilesBrowser, width: MutableState<Int>, motion: Boolean = false, sharer: Sharer? = null): SceneDriver =
         SceneDriver(ImageComposeScene(440, 640, Density(1f)) {
-            CompositionLocalProvider(LocalReduceMotion provides !motion) {
+            CompositionLocalProvider(LocalReduceMotion provides !motion, LocalSharer provides (sharer ?: UnsupportedSharer)) {
                 ScrcpyViewerTheme(ThemeMode.Light) {
                     Box(Modifier.width(width.value.dp).fillMaxHeight()) {
                         Surface {
-                            FilesTab(browser, zone = ZoneOffset.UTC, locale = Locale.US, motion = motion, isMac = true)
+                            FilesTab(browser, zone = ZoneOffset.UTC, locale = Locale.US, motion = motion, isMac = true, isLinux = false)
                         }
                     }
                 }
             }
         }).also { it.frames(30) }
 
-    private fun scene(browser: FilesBrowser, width: Int, motion: Boolean = false) = scene(browser, mutableStateOf(width), motion)
+    private fun scene(browser: FilesBrowser, width: Int, motion: Boolean = false, sharer: Sharer? = null) =
+        scene(browser, mutableStateOf(width), motion, sharer)
 
     private fun SceneDriver.nodes(): List<SemanticsNode> {
         val all = mutableListOf<SemanticsNode>()
@@ -272,6 +295,172 @@ class FilesNarrowTest {
         val top = { label: String -> d.text(label).boundsInRoot.top }
         assertTrue(top("Rename") < top("Delete") && top("Delete") < top("Pull to Downloads"), "folded first: ${d.texts()}")
         assertEquals(1, d.texts().count { it == "Rename" }, "listed once")
+    }
+
+    /** A bar scene with Share in place; [platform] is passed in, so Linux's rule runs on any host. */
+    private fun barScene(b: FilesBrowser, width: Int, platform: OpenPlatform, motion: Boolean = false, onShare: () -> Unit = {}) =
+        SceneDriver(ImageComposeScene(width, 200, Density(1f)) {
+            CompositionLocalProvider(LocalReduceMotion provides !motion, LocalFilesLayout provides filesLayout(width.dp)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    Box(Modifier.width(width.dp).fillMaxHeight()) {
+                        SelectionBar(
+                            b, motion, onPull = {}, onMore = {}, Modifier.align(Alignment.BottomCenter),
+                            onShare = onShare, shareEnabled = b.visible.none { it.isDir && it.name in b.selection.names },
+                            platform = platform,
+                        )
+                    }
+                }
+            }
+        }).also { it.frames(30) }
+
+    private fun SemanticsNode.disabled() = SemanticsProperties.Disabled in clickable().config
+
+    @Test
+    fun `share is hidden without a sharer and shown with one`() = onEdt {
+        val none = scene(browser().also { it.click("notes.txt") }, 440)
+        none.frames(40)
+        assertNull(none.texts().firstOrNull { it == "Share" }, "no sharer, no Share")
+        val d = scene(browser().also { it.click("notes.txt") }, 440, sharer = RecordingSharer())
+        d.frames(40)
+        assertTrue(d.text("Share").boundsInRoot.shownWithin(440))
+        assertTrue(d.text("Share").boundsInRoot.left > d.text("Pull").boundsInRoot.right, "after Pull")
+    }
+
+    @Test
+    fun `share is disabled for folders, and enabled again without them`() = onEdt {
+        val b = browser()
+        val d = barScene(b, 440, OpenPlatform.Mac)
+        b.click("notes.txt")
+        d.frames(40)
+        assertFalse(d.text("Share").disabled(), "files only")
+        b.toggle("Telegram")
+        d.frames(40)
+        assertTrue(d.text("Share").disabled(), "a folder is selected")
+        b.toggle("Telegram")
+        d.frames(40)
+        assertFalse(d.text("Share").disabled())
+    }
+
+    @Test
+    fun `share leaves on Linux with several items by gliding, or by snapping without motion`() = onEdt {
+        for (motion in listOf(true, false)) {
+            val b = browser()
+            val d = barScene(b, 440, OpenPlatform.Linux, motion = motion)
+            b.click("notes.txt")
+            d.frames(80)
+            val before = d.text("1 selected").boundsInRoot.width
+            b.toggle(PHOTO)
+            d.frames(3)
+            // The count text takes the room Share gives up, so its width shows how far Share has closed.
+            val mid = d.text("2 selected").boundsInRoot.width
+            d.frames(80)
+            val after = d.text("2 selected").boundsInRoot.width
+            assertNull(d.texts().firstOrNull { it == "Share" }, "hidden for two items on Linux (motion $motion)")
+            assertTrue(after > before + 20f, "the count got Share's room ($before -> $after)")
+            if (motion) assertTrue(mid > before && mid < after, "motion: $before < $mid < $after") else assertEquals(after, mid, 0.5f, "no motion snaps")
+            b.toggle(PHOTO)
+            d.frames(80)
+            assertTrue(d.text("Share").boundsInRoot.width > 0f, "back with one")
+        }
+    }
+
+    @Test
+    fun `share with several items stays on macOS and Windows`() = onEdt {
+        for (platform in listOf(OpenPlatform.Mac, OpenPlatform.Windows)) {
+            val b = browser()
+            val d = barScene(b, 440, platform)
+            b.click("notes.txt")
+            b.toggle(PHOTO)
+            d.frames(40)
+            assertTrue(d.text("Share").boundsInRoot.shownWithin(440), "$platform")
+        }
+    }
+
+    @Test
+    fun `share sends the pulled files with their types`() = onEdt {
+        val dir = Files.createDirectories(tempDir("share-pull").resolve("SER").resolve("share"))
+        files.dirs["/sdcard/Download"] = Listing.Entries(
+            listOf(
+                DeviceEntry("a.png", false, 10, PHOTO_TIME),
+                DeviceEntry("b.txt", false, 20, PHOTO_TIME),
+                DeviceEntry("c.bin", false, 30, PHOTO_TIME),
+            ),
+        )
+        val jobs = MutableStateFlow<List<TransferJob>>(emptyList())
+        val b = browser(enqueue = { reqs ->
+            jobs.value = reqs.mapIndexed { i, r ->
+                TransferJob(i + 1L, r, JobState.Done, 0, null, null, dir.resolve("f$i").resolve(r.name))
+            }
+            reqs.indices.map { it + 1L }
+        }, jobs = jobs)
+        val sharer = RecordingSharer()
+        val d = scene(b, 440, sharer = sharer)
+        b.click("a.png")
+        b.shiftClick("c.bin")
+        d.frames(40)
+        d.click(d.text("Share").clickable())
+        d.frames(40)
+        val request = sharer.requests.single()
+        assertEquals(
+            listOf(
+                ShareItem.File(dir.resolve("f0").resolve("a.png").toString(), "image/png"),
+                ShareItem.File(dir.resolve("f1").resolve("b.txt").toString(), "text/plain"),
+                ShareItem.File(dir.resolve("f2").resolve("c.bin").toString(), "application/octet-stream"),
+            ),
+            request.items,
+        )
+    }
+
+    @Test
+    fun `at every width the bar keeps Share inside and the count at 40 px or more`() = onEdt {
+        for (width in listOf(280, 344, 360, 380, 400, 520, 700, 1000)) {
+            val b = browser()
+            val d = barScene(b, width, OpenPlatform.Mac)
+            b.click("notes.txt")
+            d.frames(40)
+            val share = d.nodes().first { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Share") == true || it.text() == "Share" }
+            val count = d.text("1 selected").boundsInRoot.width
+            assertTrue(share.boundsInRoot.shownWithin(width), "Share inside at $width")
+            assertTrue(d.text("Pull").boundsInRoot.shownWithin(width), "Pull inside at $width")
+            assertTrue(count >= 40f, "count at $width: $count")
+        }
+    }
+
+    @Test
+    fun `a pending share pull ends when the tab leaves composition`() = onEdt {
+        files.dirs["/sdcard/Download"] = Listing.Entries(listOf(DeviceEntry("a.png", false, 10, PHOTO_TIME)))
+        val jobs = MutableStateFlow<List<TransferJob>>(emptyList())
+        val b = browser(enqueue = { reqs -> reqs.indices.map { it + 1L } }, jobs = jobs)
+        val sharer = RecordingSharer()
+        val shown = mutableStateOf(true)
+        val d = SceneDriver(ImageComposeScene(440, 640, Density(1f)) {
+            CompositionLocalProvider(LocalReduceMotion provides true, LocalSharer provides sharer) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    if (shown.value) Surface { FilesTab(b, zone = ZoneOffset.UTC, locale = Locale.US, motion = false, isMac = true) }
+                }
+            }
+        }).also { it.frames(30) }
+        b.click("a.png")
+        d.frames(40)
+        d.click(d.text("Share").clickable())
+        assertTrue(b.sharePulling, "the pull is pending")
+        shown.value = false
+        d.frames(10)
+        assertFalse(b.sharePulling, "leaving the tab ended the wait")
+        jobs.value = listOf(
+            TransferJob(1, TransferRequest(Paths.get(""), TransferKind.Pull, "/sdcard/Download", "a.png", sharesAfter = true), JobState.Done, 0, null, null, Paths.get("/cache/SER/share/x/a.png")),
+        )
+        d.frames(10)
+        assertTrue(sharer.requests.isEmpty(), "nothing is shared")
+    }
+
+    @Test
+    fun `a bar with Share has the one tooltip name Share`() = onEdt {
+        val b = browser()
+        val d = barScene(b, 300, OpenPlatform.Mac)
+        b.click("notes.txt")
+        d.frames(40)
+        assertEquals("Share", d.described("Share").config.getOrNull(SemanticsProperties.ContentDescription)?.single())
     }
 
     @Test

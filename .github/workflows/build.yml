@@ -94,13 +94,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # JDK for Gradle (the app's JDK 25 runtime is the Gradle daemon JVM), Node.js for electron-builder,
-      # Gradle, and on Linux the packaging tools (fakeroot and friends). Nucleus actions are pinned to the commit of
-      # tag v2.5.18; keep it equal to `nucleus` in gradle/libs.versions.toml.
-      - uses: NucleusFramework/Nucleus/.github/actions/setup-nucleus@765abe7e1bc7f4c422cfa094ec0f3905fce367be # v2.5.18
+      # JDK for Gradle (the app's JDK 25 runtime is the Gradle daemon JVM), Gradle, and on Linux the packaging tools
+      # (fakeroot and friends). The Nucleus plugin downloads its own Node.js for electron-builder. Nucleus actions are
+      # pinned to the commit of tag v3.0.1; keep it equal to `nucleus` in gradle/libs.versions.toml.
+      - uses: NucleusFramework/Nucleus/.github/actions/setup-nucleus@583497f9f597bbd9a85cd6b09b0dc61d69d22d43 # v3.0.1
         with:
           java-version: "21"
-          node-version: "24"
 
       # :composeApp:packageDistributionForCurrentOS builds and bundles the :companion APK first (SDK and NDK).
       - uses: ./.github/actions/setup-android-sdk
@@ -169,7 +168,7 @@ jobs:
             fi
           done
 
-      - uses: NucleusFramework/Nucleus/.github/actions/generate-update-yml@765abe7e1bc7f4c422cfa094ec0f3905fce367be # v2.5.18
+      - uses: NucleusFramework/Nucleus/.github/actions/generate-update-yml@583497f9f597bbd9a85cd6b09b0dc61d69d22d43 # v3.0.1
         with:
           artifacts-path: artifacts
           version: ${{ env.VERSION }}
@@ -184,7 +183,7 @@ jobs:
 
       # Creates the release as a draft with generated notes and uploads the installers, block maps and merged yml
       # files. A draft is invisible to releases/latest, so no app sees a release whose files are still uploading.
-      - uses: NucleusFramework/Nucleus/.github/actions/publish-release@765abe7e1bc7f4c422cfa094ec0f3905fce367be # v2.5.18
+      - uses: NucleusFramework/Nucleus/.github/actions/publish-release@583497f9f597bbd9a85cd6b09b0dc61d69d22d43 # v3.0.1
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # The job has no checkout, so gh needs the repository named.

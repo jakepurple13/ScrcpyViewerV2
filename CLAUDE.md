@@ -78,6 +78,15 @@ may change; wide layouts stay as they are.
   the same class passes only on a retry.
 - `@Flaky` is temporary. When you fix the cause, remove the mark in the same change.
 
+## Dev label
+
+Gradle run tasks put an amber "DEV" chip in every window's title bar, with a label naming what the run tests
+(`ui/window/DevLabel.kt`), so a dev run is never mistaken for the installed app. Packaged builds never show it.
+
+Whenever you launch the app for the user to hand-test something, pass a label: a short title (under 50 characters)
+naming the change, for example `./gradlew :composeApp:run -PdevLabel="Network tab: MQTT newest-first"`. Without
+`-PdevLabel` the chip shows the git branch.
+
 ## Releasing
 
 Follow the "Releasing" section of `README.md`.

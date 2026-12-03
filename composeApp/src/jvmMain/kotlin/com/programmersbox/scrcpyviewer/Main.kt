@@ -65,6 +65,7 @@ import com.programmersbox.scrcpyviewer.update.UpdateManager
 import com.programmersbox.scrcpyviewer.update.UpdateState
 import kotlinx.coroutines.flow.first
 import com.programmersbox.scrcpyviewer.files.DragCache
+import com.programmersbox.scrcpyviewer.ui.common.ShareFiles
 import kotlin.concurrent.thread
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.mutableStateOf
@@ -127,11 +128,17 @@ import com.programmersbox.scrcpyviewer.ui.bugreport.RawTextWindow
 import com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindow
 
 fun main() {
+    // Nucleus 3 sends macOS trackpad scrolling as PanStart/PanMove/PanEnd instead of Scroll. The mirror forwards only
+    // Scroll to the device (InputMapper, PointerCapture) and Shift+scroll pans a zoomed stage, so keep Scroll. Set
+    // before any window exists: Nucleus reads it once. A -D on the command line still wins.
+    if (System.getProperty("nucleus.tao.trackpadPanEvents") == null) System.setProperty("nucleus.tao.trackpadPanEvents", "false")
     // First, so a crash anywhere is reported: Telemetry is set below, once Koin has built it.
     val crashTelemetry = AtomicReference<Telemetry?>(null)
     CrashCapture.install(crashTelemetry::get)
     // Files a crashed or killed run left in the Files tab's cache (drags, opened files, APKs being installed).
     thread(name = "drag-cache-sweep", isDaemon = true) { DragCache().sweep() }
+    // Files handed to the share sheet in an earlier run.
+    thread(name = "share-cache-sweep", isDaemon = true) { ShareFiles.clearStale() }
     val koin = startAppKoin()
     koin.get<ActionInbox>().start(koin.get<AppScope>())
     // The AI agent server: listens while Settings › AI has it on (off by default), restarts when its settings change.

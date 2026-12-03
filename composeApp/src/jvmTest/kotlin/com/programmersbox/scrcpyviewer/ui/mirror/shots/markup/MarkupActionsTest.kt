@@ -47,6 +47,24 @@ class MarkupActionsTest {
     private val box = listOf(Mark.Box(MarkupColor.Red.argb, MarkPoint(5f, 5f), MarkPoint(30f, 30f)))
 
     @Test
+    fun `renderMarkedForShare writes a named PNG of the shot's size under the share folder and keeps it`() = runBlocking {
+        val property = "scrcpyviewer.cacheDir"
+        val previous = System.getProperty(property)
+        System.setProperty(property, dir.resolve("cache").toString())
+        try {
+            val shot = Shot(dir.resolve("Pixel 8.png"), bitmap(), 1)
+            val out = renderMarkedForShare(shot, box)
+            assertEquals("Pixel 8 (marked).png", out.name)
+            assertTrue(out.startsWith(com.programmersbox.scrcpyviewer.ui.common.ShareFiles.dir()))
+            val image = Image.makeFromEncoded(Files.readAllBytes(out))
+            assertEquals(40 to 80, image.width to image.height)
+            assertTrue(out.exists(), "left for the share sheet")
+        } finally {
+            if (previous == null) System.clearProperty(property) else System.setProperty(property, previous)
+        }
+    }
+
+    @Test
     fun `Save writes the edited file, shows it tagged on the thumbnail and says so`() = runBlocking {
         val original = dir.resolve("Pixel 8.png")
         Files.write(original, byteArrayOf(1))

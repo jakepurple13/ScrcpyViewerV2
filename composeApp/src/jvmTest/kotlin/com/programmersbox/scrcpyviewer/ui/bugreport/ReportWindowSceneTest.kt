@@ -24,6 +24,12 @@ import com.programmersbox.scrcpyviewer.bugreport.ReportSource
 import com.programmersbox.scrcpyviewer.bugreport.writeFixtureZip
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
+import com.programmersbox.scrcpyviewer.ui.common.LocalSharer
+import com.programmersbox.scrcpyviewer.ui.common.RecordingSharer
+import com.programmersbox.scrcpyviewer.ui.common.Sharer
+import com.programmersbox.scrcpyviewer.ui.common.rememberShareLauncher
+import dev.nucleusframework.share.ShareItem
+import java.nio.file.Paths
 import com.programmersbox.scrcpyviewer.ui.onEdt
 import com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme
 import com.programmersbox.scrcpyviewer.ui.theme.ThemeMode
@@ -165,6 +171,95 @@ class ReportWindowSceneTest {
             assertTrue(fields(360).isEmpty(), "no search field at 360")
             assertTrue(described("Search whole report", 360).isNotEmpty(), "the search icon")
             assertTrue(text("bugreport-a15xus-UP1A.231005.007-2026-11-30-11-42-07.zip", 360).isEmpty(), "the file name hides")
+        }
+    }
+
+    // Share report: a toolbar button from 520 dp, the ⋮ menu under it; nothing without a sharer.
+
+    private val sharedZip = Paths.get("/tmp/reports/bugreport-x.zip")
+
+    private fun shareScene(width: Int, sharer: Sharer?, block: SceneDriver.() -> Unit) = onEdt {
+        val d = SceneDriver(ImageComposeScene(width, 700, Density(1f)) {
+            ScrcpyViewerTheme(ThemeMode.Light) {
+                CompositionLocalProvider(
+                    LocalReduceMotion provides true,
+                    *(sharer?.let { arrayOf(LocalSharer provides it) } ?: emptyArray()),
+                ) {
+                    Surface {
+                        Box(Modifier.width(width.dp).height(700.dp)) {
+                            val launcher = rememberShareLauncher()
+                            ReportWindowContent(
+                                source = ReportSource.FromDevice,
+                                fileName = "bugreport-a15xus-UP1A.231005.007-2026-11-30-11-42-07.zip",
+                                selected = ReportSection.Overview,
+                                onSelect = {},
+                                badges = emptyMap(),
+                                counts = emptyMap(),
+                                search = "",
+                                onSearch = {},
+                                onEnter = {},
+                                menu = listOfNotNull(
+                                    ReportMenuItem("Copy device info") {},
+                                    reportShareItem(launcher, sharedZip),
+                                    ReportMenuItem("Show in Finder", toolbar = true) {},
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        })
+        try {
+            d.frames(150)
+            d.block()
+        } finally {
+            d.scene.close()
+        }
+    }
+
+    private fun SceneDriver.clickNamed(label: String, width: Int) {
+        fun SemanticsNode.has(): Boolean = label in texts() || described(label) || children.any { it.has() }
+        val node = nodes().lastOrNull { SemanticsActions.OnClick in it.config && it.has() && it.shown(width) }
+            ?: error("no $label to click at $width: ${nodes().flatMap { it.texts() }}")
+        node.config[SemanticsActions.OnClick].action?.invoke()
+        frames(10)
+    }
+
+    @Test
+    fun reportMenuSharesZip() {
+        val expected = ShareItem.File(sharedZip.toString(), "application/zip")
+        for (w in widths) {
+            val sharer = RecordingSharer()
+            shareScene(w, sharer) {
+                if (w >= 520) {
+                    assertTrue(described("Share report", w).isNotEmpty(), "$w: Share report is a toolbar button")
+                    clickNamed("Share report", w)
+                } else {
+                    assertTrue(described("Share report", w).isEmpty(), "$w: folded into the menu")
+                    clickNamed("More options", w)
+                    clickNamed("Share report", w)
+                }
+                assertEquals(expected, sharer.requests.single().items.single(), "$w")
+            }
+        }
+    }
+
+    @Test
+    fun theToolbarStillFitsWithShareAt520And700() {
+        for (w in listOf(520, 700)) shareScene(w, RecordingSharer()) {
+            for (label in listOf("Share report", "Show in Finder", "More options", SearchWholeReport)) {
+                assertTrue((described(label, w) + text(label, w)).isNotEmpty(), "$w: $label inside the window")
+            }
+            assertTrue(text("From device", w).isNotEmpty(), "$w: the source badge")
+        }
+    }
+
+    @Test
+    fun noShareItemWithoutSupport() {
+        for (sharer in listOf<Sharer?>(null, RecordingSharer(supported = false))) for (w in widths) shareScene(w, sharer) {
+            assertTrue(described("Share report", w).isEmpty(), "$w: no Share report button")
+            clickNamed("More options", w)
+            assertTrue(text("Share report", w).isEmpty(), "$w: no Share report in the menu")
         }
     }
 

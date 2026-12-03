@@ -6,9 +6,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import dev.nucleusframework.composenativetray.menu.api.TrayMenuBuilder
-import dev.nucleusframework.composenativetray.tray.api.NativeTray
-import dev.nucleusframework.composenativetray.utils.MenuContentHash
+import dev.nucleusframework.tray.InternalNucleusTrayApi
+import dev.nucleusframework.tray.menu.TrayMenuBuilder
+import dev.nucleusframework.tray.NativeTray
+import dev.nucleusframework.tray.utils.MenuContentHash
 import com.programmersbox.scrcpyviewer.Os
 import com.programmersbox.scrcpyviewer.ui.window.ObjC
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -30,6 +31,7 @@ private val trayDispatcher = trayExecutor.asCoroutineDispatcher()
  * lock while native code waits for the AppKit main thread, so an update from the main thread during startup
  * blocks it on that lock and the app hangs. Keeping the main thread out of the tray code avoids the deadlock.
  */
+@OptIn(InternalNucleusTrayApi::class)
 @Composable
 fun OffMainTray(
     iconPath: String,

@@ -140,6 +140,54 @@ class DevicesNarrowTest {
         frames(150)
     }
 
+    /** The Pixel on USB and Wi-Fi: one row with its IP badge, and a split Mirror. */
+    private val pixelUsb = pixel.copy(info = DeviceInfo("Pixel 8 Pro", "15", 35, pixel.serial))
+    private val pixelWifi = Device("192.168.1.42:5555", DeviceState.Device, "device", "Pixel_8_Pro", null, 4, true, DeviceInfo("Pixel 8 Pro", "15", 35, pixel.serial))
+    private val bothLinks = base.copy(devices = listOf(pixelUsb, pixelWifi, tablet), selectedSerial = pixelUsb.serial)
+
+    /** [label]'s node lies inside 0..[width] with a size. */
+    private fun SceneDriver.inside(nodes: List<SemanticsNode>, width: Int) =
+        nodes.any { n -> n.boundsInRoot.let { it.width > 0f && it.left >= -0.5f && it.right <= width + 0.5f } }
+
+    /** No text longer than 3 characters wraps in under 40 px (a squeezed label). */
+    private fun SceneDriver.assertNoSqueezedText(where: String) {
+        fun SemanticsNode.wraps(): Boolean {
+            val layouts = mutableListOf<TextLayoutResult>()
+            config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(layouts)
+            return layouts.any { it.lineCount > 1 }
+        }
+        val squeezed = nodes().filter { n -> n.texts().any { it.length > 3 } && n.boundsInRoot.width in 0.5f..39.5f && n.wraps() }
+        assertTrue(squeezed.isEmpty(), "$where: squeezed ${squeezed.map { it.texts() to it.boundsInRoot }}")
+    }
+
+    private fun bothLinksFit(w: Int) {
+        // The list (not pushed): the row's IP badge fits.
+        scene(w, bothLinks, pushed = false, windowWidth = w) {
+            assertTrue(inside(nodes().filter { "192.168.1.42" in it.texts() }, w), "$w dp: the IP badge is inside the window")
+            assertNoSqueezedText("$w dp list")
+        }
+        // The detail (pushed): Mirror and its arrow, simple and advanced.
+        for (advanced in listOf(false, true)) {
+            scene(w, bothLinks.copy(advanced = advanced), windowWidth = w) {
+                assertTrue(inside(nodes().filter { "Mirror" in it.texts() }, w), "$w dp advanced $advanced: Mirror inside")
+                assertTrue(inside(nodes().filter { it.described("Choose how to mirror") }, w), "$w dp advanced $advanced: the arrow inside")
+                assertNoSqueezedText("$w dp advanced $advanced")
+            }
+        }
+    }
+
+    @Test
+    fun `a phone on both links fits at 360 dp`() = bothLinksFit(360)
+
+    @Test
+    fun `a phone on both links fits at 520 dp`() = bothLinksFit(520)
+
+    @Test
+    fun `a phone on both links fits at 700 dp`() = bothLinksFit(700)
+
+    @Test
+    fun `a phone on both links fits at 1000 dp`() = bothLinksFit(1000)
+
     @Test
     fun `the default 800 dp window shows the list alone even with a remembered selection`() = scene(800, pushed = false, windowWidth = 800) {
         assertTrue(text("Pixel 8 Pro").any { it.fullyShown() }, "the list shows")

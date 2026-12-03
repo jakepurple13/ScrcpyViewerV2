@@ -111,6 +111,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.adb.Device
 import com.programmersbox.scrcpyviewer.adb.DeviceState
+import com.programmersbox.scrcpyviewer.adb.optionsKey
 import com.programmersbox.scrcpyviewer.bugreport.BugReportJob
 import com.programmersbox.scrcpyviewer.ui.bugreport.TAKE_BUG_REPORT_LABEL
 import com.programmersbox.scrcpyviewer.ui.bugreport.TakeBugReportButton
@@ -219,6 +220,7 @@ internal fun DevicesScreen(
         onPairWifi = { pairing = true },
         onConnectWifi = viewModel::connectOverWifi,
         onDisconnect = viewModel::disconnect,
+        onMirrorOver = viewModel::openDevice,
         canMirror = viewModel::canMirror,
         onRestartAdb = viewModel::requestRestartAdb,
         restartSucceeded = pageState.restartSucceeded,
@@ -252,6 +254,19 @@ private val DeviceListPreferredWidth = 270.dp
 private val TwoOptionColumnsWidth = 560.dp
 
 /** Stateless Devices screen (Concept C: device column, searchable option grid, command footer). */
+/** The detail pane's page: the screen's state and its selected phone's stable key ([stablePhoneKey]). */
+private data class PhonePage(val state: DevicesUiState, val key: String?)
+
+/** The selected phone's key, kept while the phone keeps a link (see [stablePhoneKey]). */
+@Composable
+private fun rememberStablePhoneKey(state: DevicesUiState): PhoneKey? {
+    // A plain holder worked out from the inputs during composition, like the device rows: no snapshot writes.
+    val last = remember { arrayOfNulls<PhoneKey>(1) }
+    val next = stablePhoneKey(last[0], linkOf(state.selectedSerial, state.devices))
+    last[0] = next
+    return next
+}
+
 @Composable
 internal fun DevicesContent(
     state: DevicesUiState,
@@ -272,6 +287,8 @@ internal fun DevicesContent(
     onPairWifi: () -> Unit = {},
     onConnectWifi: (String) -> Unit = {},
     onDisconnect: (String) -> Unit = {},
+    /** Mirrors one link of a phone on USB and Wi-Fi, by serial (the split Mirror button's menu). */
+    onMirrorOver: (String) -> Unit = {},
     /** Whether the right-click Mirror item is enabled for a serial. */
     canMirror: (String) -> Boolean = { serial -> state.devices.any { it.serial == serial && it.state == DeviceState.Device } },
     /** Starts with this row's right-click menu open (for screenshots). */
@@ -337,16 +354,25 @@ internal fun DevicesContent(
                 BackToListWhenGone(state, panes::back)
                 Column(Modifier.fillMaxSize()) {
                     DetailTabRow(state.selectedSerial != null, detailTab, onDetailTab, onBack = onBack, reduceMotion = LocalReduceMotion.current)
-                    // Each device's content (and none) animates in and out as a whole; `shown` is that device's state.
+                    // Each phone's content (and none) animates in and out as a whole; `shown` is that phone's state. Keyed
+                    // by phone, and the key holds while the phone keeps a link, so pulling the cable of a phone also on
+                    // Wi-Fi, or a Wi-Fi phone's info loading, keeps its content in place.
+                    val phone = rememberStablePhoneKey(state)
+                    val phoneKeys = linkDevices(state.devices).map { link ->
+                        if (phone != null && link.serials.any { it in phone.serials }) phone.key else link.key
+                    }
                     DetailPane(
-                        state, { it.selectedSerial }, state.devices.map { it.serial }, detailTab, info, onInfoActive, onInfoRetry,
+                        PhonePage(state, phone?.key), { it.key }, phoneKeys, detailTab, info, onInfoActive, onInfoRetry,
                         Modifier.weight(1f).fillMaxWidth(),
                         empty = { emptyModifier ->
                             Box(emptyModifier, contentAlignment = Alignment.Center) {
                                 Text("Select a device to choose its options", color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         },
-                    ) { shown, tabModifier ->
+                        // Info is read per adb link: compare it with the selected serial, not the phone key.
+                        infoSerialOf = { it.state.selectedSerial },
+                    ) { page, tabModifier ->
+                        val shown = page.state
                         ViewSwitch(shown.advanced, tabModifier) { advanced, motion ->
                             if (advanced) {
                                 Box(Modifier.fillMaxSize()) {
@@ -362,6 +388,7 @@ internal fun DevicesContent(
                                         Footer(
                                             shown, onSave, onSaveAsNew, onMirror, onPreset, presetMenuOpen, onConnectWifi, motion,
                                             reportJob = shown.selectedSerial?.let(reportJobs::get), onTakeBugReport = onTakeBugReport,
+                                            onMirrorOver = onMirrorOver, onDisconnect = onDisconnect, arrowMotion = titleMotion, canMirror = canMirror,
                                         )
                                     }
                                 }
@@ -374,6 +401,9 @@ internal fun DevicesContent(
                                     titleMotion = titleMotion,
                                     reportJob = shown.selectedSerial?.let(reportJobs::get),
                                     onTakeBugReport = onTakeBugReport,
+                                    onMirrorOver = onMirrorOver,
+                                    onDisconnect = onDisconnect,
+                                    canMirror = canMirror,
                                 )
                             }
                         }
@@ -391,12 +421,16 @@ internal fun DevicesContent(
  */
 @Composable
 private fun BackToListWhenGone(state: DevicesUiState, backToList: () -> Unit) {
-    val open = remember { arrayOf(state.selectedSerial) }
+    val key = state.devices.firstOrNull { it.serial == state.selectedSerial }?.optionsKey()
+    val open = remember { arrayOf(state.selectedSerial, key) }
     val serials = state.devices.map { it.serial }
     LaunchedEffect(state.selectedSerial, serials) {
         val was = open[0]
+        val wasKey = open[1]
         open[0] = state.selectedSerial
-        if (was != null && was !in serials) backToList()
+        open[1] = key
+        // Pulling the cable of a phone still on Wi-Fi keeps its detail open: the same phone stays selected.
+        if (was != null && phoneGone(was, wasKey, state.devices)) backToList()
     }
 }
 
@@ -474,18 +508,21 @@ private fun DeviceColumn(
                 // Each row carries its own gap below it, so a leaving row's gap collapses along with it.
                 else -> entries.forEachIndexed { index, entry ->
                     AnimatedDeviceItem(entry, onExited = list::exited) { glow ->
-                        val device = entry.device
+                        // A phone on USB and Wi-Fi acts through its primary link (USB first), like the Mirror button.
+                        val link = entry.link
+                        val device = link.primary
                         DeviceRow(
                             device = device,
-                            selected = device.serial == state.selectedSerial,
+                            selected = link.has(state.selectedSerial),
                             onClick = { onSelect(device.serial) },
                             onSecondaryClick = { onHighlight(device.serial) },
-                            menu = { onDismiss -> DeviceMenu(device, state, actions, onDismiss) },
-                            menuInitiallyOpen = entry.present && device.serial == contextMenuSerial,
+                            menu = { onDismiss -> DeviceMenu(link, state, actions, onDismiss) },
+                            menuInitiallyOpen = entry.present && link.has(contextMenuSerial),
                             onDoubleClick = { actions.onOpen(device.serial) },
                             // A leaving row is already gone from adb: no clicks, double-clicks or menu while it exits.
                             interactive = entry.present,
-                            status = chipStatus(device, switching = device.serial in state.switching),
+                            link = link,
+                            switching = device.serial in state.switching,
                             glow = glow,
                             highlight = highlight,
                             avdName = emulators?.avdNames?.get(device.serial),
@@ -532,11 +569,53 @@ internal fun connectedRows(devices: List<Device>, hidden: Set<String>): List<Dev
     if (hidden.isEmpty()) devices else devices.filter { it.serial !in hidden }
 
 /**
- * The right-click menu's items: Mirror, plus Connect over Wi-Fi (USB) or Disconnect (Wi-Fi); an emulator gets no Wi-Fi
- * item. Internal for screenshots.
+ * The right-click menu's items. A phone on USB and Wi-Fi: Mirror over USB, Mirror over Wi-Fi (its address under it)
+ * and Disconnect Wi-Fi, with "double-click" on the primary link's item. One link: Mirror, plus Connect over Wi-Fi (USB)
+ * or Disconnect (Wi-Fi); an emulator gets no Wi-Fi item. Internal for screenshots.
  */
 @Composable
-internal fun DeviceMenu(device: Device, state: DevicesUiState, actions: RowActions, onDismiss: () -> Unit) {
+internal fun DeviceMenu(link: LinkedDevice, state: DevicesUiState, actions: RowActions, onDismiss: () -> Unit) {
+    val usb = link.usb
+    val wifi = link.wifi
+    if (usb != null && wifi != null) {
+        val doubleClick = @Composable {
+            Text("double-click", style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace)
+        }
+        DropdownMenuItem(
+            text = { Text("Mirror over USB") },
+            onClick = { onDismiss(); actions.onOpen(usb.serial) },
+            enabled = actions.canMirror(usb.serial),
+            leadingIcon = { Icon(Icons.Filled.Usb, contentDescription = null, Modifier.size(18.dp)) },
+            trailingIcon = if (link.primary == usb) doubleClick else null,
+        )
+        DropdownMenuItem(
+            text = {
+                Column {
+                    Text("Mirror over Wi-Fi")
+                    Text(
+                        wifi.serial,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            },
+            onClick = { onDismiss(); actions.onOpen(wifi.serial) },
+            enabled = actions.canMirror(wifi.serial),
+            leadingIcon = { Icon(Icons.Filled.Wifi, contentDescription = null, Modifier.size(18.dp)) },
+            trailingIcon = if (link.primary == wifi) doubleClick else null,
+        )
+        HorizontalDivider()
+        DropdownMenuItem(
+            text = { Text("Disconnect Wi-Fi") },
+            onClick = { onDismiss(); actions.onDisconnect(wifi.serial) },
+            leadingIcon = { Icon(Icons.Filled.LinkOff, contentDescription = null, Modifier.size(18.dp)) },
+        )
+        return
+    }
+    val device = link.primary
     DropdownMenuItem(
         text = { Text("Mirror") },
         onClick = { onDismiss(); actions.onOpen(device.serial) },
@@ -581,7 +660,10 @@ private fun DeviceRow(
     menu: @Composable (onDismiss: () -> Unit) -> Unit,
     menuInitiallyOpen: Boolean,
     onDoubleClick: () -> Unit,
-    status: ChipStatus,
+    /** The phone the row shows: its links give the chip (USB, Wi-Fi with its IP, or both). */
+    link: LinkedDevice,
+    /** True while [device] is switching from USB to Wi-Fi. */
+    switching: Boolean,
     /** Plays the "just arrived" tint: the device connected after the list first loaded. */
     glow: Boolean,
     /** The list's sliding selection (Material); the selected row marks itself as its target. */
@@ -658,7 +740,7 @@ private fun DeviceRow(
                             }
                         },
                         // An emulator's connection is no USB cable: its tag says what it is (the dot gives its state).
-                        control = { if (emulator) EmulatorTag() else StatusChip(status) },
+                        control = { if (emulator) EmulatorTag() else LinkChip(link, switching, motion) },
                         textMin = 80.dp,
                         gap = 6.dp,
                         packInline = true,
@@ -935,9 +1017,17 @@ private fun Footer(
     motion: ViewSwitchMotion? = null,
     reportJob: BugReportJob? = null,
     onTakeBugReport: ((String) -> Unit)? = null,
+    onMirrorOver: (String) -> Unit = {},
+    onDisconnect: (String) -> Unit = {},
+    /** Animates Mirror's arrow in and out (false under reduce motion). */
+    arrowMotion: Boolean = true,
+    /** Whether a serial can mirror now: the arrow menu disables a link that cannot. */
+    canMirror: (String) -> Boolean = { true },
 ) {
     var naming by rememberSaveable { mutableStateOf(false) }
     var presetOpen by remember { mutableStateOf(presetMenuOpen) }
+    var linkMenu by remember { mutableStateOf(false) }
+    val link = linkOf(state.selectedSerial, state.devices)
     val modified = state.isModified
     Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 12.dp)) {
         // Everything but the shared controls fades with the pane; those glide in from the simple view instead.
@@ -964,7 +1054,7 @@ private fun Footer(
             // An emulator has no Wi-Fi to switch to: no button.
             state.devices.firstOrNull { it.serial == state.selectedSerial && !isEmulatorSerial(it.serial) }?.let { device ->
                 val wifi = wifiButtonState(device, state)
-                val connect = { onConnectWifi(device.serial) }
+                val connect = { wifi.disconnect?.let(onDisconnect) ?: onConnectWifi(device.serial) }
                 add(BarItem("wifi", priority = 1, menuLabel = wifi.label, onMenuClick = connect.takeIf { wifi.enabled }) {
                     OutlinedButton(
                         onClick = connect,
@@ -979,9 +1069,13 @@ private fun Footer(
             }
             add(BarItem("mirror", priority = 0, menuLabel = "Mirror", onMenuClick = onMirror.takeIf { state.canMirror }) {
                 val probe = LocalBarProbe.current
-                Button(
-                    onClick = onMirror,
+                // Split on USB and Wi-Fi; its menu is outside the bar (below), so the measuring copy opens nothing.
+                MirrorSplitButton(
+                    both = link?.both == true,
                     enabled = state.canMirror,
+                    onMirror = onMirror,
+                    onArrow = { if (!probe) linkMenu = true },
+                    motion = arrowMotion,
                     modifier = if (probe) Modifier else Modifier.sharedPart(motion, SharedPart.Mirror).mirrorOrigin(state.selectedSerial),
                 ) {
                     Text("Mirror")
@@ -1004,6 +1098,12 @@ private fun Footer(
                 PresetMenuItem("No preset", checked = state.basePresetId == null) { presetOpen = false; onPreset(null) }
                 state.presets.forEach { preset ->
                     PresetMenuItem(preset.name, checked = state.basePresetId == preset.id) { presetOpen = false; onPreset(preset.id) }
+                }
+            }
+            // Mirror's link menu, also outside the bar; it opens under the bar's end, where Mirror sits.
+            if (link != null) {
+                Box(Modifier.align(Alignment.BottomEnd)) {
+                    MirrorLinkMenu(link, linkMenu, onDismiss = { linkMenu = false }, onMirrorOver = onMirrorOver, canMirror = canMirror)
                 }
             }
         }

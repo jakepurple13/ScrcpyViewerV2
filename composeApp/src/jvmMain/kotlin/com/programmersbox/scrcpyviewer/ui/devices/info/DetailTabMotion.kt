@@ -260,6 +260,8 @@ fun <T> DetailPane(
     modifier: Modifier = Modifier,
     reduceMotion: Boolean = LocalReduceMotion.current,
     empty: @Composable (Modifier) -> Unit,
+    /** The adb serial [info] describes for a page; differs from [serialOf] when that keys a phone rather than a link. */
+    infoSerialOf: (T) -> String? = serialOf,
     options: @Composable (page: T, modifier: Modifier) -> Unit,
 ) {
     val density = LocalDensity.current
@@ -288,7 +290,8 @@ fun <T> DetailPane(
             return@AnimatedContent
         }
         // Info can still describe the previous device for a moment after the selection changes.
-        val deviceInfo = if (shown.info.serial == serial) shown.info else DeviceInfoUiState(serial = serial)
+        val infoSerial = infoSerialOf(shown.page)
+        val deviceInfo = if (shown.info.serial == infoSerial) shown.info else DeviceInfoUiState(serial = infoSerial)
         AnimatedContent(
             targetState = tab,
             modifier = Modifier.fillMaxSize(),

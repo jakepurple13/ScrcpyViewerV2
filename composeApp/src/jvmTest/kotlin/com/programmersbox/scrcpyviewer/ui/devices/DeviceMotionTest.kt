@@ -1,6 +1,7 @@
 package com.programmersbox.scrcpyviewer.ui.devices
 
 import com.programmersbox.scrcpyviewer.adb.Device
+import com.programmersbox.scrcpyviewer.adb.DeviceInfo
 import com.programmersbox.scrcpyviewer.adb.DeviceState
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -12,7 +13,68 @@ class DeviceMotionTest {
     private fun device(serial: String, tcp: Boolean = false, state: DeviceState = DeviceState.Device) =
         Device(serial, state, "device", null, null, null, tcp)
 
-    private fun List<DeviceEntry>.summary() = map { "${it.serial}:${if (it.present) "" else "leaving,"}${if (it.arrived) "new" else "old"}" }
+    private fun List<DeviceEntry>.summary() = map { "${it.key}:${if (it.present) "" else "leaving,"}${if (it.arrived) "new" else "old"}" }
+
+    private val info = DeviceInfo("SM-A156U1", "15", 35, "R5CX12GDWPZ")
+    private val usb = Device("R5CX12GDWPZ", DeviceState.Device, "device", null, null, 1, false, info)
+    private val wifi = Device("192.168.1.42:5555", DeviceState.Device, "device", null, null, 2, true, info)
+
+    @Test
+    fun `pulling the cable keeps the same entry`() {
+        val first = nextDeviceEntries(null, listOf(usb, wifi), animateArrivals = false)
+        val next = nextDeviceEntries(first, listOf(wifi), animateArrivals = true)
+        assertEquals(listOf("R5CX12GDWPZ:old"), next.summary())
+        assertEquals(wifi, next.single().device)
+    }
+
+    @Test
+    fun `wifi info arriving merges with a fold-up exit`() {
+        val first = nextDeviceEntries(null, listOf(usb, wifi.copy(info = null)), animateArrivals = false)
+        val next = nextDeviceEntries(first, listOf(usb, wifi), animateArrivals = true)
+        assertEquals(listOf("R5CX12GDWPZ:old", "192.168.1.42:5555:leaving,old"), next.summary())
+        assertTrue(next[1].merged)
+        assertFalse(next[0].merged)
+    }
+
+    @Test
+    fun `a wifi-only phone's row stays put when its info arrives`() {
+        val first = nextDeviceEntries(null, listOf(wifi.copy(info = null)), animateArrivals = false)
+        val arrived = nextDeviceEntries(first, listOf(wifi.copy(info = null)), animateArrivals = true)
+        val next = nextDeviceEntries(arrived, listOf(wifi), animateArrivals = true)
+        // Same row (same key), no leaving copy and no new arrival.
+        assertEquals(listOf("192.168.1.42:5555:old"), next.summary())
+        assertEquals(wifi, next.single().device)
+    }
+
+    @Test
+    fun `plugging in a wifi-only phone keeps its row`() {
+        val first = nextDeviceEntries(null, listOf(wifi), animateArrivals = false)
+        val next = nextDeviceEntries(first, listOf(usb, wifi), animateArrivals = true)
+        assertEquals(listOf("R5CX12GDWPZ:old"), next.summary())
+        assertEquals(usb, next.single().device)
+    }
+
+    @Test
+    fun `stablePhoneKey keeps the key while the phone shares a link`() {
+        // Wi-Fi only, info loading: key is the address.
+        val loading = stablePhoneKey(null, linkOf(wifi.serial, listOf(wifi.copy(info = null))))
+        assertEquals("192.168.1.42:5555", loading?.key)
+        // Info arrives: the phone's key turns into ro.serialno, the stable key stays.
+        val loaded = stablePhoneKey(loading, linkOf(wifi.serial, listOf(wifi)))
+        assertEquals("192.168.1.42:5555", loaded?.key)
+        // Cable plugged in: still the same phone.
+        val both = stablePhoneKey(loaded, linkOf(usb.serial, listOf(usb, wifi)))
+        assertEquals("192.168.1.42:5555", both?.key)
+        // Another phone: its own key.
+        val other = device("OTHER1")
+        assertEquals("OTHER1", stablePhoneKey(both, linkOf(other.serial, listOf(other)))?.key)
+        assertNull(stablePhoneKey(both, null))
+    }
+
+    @Test
+    fun `a phone on both links counts once`() {
+        assertEquals("1 ready", deviceSummary(listOf(usb, wifi)))
+    }
 
     @Test
     fun `first load shows every device without arrival motion`() {

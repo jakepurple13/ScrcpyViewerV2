@@ -79,6 +79,10 @@ import com.programmersbox.scrcpyviewer.adb.ShellResult
 import com.programmersbox.scrcpyviewer.adb.ShellRunner
 import com.programmersbox.scrcpyviewer.apps.DeviceApp
 import com.programmersbox.scrcpyviewer.bugreport.sections.EntryKind
+import com.programmersbox.scrcpyviewer.bugreport.trace.ToolFailure
+import com.programmersbox.scrcpyviewer.bugreport.trace.ToolPlatform
+import com.programmersbox.scrcpyviewer.bugreport.trace.ToolState
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceProcessorManifest
 import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineData
 import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineEvent
 import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineLane
@@ -1054,52 +1058,77 @@ class NarrowWidthsTest {
         }
     }
 
-    // Bug report window on Trace: Open in Perfetto UI inside at every width, and the no-trace card's health link.
+    // Bug report window on Trace: Open in Perfetto UI inside at every width, the no-trace card's health link, and the
+    // built-in trace's Ask card with its Download and open.
 
     @Test
     fun `Report window - Trace at every window width`() {
         val trace = com.programmersbox.scrcpyviewer.bugreport.sections.TraceFile(
             "FS/data/misc/perfetto-traces/bugreport/systrace.pftrace", "systrace.pftrace", 48_200_000,
         )
-        val cases = listOf(
-            com.programmersbox.scrcpyviewer.bugreport.sections.TraceData(listOf(trace), null) to "Open in Perfetto UI",
-            com.programmersbox.scrcpyviewer.bugreport.sections.TraceData(
-                emptyList(), com.programmersbox.scrcpyviewer.bugreport.sections.NoTraceReason.SaveFailed,
-            ) to "See Report health",
+        val ask = com.programmersbox.scrcpyviewer.ui.bugreport.sections.InAppTraceUi(
+            trace, com.programmersbox.scrcpyviewer.ui.bugreport.sections.ToolCardView.Ask(14_376_168, "macOS arm64"),
+            onOpenHere = {}, actions = com.programmersbox.scrcpyviewer.ui.bugreport.sections.ToolCardActions(),
         )
-        for ((data, primary) in cases) for (window in windows) onEdt {
-            val info = object : WindowInfo {
-                override val isWindowFocused = true
-                override val containerSize get() = IntSize(window, 700)
-            }
-            val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
-                ScrcpyViewerTheme(ThemeMode.Light) {
-                    CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
-                        Surface {
-                            Box(Modifier.width(window.dp).height(700.dp)) {
-                                com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindowContent(
-                                    source = com.programmersbox.scrcpyviewer.bugreport.ReportSource.Imported,
-                                    fileName = "dumpstate-2026-11-30-17-28-24.zip",
-                                    selected = com.programmersbox.scrcpyviewer.bugreport.ReportSection.Trace,
-                                    onSelect = {}, badges = emptyMap(), counts = emptyMap(),
-                                    search = "", onSearch = {}, onEnter = {}, menu = emptyList(),
-                                ) {
-                                    com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceScreen(
-                                        data, com.programmersbox.scrcpyviewer.ui.bugreport.sections.PerfettoOpen.Idle(),
-                                        onOpen = {}, onReveal = {}, onRevealPath = {}, onOpenSite = {}, onOpenHealth = {},
-                                    )
+        val timelineScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Unconfined)
+        val ready = com.programmersbox.scrcpyviewer.ui.bugreport.sections.InAppTraceUi(
+            trace,
+            com.programmersbox.scrcpyviewer.ui.bugreport.sections.ToolCardView.Ready(
+                "v59.1", com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceSummary(1_000_000_000, 2, 3, 2),
+                downloadedHere = false, timeline = com.programmersbox.scrcpyviewer.ui.bugreport.FakeTimelineSource().model(timelineScope),
+            ),
+            onOpenHere = {}, actions = com.programmersbox.scrcpyviewer.ui.bugreport.sections.ToolCardActions(),
+        )
+        val cases = listOf(
+            Triple(com.programmersbox.scrcpyviewer.bugreport.sections.TraceData(listOf(trace), null), "Open in Perfetto UI", null),
+            Triple(
+                com.programmersbox.scrcpyviewer.bugreport.sections.TraceData(
+                    emptyList(), com.programmersbox.scrcpyviewer.bugreport.sections.NoTraceReason.SaveFailed,
+                ),
+                "See Report health", null,
+            ),
+            Triple(com.programmersbox.scrcpyviewer.bugreport.sections.TraceData(listOf(trace), null), "Download and open", ask),
+            // The built-in timeline: its zoom buttons (labels dropped under 700 dp) and lanes.
+            Triple(com.programmersbox.scrcpyviewer.bugreport.sections.TraceData(listOf(trace), null), "Zoom in", ready),
+        )
+        try {
+            for ((data, primary, inApp) in cases) for (window in windows) onEdt {
+                val info = object : WindowInfo {
+                    override val isWindowFocused = true
+                    override val containerSize get() = IntSize(window, 700)
+                }
+                val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                    ScrcpyViewerTheme(ThemeMode.Light) {
+                        CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                            Surface {
+                                Box(Modifier.width(window.dp).height(700.dp)) {
+                                    com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindowContent(
+                                        source = com.programmersbox.scrcpyviewer.bugreport.ReportSource.Imported,
+                                        fileName = "dumpstate-2026-11-30-17-28-24.zip",
+                                        selected = com.programmersbox.scrcpyviewer.bugreport.ReportSection.Trace,
+                                        onSelect = {}, badges = emptyMap(), counts = emptyMap(),
+                                        search = "", onSearch = {}, onEnter = {}, menu = emptyList(),
+                                    ) {
+                                        com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceScreen(
+                                            data, com.programmersbox.scrcpyviewer.ui.bugreport.sections.PerfettoOpen.Idle(),
+                                            onOpen = {}, onReveal = {}, onRevealPath = {}, onOpenSite = {}, onOpenHealth = {},
+                                            inApp = inApp,
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
+                })
+                try {
+                    d.frames(150)
+                    check(d, primary, window, "Trace $primary at $window")
+                } finally {
+                    d.scene.close()
                 }
-            })
-            try {
-                d.frames(150)
-                check(d, primary, window, "Trace $primary at $window")
-            } finally {
-                d.scene.close()
             }
+        } finally {
+            timelineScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
         }
     }
 
@@ -1228,6 +1257,55 @@ class NarrowWidthsTest {
                 for (label in listOf("Add to an AI tool…", "Apply", "New key", "Disconnect all", "Tools set up for 47321 need Update.")) {
                     d.assertPrimary(label, content, "AI at $window")
                 }
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
+    // Settings › Tools: every state of the trace processor row, as a scene per window.
+
+    @Test
+    fun `Settings - Tools at every window width`() {
+        val build = TraceProcessorManifest.builds.getValue(ToolPlatform.MacArm64)
+        val path = java.nio.file.Paths.get("/Users/someone/Library/Application Support/Scrcpy Vwr/tools/trace_processor/v59.1/trace_processor_shell")
+        val ready = ToolState.Ready(path, "v59.1", build.bytes)
+        val old = ToolState.Ready(path, "v58.0", build.bytes)
+        // State, the label that must show, and a button to press first (to reach the remove question).
+        val states = listOf(
+            "Ready" to Triple(ready, "Remove", null),
+            "ConfirmRemove" to Triple(ready, "Keep", "Remove"),
+            "NotDownloaded" to Triple(ToolState.NotDownloaded, "Download", null),
+            "Downloading" to Triple(ToolState.Downloading(4_000_000, build.bytes, 2_000_000), "Cancel", null),
+            "Verifying" to Triple(ToolState.Verifying, "Checking…", null),
+            "Update" to Triple(ToolState.UpdateAvailable(old, build), "Update to v59.1", null),
+            "Offline" to Triple(ToolState.Failed(ToolFailure.Offline), "Try again", null),
+            "Mismatch" to Triple(ToolState.Failed(ToolFailure.ChecksumMismatch), "Try again", null),
+        )
+        for ((name, triple) in states) for (window in windows) onEdt {
+            val (toolState, primary, pressFirst) = triple
+            val content = window - RAIL
+            val info = object : WindowInfo {
+                override val isWindowFocused = true
+                override val containerSize get() = IntSize(window, 2000)
+            }
+            val state = SettingsUiState(tools = ToolsUiState(toolState, scanned = true, build = build))
+            val d = SceneDriver(ImageComposeScene(1280, 2000, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                        Surface {
+                            Box(Modifier.width(content.dp).height(2000.dp)) {
+                                SettingsContent(state, UpdateUiState(), SettingsNav(selected = SettingsCategoryId.Tools), SettingsActions())
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                pressFirst?.let { d.clickText(it, content) }
+                check(d, primary, content, "Tools $name at $window")
+                check(d, TRACE_PROCESSOR_TITLE, content, "Tools $name at $window")
             } finally {
                 d.scene.close()
             }

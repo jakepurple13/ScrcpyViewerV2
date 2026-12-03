@@ -63,6 +63,8 @@ enum class TransferKind { Install, Push, Pull, InstallFromDevice }
  * [TransferJob.hostResult]. [size] is the device file's size from the listing (a Pull's progress total; null when
  * unknown) and [isDirectory] says the pulled device entry is a folder. [dragOut] marks a pull into the drag cache for
  * a drag out of the window: it reports nothing when it succeeds (the drop is the result) and the tray does not list it.
+ * [sharesAfter] pulls into `<serial>/share/<random>/` (a folder of its own, so the file keeps its real name for the
+ * share sheet) and sets [TransferJob.hostResult]; like [opensAfter] it reports nothing when it succeeds.
  * [replace] (a Push into [deviceDir]) replaces the item named [deviceName] there, file or folder: the push goes to a
  * temp name, which takes the item's place only once it succeeded. [hostTarget] (a Pull) is the exact host path to write,
  * named by someone else (a file-promise drop: the drop target picked the name and the folder): it is not made unique,
@@ -79,6 +81,7 @@ data class TransferRequest(
     val dragOut: Boolean = false,
     val replace: Boolean = false,
     val hostTarget: Path? = null,
+    val sharesAfter: Boolean = false,
 ) {
     val name: String get() = deviceName ?: path.fileName?.toString() ?: path.toString()
 }
@@ -148,7 +151,7 @@ fun serialPathSegment(serial: String): String =
 
 /**
  * The per-user [transferCacheRoot]: per serial ([serialPathSegment]), `install/` holds device APKs being installed,
- * `open/` opened files, `drag/` files dragged out ([DragCache]).
+ * `open/` opened files, `share/` files handed to the share sheet, `drag/` files dragged out ([DragCache]).
  */
 fun defaultTransferTempRoot(): Path = transferCacheRoot()
 
@@ -557,6 +560,8 @@ class FileTransferQueue(
         TransferKind.Pull -> {
             val dir = when {
                 request.opensAfter -> tempRoot.resolve(serialPathSegment(serial)).resolve("open")
+                request.sharesAfter -> tempRoot.resolve(serialPathSegment(serial)).resolve("share")
+                    .resolve(UUID.randomUUID().toString().take(12))
                 request.hostTarget != null -> request.hostTarget.parent ?: request.path
                 else -> request.path
             }
@@ -564,7 +569,7 @@ class FileTransferQueue(
                 is Pulled.Failed -> failed(request, pulled.reason)
                 // Open on computer and drag-out pulls report nothing: the caller uses [hostResult].
                 is Pulled.Ok -> Outcome(
-                    if (request.opensAfter || request.dragOut) null else TransferResult.Pulled(pulled.target.fileName.toString(), dir),
+                    if (request.opensAfter || request.sharesAfter || request.dragOut) null else TransferResult.Pulled(pulled.target.fileName.toString(), dir),
                     JobState.Done, pulled.bytes, pulled.target,
                 )
             }
@@ -692,7 +697,7 @@ class FileTransferQueue(
             }
         }
         Files.createDirectories(hostDir)
-        val target = request.hostTarget?.takeUnless { request.opensAfter || request.kind != TransferKind.Pull }
+        val target = request.hostTarget?.takeUnless { request.opensAfter || request.sharesAfter || request.kind != TransferKind.Pull }
             ?.also(::clearPromisedFolder)
             ?: hostUniquePath(hostDir, hostFileName(name), request.isDirectory)
         synchronized(lock) { updateJob(id) { it.copy(total = if (request.isDirectory) null else request.size) } }

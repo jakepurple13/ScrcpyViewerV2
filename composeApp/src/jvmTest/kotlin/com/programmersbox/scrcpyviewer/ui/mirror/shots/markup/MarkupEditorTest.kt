@@ -31,6 +31,7 @@ import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
 import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -105,6 +106,7 @@ class MarkupEditorTest {
         dark: Boolean = false,
         /** False: no Surface around the content, as in the editor window (whose root sets no content color). */
         surface: Boolean = true,
+        val sharer: com.programmersbox.scrcpyviewer.ui.common.RecordingSharer = com.programmersbox.scrcpyviewer.ui.common.RecordingSharer(),
     ) {
         val shot: Shot = assertNotNull(leases.keep(file, bitmap, leases.begin()))
         var w by mutableIntStateOf(w)
@@ -119,6 +121,7 @@ class MarkupEditorTest {
         val d = SceneDriver(ImageComposeScene(1400, 1000, Density(1f)) {
             ScrcpyViewerTheme(if (dark) ThemeMode.Dark else ThemeMode.Light) {
                 // Not straight in the Surface: it would stretch the content to the scene (min constraints).
+                androidx.compose.runtime.CompositionLocalProvider(com.programmersbox.scrcpyviewer.ui.common.LocalSharer provides sharer) {
                 MaybeSurface(surface) {
                     Box(Modifier.fillMaxSize()) {
                     Box(Modifier.size(this@Content.w.dp, this@Content.h.dp)) {
@@ -139,6 +142,7 @@ class MarkupEditorTest {
                         }
                     }
                     }
+                }
                 }
             }
         }).also { it.frames(10) }
@@ -320,6 +324,36 @@ class MarkupEditorTest {
             assertEquals(0.5f, c.width / c.height, 0.02f)
         }
         e.close()
+    }
+
+    @Test
+    fun `Share, Save and Copy stay inside the window and unsqueezed at 360, 520, 700 and 1000 dp`() = onEdt {
+        for (w in listOf(360, 520, 700, 1000)) {
+            val e = Content(motion = false, w = w, h = 700)
+            val d = e.d
+            d.frames(20)
+            val actions = assertNotNull(d.nodes().firstOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == TOOLBAR_ACTIONS_TAG }, "actions at $w")
+            val shareButton = generateSequence(assertNotNull(d.described("Share"), "Share at $w")) { it.parent }
+                .first { SemanticsActions.OnClick in it.config }
+            for ((name, bounds) in listOf(
+                "Share" to shareButton.boundsInRoot,
+                "Save" to assertNotNull(d.texted("Save"), "Save at $w").boundsInRoot,
+                "Copy" to assertNotNull(d.texted("Copy"), "Copy at $w").boundsInRoot,
+            )) {
+                assertTrue(bounds.width > 1f && bounds.left >= 0f && bounds.right <= w + 0.5f, "$name inside $w: $bounds")
+            }
+            val squeezed = d.nodes().filter { node ->
+                val b = node.boundsInRoot
+                if (node.size.width !in 1..39 || !actions.boundsInRoot.contains(b.center)) return@filter false
+                val text = node.config.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text } ?: return@filter false
+                if (text.length <= 3) return@filter false
+                val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+                node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(layouts)
+                layouts.isEmpty() || layouts.any { l -> l.lineCount > 1 || (0 until l.lineCount).any(l::isLineEllipsized) }
+            }
+            assertTrue(squeezed.isEmpty(), "texts squeezed under 40 px at $w: ${squeezed.map { it.size.width }}")
+            e.close()
+        }
     }
 
     @Test
@@ -815,6 +849,47 @@ class MarkupEditorTest {
         assertNull(d.texted("Copied"))
         assertFalse(e.requestClose())
         assertEquals(0, e.closes)
+        e.close()
+    }
+
+    @Test
+    fun `Share sends the marked image as a PNG in the share folder and leaves the original alone`() = onEdt {
+        val property = "scrcpyviewer.cacheDir"
+        val previous = System.getProperty(property)
+        val root = java.nio.file.Files.createTempDirectory("markup-share")
+        System.setProperty(property, root.resolve("cache").toString())
+        try {
+            val e = Content(motion = true)
+            val d = e.d
+            val before = e.shot.bitmap.asSkiaBitmap().readPixels()?.size
+            d.drawOn(Offset(0.2f, 0.2f), Offset(0.6f, 0.6f))
+            d.click(assertNotNull(d.described("Share")).let { n ->
+                var x: SemanticsNode? = n.parent
+                while (x != null && !x.config.contains(androidx.compose.ui.semantics.SemanticsActions.OnClick)) x = x.parent
+                assertNotNull(x)
+            })
+            repeat(300) {
+                if (e.sharer.requests.isNotEmpty()) return@repeat
+                d.frame(); Thread.sleep(10)
+            }
+            val item = e.sharer.requests.single().items.single() as dev.nucleusframework.share.ShareItem.File
+            val shared = Paths.get(item.path)
+            assertEquals("image/png", item.mimeType)
+            assertTrue(shared.startsWith(com.programmersbox.scrcpyviewer.ui.common.ShareFiles.dir()), "$shared")
+            assertTrue(java.nio.file.Files.size(shared) > 0)
+            assertEquals(before, e.shot.bitmap.asSkiaBitmap().readPixels()?.size)
+            assertFalse(java.nio.file.Files.exists(file), "the original path was never written")
+            e.close()
+        } finally {
+            if (previous == null) System.clearProperty(property) else System.setProperty(property, previous)
+            root.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `Share is hidden without a share sheet`() = onEdt {
+        val e = Content(motion = true, sharer = com.programmersbox.scrcpyviewer.ui.common.RecordingSharer(supported = false))
+        assertNull(e.d.described("Share"))
         e.close()
     }
 

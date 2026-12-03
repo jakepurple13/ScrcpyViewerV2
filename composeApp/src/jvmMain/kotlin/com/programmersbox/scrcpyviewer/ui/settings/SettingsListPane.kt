@@ -166,8 +166,9 @@ private fun SearchField(query: String, onQuery: (String) -> Unit, modifier: Modi
         textStyle = MaterialTheme.typography.bodyMedium,
         placeholder = { Text("Search", style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-        trailingIcon = {
-            if (query.isNotEmpty()) IconButton(onClick = { onQuery("") }) { Icon(Icons.Filled.Clear, contentDescription = "Clear search") }
+        // Null while empty: Material3 keeps a 48 dp slot for any trailing icon, even one that draws nothing.
+        trailingIcon = if (query.isEmpty()) null else {
+            { IconButton(onClick = { onQuery("") }) { Icon(Icons.Filled.Clear, contentDescription = "Clear search") } }
         },
         modifier = modifier,
     )

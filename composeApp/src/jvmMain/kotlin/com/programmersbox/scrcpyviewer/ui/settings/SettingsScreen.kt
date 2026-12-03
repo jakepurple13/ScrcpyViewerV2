@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.settings
 
+import com.programmersbox.scrcpyviewer.ui.common.revealInFolder
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -126,6 +127,10 @@ fun SettingsScreen(
         onAgentUpdateTool = viewModel::updateAgentTool,
         onAgentRemoveFromTool = viewModel::removeAgentFromTool,
         onAgentDismissAdd = viewModel::dismissAgentAddResult,
+        onToolsDownload = viewModel::downloadTraceTool,
+        onToolsCancel = viewModel::cancelTraceTool,
+        onToolsRemove = viewModel::removeTraceTool,
+        onToolsReveal = { revealInFolder(it) },
         onSelectCategory = viewModel::selectCategory,
         onQuery = viewModel::setQuery,
     )

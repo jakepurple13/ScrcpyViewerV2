@@ -39,6 +39,8 @@ import com.programmersbox.scrcpyviewer.Os
 import com.programmersbox.scrcpyviewer.telemetry.ReportWindowCrashes
 import com.programmersbox.scrcpyviewer.ui.common.ProvideAppClipboard
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
+import com.programmersbox.scrcpyviewer.ui.common.LocalSharer
+import com.programmersbox.scrcpyviewer.ui.common.NucleusSharer
 import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LocalLogcatWrap
 import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatWrap
 import org.koin.compose.koinInject
@@ -143,7 +145,7 @@ fun NucleusApplicationScope.AppWindow(
                 onCloseRequest = onCloseRequest,
                 state = state,
                 visible = visible,
-                title = title,
+                title = DevLabel.windowTitle(title),
                 icon = icon,
                 alwaysOnTop = alwaysOnTop,
                 onPreviewKeyEvent = onPreviewKeyEvent,
@@ -161,6 +163,7 @@ fun NucleusApplicationScope.AppWindow(
                     LocalThemeRevealOrigin provides reveal.origin,
                     LocalReduceMotion provides reduceMotion,
                     LocalLogcatWrap provides logcatWrap,
+                    LocalSharer provides remember(self) { NucleusSharer(self) },
                 ) {
                     ProvideAppClipboard {
                         ScrcpyViewerTheme(shown) {
@@ -180,8 +183,11 @@ fun NucleusApplicationScope.AppWindow(
                                     }
                                 }
                                 BoundedSlot {
-                                    CompositionLocalProvider(LocalContentColor provides bar.content) {
-                                        CustomTitleBarScope.titleBar()
+                                    // Development runs only: the "DEV" chip after the slot's content (DevLabel.kt).
+                                    WithDevChip {
+                                        CompositionLocalProvider(LocalContentColor provides bar.content) {
+                                            CustomTitleBarScope.titleBar()
+                                        }
                                     }
                                 }
                             }

@@ -8,6 +8,13 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -86,12 +93,26 @@ const val OpenedText = "Perfetto UI loaded the trace in your browser."
 const val PortBusyText = "Port 9001 is in use, so Perfetto UI can't load the trace from here. " +
     "Drag the file into ui.perfetto.dev instead."
 const val NoBrowserText = "Couldn't open a browser. Open this link in one to load the trace:"
-const val LaterNote = "A built-in timeline comes in a later version."
+const val OpenHereText = "Open here"
 const val NextTimeHeading = "To include one next time"
 val NextTimeSteps = listOf(
     "1. On the phone, open Developer options › System tracing.",
     "2. Turn on Attach recordings to bug reports (Android 14+: long traces also work).",
     "3. Start a trace, reproduce the bug, then take the bug report.",
+)
+
+/**
+ * The built-in trace in this window: the card under [trace]'s card shows [card] (none when null); "Open here" on a
+ * trace calls [onOpenHere]. While [scrollPending] the list scrolls the card into view once, then calls [onScrolled],
+ * so coming back to Trace later leaves the list where it was.
+ */
+class InAppTraceUi(
+    val trace: TraceFile?,
+    val card: ToolCardView?,
+    val onOpenHere: (TraceFile) -> Unit,
+    val actions: ToolCardActions,
+    val scrollPending: Boolean = true,
+    val onScrolled: () -> Unit = {},
 )
 
 /** The status line's test tag. */
@@ -129,6 +150,8 @@ private const val StackButtonsWindowDp = 520
  * When the port is busy the status line's own Show in Finder shows the copied-out file ([onRevealPath]).
  * Without traces: one card saying why ([TraceData.reason]; [onOpenHealth] for a failed save) and how to record one.
  * [data] null: "Not in this report". Open is off while [state] is busy (starting, or a server waiting).
+ * With [inApp], each card leads with **Open here**, and the built-in trace card ([TraceToolCard]) opens under the
+ * card of [InAppTraceUi.trace].
  */
 @Composable
 fun TraceScreen(
@@ -141,6 +164,7 @@ fun TraceScreen(
     onOpenHealth: () -> Unit,
     modifier: Modifier = Modifier,
     activeTrace: TraceFile? = null,
+    inApp: InAppTraceUi? = null,
 ) {
     if (data == null) return NotInReportScreen(TraceTitle, modifier)
     val window = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
@@ -149,7 +173,20 @@ fun TraceScreen(
     // The view model ignores a call while a server runs; the button is off then too.
     val busy = state is PerfettoOpen.Starting || state is PerfettoOpen.Waiting || state is PerfettoOpen.NoBrowser
     val active = activeTrace?.takeIf { it in data.traces } ?: data.traces.firstOrNull()
-    SectionList(TraceTitle, TraceSub, modifier) { _ ->
+    val listState = rememberLazyListState()
+    val reduce = LocalReduceMotion.current
+    val cardHeight = remember { intArrayOf(0) }
+    // Once per Open here: in a short or narrow window the card opens below the trace's card. Snaps under reduce motion.
+    val scrollTo = inApp?.trace?.takeIf { inApp.scrollPending && inApp.card != null && it in data.traces }
+    val onScrolled by rememberUpdatedState(inApp?.onScrolled ?: {})
+    LaunchedEffect(scrollTo) {
+        val target = scrollTo ?: return@LaunchedEffect
+        // After it is laid out (and, with motion, has slid open).
+        repeat(if (reduce) 2 else OpenFrames) { withFrameNanos { } }
+        scrollCardIntoView(listState, data.traces.indexOf(target) + 1, cardHeight[0], animate = !reduce)
+        onScrolled()
+    }
+    SectionList(TraceTitle, TraceSub, modifier, state = listState) { _ ->
         if (data.traces.isEmpty()) {
             // The reader always gives a reason without traces; none at all reads as never collected.
             val reason = data.reason ?: NoTraceReason.NotCollected
@@ -158,14 +195,18 @@ fun TraceScreen(
         }
         for (t in data.traces) {
             item(key = t.entry) {
-                TraceCard(
-                    t, state, showStatus = t == active, stacked, reveal, busy,
-                    onOpen = { onOpen(t) }, onReveal = { onReveal(t) }, onRevealPath, onOpenSite,
-                    Modifier.padding(top = CardGap),
-                )
+                Column(Modifier.padding(top = CardGap)) {
+                    TraceCard(
+                        t, state, showStatus = t == active, stacked, reveal, busy,
+                        onOpenHere = inApp?.let { { it.onOpenHere(t) } },
+                        onOpen = { onOpen(t) }, onReveal = { onReveal(t) }, onRevealPath, onOpenSite,
+                    )
+                    if (inApp != null) {
+                        InAppCard(inApp.card.takeIf { inApp.trace == t }, inApp.actions, stacked, perfetto = !busy) { cardHeight[0] = it }
+                    }
+                }
             }
         }
-        item(key = "later") { EmptyLine(LaterNote, Modifier.padding(top = 8.dp)) }
     }
 }
 
@@ -184,14 +225,14 @@ private fun TraceCard(
     stacked: Boolean,
     reveal: String,
     busy: Boolean,
+    onOpenHere: (() -> Unit)?,
     onOpen: () -> Unit,
     onReveal: () -> Unit,
     onRevealPath: (Path) -> Unit,
     onOpenSite: () -> Unit,
-    modifier: Modifier,
 ) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    Card(modifier) {
+    Card(Modifier) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(trace.name, style = MaterialTheme.typography.titleSmall)
             Text(formatBytes(trace.bytes), style = MaterialTheme.typography.bodyMedium)
@@ -200,26 +241,72 @@ private fun TraceCard(
                 color = muted,
             )
         }
-        Buttons(stacked) { m ->
-            Button(onClick = onOpen, modifier = m, enabled = !busy) { Text("Open in Perfetto UI") }
-            OutlinedButton(onClick = onReveal, modifier = m) { Text(reveal) }
+        CardButtons(stacked) { m ->
+            if (onOpenHere != null) {
+                Button(onClick = onOpenHere, modifier = m) { Text(OpenHereText) }
+                OutlinedButton(onClick = onOpen, modifier = m, enabled = !busy) { Text("Open in Perfetto UI") }
+                TextButton(onClick = onReveal, modifier = m) { Text(reveal) }
+            } else {
+                Button(onClick = onOpen, modifier = m, enabled = !busy) { Text("Open in Perfetto UI") }
+                OutlinedButton(onClick = onReveal, modifier = m) { Text(reveal) }
+            }
         }
         StatusLine(state, showStatus, stacked, reveal, onRevealPath, onOpenSite)
     }
 }
 
-/** Buttons side by side, or stacked full width when [stacked]; the flip glides the height. */
+/**
+ * The built-in trace card under a trace's card: it slides open and shut on the layout spring (a fade under reduced
+ * motion), keeping the last state shown while it closes.
+ */
 @Composable
-private fun Buttons(stacked: Boolean, content: @Composable (Modifier) -> Unit) {
-    val glide = !LocalReduceMotion.current
-    Box(Modifier.wrapGlide(stacked, glide)) {
-        if (stacked) {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) { content(Modifier.fillMaxWidth()) }
-        } else {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { content(Modifier) }
-        }
+private fun InAppCard(
+    view: ToolCardView?,
+    actions: ToolCardActions,
+    stacked: Boolean,
+    perfetto: Boolean,
+    onHeight: (Int) -> Unit,
+) {
+    val reduce = LocalReduceMotion.current
+    var last by remember { mutableStateOf(view) }
+    SideEffect { if (view != null) last = view }
+    AnimatedVisibility(
+        view != null,
+        enter = if (reduce) fadeIn(tween(120)) else expandVertically(layoutSpring(), expandFrom = Alignment.Top) + fadeIn(tween(150)),
+        exit = if (reduce) fadeOut(tween(120)) else shrinkVertically(layoutSpring(), shrinkTowards = Alignment.Top) + fadeOut(tween(120)),
+    ) {
+        val shown = view ?: last ?: return@AnimatedVisibility
+        TraceToolCard(shown, actions, stacked, Modifier.onSizeChanged { onHeight(it.height) }.padding(top = CardGap), perfetto)
     }
 }
+
+/**
+ * Scrolls the list so the card at the bottom of item [index] ([cardPx] tall) is in view: its bottom first, never
+ * pushing its top out. Animated on the layout spring, or in one step when not [animate].
+ */
+private suspend fun scrollCardIntoView(state: LazyListState, index: Int, cardPx: Int, animate: Boolean) {
+    if (index <= 0) return
+    if (state.layoutInfo.visibleItemsInfo.none { it.index == index }) {
+        state.scrollToItem(index)
+        withFrameNanos { }
+    }
+    val info = state.layoutInfo
+    val item = info.visibleItemsInfo.firstOrNull { it.index == index } ?: return
+    val start = info.viewportStartOffset + info.beforeContentPadding
+    val end = info.viewportEndOffset - info.afterContentPadding
+    val bottom = item.offset + item.size
+    val top = bottom - cardPx
+    val distance = when {
+        bottom > end -> minOf(bottom - end, top - start).coerceAtLeast(0)
+        top < start -> top - start
+        else -> 0
+    }
+    if (distance == 0) return
+    if (animate) state.animateScrollBy(distance.toFloat(), layoutSpring()) else state.scrollBy(distance.toFloat())
+}
+
+/** About how long the card's slide open takes, in frames. */
+private const val OpenFrames = 24
 
 private val PerfettoOpen.hasStatus get() = this !is PerfettoOpen.Idle || note != null
 
@@ -288,7 +375,7 @@ private fun StatusContent(
         PerfettoOpen.Opened -> Text(OpenedText, style = body, color = muted)
         is PerfettoOpen.PortBusy -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(PortBusyText, style = body, color = warnColor())
-            Buttons(stacked) { m ->
+            CardButtons(stacked) { m ->
                 OutlinedButton(onClick = { onRevealPath(state.path) }, modifier = m) { Text(reveal) }
                 TextButton(onClick = onOpenSite, modifier = m) { Text("Open ui.perfetto.dev") }
             }

@@ -28,7 +28,6 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.NoTraceReason
 import com.programmersbox.scrcpyviewer.bugreport.sections.TraceData
 import com.programmersbox.scrcpyviewer.bugreport.sections.TraceFile
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.LaterNote
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.NextTimeHeading
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.NextTimeSteps
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.NoBrowserText
@@ -212,7 +211,7 @@ class TraceSceneTest {
     fun noTracesWithoutAReasonReadAsNotCollected() {
         scene(700, TraceData(emptyList(), null)) {
             assertTrue(text(noTraceTitle(NoTraceReason.NotCollected)).isNotEmpty(), "not-collected card shown")
-            assertTrue(text(LaterNote).isEmpty(), "no empty trace list")
+            assertTrue(text("Open in Perfetto UI").isEmpty(), "no empty trace list")
         }
     }
 
@@ -229,7 +228,7 @@ class TraceSceneTest {
     @Test
     fun traceCardsAt360To1000() {
         for (w in widths) scene(w, traces) {
-            for (label in listOf("systrace.pftrace", "48 MB", systrace.entry, "old.perfetto-trace", "3 MB", LaterNote)) {
+            for (label in listOf("systrace.pftrace", "48 MB", systrace.entry, "old.perfetto-trace", "3 MB")) {
                 assertTrue(text(label).isNotEmpty(), "$w: \"$label\" shown")
             }
             assertEquals(2, text("Open in Perfetto UI").size, "$w: one Open per trace")
@@ -238,10 +237,11 @@ class TraceSceneTest {
             assertTextsFit(w)
             val open = button("Open in Perfetto UI").bounds()
             val show = button(reveal).bounds()
-            if (w < 520) {
-                assertTrue(show.top >= open.bottom, "$w: buttons stacked")
-            } else {
-                assertTrue(show.left >= open.right && show.top < open.bottom, "$w: buttons side by side")
+            when {
+                w < 520 -> assertTrue(show.top >= open.bottom && show.width == open.width, "$w: buttons stacked, full width")
+                // At 520 they wrap when the row is too narrow for both, each at its own width.
+                w == 520 -> assertTrue(show.left >= open.right || show.top >= open.bottom, "$w: buttons side by side or wrapped")
+                else -> assertTrue(show.left >= open.right && show.top < open.bottom, "$w: buttons side by side")
             }
         }
     }

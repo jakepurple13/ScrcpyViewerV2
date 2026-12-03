@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.CastConnected
 import androidx.compose.material.icons.outlined.NetworkCheck
 import androidx.compose.material.icons.outlined.Palette
@@ -29,7 +30,7 @@ import com.programmersbox.scrcpyviewer.ui.update.AutoDownloadSwitch
 import com.programmersbox.scrcpyviewer.ui.update.UpdatesContent
 import com.programmersbox.scrcpyviewer.ui.update.autoDownloadToggle
 
-enum class SettingsCategoryId { Appearance, Mirroring, Adb, Network, Ai, Updates, Privacy, Help }
+enum class SettingsCategoryId { Appearance, Mirroring, Adb, Network, Ai, Tools, Updates, Privacy, Help }
 
 /** [Inline] puts the control right of the text; [Block] puts it full-width below. */
 enum class EntryLayout { Inline, Block }
@@ -97,6 +98,11 @@ class SettingsActions(
     val onAgentUpdateTool: (AiTool) -> Unit = {},
     val onAgentRemoveFromTool: (AiTool) -> Unit = {},
     val onAgentDismissAdd: () -> Unit = {},
+    val onToolsDownload: () -> Unit = {},
+    val onToolsCancel: () -> Unit = {},
+    val onToolsRemove: () -> Unit = {},
+    /** Shows the installed trace processor in the file manager. */
+    val onToolsReveal: (java.nio.file.Path) -> Unit = {},
     val onSelectCategory: (SettingsCategoryId) -> Unit = {},
     val onQuery: (String) -> Unit = {},
 )
@@ -261,6 +267,17 @@ val settingsCategories: List<SettingsCategory> = listOf(
                 rowModifier = { agentAccessToggle(it) },
                 content = { b, _ -> AgentAccessSwitch(b) },
                 below = { AgentAccessDetails(it) },
+            ),
+        ),
+    ),
+    SettingsCategory(
+        SettingsCategoryId.Tools, "Tools", Icons.Outlined.Build,
+        listOf(
+            SettingEntry(
+                TRACE_PROCESSOR_ENTRY_ID, TRACE_PROCESSOR_TITLE, TRACE_PROCESSOR_DESCRIPTION,
+                keywords = listOf("perfetto", "trace", "tools", "download", "timeline", "bug report", "bugreport", "sha-256", "remove", "delete"),
+                layout = EntryLayout.Block,
+                content = { b, _ -> TraceProcessorControl(b) },
             ),
         ),
     ),

@@ -86,6 +86,30 @@ class SettingsScreenshotTest {
     @Test fun `settings help light`() = category(SettingsCategoryId.Help, ThemeMode.Light)
     @Test fun `settings help dark`() = category(SettingsCategoryId.Help, ThemeMode.Dark)
 
+    // Settings > Tools with the trace processor installed, wide and at the 360 dp minimum width.
+    private fun tools(name: String, width: Int) {
+        val build = com.programmersbox.scrcpyviewer.bugreport.trace.TraceProcessorManifest.builds.getValue(com.programmersbox.scrcpyviewer.bugreport.trace.ToolPlatform.MacArm64)
+        val path = Paths.get("/Users/me/Library/Application Support/Scrcpy Vwr/tools/trace_processor/v59.1/trace_processor_shell")
+        val toolsState = state.copy(
+            tools = com.programmersbox.scrcpyviewer.ui.settings.ToolsUiState(
+                com.programmersbox.scrcpyviewer.bugreport.trace.ToolState.Ready(path, "v59.1", build.bytes), scanned = true, build = build,
+            ),
+        )
+        val out = outDir.resolve(name)
+        renderToPng(width, 800, out, settleMillis = 1_000) {
+            ScrcpyViewerTheme(toolsState.settings.copy(themeMode = ThemeMode.Light).appTheme) {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+                    SettingsContent(toolsState, updatesUi(), SettingsNav(selected = SettingsCategoryId.Tools), SettingsActions())
+                }
+            }
+        }
+        assertTrue(Files.size(out) > 5_000, "$name should not be blank")
+    }
+
+    @Test fun `settings tools wide`() = tools("settings-tools-wide.png", 1280)
+
+    @Test fun `settings tools narrow`() = tools("settings-tools-360.png", 360)
+
     // The tray icon row, found by search so it is on screen (the Appearance list runs past the fold).
     @Test fun `settings tray icon on light`() =
         render("settings-tray-icon-on-light.png", SettingsNav().withQuery("tray"), ThemeMode.Light)
