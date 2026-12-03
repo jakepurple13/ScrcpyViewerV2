@@ -217,8 +217,11 @@ class PermissionGate(
         /** Esc or a click outside the prompt: this call only is refused. */
         const val DISMISSED = "The user dismissed the prompt"
 
-        /** A call in flight when the user pressed Take back (or Stop): its change is dropped. */
+        /** A call in flight when the user pressed Take back: its change is dropped. */
         fun takenBack(serial: String) = "The user took back control of capture on $serial."
+
+        /** A call in flight when the user pressed Stop: its change is dropped. */
+        fun stopped(serial: String) = "The user stopped capture on $serial while this call was waiting."
 
         /** The control prompt's action when a tool asks for All apps: "<tool> wants to watch every app on <device>". */
         const val WHOLE_PHONE_VERB = NetConfirm.AgentControl.WHOLE_PHONE_VERB

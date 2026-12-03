@@ -305,6 +305,49 @@ class AgentToolsTest {
     }
 
     @Test
+    fun aSwitchTurnedOffWhileAskWaitsRefusesAfterAllow(): Unit = runBlocking {
+        openWindow()
+        val client = connect(startServer(), "claude-code")
+        settings = settings.copy(changeMode = ChangeMode.Ask).withSwitch(AgentSwitch.CaptureControl, true)
+        val pending = bg().async { client.call("start_capture", "serial" to "serial", "apps" to listOf("com.a")) }
+        until { controller.confirm is NetConfirm.AgentControl }
+        settings = settings.withSwitch(AgentSwitch.CaptureControl, false)
+        onUi { controller.allowAgentControl(controller.confirm!!) }
+        val refused = pending.await().error()
+        assertTrue("\"Start, stop and pick apps\" is off" in refused || "is off in Scrcpy Vwr Settings" in refused, refused)
+        assertTrue(onUi { controller.agentApps.value.isEmpty() })
+    }
+
+    @Test
+    fun allAppsTurnedOffWhileAskWaitsRefusesAfterAllow(): Unit = runBlocking {
+        openWindow()
+        val client = connect(startServer(), "claude-code")
+        settings = settings.copy(changeMode = ChangeMode.Ask).withSwitch(AgentSwitch.CaptureControl, true).withSwitch(AgentSwitch.AllApps, true)
+        val pending = bg().async { client.call("start_capture", "serial" to "serial", "mode" to "all") }
+        until { controller.confirm is NetConfirm.AgentControl }
+        settings = settings.withSwitch(AgentSwitch.AllApps, false)
+        onUi { controller.allowAgentControl(controller.confirm!!) }
+        val refused = pending.await().error()
+        assertTrue("is off in Scrcpy Vwr Settings" in refused, refused)
+        assertTrue(onUi { controller.agentsHoldingAll.isEmpty() })
+    }
+
+    @Test
+    fun stopWhileAskWaitsSaysStopNotTakeBack(): Unit = runBlocking {
+        openWindow()
+        val client = connect(startServer(), "claude-code")
+        settings = settings.copy(changeMode = ChangeMode.Ask).withSwitch(AgentSwitch.CaptureControl, true)
+        val pending = bg().async { client.call("start_capture", "serial" to "serial", "apps" to listOf("com.a")) }
+        until { controller.confirm is NetConfirm.AgentControl }
+        val prompt = onUi { controller.confirm as NetConfirm.AgentControl }
+        onUi { controller.stop() }
+        onUi { controller.allowAgentControl(prompt) }
+        val refused = pending.await().error()
+        assertTrue("stopped capture" in refused && "while this call was waiting" in refused, refused)
+        assertFalse("took back" in refused, refused)
+    }
+
+    @Test
     fun dontAllowRefusesAndASecondCallDoesNotAskAgain(): Unit = runBlocking {
         openWindow()
         val client = connect(startServer(), "claude-code")

@@ -460,10 +460,17 @@ class AgentToolsImpl(
         } else {
             gated(tool, serial, verb, namesForPrompt((newApps - mine).ifEmpty { newApps }))?.let { return it }
         }
+        // The user may have turned a switch off while the prompt waited, then pressed Allow.
+        if (!settings().isOn(AgentSwitch.CaptureControl)) return Reply.Refused(switchOff(AgentSwitch.CaptureControl))
+        if (all && !settings().isOn(AgentSwitch.AllApps)) return Reply.Refused(switchOff(AgentSwitch.AllApps))
         // Also when unchanged but not empty: a stopped capture starts again.
         val applied = (!(newApps != mine || newApps.isNotEmpty()) || c.setAgentApps(tool, newApps, epoch = epoch)) &&
             (mode == null || c.setAgentMode(tool, mode, epoch = epoch))
-        if (!applied) return Reply.Refused(PermissionGate.takenBack(serial))
+        if (!applied) {
+            // The epoch's high half counts the user's Stops: if it moved, Stop dropped the call, else Take back did.
+            val stopped = c.userStops != (epoch ushr 32).toInt()
+            return Reply.Refused(if (stopped) PermissionGate.stopped(serial) else PermissionGate.takenBack(serial))
+        }
         val st = settle(c)
         companionProblem(st, serial)?.let {
             c.removeAgent(tool)
