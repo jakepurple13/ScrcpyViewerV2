@@ -179,26 +179,32 @@ class RecordRunningSceneTest {
             assertTrue(withText(RecordText).isEmpty(), "the form left")
         }
         jobs.cancel(a15.serial)
-        // Top-aligned, so the form stays put under the cross-fade and its pixels can be compared.
+        // Top-aligned, so the form stays put under the cross-fade and its pixels can be compared. A settled pass finds
+        // where Stop now lands; the fading pass then reads only that one pixel per frame (whole frames ran out of heap).
+        var stopBounds: Rect? = null
         scene(700, reduce = true, top = true) {
-            val before = driver.snapshot()
+            click(RecordText)
+            stopBounds = assertNotNull(withText(StopNowText).firstOrNull()).bounds()
+        }
+        jobs.cancel(a15.serial)
+        val stop = assertNotNull(stopBounds)
+        val x = (stop.left - 12f).toInt() // in the button's padding, left of its text
+        val y = stop.center.y.toInt()
+        scene(700, reduce = true, top = true) {
+            val from = driver.pixel(x, y)
             click(RecordText, frames = 0)
-            val mids = List(20) { driver.snapshot() }
+            val mids = List(20) { driver.pixel(x, y) }
             val first = assertNotNull(tagged(RecordRunningTag), "the running view at once").positionInRoot.x
             driver.frames(60)
             assertEquals(first, assertNotNull(tagged(RecordRunningTag)).positionInRoot.x, "no slide under reduce motion")
+            assertEquals(stop, assertNotNull(withText(StopNowText).firstOrNull()).bounds(), "Stop now where the settled pass found it")
             // The view's opacity, read at a point inside Stop now: how far each frame's pixel has gone from the form's
             // pixel there toward the settled one, on the channel that differs most.
-            val stop = assertNotNull(withText(StopNowText).firstOrNull()).bounds()
-            val x = (stop.left - 12f).toInt() // in the button's padding, left of its text
-            val y = stop.center.y.toInt()
-            val after = driver.snapshot()
-            val from = before[x, y]
-            val to = after[x, y]
+            val to = driver.pixel(x, y)
             val channels = listOf<(androidx.compose.ui.graphics.Color) -> Float>({ it.red }, { it.green }, { it.blue })
             val ch = channels.maxBy { kotlin.math.abs(it(to) - it(from)) }
             assertTrue(kotlin.math.abs(ch(to) - ch(from)) > 0.2f, "the form and Stop now differ there: $from vs $to")
-            val alphas = mids.map { (ch(it[x, y]) - ch(from)) / (ch(to) - ch(from)) }
+            val alphas = mids.map { (ch(it) - ch(from)) / (ch(to) - ch(from)) }
             assertTrue(alphas.any { it > 0.05f && it < 0.95f }, "fades in: $alphas")
             assertEquals(1f, alphas.last(), 0.02f, "then fully shown")
         }

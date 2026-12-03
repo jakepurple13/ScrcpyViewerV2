@@ -566,7 +566,8 @@ class EntryPointsSceneTest {
         assertNull(traceRecordingLabel(job(RecordState.Copying(null, null))))
         assertNull(traceRecordingLabel(null))
         var error = androidx.compose.ui.graphics.Color.Unspecified
-        for (width in listOf(360, 520, 700, 1000)) {
+        // 344: the mirror window's minimum width.
+        for (width in listOf(344, 360, 520, 700, 1000)) {
             for (screenRecording in listOf(false, true)) {
                 val trace = androidx.compose.runtime.mutableStateOf<String?>("Recording trace 0:12")
                 val readouts = StatusReadouts(
@@ -582,13 +583,20 @@ class EntryPointsSceneTest {
                 }) {
                     val label = assertNotNull(nodes().firstOrNull { "Recording trace 0:12" in it.texts() }, "$width: label in ${texts()}")
                     assertTrue(label.boundsInRoot.left >= 0f && label.boundsInRoot.right <= width, "$width: inside: ${label.boundsInRoot}")
+                    assertTrue(label.boundsInRoot.width >= 40f, "$width: not squeezed: ${label.boundsInRoot}")
                     val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
                     label.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
                     assertEquals(error, layouts.single().layoutInput.style.color, "$width: red")
                     assertFalse(layouts.single().isLineEllipsized(0), "$width: whole")
                     if (screenRecording) {
-                        val rec = nodes().first { "● REC 00:05" in it.texts() }.boundsInRoot
+                        val recNode = nodes().first { "● REC 00:05" in it.texts() }
+                        val rec = recNode.boundsInRoot
                         assertTrue(rec.right <= label.boundsInRoot.left, "$width: the screen recording label first, then the trace's")
+                        assertTrue(rec.left >= 0f && rec.width >= 40f, "$width: REC inside, not squeezed: $rec")
+                        val recLayouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+                        recNode.config[SemanticsActions.GetTextLayoutResult].action?.invoke(recLayouts)
+                        assertEquals(error, recLayouts.single().layoutInput.style.color, "$width: REC red")
+                        assertFalse(recLayouts.single().isLineEllipsized(0), "$width: REC whole")
                     }
                     // The job ends: the label goes.
                     trace.value = null

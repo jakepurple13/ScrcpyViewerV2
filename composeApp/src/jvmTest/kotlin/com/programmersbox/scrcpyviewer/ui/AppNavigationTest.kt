@@ -230,6 +230,7 @@ class AppNavigationTest {
         }
         // The ⋮ menu's "Record trace on" a phone: the dialog opens over whichever screen is up, for that phone.
         val other = TopLevelNavigator()
+        val landed = Files.createTempDirectory("landed")
         onEdt {
             val driver = SceneDriver(ImageComposeScene(1280, 800, Density(1f)) { App(navigator = other) })
             try {
@@ -240,12 +241,13 @@ class AppNavigationTest {
                 assertTrue(driver.texts().any { "Pixel 8 Pro" in it }, "for that phone: ${driver.texts()}")
                 assertEquals(TopLevelRoute.Devices, other.current, "the screen stays")
                 // A trace recorded from another window (a mirror's dialog) lands in Traces.
-                val file = Files.createTempDirectory("landed").resolve("x.perfetto-trace").also { Files.write(it, byteArrayOf(1)) }
+                val file = landed.resolve("x.perfetto-trace").also { Files.write(it, byteArrayOf(1)) }
                 requests.landRecordedTrace(file)
                 driver.frames(40)
                 assertEquals(TopLevelRoute.Traces, other.current)
             } finally {
                 driver.scene.close()
+                landed.toFile().deleteRecursively()
             }
         }
     }
