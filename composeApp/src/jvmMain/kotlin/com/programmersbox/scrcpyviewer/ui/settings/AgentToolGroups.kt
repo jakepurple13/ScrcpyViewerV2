@@ -29,7 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.outlined.Language
-import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -128,7 +128,7 @@ internal val AgentGroup.icon: ImageVector
     get() = when (this) {
         AgentGroup.Logs -> Icons.AutoMirrored.Outlined.Article
         AgentGroup.Capture -> Icons.Outlined.Language
-        AgentGroup.Screen -> Icons.Outlined.PhoneAndroid
+        AgentGroup.Screen -> Icons.Outlined.Smartphone
     }
 
 /** How long tag, count and row-dim fades take. */

@@ -76,6 +76,14 @@ class UiTreeTest {
     }
 
     @Test
+    fun filteredCapDoesNotSuggestText() {
+        val rows = (1..10).joinToString("") { clickable("r$it") }
+        val tree = parseUiTree("<hierarchy>$rows</hierarchy>", text = "r", maxNodes = 4)
+        assertEquals(4, tree.count)
+        assertEquals("Showing 4 of 10 matching nodes.", tree.note)
+    }
+
+    @Test
     fun capKeepsBreadthFirst() {
         val xml = "<hierarchy>${clickable("a", clickable("a1"))}${clickable("b")}</hierarchy>"
         val tree = parseUiTree(xml, maxNodes = 2)

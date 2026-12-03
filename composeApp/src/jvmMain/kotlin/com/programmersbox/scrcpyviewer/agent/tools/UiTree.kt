@@ -92,7 +92,7 @@ fun parseUiTree(xml: String, text: String? = null, pkg: String? = null, maxNodes
                 (pkg == null || it.pkg == pkg)
         }.map { it.dto }.toList()
         val shown = matches.take(maxNodes)
-        return UiTreeDto(shown, shown.size, cutNote(shown.size, matches.size))
+        return UiTreeDto(shown, shown.size, cutNote(shown.size, matches.size, filtered = true))
     }
     val total = tops.sumOf { it.all().count() }
     val keep: MutableSet<Kept> = Collections.newSetFromMap(IdentityHashMap())
@@ -105,4 +105,8 @@ fun parseUiTree(xml: String, text: String? = null, pkg: String? = null, maxNodes
     return UiTreeDto(tops.filter { it in keep }.map { it.build(keep) }, keep.size, cutNote(keep.size, total))
 }
 
-private fun cutNote(shown: Int, total: Int) = if (total > shown) "Showing $shown of $total nodes. Pass text to narrow it." else null
+private fun cutNote(shown: Int, total: Int, filtered: Boolean = false) = when {
+    total <= shown -> null
+    filtered -> "Showing $shown of $total matching nodes."
+    else -> "Showing $shown of $total nodes. Pass text to narrow it."
+}
