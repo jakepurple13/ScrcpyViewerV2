@@ -382,14 +382,15 @@ class ReportViewModel(
     /**
      * Opens [trace] in Perfetto UI: copies it out ([extract]), serves it once on 127.0.0.1:9001 and sends the browser
      * to it ([perfettoState] follows along). One server at a time: a call while one is starting or waiting is ignored.
-     * The window closing stops the server and frees the port.
+     * The window closing stops the server and frees the port. Returns false when the call was ignored.
      */
-    fun openInPerfetto(trace: TraceFile) {
+    fun openInPerfetto(trace: TraceFile): Boolean {
         synchronized(lock) {
-            if (closed || perfettoJob?.isActive == true) return
+            if (closed || perfettoJob?.isActive == true) return false
             _perfettoTrace.value = trace
             _perfetto.value = PerfettoOpen.Starting
             perfettoJob = scope.launch { _perfetto.value = servePerfetto(trace) }
+            return true
         }
     }
 
@@ -421,10 +422,10 @@ class ReportViewModel(
 
     /**
      * "Open in Perfetto UI" on the built-in trace card: opens [trace] there and, unless the trace is already open
-     * here, closes the card.
+     * here, closes the card. A call ignored (a server is already busy) leaves the card as it is.
      */
     fun openInPerfettoFromCard(trace: TraceFile) {
-        openInPerfetto(trace)
+        if (!openInPerfetto(trace)) return
         val app = inApp ?: return
         if (app.phase.value !is InAppPhase.Ready) app.dismiss()
     }

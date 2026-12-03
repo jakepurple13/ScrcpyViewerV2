@@ -8,8 +8,12 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -99,13 +103,16 @@ val NextTimeSteps = listOf(
 
 /**
  * The built-in trace in this window: the card under [trace]'s card shows [card] (none when null); "Open here" on a
- * trace calls [onOpenHere].
+ * trace calls [onOpenHere]. While [scrollPending] the list scrolls the card into view once, then calls [onScrolled],
+ * so coming back to Trace later leaves the list where it was.
  */
 class InAppTraceUi(
     val trace: TraceFile?,
     val card: ToolCardView?,
     val onOpenHere: (TraceFile) -> Unit,
     val actions: ToolCardActions,
+    val scrollPending: Boolean = true,
+    val onScrolled: () -> Unit = {},
 )
 
 /** The status line's test tag. */
@@ -166,7 +173,20 @@ fun TraceScreen(
     // The view model ignores a call while a server runs; the button is off then too.
     val busy = state is PerfettoOpen.Starting || state is PerfettoOpen.Waiting || state is PerfettoOpen.NoBrowser
     val active = activeTrace?.takeIf { it in data.traces } ?: data.traces.firstOrNull()
-    SectionList(TraceTitle, TraceSub, modifier) { _ ->
+    val listState = rememberLazyListState()
+    val reduce = LocalReduceMotion.current
+    val cardHeight = remember { intArrayOf(0) }
+    // Once per Open here: in a short or narrow window the card opens below the trace's card. Snaps under reduce motion.
+    val scrollTo = inApp?.trace?.takeIf { inApp.scrollPending && inApp.card != null && it in data.traces }
+    val onScrolled by rememberUpdatedState(inApp?.onScrolled ?: {})
+    LaunchedEffect(scrollTo) {
+        val target = scrollTo ?: return@LaunchedEffect
+        // After it is laid out (and, with motion, has slid open).
+        repeat(if (reduce) 2 else OpenFrames) { withFrameNanos { } }
+        scrollCardIntoView(listState, data.traces.indexOf(target) + 1, cardHeight[0], animate = !reduce)
+        onScrolled()
+    }
+    SectionList(TraceTitle, TraceSub, modifier, state = listState) { _ ->
         if (data.traces.isEmpty()) {
             // The reader always gives a reason without traces; none at all reads as never collected.
             val reason = data.reason ?: NoTraceReason.NotCollected
@@ -181,7 +201,9 @@ fun TraceScreen(
                         onOpenHere = inApp?.let { { it.onOpenHere(t) } },
                         onOpen = { onOpen(t) }, onReveal = { onReveal(t) }, onRevealPath, onOpenSite,
                     )
-                    if (inApp != null) InAppCard(inApp.card.takeIf { inApp.trace == t }, inApp.actions, stacked)
+                    if (inApp != null) {
+                        InAppCard(inApp.card.takeIf { inApp.trace == t }, inApp.actions, stacked, perfetto = !busy) { cardHeight[0] = it }
+                    }
                 }
             }
         }
@@ -238,7 +260,13 @@ private fun TraceCard(
  * motion), keeping the last state shown while it closes.
  */
 @Composable
-private fun InAppCard(view: ToolCardView?, actions: ToolCardActions, stacked: Boolean) {
+private fun InAppCard(
+    view: ToolCardView?,
+    actions: ToolCardActions,
+    stacked: Boolean,
+    perfetto: Boolean,
+    onHeight: (Int) -> Unit,
+) {
     val reduce = LocalReduceMotion.current
     var last by remember { mutableStateOf(view) }
     SideEffect { if (view != null) last = view }
@@ -248,15 +276,33 @@ private fun InAppCard(view: ToolCardView?, actions: ToolCardActions, stacked: Bo
         exit = if (reduce) fadeOut(tween(120)) else shrinkVertically(layoutSpring(), shrinkTowards = Alignment.Top) + fadeOut(tween(120)),
     ) {
         val shown = view ?: last ?: return@AnimatedVisibility
-        // Scrolled into view once it has opened: in a short or narrow window it starts below the trace's card.
-        val requester = remember { BringIntoViewRequester() }
-        LaunchedEffect(Unit) {
-            // After it is laid out (and, with motion, has slid open).
-            repeat(if (reduce) 2 else OpenFrames) { withFrameNanos { } }
-            requester.bringIntoView()
-        }
-        TraceToolCard(shown, actions, stacked, Modifier.padding(top = CardGap).bringIntoViewRequester(requester))
+        TraceToolCard(shown, actions, stacked, Modifier.onSizeChanged { onHeight(it.height) }.padding(top = CardGap), perfetto)
     }
+}
+
+/**
+ * Scrolls the list so the card at the bottom of item [index] ([cardPx] tall) is in view: its bottom first, never
+ * pushing its top out. Animated on the layout spring, or in one step when not [animate].
+ */
+private suspend fun scrollCardIntoView(state: LazyListState, index: Int, cardPx: Int, animate: Boolean) {
+    if (index <= 0) return
+    if (state.layoutInfo.visibleItemsInfo.none { it.index == index }) {
+        state.scrollToItem(index)
+        withFrameNanos { }
+    }
+    val info = state.layoutInfo
+    val item = info.visibleItemsInfo.firstOrNull { it.index == index } ?: return
+    val start = info.viewportStartOffset + info.beforeContentPadding
+    val end = info.viewportEndOffset - info.afterContentPadding
+    val bottom = item.offset + item.size
+    val top = bottom - cardPx
+    val distance = when {
+        bottom > end -> minOf(bottom - end, top - start).coerceAtLeast(0)
+        top < start -> top - start
+        else -> 0
+    }
+    if (distance == 0) return
+    if (animate) state.animateScrollBy(distance.toFloat(), layoutSpring()) else state.scrollBy(distance.toFloat())
 }
 
 /** About how long the card's slide open takes, in frames. */

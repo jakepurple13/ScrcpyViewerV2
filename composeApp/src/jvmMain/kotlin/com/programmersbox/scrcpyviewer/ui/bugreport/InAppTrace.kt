@@ -43,9 +43,17 @@ sealed interface InAppPhase {
     /**
      * "Open here" was pressed and the trace processor isn't ready: the card asks, or follows the download. [asked] is
      * true once the user asked for the download (or joined one already running), so a failure shows its error card;
-     * [startedHere] when this window started it (a joined one says "started in another window").
+     * [startedHere] when this window started it (a joined one says "started in another window"). [pending] from the
+     * click until the tool's download call returns, so the card shows the download at once rather than the last error;
+     * [canceling] after Cancel until the tool has left the download, so the card asks (and the ring stops) at once.
      */
-    data class Waiting(override val trace: TraceFile, val asked: Boolean, val startedHere: Boolean) : InAppPhase
+    data class Waiting(
+        override val trace: TraceFile,
+        val asked: Boolean,
+        val startedHere: Boolean,
+        val pending: Boolean = false,
+        val canceling: Boolean = false,
+    ) : InAppPhase
 
     /** The processor is loading the trace; [loadedBytes] as its progress lines tell, null before the first. */
     data class Reading(override val trace: TraceFile, val loadedBytes: Long?) : InAppPhase
@@ -86,6 +94,9 @@ class InAppTrace(
     private var session: TraceQueries? = null
     private var sessionJob: Job? = null
 
+    /** The call into the tool's download; Cancel cancels it too, so a download asked a moment ago never starts. */
+    private var downloadCall: Job? = null
+
     private val _phase = MutableStateFlow<InAppPhase>(InAppPhase.Idle)
     val phase: StateFlow<InAppPhase> = _phase.asStateFlow()
 
@@ -94,13 +105,23 @@ class InAppTrace(
     /** One-off messages for the window's toast ("Download canceled…"). */
     val notices: SharedFlow<String> = _notices.asSharedFlow()
 
+    private val _scrollPending = MutableStateFlow(false)
+
+    /** True from "Open here" until the screen has scrolled the new card into view ([scrolled]). */
+    val scrollPending: StateFlow<Boolean> = _scrollPending.asStateFlow()
+
+    /** The screen brought the card into view; leaving and coming back to Trace doesn't scroll again. */
+    fun scrolled() {
+        _scrollPending.value = false
+    }
+
     /** What the card shows. */
     val card: StateFlow<ToolCardView?> = combine(_phase, tool.state, tool.scanned) { p, s, scanned -> cardView(p, s, scanned, tool) }
         .stateIn(scope, SharingStarted.Eagerly, cardView(_phase.value, tool.state.value, tool.scanned.value, tool))
 
     /** The sidebar ring on Trace: the download's progress while this window follows one, else null. */
     val downloadProgress: StateFlow<Float?> = combine(_phase, tool.state) { p, s ->
-        if (p !is InAppPhase.Waiting) return@combine null
+        if (p !is InAppPhase.Waiting || p.canceling) return@combine null
         when (s) {
             is ToolState.Downloading -> if (s.total > 0) (s.bytes.toFloat() / s.total).coerceIn(0f, 1f) else 0f
             ToolState.Verifying -> 1f
@@ -112,7 +133,11 @@ class InAppTrace(
         // Whenever the tool turns ready (scan, this window's download or another's) a waiting trace opens.
         scope.launch {
             combine(_phase, tool.state, tool.scanned) { p, s, scanned -> Triple(p, s, scanned) }.collect { (p, s, scanned) ->
-                if (p is InAppPhase.Waiting && scanned && s is ToolState.Ready) open(p.trace, s.path, p.asked && p.startedHere)
+                if (p is InAppPhase.Waiting && p.canceling && !s.isRunning) {
+                    _phase.update { if (it == p) p.copy(canceling = false) else it }
+                } else if (p is InAppPhase.Waiting && !p.canceling && scanned && s is ToolState.Ready) {
+                    open(p.trace, s.path, s.version, p.asked && p.startedHere)
+                }
             }
         }
     }
@@ -126,28 +151,38 @@ class InAppTrace(
         }
         stopSession()
         _phase.value = InAppPhase.Waiting(trace, asked = tool.state.value.isRunning, startedHere = false)
+        _scrollPending.value = true
     }
 
     /** Download and open, Try again, Update and open: downloads the pinned build, or joins the running download. */
     fun download() {
         val p = _phase.value as? InAppPhase.Waiting ?: return
         val joined = tool.state.value.isRunning
-        _phase.value = p.copy(asked = true, startedHere = !joined)
-        scope.launch { tool.download() }
+        val asked = p.copy(asked = true, startedHere = !joined, pending = true, canceling = false)
+        _phase.value = asked
+        downloadCall = scope.launch {
+            try {
+                tool.download()
+            } finally {
+                _phase.update { if (it is InAppPhase.Waiting && it.trace == p.trace && it.pending) it.copy(pending = false) else it }
+            }
+        }
     }
 
     /** Cancel: stops the download (every window's) and goes back to asking. */
     fun cancel() {
         val p = _phase.value as? InAppPhase.Waiting ?: return
+        downloadCall?.cancel()
         tool.cancel()
-        _phase.value = p.copy(asked = false, startedHere = false)
+        // The tool cleans up on its own thread: until it leaves the download, this window already asks again.
+        _phase.value = p.copy(asked = false, startedHere = false, pending = false, canceling = tool.state.value.isRunning)
         _notices.tryEmit(DownloadCanceledText)
     }
 
     /** Back from a download error to the ask card; from a read error, the card closes. */
     fun back() {
         when (val p = _phase.value) {
-            is InAppPhase.Waiting -> _phase.value = p.copy(asked = false, startedHere = false)
+            is InAppPhase.Waiting -> _phase.value = p.copy(asked = false, startedHere = false, pending = false)
             is InAppPhase.ReadFailed -> _phase.value = InAppPhase.Idle
             else -> Unit
         }
@@ -157,7 +192,7 @@ class InAppTrace(
     fun keepInstalled() {
         val p = _phase.value as? InAppPhase.Waiting ?: return
         val update = tool.state.value as? ToolState.UpdateAvailable ?: return
-        open(p.trace, update.installed.path, downloadedHere = false)
+        open(p.trace, update.installed.path, update.installed.version, downloadedHere = false)
     }
 
     /** Try again after the trace couldn't be read. */
@@ -172,7 +207,8 @@ class InAppTrace(
         _phase.value = InAppPhase.Idle
     }
 
-    private fun open(trace: TraceFile, binary: Path, downloadedHere: Boolean) {
+    /** Starts [binary] (trace processor [version]) on [trace]. */
+    private fun open(trace: TraceFile, binary: Path, version: String, downloadedHere: Boolean) {
         synchronized(lock) {
             if (closed) return
         }
@@ -182,7 +218,7 @@ class InAppTrace(
         val job = scope.launch(start = CoroutineStart.LAZY) {
             val me = currentCoroutineContext()[Job]
             val next = try {
-                load(trace, binary, downloadedHere)
+                load(trace, binary, version, downloadedHere)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -197,7 +233,7 @@ class InAppTrace(
         job.start()
     }
 
-    private suspend fun load(trace: TraceFile, binary: Path, downloadedHere: Boolean): InAppPhase {
+    private suspend fun load(trace: TraceFile, binary: Path, version: String, downloadedHere: Boolean): InAppPhase {
         val path = try {
             extract(trace.entry)
         } catch (e: CancellationException) {
@@ -231,7 +267,7 @@ class InAppTrace(
                 processes = t.mapNotNull { it.upid }.distinct().size,
             )
         }
-        return InAppPhase.Ready(trace, started.version ?: tool.build?.version.orEmpty(), summary, timeline, downloadedHere)
+        return InAppPhase.Ready(trace, started.version ?: version, summary, timeline, downloadedHere)
     }
 
     /** Cancels a session still starting ([cancel]) and closes the running one, off this thread. */
@@ -273,10 +309,14 @@ internal fun cardView(phase: InAppPhase, state: ToolState, scanned: Boolean, too
             build == null || (state as? ToolState.Failed)?.reason == ToolFailure.Unsupported ->
                 ToolCardView.DownloadFailed(ToolFailure.Unsupported, 0)
             !scanned -> ToolCardView.Checking
+            // Cancel pressed: ask again, while the tool still finishes the download it is stopping.
+            phase.canceling -> ToolCardView.Ask(build.bytes, platformLabel(build.platform))
             state is ToolState.Downloading -> ToolCardView.Downloading(state.bytes, state.total, state.bytesPerSecond, joined = !phase.startedHere)
             state == ToolState.Verifying -> ToolCardView.Verifying(build.version)
             // About to open: the collector starts the session in the same turn.
             state is ToolState.Ready -> ToolCardView.Reading(null, phase.trace.bytes)
+            // Asked, the tool not yet downloading: the download, not the last error or the ask.
+            phase.pending -> ToolCardView.Downloading(0, build.bytes, 0, joined = false)
             state is ToolState.UpdateAvailable -> ToolCardView.Update(state.installed.version, build.version, build.bytes)
             state is ToolState.Failed && phase.asked -> ToolCardView.DownloadFailed(state.reason, build.bytes)
             else -> ToolCardView.Ask(build.bytes, platformLabel(build.platform))

@@ -9,6 +9,7 @@ import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ToolCardView
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceSummary
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -155,6 +156,81 @@ class InAppTraceTest {
         assertEquals(1, tool.cancels)
         assertEquals(DownloadCanceledText, notice.await())
         app.awaitCard("ask again") { it is ToolCardView.Ask }
+    }
+
+    @Test
+    fun cancelAsksAtOnceWhileTheToolStillStops() = runBlocking<Unit> {
+        val tool = FakeTraceTool().apply { cancelDone = CompletableDeferred() }
+        val app = app(tool)
+        app.openHere(traceA)
+        app.download()
+        tool.state.value = ToolState.Downloading(5_000_000, build.bytes, 1_000_000)
+        app.awaitCard("downloading") { (it as? ToolCardView.Downloading)?.bytes == 5_000_000L }
+        val seen = java.util.Collections.synchronizedList(mutableListOf<ToolCardView?>())
+        val watcher = launch(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) { app.card.collect { seen += it } }
+        app.cancel()
+        app.awaitCard("ask while the tool still downloads") { it is ToolCardView.Ask }
+        assertIs<ToolState.Downloading>(tool.state.value, "the tool hasn't stopped yet")
+        assertNull(withTimeout(5_000) { app.downloadProgress.first { it == null } }, "no ring")
+        // The tool keeps publishing progress until its cleanup runs; the card still asks.
+        tool.state.value = ToolState.Downloading(6_000_000, build.bytes, 1_000_000)
+        kotlinx.coroutines.delay(100)
+        assertIs<ToolCardView.Ask>(app.card.value)
+        tool.cancelDone!!.complete(Unit)
+        withTimeout(5_000) { tool.state.first { it == ToolState.NotDownloaded } }
+        kotlinx.coroutines.delay(100)
+        watcher.cancel()
+        assertIs<ToolCardView.Ask>(app.card.value)
+        assertNull(app.downloadProgress.value)
+        val after = seen.drop(1)
+        assertTrue(after.none { it is ToolCardView.Downloading }, "never the download (let alone \"started in another window\") after Cancel: $after")
+        // Asking again downloads afresh, started here.
+        app.download()
+        val again = assertIs<ToolCardView.Downloading>(app.awaitCard("downloading again") { it is ToolCardView.Downloading })
+        assertEquals(false, again.joined)
+    }
+
+    @Test
+    fun tryAgainShowsTheDownloadAtOnceNotTheOldError() = runBlocking<Unit> {
+        val tool = FakeTraceTool(initial = ToolState.Failed(ToolFailure.Offline))
+        val app = app(tool)
+        app.openHere(traceA)
+        app.download()
+        app.awaitCard("downloading") { it is ToolCardView.Downloading }
+        tool.state.value = ToolState.Failed(ToolFailure.Offline)
+        app.awaitCard("offline") { it is ToolCardView.DownloadFailed }
+        // Try again; the tool hasn't started the download yet (still Failed).
+        tool.downloadGate = CompletableDeferred()
+        app.download()
+        val pending = assertIs<ToolCardView.Downloading>(app.awaitCard("pending download") { it !is ToolCardView.DownloadFailed })
+        assertEquals(ToolCardView.Downloading(0, build.bytes, 0, joined = false), pending)
+        assertIs<ToolState.Failed>(tool.state.value)
+        tool.downloadGate!!.complete(Unit)
+        withTimeout(5_000) { while (tool.downloads < 2) kotlinx.coroutines.delay(5) }
+        tool.state.value = ToolState.Failed(ToolFailure.Offline)
+        app.awaitCard("offline again") { it is ToolCardView.DownloadFailed }
+    }
+
+    @Test
+    fun theReadyCardNamesTheVersionThatRan() = runBlocking<Unit> {
+        val old = dir.resolve("v58.0/trace_processor_shell")
+        val tool = FakeTraceTool(initial = ToolState.UpdateAvailable(ToolState.Ready(old, "v58.0", 1), build))
+        val app = app(tool, FakeStarter(version = null))
+        app.openHere(traceA)
+        app.awaitCard("update") { it is ToolCardView.Update }
+        app.keepInstalled()
+        val ready = assertIs<ToolCardView.Ready>(app.awaitCard("ready") { it is ToolCardView.Ready })
+        assertEquals("v58.0", ready.version, "the installed version, not the pinned build's")
+    }
+
+    @Test
+    fun openHereAsksForOneScroll() = runBlocking<Unit> {
+        val app = app(FakeTraceTool())
+        assertEquals(false, app.scrollPending.value)
+        app.openHere(traceA)
+        assertEquals(true, app.scrollPending.value)
+        app.scrolled()
+        assertEquals(false, app.scrollPending.value)
     }
 
     @Test

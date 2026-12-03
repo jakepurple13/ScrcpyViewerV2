@@ -8,13 +8,20 @@ import com.programmersbox.scrcpyviewer.bugreport.trace.TraceProcessorManifest
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceQueries
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceTool
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import java.nio.file.Path
 import java.util.Collections
 
-/** A trace processor manager driven by hand: [download] waits until a test moves [state] past the download. */
+/**
+ * A trace processor manager driven by hand: [download] waits until a test moves [state] past the download. Like the
+ * real one, [cancel] only asks: the state leaves the download later, when a test completes [cancelDone] (at once
+ * when it is null). [downloadGate] holds [download] before it starts.
+ */
 class FakeTraceTool(
     override val build: ToolBuild? = TraceProcessorManifest.builds.getValue(ToolPlatform.MacArm64),
     initial: ToolState = ToolState.NotDownloaded,
@@ -25,8 +32,11 @@ class FakeTraceTool(
 
     @Volatile var downloads = 0
     @Volatile var cancels = 0
+    var cancelDone: CompletableDeferred<Unit>? = null
+    var downloadGate: CompletableDeferred<Unit>? = null
 
     override suspend fun download() {
+        downloadGate?.await()
         downloads++
         val total = build?.bytes ?: 0
         if (state.value !is ToolState.Downloading && state.value != ToolState.Verifying) state.value = ToolState.Downloading(0, total, 0)
@@ -35,7 +45,11 @@ class FakeTraceTool(
 
     override fun cancel() {
         cancels++
-        state.value = ToolState.NotDownloaded
+        val done = cancelDone ?: return run { state.value = ToolState.NotDownloaded }
+        CoroutineScope(Dispatchers.Default).launch {
+            done.await()
+            state.value = ToolState.NotDownloaded
+        }
     }
 }
 
@@ -65,6 +79,7 @@ class FakeTraceSession(override val version: String? = "v59.1") : TraceQueries {
 /** Records each start; [hold] keeps a start waiting (until cancelled) so a test can close mid-start. */
 class FakeStarter(
     var hold: Boolean = false,
+    var version: String? = "v59.1",
     var fail: Exception? = null,
     var progress: List<String> = emptyList(),
 ) {
@@ -89,6 +104,6 @@ class FakeStarter(
         }
         gate?.let { g -> kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { g.await() } }
         fail?.let { throw it }
-        FakeTraceSession().also { sessions += it }
+        FakeTraceSession(version).also { sessions += it }
     }
 }

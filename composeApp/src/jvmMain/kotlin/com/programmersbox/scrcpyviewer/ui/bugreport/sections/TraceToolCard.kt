@@ -134,11 +134,17 @@ private val ToolCardView.isError get() = this is ToolCardView.DownloadFailed || 
 
 /**
  * The built-in trace card (approved mockup): an icon tile, title and body, then the state's facts, steps, progress and
- * buttons, 24 dp apart inside 26 dp of padding. Its height glides between states on the layout spring and the new
+ * buttons, 24 dp apart inside 26 dp of padding. Its Open in Perfetto UI buttons are off unless [perfetto] (a server busy). Its height glides between states on the layout spring and the new
  * state fades in; under reduce motion it snaps and fades. Buttons stack full width when [stacked].
  */
 @Composable
-fun TraceToolCard(view: ToolCardView, actions: ToolCardActions, stacked: Boolean, modifier: Modifier = Modifier) {
+fun TraceToolCard(
+    view: ToolCardView,
+    actions: ToolCardActions,
+    stacked: Boolean,
+    modifier: Modifier = Modifier,
+    perfetto: Boolean = true,
+) {
     val reduce = LocalReduceMotion.current
     val scheme = MaterialTheme.colorScheme
     val background by animateColorAsState(
@@ -157,7 +163,7 @@ fun TraceToolCard(view: ToolCardView, actions: ToolCardActions, stacked: Boolean
                     Modifier.padding(26.dp).graphicsLayer { this.alpha = alpha.value },
                     verticalArrangement = Arrangement.spacedBy(24.dp),
                 ) {
-                    CardContent(view, actions, stacked)
+                    CardContent(view, actions, stacked, perfetto)
                 }
             }
         }
@@ -165,7 +171,7 @@ fun TraceToolCard(view: ToolCardView, actions: ToolCardActions, stacked: Boolean
 }
 
 @Composable
-private fun CardContent(view: ToolCardView, actions: ToolCardActions, stacked: Boolean) {
+private fun CardContent(view: ToolCardView, actions: ToolCardActions, stacked: Boolean, perfetto: Boolean) {
     when (view) {
         ToolCardView.Checking -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
@@ -176,7 +182,7 @@ private fun CardContent(view: ToolCardView, actions: ToolCardActions, stacked: B
             FactChips(listOf(megabytes(view.bytes), view.platform, FromPerfettoFact, StaysHereFact))
             CardButtons(stacked) { m ->
                 Button(onClick = actions.onDownload, modifier = m) { IconLabel(Icons.Filled.Download, "Download and open") }
-                OutlinedButton(onClick = actions.onOpenInPerfetto, modifier = m) { IconLabel(Icons.AutoMirrored.Outlined.OpenInNew, "Open in Perfetto UI instead") }
+                OutlinedButton(onClick = actions.onOpenInPerfetto, modifier = m, enabled = perfetto) { IconLabel(Icons.AutoMirrored.Outlined.OpenInNew, "Open in Perfetto UI instead") }
             }
         }
         is ToolCardView.Update -> {
@@ -184,7 +190,7 @@ private fun CardContent(view: ToolCardView, actions: ToolCardActions, stacked: B
             CardButtons(stacked) { m ->
                 Button(onClick = actions.onDownload, modifier = m) { IconLabel(Icons.Filled.Download, "Update and open") }
                 OutlinedButton(onClick = actions.onKeepInstalled, modifier = m) { Text("Open with ${view.installed}") }
-                TextButton(onClick = actions.onOpenInPerfetto, modifier = m) { Text("Open in Perfetto UI instead") }
+                TextButton(onClick = actions.onOpenInPerfetto, modifier = m, enabled = perfetto) { Text("Open in Perfetto UI instead") }
             }
         }
         is ToolCardView.Downloading -> {
@@ -223,10 +229,10 @@ private fun CardContent(view: ToolCardView, actions: ToolCardActions, stacked: B
                 ),
             )
             CardButtons(stacked) { m ->
-                OutlinedButton(onClick = actions.onOpenInPerfetto, modifier = m) { IconLabel(Icons.AutoMirrored.Outlined.OpenInNew, "Open in Perfetto UI") }
+                OutlinedButton(onClick = actions.onOpenInPerfetto, modifier = m, enabled = perfetto) { IconLabel(Icons.AutoMirrored.Outlined.OpenInNew, "Open in Perfetto UI") }
             }
         }
-        is ToolCardView.DownloadFailed -> DownloadFailedContent(view, actions, stacked)
+        is ToolCardView.DownloadFailed -> DownloadFailedContent(view, actions, stacked, perfetto)
         is ToolCardView.ReadFailed -> {
             Head(Icons.Outlined.ErrorOutline, ReadFailedTitle, ReadFailedBody, error = true)
             Text(
@@ -236,7 +242,7 @@ private fun CardContent(view: ToolCardView, actions: ToolCardActions, stacked: B
             StepList(listOf(StepMark.Done, StepMark.Done, StepMark.Failed))
             CardButtons(stacked) { m ->
                 Button(onClick = actions.onRetryRead, modifier = m) { Text("Try again") }
-                OutlinedButton(onClick = actions.onOpenInPerfetto, modifier = m) { IconLabel(Icons.AutoMirrored.Outlined.OpenInNew, "Open in Perfetto UI") }
+                OutlinedButton(onClick = actions.onOpenInPerfetto, modifier = m, enabled = perfetto) { IconLabel(Icons.AutoMirrored.Outlined.OpenInNew, "Open in Perfetto UI") }
                 TextButton(onClick = actions.onBack, modifier = m) { Text("Back") }
             }
         }
@@ -244,12 +250,12 @@ private fun CardContent(view: ToolCardView, actions: ToolCardActions, stacked: B
 }
 
 @Composable
-private fun DownloadFailedContent(view: ToolCardView.DownloadFailed, actions: ToolCardActions, stacked: Boolean) {
+private fun DownloadFailedContent(view: ToolCardView.DownloadFailed, actions: ToolCardActions, stacked: Boolean, perfetto: Boolean) {
     when (view.reason) {
         ToolFailure.Unsupported -> {
             Head(Icons.Outlined.ErrorOutline, UnsupportedTitle, UnsupportedBody, error = true)
             CardButtons(stacked) { m ->
-                Button(onClick = actions.onOpenInPerfetto, modifier = m) { IconLabel(Icons.AutoMirrored.Outlined.OpenInNew, "Open in Perfetto UI") }
+                Button(onClick = actions.onOpenInPerfetto, modifier = m, enabled = perfetto) { IconLabel(Icons.AutoMirrored.Outlined.OpenInNew, "Open in Perfetto UI") }
             }
         }
         ToolFailure.ChecksumMismatch -> {
@@ -257,7 +263,7 @@ private fun DownloadFailedContent(view: ToolCardView.DownloadFailed, actions: To
             StepList(listOf(StepMark.Done, StepMark.Failed, StepMark.Waiting))
             CardButtons(stacked) { m ->
                 Button(onClick = actions.onDownload, modifier = m) { Text("Try again") }
-                OutlinedButton(onClick = actions.onOpenInPerfetto, modifier = m) { IconLabel(Icons.AutoMirrored.Outlined.OpenInNew, "Open in Perfetto UI") }
+                OutlinedButton(onClick = actions.onOpenInPerfetto, modifier = m, enabled = perfetto) { IconLabel(Icons.AutoMirrored.Outlined.OpenInNew, "Open in Perfetto UI") }
             }
         }
         else -> {
@@ -270,7 +276,7 @@ private fun DownloadFailedContent(view: ToolCardView.DownloadFailed, actions: To
             StepList(listOf(StepMark.Failed, StepMark.Waiting, StepMark.Waiting))
             CardButtons(stacked) { m ->
                 Button(onClick = actions.onDownload, modifier = m) { Text("Try again") }
-                OutlinedButton(onClick = actions.onOpenInPerfetto, modifier = m) { IconLabel(Icons.AutoMirrored.Outlined.OpenInNew, "Open in Perfetto UI") }
+                OutlinedButton(onClick = actions.onOpenInPerfetto, modifier = m, enabled = perfetto) { IconLabel(Icons.AutoMirrored.Outlined.OpenInNew, "Open in Perfetto UI") }
                 TextButton(onClick = actions.onBack, modifier = m) { Text("Back") }
             }
         }

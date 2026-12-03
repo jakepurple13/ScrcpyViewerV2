@@ -482,6 +482,7 @@ private fun ReadySection(
             val inApp = vm.inApp
             val phase by (inApp?.phase ?: remember { MutableStateFlow<InAppPhase>(InAppPhase.Idle) }).collectAsState()
             val card by (inApp?.card ?: remember { MutableStateFlow<ToolCardView?>(null) }).collectAsState()
+            val scrollPending by (inApp?.scrollPending ?: remember { MutableStateFlow(false) }).collectAsState()
             val inAppUi = inApp?.let { app ->
                 val t = phase.trace
                 InAppTraceUi(
@@ -491,6 +492,7 @@ private fun ReadySection(
                         onOpenInPerfetto = { t?.let(vm::openInPerfettoFromCard) },
                         onKeepInstalled = app::keepInstalled, onRetryRead = app::retryRead,
                     ),
+                    scrollPending = scrollPending, onScrolled = app::scrolled,
                 )
             }
             if (sectionState is SectionState.Loading) {

@@ -100,8 +100,13 @@ class TraceToolCardSceneTest {
         reduce: Boolean = true,
         calls: Calls = Calls(),
         progress: Map<ReportSection, Float> = emptyMap(),
+        perfetto: PerfettoOpen = PerfettoOpen.Idle(),
+        viewHeight: Int = height,
+        scrollPending: MutableState<Boolean>? = null,
+        onScrolled: () -> Unit = {},
         block: SceneDriver.() -> Unit,
     ) = onEdt {
+        val height = viewHeight
         val info = object : WindowInfo {
             override val isWindowFocused = true
             override val containerSize get() = IntSize(width, height)
@@ -117,9 +122,12 @@ class TraceToolCardSceneTest {
                                 onEnter = {}, menu = emptyList(), progress = progress,
                             ) {
                                 TraceScreen(
-                                    traces, PerfettoOpen.Idle(), onOpen = {}, onReveal = {}, onRevealPath = {},
+                                    traces, perfetto, onOpen = {}, onReveal = {}, onRevealPath = {},
                                     onOpenSite = {}, onOpenHealth = {},
-                                    inApp = InAppTraceUi(systrace, card.value, { calls.log += "here:${it.name}" }, actions(calls)),
+                                    inApp = InAppTraceUi(
+                                        systrace, card.value, { calls.log += "here:${it.name}" }, actions(calls),
+                                        scrollPending = scrollPending?.value ?: true, onScrolled = onScrolled,
+                                    ),
                                 )
                             }
                         }
@@ -270,6 +278,46 @@ class TraceToolCardSceneTest {
             listOf("here:systrace.pftrace", "download", "perfetto", "cancel", "download", "back", "download", "keep", "retry"),
             calls.log,
         )
+    }
+
+    @Test
+    fun theCardsPerfettoButtonsAreOffWhileAServerIsBusy() {
+        val calls = Calls()
+        scene(1000, mutableStateOf(ToolCardView.Ask(bytes, "macOS arm64")), calls = calls, perfetto = PerfettoOpen.Starting) {
+            val label = "Open in Perfetto UI instead"
+            val target = text(label).first().bounds()
+            val node = content().filter {
+                it.config.getOrNull(SemanticsActions.OnClick) != null && it.bounds().contains(target.center)
+            }.minBy { it.bounds().width * it.bounds().height }
+            assertTrue(SemanticsProperties.Disabled in node.config, "off while busy")
+        }
+    }
+
+    @Test
+    fun theCardScrollsIntoViewInOneStepUnderReduceMotion() {
+        val card = mutableStateOf<ToolCardView?>(null)
+        val pending = mutableStateOf(false)
+        var scrolled = 0
+        scene(360, card, reduce = true, viewHeight = 700, scrollPending = pending, onScrolled = { scrolled++; pending.value = false }) {
+            card.value = ToolCardView.Ask(bytes, "macOS arm64")
+            pending.value = true
+            // Two frames to lay it out, then one step: no scroll animation.
+            frames(5)
+            // The title has scrolled away, so look the button up in the whole tree.
+            val b = nodes().first { "Download and open" in it.texts() }.bounds()
+            assertTrue(b.bottom <= 700.5f && b.top >= 0f, "in view at once ($b)")
+            assertEquals(1, scrolled)
+        }
+    }
+
+    @Test
+    fun comingBackToTraceDoesNotScrollAgain() {
+        // The card is open and was scrolled to before: a fresh composition (back from another section) stays at the top.
+        scene(360, mutableStateOf(ToolCardView.Ask(bytes, "macOS arm64")), viewHeight = 700, scrollPending = mutableStateOf(false)) {
+            assertTrue(text(TraceSub).isNotEmpty() && text(TraceSub).first().bounds().top >= 0f, "list at the top")
+            val b = text("Download and open").first().bounds()
+            assertTrue(b.bottom > 700f, "the card's button stays below the fold ($b)")
+        }
     }
 
     @Test
