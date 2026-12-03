@@ -7,10 +7,10 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.common.DataTable
+import com.programmersbox.scrcpyviewer.ui.traces.tabs.common.TableColumn
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
-import com.programmersbox.scrcpyviewer.ui.traces.tabs.common.Column as TableColumn
 
 class DataTableSceneTest {
     private data class Proc(val name: String, val pid: Long, val cpuMs: Double)
@@ -53,6 +53,26 @@ class DataTableSceneTest {
             click("Process")
             frames(60)
             assertEquals(listOf("com.example.app", "surfaceflinger", "system_server"), order(), "another column starts ascending")
+        }
+    }
+
+    /** The sorted column is remembered by its title: a new column set never sorts by whatever sits at the old place. */
+    @Test
+    fun sortFollowsTheColumnWhenColumnsChange() {
+        val shown = androidx.compose.runtime.mutableStateOf(columns)
+        tabScene(1000, content = { DataTable(rows, shown.value, key = { it.pid }, Modifier.fillMaxSize()) }) {
+            click("CPU time")
+            frames(60)
+            val byCpu = listOf("surfaceflinger", "system_server", "com.example.app")
+            assertEquals(byCpu, order())
+            // CPU time moves to the front; Process now sits where CPU time was.
+            shown.value = listOf(columns[2], columns[1], columns[0])
+            frames(60)
+            assertEquals(byCpu, order(), "still by CPU time")
+            // A set without the sorted column: the rows' own order.
+            shown.value = listOf(columns[0], columns[1])
+            frames(60)
+            assertEquals(rows.map { it.name }, order())
         }
     }
 

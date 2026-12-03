@@ -21,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -104,7 +105,8 @@ fun LineChart(series: List<ChartSeries>, xRange: LongRange, yLabel: (Double) -> 
     val span = (xRange.last - xRange.first).coerceAtLeast(1L)
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Column {
-            Box(Modifier.fillMaxWidth().chartHeight()) {
+            // Clipped: points outside xRange or the value range never draw past the plot.
+            Box(Modifier.fillMaxWidth().chartHeight().clipToBounds()) {
                 Canvas(Modifier.fillMaxSize().testTag(ChartPlotTag)) {
                     for (i in 0..3) {
                         val y = size.height * i / 3f

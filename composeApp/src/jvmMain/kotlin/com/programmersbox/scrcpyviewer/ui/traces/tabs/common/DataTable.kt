@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.padding
@@ -36,13 +37,14 @@ import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import com.programmersbox.scrcpyviewer.ui.common.resizing
-import androidx.compose.foundation.layout.Column as LayoutColumn
 
 /**
- * One column of a [DataTable]: its [title], the [cell] text for a row, and a [sortKey] when a click on the title sorts
- * by it. A [numeric] column lines its text up on the right. It is never narrower than [minWidth].
+ * One column of a [DataTable]: its [title] (unique in the table: a sorted column is remembered by it), the [cell] text
+ * for a row, and a [sortKey] when a click on the title sorts by it. Every key one column's [sortKey] returns must be of
+ * the same type (all Long, or all String, …): they are compared with each other, and mixed types throw
+ * ClassCastException. A [numeric] column lines its text up on the right. It is never narrower than [minWidth].
  */
-data class Column<R>(
+data class TableColumn<R>(
     val title: String,
     val cell: (R) -> String,
     val sortKey: ((R) -> Comparable<*>)? = null,
@@ -57,8 +59,8 @@ private val CellPadding = 8.dp
 private enum class SortOrder { Ascending, Descending }
 
 /**
- * The columns' widths in [available]: each its [Column.minWidth], with the spare width shared in proportion to them.
- * When the minimums don't fit, the table keeps them and scrolls sideways (so no text is squeezed).
+ * The columns' widths in [available]: each its [TableColumn.minWidth], with the spare width shared in proportion to
+ * them. When the minimums don't fit, the table keeps them and scrolls sideways (so no text is squeezed).
  */
 internal fun columnWidths(minWidths: List<Dp>, available: Dp): List<Dp> {
     val total = minWidths.fold(0.dp) { a, w -> a + w }
@@ -73,6 +75,10 @@ internal fun columnWidths(minWidths: List<Dp>, available: Dp): List<Dp> {
  * minimums; when those don't fit, the table scrolls sideways. [capNote], when given, shows above the rows (a query
  * that stopped at its limit: "Showing the first …"). A click on a row calls [onRowClick].
  *
+ * [key] must be unique across [rows] (two rows with one key crash the lazy list): key on a stable id such as a
+ * process's upid or a thread's utid, never on a pid or a name, which can repeat. The sorted column is remembered by
+ * its title, so a new set of [columns] never sorts by another column at the same place.
+ *
  * The rows are a lazy list that fills the height the table is given: give it a bounded height (not inside a vertical
  * scroll). Rows glide to their new places on the layout spring when the order changes (instant under reduce motion and
  * while the window is dragged).
@@ -80,16 +86,17 @@ internal fun columnWidths(minWidths: List<Dp>, available: Dp): List<Dp> {
 @Composable
 fun <R> DataTable(
     rows: List<R>,
-    columns: List<Column<R>>,
+    columns: List<TableColumn<R>>,
     key: (R) -> Any,
     modifier: Modifier = Modifier,
     onRowClick: ((R) -> Unit)? = null,
     capNote: String? = null,
 ) {
-    var sortBy by remember { mutableStateOf<Int?>(null) }
+    // The sorted column's title: an index would point at another column once the columns change.
+    var sortBy by remember { mutableStateOf<String?>(null) }
     var order by remember { mutableStateOf(SortOrder.Ascending) }
-    val sorted = remember(rows, sortBy, order) {
-        val col = sortBy?.let(columns::getOrNull)?.sortKey ?: return@remember rows
+    val sorted = remember(rows, columns, sortBy, order) {
+        val col = columns.firstOrNull { it.title == sortBy }?.sortKey ?: return@remember rows
         @Suppress("UNCHECKED_CAST")
         val by = compareBy<R> { col(it) as Comparable<Any> }
         rows.sortedWith(if (order == SortOrder.Ascending) by else by.reversed())
@@ -100,7 +107,7 @@ fun <R> DataTable(
         val widths = columnWidths(columns.map { it.minWidth }, maxWidth)
         val tableWidth = widths.fold(0.dp) { a, w -> a + w }
         val place = if (reduce || resizing(maxWidth)) null else layoutSpring<IntOffset>()
-        LayoutColumn(Modifier.fillMaxHeight().horizontalScroll(rememberScrollState())) {
+        Column(Modifier.fillMaxHeight().horizontalScroll(rememberScrollState())) {
             if (capNote != null) {
                 Text(
                     capNote, Modifier.width(tableWidth).padding(horizontal = CellPadding, vertical = 6.dp),
@@ -109,13 +116,13 @@ fun <R> DataTable(
             }
             Row(Modifier.width(tableWidth), verticalAlignment = Alignment.CenterVertically) {
                 columns.forEachIndexed { i, column ->
-                    val sorting = sortBy == i
+                    val sorting = sortBy == column.title
                     val click = if (column.sortKey != null) {
                         Modifier.clickable(role = Role.Button, onClickLabel = "Sort by ${column.title}") {
                             if (sorting) {
                                 order = if (order == SortOrder.Ascending) SortOrder.Descending else SortOrder.Ascending
                             } else {
-                                sortBy = i
+                                sortBy = column.title
                                 order = SortOrder.Ascending
                             }
                         }
