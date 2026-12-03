@@ -12,12 +12,16 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.EOFException
 import java.io.IOException
 import java.net.ConnectException
 import java.net.NoRouteToHostException
@@ -65,35 +69,64 @@ class TraceProcessorTool(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Any()
+
+    /** The latest download job; it may still be finishing (cleaning up after a cancel) when it is no longer active. */
     private var job: Job? = null
 
-    private val _state = MutableStateFlow(runCatching { deleteTempFiles(); scan() }.getOrDefault(ToolState.NotDownloaded))
+    private val _state = MutableStateFlow(if (build == null) ToolState.Failed(ToolFailure.Unsupported) else ToolState.NotDownloaded)
     val state: StateFlow<ToolState> = _state.asStateFlow()
+
+    /** Reads what is on disk off the caller's thread; [download] and [remove] wait for it. */
+    internal val initialScan: Job = scope.launch {
+        val found = runCatching { deleteTempFiles(); scan() }.getOrDefault(ToolState.NotDownloaded)
+        synchronized(lock) { if (job == null) _state.value = found }
+    }
 
     /**
      * Downloads, verifies and installs the pinned build, or joins the download already running; returns when it ends.
      * Cancelling the caller doesn't stop the download (another window may be waiting on it); [cancel] does.
      */
     suspend fun download() {
-        val running = synchronized(lock) {
-            job?.takeIf { it.isActive } ?: run {
-                if (build == null) {
-                    _state.value = ToolState.Failed(ToolFailure.Unsupported)
-                    return
-                }
-                if (_state.value is ToolState.Ready) return
-                // Set before the job is scheduled, so every window shows the download from the moment it is asked for.
-                _state.value = ToolState.Downloading(0, build.bytes, 0)
-                scope.launch { install(build) }.also {
-                    job = it
-                    // For a cancel that lands before the job starts: install's catch never runs then.
-                    it.invokeOnCompletion { cause ->
-                        if (cause is CancellationException) _state.value = runCatching { scan() }.getOrDefault(ToolState.NotDownloaded)
+        initialScan.join()
+        while (true) {
+            var restart = false
+            val next: Job = synchronized(lock) {
+                val previous = job
+                when {
+                    previous != null && !previous.isCompleted -> {
+                        // A cancelled job still deleting its .part file: wait for it, then start a new one.
+                        restart = previous.isCancelled
+                        previous
                     }
+                    build == null -> {
+                        _state.value = ToolState.Failed(ToolFailure.Unsupported)
+                        return
+                    }
+                    _state.value is ToolState.Ready -> return
+                    else -> start(build)
                 }
             }
+            next.join()
+            if (!restart) return
         }
-        running.join()
+    }
+
+    /** Called under [lock]. */
+    private fun start(build: ToolBuild): Job {
+        // Set before the job is scheduled, so every window shows the download from the moment it is asked for.
+        _state.value = ToolState.Downloading(0, build.bytes, 0)
+        val started = scope.launch { install(build) }
+        job = started
+        // For a cancel that lands before the job starts: install's catch never runs then.
+        started.invokeOnCompletion { cause ->
+            if (cause is CancellationException) publish(started) { runCatching { scan() }.getOrDefault(ToolState.NotDownloaded) }
+        }
+        return started
+    }
+
+    /** Sets the state only while [from] is still the current job, so a finishing old job can't overwrite a new one. */
+    private inline fun publish(from: Job, state: () -> ToolState) {
+        synchronized(lock) { if (job === from) _state.value = state() }
     }
 
     /** Stops a running download; the partial file is deleted and the state goes back to what is on disk. */
@@ -101,39 +134,53 @@ class TraceProcessorTool(
         synchronized(lock) { job?.cancel() }
     }
 
-    /** Deletes every installed version; the state becomes [ToolState.NotDownloaded]. */
-    fun remove() {
-        cancel()
-        dir.toFile().deleteRecursively()
-        _state.value = if (build == null) ToolState.Failed(ToolFailure.Unsupported) else ToolState.NotDownloaded
+    /**
+     * Stops a running download, waits until it has cleaned up, then deletes every installed version; the state
+     * becomes [ToolState.NotDownloaded].
+     */
+    suspend fun remove() {
+        initialScan.join()
+        withContext(Dispatchers.IO) {
+            while (true) {
+                val running = synchronized(lock) {
+                    job?.takeIf { !it.isCompleted } ?: run {
+                        dir.toFile().deleteRecursively()
+                        _state.value = if (build == null) ToolState.Failed(ToolFailure.Unsupported) else ToolState.NotDownloaded
+                        null
+                    }
+                } ?: return@withContext
+                running.cancelAndJoin()
+            }
+        }
     }
 
     private suspend fun install(build: ToolBuild) {
+        val me = currentCoroutineContext().job
         val temp = dir.resolve("${build.platform.fileName}.${build.version}$TEMP_SUFFIX")
         try {
             Files.createDirectories(dir)
             Files.deleteIfExists(temp)
-            fetch(build, temp)
-            _state.value = ToolState.Verifying
-            if (Files.size(temp) != build.bytes || sha256(temp) != build.sha256) throw ChecksumMismatch()
+            fetch(build, temp) { progress -> publish(me) { progress } }
+            publish(me) { ToolState.Verifying }
+            if (Files.size(temp) != build.bytes || sha256(temp) != build.sha256) throw ChecksumMismatchException()
             makeExecutable(temp)
             val target = dir.resolve(build.version).resolve(build.platform.fileName)
             Files.createDirectories(target.parent)
             currentCoroutineContext().ensureActive()
             move(temp, target)
             deleteOtherVersions(build.version)
-            _state.value = ToolState.Ready(target, build.version, build.bytes)
+            publish(me) { ToolState.Ready(target, build.version, build.bytes) }
         } catch (e: CancellationException) {
             runCatching { Files.deleteIfExists(temp) }
-            _state.value = runCatching { scan() }.getOrDefault(ToolState.NotDownloaded)
+            publish(me) { runCatching { scan() }.getOrDefault(ToolState.NotDownloaded) }
             throw e
         } catch (e: Throwable) {
             runCatching { Files.deleteIfExists(temp) }
-            _state.value = ToolState.Failed(classify(e))
+            publish(me) { ToolState.Failed(classifyFailure(e)) }
         }
     }
 
-    private suspend fun fetch(build: ToolBuild, temp: Path) {
+    private suspend fun fetch(build: ToolBuild, temp: Path, progress: (ToolState.Downloading) -> Unit) {
         client.prepareGet(build.url).execute { response ->
             if (!response.status.isSuccess()) throw IOException("HTTP ${response.status.value}")
             val channel = response.bodyAsChannel()
@@ -148,9 +195,9 @@ class TraceProcessorTool(
                     if (n == 0) continue
                     total += n
                     // Never write more than the pinned size: a wrong or endless body can't fill the disk.
-                    if (total > build.bytes) throw ChecksumMismatch()
+                    if (total > build.bytes) throw ChecksumMismatchException()
                     out.write(buffer, 0, n)
-                    _state.value = ToolState.Downloading(total, build.bytes, meter.add(clockMs(), total))
+                    progress(ToolState.Downloading(total, build.bytes, meter.add(clockMs(), total)))
                 }
             }
         }
@@ -182,8 +229,6 @@ class TraceProcessorTool(
     private fun deleteOtherVersions(keep: String) {
         versionDirs().filter { it.name != keep }.forEach { runCatching { it.toFile().deleteRecursively() } }
     }
-
-    private class ChecksumMismatch : Exception("size or SHA-256 doesn't match the pinned build")
 
     private companion object {
         const val TEMP_SUFFIX = ".part"
@@ -223,25 +268,30 @@ class TraceProcessorTool(
                 Files.move(from, to, StandardCopyOption.REPLACE_EXISTING)
             }
         }
-
-        fun classify(e: Throwable): ToolFailure {
-            val chain = generateSequence(e) { it.cause }.toList()
-            if (chain.any { it is ChecksumMismatch }) return ToolFailure.ChecksumMismatch
-            if (chain.any { it.isOffline() }) return ToolFailure.Offline
-            // Best effort: the JDK has no "disk full" type, only the OS message.
-            val noSpace = chain.any { c ->
-                c is IOException && c.message.orEmpty().lowercase().let {
-                    "no space left" in it || "not enough space" in it || "disk full" in it
-                }
-            }
-            return if (noSpace) ToolFailure.DiskFull else ToolFailure.Other
-        }
-
-        private fun Throwable.isOffline() = this is UnknownHostException || this is ConnectException ||
-            this is NoRouteToHostException || this is SocketTimeoutException || this is SocketException ||
-            this is UnresolvedAddressException || this is HttpRequestTimeoutException || this is ConnectTimeoutException
     }
 }
+
+internal class ChecksumMismatchException : Exception("size or SHA-256 doesn't match the pinned build")
+
+/**
+ * Why a download failed. Offline also covers the network going away mid-way (a reset, or the EOF of a cut-off body),
+ * so the card offers a retry. DiskFull is best effort: the JDK has no type for it, only the OS message.
+ */
+internal fun classifyFailure(e: Throwable): ToolFailure {
+    val chain = generateSequence(e) { it.cause }.toList()
+    if (chain.any { it is ChecksumMismatchException }) return ToolFailure.ChecksumMismatch
+    if (chain.any { it.isOffline() }) return ToolFailure.Offline
+    val noSpace = chain.any { c ->
+        c is IOException && c.message.orEmpty().lowercase().let {
+            "no space left" in it || "not enough space" in it || "disk full" in it
+        }
+    }
+    return if (noSpace) ToolFailure.DiskFull else ToolFailure.Other
+}
+
+private fun Throwable.isOffline() = this is EOFException || this is UnknownHostException || this is ConnectException ||
+    this is NoRouteToHostException || this is SocketTimeoutException || this is SocketException ||
+    this is UnresolvedAddressException || this is HttpRequestTimeoutException || this is ConnectTimeoutException
 
 /** Download speed in bytes per second, averaged over the last [windowMs]. */
 internal class SpeedMeter(private val windowMs: Long = 2_000) {

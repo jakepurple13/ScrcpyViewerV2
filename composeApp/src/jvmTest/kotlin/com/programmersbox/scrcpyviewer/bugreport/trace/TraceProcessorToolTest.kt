@@ -19,6 +19,10 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import java.io.EOFException
+import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -28,6 +32,7 @@ import kotlin.io.path.exists
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.readBytes
 import kotlin.io.path.writeBytes
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -38,7 +43,12 @@ import kotlin.test.assertTrue
 
 class TraceProcessorToolTest {
     private val payload = ByteArray(300_000) { (it * 31 % 251).toByte() }
-    private val dir: Path = Files.createTempDirectory("tps").resolve("trace_processor")
+    private val root: Path = Files.createTempDirectory("tps")
+    private val dir: Path = root.resolve("trace_processor")
+
+    @AfterTest fun deleteTempDir() {
+        root.toFile().deleteRecursively()
+    }
 
     private fun sha(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
@@ -48,7 +58,7 @@ class TraceProcessorToolTest {
     private fun tool(
         build: ToolBuild? = build(),
         handler: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData = { respond(payload, HttpStatusCode.OK) },
-    ) = TraceProcessorTool(HttpClient(MockEngine(handler)), dir, build)
+    ) = TraceProcessorTool(HttpClient(MockEngine(handler)), dir, build).also { runBlocking { it.initialScan.join() } }
 
     private fun filesUnder(path: Path): List<Path> =
         if (!path.exists()) emptyList() else Files.walk(path).use { s -> s.filter { it.isRegularFile() }.toList() }
@@ -206,6 +216,56 @@ class TraceProcessorToolTest {
             "https://commondatastorage.googleapis.com/perfetto-luci-artifacts/v59.1/windows-amd64/trace_processor_shell.exe",
             currentBuild("Windows 11", "amd64")!!.url,
         )
+    }
+
+    @Test fun cancelThenAnImmediateRetryStartsCleanAndInstalls() = runBlocking<Unit> {
+        val requests = AtomicInteger()
+        val firstBody = ByteChannel()
+        val t = tool {
+            if (requests.incrementAndGet() == 1) respond(firstBody as ByteReadChannel, HttpStatusCode.OK)
+            else respond(payload, HttpStatusCode.OK)
+        }
+        val first = async { t.download() }
+        firstBody.writeFully(payload, 0, 1000)
+        firstBody.flush()
+        withTimeout(10_000) { t.state.first { it is ToolState.Downloading && it.bytes >= 1000 } }
+        t.cancel()
+        // No wait: the cancelled job may still be cleaning up its .part file when the retry starts.
+        withTimeout(10_000) { t.download() }
+        withTimeout(10_000) { first.await() }
+        val ready = assertIs<ToolState.Ready>(t.state.value)
+        assertEquals(2, requests.get())
+        assertContentEquals(payload, ready.path.readBytes())
+        assertEquals(listOf(ready.path), filesUnder(dir))
+        firstBody.cancel(null)
+    }
+
+    @Test fun removeMidDownloadEndsNotDownloadedWithNothingOnDisk() = runBlocking<Unit> {
+        val body = ByteChannel()
+        val t = tool { respond(body as ByteReadChannel, HttpStatusCode.OK) }
+        val running = async { t.download() }
+        body.writeFully(payload, 0, 1000)
+        body.flush()
+        withTimeout(10_000) { t.state.first { it is ToolState.Downloading && it.bytes >= 1000 } }
+        withTimeout(10_000) { t.remove() }
+        withTimeout(10_000) { running.await() }
+        assertEquals(ToolState.NotDownloaded, t.state.value)
+        assertFalse(dir.exists())
+        body.cancel(null)
+    }
+
+    @Test fun failuresAreClassified() {
+        assertEquals(ToolFailure.Offline, classifyFailure(ConnectException("refused")))
+        assertEquals(ToolFailure.Offline, classifyFailure(SocketTimeoutException("read timed out")))
+        assertEquals(ToolFailure.Offline, classifyFailure(UnknownHostException("host")))
+        assertEquals(ToolFailure.Offline, classifyFailure(IOException("wrapped", ConnectException("refused"))))
+        // A body cut off mid-way is the network going away, so it offers a retry like Offline.
+        assertEquals(ToolFailure.Offline, classifyFailure(EOFException("unexpected end of stream")))
+        assertEquals(ToolFailure.DiskFull, classifyFailure(IOException("No space left on device")))
+        assertEquals(ToolFailure.DiskFull, classifyFailure(IOException("There is not enough space on the disk")))
+        assertEquals(ToolFailure.ChecksumMismatch, classifyFailure(ChecksumMismatchException()))
+        assertEquals(ToolFailure.Other, classifyFailure(IOException("HTTP 404")))
+        assertEquals(ToolFailure.Other, classifyFailure(IllegalStateException("boom")))
     }
 
     @Test fun speedIsAMovingAverageOverTwoSeconds() {
