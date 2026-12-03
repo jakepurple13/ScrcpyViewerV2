@@ -479,18 +479,21 @@ private fun DeviceColumn(
                 // Each row carries its own gap below it, so a leaving row's gap collapses along with it.
                 else -> entries.forEachIndexed { index, entry ->
                     AnimatedDeviceItem(entry, onExited = list::exited) { glow ->
-                        val device = entry.device
+                        // A phone on USB and Wi-Fi acts through its primary link (USB first), like the Mirror button.
+                        val link = entry.link
+                        val device = link.primary
                         DeviceRow(
                             device = device,
-                            selected = device.serial == state.selectedSerial,
+                            selected = link.has(state.selectedSerial),
                             onClick = { onSelect(device.serial) },
                             onSecondaryClick = { onHighlight(device.serial) },
                             menu = { onDismiss -> DeviceMenu(device, state, actions, onDismiss) },
-                            menuInitiallyOpen = entry.present && device.serial == contextMenuSerial,
+                            menuInitiallyOpen = entry.present && link.has(contextMenuSerial),
                             onDoubleClick = { actions.onOpen(device.serial) },
                             // A leaving row is already gone from adb: no clicks, double-clicks or menu while it exits.
                             interactive = entry.present,
-                            status = chipStatus(device, switching = device.serial in state.switching),
+                            link = link,
+                            switching = device.serial in state.switching,
                             glow = glow,
                             highlight = highlight,
                             avdName = emulators?.avdNames?.get(device.serial),
@@ -586,7 +589,10 @@ private fun DeviceRow(
     menu: @Composable (onDismiss: () -> Unit) -> Unit,
     menuInitiallyOpen: Boolean,
     onDoubleClick: () -> Unit,
-    status: ChipStatus,
+    /** The phone the row shows: its links give the chip (USB, Wi-Fi with its IP, or both). */
+    link: LinkedDevice,
+    /** True while [device] is switching from USB to Wi-Fi. */
+    switching: Boolean,
     /** Plays the "just arrived" tint: the device connected after the list first loaded. */
     glow: Boolean,
     /** The list's sliding selection (Material); the selected row marks itself as its target. */
@@ -663,7 +669,7 @@ private fun DeviceRow(
                             }
                         },
                         // An emulator's connection is no USB cable: its tag says what it is (the dot gives its state).
-                        control = { if (emulator) EmulatorTag() else StatusChip(status) },
+                        control = { if (emulator) EmulatorTag() else LinkChip(link, switching, motion) },
                         textMin = 80.dp,
                         gap = 6.dp,
                         packInline = true,
