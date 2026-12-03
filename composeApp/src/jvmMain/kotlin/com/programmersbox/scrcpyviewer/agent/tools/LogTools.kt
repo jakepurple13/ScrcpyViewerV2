@@ -60,12 +60,12 @@ private suspend fun PhoneDeps.processes(serial: String): Map<Int, String> = try 
 internal fun AgentToolsImpl.logTools(reg: AgentToolsImpl.Registrar) {
     reg.tool(
         "logcat_query",
-        "Searches a phone's logcat, newest last. Uses the mirror window's Logcat tab when it has lines, else reads the " +
-            "phone's log. filter is the Logcat tab's search (e.g. \"package:com.example level:warn crash\"); since is a " +
+        "Searches a phone's logcat, newest last. Uses the mirror window's Logcat tab while it is running and has lines, " +
+            "else reads the phone's log (age: works only on the tab; use since on a phone read). filter is the Logcat tab's search (e.g. \"package:com.example level:warn crash\"); since is a " +
             "device time (MM-DD HH:MM:SS.mmm) and keeps later lines only; limit is 1 to 1000 (default 200).",
         schema(
             AgentToolsImpl.SERIAL to serialProp,
-            "filter" to str("Logcat search: words, package:, tag:, level:, message:, age:, is:crash."),
+            "filter" to str("Logcat search: words, package:, tag:, level:, message:, age: (Logcat tab only), is:crash."),
             "since" to str("Only lines after this device time, MM-DD HH:MM:SS.mmm."),
             "limit" to int("Newest lines to return, 1 to 1000 (default 200).", 1, MAX_LIMIT),
         ),
@@ -82,6 +82,12 @@ internal fun AgentToolsImpl.logTools(reg: AgentToolsImpl.Registrar) {
         val now = System.currentTimeMillis()
 
         val mirror = phone.logcat.lines(serial)
+        if (mirror == null && query.ageLimits.isNotEmpty()) {
+            return@tool AgentToolsImpl.Reply.Error(
+                "age: only works while the mirror window's Logcat tab is running. Use since on a phone read.",
+                "$serial · age needs the Logcat tab",
+            )
+        }
         val rows: List<Pair<LogcatEntry, EntryInfo>> = mirror?.map { it.entry to EntryInfo(it.pkg, it.process) }
             ?: run {
                 val command = if (since == null) "logcat -d -v threadtime -t $DEVICE_TAIL" else "logcat -d -v threadtime -T '$since'"
@@ -96,10 +102,15 @@ internal fun AgentToolsImpl.logTools(reg: AgentToolsImpl.Registrar) {
             (since == null || entry.line.timestamp > since) && query.matches(entry, info, null, now)
         }
         val kept = matching.takeLast(limit)
+        val capped = mirror == null && since == null && rows.size >= DEVICE_TAIL
         val page = LogPageDto(
             source = if (mirror != null) "mirror" else "device",
             lines = kept.map { (entry, info) -> entry.line.dto(info.pkg) },
-            note = if (matching.size > kept.size) "Showing the newest $limit of ${matching.size} matching lines." else null,
+            note = when {
+                matching.size > kept.size -> "Showing the newest $limit of ${matching.size} matching lines."
+                capped && matching.size < limit -> "Searched the newest $DEVICE_TAIL lines."
+                else -> null
+            },
         )
         ok(page, "$serial · ${page.lines.size} lines")
     }

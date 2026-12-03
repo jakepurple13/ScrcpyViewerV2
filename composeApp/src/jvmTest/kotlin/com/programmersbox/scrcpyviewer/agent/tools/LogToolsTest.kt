@@ -137,6 +137,50 @@ class LogToolsTest {
     }
 
     @Test
+    fun sinceKeepsOnlyLaterMirrorLines(): Unit = runBlocking {
+        val buffered = three.mapIndexed { i, t -> mirrorLine(i + 1L, t) }
+        val h = harness(FakeAgentAdb(), LogcatBuffers { buffered })
+        val client = h.connect(h.start(), "claude-code")
+        val r = client.call("logcat_query", "serial" to "serial", "since" to "12-03 10:00:01.000").ok().obj
+        assertEquals("mirror", r["source"]!!.jsonPrimitive.content)
+        assertEquals(listOf("careful", "boom"), messages(r))
+    }
+
+    @Test
+    fun ageStillFiltersMirrorLines(): Unit = runBlocking {
+        val now = System.currentTimeMillis()
+        val buffered = listOf(
+            LogcatItem.Line(LogcatEntry(1, parseThreadtime(three[0])!!, now - 3_600_000L), "com.a", "com.a"),
+            LogcatItem.Line(LogcatEntry(2, parseThreadtime(three[1])!!, now), "com.a", "com.a"),
+        )
+        val h = harness(FakeAgentAdb(), LogcatBuffers { buffered })
+        val client = h.connect(h.start(), "claude-code")
+        val r = client.call("logcat_query", "serial" to "serial", "filter" to "age:5m").ok().obj
+        assertEquals(listOf("careful"), messages(r))
+    }
+
+    @Test
+    fun ageOnADeviceReadIsRefused(): Unit = runBlocking {
+        val adb = FakeAgentAdb("logcat -d" to three.joinToString("\n"), "ps" to ps)
+        val h = harness(adb)
+        val client = h.connect(h.start(), "claude-code")
+        val e = client.call("logcat_query", "serial" to "serial", "filter" to "age:5m").error()
+        assertEquals("age: only works while the mirror window's Logcat tab is running. Use since on a phone read.", e)
+        assertTrue(adb.commands.isEmpty(), adb.commands.toString())
+    }
+
+    @Test
+    fun aCappedDeviceReadSaysHowFarItLooked(): Unit = runBlocking {
+        val many = (1..5000).joinToString("\n") { l("10:00:00.000", 1234, 'I', "A", "m$it") }
+        val h = harness(FakeAgentAdb("logcat -d" to many, "ps" to ps))
+        val client = h.connect(h.start(), "claude-code")
+        val r = client.call("logcat_query", "serial" to "serial", "filter" to "boom").ok().obj
+        assertEquals("Searched the newest 5000 lines.", r["note"]!!.jsonPrimitive.content)
+        val full = client.call("logcat_query", "serial" to "serial", "limit" to 10).ok().obj
+        assertTrue(full["note"]!!.jsonPrimitive.content.startsWith("Showing the newest 10 of 5000"), full.toString())
+    }
+
+    @Test
     fun badSinceIsAnError(): Unit = runBlocking {
         val h = harness(FakeAgentAdb())
         val client = h.connect(h.start(), "claude-code")

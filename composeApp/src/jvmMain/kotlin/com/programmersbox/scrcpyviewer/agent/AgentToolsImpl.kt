@@ -715,7 +715,7 @@ class AgentToolsImpl(
             put("description", description)
         }
 
-        internal val serialProp = str("The phone's serial from list_devices; may be left out when one mirror window is open.")
+        internal val serialProp = str("The phone's serial from list_devices; may be left out when one mirror window is open; phone tools also use the only attached phone.")
 
         private val filterProps: Array<Pair<String, JsonObject>> = arrayOf(
             "apps" to strList("Only these apps (package names)."),

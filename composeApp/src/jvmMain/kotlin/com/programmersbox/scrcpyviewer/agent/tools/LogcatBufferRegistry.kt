@@ -2,6 +2,7 @@ package com.programmersbox.scrcpyviewer.agent.tools
 
 import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatController
 import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatItem
+import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatRun
 import java.util.concurrent.ConcurrentHashMap
 
 /** The mirror windows' Logcat tabs by serial: what agents read before asking the phone. */
@@ -17,6 +18,8 @@ class LogcatBufferRegistry : LogcatBuffers {
         controllers.remove(serial, c)
     }
 
+    /** Lines only while the tab is streaming: a paused or left tab keeps frozen lines, so the phone is read instead. */
     override fun lines(serial: String): List<LogcatItem.Line>? =
-        controllers[serial]?.items?.filterIsInstance<LogcatItem.Line>()?.takeIf { it.isNotEmpty() }
+        controllers[serial]?.takeIf { it.run == LogcatRun.Running }
+            ?.items?.filterIsInstance<LogcatItem.Line>()?.takeIf { it.isNotEmpty() }
 }

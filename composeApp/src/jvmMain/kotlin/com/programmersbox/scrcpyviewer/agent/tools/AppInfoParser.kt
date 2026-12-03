@@ -102,6 +102,7 @@ fun parseAppInfo(dump: String, pkg: String): AppInfoDto? {
         }
     }
     val shared = sharedUser?.let { name -> blockUnder(lines) { it.startsWith("SharedUser [$name]") } }
+    // Shared-user grants come last, so they override the package's own for the same permission.
     val granted = grantsIn(block) + shared?.let(::grantsIn).orEmpty()
     return AppInfoDto(
         pkg = pkg,

@@ -551,7 +551,7 @@ class AgentServer(
             - Apps: list_apps lists installed packages, app_info reads one app's version and permissions.
             - Device: device_state reads battery, network, language, display and animation settings.
             - Quick actions: list_actions lists the quick actions the user made.
-            No Phone tool changes the phone yet.
+            No Phone tool changes the phone's settings or apps (bugreport_start does start a bug report).
             Use these tools rather than adb while Scrcpy Vwr is connected.
         """.trimIndent()
 

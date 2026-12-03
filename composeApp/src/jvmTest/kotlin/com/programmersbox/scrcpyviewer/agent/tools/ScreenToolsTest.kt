@@ -46,8 +46,13 @@ class ScreenToolsTest {
         assertEquals("Settings", r["nodes"]!!.jsonArray[0].jsonObject["text"]!!.jsonPrimitive.content)
         assertEquals("serial · 5 nodes", h.activity.events.value.single().summary)
         val command = adb.commands.single()
-        assertTrue(command.startsWith("uiautomator dump /data/local/tmp/svwr_ui.xml"), command)
-        assertTrue("rm -f /data/local/tmp/svwr_ui.xml" in command, command)
+        val file = Regex("""/data/local/tmp/svwr_ui_\w+\.xml""").find(command)?.value
+        assertTrue(file != null && command.startsWith("uiautomator dump $file") && "rm -f $file" in command, command)
+        h.close()
+        val second = FakeAgentAdb("uiautomator dump" to dump)
+        val h2 = harness(second)
+        h2.connect(h2.start(), "claude-code").call("ui_tree", "serial" to "serial").ok()
+        assertTrue(file != Regex("""/data/local/tmp/svwr_ui_\w+\.xml""").find(second.commands.single())?.value, "file name is reused")
     }
 
     @Test

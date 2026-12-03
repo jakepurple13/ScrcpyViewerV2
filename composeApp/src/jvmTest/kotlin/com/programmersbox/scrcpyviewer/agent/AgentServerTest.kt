@@ -67,6 +67,10 @@ class AgentServerTest {
                 hanging.update { it + 1 }
                 awaitCancellation()
             }
+            server.addTool(name = "logcat_wait_for", description = "Never returns either") {
+                hanging.update { it + 1 }
+                awaitCancellation()
+            }
             server.addTool(name = "gated", description = "Returns once the test opens the gate") {
                 hanging.update { it + 1 }
                 gate.await()
@@ -273,6 +277,20 @@ class AgentServerTest {
         // Another session has its own slots.
         val other = connectClient(listeningPort(server.state), name = "Codex")
         assertEquals(false, withTimeout(10_000) { other.callTool("ping", emptyMap()) }.isError ?: false)
+    }
+
+    @Test
+    fun `logcat_wait_for counts against the wait slots`(): Unit = runBlocking {
+        val (server, _) = startServer(callQueueMs = 300)
+        val client = connectClient(listeningPort(server.state))
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        cleanup += { scope.cancel() }
+        scope.async { client.callTool("logcat_wait_for", emptyMap()) }
+        scope.async { client.callTool(AgentServer.WAIT_TOOL, emptyMap()) }
+        withTimeout(10_000) { hanging.first { it == 2 } }
+        val third = withTimeout(10_000) { client.callTool("logcat_wait_for", emptyMap()) }
+        assertEquals(true, third.isError)
+        assertEquals(AgentServer.TOO_MANY, (third.content.single() as TextContent).text)
     }
 
     @Test

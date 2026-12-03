@@ -6,8 +6,11 @@ import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.schema
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.serialProp
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.str
 
-private const val DUMP_FILE = "/data/local/tmp/svwr_ui.xml"
-private const val DUMP_COMMAND = "uiautomator dump $DUMP_FILE >/dev/null 2>&1; cat $DUMP_FILE; rm -f $DUMP_FILE"
+/** A file of its own per call, so two reads at once never share a dump. */
+private fun dumpCommand(): String {
+    val file = "/data/local/tmp/svwr_ui_${java.util.UUID.randomUUID().toString().replace("-", "").take(12)}.xml"
+    return "uiautomator dump $file >/dev/null 2>&1; cat $file; rm -f $file"
+}
 private const val DUMP_FAILED =
     "The phone couldn't read the screen layout (a secure screen, or the screen kept animating). Try again in a moment."
 
@@ -27,7 +30,7 @@ internal fun AgentToolsImpl.screenTools(reg: AgentToolsImpl.Registrar) {
         readOnly = true, switch = AgentSwitch.ScreenLayout,
     ) {
         val serial = phoneSerial()
-        val dump = phone.adb.shell(serial, DUMP_COMMAND)
+        val dump = phone.adb.shell(serial, dumpCommand())
         if ("<hierarchy" !in dump) return@tool AgentToolsImpl.Reply.Error(DUMP_FAILED, "$serial · no layout")
         val tree = try {
             val start = listOf(dump.indexOf("<?xml"), dump.indexOf("<hierarchy")).filter { it >= 0 }.min()

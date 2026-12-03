@@ -169,7 +169,7 @@ internal fun AgentToolsImpl.bugReportTools(reg: AgentToolsImpl.Registrar) {
                 "No bug report in $dir yet. Call bugreport_start first.", "no reports",
             )
         } else {
-            val refusal = BadArgs("Pass a bug report from list in $dir, or leave path out for the newest.")
+            val refusal = BadArgs("Pass a bug report from $dir, or leave path out for the newest.")
             val real = try {
                 val realDir = dir.toRealPath()
                 dir.resolve(given).toRealPath().also { if (!it.startsWith(realDir)) throw refusal }
@@ -188,6 +188,20 @@ internal fun AgentToolsImpl.bugReportTools(reg: AgentToolsImpl.Registrar) {
         } catch (e: Exception) {
             return@tool AgentToolsImpl.Reply.Error("${zip.fileName} isn't a readable bug report.", "${zip.fileName} · unreadable")
         }
+        pruneAgentCache(phone.cacheDir(), BugReportFile.cacheKey(zip))
         ok(fitSummary(dto), "${zip.fileName} · ${dto.crashes.size} crashes")
+    }
+}
+
+private const val CACHED_SUMMARIES = 2
+
+/** Each summary extracts a report's main text (50 to 200 MB): keeps [current]'s folder and the newest other, deletes the rest. */
+private fun pruneAgentCache(cacheDir: Path, current: String) {
+    runCatching {
+        if (!Files.isDirectory(cacheDir)) return
+        val others = Files.list(cacheDir).use { it.toList() }
+            .filter { it.fileName.toString() != current }
+            .sortedByDescending { runCatching { Files.getLastModifiedTime(it).toMillis() }.getOrDefault(0L) }
+        others.drop(CACHED_SUMMARIES - 1).forEach { it.toFile().deleteRecursively() }
     }
 }

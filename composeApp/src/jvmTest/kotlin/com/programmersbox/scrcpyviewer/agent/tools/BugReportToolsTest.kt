@@ -213,8 +213,19 @@ class BugReportToolsTest {
         val client = h.connect(h.start(), "claude-code")
         for (path in listOf("/etc/passwd", "../elsewhere.zip", saveDir.resolve("notes.txt").toString(), outside.toString(), link.toString())) {
             val e = client.call("bugreport_summary", "path" to path).error()
-            assertTrue(e.startsWith("Pass a bug report from"), "$path: $e")
+            assertEquals("Pass a bug report from $saveDir, or leave path out for the newest.", e, path)
         }
+    }
+
+    @Test
+    fun summariesKeepAtMostTwoCacheFolders(): Unit = runBlocking {
+        val zips = listOf("a.zip", "b.zip", "c.zip").mapIndexed { i, n -> fixtureZip(n, modified = 1_000_000L * (i + 1)) }
+        val h = harness()
+        val client = h.connect(h.start(), "claude-code")
+        for (zip in zips) client.call("bugreport_summary", "path" to zip.toString()).ok()
+        val left = Files.list(cache).use { it.toList() }
+        assertTrue(left.size <= 2, left.toString())
+        assertTrue(left.any { it.fileName.toString() == com.programmersbox.scrcpyviewer.bugreport.BugReportFile.cacheKey(zips.last().toRealPath()) }, left.toString())
     }
 
     @Test
