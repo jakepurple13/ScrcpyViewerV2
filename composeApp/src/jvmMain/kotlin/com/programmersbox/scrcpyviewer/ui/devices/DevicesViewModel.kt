@@ -406,7 +406,7 @@ class DevicesViewModel(
 
 /** True when [device] is a USB device that also has a Wi-Fi connection in [devices]. */
 fun isOnWifi(device: Device, devices: List<Device>): Boolean =
-    !device.isTcp && devices.any { it.isTcp && it.optionsKey() == device.optionsKey() }
+    !device.isTcp && linkOf(device.serial, devices)?.both == true
 
 /** "2 ready · 1 needs attention", with the second part left out when every device is ready. */
 fun deviceSummary(devices: List<Device>): String {
