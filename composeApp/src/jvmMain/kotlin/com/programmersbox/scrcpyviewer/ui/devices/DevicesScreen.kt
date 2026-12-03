@@ -338,9 +338,10 @@ internal fun DevicesContent(
                 BackToListWhenGone(state, panes::back)
                 Column(Modifier.fillMaxSize()) {
                     DetailTabRow(state.selectedSerial != null, detailTab, onDetailTab, onBack = onBack, reduceMotion = LocalReduceMotion.current)
-                    // Each device's content (and none) animates in and out as a whole; `shown` is that device's state.
+                    // Each phone's content (and none) animates in and out as a whole; `shown` is that phone's state. Keyed
+                    // by phone, so pulling the cable of a phone also on Wi-Fi keeps its content in place.
                     DetailPane(
-                        state, { it.selectedSerial }, state.devices.map { it.serial }, detailTab, info, onInfoActive, onInfoRetry,
+                        state, ::selectedPhoneKey, linkDevices(state.devices).map { it.key }, detailTab, info, onInfoActive, onInfoRetry,
                         Modifier.weight(1f).fillMaxWidth(),
                         empty = { emptyModifier ->
                             Box(emptyModifier, contentAlignment = Alignment.Center) {

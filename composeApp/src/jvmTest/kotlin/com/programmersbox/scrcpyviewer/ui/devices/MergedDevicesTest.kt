@@ -157,6 +157,31 @@ class MergedDevicesTest {
         assertEquals(listOf("Mirror over USB", "Mirror over Wi-Fi", "192.168.1.42:5555", "double-click", "Disconnect Wi-Fi"), texts)
     }
 
+    @Test
+    fun `pulling the cable does not swap the detail pane`() = onEdt {
+        var devices by mutableStateOf(listOf(usb, wifi))
+        var selected by mutableStateOf(usb.serial)
+        val d = SceneDriver(ImageComposeScene(1280, 800, Density(1f)) {
+            ScrcpyViewerTheme(ThemeMode.Light) {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+                    val state = DevicesUiState(devices = devices, adbConnected = true, selectedSerial = selected)
+                    DevicesContent(state, {}, {}, {}, {}, { _, _ -> }, { _, _ -> }, {}, {}, {}, motion = true)
+                }
+            }
+        })
+        d.use {
+            devices = listOf(wifi)
+            selected = wifi.serial
+            repeat(30) {
+                frame()
+                val titles = all().count { n ->
+                    n.positionInRoot.x > 400f && n.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "SM-A156U1" }
+                }
+                assertEquals(1, titles, "one detail title, no device-switch transition")
+            }
+        }
+    }
+
     /** The Wi-Fi badge's width each frame after Wi-Fi joins a USB phone. */
     private fun badgeWidths(motion: Boolean): List<Float> {
         var devices by mutableStateOf(listOf(usb))

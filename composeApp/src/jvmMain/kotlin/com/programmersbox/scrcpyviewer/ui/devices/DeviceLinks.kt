@@ -70,6 +70,10 @@ internal fun linkDevices(devices: List<Device>): List<LinkedDevice> {
 internal fun linkOf(serial: String?, devices: List<Device>): LinkedDevice? =
     serial?.let { s -> linkDevices(devices).firstOrNull { it.has(s) } }
 
+/** The selected phone's row key (see [LinkedDevice.key]), or null with nothing selected. */
+internal fun selectedPhoneKey(state: DevicesUiState): String? =
+    linkOf(state.selectedSerial, state.devices)?.key ?: state.selectedSerial
+
 /**
  * True when the phone last shown in the detail pane ([serial], options key [key]) has no link left in [devices]:
  * pulling its cable while it is on Wi-Fi does not count.
