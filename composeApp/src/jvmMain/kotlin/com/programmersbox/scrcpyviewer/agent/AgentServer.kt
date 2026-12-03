@@ -582,7 +582,8 @@ class AgentServer(
             - Logs and bug reports: logcat_query searches the log, logcat_wait_for waits for a new line;
               bugreport_start takes a bug report, bugreport_status follows it, bugreport_summary reads it.
             - Screen: ui_tree reads the text, buttons and layout on screen.
-            - Apps: list_apps lists installed packages, app_info reads one app's version and permissions.
+            - Apps: list_apps lists installed packages, app_info reads one app's version and permissions;
+              list_databases lists an app's SQLite databases, db_query runs one read-only SELECT on a copy of one.
             - Device: device_state reads battery, network, language, display and animation settings.
             - Quick actions: list_actions lists the quick actions the user made.
             No Phone tool changes the phone's settings or apps (bugreport_start does start a bug report).

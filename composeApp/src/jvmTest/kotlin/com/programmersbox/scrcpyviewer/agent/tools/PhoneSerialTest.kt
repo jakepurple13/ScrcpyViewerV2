@@ -84,6 +84,7 @@ class PhoneSerialTest {
             "ui_tree" to AgentSwitch.ScreenLayout, "screenshot" to AgentSwitch.Screenshots,
             "recording_start" to AgentSwitch.ScreenRecording, "recording_stop" to AgentSwitch.ScreenRecording,
             "list_apps" to AgentSwitch.AppsList, "app_info" to AgentSwitch.AppsList,
+            "list_databases" to AgentSwitch.AppDatabases, "db_query" to AgentSwitch.AppDatabases,
             "device_state" to AgentSwitch.DeviceState, "list_actions" to AgentSwitch.ActionsList,
         )
         // list_devices and stop_capture are never refused, so no switch governs them.
