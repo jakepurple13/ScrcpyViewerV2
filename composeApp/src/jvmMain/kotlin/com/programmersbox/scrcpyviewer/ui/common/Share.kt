@@ -1,5 +1,9 @@
 package com.programmersbox.scrcpyviewer.ui.common
 
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -135,6 +139,16 @@ fun rememberShareLauncher(onFailed: (String) -> Unit = {}): ShareLauncher {
     val scope = rememberCoroutineScope()
     val latest by rememberUpdatedState(onFailed)
     return remember(sharer, scope) { ShareLauncher(sharer, scope) { latest(it) } }
+}
+
+/**
+ * Fades a Share button's icon while [busy] (150 ms), so the disabled look doesn't snap. Snaps under reduce motion
+ * ([motion] false); by default it follows [LocalReduceMotion].
+ */
+@Composable
+fun Modifier.shareBusyFade(busy: Boolean, motion: Boolean = !LocalReduceMotion.current): Modifier {
+    val alpha by animateFloatAsState(if (busy) 0.6f else 1f, if (motion) tween(150) else snap(), label = "shareBusy")
+    return graphicsLayer { this.alpha = alpha }
 }
 
 /** Files handed to the share sheet. Each sits in its own folder so the recipient sees the real file name. */

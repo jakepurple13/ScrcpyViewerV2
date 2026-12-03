@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.mirror.shots.gif
 
+import com.programmersbox.scrcpyviewer.ui.common.shareBusyFade
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
@@ -988,7 +989,7 @@ private fun DoneRow(
                         enabled = !launcher.busy,
                         modifier = Modifier.size(36.dp).then(shareAnchor.modifier),
                     ) {
-                        Icon(Icons.Filled.Share, contentDescription = "Share", Modifier.size(20.dp))
+                        Icon(Icons.Filled.Share, contentDescription = "Share", Modifier.size(20.dp).shareBusyFade(launcher.busy))
                     }
                 }
             }

@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.bugreport
 
+import com.programmersbox.scrcpyviewer.ui.common.shareBusyFade
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.MutableTransitionState
@@ -139,14 +140,7 @@ fun ReportsScreen(
     modifier: Modifier = Modifier,
 ) {
     val reduceMotion = LocalReduceMotion.current
-    val snackbar = LocalSnackbarHostState.current
-    val scope = rememberCoroutineScope()
-    val launcher = rememberShareLauncher(onFailed = { message ->
-        scope.launch {
-            snackbar?.currentSnackbarData?.dismiss()
-            snackbar?.showSnackbar(message)
-        }
-    })
+    val launcher = rememberSnackbarShareLauncher()
     // One Share per row; each row hands its own zip and its own button to the sheet.
     val shareOf: (Path) -> ((ShareAnchorRef) -> Unit)? = { zip ->
         if (launcher.supported) { anchor -> launcher.share(anchor) { file(zip.toString(), "application/zip") } } else null
@@ -335,7 +329,7 @@ private fun FileRow(
                         modifier = Modifier.size(36.dp).then(anchor.modifier),
                         enabled = !shareBusy,
                     ) {
-                        Icon(Icons.Outlined.Share, contentDescription = "Share", Modifier.size(20.dp))
+                        Icon(Icons.Outlined.Share, contentDescription = "Share", Modifier.size(20.dp).shareBusyFade(shareBusy))
                     }
                 }
             }

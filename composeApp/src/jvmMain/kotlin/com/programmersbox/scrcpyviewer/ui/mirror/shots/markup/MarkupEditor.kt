@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.mirror.shots.markup
 
+import com.programmersbox.scrcpyviewer.ui.common.shareBusyFade
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.animateContentSize
@@ -319,9 +320,10 @@ fun MarkupEditorContent(
 
     fun share() {
         if (state.busy || launcher.busy || !currentActive) return
-        state.busy = true
         val marks = doc.marks.toList()
         launcher.share(shareAnchor) {
+            // Locked only once the launcher runs this, so a launcher that ignores the call never leaves the editor stuck.
+            state.busy = true
             try {
                 file(renderMarkedForShare(shot, marks).toString(), "image/png")
             } finally {
@@ -502,7 +504,7 @@ private fun EditorToolbar(
                             enabled = !state.busy && !launcher.busy,
                             modifier = Modifier.size(36.dp).then(shareAnchor.modifier),
                         ) {
-                            Icon(Icons.Filled.Share, contentDescription = "Share", Modifier.size(20.dp))
+                            Icon(Icons.Filled.Share, contentDescription = "Share", Modifier.size(20.dp).shareBusyFade(state.busy || launcher.busy, motion))
                         }
                     }
                 }

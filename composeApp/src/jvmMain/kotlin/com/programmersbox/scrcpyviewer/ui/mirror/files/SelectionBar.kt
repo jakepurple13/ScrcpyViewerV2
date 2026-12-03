@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.mirror.files
 
+import com.programmersbox.scrcpyviewer.ui.common.shareBusyFade
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -188,7 +189,7 @@ private fun Bar(
                                 ),
                                 contentPadding = ButtonDefaults.TextButtonWithIconContentPadding,
                             ) {
-                                Icon(Icons.Filled.Share, contentDescription = null, Modifier.size(16.dp))
+                                Icon(Icons.Filled.Share, contentDescription = null, Modifier.size(16.dp).shareBusyFade(shareBusy, glide))
                                 Spacer(Modifier.size(4.dp))
                                 Text("Share", fontSize = 13.sp)
                             }
@@ -202,7 +203,7 @@ private fun Bar(
                                     disabledContentColor = colors.inverseOnSurface.copy(alpha = 0.38f),
                                 ),
                             ) {
-                                Icon(Icons.Filled.Share, contentDescription = "Share", Modifier.size(18.dp))
+                                Icon(Icons.Filled.Share, contentDescription = "Share", Modifier.size(18.dp).shareBusyFade(shareBusy, glide))
                             }
                         }
                     }

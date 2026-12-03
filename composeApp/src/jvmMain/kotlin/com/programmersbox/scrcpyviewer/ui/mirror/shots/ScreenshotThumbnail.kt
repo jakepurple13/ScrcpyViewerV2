@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.mirror.shots
 
+import com.programmersbox.scrcpyviewer.ui.common.shareBusyFade
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
@@ -398,7 +399,7 @@ private fun ThumbnailCard(
                                     }
                                 },
                             ) {
-                                Icon(Icons.Filled.Share, contentDescription = "Share", Modifier.size(20.dp))
+                                Icon(Icons.Filled.Share, contentDescription = "Share", Modifier.size(20.dp).shareBusyFade(launcher.busy))
                             }
                         }
                         Tip("Show in folder") {
@@ -439,7 +440,7 @@ private fun ThumbnailCard(
                                 }
                             },
                         ) {
-                            Icon(Icons.Filled.Share, contentDescription = "Share", Modifier.size(20.dp))
+                            Icon(Icons.Filled.Share, contentDescription = "Share", Modifier.size(20.dp).shareBusyFade(launcher.busy))
                         }
                     }
                     Tip("Edit") {
