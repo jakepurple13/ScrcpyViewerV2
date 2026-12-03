@@ -8,7 +8,6 @@ import android.content.Context
 import android.content.Intent
 import com.programmersbox.scrcpyviewer.capture.CaptureState
 import com.programmersbox.scrcpyviewer.capture.CaptureVpnService
-import com.programmersbox.scrcpyviewer.capture.MainActivity
 
 const val CAPTURE_NOTIFICATION_ID = 1
 private const val CHANNEL_ID = "capture"
@@ -25,7 +24,8 @@ fun captureNotification(context: Context, state: CaptureState): Notification {
     val text = statusText(state, CertState.Missing, label = { appLabel(context, it) })
     val title = notificationTitle(state, text)
     val open = PendingIntent.getActivity(
-        context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
+        // The app's launcher activity: this library serves both the phone and the Wear app.
+        context, 0, context.packageManager.getLaunchIntentForPackage(context.packageName) ?: Intent(), PendingIntent.FLAG_IMMUTABLE,
     )
     val stop = PendingIntent.getService(
         context, 1, stopIntent(context), PendingIntent.FLAG_IMMUTABLE,

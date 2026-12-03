@@ -56,19 +56,6 @@ android {
         targetSdk = 36
         versionCode = appVersionCode
         versionName = appVersion
-
-        // libhevtunnel.so (src/main/cpp/README.md) is built for arm64 phones and x86_64 emulators only (arm64
-        // emulator images run the arm64 build). This filters the native build, not the APK: 32-bit devices still
-        // install the companion and keep the per-app capture, and HevTunnel.available is false there.
-        externalNativeBuild {
-            ndkBuild { abiFilters("arm64-v8a", "x86_64") }
-        }
-    }
-
-    // The NDK hev-socks5-tunnel builds with (CI needs it installed: sdkmanager "ndk;<this version>").
-    ndkVersion = "29.0.13113456"
-    externalNativeBuild {
-        ndkBuild { path = file("src/main/cpp/Android.mk") }
     }
 
     // Release signing comes from CI secrets: COMPANION_KEYSTORE (base64 of the .jks), COMPANION_KEYSTORE_PASSWORD,
@@ -105,10 +92,8 @@ dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation("androidx.compose.material3:material3")
     implementation(libs.androidx.activity.compose)
-    implementation(project(":capture-protocol"))
+    implementation(project(":companion-core"))
     implementation(libs.kotlinx.coroutines.core)
-    // For SerializationException from readControl on a malformed line.
-    implementation(libs.kotlinx.serialization.json)
     testImplementation(libs.kotlin.test)
     testImplementation(libs.kotlin.test.junit)
 }

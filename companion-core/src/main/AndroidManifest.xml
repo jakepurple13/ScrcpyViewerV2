@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Any TCP socket needs it, even loopback-only ones like the relay. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- getPackagesForUid hides other apps without it; the watched app can be any package (installed by adb, not Play). -->
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
+    <!-- activeNetwork / getLinkProperties, for the Private DNS mode in Status. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <application>
+        <!-- Exported as VpnService requires; only the system holds BIND_VPN_SERVICE. -->
+        <service
+            android:name="com.programmersbox.scrcpyviewer.capture.CaptureVpnService"
+            android:exported="true"
+            android:foregroundServiceType="specialUse"
+            android:permission="android.permission.BIND_VPN_SERVICE">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="VPN that sends the chosen apps' network traffic to Scrcpy Vwr on the connected computer for debugging" />
+        </service>
+    </application>
+</manifest>
