@@ -493,7 +493,9 @@ fun MirrorWindow(
         control = control,
     )
     val arrangeStrip = rememberArrangeStrip(serial, arranger, controller.open, reduceMotion)
-    val agentStrip = rememberAgentStrip(quickActions.network, reduceMotion)
+    // The chip's Stop is the window's own stop: AgentRecordings sees the recording end and clears the chip.
+    val stopAgentRecording = remember(session) { { if (session.recording.value != null) session.stopRecording() } }
+    val agentStrip = rememberAgentStrip(quickActions.network, reduceMotion, stopAgentRecording)
     val followRings = remember(session) { ClickIndicator(mapper::displayedRect) }
     FollowedTouchRings(serial, following, followRings, mapper::toView)
 

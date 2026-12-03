@@ -105,7 +105,8 @@ internal object NoTitleBarScope : AppTitleBarScope {
  * With [follow]: the "Following" chip after the model while this window follows, and the "Send input to…" button
  * before the copy button while other mirror windows are open (never on a follower). With [arrange] (two or more mirror
  * windows open): the Arrange button before the copy button, in the ⋮ menu when narrow. With [agent]: the agent chip
- * before the zoom controls while an AI agent uses the phone (its name from 520 dp up, else only its dot). Which parts show is [stripRoom];
+ * before the zoom controls while an AI agent uses the phone (its name from 520 dp up, else only its dot; an agent's
+ * recording adds its red dot and timer). Which parts show is [stripRoom];
  * every part that comes or goes expands or shrinks with a fade ([stripEnter], [stripExit]), so starting or stopping
  * following, opening a second window or resizing never changes the bar in one frame.
  */
@@ -136,7 +137,9 @@ internal fun AppTitleBarScope.TopStrip(
         val w = maxWidth
         val agentCompact = w < AGENT_COMPACT_BELOW
         val agentShown = agent != null && agent.agents.isNotEmpty()
-        val agentWidth = rememberAgentChipWidth((agent ?: lastAgent[0])?.agents.orEmpty(), agentCompact)
+        val agentWidth = rememberAgentChipWidth(
+            (agent ?: lastAgent[0])?.agents.orEmpty(), agentCompact, recording = agentShown && agent.recording != null,
+        )
         val room = stripRoom(
             w, STRIP_MINS, state.details.isNotEmpty(), follow, chip, arrange = arrange != null,
             agent = if (agentShown) agentWidth + STRIP_GAP else 0.dp,

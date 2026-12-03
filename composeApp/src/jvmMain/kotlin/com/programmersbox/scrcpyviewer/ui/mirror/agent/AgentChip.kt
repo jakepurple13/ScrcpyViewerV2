@@ -8,6 +8,15 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.runtime.State
+import androidx.compose.ui.draw.alpha
+import com.programmersbox.scrcpyviewer.agent.AgentRecordingNote
+import com.programmersbox.scrcpyviewer.ui.bugreport.rememberTickingNow
+import com.programmersbox.scrcpyviewer.ui.bugreport.tabular
+import java.util.Locale
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
@@ -93,6 +102,10 @@ data class AgentStrip(
     val agents: List<AgentPresence>,
     val reduceMotion: Boolean,
     val onTakeBack: (tool: String) -> Unit,
+    /** The screen recording an agent runs in this window; the chip shows a red dot and its timer. */
+    val recording: AgentRecordingNote? = null,
+    /** The popover's Stop: stops the window's recording. */
+    val onStopRecording: () -> Unit = {},
 )
 
 /** The strip width under which the chip is its dot only. */
@@ -104,6 +117,10 @@ val AGENT_CHIP_COMPACT = 28.dp
 private val DOT = 8.dp
 private val CHIP_PADDING = 10.dp
 private val CHIP_DOT_GAP = 6.dp
+/** Between the agent's name and the recording's red dot. */
+private val REC_GAP = 10.dp
+/** The timer's widest text: recordings stop by themselves at 30 minutes, and the digits are tabular. */
+private const val TIMER_TEMPLATE = "00:00"
 private val POPOVER_WIDTH = 280.dp
 private const val POPOVER_SCALE = 0.85f
 private const val FADE_MILLIS = 150
@@ -116,24 +133,48 @@ fun agentChipText(agents: List<AgentPresence>): String =
 fun agentChipDescription(agents: List<AgentPresence>): String =
     if (agents.size == 1) "${agents[0].label} is using this phone" else "${agents.size} agents are using this phone"
 
-/** The chip's width (dot, name and padding) for [agents]; [compact] is the dot alone. Measured once per text. */
+/** A recording's elapsed time as `mm:ss` ("01:05"); negative counts as 0. */
+fun agentRecordingLabel(elapsedMillis: Long): String {
+    val total = elapsedMillis.coerceAtLeast(0L) / 1000
+    // Locale.ROOT: always ASCII digits.
+    return String.format(Locale.ROOT, "%02d:%02d", total / 60, total % 60)
+}
+
+/** The timer's style: tabular digits, so a tick never jitters the chip. */
 @Composable
-fun rememberAgentChipWidth(agents: List<AgentPresence>, compact: Boolean): Dp {
+private fun timerStyle() = MaterialTheme.typography.labelMedium.tabular()
+
+/**
+ * The chip's width (dot, name and padding) for [agents]; [compact] is the dot alone. With [recording] (not compact)
+ * it adds the red dot and the timer. Measured once per text.
+ */
+@Composable
+fun rememberAgentChipWidth(agents: List<AgentPresence>, compact: Boolean, recording: Boolean = false): Dp {
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val style = MaterialTheme.typography.labelMedium
+    val timer = timerStyle()
     val text = if (agents.isEmpty()) "" else agentChipText(agents)
     val full = remember(text, style, density) {
         val w = with(density) { measurer.measure(text, style, maxLines = 1, softWrap = false).size.width.toDp() }
         CHIP_PADDING * 2 + DOT + CHIP_DOT_GAP + w
     }
-    return if (compact) AGENT_CHIP_COMPACT else full
+    val rec = remember(timer, density) {
+        val w = with(density) { measurer.measure(TIMER_TEMPLATE, timer, maxLines = 1, softWrap = false).size.width.toDp() }
+        REC_GAP + DOT + CHIP_DOT_GAP + w
+    }
+    return when {
+        compact -> AGENT_CHIP_COMPACT
+        recording -> full + rec
+        else -> full
+    }
 }
 
 /**
- * The title bar chip while an AI agent uses this phone: a dot and the agent's name (only the dot when [compact]). A
- * click opens the popover with each agent's last action and Take back. The caller animates it in and out with the
- * strip's expand + fade; this holds the popover.
+ * The title bar chip while an AI agent uses this phone: a dot and the agent's name (only the dot when [compact]). While
+ * an agent records the screen it adds a red dot and the timer; compact, its dot turns red. A click opens the popover
+ * with each agent's last action, the recording row with Stop, and Take back. The caller animates it in and out with
+ * the strip's expand + fade; this holds the popover.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -145,13 +186,33 @@ internal fun AgentChip(strip: AgentStrip, compact: Boolean, modifier: Modifier =
     val description = agentChipDescription(agents)
     // The width glides with layoutSpring when the label changes or the chip flips between name and dot at 520 dp (a
     // discrete switch); a window drag never changes the target. Under reduce motion it snaps.
-    val target = rememberAgentChipWidth(agents, compact)
+    val note = strip.recording
+    // The recording last shown, so the red dot and the timer stay while the chip narrows them away. A plain holder.
+    val lastNote = remember { arrayOfNulls<AgentRecordingNote>(1) }
+    if (note != null) lastNote[0] = note
+    val target = rememberAgentChipWidth(agents, compact, recording = note != null)
+    val plain = rememberAgentChipWidth(agents, compact)
     val width by layoutDp(target, glide = !strip.reduceMotion)
     val textShown = !compact || width > AGENT_CHIP_COMPACT + 1.dp
+    val recShown = textShown && (note != null || width > plain + 1.dp)
+    // The red dot and the timer fade in as the chip widens to them (under reduced motion the width snaps: only this).
+    val recAlpha by animateFloatAsState(
+        if (note != null && !compact) 1f else 0f,
+        tween(FADE_MILLIS, easing = LinearEasing),
+        label = "agentChipRecording",
+    )
+    val shownNote = note ?: lastNote[0]
+    val now = rememberTickingNow(note != null, note?.startedAtMillis ?: 0L)
     val fill by animateColorAsState(
         if (compact) Color.Transparent else colors.primaryContainer,
         tween(FADE_MILLIS, easing = LinearEasing),
         label = "agentChipFill",
+    )
+    // Compact, the agent's dot turns red while it records.
+    val dotColor by animateColorAsState(
+        if (compact && note != null) colors.error else colors.primary,
+        tween(FADE_MILLIS, easing = LinearEasing),
+        label = "agentChipDot",
     )
     Box(modifier) {
         TooltipArea(tooltip = {
@@ -174,7 +235,7 @@ internal fun AgentChip(strip: AgentStrip, compact: Boolean, modifier: Modifier =
                     .padding(start = CHIP_PADDING),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                AgentDot(pulse = !strip.reduceMotion)
+                AgentDot(pulse = !strip.reduceMotion, color = dotColor)
                 if (textShown) {
                     Spacer(Modifier.size(CHIP_DOT_GAP))
                     Text(
@@ -186,16 +247,30 @@ internal fun AgentChip(strip: AgentStrip, compact: Boolean, modifier: Modifier =
                         softWrap = false,
                     )
                 }
+                if (recShown && shownNote != null) {
+                    Row(Modifier.alpha(recAlpha), verticalAlignment = Alignment.CenterVertically) {
+                        Spacer(Modifier.size(REC_GAP))
+                        Box(Modifier.size(DOT).background(colors.error, CircleShape))
+                        Spacer(Modifier.size(CHIP_DOT_GAP))
+                        Text(
+                            agentRecordingLabel(now.value - shownNote.startedAtMillis),
+                            Modifier.wrapContentWidth(Alignment.Start, unbounded = true),
+                            style = timerStyle(),
+                            color = colors.onPrimaryContainer,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
             }
         }
-        AgentPopover(open, { open = false }, strip)
+        AgentPopover(open, { open = false }, strip, now)
     }
 }
 
 /** The agent's dot; with [pulse] a ring spreads from it and fades every 2 s (the dot itself never changes). */
 @Composable
-private fun AgentDot(pulse: Boolean = false) {
-    val color = MaterialTheme.colorScheme.primary
+private fun AgentDot(pulse: Boolean = false, color: Color = MaterialTheme.colorScheme.primary) {
     val ring = if (pulse) {
         val t = rememberInfiniteTransition(label = "agentChipPulse")
         t.animateFloat(0f, 1f, infiniteRepeatable(tween(2000), RepeatMode.Restart), label = "agentChipPulseRing")
@@ -230,12 +305,12 @@ private object BelowChipRightAligned : PopupPositionProvider {
 }
 
 /**
- * One block per agent: its dot and "<label> can change this phone" (or "read this phone"), "Last: <last>" and Take
- * back. It scales in from 0.85 with [layoutSpring], from its top-right corner, and fades out; under reduced motion it
+ * One block per agent: its dot and "<label> can change this phone" (or "read this phone"), "Last: <last>", the
+ * recording row ("Recording · mm:ss" and Stop) for the agent that records, and Take back. It scales in from 0.85 with [layoutSpring], from its top-right corner, and fades out; under reduced motion it
  * only fades. Esc and a click outside close it.
  */
 @Composable
-private fun AgentPopover(open: Boolean, onDismiss: () -> Unit, strip: AgentStrip) {
+private fun AgentPopover(open: Boolean, onDismiss: () -> Unit, strip: AgentStrip, now: State<Long>) {
     val state = remember { MutableTransitionState(false) }
     state.targetState = open
     if (!state.currentState && !state.targetState) return
@@ -272,7 +347,12 @@ private fun AgentPopover(open: Boolean, onDismiss: () -> Unit, strip: AgentStrip
                 shadowElevation = 6.dp,
             ) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    (shown[0] ?: emptyList()).forEach { agent -> AgentBlock(agent, reduce) { strip.onTakeBack(agent.tool) } }
+                    (shown[0] ?: emptyList()).forEach { agent ->
+                        AgentBlock(
+                            agent, reduce, strip.recording?.takeIf { it.tool == agent.tool }, now,
+                            onStopRecording = strip.onStopRecording,
+                        ) { strip.onTakeBack(agent.tool) }
+                    }
                 }
             }
         }
@@ -280,7 +360,14 @@ private fun AgentPopover(open: Boolean, onDismiss: () -> Unit, strip: AgentStrip
 }
 
 @Composable
-private fun AgentBlock(agent: AgentPresence, reduce: Boolean, onTakeBack: () -> Unit) {
+private fun AgentBlock(
+    agent: AgentPresence,
+    reduce: Boolean,
+    recording: AgentRecordingNote?,
+    now: State<Long>,
+    onStopRecording: () -> Unit,
+    onTakeBack: () -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -309,7 +396,39 @@ private fun AgentBlock(agent: AgentPresence, reduce: Boolean, onTakeBack: () -> 
                 )
             }
         }
+        RecordingRow(recording, now, reduce, onStopRecording)
         TextButton(onClick = onTakeBack) { Text("Take back") }
+    }
+}
+
+/**
+ * "Recording · mm:ss" and Stop while [recording] runs. It opens and closes with [layoutSpring] and a fade; under
+ * reduced motion it only fades.
+ */
+@Composable
+private fun RecordingRow(recording: AgentRecordingNote?, now: State<Long>, reduce: Boolean, onStop: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    // The recording last shown, kept while the row closes. A plain holder.
+    val last = remember { arrayOfNulls<AgentRecordingNote>(1) }
+    if (recording != null) last[0] = recording
+    val fade = tween<Float>(FADE_MILLIS, easing = LinearEasing)
+    AnimatedVisibility(
+        recording != null,
+        enter = if (reduce) fadeIn(fade) else expandVertically(layoutSpring()) + fadeIn(fade),
+        exit = if (reduce) fadeOut(fade) else shrinkVertically(layoutSpring()) + fadeOut(fade),
+    ) {
+        val note = last[0] ?: return@AnimatedVisibility
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.size(DOT).background(colors.error, CircleShape))
+            Text(
+                "Recording · " + agentRecordingLabel(now.value - note.startedAtMillis),
+                Modifier.weight(1f),
+                style = MaterialTheme.typography.bodySmall.tabular(),
+                maxLines = 1,
+                softWrap = false,
+            )
+            TextButton(onClick = onStop) { Text("Stop") }
+        }
     }
 }
 
@@ -324,18 +443,20 @@ fun agentPresences(
     watching: Collection<String>,
     holdingAll: List<String>,
     last: Map<String, String>,
+    recording: String? = null,
 ): List<AgentPresence> {
     val canChange = (granted + watching + holdingAll).toSet()
-    return (granted + recent + watching + holdingAll).distinct()
+    return (granted + recent + listOfNotNull(recording) + watching + holdingAll).distinct()
         .map { AgentPresence(it, AgentLabels.label(it), last[it], granted = it in canChange) }
 }
 
 /**
  * The agent chip's state for the window of [network]: every tool holding a grant, watching apps or holding All apps,
- * or that called a tool in the last minute ([agentPresences]); null with none, or with no controller.
+ * recording the screen, or that called a tool in the last minute ([agentPresences]); null with none, or with no
+ * controller. [onStopRecording] is the window's own stop-recording action.
  */
 @Composable
-fun rememberAgentStrip(network: NetworkController?, reduceMotion: Boolean): AgentStrip? {
+fun rememberAgentStrip(network: NetworkController?, reduceMotion: Boolean, onStopRecording: () -> Unit = {}): AgentStrip? {
     val scope = rememberCoroutineScope()
     val onTakeBack = remember(network) { { tool: String -> network?.let { scope.launch { it.takeBackAgent(tool) } }; Unit } }
     if (network == null) return null
@@ -346,7 +467,8 @@ fun rememberAgentStrip(network: NetworkController?, reduceMotion: Boolean): Agen
         watching = apps.filterValues { it.isNotEmpty() }.keys,
         holdingAll = network.agentsHoldingAll,
         last = network.agentLast,
+        recording = network.agentRecording?.tool,
     )
     if (agents.isEmpty()) return null
-    return AgentStrip(agents, reduceMotion, onTakeBack)
+    return AgentStrip(agents, reduceMotion, onTakeBack, network.agentRecording, onStopRecording)
 }
