@@ -103,7 +103,7 @@ internal fun OverviewTab(load: FactsLoad<OverviewFacts>, modifier: Modifier, onJ
         val flips = remember { LayoutFlips() }
         val reduce = LocalReduceMotion.current
         LookaheadScope {
-            val glide = Modifier.glideOnFlip(this, flips, enabled = !reduce)
+            // One glideOnFlip per element: each keeps its own size and place while it glides.
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(WhatStandsOutTitle, style = MaterialTheme.typography.titleMedium)
                 val cards = overview.standOuts
@@ -114,9 +114,9 @@ internal fun OverviewTab(load: FactsLoad<OverviewFacts>, modifier: Modifier, onJ
                         StandOutCard(cards[i], m, onJump)
                     }
                 }
-                overview.startup?.let { PhaseBar(it, glide.padding(top = 8.dp)) }
-                Text(DataSourcesTitle, glide.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium)
-                SourceChips(overview.sources, glide)
+                overview.startup?.let { PhaseBar(it, Modifier.glideOnFlip(this@LookaheadScope, flips, enabled = !reduce).padding(top = 8.dp)) }
+                Text(DataSourcesTitle, Modifier.glideOnFlip(this@LookaheadScope, flips, enabled = !reduce).padding(top = 8.dp), style = MaterialTheme.typography.titleMedium)
+                SourceChips(overview.sources, Modifier.glideOnFlip(this@LookaheadScope, flips, enabled = !reduce))
             }
         }
     }

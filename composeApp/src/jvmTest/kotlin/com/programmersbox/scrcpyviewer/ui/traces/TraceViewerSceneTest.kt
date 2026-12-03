@@ -121,6 +121,7 @@ class TraceViewerSceneTest {
         reduce: Boolean = true,
         calls: Calls = Calls(),
         newWindow: Boolean = true,
+        boxWidth: androidx.compose.runtime.MutableState<Int>? = null,
         block: SceneDriver.() -> Unit,
     ) = onEdt {
         val info = object : WindowInfo {
@@ -131,7 +132,7 @@ class TraceViewerSceneTest {
             ScrcpyViewerTheme(ThemeMode.Light) {
                 CompositionLocalProvider(LocalReduceMotion provides reduce, LocalWindowInfo provides info) {
                     Surface {
-                        Box(Modifier.width(width.dp).height(height.dp)) {
+                        Box(Modifier.width((boxWidth?.value ?: width).dp).height(height.dp)) {
                             TraceViewer(
                                 handle = handle, header = header, tool = tool,
                                 onOpenInPerfetto = { calls.log += "perfetto" }, perfetto = PerfettoOpen.Idle(),
@@ -375,6 +376,28 @@ class TraceViewerSceneTest {
         scene(1000) {
             assertTrue(text(OpenInPerfettoText).isNotEmpty(), "label at 1000")
             assertTrue(text(OpenInNewWindowText).isNotEmpty(), "label at 1000")
+        }
+    }
+
+    /** The cards go to one column: the parts under them glide down, each at its own size (not a shared glide's). */
+    @Test
+    fun overviewFlipGlidesEachPartAtItsOwnSize() {
+        val box = androidx.compose.runtime.mutableStateOf(1000)
+        scene(1000, reduce = false, boxWidth = box) {
+            frames(30)
+            fun heading() = text(DataSourcesTitle).single().bounds()
+            val before = heading()
+            box.value = 360
+            val tops = mutableListOf<Float>()
+            repeat(90) {
+                frame()
+                val b = heading()
+                assertEquals(before.height, b.height, 0.5f, "the heading keeps its own height mid-glide")
+                tops += b.top
+            }
+            val after = tops.last()
+            assertTrue(after > before.top + 50f, "one column pushes the heading down: ${before.top} -> $after")
+            assertTrue(tops.any { it > before.top + 0.5f && it < after - 0.5f }, "glides between: $tops")
         }
     }
 
