@@ -1041,7 +1041,7 @@ fun rememberQuickActions(
                     serial = serial,
                     installer = CompanionInstaller(
                         adb, runner, serial, tools.companionApkOrNull ?: java.nio.file.Path.of("scrcpy-vwr-capture.apk"),
-                        BuildInfo.COMPANION_VERSION_CODE.toInt(), setup,
+                        BuildInfo.COMPANION_VERSION_CODE.toInt(), setup, wearApk = tools.companionWearApkOrNull,
                     ),
                     setup = setup,
                     sessionFactory = { sink -> CaptureSession(

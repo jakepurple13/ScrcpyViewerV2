@@ -116,7 +116,8 @@ class CompanionInstallerTest {
         val log = CommandLog()
         val result = installer(1, log) { ProcessResult(0, "Performing Streamed Install\nSuccess\n", "") }.install()
         assertEquals(InstallResult.Ok, result)
-        assertEquals(listOf("adb -s R5CX install -r $apk"), log.lines)
+        // It asks for the device's features first, to pick the edition (a phone here).
+        assertEquals(listOf("shell: pm list features", "adb -s R5CX install -r $apk"), log.lines)
     }
 
     @Test
