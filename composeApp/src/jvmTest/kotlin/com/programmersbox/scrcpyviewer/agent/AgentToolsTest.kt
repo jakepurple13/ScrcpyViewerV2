@@ -224,7 +224,31 @@ class AgentToolsTest {
         settings = settings.withSwitch(AgentSwitch.CaptureControl, false)
         openWindow()
         val client = connect(startServer(), "claude-code")
+        onUi { controller.agentApps.value }.let { assertTrue(it.isEmpty()) }
+        // Hold an app while the switch is on, then turn it off: stop still lets go of it.
+        settings = settings.copy(changeMode = ChangeMode.Allow).withSwitch(AgentSwitch.CaptureControl, true)
+        client.call("start_capture", "serial" to "serial", "apps" to listOf("com.a")).ok()
+        assertEquals(setOf("com.a"), onUi { controller.agentApps.value["claude-code"] })
+        settings = settings.withSwitch(AgentSwitch.CaptureControl, false)
         client.call("stop_capture", "serial" to "serial").ok()
+        assertTrue(onUi { controller.agentApps.value["claude-code"].orEmpty().isEmpty() })
+    }
+
+    @Test
+    fun setAppsOnlyDroppingAppsWorksWithStartStopAndPickAppsOff(): Unit = runBlocking {
+        settings = settings.copy(changeMode = ChangeMode.Allow).withSwitch(AgentSwitch.CaptureControl, true)
+        openWindow()
+        val client = connect(startServer(), "claude-code")
+        client.call("set_apps", "serial" to "serial", "apps" to listOf("com.a", "com.b")).ok()
+        settings = settings.withSwitch(AgentSwitch.CaptureControl, false)
+        client.call("set_apps", "serial" to "serial", "apps" to listOf("com.a")).ok()
+        assertEquals(setOf("com.a"), onUi { controller.agentApps.value["claude-code"] })
+        // Adding is refused with the switch copy.
+        assertEquals(
+            AgentToolsImpl.switchOff(AgentSwitch.CaptureControl),
+            client.call("set_apps", "serial" to "serial", "apps" to listOf("com.a", "com.b")).error(),
+        )
+        assertEquals(setOf("com.a"), onUi { controller.agentApps.value["claude-code"] })
     }
 
     @Test
