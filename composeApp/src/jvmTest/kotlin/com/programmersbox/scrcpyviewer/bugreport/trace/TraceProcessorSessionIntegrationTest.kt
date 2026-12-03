@@ -71,6 +71,31 @@ class TraceProcessorSessionIntegrationTest {
     }
 
     @Test
+    fun aTakenPortMovesToANewOneInsteadOfQueryingTheOtherTrace() {
+        assumeTrue("no -PtraceProcessor", binary != null)
+        fun jsonTrace(name: String) = dir.resolve("$name.json").apply {
+            writeText("""{"traceEvents":[{"name":"$name","ph":"X","ts":0,"dur":10,"pid":1,"tid":1}]}""")
+        }
+        val first = jsonTrace("first")
+        val second = jsonTrace("second")
+        runBlocking {
+            TraceProcessorSession.start(binary!!, first).use { a ->
+                val ports = ArrayDeque(listOf(a.port, freeLoopbackPort()))
+                TraceProcessorSession.start(
+                    command = { port -> serverCommand(binary, second, port) },
+                    traceName = second.toString(),
+                    onProgress = {},
+                    pickPort = { ports.removeFirst() },
+                ).use { b ->
+                    assertTrue(ports.isEmpty(), "didn't retry on a new port")
+                    assertEquals("second", b.query("SELECT name FROM slice").rows.single().single())
+                    assertEquals("first", a.query("SELECT name FROM slice").rows.single().single())
+                }
+            }
+        }
+    }
+
+    @Test
     fun unparseableTraceFailsToStart() {
         assumeTrue("no -PtraceProcessor", binary != null)
         val trace = dir.resolve("garbage.pftrace").apply { writeText("this is not a trace\n".repeat(100)) }

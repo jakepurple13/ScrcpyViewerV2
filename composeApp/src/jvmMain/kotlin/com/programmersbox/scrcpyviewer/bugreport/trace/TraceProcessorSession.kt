@@ -13,15 +13,19 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.nio.ByteBuffer
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionStage
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Flow
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import kotlin.concurrent.thread
 import kotlin.io.path.isRegularFile
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 import kotlin.time.toJavaDuration
 
@@ -30,6 +34,9 @@ class TraceProcessorStartException(message: String, cause: Throwable? = null) : 
 
 /** The Open in Perfetto UI handoff ([com.programmersbox.scrcpyviewer.bugreport.PerfettoUiServer]) owns this port. */
 private const val PERFETTO_UI_PORT = 9001
+
+/** Ports tried before giving up when another program takes the chosen port first. */
+private const val PORT_ATTEMPTS = 3
 
 /**
  * One trace_processor_shell process serving one trace over HTTP on 127.0.0.1 and a free port (never
@@ -44,6 +51,8 @@ class TraceProcessorSession private constructor(
     private val process: Process,
     private val baseUri: URI,
     private val stderr: StderrTail,
+    private val traceName: String,
+    private val maxBodyBytes: Long,
 ) : AutoCloseable {
     /** The processor's version, such as "v59.1", once the trace has loaded. */
     var version: String? = null
@@ -53,25 +62,28 @@ class TraceProcessorSession private constructor(
     private var closed = false
 
     internal val pid: Long get() = process.pid()
+    internal val port: Int get() = baseUri.port
 
     /**
-     * Runs [sql] and returns all its rows. A SQL error throws [QueryException]; a processor that stopped throws
-     * [IOException] with its stderr tail. Cancelling the coroutine aborts the HTTP exchange; the processor still
-     * finishes the statement it was running.
+     * Runs [sql] and returns all its rows. Throws [QueryException] on a SQL error, on a result over 64 MB or
+     * [MAX_QUERY_ROWS] rows (window and aggregate in SQL instead), and when the processor has stopped (with its stderr
+     * tail). Cancelling the coroutine aborts the HTTP exchange; the processor still finishes the statement it was
+     * running.
      */
     suspend fun query(sql: String): QueryRows {
         check(!closed) { "trace processor session is closed" }
+        stoppedMessage()?.let { throw QueryException(it) }
         val request = HttpRequest.newBuilder(baseUri.resolve("/query"))
             .header("Content-Type", "application/x-protobuf")
             .POST(HttpRequest.BodyPublishers.ofByteArray(QueryArgs(sql_query = sql).encode()))
             .build()
         val response = try {
-            http.sendAsync(request, HttpResponse.BodyHandlers.ofByteArray()).await()
+            http.sendAsync(request) { CappedBody(maxBodyBytes) }.await()
         } catch (e: IOException) {
-            throw stoppedError() ?: e
+            throw stoppedMessage()?.let(::QueryException) ?: e
         }
         if (response.statusCode() != 200) throw IOException("trace processor answered HTTP ${response.statusCode()}")
-        return withContext(Dispatchers.Default) { decodeQueryResult(sequenceOf(response.body())) }
+        return withContext(Dispatchers.Default) { decodeQueryResult(response.body()) }
     }
 
     /** Kills the process and its descendants: a polite stop first, then a forced one after at most 3 seconds. Blocks. */
@@ -84,16 +96,23 @@ class TraceProcessorSession private constructor(
         killTrees(listOf(process))
     }
 
-    /** Polls `/status` until it names a loaded trace. The shell loads the trace before it starts listening. */
-    private suspend fun awaitLoaded(timeout: Duration) {
-        val deadline = TimeSource.Monotonic.markNow() + timeout
+    /**
+     * Polls `/status` until this process is listening and serves our trace. Returns false when the port turned out to
+     * be taken: the shell logged a failed bind (it keeps running then), or another server answers on it.
+     */
+    private suspend fun awaitLoaded(deadline: TimeMark, timeout: Duration): Boolean {
         while (true) {
-            stoppedError()?.let { throw TraceProcessorStartException(it.message.orEmpty(), it) }
+            stoppedMessage()?.let { throw TraceProcessorStartException(it) }
+            if (stderr.listen == ListenState.BindFailed) return false
             val status = status()
-            if (status != null && !status.loaded_trace_name.isNullOrEmpty()) {
-                version = status.human_readable_version ?: status.version_code
-                stderr.loaded()
-                return
+            if (status != null) {
+                // The shell only listens once the trace is loaded, so an answer without our trace isn't from it.
+                if (!servesOurTrace(status.loaded_trace_name)) return false
+                if (stderr.listen == ListenState.Listening) {
+                    version = status.human_readable_version ?: status.version_code
+                    stderr.loaded()
+                    return true
+                }
             }
             if (deadline.hasPassedNow()) {
                 throw TraceProcessorStartException("trace processor didn't load the trace within $timeout${stderr.describe()}")
@@ -101,6 +120,10 @@ class TraceProcessorSession private constructor(
             delay(100)
         }
     }
+
+    /** v59.1 reports the trace as the path it was given plus its size: "/path/trace.pftrace (12 MB)". */
+    private fun servesOurTrace(name: String?): Boolean =
+        name != null && (name == traceName || name.startsWith("$traceName ("))
 
     private suspend fun status(): StatusResult? {
         val request = HttpRequest.newBuilder(baseUri.resolve("/status")).timeout(STATUS_TIMEOUT).GET().build()
@@ -112,10 +135,11 @@ class TraceProcessorSession private constructor(
         }
     }
 
-    private fun stoppedError(): IOException? {
+    /** Exit code and stderr tail when the process has stopped, else null. */
+    private suspend fun stoppedMessage(): String? {
         if (process.isAlive) return null
-        stderr.awaitEnd()
-        return IOException("trace processor stopped (exit code ${process.exitValue()})${stderr.describe()}")
+        withContext(Dispatchers.IO) { stderr.awaitEnd() }
+        return "trace processor stopped (exit code ${process.exitValue()})${stderr.describe()}"
     }
 
     companion object {
@@ -137,39 +161,64 @@ class TraceProcessorSession private constructor(
         /**
          * Starts trace_processor_shell [binary] on [trace] and waits until it has loaded the trace (60 s at most).
          * [onProgress] gets the processor's stderr lines while it loads, on a background thread. Throws
-         * [TraceProcessorStartException] when the binary is missing, the process exits, or the trace doesn't load
-         * in time; the process is killed first.
+         * [TraceProcessorStartException] when the binary is missing, the process exits, no free port is found in
+         * [PORT_ATTEMPTS] tries, or the trace doesn't load in time; the process is killed first.
          */
         suspend fun start(binary: Path, trace: Path, onProgress: (String) -> Unit = {}): TraceProcessorSession {
             // The tool manager only checks the file when the app starts; it may have been deleted since.
             if (!binary.isRegularFile()) throw TraceProcessorStartException("trace processor is missing: $binary")
             if (!trace.isRegularFile()) throw TraceProcessorStartException("trace file is missing: $trace")
-            return start({ port -> serverCommand(binary, trace, port) }, onProgress)
+            return start({ port -> serverCommand(binary, trace, port) }, trace.toString(), onProgress)
         }
 
+        /** [traceName] is the trace argument exactly as [command] passes it; `/status` must name it. */
         internal suspend fun start(
             command: (port: Int) -> List<String>,
+            traceName: String,
             onProgress: (String) -> Unit,
             readyTimeout: Duration = 60.seconds,
             pickPort: () -> Int = { freeLoopbackPort() },
+            maxBodyBytes: Long = MAX_QUERY_BYTES,
         ): TraceProcessorSession = withContext(Dispatchers.IO) {
             shutdownHook
-            val port = pickPort()
+            val deadline = TimeSource.Monotonic.markNow() + readyTimeout
+            var lastTail = ""
+            repeat(PORT_ATTEMPTS) {
+                val port = pickPort()
+                val session = launch(command(port), port, traceName, onProgress, maxBodyBytes)
+                val ready = try {
+                    session.awaitLoaded(deadline, readyTimeout)
+                } catch (t: Throwable) {
+                    session.close()
+                    throw t
+                }
+                if (ready) return@withContext session
+                lastTail = session.stderr.describe()
+                session.close()
+            }
+            throw TraceProcessorStartException("trace processor couldn't get a free port in $PORT_ATTEMPTS tries$lastTail")
+        }
+
+        private fun launch(
+            command: List<String>,
+            port: Int,
+            traceName: String,
+            onProgress: (String) -> Unit,
+            maxBodyBytes: Long,
+        ): TraceProcessorSession {
             val process = try {
-                ProcessBuilder(command(port)).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
+                ProcessBuilder(command).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
             } catch (e: IOException) {
                 throw TraceProcessorStartException("couldn't start the trace processor: ${e.message}", e)
             }
-            val stderr = StderrTail(process, onProgress)
-            val session = TraceProcessorSession(process, URI("http://127.0.0.1:$port"), stderr)
-            live += session
             try {
-                session.awaitLoaded(readyTimeout)
+                val stderr = StderrTail(process, onProgress)
+                return TraceProcessorSession(process, URI("http://127.0.0.1:$port"), stderr, traceName, maxBodyBytes)
+                    .also { live += it }
             } catch (t: Throwable) {
-                session.close()
+                process.destroyForcibly()
                 throw t
             }
-            session
         }
 
         /** Destroys every process and its descendants, waits up to 3 seconds for them to exit, then forces the rest. */
@@ -188,6 +237,51 @@ class TraceProcessorSession private constructor(
     }
 }
 
+/**
+ * Collects a reply body into one array, failing with [QueryException] ([TooLargeMessage]) and cancelling the
+ * download once it passes [max] bytes.
+ */
+private class CappedBody(private val max: Long) : HttpResponse.BodySubscriber<ByteArray> {
+    private val body = CompletableFuture<ByteArray>()
+    private val parts = ArrayList<ByteArray>()
+    private var size = 0L
+    private lateinit var subscription: Flow.Subscription
+
+    override fun getBody(): CompletionStage<ByteArray> = body
+
+    override fun onSubscribe(subscription: Flow.Subscription) {
+        this.subscription = subscription
+        subscription.request(Long.MAX_VALUE)
+    }
+
+    override fun onNext(item: List<ByteBuffer>) {
+        if (body.isDone) return
+        for (buffer in item) {
+            size += buffer.remaining()
+            if (size > max) {
+                subscription.cancel()
+                parts.clear()
+                body.completeExceptionally(QueryException(TooLargeMessage))
+                return
+            }
+            parts += ByteArray(buffer.remaining()).also(buffer::get)
+        }
+    }
+
+    override fun onError(throwable: Throwable) {
+        body.completeExceptionally(throwable)
+    }
+
+    override fun onComplete() {
+        if (body.isDone) return
+        val joined = ByteArray(size.toInt())
+        var at = 0
+        parts.forEach { it.copyInto(joined, at); at += it.size }
+        parts.clear()
+        body.complete(joined)
+    }
+}
+
 /** The command line that serves [trace] on 127.0.0.1:[port] only. */
 internal fun serverCommand(binary: Path, trace: Path, port: Int): List<String> =
     listOf(binary.toString(), "server", "http", "--ip-address", "127.0.0.1", "--port", port.toString(), trace.toString())
@@ -198,58 +292,4 @@ internal fun freeLoopbackPort(
 ): Int {
     repeat(20) { open().let { if (it != PERFETTO_UI_PORT) return it } }
     throw IOException("no free loopback port")
-}
-
-/**
- * Drains the process's stderr on a daemon thread, keeping its last lines for error messages. Progress output ends
- * lines with `\r` as well as `\n`; both split lines. Lines go to [onProgress] until [loaded].
- */
-private class StderrTail(process: Process, onProgress: (String) -> Unit) {
-    private val lines = ArrayDeque<String>()
-
-    @Volatile
-    private var reporting = true
-
-    private val reader = thread(isDaemon = true, name = "trace-processor-stderr") {
-        val line = StringBuilder()
-        fun flush() {
-            val text = line.toString().trim()
-            line.clear()
-            if (text.isEmpty()) return
-            synchronized(lines) {
-                lines.addLast(text)
-                if (lines.size > TAIL_LINES) lines.removeFirst()
-            }
-            if (reporting) runCatching { onProgress(text) }
-        }
-        try {
-            process.errorStream.bufferedReader().use { reader ->
-                while (true) {
-                    val c = reader.read()
-                    if (c == -1) break
-                    if (c == '\n'.code || c == '\r'.code) flush() else line.append(c.toChar())
-                }
-            }
-        } catch (_: IOException) {
-            // The stream closes when the process is killed.
-        }
-        flush()
-    }
-
-    fun loaded() {
-        reporting = false
-    }
-
-    /** Waits briefly for the last stderr output of a process that has exited. */
-    fun awaitEnd() = reader.join(1_000)
-
-    /** ":" and the last stderr lines, one per line, or "" when there were none. */
-    fun describe(): String {
-        val tail = synchronized(lines) { lines.toList() }
-        return if (tail.isEmpty()) "" else ":\n" + tail.joinToString("\n")
-    }
-
-    private companion object {
-        const val TAIL_LINES = 20
-    }
 }

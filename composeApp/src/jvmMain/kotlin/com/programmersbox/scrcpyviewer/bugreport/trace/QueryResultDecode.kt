@@ -2,7 +2,6 @@ package com.programmersbox.scrcpyviewer.bugreport.trace
 
 import perfetto.protos.QueryResult
 import perfetto.protos.QueryResult.CellsBatch.CellType
-import java.io.ByteArrayOutputStream
 import java.io.IOException
 
 /**
@@ -11,8 +10,19 @@ import java.io.IOException
  */
 data class QueryRows(val columns: List<String>, val rows: List<List<Any?>>)
 
-/** The trace processor ran the SQL and reported an error (bad SQL, missing table, …). */
+/**
+ * A query failed: the trace processor reported an error (bad SQL, missing table, …), the result was too large, or the
+ * processor stopped.
+ */
 class QueryException(message: String) : Exception(message)
+
+/** Most rows one query may return. */
+internal const val MAX_QUERY_ROWS = 500_000
+
+/** Most bytes one query's reply may hold. */
+internal const val MAX_QUERY_BYTES = 64L * 1024 * 1024
+
+internal const val TooLargeMessage = "Result too large — narrow the query"
 
 /**
  * Decodes the body of `POST /query`.
@@ -28,14 +38,28 @@ class QueryException(message: String) : Exception(message)
  *
  * Each `CellsBatch` holds whole rows (`query_result_serializer.cc`), and the last one sets `is_last_batch`. A body
  * without it was cut off, and throws [IOException]. A non-empty `error` throws [QueryException].
+ *
+ * Results are held in memory whole: more than [maxRows] rows throws [QueryException] ([TooLargeMessage]). Callers
+ * window and aggregate in SQL instead of reading whole tables.
  */
-internal fun decodeQueryResult(chunks: Sequence<ByteArray>): QueryRows {
-    val body = ByteArrayOutputStream()
-    chunks.forEach(body::write)
-    val result = QueryResult.ADAPTER.decode(body.toByteArray())
+internal fun decodeQueryResult(chunks: Sequence<ByteArray>, maxRows: Int = MAX_QUERY_ROWS): QueryRows {
+    val parts = chunks.toList()
+    val body = parts.singleOrNull() ?: ByteArray(parts.sumOf { it.size }).also { joined ->
+        var at = 0
+        parts.forEach { it.copyInto(joined, at); at += it.size }
+    }
+    return decodeQueryResult(body, maxRows)
+}
+
+/** [decodeQueryResult] for a body already in one array; decodes it in place. */
+internal fun decodeQueryResult(body: ByteArray, maxRows: Int = MAX_QUERY_ROWS): QueryRows {
+    val result = QueryResult.ADAPTER.decode(body)
     result.error?.takeIf { it.isNotEmpty() }?.let { throw QueryException(it) }
     if (result.batch.lastOrNull()?.is_last_batch != true) throw IOException("query result ended before its last batch")
     val columns = result.column_names
+    if (columns.isNotEmpty() && result.batch.sumOf { it.cells.size.toLong() } / columns.size > maxRows) {
+        throw QueryException(TooLargeMessage)
+    }
     val rows = ArrayList<List<Any?>>()
     for (batch in result.batch) {
         if (batch.cells.isEmpty()) continue

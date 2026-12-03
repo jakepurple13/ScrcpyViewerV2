@@ -102,6 +102,17 @@ class QueryResultDecodeTest {
     }
 
     @Test
+    fun moreRowsThanTheCapThrowsTooLarge() {
+        val result = QueryResult(
+            column_names = listOf("ts"),
+            batch = listOf(CellsBatch(cells = List(3) { CellType.CELL_VARINT }, varint_cells = listOf(1L, 2L, 3L), is_last_batch = true)),
+        )
+        assertEquals(3, decodeQueryResult(result.encode(), maxRows = 3).rows.size)
+        val e = assertFailsWith<QueryException> { decodeQueryResult(result.encode(), maxRows = 2) }
+        assertEquals(TooLargeMessage, e.message)
+    }
+
+    @Test
     fun streamWithoutTheLastBatchIsTruncated() {
         val result = QueryResult(
             column_names = listOf("ts"),
