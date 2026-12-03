@@ -1,6 +1,7 @@
 package com.programmersbox.scrcpyviewer.agent
 
 import com.programmersbox.scrcpyviewer.agent.tools.PhoneDeps
+import com.programmersbox.scrcpyviewer.agent.tools.bugReportTools
 import com.programmersbox.scrcpyviewer.agent.tools.logTools
 import com.programmersbox.scrcpyviewer.agent.tools.resolvePhoneSerial
 import com.programmersbox.scrcpyviewer.capture.Kind
@@ -84,6 +85,7 @@ class AgentToolsImpl(
         val reg = Registrar(server, session)
         reg.readTools()
         logTools(reg)
+        bugReportTools(reg)
         reg.controlTools()
         reg.clearAndSaveTools()
     }
@@ -625,6 +627,9 @@ class AgentToolsImpl(
             "save_har" to "saved a HAR",
             "logcat_query" to "read logcat",
             "logcat_wait_for" to "waited for a log line",
+            "bugreport_start" to "started a bug report",
+            "bugreport_status" to "checked a bug report",
+            "bugreport_summary" to "read a bug report",
         )
 
         /** The last line of a tool's description: the switch that governs it. */
@@ -640,6 +645,7 @@ class AgentToolsImpl(
             "export_curl", "export_mosquitto_pub", "start_capture", "stop_capture", "set_apps", "set_mode",
             "clear_capture", "save_har",
             "logcat_query", "logcat_wait_for",
+            "bugreport_start", "bugreport_status", "bugreport_summary",
         )
 
         const val SETTLE_MS = 5_000L

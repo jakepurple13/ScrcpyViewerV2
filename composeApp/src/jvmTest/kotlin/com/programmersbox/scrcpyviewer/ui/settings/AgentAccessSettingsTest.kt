@@ -455,7 +455,7 @@ class AgentAccessSettingsTest {
         assertTrue(shown("Listening on 127.0.0.1:47321 · 2 tools connected"))
         // Overview.
         for (label in listOf(
-            "Tools on", "5 of 6", "Server", "Listening", "AI tools", "2 connected", "When an agent wants to change something",
+            "Tools on", "6 of 7", "Server", "Listening", "AI tools", "2 connected", "When an agent wants to change something",
             "Ask me", "Allow", "Preview the prompt", "Claude Code", "Gemini CLI", "Codex", "Grok CLI", "Add to an AI tool…",
             "Copy settings", "Recent activity", "Disconnect all",
         )) {

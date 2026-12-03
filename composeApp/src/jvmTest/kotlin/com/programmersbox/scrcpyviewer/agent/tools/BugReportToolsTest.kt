@@ -1,0 +1,225 @@
+package com.programmersbox.scrcpyviewer.agent.tools
+
+import com.programmersbox.scrcpyviewer.adb.Device
+import com.programmersbox.scrcpyviewer.adb.DeviceInfo
+import com.programmersbox.scrcpyviewer.adb.DeviceState
+import com.programmersbox.scrcpyviewer.agent.AgentHarness
+import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl
+import com.programmersbox.scrcpyviewer.agent.call
+import com.programmersbox.scrcpyviewer.agent.error
+import com.programmersbox.scrcpyviewer.agent.obj
+import com.programmersbox.scrcpyviewer.agent.ok
+import com.programmersbox.scrcpyviewer.agent.text
+import com.programmersbox.scrcpyviewer.bugreport.BugReportJob
+import com.programmersbox.scrcpyviewer.bugreport.BugReportJobs
+import com.programmersbox.scrcpyviewer.bugreport.BugReportSaveDir
+import com.programmersbox.scrcpyviewer.bugreport.BugReportWindows
+import com.programmersbox.scrcpyviewer.bugreport.FakeBugreportAdb
+import com.programmersbox.scrcpyviewer.bugreport.JobState
+import com.programmersbox.scrcpyviewer.bugreport.ReportOrigin
+import com.programmersbox.scrcpyviewer.bugreport.StartResult
+import com.programmersbox.scrcpyviewer.bugreport.bugReportFixture
+import com.programmersbox.scrcpyviewer.bugreport.writeFixtureZip
+import com.programmersbox.scrcpyviewer.di.AppScope
+import com.programmersbox.scrcpyviewer.state.AppSettings
+import com.programmersbox.scrcpyviewer.ui.bugreport.SAVED_MESSAGE
+import com.programmersbox.scrcpyviewer.ui.bugreport.finishedMessage
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.attribute.FileTime
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class BugReportToolsTest {
+    private var harness: AgentHarness? = null
+    private val root: Path = Files.createTempDirectory("bugreport-tools")
+    private val saveDir: Path = root.resolve("Bug reports").also { Files.createDirectories(it) }
+    private val cache: Path = root.resolve("cache")
+    private val adb = FakeBugreportAdb()
+    private val scope = AppScope()
+    private val jobs = BugReportJobs(adb, scope, BugReportSaveDir(saveDir))
+    private val serial = "R5CX12GDWPZ"
+    private val device = Device(serial, DeviceState.Device, "device", "Galaxy", "a15", 1, false, DeviceInfo("Galaxy A15 5G", "14", 34))
+
+    @AfterTest
+    fun tearDown() {
+        harness?.close()
+        scope.cancel()
+        root.toFile().deleteRecursively()
+    }
+
+    private fun harness(bugReports: BugReportJobs? = jobs) = AgentHarness(
+        PhoneDeps(FakeAgentAdb(), { listOf(device) }, bugReports, { saveDir }, { cache }, { emptyList() }, LogcatBuffers { null }),
+    ).also { harness = it }
+
+    private fun fixtureZip(name: String, modified: Long? = null): Path {
+        val zip = writeFixtureZip(
+            saveDir.resolve(name),
+            "main_entry.txt" to "bugreport-x.txt",
+            "bugreport-x.txt" to bugReportFixture("main-small.txt"),
+        )
+        modified?.let { Files.setLastModifiedTime(zip, FileTime.fromMillis(it)) }
+        return zip
+    }
+
+    @Test
+    fun startIsRefusedWhileOneIsRunning(): Unit = runBlocking {
+        val h = harness()
+        val client = h.connect(h.start(), "claude-code")
+        val first = client.call("bugreport_start", "serial" to serial).ok().text
+        assertTrue("bugreport_status" in first && "minutes" in first, first)
+        val second = client.call("bugreport_start", "serial" to serial).error()
+        assertTrue("already running" in second, second)
+    }
+
+    @Test
+    fun statusMapsACollectingJob(): Unit = runBlocking {
+        val h = harness()
+        val client = h.connect(h.start(), "claude-code")
+        client.call("bugreport_start", "serial" to serial).ok()
+        adb.stream(serial).send("PROGRESS:40/100\n")
+        withTimeout(10_000) { jobs.jobs.first { it[serial]?.state == JobState.Collecting(0.4f) } }
+        val r = client.call("bugreport_status", "serial" to serial).ok().obj
+        assertEquals("collecting", r["state"]!!.jsonPrimitive.content)
+        assertEquals(0.4f, r["fraction"]!!.jsonPrimitive.content.toFloat())
+        assertNull(r["path"])
+    }
+
+    @Test
+    fun statusWithNoJobNamesTheNewestZip(): Unit = runBlocking {
+        fixtureZip("old.zip", modified = 1_000_000L)
+        val newest = fixtureZip("new.zip", modified = 2_000_000L)
+        Files.writeString(saveDir.resolve("notes.txt"), "x")
+        val h = harness()
+        val client = h.connect(h.start(), "claude-code")
+        val r = client.call("bugreport_status", "serial" to serial).ok().obj
+        assertEquals("none", r["state"]!!.jsonPrimitive.content)
+        assertEquals(newest.toString(), r["path"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun statusWithNoJobAndNoReportsHasNoPath(): Unit = runBlocking {
+        val h = harness()
+        val client = h.connect(h.start(), "claude-code")
+        val r = client.call("bugreport_status", "serial" to serial).ok().obj
+        assertEquals("none", r["state"]!!.jsonPrimitive.content)
+        assertTrue(r["path"] == null || r["path"] is JsonNull)
+    }
+
+    @Test
+    fun summaryReadsTheNewestReport(): Unit = runBlocking {
+        fixtureZip("old.zip", modified = 1_000_000L)
+        val newest = fixtureZip("new.zip", modified = 2_000_000L)
+        val h = harness()
+        val client = h.connect(h.start(), "claude-code")
+        val r = client.call("bugreport_summary").ok().obj
+        assertEquals(newest.toString(), r["path"]!!.jsonPrimitive.content)
+        assertEquals("SM-A156U1", r["model"]!!.jsonPrimitive.content)
+        assertEquals("Android 14 · One UI 6.1", r["android"]!!.jsonPrimitive.content)
+        assertEquals("BP1A.250505.005", r["build"]!!.jsonPrimitive.content)
+        assertEquals("2026-11-30T11:42:07", r["takenAt"]!!.jsonPrimitive.content)
+        val crashes = r["crashes"]!!.jsonArray
+        assertEquals(1, crashes.size)
+        assertEquals("Crash", crashes[0].jsonObject["type"]!!.jsonPrimitive.content)
+        assertTrue(r["timeline"]!!.jsonArray.any { it.jsonObject["lane"]!!.jsonPrimitive.content == "Crashes & ANRs" })
+    }
+
+    @Test
+    fun summaryAcceptsAZipInsideTheFolder(): Unit = runBlocking {
+        val zip = fixtureZip("a.zip")
+        val h = harness()
+        val client = h.connect(h.start(), "claude-code")
+        val r = client.call("bugreport_summary", "path" to zip.toString()).ok().obj
+        assertEquals(zip.toRealPath().toString(), r["path"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun summaryRefusesPathsOutsideTheReportFolder(): Unit = runBlocking {
+        val outside = writeFixtureZip(root.resolve("elsewhere.zip"), "main_entry.txt" to "m", "m" to "x")
+        Files.writeString(saveDir.resolve("notes.txt"), "x")
+        val link = saveDir.resolve("link.zip")
+        Files.createSymbolicLink(link, outside)
+        val h = harness()
+        val client = h.connect(h.start(), "claude-code")
+        for (path in listOf("/etc/passwd", "../elsewhere.zip", saveDir.resolve("notes.txt").toString(), outside.toString(), link.toString())) {
+            val e = client.call("bugreport_summary", "path" to path).error()
+            assertTrue(e.startsWith("Pass a bug report from"), "$path: $e")
+        }
+    }
+
+    @Test
+    fun summaryWithNoReportsSaysSo(): Unit = runBlocking {
+        val h = harness()
+        val client = h.connect(h.start(), "claude-code")
+        val e = client.call("bugreport_summary").error()
+        assertTrue("No bug report" in e, e)
+    }
+
+    @Test
+    fun toolsSayWhenBugReportsAreUnavailable(): Unit = runBlocking {
+        val h = harness(bugReports = null)
+        val client = h.connect(h.start(), "claude-code")
+        for (tool in listOf("bugreport_start", "bugreport_status", "bugreport_summary")) {
+            assertTrue("aren't available" in client.call(tool, "serial" to serial).error(), tool)
+        }
+    }
+
+    @Test
+    fun anOversizedSummaryDropsTheTimelineThenTheTraces() {
+        val huge = "x".repeat(2_000)
+        val crashes = List(20) { CrashDto("Crash", "2026-11-30T11:00:00", "com.a", "m", List(15) { huge }) }
+        val timeline = List(30) { TimelineDto("2026-11-30T11:00:00", "Crashes & ANRs", huge, null) }
+        val dto = BugReportSummaryDto("/p.zip", null, null, null, null, null, crashes, timeline)
+        val fitted = fitSummary(dto)
+        val size = AgentToolsImpl.json.encodeToString(BugReportSummaryDto.serializer(), fitted).length
+        assertTrue(size <= 64 * 1024, "size $size")
+        assertEquals(20, fitted.crashes.size)
+        assertTrue(fitted.note != null)
+        assertTrue(fitted.timeline.isEmpty())
+        assertTrue(fitted.crashes.all { it.trace.isEmpty() })
+        val small = fitSummary(BugReportSummaryDto("/p.zip", null, null, null, null, null, emptyList(), emptyList()))
+        assertNull(small.note)
+    }
+
+    @Test
+    fun agentReportOpensNoWindowButStillShowsTheSavedNotice(): Unit = runBlocking {
+        val finished = MutableSharedFlow<BugReportJob>(extraBufferCapacity = 16)
+        val windowScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val settings = AppSettings(root.resolve("settings.json"))
+            val windows = BugReportWindows(settings, finished, windowScope, cacheDir = cache)
+            val agentJob = BugReportJob(serial, "Galaxy", JobState.Done(fixtureZip("taken.zip")), ReportOrigin.Agent)
+            finished.emit(agentJob)
+            // A later job from a person opens; once its window is up, the agent's job had its turn and opened none.
+            finished.emit(BugReportJob(serial, "Galaxy", JobState.Done(fixtureZip("mine.zip")), ReportOrigin.MainWindow))
+            withTimeout(30_000) { windows.open.first { it.isNotEmpty() } }
+            delay(200)
+            assertEquals(listOf(saveDir.resolve("mine.zip").toAbsolutePath().normalize()), windows.open.value.map { it.zip })
+            assertEquals(SAVED_MESSAGE, finishedMessage(agentJob))
+        } finally {
+            windowScope.cancel()
+        }
+    }
+
+    @Test
+    fun startPassesTheAgentOrigin() {
+        assertEquals(StartResult.Started, jobs.start(device, ReportOrigin.Agent))
+        assertEquals(ReportOrigin.Agent, jobs.jobs.value.getValue(serial).origin)
+    }
+}

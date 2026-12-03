@@ -169,6 +169,8 @@ class BugReportWindows internal constructor(
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             finished.collect { job ->
                 val done = job.state as? JobState.Done ?: return@collect
+                // An agent reads its report through bugreport_summary; the user's screen stays as it is.
+                if (job.origin == ReportOrigin.Agent) return@collect
                 open(done.zip, ReportSource.FromDevice)
             }
         }

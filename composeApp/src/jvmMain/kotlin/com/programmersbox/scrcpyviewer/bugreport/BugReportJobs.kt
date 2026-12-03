@@ -65,6 +65,9 @@ enum class ReportOrigin {
 
     /** The tray popup, which works with the main window closed: its device row. */
     Tray,
+
+    /** An AI agent's `bugreport_start`: the agent reads the result itself, so no report window opens. */
+    Agent,
 }
 
 data class BugReportJob(
