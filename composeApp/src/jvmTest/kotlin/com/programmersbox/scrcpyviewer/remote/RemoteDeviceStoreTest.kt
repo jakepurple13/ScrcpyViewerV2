@@ -98,4 +98,21 @@ class RemoteDeviceStoreTest {
             assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(idFile)))
         }
     }
+
+    @Test
+    fun relinkTurnsRemoteAccessBackOn() {
+        val s = store()
+        val r = s.add(peer('a'), hello(), "AAA")
+        s.setEnabled(r.id, false)
+        assertEquals(true, s.add(peer('b'), hello(), "AAA").enabled)
+        assertEquals(true, s.devices.value.single().enabled)
+    }
+
+    @Test
+    fun identityIsStableWhenItCannotBeSaved() {
+        // The parent "directory" is a file: every save fails.
+        val blocker = Files.createFile(dir.resolve("not-a-dir"))
+        val ids = DesktopIdentityStore(blocker.resolve("remote-identity.json"))
+        assertEquals(ids.loadOrCreate().bytes.toList(), ids.loadOrCreate().bytes.toList())
+    }
 }

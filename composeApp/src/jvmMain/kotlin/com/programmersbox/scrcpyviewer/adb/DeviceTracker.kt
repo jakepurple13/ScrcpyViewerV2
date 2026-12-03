@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.adb
 
+import com.programmersbox.scrcpyviewer.remote.NOT_REACHABLE
 import com.programmersbox.scrcpyviewer.telemetry.Telemetry
 import com.programmersbox.scrcpyviewer.telemetry.TelemetryEvent
 import com.programmersbox.scrcpyviewer.telemetry.connectionOf
@@ -183,7 +184,7 @@ class DeviceTracker(
         val listed = devices.mapTo(HashSet()) { it.serial }
         return devices.map { d -> remotes[d.serial]?.let { d.copy(remote = it) } ?: d } +
             remotes.filterKeys { it !in listed }.map { (serial, info) ->
-                Device(serial, DeviceState.Offline, "not reachable", info.name, null, null, isTcp = true, remote = info)
+                Device(serial, DeviceState.Offline, NOT_REACHABLE, info.name, null, null, isTcp = true, remote = info)
             }
     }
 

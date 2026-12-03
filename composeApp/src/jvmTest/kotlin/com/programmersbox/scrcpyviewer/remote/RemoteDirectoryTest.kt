@@ -89,6 +89,28 @@ class RemoteDirectoryTest {
     }
 
     @Test
+    fun offlineEntryIsDroppedBeforeConnect(): Unit = runBlocking {
+        // Real adb answers "already connected" to a connect while it lists the serial offline: drop it first.
+        val adb = FakeWirelessAdb()
+        val devices = MutableStateFlow(listOf(device(DeviceState.Offline, "offline")))
+        status.value = mapOf(peer to BridgeStatus.Up(LinkPath.Direct, now))
+        RemoteConnector(adb, status, store.devices, devices, scope, retryDelay = 300.milliseconds)
+        withTimeout(5.seconds) { while ("connect 127.0.0.1:41000" !in adb.calls) delay(20) }
+        val first = adb.calls.indexOf("connect 127.0.0.1:41000")
+        assertEquals("disconnect 127.0.0.1:41000", adb.calls.getOrNull(first - 1), "${adb.calls}")
+    }
+
+    @Test
+    fun placeholderIsOnlyConnected(): Unit = runBlocking {
+        val adb = FakeWirelessAdb()
+        val devices = MutableStateFlow(listOf(device(DeviceState.Offline, "not reachable")))
+        status.value = mapOf(peer to BridgeStatus.Up(LinkPath.Direct, now))
+        RemoteConnector(adb, status, store.devices, devices, scope, retryDelay = 300.milliseconds)
+        withTimeout(5.seconds) { while ("connect 127.0.0.1:41000" !in adb.calls) delay(20) }
+        assertTrue(adb.calls.none { it.startsWith("disconnect") }, "${adb.calls}")
+    }
+
+    @Test
     fun skipsConnectWhenAlreadyListed(): Unit = runBlocking {
         val adb = FakeWirelessAdb()
         val devices = MutableStateFlow(listOf(device(DeviceState.Unauthorized, "unauthorized")))

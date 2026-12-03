@@ -145,7 +145,7 @@ class MergedDevicesTest {
         assertEquals(
             listOf(
                 "Mirror over USB", "double-click", "Mirror over Wi-Fi", "192.168.1.42:5555",
-                "Mirror over Remote", "Direct link · Remote (low data)", "Disconnect Wi-Fi",
+                "Mirror over Remote", "Direct link · Remote (low data)", "Disconnect Wi-Fi", "Turn off remote access",
             ),
             texts,
         )
@@ -174,7 +174,7 @@ class MergedDevicesTest {
     private fun menu(
         link: LinkedDevice,
         click: String? = null,
-        remoteLinks: Map<String, Boolean> = mapOf("R5CX12GDWPZ" to false),
+        remoteLinks: Map<String, Boolean> = mapOf("R5CX12GDWPZ" to true),
         linkPreset: (String) -> String? = { null },
     ): Triple<List<String>, List<String>, List<String>> {
         val opened = mutableListOf<String>()
@@ -216,7 +216,7 @@ class MergedDevicesTest {
     @Test
     fun `a phone on both links offers both mirrors`() = onEdt {
         val (texts) = menu(LinkedDevice(usb, wifi))
-        assertEquals(listOf("Mirror over USB", "double-click", "Mirror over Wi-Fi", "192.168.1.42:5555", "Disconnect Wi-Fi"), texts)
+        assertEquals(listOf("Mirror over USB", "double-click", "Mirror over Wi-Fi", "192.168.1.42:5555", "Disconnect Wi-Fi", "Turn off remote access"), texts)
     }
 
     @Test
@@ -229,7 +229,7 @@ class MergedDevicesTest {
     @Test
     fun `with usb unauthorized double-click marks the wifi item`() = onEdt {
         val (texts) = menu(LinkedDevice(usb.copy(state = DeviceState.Unauthorized), wifi))
-        assertEquals(listOf("Mirror over USB", "Mirror over Wi-Fi", "192.168.1.42:5555", "double-click", "Disconnect Wi-Fi"), texts)
+        assertEquals(listOf("Mirror over USB", "Mirror over Wi-Fi", "192.168.1.42:5555", "double-click", "Disconnect Wi-Fi", "Turn off remote access"), texts)
     }
 
     @Test

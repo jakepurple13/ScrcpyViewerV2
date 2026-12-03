@@ -683,7 +683,10 @@ private fun ConnectWifiItem(device: Device, state: DevicesUiState, actions: RowA
     )
 }
 
-/** Set up remote access on a phone on its cable that isn't linked; Turn off remote access where it is on. */
+/**
+ * Set up remote access on a phone on its cable that isn't linked; Turn on remote access on one where it was turned off
+ * (on its cable); Turn off remote access where it is on.
+ */
 @Composable
 private fun RemoteItems(link: LinkedDevice, actions: RowActions, onDismiss: () -> Unit) {
     val usb = link.usb
@@ -706,7 +709,16 @@ private fun RemoteItems(link: LinkedDevice, actions: RowActions, onDismiss: () -
                 leadingIcon = { Icon(Icons.Filled.PublicOff, contentDescription = null, Modifier.size(18.dp)) },
             )
         }
-        false -> Unit
+        // Turned off: on its cable it turns back on over the same link (no new link).
+        false -> if (usb != null) {
+            HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text("Turn on remote access") },
+                onClick = { onDismiss(); actions.onSetUpRemote(usb.serial) },
+                enabled = usb.state == DeviceState.Device,
+                leadingIcon = { Icon(Icons.Filled.Public, contentDescription = null, Modifier.size(18.dp)) },
+            )
+        }
     }
 }
 

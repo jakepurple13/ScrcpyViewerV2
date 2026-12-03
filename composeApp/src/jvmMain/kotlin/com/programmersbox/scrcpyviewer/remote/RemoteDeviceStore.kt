@@ -52,12 +52,12 @@ class RemoteDeviceStore(
     /**
      * Stores the device [id] answered with [hello]. A known [id] is renamed. A known [hardwareSerial] (the phone was
      * linked again and has a new id) takes the new id, name and kind, and keeps its port, so its adb serial and
-     * options stay. Otherwise a new record gets the lowest free port in [REMOTE_PORTS].
+     * options stay; linking turns remote access back on. Otherwise a new record gets the lowest free port in [REMOTE_PORTS].
      */
     fun add(id: PeerId, hello: RemoteControl.Hello, hardwareSerial: String): RemoteDeviceRecord = synchronized(lock) {
         val list = _devices.value
         val known = list.firstOrNull { it.id == id } ?: list.firstOrNull { it.hardwareSerial == hardwareSerial }
-        val record = known?.copy(id = id, name = hello.name, hardwareSerial = hardwareSerial, kind = hello.kind, edition = hello.edition)
+        val record = known?.copy(id = id, name = hello.name, hardwareSerial = hardwareSerial, kind = hello.kind, edition = hello.edition, enabled = true)
             ?: RemoteDeviceRecord(id, hello.name, hardwareSerial, hello.kind, hello.edition, freePort(list), linkedAt = clock())
         save(if (known == null) list + record else list.map { if (it === known) record else it })
         record
@@ -96,12 +96,18 @@ class DesktopIdentityStore(file: Path) {
 
     private val store = JsonFile(file, Stored.serializer(), ownerOnly = true) { Stored() }
 
+    private var cached: SecretIdentity? = null
+
+    /** The identity, the same for every caller while the app runs, even when the file can't be written. */
     @Synchronized
     fun loadOrCreate(): SecretIdentity {
+        cached?.let { return it }
         store.load().secret?.let { b64 ->
-            runCatching { Base64.getDecoder().decode(b64) }.getOrNull()?.takeIf { it.size == 32 }?.let { return SecretIdentity(it) }
+            runCatching { Base64.getDecoder().decode(b64) }.getOrNull()?.takeIf { it.size == 32 }
+                ?.let { return SecretIdentity(it).also { id -> cached = id } }
         }
         val fresh = SecretIdentity.generate()
+        cached = fresh
         store.save(Stored(Base64.getEncoder().encodeToString(fresh.bytes)))
         return fresh
     }

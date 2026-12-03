@@ -66,6 +66,9 @@ class RemoteDirectory(
  * remote access is turned off for it. A device waiting for "Allow debugging?" (unauthorized) is listed, so it is left
  * alone.
  */
+/** The raw state of the tracker's placeholder for a linked device adb doesn't list. */
+internal const val NOT_REACHABLE = "not reachable"
+
 class RemoteConnector(
     private val wireless: WirelessAdb,
     private val status: StateFlow<Map<PeerId, BridgeStatus>>,
@@ -102,6 +105,9 @@ class RemoteConnector(
             val last = lastTry[r.id]
             if (last != null && now - last < retryDelay.inWholeMilliseconds) continue
             lastTry[r.id] = now
+            // adb answers "already connected" while it lists the serial offline: drop the stuck entry first. The
+            // tracker's placeholder for a device adb doesn't list ("not reachable") needs no disconnect.
+            if (listed != null && listed.rawState != NOT_REACHABLE) runCatching { wireless.disconnect(r.adbSerial) }
             runCatching { wireless.connect(r.adbSerial) }
         }
     }

@@ -80,8 +80,11 @@ class RemoteRowTest {
             listOf("Mirror", "double-click", "Connect over Wi-Fi", "Set up remote access"),
             menuTexts(LinkedDevice(usb, null), emptyMap()),
         )
-        // Linked but turned off: neither item.
-        assertEquals(listOf("Mirror", "double-click", "Connect over Wi-Fi"), menuTexts(LinkedDevice(usb, null), mapOf("R5CX12GDWPZ" to false)))
+        // Linked but turned off: on its cable it can be turned back on (no new link).
+        assertEquals(
+            listOf("Mirror", "double-click", "Connect over Wi-Fi", "Turn on remote access"),
+            menuTexts(LinkedDevice(usb, null), mapOf("R5CX12GDWPZ" to false)),
+        )
         // No cable: no set-up item.
         val wifi = Device("192.168.1.42:5555", DeviceState.Device, "device", "SM_A156U1", null, 2, true, info)
         assertEquals(listOf("Mirror", "double-click", "Disconnect"), menuTexts(LinkedDevice(null, wifi), emptyMap()))

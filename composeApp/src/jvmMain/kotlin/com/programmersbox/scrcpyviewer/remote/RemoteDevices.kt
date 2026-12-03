@@ -59,11 +59,13 @@ class RemoteAccess(
         if (tcpip == null || tcpip.exitCode != 0) {
             return "Couldn't turn on remote debugging on $name: ${tcpip?.let { it.stderr.ifBlank { it.stdout }.trim() } ?: "adb didn't answer"}"
         }
-        // adbd restarts in network mode: the cable entry drops and comes back.
+        // adbd restarts in network mode: the cable entry drops and comes back as a new transport. Until it does, the
+        // old entry may still be listed, and adb commands against it fail.
         delay(1_000)
+        fun back(d: Device) = d.serial == usb.serial && d.state == DeviceState.Device &&
+            (usb.transportId == null || d.transportId != usb.transportId)
         val back = withTimeoutOrNull(20.seconds) {
-            devices.first { list -> list.any { it.serial == usb.serial && it.state == DeviceState.Device } }
-                .first { it.serial == usb.serial }
+            devices.first { list -> list.any(::back) }.first(::back)
         } ?: return "$name didn't come back on its cable. Plug it in again, then try again."
         return when (val result = setup.link(back)) {
             is SetupResult.Linked -> "Remote access is on for $name."
