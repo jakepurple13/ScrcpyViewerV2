@@ -34,6 +34,7 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
@@ -429,11 +430,13 @@ private fun GradientSlider(
         val stack = layoutFraction(stacked, glide = !LocalReduceMotion.current)
         SliderRowLayout(stack) {
             Text(label, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // Material3 1.13 takes custom thumb and track only with a SliderState; the state follows [value].
+            val state = remember(range) { SliderState(value, trackRange = range) }
+            state.value = value
             Slider(
-                value = value,
+                state = state,
                 onValueChange = onChange,
                 onValueChangeFinished = onCommit,
-                valueRange = range,
                 thumb = {
                     Box(
                         Modifier.size(20.dp).clip(CircleShape).background(Color.White).padding(3.dp)

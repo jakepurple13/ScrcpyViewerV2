@@ -81,10 +81,14 @@ data class AspectLock(val frameWidth: Int, val frameHeight: Int, val chromeWidth
 val LocalMirrorWindowHandle: ProvidableCompositionLocal<MirrorWindowHandle?> = staticCompositionLocalOf { null }
 
 /**
- * Animates [growth] (window units the window has grown by for the quick actions sheet) to [to] along [spec], moving
- * and resizing [handle] once per frame: [base] grown by the growth, moved left only as far as [screenRight] needs, at
- * the window's current height (the user may drag it meanwhile). [onFrame] gets each frame's left shift (`base.x` less
- * the window's x) and how far along the animation is (0 to 1).
+ * Animates [growth] (window units the window has grown by for the quick actions sheet) to [to] along [spec]: [base]
+ * grown by the growth, moved left only as far as [screenRight] needs. [onFrame] gets each frame's left shift (`base.x`
+ * less the window's x) and how far along the animation is (0 to 1).
+ *
+ * [nativeFrame], when given, is asked to animate the window to its final bounds natively (AppKit on macOS) and returns
+ * whether it started. Then the window gets no bounds per frame: every setBounds makes Nucleus render a whole frame
+ * synchronously inside the resize, which stalled the sheet for a second or two before it jumped open. Otherwise the
+ * window moves and resizes once per frame, at its current height (the user may drag it meanwhile).
  */
 internal suspend fun growForSheet(
     handle: MirrorWindowHandle,
@@ -93,12 +97,18 @@ internal suspend fun growForSheet(
     to: Float,
     spec: AnimationSpec<Float>,
     screenRight: Int,
+    nativeFrame: ((Rectangle) -> Boolean)? = null,
     onFrame: (shift: Int, progress: Float) -> Unit,
 ) {
     val from = growth.value
+    val height = handle.size.height
+    val final = sheetFrameBounds(base, to.roundToInt(), screenRight, height)
+    val native = nativeFrame?.invoke(final) == true
     growth.animateTo(to, spec) {
-        val grown = sheetFrameBounds(base, value.roundToInt(), screenRight, handle.size.height)
-        handle.bounds = grown
+        val grown = sheetFrameBounds(base, value.roundToInt(), screenRight, if (native) height else handle.size.height)
+        if (!native) handle.bounds = grown
         onFrame(base.x - grown.x, if (to == from) 1f else (value - from) / (to - from))
     }
+    // In step with AppKit's last frame, should a resize event be still on its way.
+    if (native) handle.bounds = final
 }
