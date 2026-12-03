@@ -13,6 +13,7 @@ import kotlinx.coroutines.withTimeout
 import java.io.IOException
 import java.io.InputStream
 import kotlin.random.Random
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -116,6 +117,49 @@ class IrohTransportTest {
                 val result = withTimeout(5_000) { reader.await() }
                 assertTrue(result.isFailure || result.getOrNull() == -1, "read ended: $result")
             }
+        }
+    }
+
+    @Test fun closingTheLinkMidTransferEndsTheFarPipe(): Unit = runBlocking {
+        withTimeout(60_000) {
+            val a = bind()
+            val b = bind()
+            val incoming = scope.async { b.incoming().first() }
+            val linkA = a.connect(b.id, b.addressHints())
+            val linkB = incoming.await()
+            java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress()).use { server ->
+                val app = java.net.Socket(java.net.InetAddress.getLoopbackAddress(), server.localPort)
+                val piped = server.accept()
+                val streamA = linkA.openStream()
+                withContext(Dispatchers.IO) {
+                    streamA.output.write("hello".toByteArray())
+                    val streamB = linkB.acceptStream()!!
+                    val pipeJob = launch { pipe(streamB, piped) }
+                    assertEquals("hello", String(app.getInputStream().readFully(5)))
+                    linkA.close("gone") // mid-transfer: neither direction finished
+                    withTimeout(5_000) { pipeJob.join() }
+                    assertEquals(-1, app.getInputStream().read(), "the app's socket closed too")
+                    app.close()
+                }
+            }
+        }
+    }
+
+    @Test fun controlChannelRunsOverIroh(): Unit = runBlocking {
+        withTimeout(60_000) {
+            val a = bind()
+            val b = bind()
+            val incoming = scope.async { b.incoming().first() }
+            val linkA = a.connect(b.id, b.addressHints())
+            val linkB = incoming.await()
+            val ctlA = linkA.openControl(scope, pingEvery = 200.milliseconds)
+            val ctlB = withTimeout(5_000) { linkB.acceptControl(scope, pingEvery = 200.milliseconds) }!!
+            ctlA.send(RemoteControl.Busy("Studio MacBook"))
+            assertEquals(RemoteControl.Busy("Studio MacBook"), withTimeout(5_000) { ctlB.messages.first() })
+            kotlinx.coroutines.delay(1_000) // five ping intervals: the heartbeat holds the link up
+            assertTrue(ctlA.alive.value && ctlB.alive.value)
+            ctlA.close()
+            withTimeout(5_000) { while (ctlB.alive.value) kotlinx.coroutines.delay(10) }
         }
     }
 

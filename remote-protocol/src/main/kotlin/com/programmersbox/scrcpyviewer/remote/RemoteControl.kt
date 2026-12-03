@@ -1,8 +1,13 @@
 package com.programmersbox.scrcpyviewer.remote
 
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -18,9 +23,33 @@ const val REMOTE_PROTOCOL_VERSION = 1
 /** Longest control line accepted, in bytes. */
 const val MAX_REMOTE_CONTROL_LINE = 64 * 1024
 
-enum class DeviceKind { Phone, Tablet, Watch, Computer }
+/** [Unknown] stands for a kind a newer peer sent that this version doesn't know. */
+@Serializable(with = DeviceKindSerializer::class)
+enum class DeviceKind { Phone, Tablet, Watch, Computer, Unknown }
 
-enum class Edition { Phone, Wear, Desktop }
+/** [Unknown] stands for an edition a newer peer sent that this version doesn't know. */
+@Serializable(with = EditionSerializer::class)
+enum class Edition { Phone, Wear, Desktop, Unknown }
+
+/** Decodes a name this version doesn't know as [fallback], so a newer peer's enum value can't break the link. */
+internal open class LenientEnumSerializer<E : Enum<E>>(
+    name: String,
+    private val values: () -> List<E>,
+    private val fallback: E,
+) : KSerializer<E> {
+    override val descriptor = PrimitiveSerialDescriptor(name, PrimitiveKind.STRING)
+    override fun serialize(encoder: Encoder, value: E) = encoder.encodeString(value.name)
+    override fun deserialize(decoder: Decoder): E {
+        val name = decoder.decodeString()
+        return values().firstOrNull { it.name == name } ?: fallback
+    }
+}
+
+internal object DeviceKindSerializer :
+    LenientEnumSerializer<DeviceKind>("com.programmersbox.scrcpyviewer.remote.DeviceKind", { DeviceKind.entries }, DeviceKind.Unknown)
+
+internal object EditionSerializer :
+    LenientEnumSerializer<Edition>("com.programmersbox.scrcpyviewer.remote.Edition", { Edition.entries }, Edition.Unknown)
 
 /** Control messages on stream 0 of a link: one JSON object per line, discriminated by `type`. */
 @Serializable

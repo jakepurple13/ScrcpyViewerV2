@@ -23,13 +23,16 @@ import kotlin.time.Duration.Companion.seconds
  * The control stream of a link: [RemoteControl] messages plus a heartbeat. It sends a [RemoteControl.Ping] every
  * [pingEvery]. When nothing at all has arrived for twice that, the peer is gone (process killed, signal lost) and it
  * closes the link with "heartbeat timeout" instead of waiting for QUIC's much longer idle timeout.
+ *
+ * [clock] is monotonic by default; with a wall clock, a jump back still can't stall the pings or the watchdog for
+ * longer than one interval.
  */
 class ControlChannel(
     private val link: RemoteLink,
     private val stream: RemoteStream,
     scope: CoroutineScope,
     private val pingEvery: Duration = 5.seconds,
-    private val clock: () -> Long = System::currentTimeMillis,
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
     private val incoming = Channel<RemoteControl>(Channel.UNLIMITED)
     private val writeLock = Mutex()
@@ -42,7 +45,7 @@ class ControlChannel(
 
     val alive: StateFlow<Boolean> = _alive.asStateFlow()
 
-    /** [clock] time of the last message of any kind from the peer. */
+    /** [clock] time of the last message of any kind from the peer (monotonic ms by default, not wall time). */
     val lastHeard: StateFlow<Long> = _lastHeard.asStateFlow()
 
     init {
@@ -64,13 +67,17 @@ class ControlChannel(
             while (isActive && _alive.value) {
                 runCatching { send(RemoteControl.Ping(clock())) }
                 nextAt += pingEvery.inWholeMilliseconds
-                delay((nextAt - clock()).coerceAtLeast(0))
+                val wait = nextAt - clock()
+                if (wait > pingEvery.inWholeMilliseconds) nextAt = clock() + pingEvery.inWholeMilliseconds // clock went back
+                delay(wait.coerceIn(0, pingEvery.inWholeMilliseconds))
             }
         }
         jobs += scope.launch {
             val limit = pingEvery.inWholeMilliseconds * 2
             while (isActive && _alive.value) {
-                val wait = _lastHeard.value + limit - clock()
+                val now = clock()
+                if (now < _lastHeard.value) _lastHeard.value = now // clock went back: restart the window
+                val wait = _lastHeard.value + limit - now
                 if (wait <= 0) {
                     finish("heartbeat timeout")
                     break

@@ -31,6 +31,12 @@ class RemoteControlTest {
         assertEquals(RemoteControl.Ping(5), readRemoteControl(input))
     }
 
+    @Test fun unknownKindAndEditionAreNotFatal() {
+        val line = "{\"type\":\"Hello\",\"version\":1,\"kind\":\"TV\",\"edition\":\"Auto\",\"name\":\"Den TV\"}\n"
+        val m = readRemoteControl(ByteArrayInputStream(line.toByteArray()))
+        assertEquals(RemoteControl.Hello(1, DeviceKind.Unknown, Edition.Unknown, "Den TV"), m)
+    }
+
     @Test fun unknownFieldsIgnored() {
         val input = ByteArrayInputStream("{\"type\":\"Ping\",\"at\":5,\"extra\":true}\n".toByteArray())
         assertEquals(RemoteControl.Ping(5), readRemoteControl(input))
