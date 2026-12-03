@@ -2,9 +2,21 @@ package com.programmersbox.scrcpyviewer.ui.mirror.agent
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
+import com.programmersbox.scrcpyviewer.ui.common.layoutDp
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -130,46 +142,77 @@ internal fun AgentChip(strip: AgentStrip, compact: Boolean, modifier: Modifier =
     val agents = strip.agents
     LaunchedEffect(agents.isEmpty()) { if (agents.isEmpty()) open = false }
     val description = agentChipDescription(agents)
+    // The width glides with layoutSpring when the label changes or the chip flips between name and dot at 520 dp (a
+    // discrete switch); a window drag never changes the target. Under reduce motion it snaps.
+    val target = rememberAgentChipWidth(agents, compact)
+    val width by layoutDp(target, glide = !strip.reduceMotion)
+    val textShown = !compact || width > AGENT_CHIP_COMPACT + 1.dp
+    val fill by animateColorAsState(
+        if (compact) Color.Transparent else colors.primaryContainer,
+        tween(FADE_MILLIS, easing = LinearEasing),
+        label = "agentChipFill",
+    )
     Box(modifier) {
-        val click = Modifier
-            .testTag("agent chip")
-            .clip(CircleShape)
-            .clickable(role = Role.Button) { open = !open }
-            .semantics { contentDescription = description }
-        if (compact) {
-            TooltipArea(tooltip = {
-                Surface(shape = RoundedCornerShape(4.dp), color = colors.inverseSurface) {
-                    Text(
-                        description, Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        style = MaterialTheme.typography.bodySmall, color = colors.inverseOnSurface,
-                    )
-                }
-            }) {
-                Box(click.size(AGENT_CHIP_COMPACT, 32.dp), contentAlignment = Alignment.Center) { AgentDot() }
+        TooltipArea(tooltip = {
+            Surface(shape = RoundedCornerShape(4.dp), color = colors.inverseSurface) {
+                Text(
+                    description, Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.bodySmall, color = colors.inverseOnSurface,
+                )
             }
-        } else {
+        }) {
             Row(
-                click.height(32.dp).background(colors.primaryContainer).padding(horizontal = CHIP_PADDING),
+                Modifier
+                    .testTag("agent chip")
+                    .width(width.coerceAtLeast(0.dp))
+                    .height(32.dp)
+                    .clip(CircleShape)
+                    .background(fill)
+                    .clickable(role = Role.Button) { open = !open }
+                    .semantics { contentDescription = description }
+                    .padding(start = CHIP_PADDING),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                AgentDot()
-                Spacer(Modifier.size(CHIP_DOT_GAP))
-                Text(
-                    agentChipText(agents),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colors.onPrimaryContainer,
-                    maxLines = 1,
-                    softWrap = false,
-                )
+                AgentDot(pulse = !strip.reduceMotion)
+                if (textShown) {
+                    Spacer(Modifier.size(CHIP_DOT_GAP))
+                    Text(
+                        agentChipText(agents),
+                        Modifier.wrapContentWidth(Alignment.Start, unbounded = true),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.onPrimaryContainer,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
             }
         }
         AgentPopover(open, { open = false }, strip)
     }
 }
 
+/** The agent's dot; with [pulse] a ring spreads from it and fades every 2 s (the dot itself never changes). */
 @Composable
-private fun AgentDot() {
-    Box(Modifier.size(DOT).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
+private fun AgentDot(pulse: Boolean = false) {
+    val color = MaterialTheme.colorScheme.primary
+    val ring = if (pulse) {
+        val t = rememberInfiniteTransition(label = "agentChipPulse")
+        t.animateFloat(0f, 1f, infiniteRepeatable(tween(2000), RepeatMode.Restart), label = "agentChipPulseRing")
+    } else {
+        null
+    }
+    // The ring is read only while drawing, so the pulse redraws the dot without recomposing anything.
+    Box(
+        Modifier.size(DOT)
+            .drawBehind {
+                val r = ring?.value
+                if (r != null && r < 0.8f) {
+                    val f = r / 0.8f
+                    drawCircle(color.copy(alpha = 0.55f * (1f - f)), radius = size.minDimension / 2 + 7.dp.toPx() * f)
+                }
+            }
+            .background(color, CircleShape),
+    )
 }
 
 /** Under the chip, its right edge on the chip's, kept inside the window. */
@@ -228,7 +271,7 @@ private fun AgentPopover(open: Boolean, onDismiss: () -> Unit, strip: AgentStrip
                 shadowElevation = 6.dp,
             ) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    (shown[0] ?: emptyList()).forEach { agent -> AgentBlock(agent) { strip.onTakeBack(agent.tool) } }
+                    (shown[0] ?: emptyList()).forEach { agent -> AgentBlock(agent, reduce) { strip.onTakeBack(agent.tool) } }
                 }
             }
         }
@@ -236,7 +279,7 @@ private fun AgentPopover(open: Boolean, onDismiss: () -> Unit, strip: AgentStrip
 }
 
 @Composable
-private fun AgentBlock(agent: AgentPresence, onTakeBack: () -> Unit) {
+private fun AgentBlock(agent: AgentPresence, reduce: Boolean, onTakeBack: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -249,7 +292,10 @@ private fun AgentBlock(agent: AgentPresence, onTakeBack: () -> Unit) {
         // The last action fades to the next one.
         AnimatedContent(
             agent.last,
-            transitionSpec = { fadeIn(tween(FADE_MILLIS, easing = LinearEasing)) togetherWith fadeOut(tween(FADE_MILLIS, easing = LinearEasing)) },
+            transitionSpec = {
+                (fadeIn(tween(FADE_MILLIS, easing = LinearEasing)) togetherWith fadeOut(tween(FADE_MILLIS, easing = LinearEasing)))
+                    .using(SizeTransform(clip = false) { _, _ -> if (reduce) snap() else layoutSpring() })
+            },
             label = "agentLast",
         ) { last ->
             if (last != null) {

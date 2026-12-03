@@ -225,6 +225,53 @@ class AgentChipTest {
     }
 
     @Test
+    fun `the label changing glides the chip's width, then settles`() = onEdt {
+        val r = scene(1000, strip(claude, reduce = false))
+        val d = r.driver
+        val before = assertNotNull(d.chip()).boundsInRoot.width
+        r.set(strip(claude, codex, reduce = false))
+        d.frames(3)
+        val mid = assertNotNull(d.chip()).boundsInRoot.width
+        d.frames(120)
+        val after = assertNotNull(d.chip()).boundsInRoot.width
+        assertTrue(after < before, "'2 agents' is narrower than 'Claude Code': $after < $before")
+        assertTrue(mid < before && mid > after, "mid-animation $mid strictly between $after and $before")
+        d.frames(30)
+        assertEquals(after, d.chip()!!.boundsInRoot.width)
+    }
+
+    @Test
+    fun `reduced motion snaps the width`() = onEdt {
+        val r = scene(1000, strip(claude))
+        val d = r.driver
+        r.set(strip(claude, codex))
+        d.frames(3)
+        val w = d.chip()!!.boundsInRoot.width
+        d.frames(60)
+        assertEquals(w, d.chip()!!.boundsInRoot.width)
+    }
+
+    /** The chip's pixels over a window of [frames] frames, as a set of distinct renders. */
+    private fun SceneDriver.chipRenders(frames: Int, every: Int): List<List<Int>> {
+        val b = assertNotNull(chip()).boundsInRoot
+        return List(frames) {
+            frames(every)
+            val px = snapshot()
+            buildList {
+                for (y in b.top.toInt() until b.bottom.toInt()) for (x in b.left.toInt() until b.right.toInt()) add(px[x, y].hashCode())
+            }
+        }
+    }
+
+    @Test
+    fun `the dot pulses, and not under reduced motion`() = onEdt {
+        val moving = scene(1000, strip(claude, reduce = false)).driver.chipRenders(4, 20)
+        assertTrue(moving.distinct().size > 1, "the ring changes the chip over time")
+        val still = scene(1000, strip(claude, reduce = true)).driver.chipRenders(4, 20)
+        assertEquals(1, still.distinct().size, "no ring under reduced motion")
+    }
+
+    @Test
     fun `the chip's room moves every cutoff up`() {
         val mins = StripMins(details = 740.dp, copy = 620.dp, fit = 480.dp, zoom = 340.dp)
         fun room(w: Int, agent: Int) = stripRoom(w.dp, mins, true, null, null, agent = agent.dp)
