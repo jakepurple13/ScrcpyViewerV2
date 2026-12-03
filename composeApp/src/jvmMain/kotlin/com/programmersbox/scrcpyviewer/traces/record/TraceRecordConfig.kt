@@ -67,6 +67,8 @@ fun TraceRecordOptions.toggle(source: TraceSource): TraceRecordOptions =
 fun TraceSource.unavailableReason(sdk: Int): String? =
     if (this == TraceSource.FrameTimeline && sdk < FRAME_TIMELINE_MIN_SDK) "Needs Android 12 or newer" else null
 
+private val PackageName = Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)*")
+
 private val AtraceCategories = listOf("gfx", "view", "input", "am", "wm", "dalvik", "binder_driver", "sched", "freq")
 
 /** Perfetto text config for [options] on a phone running [sdk]. Sources the phone can't record are left out. */
@@ -74,6 +76,7 @@ fun buildTraceConfig(options: TraceRecordOptions, sdk: Int): String {
     val on = options.sources.filter { it.unavailableReason(sdk) == null }.toSet()
     fun has(s: TraceSource) = s in on
     val app = options.app?.takeIf { it.isNotBlank() }
+    require(app == null || PackageName.matches(app)) { "Not an Android package name: $app" }
     val durationMs = (options.length.seconds ?: UNTIL_STOP_CEILING_SECONDS) * 1000
     val sb = StringBuilder()
     sb.append("buffers {\n  size_kb: ${options.bufferMb * 1024}\n  fill_policy: RING_BUFFER\n}\n")
@@ -102,7 +105,7 @@ fun buildTraceConfig(options: TraceRecordOptions, sdk: Int): String {
     }
     if (has(TraceSource.MemoryCounters)) {
         sb.append("data_sources {\n  config {\n    name: \"linux.process_stats\"\n    target_buffer: 1\n    process_stats_config {\n      proc_stats_poll_ms: 1000\n    }\n  }\n}\n")
-        sb.append("data_sources {\n  config {\n    name: \"linux.sys_stats\"\n    target_buffer: 1\n    sys_stats_config {\n      meminfo_period_ms: 1000\n    }\n  }\n}\n")
+        sb.append("data_sources {\n  config {\n    name: \"linux.sys_stats\"\n    target_buffer: 1\n    sys_stats_config {\n      meminfo_period_ms: 1000\n      meminfo_counters: MEMINFO_MEM_FREE\n      meminfo_counters: MEMINFO_MEM_AVAILABLE\n      meminfo_counters: MEMINFO_CACHED\n      meminfo_counters: MEMINFO_SWAP_FREE\n    }\n  }\n}\n")
     }
     if (has(TraceSource.BatteryCounters) || has(TraceSource.PowerRails)) {
         sb.append("data_sources {\n  config {\n    name: \"android.power\"\n    target_buffer: 1\n    android_power_config {\n      battery_poll_ms: 1000\n")
@@ -113,10 +116,10 @@ fun buildTraceConfig(options: TraceRecordOptions, sdk: Int): String {
         sb.append("    }\n  }\n}\n")
     }
     if (app != null && has(TraceSource.JavaHeapDump)) {
-        sb.append("data_sources {\n  config {\n    name: \"android.java_hprof\"\n    target_buffer: 1\n    java_hprof_config {\n      process_cmdline: \"$app\"\n    }\n  }\n}\n")
+        sb.append("data_sources {\n  config {\n    name: \"android.java_hprof\"\n    target_buffer: 0\n    java_hprof_config {\n      process_cmdline: \"$app\"\n    }\n  }\n}\n")
     }
     if (app != null && has(TraceSource.NativeHeap)) {
-        sb.append("data_sources {\n  config {\n    name: \"android.heapprofd\"\n    target_buffer: 1\n    heapprofd_config {\n      sampling_interval_bytes: 4096\n      process_cmdline: \"$app\"\n      all_heaps: true\n    }\n  }\n}\n")
+        sb.append("data_sources {\n  config {\n    name: \"android.heapprofd\"\n    target_buffer: 0\n    heapprofd_config {\n      sampling_interval_bytes: 4096\n      process_cmdline: \"$app\"\n      all_heaps: true\n    }\n  }\n}\n")
     }
     sb.append("duration_ms: $durationMs\n")
     return sb.toString()

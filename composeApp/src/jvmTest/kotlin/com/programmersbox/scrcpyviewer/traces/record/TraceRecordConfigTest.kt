@@ -7,6 +7,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class TraceRecordConfigTest {
@@ -91,10 +92,28 @@ class TraceRecordConfigTest {
     fun sourcesMapToDataSources() {
         val all = buildTraceConfig(TraceRecordOptions(preset = TracePreset.Custom, sources = TraceSource.entries.toSet(), app = "com.x"), 34)
         for (name in listOf("sched/sched_switch", "sched/sched_waking", "power/cpu_frequency", "power/cpu_idle", "linux.process_stats",
-            "proc_stats_poll_ms: 1000", "linux.sys_stats", "android.log", "android.power", "collect_power_rails: true")) {
+            "proc_stats_poll_ms: 1000", "linux.sys_stats", "android.log", "android.power", "collect_power_rails: true",
+            "meminfo_counters: MEMINFO_MEM_FREE", "meminfo_counters: MEMINFO_MEM_AVAILABLE", "meminfo_counters: MEMINFO_CACHED",
+            "meminfo_counters: MEMINFO_SWAP_FREE")) {
             assertTrue(name in all, name)
         }
+        // Heap dumps are large: they go to buffer 0 (the chosen size), never the 4 MB one.
+        for (ds in listOf("android.java_hprof", "android.heapprofd")) {
+            assertTrue("name: \"$ds\"\n    target_buffer: 0" in all, ds)
+        }
         assertTrue("android.power" !in buildTraceConfig(TraceRecordOptions(), 34))
+    }
+
+    @Test
+    fun appMustBeAPackageName() {
+        for (bad in listOf("com.x\"\n}", "a b", "com.x;rm", "")) {
+            if (bad.isBlank()) {
+                buildTraceConfig(TraceRecordOptions(app = bad), 34) // blank means no app
+            } else {
+                assertFailsWith<IllegalArgumentException>(bad) { buildTraceConfig(TraceRecordOptions(app = bad), 34) }
+            }
+        }
+        buildTraceConfig(TraceRecordOptions(app = "com.android.settings_2"), 34)
     }
 
     @Test
@@ -119,15 +138,27 @@ class TraceRecordConfigTest {
         assumeTrue("no phone attached", devices.isNotEmpty())
         val serial = System.getenv("ANDROID_SERIAL")?.takeIf { it in devices } ?: devices.first()
         val sdk = run(listOf("adb", "-s", serial, "shell", "getprop", "ro.build.version.sdk")).trim().toInt()
-        for (preset in TracePreset.entries.filter { it != TracePreset.Custom }) {
-            val cfg = buildTraceConfig(TraceRecordOptions(preset = preset, length = TraceLength.S5), sdk)
-                .replace("duration_ms: 5000", "duration_ms: 1000")
+        // Heap sources need an app: any installed package is enough for perfetto to accept the config.
+        val app = "com.android.settings"
+        val cases = TracePreset.entries.filter { it != TracePreset.Custom }.map { it.name to TraceRecordOptions(preset = it) } +
+            ("HeapSources" to TraceRecordOptions(
+                preset = TracePreset.Custom,
+                sources = setOf(TraceSource.Logcat, TraceSource.JavaHeapDump, TraceSource.NativeHeap),
+                app = app,
+            ))
+        for ((name, options) in cases) {
+            val cfg = buildTraceConfig(options.copy(length = TraceLength.S5), sdk).replace("duration_ms: 5000", "duration_ms: 1000")
             val tmp = File.createTempFile("cfg", ".pbtx").apply { writeText(cfg); deleteOnExit() }
             val out = "/data/misc/perfetto-traces/scrcpy-vwr-test.perfetto-trace"
-            val result = run(listOf("adb", "-s", serial, "shell", "cat > /data/local/tmp/scrcpy-vwr-test.pbtx"), stdin = tmp)
-            val r = run(listOf("adb", "-s", serial, "shell",
-                "cat /data/local/tmp/scrcpy-vwr-test.pbtx | perfetto --txt -c - -o $out; echo EXIT=$?; rm -f $out /data/local/tmp/scrcpy-vwr-test.pbtx"))
-            assertTrue("EXIT=0" in r, "$preset: $result $r")
+            val pbtx = "/data/local/tmp/scrcpy-vwr-test.pbtx"
+            try {
+                val push = run(listOf("adb", "-s", serial, "shell", "cat > $pbtx"), stdin = tmp)
+                val r = run(listOf("adb", "-s", serial, "shell", "cat $pbtx | perfetto --txt -c - -o $out; echo EXIT=$?; ls -l $out"))
+                println("REALPERFETTO $name: ${r.trim().replace('\n', ' ')}")
+                assertTrue("EXIT=0" in r, "$name: $push $r")
+            } finally {
+                run(listOf("adb", "-s", serial, "shell", "rm -f $out $pbtx"))
+            }
         }
     }
 
@@ -135,8 +166,12 @@ class TraceRecordConfigTest {
         val pb = ProcessBuilder(cmd).redirectErrorStream(true)
         if (stdin != null) pb.redirectInput(stdin)
         val p = pb.start()
+        val watchdog = Thread {
+            if (!p.waitFor(60, TimeUnit.SECONDS)) p.destroyForcibly()
+        }.apply { isDaemon = true; start() }
         val text = p.inputStream.bufferedReader().readText()
-        p.waitFor(60, TimeUnit.SECONDS)
+        p.waitFor()
+        watchdog.interrupt()
         return text
     }
 }
