@@ -13,12 +13,14 @@ import com.programmersbox.scrcpyviewer.traces.TracesDir
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import org.junit.Assume.assumeTrue
 import java.io.IOException
@@ -28,6 +30,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Collections
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.exists
 import kotlin.io.path.listDirectoryEntries
@@ -38,6 +41,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 class TraceRecordJobsTest {
@@ -46,9 +50,12 @@ class TraceRecordJobsTest {
     private val adb = FakeTraceAdb()
     private val scope = AppScope()
     private val settings = AppSettings(tmp.resolve("settings.json"))
-    private var now = 1_700_000_000_000L
-    private var launchable = listOf("com.x")
-    private var launchFails = false
+
+    @Volatile private var now = 1_700_000_000_000L
+
+    @Volatile private var launchable = listOf("com.x")
+
+    @Volatile private var launchFails = false
     private val launches: MutableList<String> = Collections.synchronizedList(mutableListOf())
     private val forceStops: MutableList<String> = Collections.synchronizedList(mutableListOf())
     private val jobs = TraceRecordJobs(adb, { serial -> FakeApps(adb, serial) }, scope, TracesDir(dir), settings, clock = { now })
@@ -67,8 +74,20 @@ class TraceRecordJobsTest {
         }
     }
 
+    /**
+     * Every job ends inside the test: running ones are cancelled, every gate opens so their NonCancellable cleanup can
+     * finish, and the scope is joined (bounded) before the temp dir goes, so nothing writes settings.json afterwards.
+     */
     @AfterTest
-    fun tearDown() = scope.cancel()
+    fun tearDown() {
+        jobs.jobs.value.keys.forEach(jobs::cancel)
+        adb.holdRm?.complete(Unit)
+        adb.perfettoGate?.complete(Unit)
+        adb.pullGate.complete(Unit)
+        scope.cancel()
+        runBlocking { withTimeoutOrNull(5_000) { scope.coroutineContext[Job]!!.join() } }
+        tmp.toFile().deleteRecursively()
+    }
 
     @Test
     fun recordsPullsAndCleans() = runBlocking<Unit> {
@@ -91,14 +110,16 @@ class TraceRecordJobsTest {
         assertEquals(dir.normalize(), file.normalize().parent)
         assertEquals("trace bytes", file.readText())
         val sidecar = Json.decodeFromString(TraceSidecar.serializer(), sidecarPath(file).readText())
-        assertEquals(TraceSidecar("Pixel 8", "Scrolling and frames", 5), sidecar.copy(lengthSeconds = 5))
+        assertEquals(TraceSidecar("Pixel 8", "Scrolling", 5), sidecar.copy(lengthSeconds = 5))
         assertTrue(dir.listDirectoryEntries().none { it.toString().endsWith(".part") })
         val trace = adb.tracePath()
+        val config = adb.configPath()
         assertTrue(trace.startsWith("/data/misc/perfetto-traces/scrcpy-vwr-"), trace)
-        assertTrue(adb.shells.any { "rm -f" in it && trace in it && CONFIG in it }, "${adb.shells}")
-        assertTrue(adb.pushes.single().second == CONFIG)
+        assertEquals("/data/local/tmp/scrcpy-vwr-trace-1700000000000.pbtx", config)
+        assertTrue(adb.shells.any { "rm -f" in it && "'$trace'" in it && "'$config'" in it }, "${adb.shells}")
+        assertEquals(config, adb.pushes.single().second)
         assertTrue("duration_ms: 5000" in adb.pushes.single().first)
-        assertTrue(adb.shells.any { it.startsWith("cat $CONFIG | perfetto --txt -c - -o $trace --background") }, "${adb.shells}")
+        assertTrue(adb.shells.any { it == "cat '$config' | perfetto --txt -c - -o '$trace' --background" }, "${adb.shells}")
         awaitJobs { SERIAL !in it }
         assertEquals(emptyMap(), settings.settings.value.tracePids)
         // SELinux lets the shell send perfetto only TERM: signal 0 and KILL are denied.
@@ -123,6 +144,45 @@ class TraceRecordJobsTest {
     }
 
     @Test
+    fun emptyTraceFailsAndKeepsNothing() = runBlocking<Unit> {
+        adb.pullGate.complete(Unit)
+        adb.statOutput = "0\n"
+        adb.startOutput = "\u001B[31mperfetto_cmd.cc:1 Could not connect to traced\u001B[0m\n8754\n"
+        val done = awaitFinished()
+        jobs.start(pixel, TraceRecordOptions())
+        awaitPolling()
+        adb.alive = false
+        assertEquals(
+            RecordState.Failed(
+                "The phone wrote an empty trace. Tracing may be off on this phone; try again. " +
+                    "perfetto said: perfetto_cmd.cc:1 Could not connect to traced",
+            ),
+            withTimeout(CEILING_MS) { done.await() }.state,
+        )
+        assertTrue(!dir.exists() || dir.listDirectoryEntries().isEmpty(), "nothing kept")
+        assertTrue(adb.pulls.isEmpty())
+        awaitJobs { SERIAL !in it }
+        assertTrue(adb.shells.any { "rm -f" in it && adb.tracePath() in it }, "phone cleaned: ${adb.shells}")
+    }
+
+    @Test
+    fun emptyPulledFileFailsAndKeepsNothing() = runBlocking<Unit> {
+        adb.pullGate.complete(Unit)
+        // stat didn't answer; the pulled file itself is empty.
+        adb.statOutput = ""
+        adb.pullContent = ""
+        val done = awaitFinished()
+        jobs.start(pixel, TraceRecordOptions())
+        awaitPolling()
+        adb.alive = false
+        assertEquals(
+            RecordState.Failed("The phone wrote an empty trace. Tracing may be off on this phone; try again."),
+            withTimeout(CEILING_MS) { done.await() }.state,
+        )
+        assertTrue(dir.listDirectoryEntries().isEmpty(), "no file, .part or sidecar: ${dir.listDirectoryEntries()}")
+    }
+
+    @Test
     fun disconnectFailsAndKeepsNothing() = runBlocking<Unit> {
         adb.pullGate.complete(Unit)
         val done = awaitFinished()
@@ -132,6 +192,21 @@ class TraceRecordJobsTest {
         assertEquals(RecordState.Failed("Pixel 8 disconnected. The trace stopped."), withTimeout(CEILING_MS) { done.await() }.state)
         assertTrue(!dir.exists() || dir.listDirectoryEntries().isEmpty(), "nothing kept")
         assertTrue(adb.pulls.isEmpty())
+    }
+
+    @Test
+    fun oneMissedGetStateKeepsRecording() = runBlocking<Unit> {
+        adb.pullGate.complete(Unit)
+        val done = awaitFinished()
+        jobs.start(pixel, TraceRecordOptions(length = TraceLength.UntilStop))
+        awaitPolling()
+        adb.getStateMisses.set(1)
+        withTimeout(CEILING_MS) { while (adb.getStateMisses.get() > 0) delay(10) }
+        val polls = adb.polls()
+        withTimeout(CEILING_MS) { while (adb.polls() < polls + 2) delay(10) }
+        assertIs<RecordState.Recording>(jobs.jobs.value[SERIAL]?.state)
+        adb.alive = false
+        assertIs<RecordState.Done>(withTimeout(CEILING_MS) { done.await() }.state)
     }
 
     @Test
@@ -187,9 +262,28 @@ class TraceRecordJobsTest {
         assertEquals(listOf("com.x"), forceStops)
         assertEquals(listOf("com.x"), launches)
         val trace = adb.tracePath()
+        awaitJobs { SERIAL !in it }
         val cleanup = adb.shells.last { "rm -f" in it && trace in it }
-        assertTrue("kill" in cleanup && "8754" in cleanup && CONFIG in cleanup, cleanup)
+        assertTrue("kill -TERM '8754'" in cleanup && adb.configPath() in cleanup, cleanup)
         assertTrue(!dir.exists() || dir.listDirectoryEntries().isEmpty())
+    }
+
+    @Test
+    fun pullFailsWhileConnected() = runBlocking<Unit> {
+        adb.pullGate.complete(Unit)
+        adb.pullExit = 1
+        adb.pullOutput = "adb: error: failed to copy '/data/misc/perfetto-traces/x' to 'y': I/O error\n"
+        val done = awaitFinished()
+        jobs.start(pixel, TraceRecordOptions())
+        awaitPolling()
+        adb.alive = false
+        assertEquals(
+            RecordState.Failed("Couldn't copy the trace to this computer: adb: error: failed to copy '/data/misc/perfetto-traces/x' to 'y': I/O error"),
+            withTimeout(CEILING_MS) { done.await() }.state,
+        )
+        assertTrue(dir.listDirectoryEntries().isEmpty(), "${dir.listDirectoryEntries()}")
+        awaitJobs { SERIAL !in it }
+        assertTrue(adb.shells.any { "rm -f" in it && adb.tracePath() in it }, "phone copy removed: ${adb.shells}")
     }
 
     @Test
@@ -199,13 +293,28 @@ class TraceRecordJobsTest {
         awaitPolling()
         jobs.shutdown()
         val trace = adb.tracePath()
-        assertTrue(adb.shells.any { "kill" in it && "8754" in it }, "${adb.shells}")
-        assertTrue(adb.shells.any { "rm -f" in it && trace in it && CONFIG in it }, "${adb.shells}")
+        assertTrue(adb.shells.any { "grep -q perfetto '/proc/8754/cmdline'" in it && "kill -TERM '8754'" in it }, "${adb.shells}")
+        assertTrue(adb.shells.any { "rm -f" in it && trace in it && adb.configPath() in it }, "${adb.shells}")
         assertEquals(emptyMap(), settings.settings.value.tracePids)
         assertTrue(jobs.jobs.value.isEmpty())
         delay(300)
         assertFalse(done.isCompleted, "a job stopped by quitting is not reported")
         done.cancel()
+    }
+
+    @Test
+    fun shutdownWhileAPullRunsDeletesThePartAndCleansThePhone() = runBlocking<Unit> {
+        jobs.start(pixel, TraceRecordOptions())
+        awaitPolling()
+        adb.alive = false
+        // A non-null byte count: the job has recorded the pull process and its .part.
+        awaitState { it is RecordState.Copying && it.bytes != null }
+        val process = adb.lastProcess!!
+        assertTrue(dir.listDirectoryEntries().any { it.toString().endsWith(".part") })
+        jobs.shutdown()
+        assertTrue(process.destroyed, "the pull is killed")
+        assertTrue(dir.listDirectoryEntries().isEmpty(), "the .part is deleted: ${dir.listDirectoryEntries()}")
+        assertTrue(adb.shells.any { "rm -f" in it && adb.tracePath() in it }, "${adb.shells}")
     }
 
     @Test
@@ -216,8 +325,29 @@ class TraceRecordJobsTest {
         assertTrue(SERIAL !in jobs.jobs.value)
         val trace = adb.tracePath()
         withTimeout(CEILING_MS) { while (adb.shells.none { "rm -f" in it && trace in it }) delay(10) }
+        val cleanup = adb.shells.last { "rm -f" in it && trace in it }
+        // perfetto is stopped with the cmdline-guarded TERM, not a bare one.
+        assertTrue(cleanup.startsWith("grep -q perfetto '/proc/8754/cmdline' 2>/dev/null && kill -TERM '8754'; "), cleanup)
         assertEquals(0, adb.terms())
         assertTrue(adb.pulls.isEmpty())
+    }
+
+    @Test
+    fun cancelThenRestartUsesItsOwnConfig() = runBlocking<Unit> {
+        jobs.start(pixel, TraceRecordOptions())
+        awaitPolling()
+        val first = adb.configPath(0)
+        jobs.cancel(SERIAL)
+        now += 1_000
+        assertEquals(TraceRecordJobs.StartResult.Started, jobs.start(pixel, TraceRecordOptions()))
+        withTimeout(CEILING_MS) { while (adb.starts().size < 2) delay(10) }
+        val second = adb.configPath(1)
+        assertNotEquals(first, second)
+        assertEquals(listOf(first, second), adb.pushes.map { it.second })
+        withTimeout(CEILING_MS) { while (adb.shells.none { "rm -f" in it && "'$first'" in it }) delay(10) }
+        // The first job's cleanup names only its own files, so it can't remove the second job's config.
+        assertTrue(adb.shells.filter { "'$first'" in it }.none { second in it }, "${adb.shells}")
+        assertTrue(adb.shells.none { "rm -f" in it && "'$second'" in it }, "the running job's config stays: ${adb.shells}")
     }
 
     @Test
@@ -227,8 +357,11 @@ class TraceRecordJobsTest {
         awaitPolling()
         val first = adb.shells.indexOfFirst { "4321" in it }
         assertTrue(first >= 0, "${adb.shells}")
-        assertTrue("grep -q perfetto /proc/4321/cmdline" in adb.shells[first], adb.shells[first])
-        assertTrue("/data/misc/perfetto-traces/scrcpy-vwr-*" in adb.shells[first], adb.shells[first])
+        assertEquals(
+            "grep -q perfetto '/proc/4321/cmdline' 2>/dev/null && kill -TERM '4321'; " +
+                "rm -f '/data/misc/perfetto-traces/scrcpy-vwr-'* '/data/local/tmp/scrcpy-vwr-'*.pbtx",
+            adb.shells[first],
+        )
         assertTrue(first < adb.shells.indexOfFirst { "perfetto --txt" in it })
     }
 
@@ -285,6 +418,7 @@ class TraceRecordJobsTest {
         } finally {
             koin.get<AppScope>().cancel()
             org.koin.core.context.stopKoin()
+            d.toFile().deleteRecursively()
         }
     }
 
@@ -332,7 +466,7 @@ class TraceRecordJobsTest {
     }
 
     /** The job has a pid and polls it. */
-    private suspend fun awaitPolling() = withTimeout(CEILING_MS) { while (adb.shells.none(adb::isPoll)) delay(10) }
+    private suspend fun awaitPolling() = withTimeout(CEILING_MS) { while (adb.polls() == 0) delay(10) }
 
     private suspend fun awaitState(match: (RecordState) -> Boolean) =
         withTimeout(CEILING_MS) { jobs.jobs.first { it[SERIAL]?.state?.let(match) == true } }
@@ -349,12 +483,11 @@ class TraceRecordJobsTest {
 
     private companion object {
         const val SERIAL = "R5CX12GDWPZ"
-        const val CONFIG = "/data/local/tmp/scrcpy-vwr-trace.pbtx"
         const val CEILING_MS = 30_000L
     }
 }
 
-/** A phone running `perfetto`: it prints pid 8754, `kill -0` answers while [alive], `kill -TERM` ends it. */
+/** A phone running `perfetto`: it prints [startOutput], the poll answers while [alive], `kill -TERM` ends it. */
 internal class FakeTraceAdb : AdbClient(adbPath = { error("no real adb in tests") }) {
     val shells: MutableList<String> = Collections.synchronizedList(mutableListOf())
     val execs: MutableList<List<String>> = Collections.synchronizedList(mutableListOf())
@@ -370,17 +503,39 @@ internal class FakeTraceAdb : AdbClient(adbPath = { error("no real adb in tests"
     @Volatile var termEnds = true
 
     @Volatile var getState = ProcessResult(0, "device\n", "")
-    var holdRm: CompletableDeferred<Unit>? = null
-    var perfettoGate: CompletableDeferred<Unit>? = null
+
+    /** The next this many `get-state` calls fail, then [getState] answers again. */
+    val getStateMisses = AtomicInteger(0)
+
+    @Volatile var startOutput = "8754\n"
+
+    @Volatile var statOutput = "11\n"
+
+    @Volatile var pullExit = 0
+
+    @Volatile var pullOutput = ""
+
+    @Volatile var pullContent = "trace bytes"
+
+    @Volatile var lastProcess: GatedProcess? = null
+
+    @Volatile var holdRm: CompletableDeferred<Unit>? = null
+
+    @Volatile var perfettoGate: CompletableDeferred<Unit>? = null
     val perfettoEntered = CompletableDeferred<Unit>()
 
     /** The job's liveness check of its `perfetto` (a `/proc` read; SELinux denies `kill -0`). */
-    fun isPoll(cmd: String) = cmd.startsWith("grep -q perfetto /proc/") && cmd.endsWith("; echo $?")
+    fun isPoll(cmd: String) = cmd.startsWith("grep -q perfetto '/proc/") && cmd.endsWith("; echo $?")
 
-    fun terms() =synchronized(shells) { shells.count { it.startsWith("kill -TERM") } }
+    fun polls() = synchronized(shells) { shells.count(::isPoll) }
 
-    fun tracePath(): String = synchronized(shells) { shells.first { "perfetto --txt" in it } }
-        .substringAfter(" -o ").substringBefore(' ')
+    fun terms() = synchronized(shells) { shells.count { it.startsWith("kill -TERM") } }
+
+    fun starts(): List<String> = synchronized(shells) { shells.filter { "perfetto --txt" in it } }
+
+    fun tracePath(index: Int = 0): String = starts()[index].substringAfter(" -o '").substringBefore('\'')
+
+    fun configPath(index: Int = 0): String = starts()[index].substringAfter("cat '").substringBefore('\'')
 
     override suspend fun shell(serial: String, cmd: String): String {
         shells += cmd
@@ -389,14 +544,14 @@ internal class FakeTraceAdb : AdbClient(adbPath = { error("no real adb in tests"
                 perfettoEntered.complete(Unit)
                 perfettoGate?.await()
                 alive = true
-                "8754\n"
+                startOutput
             }
             isPoll(cmd) -> if (alive) "0\n" else "1\n"
             cmd.startsWith("kill -TERM") -> {
                 if (termEnds) alive = false
                 ""
             }
-            cmd.startsWith("stat -c %s") -> "11\n"
+            cmd.startsWith("stat -c %s") -> statOutput
             "rm -f" in cmd -> {
                 holdRm?.await()
                 ""
@@ -408,7 +563,10 @@ internal class FakeTraceAdb : AdbClient(adbPath = { error("no real adb in tests"
 
     override suspend fun exec(vararg args: String): ProcessResult {
         execs += args.toList()
-        if ("get-state" in args) return getState
+        if ("get-state" in args) {
+            if (getStateMisses.getAndUpdate { if (it > 0) it - 1 else 0 } > 0) return ProcessResult(1, "", "error: closed\n")
+            return getState
+        }
         if ("push" in args) pushes += Path.of(args[args.size - 2]).readText() to args.last()
         return ProcessResult(0, "", "")
     }
@@ -417,13 +575,13 @@ internal class FakeTraceAdb : AdbClient(adbPath = { error("no real adb in tests"
         pulls += args.toList()
         val dest = Path.of(args.last())
         Files.createDirectories(dest.parent)
-        dest.writeText("trace bytes")
-        output.writeText("")
-        return GatedProcess(pullGate)
+        dest.writeText(if (pullExit == 0) pullContent else "")
+        output.writeText(pullOutput)
+        return GatedProcess(pullGate, pullExit).also { lastProcess = it }
     }
 }
 
-internal class GatedProcess(private val gate: CompletableDeferred<Unit>) : Process() {
+internal class GatedProcess(private val gate: CompletableDeferred<Unit>, private val exit: Int = 0) : Process() {
     @Volatile var destroyed = false
     override fun getOutputStream(): OutputStream = OutputStream.nullOutputStream()
     override fun getInputStream(): InputStream = InputStream.nullInputStream()
@@ -433,7 +591,7 @@ internal class GatedProcess(private val gate: CompletableDeferred<Unit>) : Proce
         return exitValue()
     }
 
-    override fun exitValue(): Int = if (isAlive) throw IllegalThreadStateException() else if (destroyed) 137 else 0
+    override fun exitValue(): Int = if (isAlive) throw IllegalThreadStateException() else if (destroyed) 137 else exit
     override fun isAlive(): Boolean = !destroyed && !gate.isCompleted
     override fun destroy() {
         destroyed = true

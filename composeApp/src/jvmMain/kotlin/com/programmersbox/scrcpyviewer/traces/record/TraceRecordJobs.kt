@@ -68,8 +68,14 @@ data class TraceRecordJob(
 /** Why a phone older than Android 9 can't record a trace: the refusal, and the reason shown in the dialog. */
 const val TRACE_RECORD_SDK_REASON = "Recording a trace needs Android 9 or newer."
 
-/** Where the phone keeps the config while `perfetto` reads it over stdin. */
-const val TRACE_CONFIG_PHONE_PATH = "/data/local/tmp/scrcpy-vwr-trace.pbtx"
+/**
+ * Where the phone keeps a job's config while `perfetto` reads it over stdin: one file per job
+ * (`scrcpy-vwr-trace-<start millis>.pbtx`), so a job still cleaning up never removes the next one's.
+ */
+const val TRACE_CONFIG_PHONE_DIR = "/data/local/tmp"
+
+/** The config file of the job started at [startedAtMillis]. */
+fun traceConfigPhonePath(startedAtMillis: Long) = "$TRACE_CONFIG_PHONE_DIR/scrcpy-vwr-trace-$startedAtMillis.pbtx"
 
 /** The folder `perfetto` may write traces into; the app's own files there start with [TRACE_PHONE_PREFIX]. */
 const val TRACE_PHONE_DIR = "/data/misc/perfetto-traces"
@@ -210,7 +216,7 @@ class TraceRecordJobs(
                     async {
                         runCatching {
                             val pid = job.pid
-                            adb.shell(job.serial, discardCommand(pid.takeIf { !job.ended }, job.tracePath!!))
+                            adb.shell(job.serial, discardCommand(pid.takeIf { !job.ended }, job.tracePath!!, job.configPath!!))
                             if (pid != null) clearPid(job.serial, pid)
                         }
                     }
@@ -236,6 +242,9 @@ class TraceRecordJobs(
 
         /** The phone's trace file, once the job may have touched the phone. */
         @Volatile var tracePath: String? = null
+
+        /** The phone's config file; set with [tracePath]. */
+        @Volatile var configPath: String? = null
 
         @Volatile var process: Process? = null
 
@@ -292,10 +301,12 @@ class TraceRecordJobs(
             if (listed != null && listed.none { it.packageName == coldApp }) return cantLaunch(coldApp)
         }
         val tracePath = "$TRACE_PHONE_DIR/$TRACE_PHONE_PREFIX$startedAt.perfetto-trace"
+        val configPath = traceConfigPhonePath(startedAt)
+        state.configPath = configPath
         state.tracePath = tracePath
         try {
             return try {
-                recordOnPhone(serial, name, options, knownSdk, enableTraced, startedAt, state, moved, coldApp, tracePath)
+                recordOnPhone(serial, name, options, knownSdk, enableTraced, startedAt, state, moved, coldApp, tracePath, configPath)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -308,7 +319,7 @@ class TraceRecordJobs(
                     withTimeoutOrNull(RM_TIMEOUT_MS) {
                         runCatching {
                             val pid = state.pid
-                            adb.shell(serial, discardCommand(pid.takeIf { !state.ended }, tracePath))
+                            adb.shell(serial, discardCommand(pid.takeIf { !state.ended }, tracePath, configPath))
                             if (pid != null) clearPid(serial, pid)
                         }
                     }
@@ -328,6 +339,7 @@ class TraceRecordJobs(
         moved: AtomicReference<Path?>,
         coldApp: String?,
         tracePath: String,
+        configPath: String,
     ): RecordState {
         cleanPhone(serial)
         val sdk = knownSdk ?: adb.shell(serial, "getprop ro.build.version.sdk").trim().toIntOrNull()
@@ -343,21 +355,23 @@ class TraceRecordJobs(
                 // Not running, or not stoppable: the launch below still starts it.
             }
         }
-        pushConfig(serial, buildTraceConfig(options, sdk))?.let { reason ->
+        pushConfig(serial, buildTraceConfig(options, sdk), configPath)?.let { reason ->
             return if (stillConnected(serial)) RecordState.Failed("Couldn't send the trace settings to the phone: $reason") else disconnected(name)
         }
         // NonCancellable: a cancel or quit landing while perfetto starts must still learn its pid, so it can be
         // stopped. The pid goes into settings before anything else can throw.
-        val said = withContext(NonCancellable) {
-            val out = adb.shell(serial, "cat $TRACE_CONFIG_PHONE_PATH | perfetto --txt -c - -o $tracePath --background")
-            val lines = out.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val lines = withContext(NonCancellable) {
+            val out = adb.shell(serial, "cat ${shellQuote(configPath)} | perfetto --txt -c - -o ${shellQuote(tracePath)} --background")
+            val lines = out.lines().map { it.replace(ANSI_COLOR, "").trim() }.filter { it.isNotEmpty() }
             lines.lastOrNull { line -> line.all { it.isDigit() } }?.toIntOrNull()?.let { pid ->
                 state.pid = pid
                 settings.update { it.copy(tracePids = it.tracePids + (serial to pid)) }
             }
-            lines.lastOrNull()
+            lines
         }
-        val pid = state.pid ?: return RecordState.Failed("The phone couldn't start the trace: ${said ?: "perfetto said nothing"}")
+        // What perfetto said besides its pid (a config warning, traced not running): shown if the trace comes out empty.
+        val startError = lines.firstOrNull { line -> !line.all { it.isDigit() } }
+        val pid = state.pid ?: return RecordState.Failed("The phone couldn't start the trace: ${lines.lastOrNull() ?: "perfetto said nothing"}")
         currentCoroutineContext().ensureActive()
         val recStart = clock()
         val total = totalMs(options)
@@ -372,14 +386,20 @@ class TraceRecordJobs(
         }
         var termAt: Long? = null
         var endedAt = recStart
+        // A single missed get-state is a busy adb server, not a lost phone: two in a row end the recording.
+        var missed = 0
         while (true) {
             if (termAt == null) withTimeoutOrNull(POLL_MS) { state.stopRequested.await() } else delay(POLL_MS)
-            if (!stillConnected(serial)) return disconnected(name)
+            if (!stillConnected(serial)) {
+                if (++missed >= DISCONNECT_MISSES) return disconnected(name)
+                continue
+            }
+            missed = 0
             val now = clock()
             endedAt = now
             if (termAt == null && (state.stopRequested.isCompleted || now - recStart >= total)) {
                 termAt = now
-                adb.shell(serial, "kill -TERM $pid")
+                adb.shell(serial, "kill -TERM ${shellQuote(pid.toString())}")
             }
             val alive = adb.shell(serial, "${isPerfetto(pid)}; echo $?").lines().lastOrNull { it.isNotBlank() }?.trim() == "0"
             if (!alive) {
@@ -391,15 +411,16 @@ class TraceRecordJobs(
             setState(serial, RecordState.Recording((now - recStart).coerceIn(0, total), total, null))
         }
         val recordedSeconds = (((endedAt - recStart).coerceIn(0, total) + 500) / 1000).toInt().coerceAtLeast(1)
-        val sidecar = TraceSidecar(name, options.preset.label, recordedSeconds, options.app?.takeIf { it.isNotBlank() })
-        return pull(serial, name, tracePath, startedAt, sidecar, moved, state)
+        // The enum name, not the label: the list maps it to today's label.
+        val sidecar = TraceSidecar(name, options.preset.name, recordedSeconds, options.app?.takeIf { it.isNotBlank() })
+        return pull(serial, name, tracePath, startedAt, sidecar, moved, state, startError)
     }
 
-    /** Pushes [config] to [TRACE_CONFIG_PHONE_PATH]; null when it worked, else why not. */
-    private suspend fun pushConfig(serial: String, config: String): String? {
+    /** Pushes [config] to [phonePath]; null when it worked, else why not. */
+    private suspend fun pushConfig(serial: String, config: String, phonePath: String): String? {
         val local = withContext(Dispatchers.IO) { Files.createTempFile("scrcpy-vwr-trace", ".pbtx").also { Files.writeString(it, config) } }
         try {
-            val result = withTimeoutOrNull(PUSH_TIMEOUT_MS) { adb.exec("-s", serial, "push", local.toString(), TRACE_CONFIG_PHONE_PATH) }
+            val result = withTimeoutOrNull(PUSH_TIMEOUT_MS) { adb.exec("-s", serial, "push", local.toString(), phonePath) }
                 ?: return "adb push timed out"
             if (result.exitCode != 0) {
                 return (result.stderr + result.stdout).lines().lastOrNull { it.isNotBlank() }?.trim() ?: "adb exited with code ${result.exitCode}"
@@ -413,23 +434,26 @@ class TraceRecordJobs(
     /** Stops the `perfetto` kept in settings for [serial] (if it still is one) and removes the app's phone files. */
     private suspend fun cleanPhone(serial: String) {
         val pid = settings.settings.value.tracePids[serial]
-        adb.shell(serial, "${stopIfPerfetto(pid)}rm -f $TRACE_PHONE_DIR/$TRACE_PHONE_PREFIX* $TRACE_CONFIG_PHONE_PATH")
+        // Only the quoted prefix is literal; the trailing glob stays outside the quotes.
+        val traces = shellQuote("$TRACE_PHONE_DIR/$TRACE_PHONE_PREFIX") + "*"
+        val configs = shellQuote("$TRACE_CONFIG_PHONE_DIR/$TRACE_PHONE_PREFIX") + "*.pbtx"
+        adb.shell(serial, "${stopIfPerfetto(pid)}rm -f $traces $configs")
         if (pid != null) clearPid(serial, pid)
     }
 
-    /** Stops [pid] (when still running) and removes [tracePath] and the config. */
-    private fun discardCommand(pid: Int?, tracePath: String): String =
-        "${stopIfPerfetto(pid)}rm -f ${shellQuote(tracePath)} ${shellQuote(TRACE_CONFIG_PHONE_PATH)}"
+    /** Stops [pid] (when still running) and removes [tracePath] and [configPath]. */
+    private fun discardCommand(pid: Int?, tracePath: String, configPath: String): String =
+        "${stopIfPerfetto(pid)}rm -f ${shellQuote(tracePath)} ${shellQuote(configPath)}"
 
     /**
      * Whether [pid] is still a `perfetto` (exit status 0), read from `/proc`. Not `kill -0`: SELinux lets the shell
      * send `perfetto` a TERM but denies signal 0 and KILL (seen on a Galaxy A15, Android 16). The name check also
      * keeps a reused pid from being signalled.
      */
-    private fun isPerfetto(pid: Int) = "grep -q perfetto /proc/$pid/cmdline 2>/dev/null"
+    private fun isPerfetto(pid: Int) = "grep -q perfetto ${shellQuote("/proc/$pid/cmdline")} 2>/dev/null"
 
     /** TERM to [pid] when it is still a `perfetto`, as a command prefix; empty without a pid. TERM is all shell may send. */
-    private fun stopIfPerfetto(pid: Int?) = pid?.let { "${isPerfetto(it)} && kill -TERM $it; " } ?: ""
+    private fun stopIfPerfetto(pid: Int?) = pid?.let { "${isPerfetto(it)} && kill -TERM ${shellQuote(it.toString())}; " } ?: ""
 
     private fun clearPid(serial: String, pid: Int) = settings.update {
         if (it.tracePids[serial] == pid) it.copy(tracePids = it.tracePids - serial) else it
@@ -443,9 +467,12 @@ class TraceRecordJobs(
         sidecar: TraceSidecar,
         moved: AtomicReference<Path?>,
         state: Live,
+        startError: String?,
     ): RecordState {
         setState(serial, RecordState.Copying(null, null))
         val total = adb.shell(serial, "stat -c %s ${shellQuote(devicePath)}").trim().toLongOrNull()
+        // perfetto creates its output file before it talks to traced, so a trace that never ran is an empty file.
+        if (total == 0L) return emptyTrace(startError)
         setState(serial, RecordState.Copying(null, total))
         val folder = dir.path
         var dest: Path? = null
@@ -482,6 +509,8 @@ class TraceRecordJobs(
                     .lines().lastOrNull { it.isNotBlank() }?.trim() ?: "adb exited with code $exit"
                 return copyFailed(reason)
             }
+            // stat may not have answered: check what arrived. The finally deletes the empty .part.
+            if (withContext(Dispatchers.IO) { runCatching { Files.size(part) }.getOrDefault(0L) } == 0L) return emptyTrace(startError)
             try {
                 // Set first: the move can finish and its resume still throw for a cancel.
                 moved.set(file)
@@ -514,6 +543,12 @@ class TraceRecordJobs(
     private fun copyFailed(reason: String?) =
         RecordState.Failed("Couldn't copy the trace to this computer: ${reason ?: "unknown error"}")
 
+    /** perfetto ran but recorded nothing (traced off, a config it rejected, or it died at once). Nothing is kept. */
+    private fun emptyTrace(startError: String?) = RecordState.Failed(
+        "The phone wrote an empty trace. Tracing may be off on this phone; try again." +
+            (startError?.let { " perfetto said: $it" } ?: ""),
+    )
+
     private fun cantLaunch(app: String) = RecordState.Failed("$app can't be launched.")
 
     private fun disconnected(name: String) = RecordState.Failed("$name disconnected. The trace stopped.")
@@ -542,6 +577,12 @@ class TraceRecordJobs(
 
     private companion object {
         const val POLL_MS = 250L
+
+        /** Missed `get-state` answers in a row that mean the phone is gone. */
+        const val DISCONNECT_MISSES = 2
+
+        /** perfetto colours its messages on a terminal; the codes are dropped from what is shown. */
+        val ANSI_COLOR = Regex("\u001B\\[[0-9;]*m")
         const val RM_TIMEOUT_MS = 10_000L
         const val GET_STATE_TIMEOUT_MS = 5_000L
         const val PUSH_TIMEOUT_MS = 30_000L
