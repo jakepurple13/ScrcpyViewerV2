@@ -142,6 +142,20 @@ class RunningSceneTest {
             .last().config[SemanticsActions.OnClick].action!!.invoke()
     }
 
+    /** Renders frames until every placed node's bounds hold for 5 frames in a row (at most 600), so no fixed count races an animation. */
+    private fun SceneDriver.settle() {
+        var last = nodes().map { it.bounds() }
+        var steady = 0
+        repeat(600) {
+            frame()
+            val now = nodes().map { it.bounds() }
+            steady = if (now == last) steady + 1 else 0
+            last = now
+            if (steady >= 5) return
+        }
+        error("the layout never settled")
+    }
+
     private fun SceneDriver.click(prefix: String) {
         press(prefix)
         frames(60)
@@ -279,19 +293,22 @@ class RunningSceneTest {
         data = data.copy(windows = listOf(WindowDump("1a2b3c4 com.example/com.example.Deep", deep, null)))
         scene(360) {
             click("Deep")
-            // Deeper rows land under the fold: wheel the page down until each is on screen.
+            // Deeper rows land under the fold: scroll the page down (the list's own scroll action, so no platform's
+            // wheel step matters) until each is on screen, then wait for the layout to stop moving.
             fun onScreen(label: String) {
-                repeat(30) {
+                repeat(60) {
                     val row = text(label).singleOrNull()
                     if (row != null && row.bounds().bottom < 690f) return
-                    scene.sendPointerEvent(PointerEventType.Scroll, Offset(200f, 400f), scrollDelta = Offset(0f, 1f), type = PointerType.Mouse)
-                    frames(10)
+                    val page = nodes().single { it.config.getOrNull(SemanticsProperties.TestTag) == RunningListTag }
+                    page.config[SemanticsActions.ScrollBy].action!!.invoke(0f, 100f)
+                    settle()
                 }
             }
             // The root (Level0) opens with its window.
             for (i in 1..11) {
                 onScreen("Level$i")
-                click("Level$i")
+                press("Level$i")
+                settle()
             }
             onScreen("Leaf")
             val leaf = text("Leaf").single()
@@ -306,7 +323,7 @@ class RunningSceneTest {
             val rootBefore = text("Level11").single().bounds().left
             // A scroll can't be sent as a horizontal wheel in a test scene; the semantics action scrolls the same state.
             leafLine.config[SemanticsActions.ScrollBy].action!!.invoke(60f, 0f)
-            frames(30)
+            settle()
             assertEquals(before - 60f, text("Leaf").single().bounds().left, "the deepest line moved left")
             assertEquals(rootBefore - 60f, text("Level11").single().bounds().left, "every line of the tree moves with it")
             assertEquals(list.bounds(), nodes().single { it.config.getOrNull(SemanticsProperties.TestTag) == RunningListTag }.bounds(), "the page stays put")
