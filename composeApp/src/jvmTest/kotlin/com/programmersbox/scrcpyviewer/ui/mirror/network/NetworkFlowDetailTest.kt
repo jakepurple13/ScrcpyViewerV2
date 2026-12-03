@@ -26,6 +26,7 @@ import com.programmersbox.scrcpyviewer.capture.MqttSubscription
 import com.programmersbox.scrcpyviewer.capture.MqttType
 import com.programmersbox.scrcpyviewer.capture.Timing
 import com.programmersbox.scrcpyviewer.capture.UdpStats
+import com.programmersbox.scrcpyviewer.capture.curlBash
 import com.programmersbox.scrcpyviewer.capture.mosquittoPub
 import com.programmersbox.scrcpyviewer.capture.protocol.UidReason
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
@@ -85,6 +86,69 @@ class NetworkFlowDetailTest {
         }
         d.frames(10)
         return Shown(d, state, copies)
+    }
+
+    /** [e]'s detail with [actions], its "More copy options" menu open when [e] is HTTP (else the flow's "Copy options"). */
+    private fun menuOf(e: Exchange, actions: DetailActions): SceneDriver {
+        val d = helpScene(700, 700) {
+            CompositionLocalProvider(LocalReduceMotion provides true) {
+                NetworkDetail(e, tabsFor(e).first(), {}, bodyDropped = false, motion = false, onBack = null, onClose = {}, actions = actions)
+            }
+        }
+        d.frames(10)
+        val button = d.nodes().first {
+            it.config.getOrNull(SemanticsProperties.ContentDescription)?.any { c -> c == "More copy options" || c == "Copy options" } == true
+        }
+        d.click(button.boundsInRoot.center)
+        d.frames(10)
+        return d
+    }
+
+    private val secretGet = exchange(1, NOTES_UID).copy(requestHeaders = listOf("authorization" to "Bearer ••••••"))
+
+    @Test
+    fun `Share as cURL sends the same text as Copy as cURL, secrets still masked`() = onEdt {
+        val shared = CopyOnWriteArrayList<Pair<String, String>>()
+        val d = menuOf(secretGet, DetailActions({ _, _ -> }, {}, shareText = { title, text -> shared += title to text }, shareHar = {}))
+        d.click("Share as cURL")
+        d.frames(5)
+        assertEquals(listOf("cURL" to curlBash(secretGet)), shared.toList())
+        assertTrue("abc" !in shared.single().second && "••••••" in shared.single().second)
+        d.scene.close()
+    }
+
+    @Test
+    fun `Share HAR calls shareHar once, and a flow's menu offers mosquitto_pub only with a publish`() = onEdt {
+        var har = 0
+        val shared = CopyOnWriteArrayList<Pair<String, String>>()
+        val actions = DetailActions({ _, _ -> }, {}, shareText = { t, s -> shared += t to s }, shareHar = { har++ })
+        val http = menuOf(secretGet, actions)
+        http.click("Share HAR")
+        http.frames(5)
+        assertEquals(1, har)
+        http.scene.close()
+        val flow = menuOf(mqtt(), actions)
+        flow.click("Share as mosquitto_pub")
+        flow.frames(5)
+        val m = mqtt()
+        assertEquals(listOf("mosquitto_pub" to mosquittoPub(m, m.mqtt.last { it.type == MqttType.Publish })), shared.toList())
+        flow.scene.close()
+        val noPublish = menuOf(dns(), actions)
+        assertNull(noPublish.node("Share as mosquitto_pub"))
+        assertNotNull(noPublish.node("Share HAR"))
+        noPublish.scene.close()
+    }
+
+    @Test
+    fun `no share items without support`() = onEdt {
+        for (e in listOf(secretGet, mqtt(), dns())) {
+            val d = menuOf(e, DetailActions({ _, _ -> }, {}))
+            assertNotNull(d.node("Save all as HAR"), "the menu is open")
+            assertNull(d.node("Share as cURL"))
+            assertNull(d.node("Share as mosquitto_pub"))
+            assertNull(d.node("Share HAR"))
+            d.scene.close()
+        }
     }
 
     /** Frames (letting off-thread work finish between them) until [done], or fails with [what]. */

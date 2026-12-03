@@ -103,6 +103,7 @@ import com.programmersbox.scrcpyviewer.capture.mosquittoPub
 import com.programmersbox.scrcpyviewer.capture.protocol.UidReason
 import com.programmersbox.scrcpyviewer.capture.responseText
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Share
 import com.programmersbox.scrcpyviewer.ui.common.BackArrowRow
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
 import com.programmersbox.scrcpyviewer.ui.common.SearchField
@@ -123,6 +124,10 @@ private val WS_CLOCK = DateTimeFormatter.ofPattern("mm:ss.SSS").withZone(ZoneId.
 internal class DetailActions(
     val copy: (text: String, done: String) -> Unit,
     val saveHar: () -> Unit,
+    /** Opens the share sheet with [text] (null where sharing isn't supported: the menu items are hidden). */
+    val shareText: ((title: String, text: String) -> Unit)? = null,
+    /** Shares the whole capture as a HAR file (null where sharing isn't supported). */
+    val shareHar: (() -> Unit)? = null,
 )
 
 /**
@@ -287,6 +292,9 @@ private fun CopyActions(e: Exchange, actions: DetailActions) {
                 MenuCopy("Copy as cURL (Windows)", "cmd") { actions.copy(curlCmd(e), "Copied as cURL (Windows)"); menu = false }
                 MenuCopy("Copy URL", null) { actions.copy(e.url, "Copied URL"); menu = false }
                 MenuCopy("Copy response", null, enabled = response != null) { actions.copy(response.orEmpty(), "Copied response"); menu = false }
+                actions.shareText?.let { share ->
+                    MenuShare("Share as cURL") { share("cURL", curlBash(e)); menu = false }
+                }
                 HorizontalDivider(Modifier.padding(vertical = 4.dp))
                 DropdownMenuItem(
                     text = { Text("Save all as HAR") },
@@ -296,6 +304,7 @@ private fun CopyActions(e: Exchange, actions: DetailActions) {
                         actions.saveHar()
                     },
                 )
+                actions.shareHar?.let { share -> MenuShare("Share HAR") { share(); menu = false } }
             }
         }
     }
@@ -320,6 +329,9 @@ private fun FlowCopyActions(e: Exchange, actions: DetailActions) {
                     actions.copy(mosquittoPub(e, publish), "Copied as mosquitto_pub")
                     menu = false
                 }
+                actions.shareText?.let { share ->
+                    MenuShare("Share as mosquitto_pub") { share("mosquitto_pub", mosquittoPub(e, publish)); menu = false }
+                }
             }
             HorizontalDivider(Modifier.padding(vertical = 4.dp))
             DropdownMenuItem(
@@ -330,8 +342,14 @@ private fun FlowCopyActions(e: Exchange, actions: DetailActions) {
                     actions.saveHar()
                 },
             )
+            actions.shareHar?.let { share -> MenuShare("Share HAR") { share(); menu = false } }
         }
     }
+}
+
+@Composable
+private fun MenuShare(label: String, onClick: () -> Unit) {
+    DropdownMenuItem(text = { Text(label) }, leadingIcon = { Icon(Icons.Filled.Share, null) }, onClick = onClick)
 }
 
 @Composable
