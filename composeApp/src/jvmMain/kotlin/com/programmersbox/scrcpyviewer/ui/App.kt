@@ -158,6 +158,7 @@ import com.programmersbox.scrcpyviewer.ui.traces.TracesState
 import com.programmersbox.scrcpyviewer.traces.record.TraceRecordJobs
 import com.programmersbox.scrcpyviewer.ui.traces.record.RecordDialogHost
 import com.programmersbox.scrcpyviewer.ui.traces.record.RecordTraceDialogHost
+import com.programmersbox.scrcpyviewer.ui.traces.record.mainWindowFailures
 import com.programmersbox.scrcpyviewer.ui.traces.record.showRecordFailures
 import java.nio.file.Path
 import com.programmersbox.scrcpyviewer.ui.common.rememberPickerGuard
@@ -454,9 +455,10 @@ fun App(
         val following = tracesState.followFinished(traceRecordJobs.finished)
         onDispose { following.cancel() }
     }
-    // A failure no dialog shows (this window's, or a mirror window's): its message, with Try again for that phone.
+    // A failure no dialog shows (this window's, or a mirror window's), and not started in a mirror window that is still
+    // open (that window says it): its message, with Try again for that phone.
     LaunchedEffect(tracesState, snackbar, recordDialog) {
-        showRecordFailures(tracesState.failures.filter { !mainWindowRequests.recordingShownElsewhere(it.serial) }, snackbar) { job ->
+        showRecordFailures(mainWindowFailures(tracesState.failures, mainWindowRequests), snackbar) { job ->
             recordDialog.open(job.serial, job.options)
         }
     }
@@ -626,7 +628,11 @@ fun App(
                 }
                 ReportDropOverlay(reportDrop)
                 TakeReportDialogHost(reportDialog, reportJobs, onCancel = cancelReport)
-                RecordTraceDialogHost(recordDialog, traceRecordJobs, onDone = landTrace, onShowing = tracesState::showingRecording)
+                RecordTraceDialogHost(
+                    recordDialog, traceRecordJobs, onDone = landTrace, onShowing = tracesState::showingRecording,
+                    // Started here: this window reports its end, even if a mirror window started the last one there.
+                    onStarted = { mainWindowRequests.recordStartedIn(null, it) },
+                )
                 // Waits while the privacy prompt is open; the prompt opens only when this is not up.
                 if (updateDialogWanted && !privacyPromptOpen) {
                     UpdateDialog(

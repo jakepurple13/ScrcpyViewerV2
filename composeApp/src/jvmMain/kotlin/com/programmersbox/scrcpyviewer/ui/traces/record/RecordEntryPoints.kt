@@ -32,8 +32,10 @@ import com.programmersbox.scrcpyviewer.ui.bugreport.JobRing
 import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
 import com.programmersbox.scrcpyviewer.ui.common.LocalBarProbe
 import com.programmersbox.scrcpyviewer.ui.theme.OutlinedButton
+import com.programmersbox.scrcpyviewer.ui.navigation.MainWindowRequests
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.filter
 import java.nio.file.Path
 
 // Where a trace recording starts from: the Traces screen's Record trace, the device detail (beside Take bug report),
@@ -125,12 +127,14 @@ fun RecordTraceDialogHost(
     jobs: TraceRecordJobs,
     onDone: (Path) -> Unit,
     onShowing: (serial: String?) -> Unit = {},
+    onStarted: (serial: String) -> Unit = {},
 ) {
     val form = host.form ?: return
     RecordTraceDialog(
         form, jobs,
         onClose = host::close,
         onDone = onDone,
+        onStarted = onStarted,
         listApps = jobs::listApps,
         onShowing = onShowing,
     )
@@ -145,5 +149,43 @@ suspend fun showRecordFailures(failures: Flow<TraceRecordJob>, snackbar: Snackba
         val message = (job.state as? RecordState.Failed)?.message ?: return@collect
         val result = snackbar.showSnackbar(message, actionLabel = TryAgainText, duration = SnackbarDuration.Long)
         if (result == SnackbarResult.ActionPerformed) onTryAgain(job)
+    }
+}
+
+/** The failures the main window reports: those no other window reports ([MainWindowRequests.recordingReportedElsewhere]). */
+fun mainWindowFailures(failures: Flow<TraceRecordJob>, requests: MainWindowRequests): Flow<TraceRecordJob> =
+    failures.filter { !requests.recordingReportedElsewhere(it.serial) }
+
+/** The snackbar message of a recording that ended saved while its window's dialog was closed. */
+const val TraceSavedText = "Trace saved"
+
+/** Its action: shows the trace in the main window's Traces. */
+const val OpenSavedTraceText = "Open"
+
+/**
+ * A window other than the main one (a mirror window) reports in its [snackbar] the recordings it started whose end its
+ * own dialog doesn't show ([reportsHere]): a failure with Try again ([onTryAgain] gets the job), a saved trace with
+ * Open ([onOpen] gets the file). Runs until cancelled.
+ */
+suspend fun showRecordEndsInWindow(
+    finished: Flow<TraceRecordJob>,
+    snackbar: SnackbarHostState,
+    reportsHere: (TraceRecordJob) -> Boolean,
+    onTryAgain: (TraceRecordJob) -> Unit,
+    onOpen: (Path) -> Unit,
+) {
+    finished.collect { job ->
+        if (!reportsHere(job)) return@collect
+        when (val state = job.state) {
+            is RecordState.Failed -> {
+                val result = snackbar.showSnackbar(state.message, actionLabel = TryAgainText, duration = SnackbarDuration.Long)
+                if (result == SnackbarResult.ActionPerformed) onTryAgain(job)
+            }
+            is RecordState.Done -> {
+                val result = snackbar.showSnackbar(TraceSavedText, actionLabel = OpenSavedTraceText, duration = SnackbarDuration.Long)
+                if (result == SnackbarResult.ActionPerformed) onOpen(state.file)
+            }
+            else -> Unit
+        }
     }
 }

@@ -90,6 +90,7 @@ import com.programmersbox.scrcpyviewer.traces.record.TraceRecordJobs
 import com.programmersbox.scrcpyviewer.ui.navigation.MainWindowRequests
 import com.programmersbox.scrcpyviewer.ui.traces.record.RecordDialogHost
 import com.programmersbox.scrcpyviewer.ui.traces.record.RecordTraceDialogHost
+import com.programmersbox.scrcpyviewer.ui.traces.record.showRecordEndsInWindow
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.type
 import com.programmersbox.scrcpyviewer.bugreport.BugReportJobs
@@ -352,7 +353,18 @@ fun MirrorWindow(
     val reportJobs by bugReportJobs.jobs.collectAsState()
     // The Record trace tile opens this window's own dialog, for this phone; its trace lands in the main window's Traces.
     val traceDialog = remember(serial) { RecordDialogHost(appSettings, controller.devices) }
-    DisposableEffect(traceDialog) { onDispose { mainWindowRequests.showingRecording(traceDialog, null) } }
+    // Closed: recordings started here report in the main window from now on.
+    DisposableEffect(traceDialog) { onDispose { mainWindowRequests.windowClosed(traceDialog) } }
+    // A recording started here whose end this window's dialog doesn't show: said in this window's snackbar, a failure
+    // with Try again (this dialog, its choices), a saved trace with Open (the main window's Traces).
+    LaunchedEffect(traceDialog, traceRecordJobs) {
+        showRecordEndsInWindow(
+            traceRecordJobs.finished, snackbar,
+            reportsHere = { mainWindowRequests.reportsIn(traceDialog, it.serial) },
+            onTryAgain = { traceDialog.open(it.serial, it.options) },
+            onOpen = mainWindowRequests::landRecordedTrace,
+        )
+    }
     val quickActions = rememberQuickActions(
         serial, session, adb, ::notify, onManage = actionsNavigation::open, onNewAction = actionsNavigation::openNew, title = model,
         followers = {
@@ -1055,11 +1067,12 @@ fun MirrorWindow(
                 SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 80.dp, bottom = 44.dp))
                 // An AI agent's "Let <tool> control capture?": in this window whatever tab is open, sheet or not.
                 quickActions.network?.let { com.programmersbox.scrcpyviewer.ui.mirror.network.AgentPromptDialog(it) }
-                // Record trace, for this phone. A failure shown here isn't reported again by the main window.
+                // Record trace, for this phone. A recording started here reports its end here, not in the main window.
                 RecordTraceDialogHost(
                     traceDialog, traceRecordJobs,
                     onDone = mainWindowRequests::landRecordedTrace,
                     onShowing = { mainWindowRequests.showingRecording(traceDialog, it) },
+                    onStarted = { mainWindowRequests.recordStartedIn(traceDialog, it) },
                 )
             }
         }

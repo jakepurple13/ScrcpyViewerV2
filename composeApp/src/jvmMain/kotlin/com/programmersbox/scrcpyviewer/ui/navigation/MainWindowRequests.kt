@@ -75,6 +75,35 @@ class MainWindowRequests {
     /** A dialog in another window shows [serial]'s recording. */
     fun recordingShownElsewhere(serial: String): Boolean = serial in recordViews.values
 
+    /** The serial whose running or failed view [window]'s record dialog shows, or null. */
+    fun shownIn(window: Any): String? = recordViews[window]
+
+    // Serial to the window (any key) its latest recording was started from, while that window is open.
+    private val recordOrigins = ConcurrentHashMap<String, Any>()
+
+    /**
+     * A record dialog started a recording on [serial]: in [window] (a mirror window), or in the main window (null). Its
+     * end is reported in that window while it is open, else in the main window.
+     */
+    fun recordStartedIn(window: Any?, serial: String) {
+        if (window == null) recordOrigins.remove(serial) else recordOrigins[serial] = window
+    }
+
+    /** The open window other than the main one that [serial]'s recording was started from, or null. */
+    fun recordOrigin(serial: String): Any? = recordOrigins[serial]
+
+    /** [window] closed: its dialog shows nothing, and the recordings started there report in the main window. */
+    fun windowClosed(window: Any) {
+        recordViews.remove(window)
+        recordOrigins.values.removeIf { it === window }
+    }
+
+    /** Another window reports [serial]'s recording end: its dialog shows it, or it was started there and is open. */
+    fun recordingReportedElsewhere(serial: String): Boolean = recordingShownElsewhere(serial) || recordOrigins.containsKey(serial)
+
+    /** [window] reports the end of [serial]'s recording in its own snackbar: started there, and its dialog doesn't show it. */
+    fun reportsIn(window: Any, serial: String): Boolean = recordOrigins[serial] === window && recordViews[window] != serial
+
     private val _notices = MutableSharedFlow<String>(extraBufferCapacity = 8)
 
     /** Messages for the main window's snackbar from outside App (the title bar menu). */
