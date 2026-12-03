@@ -201,3 +201,11 @@ internal fun recordedFor(durationNs: Long): String {
 
 /** "1 thread", "1,906 threads". */
 internal fun counted(n: Int, one: String, many: String): String = String.format(Locale.US, "%,d %s", n, if (n == 1) one else many)
+
+/** The title and body for a failed download (not Unsupported), shared by the Trace card and Settings › Tools. */
+internal fun downloadFailureText(reason: com.programmersbox.scrcpyviewer.bugreport.trace.ToolFailure, bytes: Long): Pair<String, String> = when (reason) {
+    com.programmersbox.scrcpyviewer.bugreport.trace.ToolFailure.ChecksumMismatch -> MismatchTitle to MismatchBody
+    com.programmersbox.scrcpyviewer.bugreport.trace.ToolFailure.DiskFull -> DiskFullTitle to diskFullBody(bytes)
+    com.programmersbox.scrcpyviewer.bugreport.trace.ToolFailure.Offline -> OfflineTitle to OfflineBody
+    else -> OfflineTitle to OtherBody
+}

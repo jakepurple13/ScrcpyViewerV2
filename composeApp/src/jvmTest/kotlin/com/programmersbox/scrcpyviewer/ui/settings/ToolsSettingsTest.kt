@@ -248,4 +248,43 @@ class ToolsSettingsTest {
             assertEquals(1, tool.downloads)
         }
     }
+
+    @Test
+    fun `asking to remove glides the height under motion, then settles`() {
+        val tool = FakeTraceTool(initial = ready)
+        var out = Triple(0f, 0f, 0f)
+        onEdt {
+            val driver = SceneDriver(ImageComposeScene(1000, 800, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides false, LocalWindowInfo provides windowInfo) {
+                        Surface {
+                            Box(Modifier.width(1000.dp).height(800.dp)) {
+                                SettingsContent(
+                                    SettingsUiState(tools = ToolsUiState(ready, true, tool.build)), UpdateUiState(),
+                                    SettingsNav(selected = SettingsCategoryId.Tools), SettingsActions(),
+                                )
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                driver.frames(120)
+                // The card's bottom: the lowest text of the page.
+                fun bottom() = driver.nodes().filter { it.texts().isNotEmpty() && it.boundsInRoot.left > 240f }.maxOf { it.boundsInRoot.bottom }
+                val before = bottom()
+                val remove = driver.nodes().last { SemanticsActions.OnClick in it.config && it.has("Remove") }
+                remove.config[SemanticsActions.OnClick].action?.invoke()
+                driver.frames(6)
+                val mid = bottom()
+                driver.frames(200)
+                out = Triple(before, mid, bottom())
+            } finally {
+                driver.scene.close()
+            }
+        }
+        val (before, mid, after) = out
+        assertTrue(before != after, "the question changes the height: $before -> $after")
+        assertTrue(mid > minOf(before, after) && mid < maxOf(before, after), "mid $mid strictly between $before and $after")
+    }
 }

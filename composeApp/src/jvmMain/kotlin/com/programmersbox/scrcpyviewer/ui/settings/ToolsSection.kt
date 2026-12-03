@@ -26,13 +26,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.bugreport.trace.ToolFailure
 import com.programmersbox.scrcpyviewer.bugreport.trace.ToolState
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.DiskFullTitle
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.MismatchBody
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.OfflineBody
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.OfflineTitle
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.OtherBody
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ProgressBlock
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.diskFullBody
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.downloadFailureText
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.megabytes
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.megabytesOf
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.speedAndTimeLeft
@@ -72,14 +67,6 @@ internal fun toolsKind(tools: ToolsUiState, confirmingRemove: Boolean): ToolsKin
         confirmingRemove -> ToolsKind.ConfirmRemove
         else -> ToolsKind.Installed
     }
-}
-
-/** The text for a failed download, shared with the Trace card. */
-internal fun toolsFailureText(reason: ToolFailure, bytes: Long): String = when (reason) {
-    ToolFailure.Offline -> OfflineBody
-    ToolFailure.ChecksumMismatch -> MismatchBody
-    ToolFailure.DiskFull -> diskFullBody(bytes)
-    else -> OtherBody
 }
 
 @Composable
@@ -126,11 +113,9 @@ internal fun TraceProcessorControl(b: SettingsBindings) {
                 ToolsKind.Verifying -> ProgressBlock(fraction = null, left = TOOLS_CHECKING, right = "")
                 ToolsKind.Failed -> {
                     val reason = (shown.trace as? ToolState.Failed)?.reason ?: ToolFailure.Other
-                    Text(
-                        if (reason == ToolFailure.DiskFull) DiskFullTitle else OfflineTitle,
-                        style = MaterialTheme.typography.titleSmall,
-                    )
-                    Muted(toolsFailureText(reason, shown.build?.bytes ?: 0))
+                    val (title, body) = downloadFailureText(reason, shown.build?.bytes ?: 0)
+                    Text(title, style = MaterialTheme.typography.titleSmall)
+                    Muted(body)
                     Button(onClick = b.actions.onToolsDownload) { Text("Try again", maxLines = 1) }
                 }
                 ToolsKind.Installed, ToolsKind.ConfirmRemove -> Installed(b, shown, shownKind == ToolsKind.ConfirmRemove) { confirming = it }
@@ -158,18 +143,18 @@ private fun Installed(b: SettingsBindings, tools: ToolsUiState, confirming: Bool
             Button(onClick = { setConfirming(false); b.actions.onToolsRemove() }) { Text("Remove", maxLines = 1) }
             OutlinedButton(onClick = { setConfirming(false) }) { Text("Keep", maxLines = 1) }
         }
-        return
+    } else {
+        AdaptiveRow(
+            text = { Muted(installedLine(ready.version, ready.bytes)) },
+            control = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (update != null) Button(onClick = b.actions.onToolsDownload) { Text("Update to ${update.version}", maxLines = 1) }
+                    OutlinedButton(onClick = { setConfirming(true) }) { Text("Remove", maxLines = 1) }
+                }
+            },
+            textMin = 160.dp, gap = 12.dp,
+        )
     }
-    AdaptiveRow(
-        text = { Muted(installedLine(ready.version, ready.bytes)) },
-        control = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (update != null) Button(onClick = b.actions.onToolsDownload) { Text("Update to ${update.version}", maxLines = 1) }
-                OutlinedButton(onClick = { setConfirming(true) }) { Text("Remove", maxLines = 1) }
-            }
-        },
-        textMin = 160.dp, gap = 12.dp,
-    )
     AdaptiveRow(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {

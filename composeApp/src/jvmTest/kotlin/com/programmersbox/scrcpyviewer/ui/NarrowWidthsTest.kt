@@ -79,6 +79,10 @@ import com.programmersbox.scrcpyviewer.adb.ShellResult
 import com.programmersbox.scrcpyviewer.adb.ShellRunner
 import com.programmersbox.scrcpyviewer.apps.DeviceApp
 import com.programmersbox.scrcpyviewer.bugreport.sections.EntryKind
+import com.programmersbox.scrcpyviewer.bugreport.trace.ToolFailure
+import com.programmersbox.scrcpyviewer.bugreport.trace.ToolPlatform
+import com.programmersbox.scrcpyviewer.bugreport.trace.ToolState
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceProcessorManifest
 import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineData
 import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineEvent
 import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineLane
@@ -1263,19 +1267,23 @@ class NarrowWidthsTest {
 
     @Test
     fun `Settings - Tools at every window width`() {
-        val build = com.programmersbox.scrcpyviewer.bugreport.trace.TraceProcessorManifest.builds.getValue(com.programmersbox.scrcpyviewer.bugreport.trace.ToolPlatform.MacArm64)
+        val build = TraceProcessorManifest.builds.getValue(ToolPlatform.MacArm64)
         val path = java.nio.file.Paths.get("/Users/someone/Library/Application Support/Scrcpy Vwr/tools/trace_processor/v59.1/trace_processor_shell")
-        val ready = com.programmersbox.scrcpyviewer.bugreport.trace.ToolState.Ready(path, "v59.1", build.bytes)
-        val old = com.programmersbox.scrcpyviewer.bugreport.trace.ToolState.Ready(path, "v58.0", build.bytes)
+        val ready = ToolState.Ready(path, "v59.1", build.bytes)
+        val old = ToolState.Ready(path, "v58.0", build.bytes)
+        // State, the label that must show, and a button to press first (to reach the remove question).
         val states = listOf(
-            "Ready" to (ready to "Remove"),
-            "NotDownloaded" to (com.programmersbox.scrcpyviewer.bugreport.trace.ToolState.NotDownloaded to "Download"),
-            "Downloading" to (com.programmersbox.scrcpyviewer.bugreport.trace.ToolState.Downloading(4_000_000, build.bytes, 2_000_000) to "Cancel"),
-            "Update" to (com.programmersbox.scrcpyviewer.bugreport.trace.ToolState.UpdateAvailable(old, build) to "Update to v59.1"),
-            "Offline" to (com.programmersbox.scrcpyviewer.bugreport.trace.ToolState.Failed(com.programmersbox.scrcpyviewer.bugreport.trace.ToolFailure.Offline) to "Try again"),
+            "Ready" to Triple(ready, "Remove", null),
+            "ConfirmRemove" to Triple(ready, "Keep", "Remove"),
+            "NotDownloaded" to Triple(ToolState.NotDownloaded, "Download", null),
+            "Downloading" to Triple(ToolState.Downloading(4_000_000, build.bytes, 2_000_000), "Cancel", null),
+            "Verifying" to Triple(ToolState.Verifying, "Checking…", null),
+            "Update" to Triple(ToolState.UpdateAvailable(old, build), "Update to v59.1", null),
+            "Offline" to Triple(ToolState.Failed(ToolFailure.Offline), "Try again", null),
+            "Mismatch" to Triple(ToolState.Failed(ToolFailure.ChecksumMismatch), "Try again", null),
         )
-        for ((name, pair) in states) for (window in windows) onEdt {
-            val (toolState, primary) = pair
+        for ((name, triple) in states) for (window in windows) onEdt {
+            val (toolState, primary, pressFirst) = triple
             val content = window - RAIL
             val info = object : WindowInfo {
                 override val isWindowFocused = true
@@ -1295,6 +1303,7 @@ class NarrowWidthsTest {
             })
             try {
                 d.frames(150)
+                pressFirst?.let { d.clickText(it, content) }
                 check(d, primary, content, "Tools $name at $window")
                 check(d, TRACE_PROCESSOR_TITLE, content, "Tools $name at $window")
             } finally {

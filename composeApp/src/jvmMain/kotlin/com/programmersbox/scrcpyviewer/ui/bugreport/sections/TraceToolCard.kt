@@ -275,11 +275,8 @@ private fun DownloadFailedContent(view: ToolCardView.DownloadFailed, actions: To
             }
         }
         else -> {
-            val (icon, title, body) = when (view.reason) {
-                ToolFailure.Offline -> Triple(Icons.Outlined.CloudOff, OfflineTitle, OfflineBody)
-                ToolFailure.DiskFull -> Triple(Icons.Outlined.ErrorOutline, DiskFullTitle, diskFullBody(view.bytes))
-                else -> Triple(Icons.Outlined.ErrorOutline, OfflineTitle, OtherBody)
-            }
+            val (title, body) = downloadFailureText(view.reason, view.bytes)
+            val icon = if (view.reason == ToolFailure.Offline) Icons.Outlined.CloudOff else Icons.Outlined.ErrorOutline
             Head(icon, title, body, error = true)
             StepList(listOf(StepMark.Failed, StepMark.Waiting, StepMark.Waiting))
             CardButtons(stacked) { m ->
