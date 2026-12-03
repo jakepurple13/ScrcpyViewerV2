@@ -31,6 +31,12 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+@Flaky(
+    reason = "Each test waits on cards driven by coroutines on Dispatchers.Default; on the 2-core CI runners a random one " +
+        "times out (offline, session switch, try again). Failed on ubuntu-latest and macos-15, runs 47145159450 and " +
+        "47150442410 (PR #131).",
+    retries = 2,
+)
 class InAppTraceTest {
     private val dir: Path = createTempDirectory("in-app-trace")
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -256,11 +262,6 @@ class InAppTraceTest {
     }
 
     @Test
-    @Flaky(
-        reason = "The second Downloading card can show (phase pending) before the fake's download() has counted the call, " +
-            "so `downloads == 2` races on slow runners. Failed on ubuntu-latest, run 47145159450 (PR #131).",
-        retries = 2,
-    )
     fun offlineShowsItsErrorAndBackAsksAgain() = runBlocking<Unit> {
         val tool = FakeTraceTool()
         val app = app(tool)
@@ -306,11 +307,6 @@ class InAppTraceTest {
     }
 
     @Test
-    @Flaky(
-        reason = "Switching traces closes A's session off-thread while B's session starts; the end checks race that " +
-            "on slow runners (cause not pinned down). Failed on macos-15, run 47145159450 (PR #131).",
-        retries = 2,
-    )
     fun openingAnotherTraceClosesThePreviousSession() = runBlocking<Unit> {
         val starter = FakeStarter()
         val app = app(FakeTraceTool(initial = ready), starter)
