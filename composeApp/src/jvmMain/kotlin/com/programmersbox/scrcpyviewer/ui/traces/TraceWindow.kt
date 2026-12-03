@@ -231,7 +231,8 @@ fun TraceWindow(
     val entries by library.entries.collectAsState()
     val entry = entries.firstOrNull { it.key == open.key }
     val header = traceHeader(open.key, entry)
-    // Recording (a later sub-PR) gives traces a device; until then the name stands alone.
+    // The device in the title arrives with recording (sub-PR 2), which records it with the trace; until then the
+    // title is "<name> · Trace".
     val title = traceWindowTitle(header.name, null)
     // Fresh each time it opens: nothing about size or position is saved. On the opener's screen, not the main one's.
     val target = remember {
@@ -287,6 +288,8 @@ fun TraceWindow(
         }
         LaunchedEffect(window, closing) {
             if (!closing) return@LaunchedEffect
+            // Opened again while it fades, the trace gets a new window (TraceWindows.open).
+            windows.closing(open.key)
             if (!reduce) {
                 val ns = window.nsPointer()
                 val from = window.screenRect()

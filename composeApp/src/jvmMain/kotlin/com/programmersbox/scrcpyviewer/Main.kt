@@ -419,12 +419,13 @@ fun main() {
         }
         // One window per open trace, each holding its own loaded trace; they close with the app.
         for (t in traceWindowsOpen) {
-            key(t.key) {
+            // By cascade too: a trace opened again while its window fades out gets a new window.
+            key(t.key, t.cascade) {
                 TraceWindow(
                     t, settings.appTheme, windows = traceWindows,
                     // The window it was opened from (focused last), else the main window: it opens on that screen.
                     opener = { LastActiveWindow.bounds() ?: mainWindow?.screenRect() },
-                ) { traceWindows.close(t.key) }
+                ) { traceWindows.closed(t) }
             }
         }
         // One raw text window per file per report; they close with their report.

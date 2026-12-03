@@ -10,6 +10,8 @@ import java.nio.file.Path
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
 
 /** The open trace windows: one per trace, a second open brings the first forward. */
 class TraceWindowsTest {
@@ -43,6 +45,31 @@ class TraceWindowsTest {
         windows.close(a)
         windows.open(a)
         assertEquals(listOf(b to 1, a to 2), windows.open.value.map { it.key to it.cascade }, "never lands on an open one's step")
+    }
+
+    @Test
+    fun reopenWhileClosingMakesANewWindow() = runBlocking {
+        val asked = mutableListOf<TraceKey>()
+        val collector = launch(start = CoroutineStart.UNDISPATCHED) { windows.focusRequests.collect { asked += it } }
+        windows.open(a)
+        val first = windows.open.value.single()
+        windows.closing(a)
+        windows.open(a)
+        yield()
+        val second = windows.open.value.single()
+        assertEquals(a, second.key)
+        assertNotEquals(first, second, "a new window, not a focus request")
+        assertTrue(asked.isEmpty())
+        // The old window's fade ends: the new one stays.
+        windows.closed(first)
+        assertEquals(listOf(second), windows.open.value)
+        // The new window is not closing: a second open focuses it.
+        windows.open(a)
+        yield()
+        assertEquals(listOf<TraceKey>(a), asked)
+        windows.closed(second)
+        assertTrue(windows.open.value.isEmpty())
+        collector.cancel()
     }
 
     @Test

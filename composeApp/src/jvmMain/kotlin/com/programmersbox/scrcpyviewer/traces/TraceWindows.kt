@@ -34,24 +34,55 @@ class TraceWindows(val sessions: TraceSessions) {
     /** A trace asked to open again: its window comes forward and flashes. */
     val focusRequests: SharedFlow<TraceKey> = _focusRequests.asSharedFlow()
 
-    /** Opens [key] in its own window, or brings its window forward when it is already open. */
+    // Keys whose window is fading out: opening one again gives it a new window rather than a focus request.
+    private val closing = HashSet<TraceKey>()
+
+    /**
+     * Opens [key] in its own window, or brings its window forward when it is already open. A window still closing
+     * ([closing]) is replaced by a new one (a new [OpenTrace], so its host composes a fresh window).
+     */
     fun open(key: TraceKey) {
         val k = key.normalized()
         val already = synchronized(lock) {
-            if (_open.value.any { it.key == k }) {
-                true
-            } else {
-                _open.value = _open.value + OpenTrace(k, nextCascade++)
-                false
+            val shown = _open.value.firstOrNull { it.key == k }
+            when {
+                shown == null -> {
+                    _open.value = _open.value + OpenTrace(k, nextCascade++)
+                    false
+                }
+                k in closing -> {
+                    closing -= k
+                    _open.value = _open.value.map { if (it === shown) OpenTrace(k, nextCascade++) else it }
+                    false
+                }
+                else -> true
             }
         }
         if (already) _focusRequests.tryEmit(k)
     }
 
-    /** [key]'s window closed (or its trace was deleted): it leaves the list, and the window with it. */
+    /** [key]'s window started to close (its fade-out): an open meanwhile makes a new window. */
+    fun closing(key: TraceKey) {
+        val k = key.normalized()
+        synchronized(lock) { if (_open.value.any { it.key == k }) closing += k }
+    }
+
+    /** [window] finished closing: it leaves the list, unless a new window for its trace has replaced it. */
+    fun closed(window: OpenTrace) {
+        synchronized(lock) {
+            if (_open.value.none { it == window }) return
+            _open.value = _open.value.filterNot { it == window }
+            closing -= window.key
+        }
+    }
+
+    /** [key]'s trace was deleted (or its window is gone): it leaves the list, and the window with it, at once. */
     fun close(key: TraceKey) {
         val k = key.normalized()
-        synchronized(lock) { _open.value = _open.value.filterNot { it.key == k } }
+        synchronized(lock) {
+            _open.value = _open.value.filterNot { it.key == k }
+            closing -= k
+        }
     }
 }
 

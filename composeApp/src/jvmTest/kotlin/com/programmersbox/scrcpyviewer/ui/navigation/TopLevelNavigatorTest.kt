@@ -10,13 +10,14 @@ class TopLevelNavigatorTest {
     private val P = TopLevelRoute.Presets
     private val A = TopLevelRoute.Actions
     private val R = TopLevelRoute.Reports
+    private val T = TopLevelRoute.Traces
     private val S = TopLevelRoute.Settings
 
     @Test
     fun `starts on Devices with every destination kept below it`() {
         val nav = TopLevelNavigator()
         assertEquals(D, nav.current)
-        assertEquals(listOf(P, A, R, S, D), nav.backStack.toList())
+        assertEquals(listOf(P, A, R, T, S, D), nav.backStack.toList())
     }
 
     @Test
@@ -24,13 +25,13 @@ class TopLevelNavigatorTest {
         val nav = TopLevelNavigator()
         nav.select(P)
         assertEquals(P, nav.current)
-        assertEquals(listOf(A, R, S, D, P), nav.backStack.toList())
+        assertEquals(listOf(A, R, T, S, D, P), nav.backStack.toList())
         nav.select(S)
-        assertEquals(listOf(A, R, D, P, S), nav.backStack.toList())
+        assertEquals(listOf(A, R, T, D, P, S), nav.backStack.toList())
         nav.select(D)
-        assertEquals(listOf(A, R, P, S, D), nav.backStack.toList())
+        assertEquals(listOf(A, R, T, P, S, D), nav.backStack.toList())
         nav.select(R)
-        assertEquals(listOf(A, P, S, D, R), nav.backStack.toList())
+        assertEquals(listOf(A, T, P, S, D, R), nav.backStack.toList())
     }
 
     @Test
@@ -45,9 +46,9 @@ class TopLevelNavigatorTest {
     @Test
     fun `every destination appears exactly once after any switches`() {
         val nav = TopLevelNavigator()
-        listOf(S, P, R, P, D, S, D, R, P).forEach(nav::select)
+        listOf(S, P, R, T, P, D, S, D, R, T, P).forEach(nav::select)
         assertEquals(TopLevelRoute.all.toSet(), nav.backStack.toSet())
-        assertEquals(5, nav.backStack.size)
+        assertEquals(6, nav.backStack.size)
     }
 
     @Test
@@ -59,7 +60,7 @@ class TopLevelNavigatorTest {
     }
 
     @Test
-    fun `rail order lists every route once, Reports between Actions and Settings`() {
-        assertEquals(listOf(D, P, A, R, S), TopLevelRoute.all)
+    fun `rail order lists every route once, Reports then Traces between Actions and Settings`() {
+        assertEquals(listOf(D, P, A, R, T, S), TopLevelRoute.all)
     }
 }
