@@ -31,7 +31,7 @@ class AiSkillTest {
         assertTrue(rendered.startsWith("---\nname: scrcpy-vwr-actions\n"))
         val frontmatter = rendered.substringAfter("---\n").substringBefore("\n---\n")
         assertTrue(frontmatter.lines().any { it.startsWith("description: ") })
-        assertTrue("scrcpy-vwr-skill-version: 3" in frontmatter)
+        assertTrue("scrcpy-vwr-skill-version: 4" in frontmatter)
         assertTrue("network" in frontmatter.lines().first { it.startsWith("description: ") })
     }
 
@@ -45,6 +45,19 @@ class AiSkillTest {
             "clear_capture", "save_har",
         ).forEach { assertTrue("`$it`" in section, it) }
         listOf("Off", "Ask me", "Allow", "mirror window", "Never install", "masked").forEach { assertTrue(it in section, it) }
+    }
+
+    @Test
+    fun `phone tools section names every tool and shows recording around a test`() {
+        val section = rendered.substringAfter("## Phone tools").substringBefore("\n## ")
+        assertTrue(section != rendered, "section missing")
+        listOf(
+            "logcat_query", "logcat_wait_for", "bugreport_start", "bugreport_status", "bugreport_summary", "ui_tree",
+            "list_apps", "app_info", "device_state", "list_actions", "screenshot", "recording_start", "recording_stop",
+            "list_databases", "db_query", "list_dir", "pull_file",
+        ).forEach { assertTrue("`$it`" in section, it) }
+        assertTrue(section.indexOf("`recording_start`") < section.indexOf("`recording_stop`", section.indexOf("Record a test")))
+        assertTrue("**Data** tab" in section)
     }
 
     @Test

@@ -45,11 +45,16 @@ class ToolNamesTest {
         val text = AgentServer.INSTRUCTIONS
         for (tool in listOf(
             "logcat_query", "logcat_wait_for", "bugreport_start", "bugreport_status", "bugreport_summary", "ui_tree",
-            "list_apps", "app_info", "device_state", "list_actions",
+            "list_apps", "app_info", "device_state", "list_actions", "screenshot", "recording_start", "recording_stop",
+            "list_databases", "db_query", "list_dir", "pull_file",
         )) {
             assertTrue(tool in text, "instructions name $tool")
         }
         assertTrue("Use these tools rather than adb" in text)
         assertTrue("No Phone tool changes the phone" in text)
+        assertTrue("Data tab" in text && "Database tab" !in text)
+        assertTrue("never asks first" in text, "recording is not gated")
+        assertTrue("recording_stop after" in text)
+        assertTrue("Downloads/Scrcpy Vwr/agent" in text)
     }
 }

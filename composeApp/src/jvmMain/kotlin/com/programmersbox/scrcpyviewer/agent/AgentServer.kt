@@ -581,9 +581,15 @@ class AgentServer(
             mirror window open, or only one is attached:
             - Logs and bug reports: logcat_query searches the log, logcat_wait_for waits for a new line;
               bugreport_start takes a bug report, bugreport_status follows it, bugreport_summary reads it.
-            - Screen: ui_tree reads the text, buttons and layout on screen.
+            - Screen: ui_tree reads the text, buttons and layout on screen; screenshot returns a picture of it;
+              recording_start records the phone's mirror window (it needs that window open and never asks first),
+              recording_stop saves the video. To record the phone while you test it, call recording_start before and
+              recording_stop after. Recordings stop on their own after a time limit.
             - Apps: list_apps lists installed packages, app_info reads one app's version and permissions;
-              list_databases lists an app's SQLite databases, db_query runs one read-only SELECT on a copy of one.
+              list_databases lists an app's SQLite databases, db_query runs one read-only SELECT on a copy of one
+              (a debuggable app, or any app once the user grants root in the mirror window's Data tab).
+            - Files: list_dir lists a folder on the phone, pull_file copies one file to Downloads/Scrcpy Vwr/agent
+              on this computer.
             - Device: device_state reads battery, network, language, display and animation settings.
             - Quick actions: list_actions lists the quick actions the user made.
             No Phone tool changes the phone's settings or apps (bugreport_start does start a bug report).

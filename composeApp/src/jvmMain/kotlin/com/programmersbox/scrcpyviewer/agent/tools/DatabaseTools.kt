@@ -65,7 +65,7 @@ internal fun AgentToolsImpl.databaseTools(reg: AgentToolsImpl.Registrar) {
     reg.tool(
         "list_databases",
         "Lists an app's SQLite databases: name, size and WAL size in bytes. Works for debuggable apps, or any app " +
-            "on a rooted phone (adb root, or root granted in the mirror window's Database tab).",
+            "on a rooted phone (adb root, or root granted in the mirror window's Data tab).",
         schema(
             AgentToolsImpl.SERIAL to serialProp,
             "package" to str("The app's package name, e.g. com.example.app."),
@@ -131,7 +131,7 @@ private fun AgentToolsImpl.Call.packageArg(): String =
         ?: throw BadArgs("package must be an Android package name like com.example.app.")
 
 private fun locked(pkg: String) =
-    "$pkg isn't debuggable and root isn't available. On a rooted phone, grant root in the mirror window's Database tab first."
+    "$pkg isn't debuggable and root isn't available. On a rooted phone, grant root in the mirror window's Data tab first."
 
 /** A statement that ran past its deadline and was interrupted. */
 private class QueryTimedOut : Exception()

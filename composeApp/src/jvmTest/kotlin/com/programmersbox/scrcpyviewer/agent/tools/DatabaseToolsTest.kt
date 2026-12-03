@@ -181,7 +181,7 @@ class DatabaseToolsTest {
                     tool, "serial" to "serial", "package" to "com.example.notes", "db" to "notes.db", "sql" to "SELECT 1",
                 ).error()
                 assertEquals("com.example.notes isn't debuggable and root isn't available. On a rooted phone, grant root in the " +
-                        "mirror window's Database tab first.", text)
+                        "mirror window's Data tab first.", text)
             }
             assertTrue(dbs.accesses.isEmpty())
             assertEquals(0, dbs.pulls)

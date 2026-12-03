@@ -5,7 +5,7 @@ import java.nio.file.Path
 /** The bundled AI skill (`ai-skill/SKILL.md`) that teaches AI coding CLIs to write actions into the inbox. */
 object AiSkill {
     const val FOLDER = "scrcpy-vwr-actions"
-    const val VERSION = 3
+    const val VERSION = 4
 
     private const val INBOX_MARKER = "Inbox folder: "
     private val versionLine = Regex("""^\s*scrcpy-vwr-skill-version:\s*(\d+)\s*$""", RegexOption.MULTILINE)

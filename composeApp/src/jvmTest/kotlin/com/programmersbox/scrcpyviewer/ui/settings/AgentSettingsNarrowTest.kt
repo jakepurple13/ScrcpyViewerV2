@@ -224,9 +224,23 @@ class AgentSettingsNarrowTest {
             open("Phone")
             val where = "Phone at $window"
             assertTrue(nodes().any { it.described("Hide Logs and bug reports tools") }, "$where: the first group starts open")
-            for (g in listOf("Screen", "Apps", "Device", "Quick actions")) {
+            for (g in listOf("Screen", "Apps", "Files", "Device", "Quick actions")) {
                 assertTrue(nodes().any { it.described("Show $g tools") }, "$where: $g starts closed")
             }
+            for (g in listOf("Logs and bug reports", "Screen", "Apps", "Files", "Device", "Quick actions")) {
+                val n = assertNotNull(nodes().firstOrNull { it.described("Show $g tools") || it.described("Hide $g tools") }, "$where: $g group")
+                assertTrue(n.displayed(content), "$where: $g group inside the window")
+            }
+            // Opening the private-data groups keeps their switches and tags inside the window.
+            for (g in listOf("Screen", "Apps", "Files")) {
+                assertNotNull(nodes().firstOrNull { it.described("Show $g tools") }, "$where: $g opens").config[SemanticsActions.OnClick].action?.invoke()
+                frames(150)
+            }
+            for (title in listOf("Screenshots", "Screen recording", "App databases", "Copy files from the phone")) {
+                val n = assertNotNull(nodes().firstOrNull { title in it.texts() && it.boundsInRoot.height > 0f }, "$where: row $title")
+                assertTrue(n.displayed(content), "$where: row $title inside the window")
+            }
+            assertNoShortTexts(where)
             for (line in listOf("only looks.", "can show private things.", "changes the phone, after you allow it.")) {
                 val n = assertNotNull(nodes().firstOrNull { line in it.texts() }, "$where: legend line $line")
                 assertTrue(n.displayed(content), "$where: legend line $line inside the window")

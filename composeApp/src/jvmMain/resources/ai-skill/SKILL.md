@@ -208,6 +208,17 @@ Rules:
 The `scrcpy-vwr` server also reads the phone itself: `logcat_query` and `logcat_wait_for` (the log),
 `bugreport_start`, `bugreport_status` and `bugreport_summary` (bug reports), `ui_tree` (what is on screen),
 `list_apps` and `app_info` (installed apps and their permissions), `device_state` (battery, network, language,
-display) and `list_actions` (the user's quick actions). Use these instead of `adb` while Scrcpy Vwr is connected:
+display), `list_actions` (the user's quick actions), `screenshot` (a picture of the screen), `recording_start` and
+`recording_stop` (a screen recording), `list_databases` and `db_query` (read-only SELECT on an app's SQLite
+database), and `list_dir` and `pull_file` (browse folders and copy a file to Downloads/Scrcpy Vwr/agent). Use these instead of `adb` while Scrcpy Vwr is connected:
 they need no mirror window, and each follows its switch in **Settings › AI › Phone**. A refused call names the
 switch to ask the user for.
+
+Database tools read debuggable apps, or any app once the user grants root in the mirror window's **Data** tab.
+None of these tools change the phone's settings or apps.
+
+### Record a test
+
+To record the phone while you test it: call `recording_start` first (the mirror window must be open; it never
+asks the user first), run the test steps, then call `recording_stop` and tell the user where the video was saved.
+A recording also stops on its own after a time limit, so stop it as soon as the steps are done.
