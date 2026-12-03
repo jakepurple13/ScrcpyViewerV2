@@ -1,6 +1,6 @@
 # More agent tools and the Settings › AI redesign
 
-Date: 2026-12-03. Status: design, waiting for the user's approval. Builder check done. Builds on
+Date: 2026-12-03. Status: approved by the user on 2026-12-03 ("It looks good!"). Builder check done. Builds on
 `2026-12-01-mcp-agent-access-design.md` (the agent server, merged in PRs #115 and #118).
 
 ## 1. Intent
