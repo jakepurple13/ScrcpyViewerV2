@@ -15,6 +15,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -113,12 +114,18 @@ class TraceLibrary internal constructor(
             _scanningReports.value = true
             scan = scope.launch(io) {
                 // Disk work stays outside [lock]: callers of the mutators below never wait on it.
+                val me = coroutineContext[Job]
                 val found0 = scanLocal()
-                synchronized(lock) { local = found0; publish() }
+                ensureActive()
+                // Only the newest scan publishes: an older one may have read state a mutator has since changed.
+                synchronized(lock) { if (scan === me) { local = found0; publish() } }
                 val found = scanReports()
+                ensureActive()
                 synchronized(lock) {
-                    reports = found
-                    publish()
+                    if (scan === me) {
+                        reports = found
+                        publish()
+                    }
                 }
             }.also { job ->
                 job.invokeOnCompletion {
@@ -208,7 +215,9 @@ class TraceLibrary internal constructor(
         }.getOrDefault(emptyList())
         val saved = settings.settings.value.openedTraces
         val present = saved.mapNotNull { runCatching { Path.of(it).norm() }.getOrNull() }.filter { it.isRegularFile() }
-        if (present.size != saved.size) settings.update { s -> s.copy(openedTraces = present.map(Path::toString)) }
+        // Forget only the paths found missing, from the settings as they are now: an add since the read stays.
+        val missing = saved.filter { s -> runCatching { !Path.of(s).norm().isRegularFile() }.getOrDefault(true) }.toSet()
+        if (missing.isNotEmpty()) settings.update { s -> s.copy(openedTraces = s.openedTraces.filterNot { it in missing }) }
         return recorded.map { fileEntry(it, TraceGroup.Recorded) } +
             present.distinct().filter { it.parent != dir }.map { fileEntry(it, TraceGroup.Opened) }
     }

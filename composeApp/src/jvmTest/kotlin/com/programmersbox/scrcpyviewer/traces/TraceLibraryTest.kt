@@ -290,6 +290,41 @@ class TraceLibraryTest {
     }
 
     @Test
+    fun staleScanNeverOverwritesNewerState() {
+        val pool = Executors.newFixedThreadPool(4)
+        try {
+            val multi = pool.asCoroutineDispatcher()
+            val multiScope = CoroutineScope(SupervisorJob() + multi)
+            val a = trace(elsewhere, "a.pftrace", 1)
+            val b = trace(elsewhere, "b.pftrace", 2)
+            val gate = CountDownLatch(1)
+            var first = true
+            val lib = TraceLibrary(
+                TracesDir(tracesDir), BugReportSaveDir(reportsDir), BugReportCacheDir(cacheDir), recent, settings, multiScope, trash, multi,
+            ) { zip ->
+                // Only scan A (the first zip read) is held.
+                val hold = synchronized(this) { first.also { first = false } }
+                if (hold) check(gate.await(10, TimeUnit.SECONDS))
+                scanReportZip(zip)
+            }
+            reportZip("r.zip", 1, "t.pftrace" to "x")
+            lib.addOpened(listOf(a))
+            await { lib.entries.first { e -> e.any { it.name == "a.pftrace" } } }
+            // Scan A has published its local list and is held reading the zip. Mutate, which starts scan B.
+            lib.addOpened(listOf(b))
+            lib.remove(TraceKey.File(a.toAbsolutePath().normalize()))
+            await { lib.entries.first { e -> e.map { it.name } == listOf("b.pftrace", "t.pftrace") } }
+            gate.countDown()
+            val settled = await { lib.scanningReports.first { !it }; lib.entries.value }
+            assertEquals(listOf("b.pftrace", "t.pftrace"), settled.map { it.name })
+            assertEquals(listOf(b.toAbsolutePath().normalize().toString()), settings.settings.value.openedTraces)
+            multiScope.cancel()
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
     fun unreadableZipIsRetried() {
         val bad = reportZip("bad.zip", 1, "t.pftrace" to "x")
         var fail = true
@@ -299,7 +334,7 @@ class TraceLibraryTest {
         assertEquals(emptyList(), lib.reload())
         fail = false
         assertEquals(listOf("t.pftrace"), lib.reload().map { it.name })
-        bad.exists()
+        assertTrue(bad.exists())
     }
 
     @Test
