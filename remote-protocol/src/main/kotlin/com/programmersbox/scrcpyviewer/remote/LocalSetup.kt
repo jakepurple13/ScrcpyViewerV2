@@ -52,8 +52,9 @@ sealed interface LocalSetup {
     @Serializable @SerialName("Forget")
     data class Forget(val desktopId: PeerId) : LocalSetup
 
+    /** A request's answer; [nonce] echoes the START intent's, so another app on the socket can't answer for the companion. */
     @Serializable @SerialName("Done")
-    data class Done(val ok: Boolean, val message: String = "") : LocalSetup
+    data class Done(val ok: Boolean, val message: String = "", val nonce: String = "") : LocalSetup
 }
 
 private val setupJson = Json { ignoreUnknownKeys = true }
