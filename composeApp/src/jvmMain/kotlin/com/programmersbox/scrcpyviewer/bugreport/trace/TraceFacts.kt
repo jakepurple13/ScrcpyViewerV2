@@ -171,18 +171,3 @@ class TraceFacts(private val query: suspend (String) -> QueryRows) {
         )
     }
 }
-
-private fun List<Any?>.long(i: Int): Long? = when (val v = getOrNull(i)) {
-    is Long -> v
-    is Int -> v.toLong()
-    is Double -> v.toLong()
-    is String -> v.toLongOrNull()
-    else -> null
-}
-
-private fun List<Any?>.string(i: Int): String? = when (val v = getOrNull(i)) {
-    null -> null
-    is String -> v
-    is ByteArray -> v.decodeToString()
-    else -> v.toString()
-}

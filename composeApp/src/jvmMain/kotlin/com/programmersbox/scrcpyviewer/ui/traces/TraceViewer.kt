@@ -54,6 +54,7 @@ import com.programmersbox.scrcpyviewer.bugreport.trace.TraceHandle
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceKey
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceLoad
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceTool
+import com.programmersbox.scrcpyviewer.traces.record.TraceSource
 import com.programmersbox.scrcpyviewer.ui.bugreport.isRunning
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.NoBrowserText
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.OpenedText
@@ -88,7 +89,7 @@ import kotlinx.coroutines.withContext
 import java.nio.file.Files
 import kotlin.math.roundToInt
 
-/** The viewer's tabs, in order. More come in sub-PR 3. */
+/** The viewer's tabs, in order. [tabSources] says which data sources feed each one. */
 enum class TraceTab(val label: String) { Overview("Overview"), Timeline("Timeline"), Info("Trace info") }
 
 /**
@@ -132,7 +133,8 @@ private val StackButtonsWidth = 520.dp
  * name and [TraceHeader.meta], Open in new window when [onOpenInNewWindow], Open in Perfetto UI, and the ⋮ [menu]),
  * then [handle]'s trace. Until it is ready the trace processor card shows in place of the tabs: the [tool]'s download
  * (asked for, followed or joined here, or the installed older version kept), the read's progress, or why it failed
- * (Try again when [onRetry]). Ready, it shows Overview, Timeline and Trace info.
+ * (Try again when [onRetry]). Ready, it shows its [TraceTab]s; a tab with no data offers "Record again with …", which
+ * calls [onRecordAgain] with the source to tick (no button when it is null: no phone can record).
  *
  * [perfetto] is the host's Perfetto UI handoff: the button is off while it is busy, and its status shows under the
  * header. The labels drop under 600 dp of viewer width; the card's buttons stack under 520.
@@ -149,6 +151,7 @@ fun TraceViewer(
     onOpenInNewWindow: (() -> Unit)? = null,
     onBack: (() -> Unit)? = null,
     onRetry: (() -> Unit)? = null,
+    onRecordAgain: ((TraceSource) -> Unit)? = null,
 ) {
     val load by handle.state.collectAsState()
     val reduce = LocalReduceMotion.current
@@ -173,7 +176,7 @@ fun TraceViewer(
                 label = "traceLoad",
             ) { shown ->
                 if (shown is TraceLoad.Ready) {
-                    ReadyViewer(shown.trace, handle.key, header, onOpenInPerfetto, !busy)
+                    ReadyViewer(shown.trace, handle.key, header, onOpenInPerfetto, !busy, onRecordAgain)
                 } else {
                     NotReady(shown, handle, tool, wait, width < StackButtonsWidth, !busy, onOpenInPerfetto, onRetry)
                 }

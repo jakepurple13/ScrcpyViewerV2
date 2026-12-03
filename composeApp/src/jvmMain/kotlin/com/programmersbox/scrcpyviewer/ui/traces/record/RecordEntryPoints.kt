@@ -28,6 +28,8 @@ import com.programmersbox.scrcpyviewer.traces.record.RecordState
 import com.programmersbox.scrcpyviewer.traces.record.TraceRecordJob
 import com.programmersbox.scrcpyviewer.traces.record.TraceRecordJobs
 import com.programmersbox.scrcpyviewer.traces.record.TraceRecordOptions
+import com.programmersbox.scrcpyviewer.traces.record.TraceSource
+import com.programmersbox.scrcpyviewer.traces.record.toggle
 import com.programmersbox.scrcpyviewer.ui.bugreport.JobRing
 import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
 import com.programmersbox.scrcpyviewer.ui.common.LocalBarProbe
@@ -109,6 +111,15 @@ class RecordDialogHost(private val settings: AppSettings, private val devices: S
 
     fun open(serial: String?, options: TraceRecordOptions? = null) {
         form = RecordFormState(settings, devices, serial).also { f -> options?.let(f::setOptions) }
+    }
+
+    /**
+     * A viewer tab's "Record again with [source]": the first phone that can record, with the remembered choices and
+     * [source] ticked (by hand, so the preset becomes Custom; one already ticked changes nothing).
+     */
+    fun recordAgain(source: TraceSource) {
+        val last = settings.settings.value.lastTraceRecord ?: TraceRecordOptions()
+        open(null, if (source in last.sources) last else last.toggle(source))
     }
 
     fun close() {

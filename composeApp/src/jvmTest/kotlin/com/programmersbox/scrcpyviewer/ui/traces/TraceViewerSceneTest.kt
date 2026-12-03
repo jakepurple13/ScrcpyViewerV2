@@ -40,7 +40,12 @@ import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TimelineShownWindow
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceSummary
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.UpdateTitle
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
+import com.programmersbox.scrcpyviewer.traces.record.TraceSource
 import com.programmersbox.scrcpyviewer.ui.onEdt
+import com.programmersbox.scrcpyviewer.ui.traces.tabs.NoDataCard
+import com.programmersbox.scrcpyviewer.ui.traces.tabs.tabScene
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme
 import com.programmersbox.scrcpyviewer.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -438,6 +443,55 @@ class TraceViewerSceneTest {
             val after = tops.last()
             assertTrue(after > before.top + 50f, "one column pushes the heading down: ${before.top} -> $after")
             assertTrue(tops.any { it > before.top + 0.5f && it < after - 0.5f }, "glides between: $tops")
+        }
+    }
+
+    private fun SceneDriver.tabDimmed(tab: TraceTab): Boolean? =
+        nodes().single { n -> n.config.getOrNull(SemanticsProperties.Role) == androidx.compose.ui.semantics.Role.Tab && tab.label in n.texts() + n.children.flatMap { it.texts() } }
+            .config.getOrNull(TraceTabDimmed)
+
+    @Test
+    fun tabWithoutSourcesIsDimmed() {
+        // The fake trace's sources: Overview, Timeline and Trace info need none, so every tab is lit.
+        scene(1000) {
+            for (tab in TraceTab.entries) assertEquals(false, tabDimmed(tab), "${tab.label} lit")
+        }
+        // A tab none of whose sources the trace has: dimmed, and it still opens.
+        var selected by androidx.compose.runtime.mutableStateOf(TraceTab.Overview)
+        for (w in widths) {
+            selected = TraceTab.Overview
+            tabScene(w, content = { TraceTabRow(selected, onSelect = { selected = it }, dimmed = setOf(TraceTab.Info)) }) {
+                assertEquals(true, tabDimmed(TraceTab.Info), "$w: Trace info dimmed")
+                assertEquals(false, tabDimmed(TraceTab.Overview), "$w: Overview lit")
+                click(TraceTab.Info.label)
+                frames(10)
+                assertEquals(TraceTab.Info, selected, "$w: a dimmed tab still opens")
+                assertEquals(true, tabDimmed(TraceTab.Info), "$w: and stays dimmed")
+            }
+        }
+    }
+
+    @Test
+    fun recordAgainShownOnlyWithCallback() {
+        val missing = "Frame timeline"
+        val records = "The Scrolling and frames and App startup presets record it"
+        val button = "Record again with Frame timeline"
+        for (w in widths) {
+            val asked = mutableListOf<TraceSource>()
+            tabScene(w, content = { NoDataCard(missing, records, TraceSource.FrameTimeline, onRecordAgain = { asked += it }) }) {
+                assertTrue(text("Frame timeline isn't in this trace.").isNotEmpty(), "$w: what is missing")
+                assertTrue(text("$records.").isNotEmpty(), "$w: what records it")
+                assertInside(button, w)
+                click(button)
+                frames(5)
+                assertEquals(listOf(TraceSource.FrameTimeline), asked, "$w: asks for that source")
+                assertTextsFit(w)
+            }
+            // No phone connected: no callback, no button; the card still says what is missing.
+            tabScene(w, content = { NoDataCard(missing, records, TraceSource.FrameTimeline, onRecordAgain = null) }) {
+                assertTrue(text("Frame timeline isn't in this trace.").isNotEmpty(), "$w: what is missing")
+                assertTrue(text(button).isEmpty(), "$w: no button without a phone")
+            }
         }
     }
 

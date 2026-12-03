@@ -20,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -36,6 +37,8 @@ import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsPropertyKey
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.bugreport.trace.DataSource
 import com.programmersbox.scrcpyviewer.bugreport.trace.LoadedTrace
@@ -44,6 +47,7 @@ import com.programmersbox.scrcpyviewer.bugreport.trace.StartupPhases
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceFacts
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceInfo
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceKey
+import com.programmersbox.scrcpyviewer.traces.record.TraceSource
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceTimelineModel
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceTimelineView
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
@@ -53,8 +57,19 @@ import com.programmersbox.scrcpyviewer.ui.devices.info.TAB_IN_MILLIS
 import com.programmersbox.scrcpyviewer.ui.devices.info.TAB_OUT_MILLIS
 import com.programmersbox.scrcpyviewer.ui.devices.info.TAB_SLIDE
 import com.programmersbox.scrcpyviewer.ui.devices.info.transform
+import com.programmersbox.scrcpyviewer.ui.traces.tabs.TabLoads
+import com.programmersbox.scrcpyviewer.ui.traces.tabs.dimmedTabs
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/** A dimmed tab's label: this share of its usual color. */
+private const val DimmedTabAlpha = 0.45f
+
+/** Whether a tab of [TraceTabRow] is dimmed (the trace has none of its sources). */
+val TraceTabDimmed = SemanticsPropertyKey<Boolean>("TraceTabDimmed")
 
 /** How far either side of a stand-out's time the timeline shows when the card jumps there. */
 internal const val StandOutJumpNs = 250_000_000L
@@ -70,33 +85,33 @@ internal data class OverviewFacts(val standOuts: List<StandOut>, val startup: St
 
 internal data class InfoFacts(val info: TraceInfo, val sources: Set<DataSource>)
 
-/** Each tab's facts, asked for the first time the tab opens and kept while the trace is loaded. */
-internal class ViewerFacts(private val facts: TraceFacts, private val version: String) {
-    var overview by mutableStateOf<FactsLoad<OverviewFacts>>(FactsLoad.Loading)
-        private set
-    var info by mutableStateOf<FactsLoad<InfoFacts>>(FactsLoad.Loading)
-        private set
-    private var sources: Set<DataSource>? = null
+/**
+ * Each tab's facts, asked for through [loads] when the tab opens ([open]) and kept while the trace is loaded, and the
+ * data sources the trace has ([present], null until known), which dim the tabs without theirs. Queries run in [scope].
+ */
+internal class ViewerFacts(private val facts: TraceFacts, private val version: String, scope: CoroutineScope) {
+    val loads = TabLoads(scope)
 
-    private suspend fun sources(): Set<DataSource> = sources ?: facts.sources().also { sources = it }
+    /** The trace's data sources once [sources] has answered; null before. */
+    var present by mutableStateOf<Set<DataSource>?>(null)
+        private set
+    private val sourcesLock = Mutex()
 
-    /** Runs [tab]'s queries unless they have answered; a tab closed meanwhile asks again next time. */
-    suspend fun load(tab: TraceTab) {
-        when (tab) {
-            TraceTab.Overview -> if (overview !is FactsLoad.Done) {
-                overview = attempt { OverviewFacts(facts.standOuts(), facts.startup(), sources()) }
-            }
-            TraceTab.Info -> if (info !is FactsLoad.Done) info = attempt { InfoFacts(facts.info(version), sources()) }
-            TraceTab.Timeline -> Unit
-        }
+    /** The data sources the trace has: asked once (a few one-row queries), then kept. */
+    suspend fun sources(): Set<DataSource> = sourcesLock.withLock {
+        present ?: facts.sources().also { present = it }
     }
 
-    private inline fun <T> attempt(block: () -> T): FactsLoad<T> = try {
-        FactsLoad.Done(block())
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        FactsLoad.Failed(e.message ?: e.toString())
+    val overview: State<FactsLoad<OverviewFacts>> get() = loads.state(TraceTab.Overview)
+    val info: State<FactsLoad<InfoFacts>> get() = loads.state(TraceTab.Info)
+
+    /** [tab] opened: runs its queries unless they have answered, and stops the other tabs' running ones. */
+    fun open(tab: TraceTab) {
+        when (tab) {
+            TraceTab.Overview -> loads.load(tab) { OverviewFacts(facts.standOuts(), facts.startup(), sources()) }
+            TraceTab.Info -> loads.load(tab) { InfoFacts(facts.info(version), sources()) }
+            TraceTab.Timeline -> loads.cancelOthers(tab)
+        }
     }
 }
 
@@ -111,6 +126,7 @@ internal fun ReadyViewer(
     header: TraceHeader,
     onOpenInPerfetto: () -> Unit,
     perfettoEnabled: Boolean,
+    @Suppress("UNUSED_PARAMETER") onRecordAgain: ((TraceSource) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val reduce = LocalReduceMotion.current
@@ -118,11 +134,21 @@ internal fun ReadyViewer(
     // Created with the composition's scope, which an abandoned composition cancels too.
     val model = remember(trace) { TraceTimelineModel(trace.timeline, trace.bounds, trace.cpus, trace.tracks, trace.hasJank, scope) }
     DisposableEffect(model) { onDispose { model.close() } }
-    val facts = remember(trace) { ViewerFacts(TraceFacts(trace.queries::query), trace.version) }
+    val facts = remember(trace) { ViewerFacts(TraceFacts(trace.queries::query), trace.version, scope) }
+    DisposableEffect(facts) { onDispose { facts.loads.cancelAll() } }
+    // Asked at once: the sources light or dim the tabs. A failure leaves every tab lit.
+    LaunchedEffect(facts) {
+        try {
+            facts.sources()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
+    }
     var tab by remember { mutableStateOf(TraceTab.Overview) }
-    LaunchedEffect(tab, facts) { facts.load(tab) }
+    LaunchedEffect(tab, facts) { facts.open(tab) }
     Column(Modifier.fillMaxSize()) {
-        TraceTabRow(tab, onSelect = { tab = it })
+        TraceTabRow(tab, onSelect = { tab = it }, dimmed = dimmedTabs(facts.present))
         AnimatedContent(
             targetState = tab,
             modifier = Modifier.fillMaxSize().testTag(TraceViewerContentTag),
@@ -131,14 +157,14 @@ internal fun ReadyViewer(
         ) { shown ->
             val page = Modifier.fillMaxSize().testTag(traceTabTag(shown))
             when (shown) {
-                TraceTab.Overview -> OverviewTab(facts.overview, page) { atNs ->
+                TraceTab.Overview -> OverviewTab(facts.overview.value, page) { atNs ->
                     model.showRange(atNs - StandOutJumpNs, atNs + StandOutJumpNs)
                     tab = TraceTab.Timeline
                 }
                 TraceTab.Timeline -> Column(page.verticalScroll(rememberScrollState()).padding(16.dp)) {
                     TraceTimelineView(model, onOpenInPerfetto, perfettoEnabled)
                 }
-                TraceTab.Info -> TraceInfoTab(facts.info, key, header, page)
+                TraceTab.Info -> TraceInfoTab(facts.info.value, key, header, page)
             }
         }
     }
@@ -157,10 +183,16 @@ private fun tabSwitch(from: TraceTab, to: TraceTab, reduce: Boolean): AxisSwitch
 
 /**
  * The tabs in one row that scrolls sideways when narrow. The indicator slides to the selected tab on the layout
- * spring (a snap under reduce motion); it starts under the first tab shown, without moving.
+ * spring (a snap under reduce motion); it starts under the first tab shown, without moving. A [dimmed] tab (the trace
+ * has none of its sources) is drawn faded, and still opens.
  */
 @Composable
-internal fun TraceTabRow(selected: TraceTab, onSelect: (TraceTab) -> Unit, modifier: Modifier = Modifier) {
+internal fun TraceTabRow(
+    selected: TraceTab,
+    onSelect: (TraceTab) -> Unit,
+    modifier: Modifier = Modifier,
+    dimmed: Set<TraceTab> = emptySet(),
+) {
     val reduce = LocalReduceMotion.current
     val scheme = MaterialTheme.colorScheme
     // Each tab's left edge and width in the row, in px.
@@ -197,11 +229,14 @@ internal fun TraceTabRow(selected: TraceTab, onSelect: (TraceTab) -> Unit, modif
             ) {
                 for (tab in TraceTab.entries) {
                     val isSelected = tab == selected
-                    val color by animateColorAsState(if (isSelected) scheme.primary else scheme.onSurfaceVariant, tween(150), label = "tabColor")
+                    val isDimmed = tab in dimmed
+                    val base = if (isSelected) scheme.primary else scheme.onSurfaceVariant
+                    val color by animateColorAsState(if (isDimmed) base.copy(alpha = DimmedTabAlpha) else base, tween(150), label = "tabColor")
                     Box(
                         Modifier
                             .onPlaced { spans[tab] = it.positionInParent().x to it.size.width.toFloat() }
                             .selectable(isSelected, role = Role.Tab, onClick = { onSelect(tab) })
+                            .semantics { set(TraceTabDimmed, isDimmed) }
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                     ) {
                         Text(tab.label, style = MaterialTheme.typography.titleSmall, color = color, maxLines = 1)
