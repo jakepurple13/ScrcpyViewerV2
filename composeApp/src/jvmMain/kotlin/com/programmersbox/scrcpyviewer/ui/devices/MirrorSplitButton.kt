@@ -100,7 +100,14 @@ internal fun MirrorSplitButton(
  * only for a phone on both links.
  */
 @Composable
-internal fun MirrorLinkMenu(link: LinkedDevice, expanded: Boolean, onDismiss: () -> Unit, onMirrorOver: (String) -> Unit) {
+internal fun MirrorLinkMenu(
+    link: LinkedDevice,
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    onMirrorOver: (String) -> Unit,
+    /** Whether a link's serial can mirror now (a USB cable that needs approval cannot): its item is disabled if not. */
+    canMirror: (String) -> Boolean = { true },
+) {
     val usb = link.usb
     val wifi = link.wifi
     DropdownMenu(expanded = expanded && usb != null && wifi != null, onDismissRequest = onDismiss) {
@@ -123,6 +130,7 @@ internal fun MirrorLinkMenu(link: LinkedDevice, expanded: Boolean, onDismiss: ()
                 }
             },
             onClick = { onDismiss(); onMirrorOver(usb.serial) },
+            enabled = canMirror(usb.serial),
             leadingIcon = { Icon(Icons.Filled.Usb, contentDescription = null, Modifier.size(18.dp)) },
             trailingIcon = if (link.primary == usb) defaultMark else null,
         )
@@ -137,6 +145,7 @@ internal fun MirrorLinkMenu(link: LinkedDevice, expanded: Boolean, onDismiss: ()
                 }
             },
             onClick = { onDismiss(); onMirrorOver(wifi.serial) },
+            enabled = canMirror(wifi.serial),
             leadingIcon = { Icon(Icons.Filled.Wifi, contentDescription = null, Modifier.size(18.dp)) },
             trailingIcon = if (link.primary == wifi) defaultMark else null,
         )

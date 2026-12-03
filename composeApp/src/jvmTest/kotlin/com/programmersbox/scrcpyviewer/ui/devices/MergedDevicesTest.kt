@@ -19,6 +19,8 @@ import com.programmersbox.scrcpyviewer.adb.Device
 import com.programmersbox.scrcpyviewer.adb.DeviceInfo
 import com.programmersbox.scrcpyviewer.adb.DeviceState
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
+import com.programmersbox.scrcpyviewer.ui.devices.info.DetailTab
+import com.programmersbox.scrcpyviewer.ui.devices.info.DeviceInfoUiState
 import com.programmersbox.scrcpyviewer.ui.onEdt
 import com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme
 import com.programmersbox.scrcpyviewer.ui.theme.ThemeMode
@@ -246,6 +248,18 @@ class MergedDevicesTest {
     }
 
     @Test
+    fun `the arrow menu disables a link that cannot mirror`() = onEdt {
+        val calls = Calls()
+        val unauthorized = usb.copy(state = DeviceState.Unauthorized)
+        detail({ listOf(unauthorized, wifi) }, calls).use {
+            invoke(clickable("Choose how to mirror"))
+            val usbItem = clickable("USB cable")
+            assertTrue(SemanticsProperties.Disabled in usbItem.config, "USB cable item is disabled")
+            assertFalse(SemanticsProperties.Disabled in clickable("192.168.1.42:5555").config, "Wi-Fi item stays enabled")
+        }
+    }
+
+    @Test
     fun `the detail pane's Wi-Fi button disconnects wifi on both links`() = onEdt {
         val calls = Calls()
         detail({ listOf(usb, wifi) }, calls).use {
@@ -348,5 +362,28 @@ class MergedDevicesTest {
         assertTrue(widths.any { it > 0.5f && it < final - 0.5f }, "grows over several frames: $widths")
         val snapped = badgeWidths(motion = false)
         assertEquals(snapped.last(), snapped[1], 0.5f, "lands at once without motion: $snapped")
+    }
+
+    /** The Info tab of the selected device; [info] is what the Info view model holds (keyed by adb serial). */
+    private fun infoScene(devices: List<Device>, selected: String, info: DeviceInfoUiState): SceneDriver =
+        SceneDriver(ImageComposeScene(1280, 800, Density(1f)) {
+            ScrcpyViewerTheme(ThemeMode.Light) {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+                    val state = DevicesUiState(devices = devices, adbConnected = true, selectedSerial = selected)
+                    DevicesContent(
+                        state, {}, {}, {}, {}, { _, _ -> }, { _, _ -> }, {}, {}, {},
+                        detailTab = DetailTab.Info, info = info, motion = false,
+                    )
+                }
+            }
+        })
+
+    @Test
+    fun `the info tab shows a wifi-only phone's info`() = onEdt {
+        val info = DeviceInfoUiState(serial = wifi.serial, title = "Galaxy A15 5G")
+        infoScene(listOf(wifi), wifi.serial, info).use {
+            val texts = all().flatMap { n -> n.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } }
+            assertTrue("Galaxy A15 5G" in texts, "info title shown: $texts")
+        }
     }
 }

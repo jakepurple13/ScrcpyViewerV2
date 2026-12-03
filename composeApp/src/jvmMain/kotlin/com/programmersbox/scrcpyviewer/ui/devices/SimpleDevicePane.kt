@@ -115,6 +115,8 @@ internal fun SimpleDevicePane(
     onMirrorOver: (String) -> Unit = {},
     /** Disconnects a Wi-Fi serial (the Wi-Fi button of a phone on both links). */
     onDisconnect: (String) -> Unit = {},
+    /** Whether a serial can mirror now: the split button's menu disables a link that cannot. */
+    canMirror: (String) -> Boolean = { true },
 ) {
     val device = state.devices.firstOrNull { it.serial == state.selectedSerial } ?: return
     Column(modifier.fillMaxSize()) {
@@ -149,7 +151,7 @@ internal fun SimpleDevicePane(
                         }
                         if (link != null) {
                             Box(Modifier.align(Alignment.BottomEnd)) {
-                                MirrorLinkMenu(link, linkMenu, onDismiss = { linkMenu = false }, onMirrorOver = onMirrorOver)
+                                MirrorLinkMenu(link, linkMenu, onDismiss = { linkMenu = false }, onMirrorOver = onMirrorOver, canMirror = canMirror)
                             }
                         }
                     }

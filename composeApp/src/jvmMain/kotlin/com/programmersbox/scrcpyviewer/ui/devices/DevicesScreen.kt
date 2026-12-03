@@ -351,6 +351,8 @@ internal fun DevicesContent(
                                 Text("Select a device to choose its options", color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         },
+                        // Info is read per adb link: compare it with the selected serial, not the phone key.
+                        infoSerialOf = { it.selectedSerial },
                     ) { shown, tabModifier ->
                         ViewSwitch(shown.advanced, tabModifier) { advanced, motion ->
                             if (advanced) {
@@ -367,7 +369,7 @@ internal fun DevicesContent(
                                         Footer(
                                             shown, onSave, onSaveAsNew, onMirror, onPreset, presetMenuOpen, onConnectWifi, motion,
                                             reportJob = shown.selectedSerial?.let(reportJobs::get), onTakeBugReport = onTakeBugReport,
-                                            onMirrorOver = onMirrorOver, onDisconnect = onDisconnect, arrowMotion = titleMotion,
+                                            onMirrorOver = onMirrorOver, onDisconnect = onDisconnect, arrowMotion = titleMotion, canMirror = canMirror,
                                         )
                                     }
                                 }
@@ -382,6 +384,7 @@ internal fun DevicesContent(
                                     onTakeBugReport = onTakeBugReport,
                                     onMirrorOver = onMirrorOver,
                                     onDisconnect = onDisconnect,
+                                    canMirror = canMirror,
                                 )
                             }
                         }
@@ -999,6 +1002,8 @@ private fun Footer(
     onDisconnect: (String) -> Unit = {},
     /** Animates Mirror's arrow in and out (false under reduce motion). */
     arrowMotion: Boolean = true,
+    /** Whether a serial can mirror now: the arrow menu disables a link that cannot. */
+    canMirror: (String) -> Boolean = { true },
 ) {
     var naming by rememberSaveable { mutableStateOf(false) }
     var presetOpen by remember { mutableStateOf(presetMenuOpen) }
@@ -1079,7 +1084,7 @@ private fun Footer(
             // Mirror's link menu, also outside the bar; it opens under the bar's end, where Mirror sits.
             if (link != null) {
                 Box(Modifier.align(Alignment.BottomEnd)) {
-                    MirrorLinkMenu(link, linkMenu, onDismiss = { linkMenu = false }, onMirrorOver = onMirrorOver)
+                    MirrorLinkMenu(link, linkMenu, onDismiss = { linkMenu = false }, onMirrorOver = onMirrorOver, canMirror = canMirror)
                 }
             }
         }
