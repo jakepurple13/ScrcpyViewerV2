@@ -1,0 +1,264 @@
+package com.programmersbox.scrcpyviewer.traces
+
+import com.programmersbox.scrcpyviewer.bugreport.BugReportCacheDir
+import com.programmersbox.scrcpyviewer.bugreport.BugReportFile
+import com.programmersbox.scrcpyviewer.bugreport.BugReportSaveDir
+import com.programmersbox.scrcpyviewer.bugreport.ZipItem
+import com.programmersbox.scrcpyviewer.bugreport.sections.TraceFile
+import com.programmersbox.scrcpyviewer.bugreport.sections.traceExtensions
+import com.programmersbox.scrcpyviewer.bugreport.sections.traceFilesIn
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceKey
+import com.programmersbox.scrcpyviewer.state.AppSettings
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.formatBytes
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.NoSuchFileException
+import java.nio.file.Path
+import java.time.Instant
+import java.util.zip.ZipFile
+import kotlin.io.path.exists
+import kotlin.io.path.getLastModifiedTime
+import kotlin.io.path.isRegularFile
+import kotlin.io.path.name
+
+/** Where recorded traces are saved: `~/Downloads/Scrcpy Vwr/Traces`. */
+@JvmInline
+value class TracesDir(val path: Path)
+
+/** Where a trace in the list comes from. */
+enum class TraceGroup { Recorded, Opened, InReports }
+
+/** One row of the Traces list. [detail] is a second line (size, folder, or report and size). */
+data class TraceEntry(
+    val key: TraceKey,
+    val group: TraceGroup,
+    val name: String,
+    val detail: String,
+    val modified: Instant,
+    val bytes: Long,
+    val reportName: String? = null,
+)
+
+/** `file:<path>` or `report:<zip>!<entry>`: how settings name a trace. */
+fun TraceKey.settingsKey(): String = when (this) {
+    is TraceKey.File -> "file:$path"
+    is TraceKey.InReport -> "report:$zip!$entry"
+}
+
+private fun Path.norm(): Path = toAbsolutePath().normalize()
+
+private fun Path.isTraceFile(): Boolean = traceExtensions.any { name.endsWith(it) }
+
+/**
+ * The Traces list's data: traces recorded into [dir], trace files the user opened from elsewhere, and traces inside
+ * bug reports (the [recentReports] and the zips in [reportsDir]). Nothing watches the disk: [refresh] reads it.
+ * Disk work runs on [io]; report zips are scanned after the rest is shown, and a zip whose path and modified time
+ * are unchanged is not read again.
+ */
+class TraceLibrary internal constructor(
+    dir: TracesDir,
+    private val reportsDir: BugReportSaveDir,
+    cacheDir: BugReportCacheDir,
+    private val recentReports: StateFlow<List<Path>>,
+    private val settings: AppSettings,
+    private val scope: CoroutineScope,
+    private val trash: TraceTrash,
+    private val io: CoroutineDispatcher,
+    private val scanZip: (Path) -> List<TraceFile>,
+) {
+    constructor(
+        dir: TracesDir,
+        reportsDir: BugReportSaveDir,
+        cacheDir: BugReportCacheDir,
+        recentReports: StateFlow<List<Path>>,
+        settings: AppSettings,
+        scope: CoroutineScope,
+        trash: TraceTrash = TraceTrash.System,
+    ) : this(dir, reportsDir, cacheDir, recentReports, settings, scope, trash, Dispatchers.IO, ::scanReportZip)
+
+    private val dir = dir.path.norm()
+
+    // A sibling of the report cache, not inside it: that cache deletes every folder that isn't a report's.
+    private val extractDir = cacheDir.path.resolveSibling("report-traces-cache")
+
+    private val lock = Any()
+    private var local: List<TraceEntry> = emptyList()
+    private var reports: List<TraceEntry> = emptyList()
+    private var hidden: Set<TraceKey> = emptySet()
+    private val zipCache = HashMap<Path, Pair<Long, List<TraceFile>>>()
+    private var scan: Job? = null
+
+    private val _entries = MutableStateFlow<List<TraceEntry>>(emptyList())
+
+    /** Recorded, then Opened, then InReports; newest first in each. */
+    val entries: StateFlow<List<TraceEntry>> = _entries.asStateFlow()
+
+    private val _scanningReports = MutableStateFlow(false)
+
+    /** True while report zips are being read for traces. */
+    val scanningReports: StateFlow<Boolean> = _scanningReports.asStateFlow()
+
+    /** Reads the disk again: the traces folder and opened files first, then the reports in the background. */
+    fun refresh() {
+        synchronized(lock) {
+            scan?.cancel()
+            _scanningReports.value = true
+            scan = scope.launch(io) {
+                synchronized(lock) { local = scanLocal(); publish() }
+                val found = scanReports()
+                synchronized(lock) {
+                    reports = found
+                    publish()
+                }
+            }.also { job ->
+                job.invokeOnCompletion {
+                    // A cancelled scan is replaced by the next one, which keeps the flag up.
+                    synchronized(lock) { if (scan === job) _scanningReports.value = false }
+                }
+            }
+        }
+    }
+
+    /** Remembers [files] as opened traces; returns those refused for not having a trace extension. */
+    fun addOpened(files: List<Path>): List<Path> {
+        val (good, refused) = files.partition { it.isTraceFile() }
+        if (good.isNotEmpty()) {
+            val added = good.map { it.norm().toString() }
+            settings.update { s -> s.copy(openedTraces = added + s.openedTraces.filterNot { it in added }) }
+            synchronized(lock) { local = scanLocal(); publish() }
+            refresh()
+        }
+        return refused
+    }
+
+    /** Sets the display name only, never the file. Blank resets it. A trace inside a report keeps its name. */
+    fun rename(key: TraceKey, name: String) {
+        if (key !is TraceKey.File) return
+        val k = key.settingsKey()
+        settings.update { s ->
+            s.copy(traceNames = if (name.isBlank()) s.traceNames - k else s.traceNames + (k to name.trim()))
+        }
+        synchronized(lock) { publish() }
+    }
+
+    /** Opened: forgotten. Recorded: hidden now, its file goes to the trash on [commitRemove]. */
+    fun remove(key: TraceKey) {
+        if (key !is TraceKey.File) return
+        if (key.path.parent == dir) {
+            synchronized(lock) {
+                hidden = hidden + key
+                publish()
+            }
+        } else {
+            settings.update { s ->
+                s.copy(
+                    openedTraces = s.openedTraces.filterNot { it == key.path.toString() },
+                    traceNames = s.traceNames - key.settingsKey(),
+                )
+            }
+            synchronized(lock) { local = scanLocal(); publish() }
+        }
+    }
+
+    /** The undo window ended: the hidden Recorded file goes to the trash. */
+    fun commitRemove(key: TraceKey) {
+        if (key !is TraceKey.File) return
+        if (synchronized(lock) { key !in hidden }) return
+        scope.launch(io) {
+            runCatching { trash.trash(key.path) }
+            settings.update { s -> s.copy(traceNames = s.traceNames - key.settingsKey()) }
+            synchronized(lock) { hidden = hidden - key }
+            refresh()
+        }
+    }
+
+    fun undoRemove(key: TraceKey) {
+        synchronized(lock) {
+            hidden = hidden - key
+            publish()
+        }
+    }
+
+    /** The trace as a file on disk. A trace inside a report is copied out of the zip into a cache folder once. */
+    suspend fun resolve(key: TraceKey): Path = when (key) {
+        is TraceKey.File -> if (key.path.exists()) key.path else throw NoSuchFileException(key.path.toString())
+        is TraceKey.InReport -> {
+            val zip = key.zip.norm()
+            BugReportFile.extractOnce(zip, key.entry, extractDir.resolve(BugReportFile.cacheKey(zip)))
+        }
+    }
+
+    // Under [lock].
+    private fun scanLocal(): List<TraceEntry> {
+        val recorded = runCatching {
+            if (!Files.isDirectory(dir)) emptyList()
+            else Files.list(dir).use { s -> s.filter { it.isRegularFile() && it.isTraceFile() }.map { it.norm() }.toList() }
+        }.getOrDefault(emptyList())
+        val saved = settings.settings.value.openedTraces
+        val present = saved.mapNotNull { runCatching { Path.of(it).norm() }.getOrNull() }.filter { it.isRegularFile() }
+        if (present.size != saved.size) settings.update { s -> s.copy(openedTraces = present.map(Path::toString)) }
+        return recorded.map { fileEntry(it, TraceGroup.Recorded) } +
+            present.distinct().filter { it.parent != dir }.map { fileEntry(it, TraceGroup.Opened) }
+    }
+
+    private fun fileEntry(path: Path, group: TraceGroup): TraceEntry {
+        val bytes = runCatching { Files.size(path) }.getOrDefault(0L)
+        val modified = runCatching { path.getLastModifiedTime().toInstant() }.getOrDefault(Instant.EPOCH)
+        return if (group == TraceGroup.Recorded) {
+            TraceEntry(TraceKey.File(path), group, path.name.substringBeforeLast('.'), formatBytes(bytes), modified, bytes)
+        } else {
+            TraceEntry(TraceKey.File(path), group, path.name, "${formatBytes(bytes)} · ${path.parent}", modified, bytes)
+        }
+    }
+
+    private fun CoroutineScope.scanReports(): List<TraceEntry> {
+        val zips = LinkedHashSet<Path>()
+        recentReports.value.forEach { zips.add(it.norm()) }
+        runCatching {
+            if (Files.isDirectory(reportsDir.path)) {
+                Files.list(reportsDir.path).use { s -> s.filter { it.name.endsWith(".zip") }.forEach { zips.add(it.norm()) } }
+            }
+        }
+        val out = ArrayList<TraceEntry>()
+        for (zip in zips) {
+            ensureActive()
+            val mtime = runCatching { zip.getLastModifiedTime().toMillis() }.getOrNull() ?: continue
+            val cached = synchronized(lock) { zipCache[zip]?.takeIf { it.first == mtime }?.second }
+            val found = cached ?: scanZip(zip).also { r -> synchronized(lock) { zipCache[zip] = mtime to r } }
+            val modified = Instant.ofEpochMilli(mtime)
+            for (t in found) {
+                out += TraceEntry(
+                    TraceKey.InReport(zip, t.entry), TraceGroup.InReports, t.name,
+                    "${zip.name} · ${formatBytes(t.bytes)}", modified, t.bytes, zip.name,
+                )
+            }
+        }
+        return out
+    }
+
+    // Under [lock].
+    private fun publish() {
+        val names = settings.settings.value.traceNames
+        _entries.value = (local.filterNot { it.key in hidden } + reports)
+            .map { e -> names[e.key.settingsKey()]?.let { e.copy(name = it) } ?: e }
+            .sortedWith(compareBy<TraceEntry> { it.group.ordinal }.thenByDescending { it.modified })
+    }
+}
+
+/** The Perfetto traces among a report zip's entries, read from its directory only (no text is extracted). */
+internal fun scanReportZip(zip: Path): List<TraceFile> = try {
+    ZipFile(zip.toFile()).use { zf ->
+        traceFilesIn(zf.entries().asSequence().filterNot { it.isDirectory }.map { ZipItem(it.name, it.size) }.toList())
+    }
+} catch (e: IOException) {
+    emptyList()
+}

@@ -27,6 +27,8 @@ import com.programmersbox.scrcpyviewer.bugreport.BugReportCacheDir
 import com.programmersbox.scrcpyviewer.bugreport.BugReportWindows
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceProcessorTool
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceSessions
+import com.programmersbox.scrcpyviewer.traces.TraceLibrary
+import com.programmersbox.scrcpyviewer.traces.TracesDir
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceTool
 import com.programmersbox.scrcpyviewer.capture.CertAuthority
 import com.programmersbox.scrcpyviewer.emulator.EmulatorEnvironment
@@ -158,6 +160,21 @@ class StorageModule {
     @Singleton
     fun bugReportSaveDir(): BugReportSaveDir =
         BugReportSaveDir(Path.of(System.getProperty("user.home"), "Downloads", "Scrcpy Vwr", "Bug reports"))
+
+    /** Where recorded traces are saved. */
+    @Singleton
+    fun tracesDir(): TracesDir =
+        TracesDir(Path.of(System.getProperty("user.home"), "Downloads", "Scrcpy Vwr", "Traces"))
+
+    @Singleton
+    fun traceLibrary(
+        dir: TracesDir,
+        reportsDir: BugReportSaveDir,
+        cacheDir: BugReportCacheDir,
+        windows: BugReportWindows,
+        settings: AppSettings,
+        scope: AppScope,
+    ): TraceLibrary = TraceLibrary(dir, reportsDir, cacheDir, windows.recent, settings, scope)
 
     /** Where opened reports keep their extracted main text. */
     @Singleton
