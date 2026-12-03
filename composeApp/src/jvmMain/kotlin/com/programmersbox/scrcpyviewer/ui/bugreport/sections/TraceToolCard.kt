@@ -67,7 +67,13 @@ sealed interface ToolCardView {
 
     data class Reading(val loadedBytes: Long?, val traceBytes: Long) : ToolCardView
 
-    data class Ready(val version: String, val summary: TraceSummary, val downloadedHere: Boolean) : ToolCardView
+    /** [timeline] draws the trace; without one (screenshots of the card alone) the summary box stands in. */
+    data class Ready(
+        val version: String,
+        val summary: TraceSummary,
+        val downloadedHere: Boolean,
+        val timeline: TraceTimelineModel? = null,
+    ) : ToolCardView
 
     /** [bytes] is the download's size (for "free up" on a full disk). */
     data class DownloadFailed(val reason: ToolFailure, val bytes: Long) : ToolCardView
@@ -221,6 +227,8 @@ private fun CardContent(view: ToolCardView, actions: ToolCardActions, stacked: B
         }
         is ToolCardView.Ready -> {
             Head(Icons.Filled.Check, ReadyTitle, readyBody(view.version, view.downloadedHere))
+            val timeline = view.timeline
+            if (timeline != null) return TraceTimelineView(timeline, actions.onOpenInPerfetto, perfetto)
             val s = view.summary
             TimelineSlot(
                 listOf(

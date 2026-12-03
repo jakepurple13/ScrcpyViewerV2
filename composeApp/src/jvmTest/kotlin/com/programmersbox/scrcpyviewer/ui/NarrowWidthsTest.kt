@@ -1066,6 +1066,15 @@ class NarrowWidthsTest {
             trace, com.programmersbox.scrcpyviewer.ui.bugreport.sections.ToolCardView.Ask(14_376_168, "macOS arm64"),
             onOpenHere = {}, actions = com.programmersbox.scrcpyviewer.ui.bugreport.sections.ToolCardActions(),
         )
+        val timelineScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Unconfined)
+        val ready = com.programmersbox.scrcpyviewer.ui.bugreport.sections.InAppTraceUi(
+            trace,
+            com.programmersbox.scrcpyviewer.ui.bugreport.sections.ToolCardView.Ready(
+                "v59.1", com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceSummary(1_000_000_000, 2, 3, 2),
+                downloadedHere = false, timeline = com.programmersbox.scrcpyviewer.ui.bugreport.FakeTimelineSource().model(timelineScope),
+            ),
+            onOpenHere = {}, actions = com.programmersbox.scrcpyviewer.ui.bugreport.sections.ToolCardActions(),
+        )
         val cases = listOf(
             Triple(com.programmersbox.scrcpyviewer.bugreport.sections.TraceData(listOf(trace), null), "Open in Perfetto UI", null),
             Triple(
@@ -1075,41 +1084,47 @@ class NarrowWidthsTest {
                 "See Report health", null,
             ),
             Triple(com.programmersbox.scrcpyviewer.bugreport.sections.TraceData(listOf(trace), null), "Download and open", ask),
+            // The built-in timeline: its zoom buttons (labels dropped under 700 dp) and lanes.
+            Triple(com.programmersbox.scrcpyviewer.bugreport.sections.TraceData(listOf(trace), null), "Zoom in", ready),
         )
-        for ((data, primary, inApp) in cases) for (window in windows) onEdt {
-            val info = object : WindowInfo {
-                override val isWindowFocused = true
-                override val containerSize get() = IntSize(window, 700)
-            }
-            val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
-                ScrcpyViewerTheme(ThemeMode.Light) {
-                    CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
-                        Surface {
-                            Box(Modifier.width(window.dp).height(700.dp)) {
-                                com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindowContent(
-                                    source = com.programmersbox.scrcpyviewer.bugreport.ReportSource.Imported,
-                                    fileName = "dumpstate-2026-11-30-17-28-24.zip",
-                                    selected = com.programmersbox.scrcpyviewer.bugreport.ReportSection.Trace,
-                                    onSelect = {}, badges = emptyMap(), counts = emptyMap(),
-                                    search = "", onSearch = {}, onEnter = {}, menu = emptyList(),
-                                ) {
-                                    com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceScreen(
-                                        data, com.programmersbox.scrcpyviewer.ui.bugreport.sections.PerfettoOpen.Idle(),
-                                        onOpen = {}, onReveal = {}, onRevealPath = {}, onOpenSite = {}, onOpenHealth = {},
-                                        inApp = inApp,
-                                    )
+        try {
+            for ((data, primary, inApp) in cases) for (window in windows) onEdt {
+                val info = object : WindowInfo {
+                    override val isWindowFocused = true
+                    override val containerSize get() = IntSize(window, 700)
+                }
+                val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                    ScrcpyViewerTheme(ThemeMode.Light) {
+                        CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                            Surface {
+                                Box(Modifier.width(window.dp).height(700.dp)) {
+                                    com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindowContent(
+                                        source = com.programmersbox.scrcpyviewer.bugreport.ReportSource.Imported,
+                                        fileName = "dumpstate-2026-11-30-17-28-24.zip",
+                                        selected = com.programmersbox.scrcpyviewer.bugreport.ReportSection.Trace,
+                                        onSelect = {}, badges = emptyMap(), counts = emptyMap(),
+                                        search = "", onSearch = {}, onEnter = {}, menu = emptyList(),
+                                    ) {
+                                        com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceScreen(
+                                            data, com.programmersbox.scrcpyviewer.ui.bugreport.sections.PerfettoOpen.Idle(),
+                                            onOpen = {}, onReveal = {}, onRevealPath = {}, onOpenSite = {}, onOpenHealth = {},
+                                            inApp = inApp,
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
+                })
+                try {
+                    d.frames(150)
+                    check(d, primary, window, "Trace $primary at $window")
+                } finally {
+                    d.scene.close()
                 }
-            })
-            try {
-                d.frames(150)
-                check(d, primary, window, "Trace $primary at $window")
-            } finally {
-                d.scene.close()
             }
+        } finally {
+            timelineScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
         }
     }
 

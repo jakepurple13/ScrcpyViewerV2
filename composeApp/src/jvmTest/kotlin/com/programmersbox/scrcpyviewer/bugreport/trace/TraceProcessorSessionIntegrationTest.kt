@@ -80,6 +80,11 @@ class TraceProcessorSessionIntegrationTest {
                 assertTrue(bounds.end > bounds.start, "bounds $bounds")
                 val cpus = timeline.cpus()
                 assertTrue(cpus.isNotEmpty(), "no CPUs")
+                // Zoomed out to 1000 px, the short runs merge: every CPU still has something to draw.
+                val merged = timeline.sched(bounds.start, bounds.end, minDur = (bounds.end - bounds.start) / 1000)
+                println("merged sched at 1000 px: ${merged.size}, ${merged.count { it.merged > 1 }} stand-ins")
+                assertTrue(merged.any { it.merged > 1 }, "short runs merged")
+                assertTrue(merged.all { it.merged == 1 || it.dur == (bounds.end - bounds.start) / 1000 })
                 val sched = timeline.sched(bounds.start, bounds.end, minDur = 0)
                 println("cpus: ${cpus.size}, sched: ${sched.size}, bounds: $bounds")
                 assertTrue(sched.isNotEmpty(), "no sched rows")
@@ -116,8 +121,11 @@ class TraceProcessorSessionIntegrationTest {
                 assertEquals(ThreadTrack(tracks[0].utid, 1, "main", tracks[0].upid, 1, "app", maxDepth = 1), tracks[0])
                 val all = timeline.slices(0, 30_000_000, minDur = 0)
                 assertEquals(listOf("doFrame", "binder", "open", "other").sorted(), all.map { it.name }.sorted())
-                // Narrower than 1 ms is dropped; the window cuts off the late "open" slice.
-                assertEquals(listOf("doFrame"), timeline.slices(0, 10_000_000, minDur = 1_000_000).map { it.name })
+                // Narrower than 1 ms merges per pixel (one alone keeps its times); the window cuts off the late "open".
+                assertEquals(
+                    listOf(Triple("doFrame", 16_000_000L, 1), Triple("binder", 500_000L, 1), Triple("other", 100_000L, 1)),
+                    timeline.slices(0, 10_000_000, minDur = 1_000_000).map { Triple(it.name, it.dur, it.merged) },
+                )
                 assertEquals(emptyList(), timeline.jank(0, 30_000_000))
                 assertEquals(emptyList(), timeline.cpus())
             }

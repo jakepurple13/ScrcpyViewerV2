@@ -10,14 +10,13 @@ import com.programmersbox.scrcpyviewer.bugreport.trace.ToolPlatform
 import com.programmersbox.scrcpyviewer.bugreport.trace.ToolState
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ToolCardView
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceSummary
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceTimelineModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -64,6 +63,8 @@ sealed interface InAppPhase {
         val summary: TraceSummary,
         val timeline: TraceTimeline,
         val downloadedHere: Boolean,
+        /** The built-in timeline's state; closed with the session. */
+        val model: TraceTimelineModel? = null,
     ) : InAppPhase
 
     data class ReadFailed(override val trace: TraceFile, val message: String) : InAppPhase
@@ -93,6 +94,7 @@ class InAppTrace(
     private var closed = false
     private var session: TraceQueries? = null
     private var sessionJob: Job? = null
+    private var timelineModel: TraceTimelineModel? = null
 
     /** The call into the tool's download; Cancel cancels it too, so a download asked a moment ago never starts. */
     private var downloadCall: Job? = null
@@ -255,19 +257,25 @@ class InAppTrace(
             throw CancellationException("Trace closed while it opened")
         }
         val timeline = TraceTimeline(started::query)
-        val summary = coroutineScope {
-            val bounds = async { timeline.bounds() }
-            val cpus = async { timeline.cpus() }
-            val tracks = async { timeline.tracks() }
-            val t = tracks.await()
-            TraceSummary(
-                durationNs = bounds.await().let { it.end - it.start },
-                cpus = cpus.await().size,
-                threads = t.size,
-                processes = t.mapNotNull { it.upid }.distinct().size,
-            )
+        // One after another: the processor answers one query at a time anyway.
+        val bounds = timeline.bounds()
+        val cpus = timeline.cpus()
+        val tracks = timeline.tracks()
+        val hasJank = timeline.hasJank()
+        val summary = TraceSummary(
+            durationNs = bounds.end - bounds.start,
+            cpus = cpus.size,
+            threads = tracks.size,
+            processes = tracks.mapNotNull { it.upid }.distinct().size,
+        )
+        val model = TraceTimelineModel(timeline, bounds, cpus, tracks, hasJank, scope)
+        // Closed with the session, or at once when this job was superseded meanwhile.
+        val modelKept = synchronized(lock) { (sessionJob === me && !closed).also { if (it) timelineModel = model } }
+        if (!modelKept) {
+            model.close()
+            throw CancellationException("Trace closed while it opened")
         }
-        return InAppPhase.Ready(trace, started.version ?: version, summary, timeline, downloadedHere)
+        return InAppPhase.Ready(trace, started.version ?: version, summary, timeline, downloadedHere, model)
     }
 
     /** Cancels a session still starting ([cancel]) and closes the running one, off this thread. */
@@ -276,6 +284,8 @@ class InAppTrace(
             val pair = sessionJob to session
             if (cancel) sessionJob = null
             session = null
+            timelineModel?.close()
+            timelineModel = null
             pair
         }
         if (cancel) job?.cancel()
@@ -301,7 +311,7 @@ private val ToolState.isRunning get() = this is ToolState.Downloading || this is
 internal fun cardView(phase: InAppPhase, state: ToolState, scanned: Boolean, tool: TraceTool): ToolCardView? = when (phase) {
     InAppPhase.Idle -> null
     is InAppPhase.Reading -> ToolCardView.Reading(phase.loadedBytes, phase.trace.bytes)
-    is InAppPhase.Ready -> ToolCardView.Ready(phase.version, phase.summary, phase.downloadedHere)
+    is InAppPhase.Ready -> ToolCardView.Ready(phase.version, phase.summary, phase.downloadedHere, phase.model)
     is InAppPhase.ReadFailed -> ToolCardView.ReadFailed(phase.message)
     is InAppPhase.Waiting -> {
         val build = tool.build

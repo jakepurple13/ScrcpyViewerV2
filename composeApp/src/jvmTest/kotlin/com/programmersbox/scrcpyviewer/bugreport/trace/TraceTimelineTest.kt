@@ -78,10 +78,39 @@ class TraceTimelineTest {
         val sql = fake.sql.single()
         assertContains(sql, "s.ts < 987654")
         assertContains(sql, "s.ts + s.dur > 123456")
-        assertContains(sql, "s.dur >= 4321")
-        assertContains(sql, "s.dur <= 0") // instants kept below minDur
-        assertContains(sql, "ORDER BY tt.utid, s.depth, s.ts")
+        assertContains(sql, "s.dur != 0") // instants come from instants() instead
+        assertContains(sql, "WHERE dur >= 4321")
+        // Shorter ones merge into one 4321 ns stand-in per thread, depth and pixel.
+        assertContains(sql, "CASE WHEN n = 1 THEN ts ELSE (ts / 4321) * 4321 END")
+        assertContains(sql, "GROUP BY utid, depth, ts / 4321")
+        assertContains(sql, "ORDER BY utid, depth, ts")
         assertContains(sql, "LIMIT $MAX_TIMELINE_SLICES")
+    }
+
+    @Test
+    fun instantsAreTheirOwnSmallQuery() = runBlocking {
+        val fake = FakeSession { rows("id", "utid", "ts", "dur", "name", "depth", body = listOf(listOf(9L, 2L, 5_000L, 0L, "vsync", 0L))) }
+        assertEquals(listOf(TraceSlice(9L, 2L, 5_000L, 0L, "vsync", 0)), TraceTimeline(fake::query).instants(1_000L, 9_000L))
+        val sql = fake.sql.single()
+        assertContains(sql, "s.dur = 0 AND s.ts >= 1000 AND s.ts < 9000")
+        assertContains(sql, "LIMIT $MAX_TIMELINE_INSTANTS")
+    }
+
+    @Test
+    fun hasJankAsksForOneRow() = runBlocking {
+        val yes = FakeSession { rows("1", body = listOf(listOf(1L))) }
+        assertTrue(TraceTimeline(yes::query).hasJank())
+        assertContains(yes.sql.single(), "LIMIT 1")
+        assertEquals(false, TraceTimeline(FakeSession { rows("1", body = emptyList()) }::query).hasJank())
+        assertEquals(false, TraceTimeline(FakeSession { throw QueryException("no such table: actual_frame_timeline_slice") }::query).hasJank())
+    }
+
+    @Test
+    fun mergedCountsComeBack() = runBlocking {
+        val fake = FakeSession {
+            rows("cpu", "ts", "dur", "utid", "name", "process", "n", body = listOf(listOf(1L, 4_000L, 1_000L, 5L, "t", "p", 7L)))
+        }
+        assertEquals(listOf(SchedSlice(1, 4_000L, 1_000L, 5L, "t", "p", merged = 7)), TraceTimeline(fake::query).sched(0L, 9_000L, 1_000L))
     }
 
     @Test
@@ -163,8 +192,9 @@ class TraceTimelineTest {
         assertContains(sql, "s.utid != 0")
         assertContains(sql, "s.ts < 9000000")
         assertContains(sql, "s.ts + s.dur > 500")
-        assertContains(sql, "s.dur >= 250")
-        assertContains(sql, "ORDER BY s.cpu, s.ts")
+        assertContains(sql, "WHERE dur >= 250")
+        assertContains(sql, "GROUP BY cpu, ts / 250")
+        assertContains(sql, "ORDER BY m.cpu, m.ts")
         assertContains(sql, "LIMIT $MAX_SCHED_SLICES")
     }
 

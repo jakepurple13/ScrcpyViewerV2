@@ -560,6 +560,9 @@ tasks.matching { it.name == "jvmTest" }.configureEach {
         project.findProperty("traceProcessorTrace")?.let { trace ->
             systemProperty("scrcpyviewer.traceProcessorTrace", trace.toString())
         }
+        // TraceTimelineRealTest saves its rendering here (else to the temp folder).
+        project.findProperty("timelinePng")?.let { systemProperty("scrcpyviewer.timelinePng", it.toString()) }
+        testLogging { showStandardStreams = true }
         outputs.upToDateWhen { false }
     }
     if (deviceTests) {
