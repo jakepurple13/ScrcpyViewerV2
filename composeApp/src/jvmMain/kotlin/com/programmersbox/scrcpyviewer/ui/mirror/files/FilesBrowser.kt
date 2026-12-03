@@ -293,6 +293,7 @@ class FilesBrowser(
     /** A [pullForShare] waiting for its pulls: [ids] in name order, the [done] ones' files so far. */
     private class ShareWait(val ids: List<Long>, val onReady: (List<Path>) -> Unit) {
         val done = HashMap<Long, Path>()
+        val seen = HashSet<Long>()
     }
 
     /** Files are being pulled for the share sheet (a second Share waits for them). */
@@ -315,27 +316,39 @@ class FilesBrowser(
         checkShares(queueJobsNow?.invoke() ?: lastJobs)
     }
 
-    /** Settles the [pullForShare] in flight from [list]: ready when every pull is done, over when one failed. */
+    /** Settles the [pullForShare] in flight from [list]: ready when every pull is done, over when one failed or vanished. */
     private fun checkShares(list: List<TransferJob>) {
         val wait = shareWait ?: return
         for (id in wait.ids) {
-            val job = list.firstOrNull { it.id == id } ?: continue
+            val job = list.firstOrNull { it.id == id }
+            if (job == null) {
+                // Gone after it was listed (a queued pull cancelled from the tray drops out): nothing to wait for.
+                if (id in wait.seen && id !in wait.done) return endShareWait()
+                continue
+            }
+            wait.seen.add(id)
             when (job.state) {
-                JobState.Done -> job.hostResult?.let { wait.done[id] = it }
-                is JobState.Failed, JobState.Cancelled -> {
-                    shareWait = null
-                    sharePulling = false
-                    return
+                JobState.Done -> {
+                    val file = job.hostResult ?: return endShareWait()
+                    wait.done[id] = file
                 }
+                is JobState.Failed, JobState.Cancelled -> return endShareWait()
                 else -> {}
             }
         }
         if (wait.ids.all { it in wait.done }) {
-            shareWait = null
-            sharePulling = false
+            endShareWait()
             wait.onReady(wait.ids.map { wait.done.getValue(it) })
         }
     }
+
+    private fun endShareWait() {
+        shareWait = null
+        sharePulling = false
+    }
+
+    /** Stops waiting for a [pullForShare] (the tab left the screen): [onReady] is never called. The pulls may still finish. */
+    fun cancelShareWait() = endShareWait()
 
     /** Shows [text] in the tab's snackbar. */
     fun showMessage(text: String) = post(Snack(text))

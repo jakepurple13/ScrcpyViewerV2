@@ -161,7 +161,7 @@ private fun Bar(
                 val tip = when {
                     !shareEnabled -> "Folders can't be shared"
                     shareBusy -> "Preparing files to share"
-                    else -> "Share the selected files"
+                    else -> "Share"
                 }
                 TooltipArea(
                     tooltip = {

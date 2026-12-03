@@ -864,6 +864,47 @@ class FilesBrowserTest {
     }
 
     @Test
+    fun aShareJobThatVanishesEndsTheWaitWithoutSharing() = runTest {
+        val b = browser()
+        var ready = 0
+        b.pullForShare(listOf("notes.txt", "a.jpg")) { ready++ }
+        jobs.value = listOf(shareJob(1, "notes.txt", JobState.Running), shareJob(2, "a.jpg", JobState.Queued))
+        runCurrent()
+        assertTrue(b.sharePulling)
+        // Cancelling a queued job drops it from the list.
+        jobs.value = listOf(shareJob(1, "notes.txt", JobState.Running))
+        runCurrent()
+        assertFalse(b.sharePulling, "Share is available again")
+        jobs.value = listOf(shareJob(1, "notes.txt", JobState.Done, Paths.get("/cache/x/notes.txt")))
+        runCurrent()
+        assertEquals(0, ready)
+    }
+
+    @Test
+    fun aDoneShareJobWithoutAFileEndsTheWait() = runTest {
+        val b = browser()
+        var ready = 0
+        b.pullForShare(listOf("notes.txt")) { ready++ }
+        jobs.value = listOf(shareJob(1, "notes.txt", JobState.Done, null))
+        runCurrent()
+        assertFalse(b.sharePulling)
+        assertEquals(0, ready)
+    }
+
+    @Test
+    fun cancellingTheShareWaitNeverShares() = runTest {
+        val b = browser()
+        var ready = 0
+        b.pullForShare(listOf("notes.txt")) { ready++ }
+        assertTrue(b.sharePulling)
+        b.cancelShareWait()
+        assertFalse(b.sharePulling)
+        jobs.value = listOf(shareJob(1, "notes.txt", JobState.Done, Paths.get("/cache/x/notes.txt")))
+        runCurrent()
+        assertEquals(0, ready, "the pull may finish; nothing is shared")
+    }
+
+    @Test
     fun pullForShareRefusesFolders() = runTest {
         val b = browser()
         b.pullForShare(listOf("notes.txt", "Telegram")) { error("nothing to share") }

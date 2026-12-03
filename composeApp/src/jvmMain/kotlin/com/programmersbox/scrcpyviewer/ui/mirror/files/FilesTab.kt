@@ -354,6 +354,8 @@ internal fun FilesTab(
     }
     val shareLauncher = rememberShareLauncher(onFailed = browser::showMessage)
     val shareAnchor = rememberShareAnchor()
+    // Leaving the tab ends a share wait: there is no sheet to open from a dead scope.
+    DisposableEffect(browser) { onDispose { browser.cancelShareWait() } }
     fun openSearch() {
         menu = null
         browser.clearSelection()

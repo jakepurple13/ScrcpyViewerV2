@@ -332,22 +332,26 @@ class FilesNarrowTest {
     }
 
     @Test
-    fun `share is hidden on Linux with several items, shown with one, and glides`() = onEdt {
-        val b = browser()
-        val d = barScene(b, 440, OpenPlatform.Linux, motion = true)
-        b.click("notes.txt")
-        d.frames(60)
-        val wide = d.text("Share").boundsInRoot
-        assertTrue(wide.width > 0f)
-        b.toggle(PHOTO)
-        d.frames(2)
-        val mid = d.nodes().lastOrNull { it.text() == "Share" }?.boundsInRoot
-        assertTrue(mid == null || mid.width < wide.width + 0.5f, "never wider than before while it leaves")
-        d.frames(80)
-        assertNull(d.texts().firstOrNull { it == "Share" }, "hidden for two items on Linux")
-        b.toggle(PHOTO)
-        d.frames(80)
-        assertTrue(d.text("Share").boundsInRoot.width > 0f, "back with one")
+    fun `share leaves on Linux with several items by gliding, or by snapping without motion`() = onEdt {
+        for (motion in listOf(true, false)) {
+            val b = browser()
+            val d = barScene(b, 440, OpenPlatform.Linux, motion = motion)
+            b.click("notes.txt")
+            d.frames(80)
+            val before = d.text("1 selected").boundsInRoot.width
+            b.toggle(PHOTO)
+            d.frames(3)
+            // The count text takes the room Share gives up, so its width shows how far Share has closed.
+            val mid = d.text("2 selected").boundsInRoot.width
+            d.frames(80)
+            val after = d.text("2 selected").boundsInRoot.width
+            assertNull(d.texts().firstOrNull { it == "Share" }, "hidden for two items on Linux (motion $motion)")
+            assertTrue(after > before + 20f, "the count got Share's room ($before -> $after)")
+            if (motion) assertTrue(mid > before && mid < after, "motion: $before < $mid < $after") else assertEquals(after, mid, 0.5f, "no motion snaps")
+            b.toggle(PHOTO)
+            d.frames(80)
+            assertTrue(d.text("Share").boundsInRoot.width > 0f, "back with one")
+        }
     }
 
     @Test
@@ -398,17 +402,30 @@ class FilesNarrowTest {
     }
 
     @Test
-    fun `at 280 and 360 the bar keeps Pull and Share inside and the count at 40 px or more`() = onEdt {
-        for (width in listOf(280, 360)) {
+    fun `at every width the bar keeps Share inside and the count at 40 px or more`() = onEdt {
+        val measured = mutableListOf<String>()
+        for (width in listOf(280, 344, 360, 380, 400, 520, 700, 1000)) {
             val b = browser()
             val d = barScene(b, width, OpenPlatform.Mac)
             b.click("notes.txt")
             d.frames(40)
             val share = d.nodes().first { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Share") == true || it.text() == "Share" }
+            val count = d.text("1 selected").boundsInRoot.width
+            measured += "$width: count ${count}px, share ${share.boundsInRoot}"
             assertTrue(share.boundsInRoot.shownWithin(width), "Share inside at $width")
             assertTrue(d.text("Pull").boundsInRoot.shownWithin(width), "Pull inside at $width")
-            assertTrue(d.text("1 selected").boundsInRoot.width >= 40f, "count at $width: ${d.text("1 selected").boundsInRoot}")
+            assertTrue(count >= 40f, "count at $width: $count")
         }
+        println(measured.joinToString("\n"))
+    }
+
+    @Test
+    fun `a bar with Share has the one tooltip name Share`() = onEdt {
+        val b = browser()
+        val d = barScene(b, 300, OpenPlatform.Mac)
+        b.click("notes.txt")
+        d.frames(40)
+        assertEquals("Share", d.described("Share").config.getOrNull(SemanticsProperties.ContentDescription)?.single())
     }
 
     @Test
