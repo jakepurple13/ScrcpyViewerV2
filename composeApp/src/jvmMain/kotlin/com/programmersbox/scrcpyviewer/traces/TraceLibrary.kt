@@ -19,7 +19,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
@@ -113,7 +112,9 @@ class TraceLibrary internal constructor(
             scan?.cancel()
             _scanningReports.value = true
             scan = scope.launch(io) {
-                synchronized(lock) { local = scanLocal(); publish() }
+                // Disk work stays outside [lock]: callers of the mutators below never wait on it.
+                val found0 = scanLocal()
+                synchronized(lock) { local = found0; publish() }
                 val found = scanReports()
                 synchronized(lock) {
                     reports = found
@@ -134,7 +135,6 @@ class TraceLibrary internal constructor(
         if (good.isNotEmpty()) {
             val added = good.map { it.norm().toString() }
             settings.update { s -> s.copy(openedTraces = added + s.openedTraces.filterNot { it in added }) }
-            synchronized(lock) { local = scanLocal(); publish() }
             refresh()
         }
         return refused
@@ -165,7 +165,11 @@ class TraceLibrary internal constructor(
                     traceNames = s.traceNames - key.settingsKey(),
                 )
             }
-            synchronized(lock) { local = scanLocal(); publish() }
+            synchronized(lock) {
+                local = local.filterNot { it.key == key }
+                publish()
+            }
+            refresh()
         }
     }
 
@@ -197,7 +201,6 @@ class TraceLibrary internal constructor(
         }
     }
 
-    // Under [lock].
     private fun scanLocal(): List<TraceEntry> {
         val recorded = runCatching {
             if (!Files.isDirectory(dir)) emptyList()
@@ -228,12 +231,15 @@ class TraceLibrary internal constructor(
                 Files.list(reportsDir.path).use { s -> s.filter { it.name.endsWith(".zip") }.forEach { zips.add(it.norm()) } }
             }
         }
+        pruneExtracted(zips)
         val out = ArrayList<TraceEntry>()
         for (zip in zips) {
             ensureActive()
             val mtime = runCatching { zip.getLastModifiedTime().toMillis() }.getOrNull() ?: continue
             val cached = synchronized(lock) { zipCache[zip]?.takeIf { it.first == mtime }?.second }
-            val found = cached ?: scanZip(zip).also { r -> synchronized(lock) { zipCache[zip] = mtime to r } }
+            // A zip that failed to read is not cached, so the next refresh tries it again.
+            val found = cached ?: runCatching { scanZip(zip) }.onSuccess { r -> synchronized(lock) { zipCache[zip] = mtime to r } }
+                .getOrDefault(emptyList())
             val modified = Instant.ofEpochMilli(mtime)
             for (t in found) {
                 out += TraceEntry(
@@ -245,7 +251,18 @@ class TraceLibrary internal constructor(
         return out
     }
 
-    // Under [lock].
+    /**
+     * Deletes the extracted-trace folders of zips that are gone or changed (a folder is named for its zip's path,
+     * modified time and size). A folder that won't delete (a file open on Windows) is tried again next refresh.
+     */
+    private fun pruneExtracted(zips: Collection<Path>) {
+        if (!Files.isDirectory(extractDir)) return
+        val keep = zips.mapNotNull { runCatching { BugReportFile.cacheKey(it) }.getOrNull() }.toSet()
+        val folders = runCatching { Files.list(extractDir).use { it.toList() } }.getOrDefault(emptyList())
+        folders.filter { it.name !in keep }.forEach { runCatching { it.toFile().deleteRecursively() } }
+    }
+
+    // Under [lock]; no disk work.
     private fun publish() {
         val names = settings.settings.value.traceNames
         _entries.value = (local.filterNot { it.key in hidden } + reports)
@@ -255,10 +272,7 @@ class TraceLibrary internal constructor(
 }
 
 /** The Perfetto traces among a report zip's entries, read from its directory only (no text is extracted). */
-internal fun scanReportZip(zip: Path): List<TraceFile> = try {
+internal fun scanReportZip(zip: Path): List<TraceFile> =
     ZipFile(zip.toFile()).use { zf ->
         traceFilesIn(zf.entries().asSequence().filterNot { it.isDirectory }.map { ZipItem(it.name, it.size) }.toList())
     }
-} catch (e: IOException) {
-    emptyList()
-}

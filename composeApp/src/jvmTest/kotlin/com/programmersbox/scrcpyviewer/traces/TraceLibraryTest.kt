@@ -243,6 +243,66 @@ class TraceLibraryTest {
     }
 
     @Test
+    fun staleReportTraceCachePruned() {
+        val keep = reportZip("keep.zip", 1, "a.pftrace" to "A")
+        val old = reportZip("old.zip", 2, "b.pftrace" to "B")
+        val lib = library()
+        val entries = lib.reload()
+        val paths = entries.map { e -> await { lib.resolve(e.key) } }
+        val extractRoot = cacheDir.resolveSibling("report-traces-cache")
+        assertEquals(2, extractRoot.toFile().list()!!.size)
+        // old.zip is re-saved (new size, so a new cache key) and a deleted zip leaves a folder too.
+        old.deleteExisting()
+        reportZip("old.zip", 2, "b.pftrace" to "BBBB")
+        val gone = reportZip("gone.zip", 3, "c.pftrace" to "C")
+        val goneEntry = lib.reload().single { it.reportName == "gone.zip" }
+        await { lib.resolve(goneEntry.key) }
+        gone.deleteExisting()
+        lib.reload()
+        val names = extractRoot.toFile().list()!!.toSet()
+        assertEquals(setOf(com.programmersbox.scrcpyviewer.bugreport.BugReportFile.cacheKey(keep)), names, "only the current zip's folder stays")
+        assertTrue(paths.first { it.toString().contains("a.pftrace") }.exists(), "current zip's copy stays")
+    }
+
+    @Test
+    fun mutatorsDoNotWaitOnScan() {
+        val opened = trace(elsewhere, "b.pftrace", 2)
+        trace(tracesDir, "a.pftrace", 1)
+        reportZip("r.zip", 1, "t.pftrace" to "x")
+        val gate = CountDownLatch(1)
+        beforeScan = { check(gate.await(10, TimeUnit.SECONDS)) }
+        val lib = library()
+        lib.refresh()
+        await { lib.entries.first { it.isNotEmpty() } }
+        val key = lib.entries.value.first().key
+        await(2_000) {
+            // Runs on a plain thread pool thread: the scan holds the io thread, so any wait on it would time out.
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                assertEquals(emptyList(), lib.addOpened(listOf(opened)))
+                lib.rename(key, "Named")
+                lib.remove(key)
+                lib.undoRemove(key)
+            }
+        }
+        gate.countDown()
+        val after = lib.settled()
+        assertEquals(listOf("Named", "b.pftrace", "t.pftrace"), after.map { it.name })
+    }
+
+    @Test
+    fun unreadableZipIsRetried() {
+        val bad = reportZip("bad.zip", 1, "t.pftrace" to "x")
+        var fail = true
+        val lib = TraceLibrary(
+            TracesDir(tracesDir), BugReportSaveDir(reportsDir), BugReportCacheDir(cacheDir), recent, settings, scope, trash, io,
+        ) { zip -> if (fail) throw java.io.IOException("locked") else scanReportZip(zip) }
+        assertEquals(emptyList(), lib.reload())
+        fail = false
+        assertEquals(listOf("t.pftrace"), lib.reload().map { it.name })
+        bad.exists()
+    }
+
+    @Test
     fun scanTraceFilesInZipIgnoresOtherEntries() {
         val zip = reportZip("r.zip", 1, "snap.pftrace" to "abc")
         assertEquals(listOf(TraceFile("FS/data/misc/perfetto-traces/snap.pftrace", "snap.pftrace", 3)), scanReportZip(zip))
