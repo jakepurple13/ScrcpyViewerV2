@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.CompositionLocalProvider
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
+import com.programmersbox.scrcpyviewer.ui.common.OpenPlatform
 import com.programmersbox.scrcpyviewer.ui.common.mimeFor
 import com.programmersbox.scrcpyviewer.ui.common.rememberShareAnchor
 import com.programmersbox.scrcpyviewer.ui.common.rememberShareLauncher
@@ -143,7 +144,8 @@ fun FilesTab(
     locale: Locale = Locale.getDefault(),
     motion: Boolean = !LocalReduceMotion.current,
     isMac: Boolean = Os.isMac,
-) = FilesTab(browser, modifier, onPushFiles, onPullTo, downloads, zone, locale, motion, isMac, ::readDragData)
+    isLinux: Boolean = Os.isLinux,
+) = FilesTab(browser, modifier, onPushFiles, onPullTo, downloads, zone, locale, motion, isMac, ::readDragData, isLinux = isLinux)
 
 /**
  * The macOS file-promise drag for this window (the drop target asks for the files after the drop), or null elsewhere:
@@ -186,6 +188,7 @@ internal fun FilesTab(
     dragCache: DragCache = remember { DragCache() },
     promiseStarter: PromiseDragStarter? = rememberPromiseDragStarter(isMac),
     virtualStarter: VirtualDragStarter? = rememberVirtualDragStarter(),
+    isLinux: Boolean = Os.isLinux,
 ) {
     var menu by remember { mutableStateOf<FilesMenu?>(null) }
     val drop = remember(browser) { FilesDropState(browser) }
@@ -558,6 +561,11 @@ internal fun FilesTab(
                     shareEnabled = browser.visible.none { it.isDir && it.name in browser.selection.names },
                     shareBusy = browser.sharePulling || shareLauncher.busy,
                     shareAnchor = shareAnchor.modifier,
+                    platform = when {
+                        isLinux -> OpenPlatform.Linux
+                        isMac -> OpenPlatform.Mac
+                        else -> OpenPlatform.Windows
+                    },
                 )
                 DropChip(
                     drop.hover?.label, motion,

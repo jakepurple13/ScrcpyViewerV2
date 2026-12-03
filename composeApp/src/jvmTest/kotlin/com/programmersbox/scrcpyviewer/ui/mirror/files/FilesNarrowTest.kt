@@ -139,7 +139,7 @@ class FilesNarrowTest {
                 ScrcpyViewerTheme(ThemeMode.Light) {
                     Box(Modifier.width(width.value.dp).fillMaxHeight()) {
                         Surface {
-                            FilesTab(browser, zone = ZoneOffset.UTC, locale = Locale.US, motion = motion, isMac = true)
+                            FilesTab(browser, zone = ZoneOffset.UTC, locale = Locale.US, motion = motion, isMac = true, isLinux = false)
                         }
                     }
                 }
