@@ -71,6 +71,60 @@ class TraceProcessorSessionIntegrationTest {
     }
 
     @Test
+    fun timelineOfTheRealSchedOnlyTrace() {
+        assumeTrue("no -PtraceProcessor and -PtraceProcessorTrace", binary != null && realTrace != null)
+        runBlocking {
+            TraceProcessorSession.start(binary!!, realTrace!!).use { session ->
+                val timeline = TraceTimeline(session::query)
+                val bounds = timeline.bounds()
+                assertTrue(bounds.end > bounds.start, "bounds $bounds")
+                val cpus = timeline.cpus()
+                assertTrue(cpus.isNotEmpty(), "no CPUs")
+                val sched = timeline.sched(bounds.start, bounds.end, minDur = 0)
+                println("cpus: ${cpus.size}, sched: ${sched.size}, bounds: $bounds")
+                assertTrue(sched.isNotEmpty(), "no sched rows")
+                assertTrue(sched.none { it.utid == 0L }, "idle wasn't left out")
+                assertTrue(sched.all { it.dur >= 0 && it.ts < bounds.end })
+                assertEquals(emptyList(), timeline.tracks())
+                assertEquals(emptyList(), timeline.slices(bounds.start, bounds.end, minDur = 0))
+                timeline.jank(bounds.start, bounds.end) // the table exists but may be empty; it mustn't throw
+            }
+        }
+    }
+
+    @Test
+    fun timelineOfAJsonTraceWithSlices() {
+        assumeTrue("no -PtraceProcessor", binary != null)
+        val trace = dir.resolve("timeline.json").apply {
+            writeText(
+                """{"traceEvents":[
+                  {"name":"process_name","ph":"M","pid":1,"args":{"name":"app"}},
+                  {"name":"thread_name","ph":"M","pid":1,"tid":1,"args":{"name":"main"}},
+                  {"name":"doFrame","ph":"X","ts":0,"dur":16000,"pid":1,"tid":1},
+                  {"name":"binder","ph":"X","ts":2000,"dur":500,"pid":1,"tid":1},
+                  {"name":"open","ph":"B","ts":20000,"pid":1,"tid":2},
+                  {"name":"other","ph":"X","ts":0,"dur":100,"pid":2,"tid":5}
+                ]}""",
+            )
+        }
+        runBlocking {
+            TraceProcessorSession.start(binary!!, trace).use { session ->
+                val timeline = TraceTimeline(session::query)
+                assertEquals(TraceBounds(0, 20_000_000), timeline.bounds())
+                val tracks = timeline.tracks()
+                assertEquals(listOf(1L, 2L, 5L), tracks.map { it.tid })
+                assertEquals(ThreadTrack(tracks[0].utid, 1, "main", tracks[0].upid, 1, "app", maxDepth = 1), tracks[0])
+                val all = timeline.slices(0, 30_000_000, minDur = 0)
+                assertEquals(listOf("doFrame", "binder", "open", "other").sorted(), all.map { it.name }.sorted())
+                // Narrower than 1 ms is dropped; the window cuts off the late "open" slice.
+                assertEquals(listOf("doFrame"), timeline.slices(0, 10_000_000, minDur = 1_000_000).map { it.name })
+                assertEquals(emptyList(), timeline.jank(0, 30_000_000))
+                assertEquals(emptyList(), timeline.cpus())
+            }
+        }
+    }
+
+    @Test
     fun aTakenPortMovesToANewOneInsteadOfQueryingTheOtherTrace() {
         assumeTrue("no -PtraceProcessor", binary != null)
         fun jsonTrace(name: String) = dir.resolve("$name.json").apply {
