@@ -26,8 +26,11 @@ interface RemoteEndpoint : AutoCloseable {
     /** Direct `ip:port` addresses of this endpoint (for tests and the local network). */
     fun addressHints(): List<String>
 
-    /** Opens a link to [peer] on this endpoint's ALPN. Throws [java.io.IOException] if it can't be reached. */
-    suspend fun connect(peer: PeerId, hints: List<String> = emptyList()): RemoteLink
+    /**
+     * Opens a link to [peer] for [alpn] (null: the ALPN this endpoint was bound with). Throws
+     * [java.io.IOException] if it can't be reached.
+     */
+    suspend fun connect(peer: PeerId, hints: List<String> = emptyList(), alpn: String? = null): RemoteLink
 
     /** Incoming links, as they arrive. Cold; collect it once. */
     fun incoming(): Flow<RemoteLink>

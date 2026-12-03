@@ -45,10 +45,11 @@ class InMemoryTransport : RemoteTransport {
 
         override fun addressHints(): List<String> = emptyList()
 
-        override suspend fun connect(peer: PeerId, hints: List<String>): RemoteLink {
+        override suspend fun connect(peer: PeerId, hints: List<String>, alpn: String?): RemoteLink {
             if (closed) throw IOException("endpoint closed")
+            val wanted = alpn ?: this.alpn
             val target = endpoints[peer] ?: throw IOException("no endpoint ${peer.short()}")
-            if (target.alpn != alpn) throw IOException("${peer.short()} doesn't speak $alpn")
+            if (target.alpn != wanted) throw IOException("${peer.short()} doesn't speak $wanted")
             val (mine, theirs) = linkPair(this, target)
             if (!target.deliver(theirs)) throw IOException("${peer.short()} closed")
             return mine
