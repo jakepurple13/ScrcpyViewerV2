@@ -7,7 +7,8 @@ import com.programmersbox.scrcpyviewer.scrcpy.RecordingInfo
 import com.programmersbox.scrcpyviewer.ui.devices.deviceTitle
 import com.programmersbox.scrcpyviewer.ui.mirror.MirrorController
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
 import java.nio.file.Path
 
 /** The open mirror windows as the phone tools use them: what a window shows and its screen recording. */
@@ -55,7 +56,9 @@ class MirrorControllerAgentMirror(controller: Lazy<MirrorController>) : AgentMir
         session(serial)?.stopRecording()
     }
 
-    override fun results(serial: String): Flow<RecordResult> = session(serial)?.recordingResults ?: emptyFlow()
+    // The controller's relay, never the session's own flow: that one has a single collector (the relay).
+    override fun results(serial: String): Flow<RecordResult> =
+        mirrors.recordingResults.filter { it.serial == serial }.map { it.result }
 
     override fun model(serial: String): String? = mirrors.devices.value.firstOrNull { it.serial == serial }?.let(::deviceTitle)
 }

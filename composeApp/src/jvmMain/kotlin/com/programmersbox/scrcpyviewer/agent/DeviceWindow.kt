@@ -17,7 +17,13 @@ interface DeviceWindow {
 
     /** [action]: a few words for the chip's "last action" ("started watching", "read requests"). */
     suspend fun noteAgentCall(tool: String, action: String)
+
+    /** [tool] started a screen recording here at [startedAtMillis]; null: it ended. For the agent chip's recording row. */
+    suspend fun noteAgentRecording(tool: String, startedAtMillis: Long?) = Unit
 }
+
+/** A screen recording an agent runs in a window: who started it and when (epoch milliseconds). */
+data class AgentRecordingNote(val tool: String, val startedAtMillis: Long)
 
 /** The open [DeviceWindow]s, by device serial. */
 interface DeviceWindows {

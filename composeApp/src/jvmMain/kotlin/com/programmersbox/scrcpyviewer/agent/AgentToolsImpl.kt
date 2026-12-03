@@ -1,11 +1,13 @@
 package com.programmersbox.scrcpyviewer.agent
 
+import com.programmersbox.scrcpyviewer.agent.tools.AgentRecordings
 import com.programmersbox.scrcpyviewer.agent.tools.PhoneDeps
 import com.programmersbox.scrcpyviewer.agent.tools.actionTools
 import com.programmersbox.scrcpyviewer.agent.tools.appTools
 import com.programmersbox.scrcpyviewer.agent.tools.bugReportTools
 import com.programmersbox.scrcpyviewer.agent.tools.deviceTools
 import com.programmersbox.scrcpyviewer.agent.tools.logTools
+import com.programmersbox.scrcpyviewer.agent.tools.recordingTools
 import com.programmersbox.scrcpyviewer.agent.tools.resolvePhoneSerial
 import com.programmersbox.scrcpyviewer.agent.tools.screenTools
 import com.programmersbox.scrcpyviewer.agent.tools.screenshotTools
@@ -22,7 +24,9 @@ import io.modelcontextprotocol.kotlin.sdk.types.TextContent
 import io.modelcontextprotocol.kotlin.sdk.types.ToolAnnotations
 import io.modelcontextprotocol.kotlin.sdk.types.ToolSchema
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -100,7 +104,13 @@ class AgentToolsImpl(
     private val settleMs: Long = SETTLE_MS,
     /** What the phone tools (logcat, bug reports, screen, apps, device) read. */
     internal val phone: PhoneDeps = PhoneDeps.None,
+    /** The screen recordings agents started; null: one set for this server, shown in [registry]'s windows. */
+    recordings: AgentRecordings? = null,
 ) : AgentTools {
+    internal val recordings: AgentRecordings = recordings ?: AgentRecordings(
+        phone.mirror, System::currentTimeMillis, CoroutineScope(SupervisorJob() + Dispatchers.IO), windows = registry,
+    )
+
     override fun register(server: Server, session: AgentSessionContext) {
         val reg = Registrar(server, session)
         reg.readTools()
@@ -108,6 +118,7 @@ class AgentToolsImpl(
         bugReportTools(reg)
         screenTools(reg)
         screenshotTools(reg)
+        recordingTools(reg)
         appTools(reg)
         deviceTools(reg)
         actionTools(reg)
@@ -132,7 +143,7 @@ class AgentToolsImpl(
     }
 
     /** A call's arguments and the calling tool. */
-    internal inner class Call(val tool: String, private val args: JsonObject) {
+    internal inner class Call(val tool: String, private val args: JsonObject, internal val session: AgentSessionContext) {
         /** The device this call named ([serial]), for the mirror window's agent banner. */
         var device: String? = null
             private set
@@ -217,7 +228,7 @@ class AgentToolsImpl(
         }
     }
 
-    internal inner class Registrar(private val server: Server, private val session: AgentSessionContext) {
+    internal inner class Registrar(private val server: Server, internal val session: AgentSessionContext) {
         /**
          * Adds a tool. The description ends with the switch's name: [describesSwitch], which is [switch] unless the
          * tool checks its switches itself (then [switch] is null).
@@ -229,7 +240,7 @@ class AgentToolsImpl(
         ) {
             val described = describesSwitch?.let { "$description ${switchLine(it)}" } ?: description
             server.addTool(name, described, schema, null, null, ToolAnnotations(readOnlyHint = readOnly)) { request ->
-                val call = Call(session.toolName, request.arguments ?: JsonObject(emptyMap()))
+                val call = Call(session.toolName, request.arguments ?: JsonObject(emptyMap()), session)
                 val reply = try {
                     if (switch != null && !settings().isOn(switch)) Reply.Refused(switchOff(switch)) else call.block()
                 } catch (e: CancellationException) {
@@ -656,6 +667,8 @@ class AgentToolsImpl(
             "bugreport_summary" to "read a bug report",
             "ui_tree" to "read the screen layout",
             "screenshot" to "took a screenshot",
+            "recording_start" to "started recording",
+            "recording_stop" to "stopped recording",
             "list_apps" to "listed apps",
             "app_info" to "read an app",
             "device_state" to "read device state",
@@ -676,7 +689,7 @@ class AgentToolsImpl(
             "clear_capture", "save_har",
             "logcat_query", "logcat_wait_for",
             "bugreport_start", "bugreport_status", "bugreport_summary",
-            "ui_tree", "screenshot",
+            "ui_tree", "screenshot", "recording_start", "recording_stop",
             "list_apps", "app_info", "device_state", "list_actions",
         )
 

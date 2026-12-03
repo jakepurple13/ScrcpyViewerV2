@@ -6,17 +6,26 @@ import com.programmersbox.scrcpyviewer.scrcpy.RecordingInfo
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import java.nio.file.Path
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 
-/** A mirror window the test controls: [open] serials, the [frame] it shows, and the recording calls it saw. */
+/**
+ * A mirror window the test controls: [open] serials, the [frame] it shows, and the recording calls it saw. A stop
+ * reports [stopResult] for the file in [resultFlow], as the real window does when the recorder finishes.
+ */
 class FakeAgentMirror(
     val open: MutableSet<String> = mutableSetOf(),
     var frame: ImageBitmap? = null,
     var modelName: String? = null,
 ) : AgentMirror {
-    val started = mutableListOf<Pair<String, Path>>()
-    val stopped = mutableListOf<String>()
-    val recordings = mutableMapOf<String, RecordingInfo>()
+    val started: MutableList<Pair<String, Path>> = Collections.synchronizedList(mutableListOf())
+    val stopped: MutableList<String> = Collections.synchronizedList(mutableListOf())
+    val recordings: MutableMap<String, RecordingInfo> = ConcurrentHashMap()
     val resultFlow = MutableSharedFlow<RecordResult>(extraBufferCapacity = 8)
+
+    /** What a stop of [file] reports; null reports nothing. */
+    @Volatile
+    var stopResult: (file: Path) -> RecordResult? = { RecordResult.Saved(it) }
 
     override fun isOpen(serial: String): Boolean = serial in open
 
@@ -25,13 +34,22 @@ class FakeAgentMirror(
     override fun recording(serial: String): RecordingInfo? = recordings[serial]
 
     override fun startRecording(serial: String, file: Path) {
+        check(serial in open) { "No mirror window is open for $serial" }
+        check(serial !in recordings) { "Already recording" }
         started += serial to file
         recordings[serial] = RecordingInfo(file, 0L)
     }
 
     override fun stopRecording(serial: String) {
         stopped += serial
-        recordings.remove(serial)
+        val rec = recordings.remove(serial) ?: return
+        stopResult(rec.file)?.let { resultFlow.tryEmit(it) }
+    }
+
+    /** The user presses Stop in the window. */
+    fun userStop(serial: String) {
+        val rec = recordings.remove(serial) ?: return
+        resultFlow.tryEmit(RecordResult.Saved(rec.file))
     }
 
     override fun results(serial: String): Flow<RecordResult> = resultFlow

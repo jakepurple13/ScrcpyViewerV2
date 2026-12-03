@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.programmersbox.scrcpyviewer.agent.AgentRecordingNote
 import com.programmersbox.scrcpyviewer.agent.DeviceWindow
 import com.programmersbox.scrcpyviewer.apps.DeviceApp
 import com.programmersbox.scrcpyviewer.capture.COMPANION_PACKAGE
@@ -457,6 +458,14 @@ class NetworkController(
     /** The user allowed [tool] to control this window ([com.programmersbox.scrcpyviewer.agent.PermissionGate]). */
     override suspend fun noteAgentGranted(tool: String): Unit = withContext(home) {
         if (!closed && tool !in agentsGranted) agentsGranted = agentsGranted + tool
+    }
+
+    /** The screen recording an agent runs in this window ([noteAgentRecording]); null when none. The agent chip shows it. */
+    var agentRecording by mutableStateOf<AgentRecordingNote?>(null)
+        private set
+
+    override suspend fun noteAgentRecording(tool: String, startedAtMillis: Long?): Unit = withContext(home) {
+        if (!closed) agentRecording = startedAtMillis?.let { AgentRecordingNote(tool, it) }
     }
 
     /** How many times the user took [tool] back on this window. Touched only on [home]. */

@@ -82,6 +82,7 @@ class PhoneSerialTest {
             "bugreport_start" to AgentSwitch.BugReports, "bugreport_status" to AgentSwitch.BugReports,
             "bugreport_summary" to AgentSwitch.BugReports,
             "ui_tree" to AgentSwitch.ScreenLayout, "screenshot" to AgentSwitch.Screenshots,
+            "recording_start" to AgentSwitch.ScreenRecording, "recording_stop" to AgentSwitch.ScreenRecording,
             "list_apps" to AgentSwitch.AppsList, "app_info" to AgentSwitch.AppsList,
             "device_state" to AgentSwitch.DeviceState, "list_actions" to AgentSwitch.ActionsList,
         )

@@ -3,6 +3,7 @@ package com.programmersbox.scrcpyviewer.agent
 import com.programmersbox.scrcpyviewer.adb.Device
 import com.programmersbox.scrcpyviewer.adb.DeviceInfo
 import com.programmersbox.scrcpyviewer.adb.DeviceState
+import com.programmersbox.scrcpyviewer.agent.tools.AgentRecordings
 import com.programmersbox.scrcpyviewer.agent.tools.PhoneDeps
 import com.programmersbox.scrcpyviewer.capture.Exchange
 import com.programmersbox.scrcpyviewer.telemetry.FakeTelemetry
@@ -59,6 +60,8 @@ import kotlin.test.assertTrue
 internal class AgentHarness(
     private val phoneDeps: PhoneDeps = PhoneDeps.None,
     settings: AgentSettings? = null,
+    /** The recordings the tools keep; null: the tools' own. */
+    private val recordings: AgentRecordings? = null,
 ) {
     val key: String = settings?.key ?: AccessKey.generate()
     val activity = AgentActivity()
@@ -110,7 +113,7 @@ internal class AgentHarness(
         val gate = PermissionGate({ settings }, registry)
         val tools = AgentToolsImpl(
             captures, gate, registry, { settings }, appVersion = "9.9.9", downloads = { downloads },
-            now = { LocalDateTime.of(2026, 12, 1, 10, 30, 5) }, phone = phoneDeps,
+            now = { LocalDateTime.of(2026, 12, 1, 10, 30, 5) }, phone = phoneDeps, recordings = recordings,
         )
         val port = ServerSocket(0, 0, InetAddress.getLoopbackAddress()).use { it.localPort }
         settings = settings.copy(port = port)
