@@ -349,4 +349,22 @@ class LogcatExportUiTest {
             assertNotNull(texts().firstOrNull { it.startsWith("Ready to share ") }, "status: ${texts()}")
         }
     }
+
+    @Test
+    fun `hovering the row text emphasizes its share icon`() = onEdt {
+        feed(3)
+        sharer = RecordingSharer()
+        withScene {
+            click(checkNotNull(described("Export logs")))
+            frames(5)
+            fun state() = checkNotNull(described("Share .txt")).config.getOrNull(SemanticsProperties.StateDescription)
+            assertEquals("dimmed", state())
+            scene.sendPointerEvent(PointerEventType.Move, checkNotNull(text("Plain text (.txt)")).boundsInRoot.center, type = PointerType.Mouse)
+            frames(5)
+            assertEquals("emphasized", state(), "row text hovered")
+            scene.sendPointerEvent(PointerEventType.Move, checkNotNull(text("Android Studio (.logcat)")).boundsInRoot.center, type = PointerType.Mouse)
+            frames(5)
+            assertEquals("dimmed", state(), "other row hovered")
+        }
+    }
 }

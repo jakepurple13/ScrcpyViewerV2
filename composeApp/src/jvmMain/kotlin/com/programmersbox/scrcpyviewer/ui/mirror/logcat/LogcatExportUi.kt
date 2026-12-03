@@ -68,6 +68,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -320,6 +321,8 @@ private fun ExportMenu(
 ) {
     val scheme = MaterialTheme.colorScheme
     val small = MaterialTheme.typography.bodySmall
+    val studioRow = remember { MutableInteractionSource() }
+    val textRow = remember { MutableInteractionSource() }
     Staggered(30, motion) {
         Row(
             Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -347,27 +350,36 @@ private fun ExportMenu(
                 }
             },
             onClick = { onPick(ExportFormat.Studio) },
-            trailingIcon = onShare?.let { share -> { ShareIcon(ExportFormat.Studio, motion, share) } },
+            interactionSource = studioRow,
+            trailingIcon = onShare?.let { share -> { ShareIcon(ExportFormat.Studio, motion, studioRow, share) } },
         )
     }
     Staggered(110, motion) {
         DropdownMenuItem(
             text = { ExportItemText(ExportFormat.Text.label, "threadtime lines, same as adb logcat", "No filter saved") },
             onClick = { onPick(ExportFormat.Text) },
-            trailingIcon = onShare?.let { share -> { ShareIcon(ExportFormat.Text, motion, share) } },
+            interactionSource = textRow,
+            trailingIcon = onShare?.let { share -> { ShareIcon(ExportFormat.Text, motion, textRow, share) } },
         )
     }
 }
 
-/** The row's share icon: 0.6 alpha, 1 while it is hovered or focused (150 ms; at once without [motion]). */
+/**
+ * The row's share icon: 0.6 alpha, 1 while its [row] (or the icon itself) is hovered or focused (150 ms; at once
+ * without [motion]). The target shows in semantics as the state "emphasized" or "dimmed".
+ */
 @Composable
-private fun ShareIcon(format: ExportFormat, motion: Boolean, onShare: (ExportFormat) -> Unit) {
-    val source = remember { MutableInteractionSource() }
-    val hovered by source.collectIsHoveredAsState()
-    val focused by source.collectIsFocusedAsState()
-    val alpha by animateFloatAsState(if (hovered || focused) 1f else 0.6f, if (motion) tween(150) else snap())
-    IconButton(onClick = { onShare(format) }, Modifier.size(32.dp).hoverable(source), interactionSource = source) {
-        Icon(Icons.Filled.Share, "Share .${format.extension}", Modifier.size(18.dp).graphicsLayer { this.alpha = alpha })
+private fun ShareIcon(format: ExportFormat, motion: Boolean, row: MutableInteractionSource, onShare: (ExportFormat) -> Unit) {
+    val own = remember { MutableInteractionSource() }
+    val active = row.collectIsHoveredAsState().value || row.collectIsFocusedAsState().value ||
+        own.collectIsHoveredAsState().value || own.collectIsFocusedAsState().value
+    val alpha by animateFloatAsState(if (active) 1f else 0.6f, if (motion) tween(150) else snap())
+    IconButton(onClick = { onShare(format) }, Modifier.size(32.dp).hoverable(own), interactionSource = own) {
+        Icon(
+            Icons.Filled.Share, "Share .${format.extension}",
+            Modifier.size(18.dp).semantics { stateDescription = if (active) "emphasized" else "dimmed" }
+                .graphicsLayer { this.alpha = alpha },
+        )
     }
 }
 
