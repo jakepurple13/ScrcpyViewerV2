@@ -2,6 +2,7 @@ package com.programmersbox.scrcpyviewer.ui.mirror.network
 
 import com.programmersbox.scrcpyviewer.apps.DeviceApp
 import com.programmersbox.scrcpyviewer.capture.CaptureControl
+import com.programmersbox.scrcpyviewer.capture.CompanionEdition
 import com.programmersbox.scrcpyviewer.capture.CompanionMismatch
 import com.programmersbox.scrcpyviewer.capture.CompanionInstaller
 import com.programmersbox.scrcpyviewer.capture.CompanionStatus
@@ -102,9 +103,18 @@ internal class FakeInstaller(
         return current
     }
 
-    override suspend fun install(): InstallResult {
-        installs += "install"
-        events += "install"
+    /** What the phone reports itself as. */
+    @Volatile var detected: CompanionEdition = CompanionEdition.PhoneTablet
+
+    override suspend fun detectedEdition(): CompanionEdition = detected
+
+    override suspend fun install(): InstallResult = install(detected)
+
+    /** Logs "install" for the phone & tablet edition and "install wear" for the Wear OS one. */
+    override suspend fun install(edition: CompanionEdition): InstallResult {
+        val entry = if (edition == CompanionEdition.Wear) "install wear" else "install"
+        installs += entry
+        events += entry
         return installResult
     }
 

@@ -104,6 +104,26 @@ class NetworkTabTest {
     }
 
     @Test
+    fun networkTabInstallOffersOtherEdition() = onEdt {
+        withRig(NetRig(CompanionStatus.Missing)) { r ->
+            r.controller.refreshCompanion()
+            val d = netScene(r, 700)
+            d.settle(r)
+            d.click(
+                assertNotNull(d.nodes().firstOrNull { "Choose which companion to install" in it.config.getOrElse(SemanticsProperties.ContentDescription) { emptyList() } }, "no arrow")
+                    .boundsInRoot.center,
+            )
+            d.settle(r)
+            assertNotNull(d.node("DETECTED: PHONE OR TABLET"))
+            assertTrue(r.installer.installs.isEmpty(), "opening the menu installs nothing")
+            d.click("Install the Wear OS version")
+            d.settle(r)
+            assertEquals(listOf("install wear"), r.installer.installs)
+            d.scene.close()
+        }
+    }
+
+    @Test
     fun `once installed, Start watching starts capture and shows Starting while it checks`() = onEdt {
         withRig(NetRig()) { r ->
             r.controller.refreshCompanion()

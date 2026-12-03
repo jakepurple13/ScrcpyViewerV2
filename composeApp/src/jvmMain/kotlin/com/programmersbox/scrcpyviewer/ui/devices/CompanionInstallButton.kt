@@ -47,6 +47,8 @@ internal fun CompanionInstallButton(
     motion: Boolean,
     modifier: Modifier = Modifier,
     fill: Boolean = false,
+    /** The main part's text, in place of [installLabel] (the Network tab's short "Install" and "Update"). */
+    label: String? = null,
 ) {
     var menu by remember { mutableStateOf(false) }
     val other = if (detected == CompanionEdition.Wear) CompanionEdition.PhoneTablet else CompanionEdition.Wear
@@ -62,7 +64,7 @@ internal fun CompanionInstallButton(
         ) {
             Icon(if (update) Icons.Filled.SystemUpdateAlt else Icons.Filled.Download, contentDescription = null, Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
-            Text(installLabel(detected, update), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(label ?: installLabel(detected, update), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Box(Modifier.align(Alignment.BottomEnd)) {
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {

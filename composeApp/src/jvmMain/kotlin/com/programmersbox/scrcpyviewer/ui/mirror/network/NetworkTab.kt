@@ -41,7 +41,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -79,6 +78,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.APP_VERSION
 import com.programmersbox.scrcpyviewer.capture.CompanionStatus
+import com.programmersbox.scrcpyviewer.ui.devices.CompanionInstallButton
 import com.programmersbox.scrcpyviewer.capture.SessionState
 import com.programmersbox.scrcpyviewer.capture.harJson
 import com.programmersbox.scrcpyviewer.capture.protocol.CaptureMode
@@ -405,13 +405,15 @@ private fun CompanionStep(controller: NetworkController, status: CompanionStatus
             CompanionStatus.Current -> TextButton(onClick = { controller.requestUninstall(host) }, enabled = !busy, colors = ButtonDefaults.textButtonColors(contentColor = colors.error)) {
                 Text("Uninstall")
             }
-            CompanionStatus.Outdated -> Button(onClick = { controller.update(host) }, enabled = !busy) { Text("Update") }
+            CompanionStatus.Outdated -> CompanionInstallButton(
+                detected = controller.detectedEdition, update = true, busy = busy,
+                onInstall = { controller.update(host, it) }, motion = motion, label = "Update",
+            )
             CompanionStatus.Newer -> Button(onClick = { controller.requestReinstall(host) }, enabled = !busy) { Text("Reinstall") }
-            CompanionStatus.Missing -> Button(onClick = { controller.install(host) }, enabled = !busy) {
-                Icon(Icons.Filled.Download, contentDescription = null, Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Install")
-            }
+            CompanionStatus.Missing -> CompanionInstallButton(
+                detected = controller.detectedEdition, update = false, busy = busy,
+                onInstall = { controller.install(host, it) }, motion = motion, label = "Install",
+            )
             null -> Unit
         }
     }

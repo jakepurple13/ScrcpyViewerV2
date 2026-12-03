@@ -83,8 +83,11 @@ open class CompanionInstaller(
         return if (name.endsWith(WEAR_VERSION_SUFFIX)) CompanionEdition.Wear else CompanionEdition.PhoneTablet
     }
 
-    /** Installs the edition the phone should get ([detectEdition]). */
-    open suspend fun install(): InstallResult = install(detectEdition(runner))
+    /** The edition this phone should get: Wear OS when it reports itself as a watch ([detectEdition]). */
+    open suspend fun detectedEdition(): CompanionEdition = detectEdition(runner)
+
+    /** Installs the edition the phone should get ([detectedEdition]). */
+    open suspend fun install(): InstallResult = install(detectedEdition())
 
     /**
      * `adb install -r` of [edition]: installs, or updates in place keeping the companion's data. Both editions share

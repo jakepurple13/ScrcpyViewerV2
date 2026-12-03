@@ -10,6 +10,7 @@ import androidx.compose.runtime.setValue
 import com.programmersbox.scrcpyviewer.apps.DeviceApp
 import com.programmersbox.scrcpyviewer.capture.COMPANION_PACKAGE
 import com.programmersbox.scrcpyviewer.capture.CaptureControl
+import com.programmersbox.scrcpyviewer.capture.CompanionEdition
 import com.programmersbox.scrcpyviewer.capture.CompanionInstaller
 import com.programmersbox.scrcpyviewer.capture.CompanionStatus
 import com.programmersbox.scrcpyviewer.capture.CompanionMismatch
@@ -133,6 +134,11 @@ class NetworkController(
 
     /** True while an install, update, reinstall or uninstall runs. */
     var companionBusy by mutableStateOf(false)
+
+    /** The edition the Install button installs: Wear OS when the phone reports itself as a watch. Read once, when not current. */
+    var detectedEdition by mutableStateOf(CompanionEdition.PhoneTablet)
+        private set
+    private var editionRead = false
         private set
     private var confirmState by mutableStateOf<NetConfirm?>(null)
 
@@ -827,14 +833,17 @@ class NetworkController(
         scope.launch { checkCompanion() }
     }
 
-    /** Installs the bundled companion; [host] is the asking view, where a key-mismatch question shows. */
-    fun install(host: Int = 0) {
+    /**
+     * Installs the bundled companion: [edition], or the one the phone should get when null. [host] is the asking view,
+     * where a key-mismatch question shows.
+     */
+    fun install(host: Int = 0, edition: CompanionEdition? = null) {
         confirmHost = host
-        scope.launch { busy { installNow() } }
+        scope.launch { busy { installNow(edition) } }
     }
 
     /** `adb install -r` over the old companion; a key mismatch asks to [reinstall]. */
-    fun update(host: Int = 0) = install(host)
+    fun update(host: Int = 0, edition: CompanionEdition? = null) = install(host, edition)
 
     /** Asks before [reinstall] (a companion newer than this app's, say), in view [host]'s window. */
     fun requestReinstall(host: Int = 0) {
@@ -1166,12 +1175,16 @@ class NetworkController(
 
     private suspend fun checkCompanion(): CompanionStatus {
         val status = withContext(io) { installer.status() }
+        if (status != CompanionStatus.Current && !editionRead) {
+            detectedEdition = withContext(io) { installer.detectedEdition() }
+            editionRead = true
+        }
         companion = status
         return status
     }
 
-    private suspend fun installNow() {
-        handleInstall(withContext(io) { installer.install() })
+    private suspend fun installNow(edition: CompanionEdition? = null) {
+        handleInstall(withContext(io) { if (edition == null) installer.install() else installer.install(edition) })
     }
 
     private suspend fun handleInstall(result: InstallResult) {
