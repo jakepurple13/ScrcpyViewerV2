@@ -5,6 +5,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
+import androidx.compose.runtime.CompositionLocalProvider
+import com.programmersbox.scrcpyviewer.ui.common.LocalSharer
+import com.programmersbox.scrcpyviewer.ui.common.RecordingSharer
+import com.programmersbox.scrcpyviewer.ui.common.Sharer
+import dev.nucleusframework.share.ShareItem
 import androidx.compose.material3.Surface
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
@@ -198,6 +203,7 @@ class GifExportContentTest {
         val frames: FakeFrames = FakeFrames(),
         w: Int = 720,
         h: Int = 520,
+        val sharer: RecordingSharer = RecordingSharer(),
     ) {
         val export = FakeExport()
         val said = mutableListOf<String>()
@@ -205,15 +211,17 @@ class GifExportContentTest {
         var closed = 0
         val d = SceneDriver(ImageComposeScene(w, h, Density(1f)) {
             ScrcpyViewerTheme(ThemeMode.Light) {
-                Surface(Modifier.fillMaxSize()) {
-                    GifExportContent(
-                        state, motion, export.fn, frames,
-                        onClose = { closed++ },
-                        onReveal = { revealed.add(it) },
-                        say = { said += it },
-                        modifier = Modifier.fillMaxSize(),
-                        decode = EmptyCoroutineContext,
-                    )
+                CompositionLocalProvider(LocalSharer provides sharer) {
+                    Surface(Modifier.fillMaxSize()) {
+                        GifExportContent(
+                            state, motion, export.fn, frames,
+                            onClose = { closed++ },
+                            onReveal = { revealed.add(it) },
+                            say = { said += it },
+                            modifier = Modifier.fillMaxSize(),
+                            decode = EmptyCoroutineContext,
+                        )
+                    }
                 }
             }
         }).also { it.frames(4) }
@@ -235,6 +243,9 @@ class GifExportContentTest {
         fun described(text: String): SemanticsNode? = nodes().firstOrNull {
             it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(text) == true
         }
+
+        /** A button by its label, or, when the row folded the labels away, by its description. */
+        fun labelled(text: String): SemanticsNode? = texted(text) ?: described(text)
 
         fun tagged(tag: String): SemanticsNode? = nodes().firstOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == tag }
 
@@ -281,7 +292,7 @@ class GifExportContentTest {
         assertNotNull(ui.texted("18.0 s"))
         assertNotNull(ui.texted("0:18.0"))
         assertNotNull(ui.described(gifEstimateLine(ui.state.options, video)))
-        assertNull(ui.texted("Show in folder"), "only once done")
+        assertNull(ui.labelled("Show in folder"), "only once done")
         // The strip's 12 frames over the whole clip, small; then the preview's frames for the part at 15 fps.
         assertEquals(listOf<Number>(0L, 18_000L, GIF_STRIP_FRAMES, GIF_STRIP_FRAME_WIDTH), ui.frames.calls[0])
         assertEquals(listOf<Number>(0L, 18_000L, GIF_PREVIEW_MAX_FRAMES.coerceAtMost(18 * 15), GIF_PREVIEW_FRAME_WIDTH), ui.frames.calls[1])
@@ -526,7 +537,7 @@ class GifExportContentTest {
         assertNull(ui.texted("Encoding…"), "the progress row folded")
         assertNotNull(ui.texted("4.1 MB · 480 × 1040 · 18.0 s"))
         assertNotNull(ui.texted("Export again"))
-        ui.click("Show in folder")
+        ui.click(assertNotNull(ui.labelled("Show in folder")))
         assertEquals(listOf(gif), ui.revealed)
         // Export again: the done row folds while the progress row unfolds.
         ui.export.gate = CompletableDeferred()
@@ -535,6 +546,47 @@ class GifExportContentTest {
         assertNull(ui.texted("Pixel 8 Pro #1 ü.gif"))
         assertNotNull(ui.texted("Making the palette…"))
         ui.close()
+    }
+
+    @Test
+    fun `a finished GIF can be shared, and Share is not there while exporting`() = onEdt {
+        val ui = Ui(motion = true, w = GIF_WINDOW_MIN_SIZE.width.value.toInt(), h = GIF_WINDOW_MIN_SIZE.height.value.toInt())
+        val gif = Files.write(tmp.resolve("share.gif"), ByteArray(1000))
+        assertNull(ui.labelled("Share"), "not before an export")
+        ui.click("Export")
+        assertNull(ui.labelled("Share"), "not while exporting")
+        ui.export.gate.complete(Result.success(gif))
+        ui.until { ui.texted("share.gif") != null }
+        ui.d.frames(40)
+        val share = assertNotNull(ui.labelled("Share"))
+        // At the window's minimum width the row keeps Close and the primary button whole and in view.
+        val close = assertNotNull(ui.texted("Close")).boundsInRoot
+        val again = assertNotNull(ui.texted("Export again")).boundsInRoot
+        val folder = assertNotNull(ui.labelled("Show in folder")).boundsInRoot
+        val w = GIF_WINDOW_MIN_SIZE.width.value
+        assertTrue(share.boundsInRoot.left >= folder.right - 0.5f, "after Show in folder")
+        assertTrue(share.boundsInRoot.right <= close.left && close.right <= again.left && again.right <= w, "no clipping: $share $close $again")
+        ui.click(share)
+        ui.until { ui.sharer.requests.isNotEmpty() }
+        assertEquals(listOf<ShareItem>(ShareItem.File(gif.toString(), "image/gif")), ui.sharer.requests.single().items)
+        ui.close()
+    }
+
+    @Test
+    fun `in a wide window the done row keeps its labels and at the minimum it folds them away`() = onEdt {
+        for ((w, labels) in listOf(1300 to true, GIF_WINDOW_MIN_SIZE.width.value.toInt() to false)) {
+            val ui = Ui(motion = true, w = w, h = 520)
+            val gif = Files.write(tmp.resolve("labels-$w.gif"), ByteArray(1000))
+            ui.click("Export")
+            ui.export.gate.complete(Result.success(gif))
+            ui.until { ui.texted("labels-$w.gif") != null }
+            ui.d.frames(60)
+            assertEquals(labels, ui.texted("Share") != null, "Share label at $w")
+            assertEquals(labels, ui.texted("Show in folder") != null, "Show in folder label at $w")
+            assertNotNull(ui.labelled("Share"))
+            assertTrue(assertNotNull(ui.texted("Export again")).boundsInRoot.width >= 40f, "primary not squeezed at $w")
+            ui.close()
+        }
     }
 
     @Test
@@ -549,7 +601,7 @@ class GifExportContentTest {
         ui.d.frames(40)
         assertNotNull(ui.texted("Export"))
         assertNull(ui.texted("Making the palette…"))
-        assertNull(ui.texted("Show in folder"))
+        assertNull(ui.labelled("Show in folder"))
         ui.close()
     }
 
@@ -563,7 +615,7 @@ class GifExportContentTest {
         assertEquals(listOf("Couldn't make the GIF: moov atom not found"), ui.said)
         ui.d.frames(40)
         assertNotNull(ui.texted("Export"))
-        assertNull(ui.texted("Show in folder"))
+        assertNull(ui.labelled("Show in folder"))
         ui.close()
     }
 

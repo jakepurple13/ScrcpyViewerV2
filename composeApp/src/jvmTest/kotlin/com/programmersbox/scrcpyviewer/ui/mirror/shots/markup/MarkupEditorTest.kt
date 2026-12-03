@@ -105,6 +105,7 @@ class MarkupEditorTest {
         dark: Boolean = false,
         /** False: no Surface around the content, as in the editor window (whose root sets no content color). */
         surface: Boolean = true,
+        val sharer: com.programmersbox.scrcpyviewer.ui.common.RecordingSharer = com.programmersbox.scrcpyviewer.ui.common.RecordingSharer(),
     ) {
         val shot: Shot = assertNotNull(leases.keep(file, bitmap, leases.begin()))
         var w by mutableIntStateOf(w)
@@ -119,6 +120,7 @@ class MarkupEditorTest {
         val d = SceneDriver(ImageComposeScene(1400, 1000, Density(1f)) {
             ScrcpyViewerTheme(if (dark) ThemeMode.Dark else ThemeMode.Light) {
                 // Not straight in the Surface: it would stretch the content to the scene (min constraints).
+                androidx.compose.runtime.CompositionLocalProvider(com.programmersbox.scrcpyviewer.ui.common.LocalSharer provides sharer) {
                 MaybeSurface(surface) {
                     Box(Modifier.fillMaxSize()) {
                     Box(Modifier.size(this@Content.w.dp, this@Content.h.dp)) {
@@ -139,6 +141,7 @@ class MarkupEditorTest {
                         }
                     }
                     }
+                }
                 }
             }
         }).also { it.frames(10) }
@@ -815,6 +818,46 @@ class MarkupEditorTest {
         assertNull(d.texted("Copied"))
         assertFalse(e.requestClose())
         assertEquals(0, e.closes)
+        e.close()
+    }
+
+    @Test
+    fun `Share sends the marked image as a PNG in the share folder and leaves the original alone`() = onEdt {
+        val property = "scrcpyviewer.cacheDir"
+        val previous = System.getProperty(property)
+        val root = java.nio.file.Files.createTempDirectory("markup-share")
+        System.setProperty(property, root.resolve("cache").toString())
+        try {
+            val e = Content(motion = true)
+            val d = e.d
+            val before = e.shot.bitmap.asSkiaBitmap().readPixels()?.size
+            d.drawOn(Offset(0.2f, 0.2f), Offset(0.6f, 0.6f))
+            d.click(assertNotNull(d.described("Share")).let { n ->
+                var x: SemanticsNode? = n.parent
+                while (x != null && !x.config.contains(androidx.compose.ui.semantics.SemanticsActions.OnClick)) x = x.parent
+                assertNotNull(x)
+            })
+            repeat(300) {
+                if (e.sharer.requests.isNotEmpty()) return@repeat
+                d.frame(); Thread.sleep(10)
+            }
+            val item = e.sharer.requests.single().items.single() as dev.nucleusframework.share.ShareItem.File
+            val shared = Paths.get(item.path)
+            assertEquals("image/png", item.mimeType)
+            assertTrue(shared.startsWith(com.programmersbox.scrcpyviewer.ui.common.ShareFiles.dir()), "$shared")
+            assertTrue(java.nio.file.Files.size(shared) > 0)
+            assertEquals(before, e.shot.bitmap.asSkiaBitmap().readPixels()?.size)
+            assertFalse(java.nio.file.Files.exists(file), "the original path was never written")
+            e.close()
+        } finally {
+            if (previous == null) System.clearProperty(property) else System.setProperty(property, previous)
+        }
+    }
+
+    @Test
+    fun `Share is hidden without a share sheet`() = onEdt {
+        val e = Content(motion = true, sharer = com.programmersbox.scrcpyviewer.ui.common.RecordingSharer(supported = false))
+        assertNull(e.d.described("Share"))
         e.close()
     }
 

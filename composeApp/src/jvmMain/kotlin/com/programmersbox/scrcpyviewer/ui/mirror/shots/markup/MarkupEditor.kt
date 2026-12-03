@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.NorthEast
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.Circle
 import androidx.compose.material.icons.outlined.CropSquare
 import androidx.compose.material3.Button
@@ -113,6 +114,10 @@ import com.programmersbox.scrcpyviewer.ui.mirror.shots.COPY_ICON_MILLIS
 import com.programmersbox.scrcpyviewer.ui.mirror.shots.ScreenshotThumbnailState
 import com.programmersbox.scrcpyviewer.ui.mirror.shots.Shot
 import com.programmersbox.scrcpyviewer.ui.mirror.shots.ShotLease
+import com.programmersbox.scrcpyviewer.ui.common.rememberShareAnchor
+import com.programmersbox.scrcpyviewer.ui.common.rememberShareLauncher
+import com.programmersbox.scrcpyviewer.ui.common.ShareAnchorRef
+import com.programmersbox.scrcpyviewer.ui.common.ShareLauncher
 import com.programmersbox.scrcpyviewer.ui.mirror.shots.Tip
 import kotlinx.coroutines.launch
 import org.jetbrains.skia.Paint
@@ -252,8 +257,11 @@ fun MarkupEditorContent(
     active: Boolean = true,
     onCloseDeclined: () -> Unit = {},
     wakeFades: Boolean = !motion,
+    onShareFailed: (String) -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
+    val launcher = rememberShareLauncher(onShareFailed)
+    val shareAnchor = rememberShareAnchor()
     // This slot draws the shot's bitmap until it leaves the composition: only then may the thumbnail close it.
     val drawable = !shot.bitmap.asSkiaBitmap().isClosed
     remember(shot) { ShotLease(leases, shot) }
@@ -309,6 +317,19 @@ fun MarkupEditorContent(
         }
     }
 
+    fun share() {
+        if (state.busy || launcher.busy || !currentActive) return
+        state.busy = true
+        val marks = doc.marks.toList()
+        launcher.share(shareAnchor) {
+            try {
+                file(renderMarkedForShare(shot, marks).toString(), "image/png")
+            } finally {
+                state.busy = false
+            }
+        }
+    }
+
     fun save() {
         if (state.busy || !currentActive) return
         state.busy = true
@@ -349,7 +370,7 @@ fun MarkupEditorContent(
             },
     ) {
         Column(Modifier.fillMaxSize()) {
-            EditorToolbar(state, motion, copied, ::undo, ::copy, ::save)
+            EditorToolbar(state, motion, copied, launcher, shareAnchor, ::undo, ::copy, ::share, ::save)
             HorizontalDivider(color = colors.outlineVariant)
             // The screenshot, centred at its aspect ratio in whatever room is left: it scales with the window.
             BoxWithConstraints(
@@ -424,8 +445,11 @@ private fun EditorToolbar(
     state: MarkupEditorState,
     motion: Boolean,
     copied: Boolean,
+    launcher: ShareLauncher,
+    shareAnchor: ShareAnchorRef,
     onUndo: () -> Unit,
     onCopy: () -> Unit,
+    onShare: () -> Unit,
     onSave: () -> Unit,
 ) {
     val mac = remember { Os.isMac }
@@ -471,6 +495,17 @@ private fun EditorToolbar(
                 Modifier.layoutId(ToolbarSlot.End).then(glides.actions).testTag(TOOLBAR_ACTIONS_TAG),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (launcher.supported) {
+                    Tip("Share") {
+                        IconButton(
+                            onClick = onShare,
+                            enabled = !state.busy && !launcher.busy,
+                            modifier = Modifier.size(36.dp).then(shareAnchor.modifier),
+                        ) {
+                            Icon(Icons.Filled.Share, contentDescription = "Share", Modifier.size(20.dp))
+                        }
+                    }
+                }
                 Spacer(Modifier.width(4.dp))
                 TextButton(onClick = onSave) { Text("Save", maxLines = 1) }
                 Spacer(Modifier.width(4.dp))

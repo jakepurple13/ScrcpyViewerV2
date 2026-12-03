@@ -1,13 +1,16 @@
 package com.programmersbox.scrcpyviewer.ui.mirror.shots.markup
 
 import androidx.compose.ui.graphics.asSkiaBitmap
+import com.programmersbox.scrcpyviewer.ui.common.ShareFiles
 import com.programmersbox.scrcpyviewer.ui.mirror.shots.ScreenshotThumbnailState
 import com.programmersbox.scrcpyviewer.ui.mirror.shots.Shot
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.io.path.nameWithoutExtension
 import kotlin.coroutines.CoroutineContext
 
 /**
@@ -40,6 +43,28 @@ internal suspend fun copyMarked(
         }
     } finally {
         // withContext returns (or throws on cancellation) only after the block is done with it.
+        rendered.asSkiaBitmap().close()
+    }
+}
+
+/**
+ * Renders [shot] with [marks] for sharing: rendered on the calling thread (the UI thread, while the editor holds the
+ * bitmap), then written as `<name> (marked).png` in a fresh share folder on [io]. The file is left for the share
+ * sheet ([ShareFiles.clearStale] removes it later); the render is closed whatever happens.
+ */
+internal suspend fun renderMarkedForShare(
+    shot: Shot,
+    marks: List<Mark>,
+    io: CoroutineDispatcher = Dispatchers.IO,
+): Path {
+    val rendered = renderMarked(shot.bitmap, marks)
+    try {
+        return withContext(io) {
+            val target = ShareFiles.newFile("${shot.original.nameWithoutExtension} (marked).png")
+            Files.write(target, encodePng(rendered))
+            target
+        }
+    } finally {
         rendered.asSkiaBitmap().close()
     }
 }
