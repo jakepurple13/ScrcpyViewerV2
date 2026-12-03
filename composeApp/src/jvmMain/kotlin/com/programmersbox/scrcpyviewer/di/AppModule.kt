@@ -1,5 +1,7 @@
 package com.programmersbox.scrcpyviewer.di
 
+import com.programmersbox.scrcpyviewer.remote.DesktopIdentityStore
+import com.programmersbox.scrcpyviewer.remote.RemoteDeviceStore
 import com.programmersbox.scrcpyviewer.presets.BuiltInPresets
 import com.programmersbox.scrcpyviewer.APP_VERSION
 import com.programmersbox.scrcpyviewer.AppDataDir
@@ -131,6 +133,13 @@ class StorageModule {
     @Singleton
     fun presetStore(dataDir: DataDir, scope: AppScope, telemetry: Telemetry): PresetStore =
         PresetStore(dataDir.path.resolve("presets.json"), scope, telemetry, BuiltInPresets.all)
+
+    @Singleton
+    fun remoteDeviceStore(dataDir: DataDir): RemoteDeviceStore = RemoteDeviceStore(dataDir.path.resolve("remote-devices.json"))
+
+    @Singleton
+    fun desktopIdentityStore(dataDir: DataDir): DesktopIdentityStore =
+        DesktopIdentityStore(dataDir.path.resolve("remote-identity.json"))
 
     @Singleton
     fun actionStore(dataDir: DataDir): ActionStore = ActionStore(dataDir.path.resolve("actions.json"))
