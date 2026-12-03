@@ -26,6 +26,7 @@ import com.programmersbox.scrcpyviewer.bugreport.BugReportSaveDir
 import com.programmersbox.scrcpyviewer.bugreport.BugReportCacheDir
 import com.programmersbox.scrcpyviewer.bugreport.BugReportWindows
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceProcessorTool
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceSessions
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceTool
 import com.programmersbox.scrcpyviewer.capture.CertAuthority
 import com.programmersbox.scrcpyviewer.emulator.EmulatorEnvironment
@@ -184,6 +185,10 @@ class StorageModule {
         },
         dir = dataDir.path.resolve("tools").resolve("trace_processor"),
     )
+
+    /** Loaded traces, shared by the Traces panel and trace windows: one processor per trace. */
+    @Singleton
+    fun traceSessions(tool: TraceTool, scope: AppScope): TraceSessions = TraceSessions(tool, scope)
 
     /** [Telemetry.Noop] in a build without a key: no files under `telemetry/` and no HTTP client. `main()` starts it. */
     @Singleton

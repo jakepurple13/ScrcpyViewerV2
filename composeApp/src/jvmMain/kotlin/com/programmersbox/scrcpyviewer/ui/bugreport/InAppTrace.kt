@@ -7,6 +7,7 @@ import com.programmersbox.scrcpyviewer.bugreport.trace.TraceTimeline
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceTool
 import com.programmersbox.scrcpyviewer.bugreport.trace.ToolFailure
 import com.programmersbox.scrcpyviewer.bugreport.trace.ToolPlatform
+import com.programmersbox.scrcpyviewer.bugreport.trace.summarizeTrace
 import com.programmersbox.scrcpyviewer.bugreport.trace.ToolState
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ToolCardView
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceSummary
@@ -17,8 +18,6 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,9 +30,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.io.IOException
 import java.nio.file.Path
-import kotlin.time.Duration.Companion.seconds
 
 /** Where a report window's built-in trace is. The card under [trace]'s card shows it, with the tool's state. */
 sealed interface InAppPhase {
@@ -264,25 +261,8 @@ class InAppTrace(
             closeOffThread(started)
             throw CancellationException("Trace closed while it opened")
         }
-        val timeline = TraceTimeline(started::query)
-        // One after another: the processor answers one query at a time anyway.
-        // A wedged processor must not leave the Reading card up for good: a timeout ends in ReadFailed.
-        val (bounds, cpus, tracks, hasJank) = try {
-            withTimeout(SummaryTimeout) {
-                val bounds = timeline.bounds()
-                val cpus = timeline.cpus()
-                val tracks = timeline.tracks()
-                SummaryParts(bounds, cpus, tracks, timeline.hasJank())
-            }
-        } catch (e: TimeoutCancellationException) {
-            throw IOException("The trace processor didn't answer within ${SummaryTimeout.inWholeSeconds} seconds", e)
-        }
-        val summary = TraceSummary(
-            durationNs = bounds.end - bounds.start,
-            cpus = cpus.size,
-            threads = tracks.size,
-            processes = tracks.mapNotNull { it.upid }.distinct().size,
-        )
+        val loaded = summarizeTrace(started, version)
+        val (_, timeline, bounds, cpus, tracks, hasJank, summary) = loaded
         val model = TraceTimelineModel(timeline, bounds, cpus, tracks, hasJank, scope)
         // Closed with the session, or at once when this job was superseded meanwhile.
         val modelKept = synchronized(lock) { (sessionJob === me && !closed).also { if (it) timelineModel = model } }
@@ -290,7 +270,7 @@ class InAppTrace(
             model.close()
             throw CancellationException("Trace closed while it opened")
         }
-        return InAppPhase.Ready(trace, started.version ?: version, summary, timeline, downloadedHere, model)
+        return InAppPhase.Ready(trace, loaded.version, summary, timeline, downloadedHere, model)
     }
 
     /** Cancels a session still starting ([cancel]) and closes the running one, off this thread. */
@@ -319,11 +299,6 @@ class InAppTrace(
         val closer = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }
 }
-
-/** How long the summary queries after the load may take. */
-internal val SummaryTimeout = 60.seconds
-
-private data class SummaryParts<B, C, T>(val bounds: B, val cpus: C, val tracks: T, val hasJank: Boolean)
 
 private val ToolState.isRunning get() = this is ToolState.Downloading || this is ToolState.Verifying
 
