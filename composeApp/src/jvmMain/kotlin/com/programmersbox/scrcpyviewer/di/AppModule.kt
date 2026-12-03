@@ -16,6 +16,9 @@ import com.programmersbox.scrcpyviewer.agent.AppAgentAccess
 import com.programmersbox.scrcpyviewer.agent.AgentCaptures
 import com.programmersbox.scrcpyviewer.agent.AgentTools
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl
+import com.programmersbox.scrcpyviewer.agent.tools.AdbAgentAdb
+import com.programmersbox.scrcpyviewer.agent.tools.LogcatBuffers
+import com.programmersbox.scrcpyviewer.agent.tools.PhoneDeps
 import com.programmersbox.scrcpyviewer.agent.PermissionGate
 import com.programmersbox.scrcpyviewer.adb.DeviceTracker
 import com.programmersbox.scrcpyviewer.adb.DnsSdDiscovery
@@ -417,8 +420,30 @@ class AgentModule {
         PermissionGate({ settings.settings.value.agent }, registry)
 
     @Singleton
-    fun agentTools(captures: AgentCaptures, gate: PermissionGate, registry: CaptureRegistry, settings: AppSettings): AgentTools =
-        AgentToolsImpl(captures, gate, registry, { settings.settings.value.agent }, APP_VERSION)
+    fun agentTools(
+        captures: AgentCaptures,
+        gate: PermissionGate,
+        registry: CaptureRegistry,
+        settings: AppSettings,
+        adb: AdbClient,
+        tracker: DeviceTracker,
+        bugReports: BugReportJobs,
+        saveDir: BugReportSaveDir,
+        actions: ActionStore,
+        dataDir: DataDir,
+    ): AgentTools = AgentToolsImpl(
+        captures, gate, registry, { settings.settings.value.agent }, APP_VERSION,
+        phone = PhoneDeps(
+            adb = AdbAgentAdb(adb),
+            devices = { tracker.devices.value },
+            bugReports = bugReports,
+            bugReportDir = { saveDir.path },
+            cacheDir = { dataDir.path.resolve("agent-cache") },
+            actions = { actions.actions.value },
+            // Replaced when the mirror logcat exposes its lines to agents.
+            logcat = LogcatBuffers { null },
+        ),
+    )
 
     /** Connect a tool: writes the server into each AI tool's user settings under the home folder. */
     @Singleton

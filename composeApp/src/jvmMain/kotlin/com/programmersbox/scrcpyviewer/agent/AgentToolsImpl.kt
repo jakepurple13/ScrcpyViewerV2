@@ -1,5 +1,7 @@
 package com.programmersbox.scrcpyviewer.agent
 
+import com.programmersbox.scrcpyviewer.agent.tools.PhoneDeps
+import com.programmersbox.scrcpyviewer.agent.tools.resolvePhoneSerial
 import com.programmersbox.scrcpyviewer.capture.Kind
 import com.programmersbox.scrcpyviewer.capture.SessionState
 import com.programmersbox.scrcpyviewer.capture.protocol.CaptureMode
@@ -55,6 +57,9 @@ data class ClearDto(val removed: Int, val keptForOthers: Boolean, val message: S
 @Serializable
 data class SavedDto(val path: String, val entries: Int)
 
+/** A wrong argument: answered as an error naming it. */
+internal class BadArgs(message: String) : Exception(message)
+
 /**
  * The MCP tools agents call (names are the contract): reading captures ([AgentCaptures]) at any time while the
  * server is on, and controlling them (start, stop, apps, mode) through [gate]; clearing and saving per "Clear and save
@@ -64,13 +69,15 @@ data class SavedDto(val path: String, val entries: Int)
 class AgentToolsImpl(
     private val captures: AgentCaptures,
     private val gate: PermissionGate,
-    private val registry: CaptureRegistry,
-    private val settings: () -> AgentSettings,
+    internal val registry: CaptureRegistry,
+    internal val settings: () -> AgentSettings,
     private val appVersion: String,
     private val downloads: () -> Path = { Paths.get(System.getProperty("user.home"), "Downloads") },
     private val now: () -> LocalDateTime = LocalDateTime::now,
     /** How long a start waits to say how it went (watching, failed, or waiting for the user). */
     private val settleMs: Long = SETTLE_MS,
+    /** What the phone tools (logcat, bug reports, screen, apps, device) read. */
+    internal val phone: PhoneDeps = PhoneDeps.None,
 ) : AgentTools {
     override fun register(server: Server, session: AgentSessionContext) {
         val reg = Registrar(server, session)
@@ -80,7 +87,7 @@ class AgentToolsImpl(
     }
 
     /** One tool call's outcome: the text the agent gets and the activity list's line. */
-    private sealed interface Reply {
+    internal sealed interface Reply {
         val summary: String
 
         class Ok(val text: String, override val summary: String) : Reply
@@ -92,11 +99,8 @@ class AgentToolsImpl(
         }
     }
 
-    /** A wrong argument: answered as an error naming it. */
-    private class BadArgs(message: String) : Exception(message)
-
     /** A call's arguments and the calling tool. */
-    private inner class Call(val tool: String, private val args: JsonObject) {
+    internal inner class Call(val tool: String, private val args: JsonObject) {
         /** The device this call named ([serial]), for the mirror window's agent banner. */
         var device: String? = null
             private set
@@ -138,6 +142,16 @@ class AgentToolsImpl(
             return s.also { device = it }
         }
 
+        /**
+         * The phone for a phone tool: [serial]'s checks on a given serial, else the only mirrored or attached one;
+         * refuses unauthorized and offline phones.
+         */
+        fun phoneSerial(): String {
+            val given = string(SERIAL)
+            if (given != null) serial()
+            return resolvePhoneSerial(given, registry.controllers.value.keys, phone.devices()).also { device = it }
+        }
+
         /** Package names to watch: Android package syntax only, at most [MAX_APPS] a call. */
         fun packages(name: String): List<String>? {
             val list = strings(name) ?: return null
@@ -171,12 +185,18 @@ class AgentToolsImpl(
         }
     }
 
-    private inner class Registrar(private val server: Server, private val session: AgentSessionContext) {
+    internal inner class Registrar(private val server: Server, private val session: AgentSessionContext) {
+        /**
+         * Adds a tool. The description ends with the switch's name: [describesSwitch], which is [switch] unless the
+         * tool checks its switches itself (then [switch] is null).
+         */
         fun tool(
             name: String, description: String, schema: ToolSchema, readOnly: Boolean, switch: AgentSwitch?,
+            describesSwitch: AgentSwitch? = switch,
             block: suspend Call.() -> Reply,
         ) {
-            server.addTool(name, description, schema, null, null, ToolAnnotations(readOnlyHint = readOnly)) { request ->
+            val described = describesSwitch?.let { "$description ${switchLine(it)}" } ?: description
+            server.addTool(name, described, schema, null, null, ToolAnnotations(readOnlyHint = readOnly)) { request ->
                 val call = Call(session.toolName, request.arguments ?: JsonObject(emptyMap()))
                 val reply = try {
                     if (switch != null && !settings().isOn(switch)) Reply.Refused(switchOff(switch)) else call.block()
@@ -342,7 +362,7 @@ class AgentToolsImpl(
                 "Replaces your watch list on a phone with these apps (an empty list watches none). Starts capture if " +
                     "needed. May wait for the user to allow it.",
                 schema(SERIAL to serialProp, "apps" to strList("Package names to watch."), required = listOf("apps")),
-                readOnly = false, switch = null,
+                readOnly = false, switch = null, describesSwitch = AgentSwitch.CaptureControl,
             ) {
                 val apps = packages("apps") ?: throw BadArgs("Pass apps: a list of package names (may be empty).")
                 start(this, null, apps.toSet(), replace = true)
@@ -356,7 +376,7 @@ class AgentToolsImpl(
                     "mode" to str("\"picked\" or \"all\".", listOf("picked", "all")),
                     required = listOf("mode"),
                 ),
-                readOnly = false, switch = null,
+                readOnly = false, switch = null, describesSwitch = AgentSwitch.CaptureControl,
             ) {
                 val mode = mode() ?: throw BadArgs("Pass mode: \"picked\" or \"all\".")
                 if (mode == CaptureMode.All) return@tool start(this, CaptureMode.All, emptySet(), replace = false)
@@ -576,10 +596,10 @@ class AgentToolsImpl(
         }
     }
 
-    private inline fun <reified T> ok(value: T, summary: String): Reply =
+    internal inline fun <reified T> ok(value: T, summary: String): Reply =
         Reply.Ok(json.encodeToString(serializer<T>(), value), summary)
 
-    private inline fun <reified T> result(r: AgentResult<T>, summary: (T) -> String): Reply = when (r) {
+    internal inline fun <reified T> result(r: AgentResult<T>, summary: (T) -> String): Reply = when (r) {
         is AgentError -> Reply.Error(r.message, r.message.substringBefore('.').take(SUMMARY_CHARS))
         is AgentResult.Ok -> ok(r.value, summary(r.value))
     }
@@ -604,6 +624,9 @@ class AgentToolsImpl(
         )
 
         /** The refusal for a call whose switch [s] is off: names the switch and the tab to find it on. */
+        /** The last line of a tool's description: the switch that governs it. */
+        fun switchLine(s: AgentSwitch): String = "Switch: ${s.title} (Settings › AI › ${s.group.tab.title})."
+
         fun switchOff(s: AgentSwitch): String =
             "\"${s.title}\" is off in Scrcpy Vwr Settings › AI › ${s.group.tab.title}. Ask the user to turn it on."
 
@@ -630,10 +653,10 @@ class AgentToolsImpl(
         val PACKAGE = Regex("""^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$""")
         private const val MAX_SERIAL_CHARS = 128
         private const val SETTLE_POLL_MS = 50L
-        private const val SUMMARY_CHARS = 80
-        private const val SERIAL = "serial"
+        internal const val SUMMARY_CHARS = 80
+        internal const val SERIAL = "serial"
         private val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
-        private val json = Json { encodeDefaults = true; explicitNulls = false }
+        internal val json = Json { encodeDefaults = true; explicitNulls = false }
         private val log = System.getLogger("scrcpyviewer.AgentTools")
 
         private fun parseSince(s: String): Long = s.toLongOrNull() ?: try {
@@ -666,7 +689,7 @@ class AgentToolsImpl(
             put("description", description)
         }
 
-        private val serialProp = str("The phone's serial from list_devices; may be left out when one mirror window is open.")
+        internal val serialProp = str("The phone's serial from list_devices; may be left out when one mirror window is open.")
 
         private val filterProps: Array<Pair<String, JsonObject>> = arrayOf(
             "apps" to strList("Only these apps (package names)."),

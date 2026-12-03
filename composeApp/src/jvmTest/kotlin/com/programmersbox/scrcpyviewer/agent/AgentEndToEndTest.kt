@@ -285,25 +285,6 @@ class AgentEndToEndTest {
     }
 }
 
-private suspend fun Client.call(name: String, vararg args: Pair<String, Any?>): CallToolResult {
-    val json = JsonObject(args.associate { (k, v) -> k to toJson(v) })
-    return callTool(CallToolRequest(CallToolRequestParams(name = name, arguments = json)))
-}
-
-private fun toJson(v: Any?): JsonElement = when (v) {
-    null -> kotlinx.serialization.json.JsonNull
-    is String -> JsonPrimitive(v)
-    is Number -> JsonPrimitive(v)
-    is Boolean -> JsonPrimitive(v)
-    is List<*> -> JsonArray(v.map(::toJson))
-    else -> error("unsupported $v")
-}
-
-private val CallToolResult.text: String get() = (content.single() as TextContent).text
-private val CallToolResult.obj: JsonObject get() = Json.parseToJsonElement(text).jsonObject
-
-private fun CallToolResult.ok(): CallToolResult = apply { assertTrue(isError != true, "expected success, got $text") }
-
 private suspend fun waitUntil(ms: Long, check: suspend () -> Boolean): Boolean =
     withTimeoutOrNull(ms) {
         while (!check()) delay(200)

@@ -70,112 +70,38 @@ import kotlin.test.assertTrue
  * fake capture. The controller lives on its own thread, as on the UI thread.
  */
 class AgentToolsTest {
-    private val key = AccessKey.generate()
-    private val activity = AgentActivity()
-    private val cleanup = mutableListOf<suspend () -> Unit>()
-    private val executor = Executors.newSingleThreadExecutor { Thread(it, "fake-ui") }
-    private val ui = executor.asCoroutineDispatcher()
-    private val scope = CoroutineScope(SupervisorJob() + ui)
-    private val registry = CaptureRegistry(scope)
-    private val downloads: Path = Files.createTempDirectory("agent-har")
-
-    @Volatile
-    private var settings = AgentSettings(enabled = true, key = key)
-
-    private lateinit var controller: NetworkController
-    private lateinit var agentServer: AgentServer
-    private val transports = HashMap<Client, StreamableHttpClientTransport>()
-    private lateinit var capture: FakeCapture
-    private val installer = FakeInstaller()
-    private val setup = FakeSetup()
-
-    private val phone = Device("serial", DeviceState.Device, "device", "SM_A156U1", "a15", 1, false, DeviceInfo("SM-A156U1", "14", 34))
+    private val h = AgentHarness()
+    private val activity get() = h.activity
+    private val downloads get() = h.downloads
+    private val controller get() = h.controller
+    private val agentServer get() = h.agentServer
+    private val transports get() = h.transports
+    private val capture get() = h.capture
+    private val installer get() = h.installer
+    private val setup get() = h.setup
+    private var settings: AgentSettings
+        get() = h.settings
+        set(value) {
+            h.settings = value
+        }
+    private val phone get() = h.phone
 
     @AfterTest
-    fun tearDown(): Unit = runBlocking {
-        cleanup.asReversed().forEach { runCatching { it() } }
-        scope.cancel()
-        executor.shutdownNow()
-        downloads.toFile().deleteRecursively()
-    }
+    fun tearDown() = h.close()
 
-    private fun openWindow() = runBlocking {
-        withContext(ui) {
-            controller = NetworkController(
-                serial = "serial", installer = installer, setup = setup,
-                sessionFactory = { sink -> FakeCapture(sink).also { capture = it } }, probe = FakeProbe(),
-                apps = { listOf(app("com.a"), app("com.b")) }, parentScope = scope, registry = registry, notify = {},
-                telemetry = FakeTelemetry(), autoStart = false, saveAutoStart = {}, computerName = { "Studio" },
-                deviceName = { "Galaxy A15" },
-            )
-        }
-    }
+    private fun openWindow() = h.openWindow()
 
-    private suspend fun startServer(): Int {
-        val captures = AgentCaptures(registry, { listOf(phone) }, { settings }, Dispatchers.IO)
-        val gate = PermissionGate({ settings }, registry)
-        val tools = AgentToolsImpl(
-            captures, gate, registry, { settings }, appVersion = "9.9.9", downloads = { downloads },
-            now = { LocalDateTime.of(2026, 12, 1, 10, 30, 5) },
-        )
-        val port = ServerSocket(0, 0, InetAddress.getLoopbackAddress()).use { it.localPort }
-        settings = settings.copy(port = port)
-        val flow = kotlinx.coroutines.flow.MutableStateFlow(settings)
-        val server = AgentServer(flow, tools, activity, appVersion = "9.9.9").also { agentServer = it }
-        cleanup += { server.stop() }
-        server.start()
-        return assertIs<ServerState.Listening>(server.state.value).port
-    }
+    private suspend fun startServer(): Int = h.start()
 
-    private suspend fun connect(port: Int, name: String): Client {
-        val http = HttpClient(CIO) { install(SSE) }
-        val client = Client(Implementation(name = name, version = "1.0"))
-        val transport = StreamableHttpClientTransport(http, "http://127.0.0.1:$port/mcp") {
-            header(HttpHeaders.Authorization, "Bearer $key")
-        }
-        cleanup += { runCatching { client.close() }; http.close() }
-        client.connect(transport)
-        transports[client] = transport
-        return client
-    }
+    private suspend fun connect(port: Int, name: String): Client = h.connect(port, name)
 
-    private suspend fun Client.call(name: String, vararg args: Pair<String, Any?>): CallToolResult {
-        val json = JsonObject(args.associate { (k, v) -> k to toJson(v) })
-        return callTool(CallToolRequest(CallToolRequestParams(name = name, arguments = json)))
-    }
+    private suspend fun until(cond: () -> Boolean) = h.until(cond)
 
-    private fun toJson(v: Any?): JsonElement = when (v) {
-        null -> kotlinx.serialization.json.JsonNull
-        is String -> JsonPrimitive(v)
-        is Number -> JsonPrimitive(v)
-        is Boolean -> JsonPrimitive(v)
-        is List<*> -> JsonArray(v.map(::toJson))
-        else -> error("unsupported $v")
-    }
+    private suspend fun <T> onUi(block: () -> T): T = h.onUi(block)
 
-    private val CallToolResult.text: String get() = (content.single() as TextContent).text
-    private val CallToolResult.obj: JsonObject get() = Json.parseToJsonElement(text).jsonObject
+    private suspend fun feed(vararg es: Exchange) = h.feed(*es)
 
-    private fun CallToolResult.ok(): CallToolResult = apply { assertTrue(isError != true, "expected success, got $text") }
-
-    private fun CallToolResult.error(): String {
-        assertEquals(true, isError, "expected an error, got $text")
-        return text
-    }
-
-    /** Polls [cond] (on the UI thread) until it holds; no fixed sleeps. */
-    private suspend fun until(cond: () -> Boolean) = withTimeout(10_000) {
-        while (!withContext(ui) { cond() }) delay(10)
-    }
-
-    private suspend fun <T> onUi(block: () -> T): T = withContext(ui) { block() }
-
-    private suspend fun feed(vararg es: Exchange) {
-        es.forEach(capture.onExchange)
-        until { es.all { controller.exchange(it.id) != null } }
-    }
-
-    private fun bg(): CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO).also { s -> cleanup += { s.cancel() } }
+    private fun bg(): CoroutineScope = h.bg()
 
     @Test
     fun listsEveryToolWithASchema(): Unit = runBlocking {

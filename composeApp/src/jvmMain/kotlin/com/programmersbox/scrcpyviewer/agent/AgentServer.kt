@@ -406,7 +406,7 @@ class AgentServer(
     private fun wrapTools(server: Server, context: AgentSessionContext) {
         server.tools.values.forEach { registered ->
             val name = registered.tool.name
-            val isWait = name == WAIT_TOOL
+            val isWait = name in WAIT_TOOLS
             server.removeTool(name)
             server.addTool(registered.tool) { request ->
                 val id = context.sessionId
@@ -517,6 +517,9 @@ class AgentServer(
         const val REFUSED_CLOSE_MS = 2_000L
 
         const val WAIT_TOOL = "wait_for_request"
+
+        /** Tools that wait for something on the phone: they take wait slots, not call slots. */
+        val WAIT_TOOLS: Set<String> = setOf(WAIT_TOOL, "logcat_wait_for")
         const val HAR_TOOL = "save_har"
         const val TOO_MANY = "Too many calls at once; try again when one of your calls finishes."
 
