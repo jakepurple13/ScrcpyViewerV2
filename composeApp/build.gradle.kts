@@ -407,10 +407,21 @@ tasks.matching { it.name == "prepareAppResources" }.configureEach { dependsOn(do
 // Explicit as well as through the resource dir's builtBy: resources are processed after the licence export.
 tasks.matching { it.name == "jvmProcessResources" }.configureEach { dependsOn(exportLicenses) }
 
-// Every JavaExec task (run, hot-reload, IDE-generated run tasks) gets the tools and the dev lookup dir.
+// What a development run tests, shown in a "DEV" chip in every window's title bar (ui/window/DevLabel.kt):
+// -PdevLabel="Logcat export: saved filter", else the current git branch. Packaged builds never get it.
+val devLabel: Provider<String> = providers.gradleProperty("devLabel").orElse(
+    providers.exec {
+        commandLine("git", "rev-parse", "--abbrev-ref", "HEAD")
+        workingDir = rootDir
+        isIgnoreExitValue = true
+    }.standardOutput.asText.map { it.trim() },
+)
+
+// Every JavaExec task (run, hot-reload, IDE-generated run tasks) gets the tools, the dev lookup dir and the dev label.
 tasks.withType<JavaExec>().configureEach {
     dependsOn(downloadBundledTools, copyCompanionApk)
     systemProperty("scrcpyviewer.bundledDir", bundledDir.asFile.absolutePath)
+    jvmArgumentProviders += CommandLineArgumentProvider { listOf("-Dscrcpyviewer.devLabel=${devLabel.get()}") }
 }
 
 /** The most retries a @Flaky test may ask for (the test-retry plugin's cap for every test). */
