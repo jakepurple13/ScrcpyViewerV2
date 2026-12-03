@@ -28,6 +28,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -53,6 +54,7 @@ import com.programmersbox.scrcpyviewer.bugreport.trace.TraceTool
 import com.programmersbox.scrcpyviewer.traces.PerfettoLauncher
 import com.programmersbox.scrcpyviewer.traces.TraceEntry
 import com.programmersbox.scrcpyviewer.traces.TraceGroup
+import com.programmersbox.scrcpyviewer.traces.record.TraceRecordJob
 import com.programmersbox.scrcpyviewer.ui.bugreport.ExpandingRows
 import com.programmersbox.scrcpyviewer.ui.bugreport.SectionLabel
 import com.programmersbox.scrcpyviewer.ui.bugreport.rememberSnackbarShareLauncher
@@ -145,8 +147,18 @@ fun TracesScreen(
     tool: TraceTool,
     modifier: Modifier = Modifier,
     panes: ListDetailPanes = rememberListDetailPanes(),
+    recording: List<TraceRecordJob> = emptyList(),
+    onStopRecording: (serial: String) -> Unit = {},
 ) {
     val selected by state.selected.collectAsState()
+    val openRequest by state.openRequest.collectAsState()
+    // A recording that landed: the viewer opens over the list in a narrow window, as a click on its row would.
+    LaunchedEffect(openRequest) {
+        if (openRequest != null) {
+            panes.push()
+            state.openHandled()
+        }
+    }
     val handle by state.handle.collectAsState()
     val perfettoState by perfetto.state.collectAsState()
     val snackbar = LocalSnackbarHostState.current
@@ -170,6 +182,9 @@ fun TracesScreen(
             TraceList(
                 entries = entries,
                 shown = visible,
+                recording = recording.filter { query.isBlank() || it.deviceName.contains(query.trim(), ignoreCase = true) }
+                    .sortedByDescending { it.startedAtMillis },
+                onStopRecording = onStopRecording,
                 query = query,
                 onQuery = { query = it },
                 scanning = scanning,
@@ -335,6 +350,8 @@ private fun EmptyPanel() {
 private fun TraceList(
     entries: List<TraceEntry>,
     shown: List<TraceEntry>,
+    recording: List<TraceRecordJob>,
+    onStopRecording: (String) -> Unit,
     query: String,
     onQuery: (String) -> Unit,
     scanning: Boolean,
@@ -376,7 +393,7 @@ private fun TraceList(
                 .then(if (material) Modifier.selectionHighlight(highlight, MaterialTheme.colorScheme.secondaryContainer, shape) else Modifier)
                 .padding(bottom = 16.dp),
         ) {
-            AnimatedVisibility(entries.isEmpty() && !scanning, enter = enter, exit = exit) {
+            AnimatedVisibility(entries.isEmpty() && recording.isEmpty() && !scanning, enter = enter, exit = exit) {
                 Text(
                     EmptyTracesText,
                     style = MaterialTheme.typography.bodyMedium,
@@ -384,7 +401,7 @@ private fun TraceList(
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
                 )
             }
-            AnimatedVisibility(entries.isNotEmpty() && shown.isEmpty(), enter = enter, exit = exit) {
+            AnimatedVisibility(entries.isNotEmpty() && shown.isEmpty() && recording.isEmpty(), enter = enter, exit = exit) {
                 Text(
                     NoMatchesText,
                     style = MaterialTheme.typography.bodyMedium,
@@ -394,38 +411,68 @@ private fun TraceList(
             }
             for ((group, label) in Groups) {
                 val rows = shown.filter { it.group == group }
-                AnimatedVisibility(rows.isNotEmpty(), enter = enter, exit = exit) {
+                // Recordings still running sit at the top of Recorded; a finished one's row collapses as its trace's
+                // row slides in.
+                val items = (if (group == TraceGroup.Recorded) recording.map { ListItem.Recording(it) } else emptyList()) +
+                    rows.map { ListItem.Saved(it) }
+                AnimatedVisibility(items.isNotEmpty(), enter = enter, exit = exit) {
                     Box(Modifier.padding(horizontal = 8.dp)) { SectionLabel(label) }
                 }
                 if (group == TraceGroup.InReports) {
                     AnimatedVisibility(scanning && rows.isEmpty(), enter = enter, exit = exit) { ScanningLine() }
                 }
-                ExpandingRows(rows, key = { it.key }) { entry ->
-                    var menuOpen by remember { mutableStateOf(false) }
-                    val anchor = rememberShareAnchor()
-                    val isSelected = entry.key == selected
-                    TraceRow(
-                        entry = entry,
-                        renaming = renaming == entry.key,
-                        onClick = { onPick(entry.key) },
-                        onMenu = { menuOpen = true },
-                        onOpenWindow = { onOpenWindow(entry.key) },
-                        onRename = { name -> onRename(entry.key, name) },
-                        onRenameCancel = onRenameCancel,
-                        modifier = Modifier.padding(vertical = 1.dp)
-                            .then(
-                                if (material) Modifier.selectionHighlightTarget(highlight, isSelected).clip(shape)
-                                else Modifier.listRow(isSelected, shape),
-                            )
-                            .then(anchor.modifier),
-                        menu = {
-                            TraceRowMenu(menuOpen, { menuOpen = false }, entry, rowActions(entry, anchor))
-                        },
-                    )
+                ExpandingRows(items, key = { it.key }) { item ->
+                    if (item is ListItem.Recording) {
+                        var menuOpen by remember { mutableStateOf(false) }
+                        RecordingRow(
+                            job = item.job,
+                            onMenu = { menuOpen = true },
+                            modifier = Modifier.padding(vertical = 1.dp),
+                            menu = {
+                                RecordingRowMenu(menuOpen, { menuOpen = false }, item.job) { onStopRecording(item.job.serial) }
+                            },
+                        )
+                    } else {
+                        val entry = (item as ListItem.Saved).entry
+                        var menuOpen by remember { mutableStateOf(false) }
+                        val anchor = rememberShareAnchor()
+                        val isSelected = entry.key == selected
+                        TraceRow(
+                            entry = entry,
+                            renaming = renaming == entry.key,
+                            onClick = { onPick(entry.key) },
+                            onMenu = { menuOpen = true },
+                            onOpenWindow = { onOpenWindow(entry.key) },
+                            onRename = { name -> onRename(entry.key, name) },
+                            onRenameCancel = onRenameCancel,
+                            modifier = Modifier.padding(vertical = 1.dp)
+                                .then(
+                                    if (material) Modifier.selectionHighlightTarget(highlight, isSelected).clip(shape)
+                                    else Modifier.listRow(isSelected, shape),
+                                )
+                                .then(anchor.modifier),
+                            menu = {
+                                TraceRowMenu(menuOpen, { menuOpen = false }, entry, rowActions(entry, anchor))
+                            },
+                        )
+                    }
                 }
             }
             DropHint(Modifier.padding(horizontal = 8.dp).padding(top = 16.dp))
         }
+    }
+}
+
+/** One row of the list: a recording still running, or a trace on disk or in a report. */
+private sealed interface ListItem {
+    val key: Any
+
+    data class Recording(val job: TraceRecordJob) : ListItem {
+        override val key: Any get() = "recording:${job.serial}"
+    }
+
+    data class Saved(val entry: TraceEntry) : ListItem {
+        override val key: Any get() = entry.key
     }
 }
 

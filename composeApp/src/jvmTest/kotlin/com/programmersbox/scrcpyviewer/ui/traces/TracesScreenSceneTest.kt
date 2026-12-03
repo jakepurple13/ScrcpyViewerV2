@@ -39,6 +39,9 @@ import androidx.compose.ui.unit.toSize
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceKey
 import com.programmersbox.scrcpyviewer.traces.PerfettoLauncher
 import com.programmersbox.scrcpyviewer.traces.TraceGroup
+import com.programmersbox.scrcpyviewer.traces.record.RecordState
+import com.programmersbox.scrcpyviewer.traces.record.TraceRecordJob
+import com.programmersbox.scrcpyviewer.traces.record.TraceRecordOptions
 import com.programmersbox.scrcpyviewer.Os
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
 import com.programmersbox.scrcpyviewer.ui.bugreport.isOpenReportKey
@@ -72,6 +75,7 @@ class TracesScreenSceneTest {
         width: Int,
         reduce: Boolean = true,
         scanning: Boolean? = null,
+        recording: List<TraceRecordJob> = emptyList(),
         block: Ctx.() -> Unit,
     ) = onEdt {
         val info = object : WindowInfo {
@@ -102,6 +106,8 @@ class TracesScreenSceneTest {
                                 state, entries, scanning ?: scan, onOpenFile = { log += "openFile" },
                                 onOpenWindow = { log += "window:$it" }, perfetto = launcher, tool = f.tool,
                                 panes = rememberListDetailPanes(),
+                                recording = recording,
+                                onStopRecording = { log += "stop:$it" },
                             )
                         }
                     }
@@ -454,6 +460,67 @@ class TracesScreenSceneTest {
             driver.frames(60)
             assertEquals(1, text("a15-startup").size, "settled: only the row")
             assertEquals(2, text("pixel-scroll").size, "settled: row and header")
+        }
+    }
+
+    /** Pumps frames, letting real time pass (the library reads the disk on its own threads), until [done]. */
+    private fun Ctx.waitFor(what: String, done: () -> Boolean) {
+        val deadline = System.nanoTime() + 10_000_000_000L
+        while (!done()) {
+            assertTrue(System.nanoTime() < deadline, "timed out waiting for $what")
+            driver.frame()
+            Thread.sleep(10)
+        }
+    }
+
+    @Test
+    fun recordingRowShowsRing() {
+        f.standard().reload()
+        val job = TraceRecordJob("R5CX", "Galaxy A15", TraceRecordOptions(), RecordState.Recording(7_000, 10_000, null), 0L)
+        scene(1000, recording = listOf(job)) {
+            assertTrue(top(RecordedGroupLabel) < top("Galaxy A15") && top("Galaxy A15") < top("a15-startup"), "at the top of Recorded")
+            assertTrue(text("Recording 0:07 / 0:10").isNotEmpty(), "the step")
+            val row = assertNotNull(tagged(recordingRowTag("R5CX")).singleOrNull(), "the recording row").bounds()
+            val ring = nodes().filter { n -> n.config.getOrNull(SemanticsProperties.ProgressBarRangeInfo) != null && row.contains(n.bounds().center) }
+            assertEquals(0.7f, assertNotNull(ring.singleOrNull(), "a ring in the row").config[SemanticsProperties.ProgressBarRangeInfo].current, 0.01f)
+            assertTrue(nodes().none { SemanticsActions.OnClick in it.config && it.bounds().contains(row.center) }, "not clickable into the viewer")
+            rightClick("Galaxy A15")
+            menuItem(StopNowRowText).config[SemanticsActions.OnClick].action?.invoke()
+            driver.frames(30)
+            assertEquals(listOf("stop:R5CX"), log)
+            assertEquals(null, state().selected.value)
+        }
+        // Copying and Opening name their step.
+        scene(360, recording = listOf(job.copy(state = RecordState.Copying(1_200_000, 3_400_000)))) {
+            assertTrue(text("Copying 1.2 MB of 3.4 MB").isNotEmpty())
+        }
+        scene(520, recording = listOf(job.copy(state = RecordState.Opening))) {
+            assertTrue(text("Opening").isNotEmpty())
+            assertTrue(text(EmptyTracesText).isEmpty())
+        }
+    }
+
+    @Test
+    fun doneSelectsNewRowAndOpensViewer() {
+        f.standard().reload()
+        for (w in listOf(360, 700, 1000)) scene(w) {
+            val name = "new-$w"
+            val file = f.trace(f.tracesDir, "$name.perfetto-trace", 0)
+            state().landRecorded(file)
+            val key = TraceKey.File(file.toAbsolutePath().normalize())
+            assertEquals(key, state().selected.value, "$w: the new trace is selected")
+            waitFor("$w: the new row") { f.library.entries.value.any { it.key == key } }
+            driver.frames(60)
+            if (w < 840) {
+                assertTrue(described("Back to list").isNotEmpty(), "$w: the viewer is pushed")
+                assertTrue(text(name).isNotEmpty(), "$w: the viewer header")
+                click("Back to list")
+                assertTrue(top(RecordedGroupLabel) < top(name) && top(name) < top("a15-startup"), "$w: at the top of Recorded")
+            } else {
+                assertEquals(2, text(name).size, "$w: the row and the viewer header")
+                assertTrue(top(name) < top("a15-startup"), "$w: at the top of Recorded")
+            }
+            assertEquals(null, state().openRequest.value, "$w: the open request was handled")
         }
     }
 }

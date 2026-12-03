@@ -6,11 +6,15 @@ import com.programmersbox.scrcpyviewer.bugreport.trace.TraceSessions
 import com.programmersbox.scrcpyviewer.traces.TraceEntry
 import com.programmersbox.scrcpyviewer.traces.TraceGroup
 import com.programmersbox.scrcpyviewer.traces.TraceLibrary
+import com.programmersbox.scrcpyviewer.traces.record.RecordState
+import com.programmersbox.scrcpyviewer.traces.record.TraceRecordJob
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import java.nio.file.Path
 import kotlin.io.path.name
 
@@ -46,6 +50,38 @@ class TracesState(
         _handle.value = null
         _selected.value = key
         _handle.value = acquire(key)
+    }
+
+    private val _openRequest = MutableStateFlow<TraceKey?>(null)
+
+    /**
+     * A trace that should be shown open (a recording that just landed): the screen pushes the viewer over the list in a
+     * narrow window, then calls [openHandled]. Kept until then, so a screen shown later still opens it.
+     */
+    val openRequest: StateFlow<TraceKey?> = _openRequest.asStateFlow()
+
+    /**
+     * A recording ended saved as [file] while its dialog was open: the list reads the disk again (the new row slides in
+     * at the top of Recorded), the trace is selected, and the viewer opens ([openRequest]).
+     */
+    fun landRecorded(file: Path) {
+        val key = TraceKey.File(file.toAbsolutePath().normalize())
+        library.refresh()
+        select(key)
+        _openRequest.value = key
+    }
+
+    /** The screen opened the viewer for [openRequest]. */
+    fun openHandled() {
+        _openRequest.value = null
+    }
+
+    /**
+     * Reads the disk again whenever a recording in [finished] ends saved, so its row shows even when no dialog was open
+     * to land it. Runs on [scope] until the returned job is cancelled.
+     */
+    fun followFinished(finished: Flow<TraceRecordJob>): Job = scope.launch {
+        finished.collect { if (it.state is RecordState.Done) library.refresh() }
     }
 
     /** ⋮ › Close trace: the panel lets go of its trace and returns to its empty state. */

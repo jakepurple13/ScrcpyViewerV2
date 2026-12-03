@@ -202,4 +202,40 @@ class TracesStateTest {
         assertTrue(f.sessions.loaded.value.isEmpty())
         assertNull(state.handle.value)
     }
+
+    @Test
+    fun landRecordedSelectsAndAsksToOpen() {
+        val file = f.trace(f.tracesDir, "landed.perfetto-trace", 0)
+        state.landRecorded(file)
+        val key = TraceKey.File(file.toAbsolutePath().normalize())
+        assertEquals(key, state.selected.value)
+        assertEquals(key, state.handle.value?.key)
+        assertEquals(key, state.openRequest.value, "the screen is asked to open the viewer")
+        runBlocking { withTimeout(10_000) { f.library.entries.first { list -> list.any { it.key == key } } } }
+        state.openHandled()
+        assertNull(state.openRequest.value)
+    }
+
+    @Test
+    fun finishedRecordingRefreshesTheList() {
+        val finished = kotlinx.coroutines.flow.MutableSharedFlow<com.programmersbox.scrcpyviewer.traces.record.TraceRecordJob>(extraBufferCapacity = 4)
+        val watch = state.followFinished(finished)
+        try {
+            val file = f.trace(f.tracesDir, "elsewhere-done.perfetto-trace", 0)
+            val key = TraceKey.File(file.toAbsolutePath().normalize())
+            runBlocking {
+                withTimeout(10_000) { finished.subscriptionCount.first { it > 0 } }
+                finished.emit(
+                    com.programmersbox.scrcpyviewer.traces.record.TraceRecordJob(
+                        "S", "Galaxy A15", com.programmersbox.scrcpyviewer.traces.record.TraceRecordOptions(),
+                        com.programmersbox.scrcpyviewer.traces.record.RecordState.Done(file), 0L,
+                    ),
+                )
+                withTimeout(10_000) { f.library.entries.first { list -> list.any { it.key == key } } }
+            }
+            assertNull(state.selected.value, "a trace finishing with the dialog closed is listed, not opened")
+        } finally {
+            watch.cancel()
+        }
+    }
 }

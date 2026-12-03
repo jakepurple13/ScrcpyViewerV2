@@ -1,5 +1,7 @@
 package com.programmersbox.scrcpyviewer.ui.traces
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,6 +18,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Timeline
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -56,7 +60,12 @@ import com.programmersbox.scrcpyviewer.Os
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceKey
 import com.programmersbox.scrcpyviewer.traces.TraceEntry
 import com.programmersbox.scrcpyviewer.traces.TraceGroup
+import com.programmersbox.scrcpyviewer.traces.record.RecordState
+import com.programmersbox.scrcpyviewer.traces.record.TraceRecordJob
 import com.programmersbox.scrcpyviewer.traces.settingsKey
+import com.programmersbox.scrcpyviewer.ui.bugreport.JobRing
+import com.programmersbox.scrcpyviewer.ui.traces.record.recordProgress
+import com.programmersbox.scrcpyviewer.ui.traces.record.recordStepText
 import com.programmersbox.scrcpyviewer.ui.theme.styledCorner
 import java.time.Instant
 import java.time.ZoneId
@@ -203,4 +212,68 @@ private fun RenameField(name: String, onSave: (String) -> Unit, onCancel: () -> 
             .border(1.dp, colors.primary, styledCorner(4.dp))
             .padding(horizontal = 4.dp, vertical = 1.dp),
     )
+}
+
+/** The recording row's menu item. */
+const val StopNowRowText = "Stop now"
+
+/** A recording row's test tag. */
+fun recordingRowTag(serial: String) = "recordingRow:$serial"
+
+/**
+ * A trace still being recorded, at the top of Recorded: a small ring (elapsed of total, then bytes copied; spinning
+ * for "Until I stop" and while opening), the phone's name and the step ([recordStepText]). It doesn't open the viewer;
+ * a right click calls [onMenu] (Stop now lives in [menu], beside the row).
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+internal fun RecordingRow(
+    job: TraceRecordJob,
+    onMenu: () -> Unit,
+    modifier: Modifier = Modifier,
+    menu: @Composable () -> Unit = {},
+) {
+    val colors = MaterialTheme.colorScheme
+    val ringColor by animateColorAsState(if (job.state is RecordState.Recording) colors.error else colors.primary, tween(250), label = "rowRing")
+    Box(
+        Modifier.fillMaxWidth()
+            .testTag(recordingRowTag(job.serial))
+            .onPointerEvent(PointerEventType.Press) { event -> if (event.buttons.isSecondaryPressed) onMenu() },
+    ) {
+        Row(
+            modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
+                JobRing(recordProgress(job.state, job.options), size = 18.dp, stroke = 2.5.dp, color = ringColor)
+            }
+            Column(Modifier.weight(1f)) {
+                Text(job.deviceName, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    recordStepText(job.state, job.options),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        menu()
+    }
+}
+
+/** The recording row's right-click menu: Stop now (while it records), which keeps what was recorded. */
+@Composable
+internal fun RecordingRowMenu(expanded: Boolean, onDismiss: () -> Unit, job: TraceRecordJob, onStop: () -> Unit) {
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        DropdownMenuItem(
+            text = { Text(StopNowRowText, maxLines = 1) },
+            onClick = {
+                onDismiss()
+                onStop()
+            },
+            enabled = job.state is RecordState.Recording,
+        )
+    }
 }
