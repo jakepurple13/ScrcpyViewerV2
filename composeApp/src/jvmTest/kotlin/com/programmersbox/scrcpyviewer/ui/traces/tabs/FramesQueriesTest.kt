@@ -148,6 +148,20 @@ class FramesQueriesTest {
         assertEquals(DisplayLayer, framesFacts(db(frames)::query)!!.jankyRows.first().layer)
     }
 
+    /** An unfinished frame (dur -1) is left out of the counts, percentiles, histogram and rows. */
+    @Test
+    fun unfinishedFramesLeftOut() = runBlocking {
+        val frames = (1..10).map { i -> FakeFrame(i * 10 * MS, i * MS) } +
+            FakeFrame(200 * MS, -1, "App Deadline Missed") + FakeFrame(210 * MS, -1)
+        val f = framesFacts(db(frames)::query)!!
+        assertEquals(10, f.count)
+        assertEquals(0, f.janky)
+        assertEquals(10, f.histogram.sumOf { it.count })
+        assertEquals(5 * MS, f.p50Ns)
+        assertTrue(f.jankyRows.isEmpty())
+        assertEquals(0, jankyFrameCount(db(frames)::query))
+    }
+
     @Test
     fun percentileIndexNearestRank() {
         assertEquals(0, percentileIndex(1, 99))

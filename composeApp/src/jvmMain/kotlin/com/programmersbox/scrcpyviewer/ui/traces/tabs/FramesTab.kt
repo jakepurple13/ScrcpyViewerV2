@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -51,7 +50,8 @@ private fun jankyColumns(startNs: Long): List<TableColumn<IndexedValue<JankyFram
  * A trace with no frame timeline ([load] answered null) shows the no-data card, whose button calls [onRecordAgain].
  * [startNs] is the trace's start, which the Time column counts from.
  *
- * The page scrolls; the table is as tall as the page, so once scrolled to it fills the view and scrolls its own rows.
+ * The page scrolls; the table is as tall as its rows, at most the page, so a long one fills the view and scrolls its
+ * own rows.
  */
 @Composable
 internal fun FramesTab(
@@ -107,9 +107,10 @@ internal fun FramesTab(
                     val columns = remember(startNs) { jankyColumns(startNs) }
                     DataTable(
                         rows, columns, key = { it.index },
-                        modifier = Modifier.fillMaxWidth().height(pageHeight).padding(horizontal = 8.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                         onRowClick = { onJump(it.value.tsNs) },
                         capNote = if (facts.janky > rows.size) jankyCapNote(rows.size) else null,
+                        maxHeight = pageHeight,
                     )
                 }
             }

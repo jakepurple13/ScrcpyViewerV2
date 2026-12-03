@@ -1,7 +1,10 @@
 package com.programmersbox.scrcpyviewer.ui.traces.tabs
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import com.programmersbox.scrcpyviewer.bugreport.trace.LoadedTrace
@@ -54,6 +57,7 @@ class FramesTabSceneTest {
         width: Int,
         db: FramesDb = FramesDb(frames, List(40) { 11_111_111L }),
         onRecordAgain: ((TraceSource) -> Unit)? = null,
+        height: Int = 800,
         block: SceneDriver.() -> Unit,
     ) {
         dbs += db
@@ -61,7 +65,7 @@ class FramesTabSceneTest {
             db, TraceTimeline(db::query), source.bounds, source.cpuList, source.trackList, hasJank = true,
             TraceSummary(1_000 * MS, 2, 3, 2), "v59.1",
         )
-        tabScene(width, height = 800, content = {
+        tabScene(width, height = height, content = {
             ReadyViewer(trace, TraceKey.File(Path.of("/tmp/a15.perfetto-trace")), TraceHeader("a15", "meta"), {}, true, onRecordAgain)
         }, block = block)
     }
@@ -120,6 +124,32 @@ class FramesTabSceneTest {
             val shown = tagged(TimelineCanvasTag).single().config[TimelineShownWindow]
             assertEquals(250.0 * MS, shown.first, MS.toDouble(), "starts 250 ms before")
             assertEquals(750.0 * MS, shown.second, MS.toDouble(), "ends 250 ms after")
+        }
+    }
+
+    /**
+     * The trace window's minimum, 360 × 400: the short janky table (three rows) is as tall as its rows, so scrolled to
+     * the bottom the page ends under its last row (no page-tall blank block), and the wheel over it scrolls the page.
+     */
+    @Test
+    fun shortTableAtMinimumWindow() {
+        viewer(360, height = 400) {
+            openFrames()
+            fun wheel(at: Offset, dy: Float) {
+                scene.sendPointerEvent(PointerEventType.Scroll, at, scrollDelta = Offset(0f, dy), type = PointerType.Mouse)
+                frames(5)
+            }
+            // To the bottom of the page.
+            repeat(30) { wheel(Offset(180f, 200f), 10f) }
+            frames(30)
+            val last = text("Dropped Frame").single().bounds()
+            assertTrue(last.top >= 0f && last.bottom <= 400.5f && last.left >= 0f, "the last row inside the window ($last)")
+            assertTrue(last.bottom > 400f - 48f, "no blank block under the short table ($last)")
+            // The wheel over the table scrolls the page (its rows all fit, so the table has nothing to scroll).
+            val title = text(JankyFramesTitle).single().bounds().top
+            wheel(last.center, -3f)
+            frames(30)
+            assertTrue(text(JankyFramesTitle).single().bounds().top > title + 1f, "the page scrolled back up (title was at $title)")
         }
     }
 

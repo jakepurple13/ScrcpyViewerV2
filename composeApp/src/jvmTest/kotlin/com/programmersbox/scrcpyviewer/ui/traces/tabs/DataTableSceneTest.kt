@@ -1,7 +1,9 @@
 package com.programmersbox.scrcpyviewer.ui.traces.tabs
 
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.dp
@@ -115,6 +117,53 @@ class DataTableSceneTest {
             click("system_server")
             frames(5)
             assertEquals(listOf(rows[2]), clicked)
+        }
+    }
+
+    private fun many(n: Int) = List(n) { Proc("process $it", 10_000L + it, it.toDouble()) }
+
+    private fun SceneDriver.tableHeight() = tagged("table").single().bounds().height
+
+    /** With a maxHeight the table is as tall as its rows, never taller than the cap (then its rows scroll). */
+    @Test
+    fun maxHeightSizesToRows() {
+        for (w in TabWidths) {
+            tabScene(w, content = { DataTable(rows, columns, key = { it.pid }, Modifier.testTag("table"), maxHeight = 400.dp) }) {
+                val h = tableHeight()
+                val lastRow = text("system_server").single().bounds()
+                assertTrue(h < 200f, "$w: three rows, a short table ($h)")
+                assertEquals(lastRow.bottom, tagged("table").single().bounds().bottom, 8f, "$w: no blank block under the rows")
+            }
+            tabScene(w, content = { DataTable(many(60), columns, key = { it.pid }, Modifier.testTag("table"), maxHeight = 400.dp) }) {
+                assertEquals(400f, tableHeight(), 0.5f, "$w: capped at the max height")
+            }
+        }
+    }
+
+    /** More rows: the height glides there on the spring (strictly between, then settled); a snap under reduce motion. */
+    @Test
+    fun rowCountChangeGlidesHeight() {
+        for (reduce in listOf(false, true)) {
+            val shown = mutableStateOf(rows)
+            tabScene(700, reduce = reduce, content = {
+                DataTable(shown.value, columns, key = { it.pid }, Modifier.testTag("table"), maxHeight = 500.dp)
+            }) {
+                val before = tableHeight()
+                shown.value = many(30)
+                val heights = mutableListOf<Float>()
+                repeat(60) {
+                    frame()
+                    heights += tableHeight()
+                }
+                frames(60)
+                val after = tableHeight()
+                assertEquals(500f, after, 0.5f, "settled at the cap")
+                if (reduce) {
+                    assertEquals(after, heights.first(), 0.5f, "reduce motion: snaps")
+                } else {
+                    assertTrue(heights.any { it > before + 1f && it < after - 1f }, "glides between: $heights")
+                }
+            }
         }
     }
 }
