@@ -201,6 +201,8 @@ class TraceProcessorToolTest {
     }
 
     @Test fun removeThatCantDeleteTheBinaryReadsReadyFromDisk() = runBlocking<Unit> {
+        // POSIX permissions stand in for a locked .exe; Windows has neither the API nor the need for this stand-in.
+        org.junit.Assume.assumeTrue(java.nio.file.FileSystems.getDefault().supportedFileAttributeViews().contains("posix"))
         val t = tool()
         withTimeout(10_000) { t.download() }
         val versionDir = dir.resolve(TraceProcessorManifest.VERSION)
