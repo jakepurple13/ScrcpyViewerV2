@@ -7,6 +7,7 @@ import com.programmersbox.scrcpyviewer.agent.tools.appTools
 import com.programmersbox.scrcpyviewer.agent.tools.bugReportTools
 import com.programmersbox.scrcpyviewer.agent.tools.databaseTools
 import com.programmersbox.scrcpyviewer.agent.tools.deviceTools
+import com.programmersbox.scrcpyviewer.agent.tools.fileTools
 import com.programmersbox.scrcpyviewer.agent.tools.logTools
 import com.programmersbox.scrcpyviewer.agent.tools.recordingTools
 import com.programmersbox.scrcpyviewer.agent.tools.resolvePhoneSerial
@@ -122,6 +123,7 @@ class AgentToolsImpl(
         recordingTools(reg)
         appTools(reg)
         databaseTools(reg)
+        fileTools(reg)
         deviceTools(reg)
         actionTools(reg)
         reg.controlTools()
@@ -675,6 +677,8 @@ class AgentToolsImpl(
             "app_info" to "read an app",
             "list_databases" to "listed databases",
             "db_query" to "queried a database",
+            "list_dir" to "listed a folder",
+            "pull_file" to "copied a file",
             "device_state" to "read device state",
             "list_actions" to "listed quick actions",
         )
@@ -694,7 +698,8 @@ class AgentToolsImpl(
             "logcat_query", "logcat_wait_for",
             "bugreport_start", "bugreport_status", "bugreport_summary",
             "ui_tree", "screenshot", "recording_start", "recording_stop",
-            "list_apps", "app_info", "list_databases", "db_query", "device_state", "list_actions",
+            "list_apps", "app_info", "list_databases", "db_query",
+            "list_dir", "pull_file", "device_state", "list_actions",
         )
 
         const val SETTLE_MS = 5_000L

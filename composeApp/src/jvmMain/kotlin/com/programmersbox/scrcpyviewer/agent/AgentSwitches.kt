@@ -17,6 +17,7 @@ enum class AgentGroup(val title: String, val tab: AgentTab) {
     Capture("Network capture", AgentTab.Network),
     Screen("Screen", AgentTab.Phone),
     Apps("Apps", AgentTab.Phone),
+    Files("Files", AgentTab.Phone),
     Device("Device", AgentTab.Phone),
     QuickActions("Quick actions", AgentTab.Phone),
 }
@@ -42,6 +43,7 @@ enum class AgentSwitch(
     ScreenRecording("recording", "Screen recording", "Record the mirror window to your Recordings folder", SwitchKind.PrivateData, AgentGroup.Screen, true),
     AppsList("apps_list", "List apps", "See installed apps, versions and permissions", SwitchKind.Reads, AgentGroup.Apps, true),
     AppDatabases("db", "App databases", "Read databases of debuggable apps, or any app on a rooted phone", SwitchKind.PrivateData, AgentGroup.Apps, true),
+    FilesPull("files_pull", "Copy files from the phone", "List folders and copy files to Downloads/Scrcpy Vwr/agent", SwitchKind.PrivateData, AgentGroup.Files, true),
     DeviceState("device_state", "Read device state", "Battery, network, language, display and animation settings", SwitchKind.Reads, AgentGroup.Device, true),
     ActionsList("actions_list", "See your quick actions", "List the quick actions you've made", SwitchKind.Reads, AgentGroup.QuickActions, true),
 }
