@@ -1054,20 +1054,29 @@ class NarrowWidthsTest {
         }
     }
 
-    // Bug report window on Trace: Open in Perfetto UI inside at every width, and the no-trace card's health link.
+    // Bug report window on Trace: Open in Perfetto UI inside at every width, the no-trace card's health link, and the
+    // built-in trace's Ask card with its Download and open.
 
     @Test
     fun `Report window - Trace at every window width`() {
         val trace = com.programmersbox.scrcpyviewer.bugreport.sections.TraceFile(
             "FS/data/misc/perfetto-traces/bugreport/systrace.pftrace", "systrace.pftrace", 48_200_000,
         )
-        val cases = listOf(
-            com.programmersbox.scrcpyviewer.bugreport.sections.TraceData(listOf(trace), null) to "Open in Perfetto UI",
-            com.programmersbox.scrcpyviewer.bugreport.sections.TraceData(
-                emptyList(), com.programmersbox.scrcpyviewer.bugreport.sections.NoTraceReason.SaveFailed,
-            ) to "See Report health",
+        val ask = com.programmersbox.scrcpyviewer.ui.bugreport.sections.InAppTraceUi(
+            trace, com.programmersbox.scrcpyviewer.ui.bugreport.sections.ToolCardView.Ask(14_376_168, "macOS arm64"),
+            onOpenHere = {}, actions = com.programmersbox.scrcpyviewer.ui.bugreport.sections.ToolCardActions(),
         )
-        for ((data, primary) in cases) for (window in windows) onEdt {
+        val cases = listOf(
+            Triple(com.programmersbox.scrcpyviewer.bugreport.sections.TraceData(listOf(trace), null), "Open in Perfetto UI", null),
+            Triple(
+                com.programmersbox.scrcpyviewer.bugreport.sections.TraceData(
+                    emptyList(), com.programmersbox.scrcpyviewer.bugreport.sections.NoTraceReason.SaveFailed,
+                ),
+                "See Report health", null,
+            ),
+            Triple(com.programmersbox.scrcpyviewer.bugreport.sections.TraceData(listOf(trace), null), "Download and open", ask),
+        )
+        for ((data, primary, inApp) in cases) for (window in windows) onEdt {
             val info = object : WindowInfo {
                 override val isWindowFocused = true
                 override val containerSize get() = IntSize(window, 700)
@@ -1087,6 +1096,7 @@ class NarrowWidthsTest {
                                     com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceScreen(
                                         data, com.programmersbox.scrcpyviewer.ui.bugreport.sections.PerfettoOpen.Idle(),
                                         onOpen = {}, onReveal = {}, onRevealPath = {}, onOpenSite = {}, onOpenHealth = {},
+                                        inApp = inApp,
                                     )
                                 }
                             }

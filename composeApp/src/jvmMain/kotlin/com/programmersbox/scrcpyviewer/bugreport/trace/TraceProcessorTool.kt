@@ -64,9 +64,9 @@ enum class ToolFailure { Offline, ChecksumMismatch, DiskFull, Unsupported, Other
 class TraceProcessorTool(
     private val client: HttpClient,
     private val dir: Path,
-    private val build: ToolBuild? = currentBuild(),
+    override val build: ToolBuild? = currentBuild(),
     private val clockMs: () -> Long = { System.nanoTime() / 1_000_000 },
-) {
+) : TraceTool {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Any()
 
@@ -74,19 +74,23 @@ class TraceProcessorTool(
     private var job: Job? = null
 
     private val _state = MutableStateFlow(if (build == null) ToolState.Failed(ToolFailure.Unsupported) else ToolState.NotDownloaded)
-    val state: StateFlow<ToolState> = _state.asStateFlow()
+    override val state: StateFlow<ToolState> = _state.asStateFlow()
+
+    private val _scanned = MutableStateFlow(false)
+    override val scanned: StateFlow<Boolean> = _scanned.asStateFlow()
 
     /** Reads what is on disk off the caller's thread; [download] and [remove] wait for it. */
     internal val initialScan: Job = scope.launch {
         val found = runCatching { deleteTempFiles(); scan() }.getOrDefault(ToolState.NotDownloaded)
         synchronized(lock) { if (job == null) _state.value = found }
+        _scanned.value = true
     }
 
     /**
      * Downloads, verifies and installs the pinned build, or joins the download already running; returns when it ends.
      * Cancelling the caller doesn't stop the download (another window may be waiting on it); [cancel] does.
      */
-    suspend fun download() {
+    override suspend fun download() {
         initialScan.join()
         while (true) {
             var restart = false
@@ -130,7 +134,7 @@ class TraceProcessorTool(
     }
 
     /** Stops a running download; the partial file is deleted and the state goes back to what is on disk. */
-    fun cancel() {
+    override fun cancel() {
         synchronized(lock) { job?.cancel() }
     }
 

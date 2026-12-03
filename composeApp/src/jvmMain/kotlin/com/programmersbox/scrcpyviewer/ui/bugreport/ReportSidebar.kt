@@ -51,6 +51,7 @@ import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material.icons.outlined.CellTower
 import androidx.compose.material.icons.outlined.ManageAccounts
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -136,7 +137,8 @@ val ReportSection.icon: ImageVector
  * ([settingsSidebarWidth], [settingsSidebarIcons]): named rows that narrow with the window, then a column of icons
  * named by their tooltips. The switch springs ([layoutFraction]); the forms cross-fade. Crashes & ANRs carries
  * its [badges] (crash, memory-kill and heat, Report health's amber problem count and All services' neutral entry
- * count); while a search has [counts], each item shows its count instead. [parsing] items show a small spinner.
+ * count); while a search has [counts], each item shows its count instead. [parsing] items show a small spinner,
+ * [progress] items a progress ring (Trace while its trace processor downloads).
  * In the Material style the selection slides between rows (SelectionHighlight); other styles keep their own row look.
  */
 @Composable
@@ -148,6 +150,7 @@ fun ReportSidebar(
     width: Dp,
     modifier: Modifier = Modifier,
     parsing: Set<ReportSection> = emptySet(),
+    progress: Map<ReportSection, Float> = emptyMap(),
 ) {
     val reduceMotion = LocalReduceMotion.current
     val icons = settingsSidebarIcons(width)
@@ -158,7 +161,7 @@ fun ReportSidebar(
     // Reduced motion too: the width snaps, the forms still fade.
     val form = updateTransition(icons, label = "reportSidebarForm")
     val listAlpha by form.animateFloat({ tween(FormFadeMillis) }, label = "reportSidebarList") { if (it) 0f else 1f }
-    val items = SidebarBadges(counts, badges, parsing)
+    val items = SidebarBadges(counts, badges, parsing, progress)
     Box(
         modifier.width(sidebarWidth).fillMaxHeight().background(MaterialTheme.colorScheme.surfaceContainerLow)
             .clipToBounds().testTag(ReportSidebarTag),
@@ -187,6 +190,7 @@ private class SidebarBadges(
     val counts: Map<ReportSection, Int>,
     val badges: Map<ReportSection, SectionBadge>,
     val parsing: Set<ReportSection>,
+    val progress: Map<ReportSection, Float>,
 ) {
     val searching get() = counts.isNotEmpty()
 
@@ -298,7 +302,14 @@ private fun ItemBadge(s: ReportSection, badges: SidebarBadges, modifier: Modifie
     var last by remember { mutableStateOf(badge to badges.searching) }
     if (badge != null) last = badge to badges.searching
     Box(modifier) {
-        if (s in badges.parsing && badge == null) {
+        val ring = badges.progress[s]
+        if (ring != null && badge == null) {
+            val shown by animateFloatAsState(ring, tween(250), label = "sidebarRing")
+            CircularProgressIndicator(
+                progress = { shown }, modifier = Modifier.size(if (small) 12.dp else 16.dp).testTag(SidebarRingTag),
+                strokeWidth = 2.dp, trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
+            )
+        } else if (s in badges.parsing && badge == null) {
             CircularProgressIndicator(Modifier.size(if (small) 10.dp else 12.dp), strokeWidth = 1.5.dp)
         }
         AnimatedVisibility(
@@ -344,6 +355,9 @@ private fun Modifier.faded(alpha: Float): Modifier = if (alpha < 1f) graphicsLay
 
 /** The list form's narrowest window (below it, the icons). */
 private val ListMinWindow = 480.dp
+
+/** A sidebar item's download ring. */
+const val SidebarRingTag = "sidebarRing"
 
 /** How long a badge takes to fade and scale in or out. */
 private const val BadgeMillis = 150

@@ -70,6 +70,7 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.readReportEntries
 import com.programmersbox.scrcpyviewer.bugreport.sections.readReportHealth
 import com.programmersbox.scrcpyviewer.bugreport.sections.readStorage
 import com.programmersbox.scrcpyviewer.bugreport.sections.readUidNames
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceTool
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.CrashGrouping
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PerfettoOpen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TimedOutNote
@@ -124,7 +125,7 @@ sealed interface SectionState<out T> {
  * [health]), then parses each other section once, the first time it is asked for ([section]). Created and closed with
  * its window: [close] stops the work and closes the report's files. Runs on a child of [parentScope].
  * [perfettoServer] makes the one-shot server behind "Open in Perfetto UI"; [openBrowser] opens its URL, false when it
- * can't.
+ * can't. With [traceTool], Trace opens traces in the app too ([inApp]); [startTraceSession] starts their processor.
  */
 class ReportViewModel(
     val zip: Path,
@@ -136,8 +137,15 @@ class ReportViewModel(
     private val buildLog: suspend (BugReportFile) -> ReportLog = ReportLog::build,
     private val perfettoServer: () -> PerfettoUiServer = { PerfettoUiServer() },
     private val openBrowser: (String) -> Boolean = { openWebUrl(it) },
+    traceTool: TraceTool? = null,
+    startTraceSession: TraceSessionStarter? = null,
 ) : AutoCloseable {
     private val scope = CoroutineScope(parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job]))
+
+    /** The built-in trace: one processor session per window, stopped by [close]. Null without a [TraceTool]. */
+    val inApp: InAppTrace? = traceTool?.let { tool ->
+        if (startTraceSession == null) InAppTrace(tool, scope, ::extract) else InAppTrace(tool, scope, ::extract, startTraceSession)
+    }
     private val lock = Any()
     private var closed = false
 
@@ -411,6 +419,16 @@ class ReportViewModel(
         }
     }
 
+    /**
+     * "Open in Perfetto UI" on the built-in trace card: opens [trace] there and, unless the trace is already open
+     * here, closes the card.
+     */
+    fun openInPerfettoFromCard(trace: TraceFile) {
+        openInPerfetto(trace)
+        val app = inApp ?: return
+        if (app.phase.value !is InAppPhase.Ready) app.dismiss()
+    }
+
     /** Shows Crashes filtered to [type] (null for all). */
     fun goCrashes(type: CrashType?) {
         crashFilter = type
@@ -667,7 +685,7 @@ class ReportViewModel(
     }
 
     /**
-     * Stops parsing and any Perfetto UI server, and closes the report, its log and its main text reader; one still
+     * Stops parsing, any Perfetto UI server and the built-in trace's processor, and closes the report, its log and its main text reader; one still
      * opening closes as soon as it is open.
      */
     override fun close() {
@@ -678,6 +696,8 @@ class ReportViewModel(
         val text = synchronized(lock) { mainTextState }
         // A waiting Perfetto UI server closes its socket as it is cancelled.
         synchronized(lock) { perfettoJob }?.cancel()
+        // Cancels a starting trace processor; a running one is stopped off this thread.
+        inApp?.close()
         scope.cancel()
         text?.close()
         // The filter stops and is waited for before its log closes under it.

@@ -153,6 +153,16 @@ class TraceProcessorToolTest {
         assertEquals(installed(TraceProcessorManifest.VERSION), ready.path)
     }
 
+    @Test fun scannedTurnsTrueOnlyAfterTheDiskIsRead() = runBlocking<Unit> {
+        Files.createDirectories(installed(TraceProcessorManifest.VERSION).parent)
+        installed(TraceProcessorManifest.VERSION).writeBytes(payload)
+        val t = TraceProcessorTool(HttpClient(MockEngine { respond(payload, HttpStatusCode.OK) }), dir, build())
+        // Ready is never published before scanned: a window never sees "not downloaded" for an installed tool.
+        withTimeout(5_000) { t.scanned.first { it } }
+        assertIs<ToolState.Ready>(t.state.value)
+        assertEquals(build(), t.build)
+    }
+
     @Test fun installWithTheWrongSizeIsNotReady() {
         installed(TraceProcessorManifest.VERSION).also { Files.createDirectories(it.parent) }.writeBytes(byteArrayOf(1))
         assertEquals(ToolState.NotDownloaded, tool().state.value)

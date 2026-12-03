@@ -53,9 +53,9 @@ class TraceProcessorSession private constructor(
     private val stderr: StderrTail,
     private val traceName: String,
     private val maxBodyBytes: Long,
-) : AutoCloseable {
+) : TraceQueries {
     /** The processor's version, such as "v59.1", once the trace has loaded. */
-    var version: String? = null
+    override var version: String? = null
         private set
 
     @Volatile
@@ -70,7 +70,7 @@ class TraceProcessorSession private constructor(
      * tail). Cancelling the coroutine aborts the HTTP exchange; the processor still finishes the statement it was
      * running.
      */
-    suspend fun query(sql: String): QueryRows {
+    override suspend fun query(sql: String): QueryRows {
         check(!closed) { "trace processor session is closed" }
         stoppedMessage()?.let { throw QueryException(it) }
         val request = HttpRequest.newBuilder(baseUri.resolve("/query"))
