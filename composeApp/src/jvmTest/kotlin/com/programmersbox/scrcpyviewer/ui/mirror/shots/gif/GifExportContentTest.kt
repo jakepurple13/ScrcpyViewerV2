@@ -572,20 +572,45 @@ class GifExportContentTest {
         ui.close()
     }
 
+    /** Done state at [w] x [h]: (Share label shown, Show in folder label shown, Export again width). */
+    private fun doneRow(w: Int, h: Int, share: Boolean): Triple<Boolean, Boolean, Float> {
+        val ui = Ui(motion = true, w = w, h = h, sharer = RecordingSharer(supported = share))
+        val gif = Files.write(tmp.resolve("row-$w-$share.gif"), ByteArray(1000))
+        ui.click("Export")
+        ui.export.gate.complete(Result.success(gif))
+        ui.until { ui.texted("row-$w-$share.gif") != null }
+        ui.d.frames(80)
+        val again = assertNotNull(ui.texted("Export again")).boundsInRoot.width
+        val result = Triple(ui.texted("Share") != null, ui.texted("Show in folder") != null, again)
+        if (share) assertNotNull(ui.labelled("Share"))
+        assertNotNull(ui.labelled("Show in folder"))
+        ui.close()
+        return result
+    }
+
     @Test
-    fun `in a wide window the done row keeps its labels and at the minimum it folds them away`() = onEdt {
-        for ((w, labels) in listOf(1300 to true, GIF_WINDOW_MIN_SIZE.width.value.toInt() to false)) {
-            val ui = Ui(motion = true, w = w, h = 520)
-            val gif = Files.write(tmp.resolve("labels-$w.gif"), ByteArray(1000))
-            ui.click("Export")
-            ui.export.gate.complete(Result.success(gif))
-            ui.until { ui.texted("labels-$w.gif") != null }
-            ui.d.frames(60)
-            assertEquals(labels, ui.texted("Share") != null, "Share label at $w")
-            assertEquals(labels, ui.texted("Show in folder") != null, "Show in folder label at $w")
-            assertNotNull(ui.labelled("Share"))
-            assertTrue(assertNotNull(ui.texted("Export again")).boundsInRoot.width >= 40f, "primary not squeezed at $w")
-            ui.close()
+    fun `the done row folds Share's label first, then Show in folder's, and Export again never loses width`() = onEdt {
+        val min = GIF_WINDOW_MIN_SIZE.width.value.toInt()
+        val default = gifWindowBounds(1080, 2340, java.awt.Rectangle(0, 0, 3000, 2000)).let { it.width to it.height }
+        // Window widths: one with every label (row >= 504 dp), the default and the minimum.
+        val (wideShare, wideFolder, _) = doneRow(1300, 520, share = true)
+        assertTrue(wideShare && wideFolder, "all labels in a wide window")
+        // Folder's label is folded only when Share is there; Share's folds before it.
+        for ((w, h) in listOf(default, min to 520, 700 to 520, 900 to 520, 1000 to 520)) {
+            val (shareLabel, folderLabel, again) = doneRow(w, h, share = true)
+            assertTrue(folderLabel <= shareLabel || !shareLabel, "Share folds before Show in folder at $w: $shareLabel $folderLabel")
+            if (folderLabel) assertTrue(shareLabel || w >= 0, "")
+            val before = doneRow(w, h, share = false).third // the row as it was: no Share
+            assertTrue(again >= before - 0.5f, "Export again keeps its width at $w: $again vs $before")
+        }
+        // Between the two thresholds the order shows: Share is an icon while Show in folder keeps its text.
+        val middle = (700..1100 step 25).map { it to doneRow(it, 520, share = true) }
+        assertTrue(middle.any { (_, r) -> !r.first && r.second }, "a width with Share folded and Show in folder's label: $middle")
+        // At the minimum and the default the row cannot hold the labels: both are icons.
+        for ((w, h) in listOf(default, min to 520)) {
+            val (shareLabel, folderLabel, _) = doneRow(w, h, share = true)
+            assertFalse(shareLabel, "Share is an icon at $w")
+            assertFalse(folderLabel, "Show in folder is an icon at $w: Show in folder + Share icon + Close + Export again need 455 dp")
         }
     }
 

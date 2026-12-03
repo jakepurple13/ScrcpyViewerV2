@@ -603,9 +603,10 @@ fun GifExportContent(
                 }
                 Spacer(Modifier.height(12.dp))
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
-                // Below this width the done buttons keep only their icons (the labels fold away): the row would
-                // otherwise squeeze "Close" and the primary button.
-                val compact = maxWidth < GIF_ACTIONS_FULL_WIDTH
+                // Labels fold away in priority order as the row narrows, so "Close" and the primary button are not
+                // squeezed: Share's first, then (only when Share is there to make room for) Show in folder's.
+                val shareCompact = maxWidth < GIF_ACTIONS_FULL_WIDTH
+                val folderCompact = launcher.supported && maxWidth < GIF_ACTIONS_FOLDER_WIDTH
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val done = state.done
                     AnimatedVisibility(
@@ -617,10 +618,10 @@ fun GifExportContent(
                             TextButton(onClick = { if (active) done?.let { onReveal(it.file) } }) {
                                 Icon(
                                     Icons.Filled.FolderOpen,
-                                    contentDescription = if (compact) "Show in folder" else null,
+                                    contentDescription = if (folderCompact) "Show in folder" else null,
                                     Modifier.size(18.dp),
                                 )
-                                ActionLabel("Show in folder", !compact, motion)
+                                ActionLabel("Show in folder", !folderCompact, motion)
                             }
                             if (launcher.supported) {
                                 FilledTonalButton(
@@ -630,14 +631,14 @@ fun GifExportContent(
                                     },
                                     enabled = !launcher.busy,
                                     modifier = Modifier.then(shareAnchor.modifier),
-                                    contentPadding = if (compact) PaddingValues(horizontal = 12.dp) else ButtonDefaults.ButtonWithIconContentPadding,
+                                    contentPadding = if (shareCompact) PaddingValues(horizontal = 12.dp) else ButtonDefaults.ButtonWithIconContentPadding,
                                 ) {
                                     Icon(
                                         Icons.Filled.Share,
-                                        contentDescription = if (compact) "Share" else null,
+                                        contentDescription = if (shareCompact) "Share" else null,
                                         Modifier.size(18.dp),
                                     )
-                                    ActionLabel("Share", !compact, motion)
+                                    ActionLabel("Share", !shareCompact, motion)
                                 }
                             }
                         }
@@ -674,8 +675,13 @@ fun GifExportContent(
     }
 }
 
-/** The width of the done row from which "Show in folder" and "Share" show their labels. */
-internal val GIF_ACTIONS_FULL_WIDTH = 480.dp
+/**
+ * Done-row widths, measured (dp): Show in folder 146, Share 104 (icon only 58), Close 63, Export again 160, 4 + 3 x 8
+ * of gaps. All labels need 501; Show in folder's label with Share's icon only needs 455; two icons need 367.
+ * The thresholds sit a few dp above.
+ */
+internal val GIF_ACTIONS_FULL_WIDTH = 504.dp
+internal val GIF_ACTIONS_FOLDER_WIDTH = 458.dp
 
 /** A button's label that folds away sideways (with its 6 dp gap) when the row is [shown] false; it snaps under reduced motion. */
 @Composable
