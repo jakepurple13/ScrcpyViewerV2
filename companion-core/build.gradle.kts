@@ -1,5 +1,6 @@
 plugins {
     alias(libs.plugins.androidLibrary)
+    alias(libs.plugins.kotlinSerialization)
 }
 
 // Capture and remote-access code shared by the companion apps (phone & tablet `:companion`, Wear later). The apps
