@@ -18,6 +18,7 @@ import kotlinx.coroutines.launch
  */
 fun tabSources(tab: TraceTab): Set<DataSource> = when (tab) {
     TraceTab.Overview, TraceTab.Timeline, TraceTab.Info -> emptySet()
+    TraceTab.Frames -> setOf(DataSource.FrameTimeline)
 }
 
 /**

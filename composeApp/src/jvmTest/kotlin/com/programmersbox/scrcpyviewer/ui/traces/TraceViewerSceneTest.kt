@@ -70,6 +70,7 @@ private class FakeFactsQueries : TraceQueries {
         "android_startup_opinionated_breakdown" in sql -> rows(listOf("Bind application", 200 * MS), listOf("Activity start", 120 * MS))
         "android_startups" in sql -> rows(listOf(1L, "com.example", 420 * MS, "cold"))
         "SELECT 1 FROM sched_slice" in sql -> rows(listOf(1L))
+        "SELECT 1 FROM actual_frame_timeline_slice" in sql -> rows(listOf(1L))
         "SELECT 1 FROM android_logs" in sql -> rows(listOf(1L))
         "FROM metadata" in sql -> rows(
             listOf("android_device_manufacturer", "Samsung", null),
@@ -193,12 +194,15 @@ class TraceViewerSceneTest {
         return out.single()
     }
 
+    private val tabLabels = TraceTab.entries.map { it.label }.toSet()
+
     private fun SceneDriver.assertTextsFit(w: Int) {
         for (n in nodes()) {
             val t = n.texts().firstOrNull() ?: continue
             val b = n.bounds()
             if (t.length < 6 || b.top > height || b.bottom < 0) continue
-            assertTrue(b.left >= -0.5f && b.right <= w + 0.5f, "$w: \"$t\" inside the window ($b)")
+            // The tab row scrolls sideways: a tab's label may sit past the edge.
+            if (t !in tabLabels) assertTrue(b.left >= -0.5f && b.right <= w + 0.5f, "$w: \"$t\" inside the window ($b)")
             if (b.width >= 40f) continue
             val layout = n.layout()
             val natural = layout.multiParagraph.intrinsics.maxIntrinsicWidth

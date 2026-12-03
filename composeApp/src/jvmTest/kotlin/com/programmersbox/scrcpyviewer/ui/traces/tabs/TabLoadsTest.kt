@@ -94,6 +94,9 @@ class TabLoadsTest {
         assertEquals(setOf(TraceTab.Info), dimmedTabs(setOf(DataSource.Scheduling), sourcesOf), "none of its sources")
         assertTrue(dimmedTabs(setOf(DataSource.Logcat), sourcesOf).isEmpty(), "one of its sources lights it")
         assertTrue(dimmedTabs(null, sourcesOf).isEmpty(), "nothing dimmed until the sources are known")
-        assertTrue(dimmedTabs(emptySet()).isEmpty(), "Overview, Timeline and Trace info are always lit")
+        val bare = dimmedTabs(emptySet())
+        assertTrue(listOf(TraceTab.Overview, TraceTab.Timeline, TraceTab.Info).none { it in bare }, "Overview, Timeline and Trace info are always lit")
+        assertTrue(TraceTab.Frames in bare, "Frames without a frame timeline is dimmed")
+        assertTrue(TraceTab.Frames !in dimmedTabs(setOf(DataSource.FrameTimeline)), "and lit with one")
     }
 }

@@ -17,12 +17,26 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
+import com.programmersbox.scrcpyviewer.traces.record.TracePreset
 import com.programmersbox.scrcpyviewer.traces.record.TraceSource
 import com.programmersbox.scrcpyviewer.ui.theme.OutlinedButton
 import com.programmersbox.scrcpyviewer.ui.traces.record.label
 
 /** The no-data card's first line: what [missing] names isn't in the trace. */
 fun noDataText(missing: String): String = "$missing isn't in this trace."
+
+/**
+ * The no-data card's second line (without its full stop): the presets that record [source], quoted (their names can
+ * hold "and"), or how to tick it by hand when none does.
+ */
+fun recordsText(source: TraceSource): String {
+    val presets = TracePreset.entries.filter { source in it.sources }.map { "\u201c${it.label}\u201d" }
+    return when (presets.size) {
+        0 -> "Tick ${source.label} under Custom when you record"
+        1 -> "The ${presets.single()} preset records it"
+        else -> "The ${presets.dropLast(1).joinToString(", ")} and ${presets.last()} presets record it"
+    }
+}
 
 /** The no-data card's button: record again with [source] ticked. */
 fun recordAgainText(source: TraceSource): String = "Record again with ${source.label}"

@@ -1,9 +1,14 @@
 package com.programmersbox.scrcpyviewer.ui.traces
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -27,6 +33,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
@@ -42,6 +49,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.bugreport.trace.DataSource
 import com.programmersbox.scrcpyviewer.bugreport.trace.LoadedTrace
+import com.programmersbox.scrcpyviewer.bugreport.trace.QueryRows
 import com.programmersbox.scrcpyviewer.bugreport.trace.StandOut
 import com.programmersbox.scrcpyviewer.bugreport.trace.StartupPhases
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceFacts
@@ -57,8 +65,12 @@ import com.programmersbox.scrcpyviewer.ui.devices.info.TAB_IN_MILLIS
 import com.programmersbox.scrcpyviewer.ui.devices.info.TAB_OUT_MILLIS
 import com.programmersbox.scrcpyviewer.ui.devices.info.TAB_SLIDE
 import com.programmersbox.scrcpyviewer.ui.devices.info.transform
+import com.programmersbox.scrcpyviewer.ui.traces.tabs.FramesFacts
+import com.programmersbox.scrcpyviewer.ui.traces.tabs.FramesTab
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.TabLoads
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.dimmedTabs
+import com.programmersbox.scrcpyviewer.ui.traces.tabs.framesFacts
+import com.programmersbox.scrcpyviewer.ui.traces.tabs.jankyFrameCount
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -70,6 +82,9 @@ private const val DimmedTabAlpha = 0.45f
 
 /** Whether a tab of [TraceTabRow] is dimmed (the trace has none of its sources). */
 val TraceTabDimmed = SemanticsPropertyKey<Boolean>("TraceTabDimmed")
+
+/** The red count beside a tab's label (the Frames tab's janky frames). */
+fun traceTabCountTag(tab: TraceTab) = "traceTabCount:${tab.name}"
 
 /** How far either side of a stand-out's time the timeline shows when the card jumps there. */
 internal const val StandOutJumpNs = 250_000_000L
@@ -87,10 +102,16 @@ internal data class InfoFacts(val info: TraceInfo, val sources: Set<DataSource>)
 
 /**
  * Each tab's facts, asked for through [loads] when the tab opens ([open]) and kept while the trace is loaded, and the
- * data sources the trace has ([present], null until known), which dim the tabs without theirs. Queries run in [scope].
+ * data sources the trace has ([present], null until known), which dim the tabs without theirs. Queries go to [query]
+ * and run in [scope].
  */
-internal class ViewerFacts(private val facts: TraceFacts, private val version: String, scope: CoroutineScope) {
+internal class ViewerFacts(private val query: suspend (String) -> QueryRows, private val version: String, scope: CoroutineScope) {
+    private val facts = TraceFacts(query)
     val loads = TabLoads(scope)
+
+    /** How many frames are janky, for the Frames tab's label: null until [countJank] answers, or without frames. */
+    var jankyFrames by mutableStateOf<Int?>(null)
+        private set
 
     /** The trace's data sources once [sources] has answered; null before. */
     var present by mutableStateOf<Set<DataSource>?>(null)
@@ -102,13 +123,20 @@ internal class ViewerFacts(private val facts: TraceFacts, private val version: S
         present ?: facts.sources().also { present = it }
     }
 
+    /** Counts the janky frames (one count query) when the trace has a frame timeline. */
+    suspend fun countJank() {
+        if (DataSource.FrameTimeline in sources()) jankyFrames = jankyFrameCount(query)
+    }
+
     val overview: State<FactsLoad<OverviewFacts>> get() = loads.state(TraceTab.Overview)
+    val frames: State<FactsLoad<FramesFacts?>> get() = loads.state(TraceTab.Frames)
     val info: State<FactsLoad<InfoFacts>> get() = loads.state(TraceTab.Info)
 
     /** [tab] opened: runs its queries unless they have answered, and stops the other tabs' running ones. */
     fun open(tab: TraceTab) {
         when (tab) {
             TraceTab.Overview -> loads.load(tab) { OverviewFacts(facts.standOuts(), facts.startup(), sources()) }
+            TraceTab.Frames -> loads.load(tab) { framesFacts(query) }
             TraceTab.Info -> loads.load(tab) { InfoFacts(facts.info(version), sources()) }
             TraceTab.Timeline -> loads.cancelOthers(tab)
         }
@@ -126,7 +154,7 @@ internal fun ReadyViewer(
     header: TraceHeader,
     onOpenInPerfetto: () -> Unit,
     perfettoEnabled: Boolean,
-    @Suppress("UNUSED_PARAMETER") onRecordAgain: ((TraceSource) -> Unit)? = null,
+    onRecordAgain: ((TraceSource) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val reduce = LocalReduceMotion.current
@@ -134,12 +162,14 @@ internal fun ReadyViewer(
     // Created with the composition's scope, which an abandoned composition cancels too.
     val model = remember(trace) { TraceTimelineModel(trace.timeline, trace.bounds, trace.cpus, trace.tracks, trace.hasJank, scope) }
     DisposableEffect(model) { onDispose { model.close() } }
-    val facts = remember(trace) { ViewerFacts(TraceFacts(trace.queries::query), trace.version, scope) }
+    val facts = remember(trace) { ViewerFacts(trace.queries::query, trace.version, scope) }
     DisposableEffect(facts) { onDispose { facts.loads.cancelAll() } }
-    // Asked at once: the sources light or dim the tabs. A failure leaves every tab lit.
+    // Asked at once: the sources light or dim the tabs, and the Frames label counts its janky frames. A failure
+    // leaves every tab lit and no count.
     LaunchedEffect(facts) {
         try {
             facts.sources()
+            facts.countJank()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -147,8 +177,16 @@ internal fun ReadyViewer(
     }
     var tab by remember { mutableStateOf(TraceTab.Overview) }
     LaunchedEffect(tab, facts) { facts.open(tab) }
+    // A stand-out or a janky frame: the Timeline around that time.
+    val jump: (Long) -> Unit = { atNs ->
+        model.showRange(atNs - StandOutJumpNs, atNs + StandOutJumpNs)
+        tab = TraceTab.Timeline
+    }
     Column(Modifier.fillMaxSize()) {
-        TraceTabRow(tab, onSelect = { tab = it }, dimmed = dimmedTabs(facts.present))
+        TraceTabRow(
+            tab, onSelect = { tab = it }, dimmed = dimmedTabs(facts.present),
+            counts = facts.jankyFrames?.takeIf { it > 0 }?.let { mapOf(TraceTab.Frames to it) }.orEmpty(),
+        )
         AnimatedContent(
             targetState = tab,
             modifier = Modifier.fillMaxSize().testTag(TraceViewerContentTag),
@@ -157,13 +195,11 @@ internal fun ReadyViewer(
         ) { shown ->
             val page = Modifier.fillMaxSize().testTag(traceTabTag(shown))
             when (shown) {
-                TraceTab.Overview -> OverviewTab(facts.overview.value, page) { atNs ->
-                    model.showRange(atNs - StandOutJumpNs, atNs + StandOutJumpNs)
-                    tab = TraceTab.Timeline
-                }
+                TraceTab.Overview -> OverviewTab(facts.overview.value, page, jump)
                 TraceTab.Timeline -> Column(page.verticalScroll(rememberScrollState()).padding(16.dp)) {
                     TraceTimelineView(model, onOpenInPerfetto, perfettoEnabled)
                 }
+                TraceTab.Frames -> FramesTab(facts.frames.value, trace.bounds.start, onJump = jump, onRecordAgain, page)
                 TraceTab.Info -> TraceInfoTab(facts.info.value, key, header, page)
             }
         }
@@ -184,7 +220,8 @@ private fun tabSwitch(from: TraceTab, to: TraceTab, reduce: Boolean): AxisSwitch
 /**
  * The tabs in one row that scrolls sideways when narrow. The indicator slides to the selected tab on the layout
  * spring (a snap under reduce motion); it starts under the first tab shown, without moving. A [dimmed] tab (the trace
- * has none of its sources) is drawn faded, and still opens.
+ * has none of its sources) is drawn faded, and still opens. A tab in [counts] shows its count in red beside the label
+ * (the Frames tab's janky frames); it opens out on the layout spring when it arrives (a fade under reduce motion).
  */
 @Composable
 internal fun TraceTabRow(
@@ -192,6 +229,7 @@ internal fun TraceTabRow(
     onSelect: (TraceTab) -> Unit,
     modifier: Modifier = Modifier,
     dimmed: Set<TraceTab> = emptySet(),
+    counts: Map<TraceTab, Int> = emptyMap(),
 ) {
     val reduce = LocalReduceMotion.current
     val scheme = MaterialTheme.colorScheme
@@ -239,11 +277,34 @@ internal fun TraceTabRow(
                             .semantics { set(TraceTabDimmed, isDimmed) }
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                     ) {
-                        Text(tab.label, style = MaterialTheme.typography.titleSmall, color = color, maxLines = 1)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(tab.label, style = MaterialTheme.typography.titleSmall, color = color, maxLines = 1)
+                            TabCount(tab, counts[tab], reduce)
+                        }
                     }
                 }
             }
         }
         HorizontalDivider(color = scheme.outlineVariant)
+    }
+}
+
+/** [tab]'s red count beside its label: opens out when it arrives, and keeps the last count while it closes. */
+@Composable
+private fun TabCount(tab: TraceTab, count: Int?, reduce: Boolean) {
+    var last by remember { mutableStateOf(count ?: 0) }
+    SideEffect { if (count != null) last = count }
+    AnimatedVisibility(
+        count != null,
+        enter = if (reduce) fadeIn(tween(120)) else expandHorizontally(layoutSpring()) + fadeIn(tween(150)),
+        exit = if (reduce) fadeOut(tween(120)) else shrinkHorizontally(layoutSpring()) + fadeOut(tween(120)),
+    ) {
+        Text(
+            (count ?: last).toString(),
+            Modifier.padding(start = 6.dp).testTag(traceTabCountTag(tab)),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.error,
+            maxLines = 1,
+        )
     }
 }

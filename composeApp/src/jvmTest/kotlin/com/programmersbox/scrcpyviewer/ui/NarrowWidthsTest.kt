@@ -620,6 +620,58 @@ class NarrowWidthsTest {
         }
     }
 
+    // Trace viewer's Frames tab (in the trace window, no rail): the percentiles and the first janky frame's time (a
+    // click jumps to it) inside the window at every width; the table scrolls sideways rather than squeeze its columns.
+
+    @Test
+    fun `Trace viewer - Frames tab at every window width`() {
+        val ms = 1_000_000L
+        val frames = (0 until 40).map { i ->
+            com.programmersbox.scrcpyviewer.ui.traces.tabs.FakeFrame(i * 20 * ms, 9 * ms, if (i == 25) "App Deadline Missed" else "None")
+        }
+        val source = com.programmersbox.scrcpyviewer.ui.bugreport.FakeTimelineSource()
+        for (window in windows) {
+            val db = com.programmersbox.scrcpyviewer.ui.traces.tabs.FramesDb(frames, List(40) { 11_111_111L })
+            try {
+                onEdt {
+                    val info = object : WindowInfo {
+                        override val isWindowFocused = true
+                        override val containerSize get() = IntSize(window, 700)
+                    }
+                    val trace = com.programmersbox.scrcpyviewer.bugreport.trace.LoadedTrace(
+                        db, com.programmersbox.scrcpyviewer.bugreport.trace.TraceTimeline(db::query), source.bounds, source.cpuList,
+                        source.trackList, hasJank = true, com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceSummary(1_000 * ms, 2, 3, 2), "v59.1",
+                    )
+                    val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                        ScrcpyViewerTheme(ThemeMode.Light) {
+                            CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                                Surface {
+                                    Box(Modifier.width(window.dp).height(700.dp)) {
+                                        com.programmersbox.scrcpyviewer.ui.traces.ReadyViewer(
+                                            trace, com.programmersbox.scrcpyviewer.bugreport.trace.TraceKey.File(java.nio.file.Path.of("/tmp/a15.perfetto-trace")),
+                                            com.programmersbox.scrcpyviewer.ui.traces.TraceHeader("a15", "meta"), {}, true,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    })
+                    try {
+                        d.frames(150)
+                        d.clickText(com.programmersbox.scrcpyviewer.ui.traces.TraceTab.Frames.label, window)
+                        val where = "Frames tab at $window"
+                        check(d, "p99", window, where)
+                        d.assertPrimary(com.programmersbox.scrcpyviewer.bugreport.trace.formatSeconds(500 * ms), window, where)
+                    } finally {
+                        d.scene.close()
+                    }
+                }
+            } finally {
+                db.close()
+            }
+        }
+    }
+
     // Record trace dialog: the card over the window (no rail), Record in its sticky footer at every width.
 
     @Test
