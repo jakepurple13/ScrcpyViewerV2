@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.di
 
+import com.programmersbox.scrcpyviewer.presets.BuiltInPresets
 import com.programmersbox.scrcpyviewer.APP_VERSION
 import com.programmersbox.scrcpyviewer.AppDataDir
 import com.programmersbox.scrcpyviewer.Os
@@ -129,7 +130,7 @@ class StorageModule {
 
     @Singleton
     fun presetStore(dataDir: DataDir, scope: AppScope, telemetry: Telemetry): PresetStore =
-        PresetStore(dataDir.path.resolve("presets.json"), scope, telemetry)
+        PresetStore(dataDir.path.resolve("presets.json"), scope, telemetry, BuiltInPresets.all)
 
     @Singleton
     fun actionStore(dataDir: DataDir): ActionStore = ActionStore(dataDir.path.resolve("actions.json"))

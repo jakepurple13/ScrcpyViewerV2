@@ -1041,7 +1041,7 @@ private fun Footer(
                     PresetChip(state, onOpen = { presetOpen = true }, Modifier.sharedPartOutsideProbe(motion, SharedPart.Preset))
                 },
             )
-            if (modified && state.hasBasePreset) {
+            if (modified && state.hasBasePreset && !state.baseIsBuiltIn) {
                 add(BarItem("save", priority = 2, menuLabel = "Save", onMenuClick = onSave) {
                     TextButton(onSave, Modifier.advancedContentMotionOutsideProbe(motion)) { Text("Save") }
                 })

@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.presets
 
+import kotlinx.serialization.Transient
 import com.programmersbox.scrcpyviewer.options.OptionCatalog
 import com.programmersbox.scrcpyviewer.options.OptionValues
 import kotlinx.serialization.KSerializer
@@ -20,7 +21,25 @@ data class Preset(
     val name: String,
     val description: String = "",
     @Serializable(with = OptionValuesSerializer::class) val options: OptionValues,
+    /** Shipped with the app ([BuiltInPresets]): listed first, never saved, edited or deleted. */
+    @Transient val builtIn: Boolean = false,
 )
+
+/** Presets the app ships with. */
+object BuiltInPresets {
+    const val REMOTE_LOW_DATA_ID = "builtin-remote-low-data"
+
+    /** The default for a remote link (spec 5.7): video at 2 Mbps, 30 fps, 1024 px on the long side. */
+    val remoteLowData = Preset(
+        id = REMOTE_LOW_DATA_ID,
+        name = "Remote (low data)",
+        description = "For devices reached through remote access: less data, smoother over mobile networks.",
+        options = OptionValues(linkedMapOf("video-bit-rate" to "2M", "max-fps" to "30", "max-size" to "1024")),
+        builtIn = true,
+    )
+
+    val all: List<Preset> = listOf(remoteLowData)
+}
 
 internal fun OptionValues.toJson(): JsonObject = JsonObject(
     entries.mapValues { (_, v) -> if (v == null) JsonPrimitive(true) else JsonPrimitive(v) },

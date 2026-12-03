@@ -401,7 +401,8 @@ private fun PresetDetail(
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         // Out of room, Duplicate folds into More first, then Export, Delete, Edit and the default chip; the name
         // (down to 110 dp) and Apply never fold. The name ellipsizes first; the chip stays right after it.
-        val items = listOf(
+        // A built-in preset can't be edited or deleted: it shows "Built-in" instead, and Duplicate makes an editable copy.
+        val items = listOfNotNull(
             BarItem("name", priority = 0, menuLabel = preset.name, onMenuClick = null, minWidth = 110.dp, grow = true, growToNatural = true) {
                 Text(preset.name, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             },
@@ -417,7 +418,11 @@ private fun PresetDetail(
                 }
             },
             BarSpacer,
-            BarItem("edit", priority = 2, menuLabel = "Edit", onMenuClick = onEdit) { TextButton(onEdit) { Text("Edit") } },
+            BarItem("builtin", priority = 6, menuLabel = "Built-in: duplicate it to change it", onMenuClick = null) {
+                Text("Built-in", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 8.dp))
+            }.takeIf { preset.builtIn },
+            BarItem("edit", priority = 2, menuLabel = "Edit", onMenuClick = onEdit) { TextButton(onEdit) { Text("Edit") } }.takeIf { !preset.builtIn },
             BarItem("duplicate", priority = 5, menuLabel = "Duplicate", onMenuClick = { onDuplicate(preset.id) }) {
                 TextButton({ onDuplicate(preset.id) }) { Text("Duplicate") }
             },
@@ -426,7 +431,7 @@ private fun PresetDetail(
             },
             BarItem("delete", priority = 3, menuLabel = "Delete", onMenuClick = { confirmDelete = true }) {
                 TextButton({ confirmDelete = true }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
-            },
+            }.takeIf { !preset.builtIn },
             BarItem("apply", priority = 0, menuLabel = "Apply", onMenuClick = { onApply(preset.id) }.takeIf { state.canApply }) {
                 Button({ onApply(preset.id) }, enabled = state.canApply) { Text("Apply") }
             },

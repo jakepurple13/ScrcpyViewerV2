@@ -59,6 +59,8 @@ data class DevicesUiState(
     val adbConnected: Boolean = false,
     /** True when the selected device's options started from a preset that still exists (Save is possible). */
     val hasBasePreset: Boolean = false,
+    /** The base preset ships with the app: Save (over it) is not offered, only Save as new preset. */
+    val baseIsBuiltIn: Boolean = false,
     /** True when the working options differ from the base preset (or from nothing, with no base preset). */
     val isModified: Boolean = false,
     /** Every preset, for the footer's preset menu. */
@@ -203,6 +205,7 @@ class DevicesViewModel(
             isModified = key != null && options.isModified(key),
             presets = allPresets,
             basePresetId = key?.let { options.effectiveBasePresetId(it) },
+            baseIsBuiltIn = key?.let { options.effectiveBasePresetId(it) }?.let { id -> allPresets.any { it.id == id && it.builtIn } } == true,
             persistenceError = persistenceError,
             switching = filters.switching,
             restartingAdb = filters.restart.running,
