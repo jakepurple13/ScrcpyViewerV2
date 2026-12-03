@@ -165,6 +165,7 @@ class InAppTraceTest {
         app.openHere(traceA)
         app.download()
         app.awaitCard("downloading") { it is ToolCardView.Downloading }
+        awaitDownloadRunning(tool)
         app.cancel()
         assertEquals(1, tool.cancels)
         assertEquals(DownloadCanceledText, notice.await())
@@ -177,6 +178,7 @@ class InAppTraceTest {
         val app = app(tool)
         app.openHere(traceA)
         app.download()
+        awaitDownloadRunning(tool)
         tool.state.value = ToolState.Downloading(5_000_000, build.bytes, 1_000_000)
         app.awaitCard("downloading") { (it as? ToolCardView.Downloading)?.bytes == 5_000_000L }
         app.cancel()
@@ -198,6 +200,7 @@ class InAppTraceTest {
         val app = app(tool)
         app.openHere(traceA)
         app.download()
+        awaitDownloadRunning(tool)
         tool.state.value = ToolState.Downloading(5_000_000, build.bytes, 1_000_000)
         app.awaitCard("downloading") { (it as? ToolCardView.Downloading)?.bytes == 5_000_000L }
         val seen = java.util.Collections.synchronizedList(mutableListOf<ToolCardView?>())
