@@ -23,7 +23,7 @@ class CodeLinkingTest {
 
     private suspend fun desktopEndpoint() = transport.bind(SecretIdentity.generate(), RelayConfig.Public, ALPN_REMOTE)
 
-    @Test fun rightCodeLinksBothSides() = runBlocking {
+    @Test fun rightCodeLinksBothSides(): Unit = runBlocking {
         val code = PairingCode.parse("482913")!!
         val keys = code.deriveKeys() // before the offer starts, so it binds at once; the desktop derives after
         val desktop = desktopEndpoint()
@@ -36,7 +36,7 @@ class CodeLinkingTest {
         assertEquals(OfferResult.Linked(desktopHello, desktop.id), withTimeout(30.seconds) { offer.await() })
     }
 
-    @Test fun wrongCodeFindsNothing() = runBlocking {
+    @Test fun wrongCodeFindsNothing(): Unit = runBlocking {
         val keys = PairingCode.parse("482913")!!.deriveKeys()
         val desktop = desktopEndpoint()
         val offer = async(Dispatchers.Default) {
@@ -48,7 +48,7 @@ class CodeLinkingTest {
         offer.cancel()
     }
 
-    @Test fun badProofBurnsTheCode() = runBlocking {
+    @Test fun badProofBurnsTheCode(): Unit = runBlocking {
         val code = PairingCode.parse("482913")!!
         val keys = code.deriveKeys()
         val offer = async(Dispatchers.Default) {
@@ -70,7 +70,7 @@ class CodeLinkingTest {
         assertEquals(LinkResult.WrongCodeOrGone, linkByCode(transport, desktopEndpoint(), code, desktopHello))
     }
 
-    @Test fun ownerDeclines() = runBlocking {
+    @Test fun ownerDeclines(): Unit = runBlocking {
         val code = PairingCode.parse("120934")!!
         val keys = code.deriveKeys()
         val desktop = desktopEndpoint()
@@ -82,7 +82,7 @@ class CodeLinkingTest {
         assertEquals(OfferResult.Declined, withTimeout(30.seconds) { offer.await() })
     }
 
-    @Test fun expires() = runBlocking {
+    @Test fun expires(): Unit = runBlocking {
         val keys = PairingCode.parse("555555")!!.deriveKeys()
         val result = offerCode(transport, RelayConfig.Public, keys, deviceHello, deviceId, approve = { true }, lifetime = 300.milliseconds)
         assertIs<OfferResult.Expired>(result)

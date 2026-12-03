@@ -85,14 +85,14 @@ class ControlChannelTest {
         assertEquals("heartbeat timeout", runBlocking { withTimeout(5_000) { c.linkA.awaitClosed() } })
     }
 
-    @Test fun messagesArriveInOrder() = runBlocking {
+    @Test fun messagesArriveInOrder(): Unit = runBlocking {
         val c = channels()
         val sent = listOf(RemoteControl.Busy("A"), RemoteControl.SessionInfo("LTE", 1), RemoteControl.EndSession("owner"))
         sent.forEach { c.a.send(it) }
         assertEquals(sent, withTimeout(5_000) { c.b.messages.take(3).toList() })
     }
 
-    @Test fun unknownMessageDoesNotKillLink() = runBlocking {
+    @Test fun unknownMessageDoesNotKillLink(): Unit = runBlocking {
         val c = channels()
         writeJsonLine(c.streamA.output, "{\"type\":\"Teleport\"}")
         c.a.send(RemoteControl.Busy("A"))
@@ -100,7 +100,7 @@ class ControlChannelTest {
         assertTrue(c.b.alive.value)
     }
 
-    @Test fun closeEndsBothSides() = runBlocking {
+    @Test fun closeEndsBothSides(): Unit = runBlocking {
         val c = channels()
         c.a.close()
         assertEquals("closed by peer: closed", withTimeout(5_000) { c.linkB.awaitClosed() })
