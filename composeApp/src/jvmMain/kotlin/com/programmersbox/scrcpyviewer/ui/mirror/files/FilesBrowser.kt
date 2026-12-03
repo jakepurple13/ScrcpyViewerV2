@@ -269,7 +269,8 @@ class FilesBrowser(
                 }
                 var refresh = false
                 lastJobs = list
-                checkShares(list)
+                // The queue's own list when there is one: an older emission may not hold a job queued since.
+                checkShares(queueJobsNow?.invoke() ?: list, missingEnds = true)
                 for (job in list) {
                     openWhenDone(job, opened)
                     if (job.state != JobState.Done || !seen.add(job.id) || first) continue
@@ -293,7 +294,6 @@ class FilesBrowser(
     /** A [pullForShare] waiting for its pulls: [ids] in name order, the [done] ones' files so far. */
     private class ShareWait(val ids: List<Long>, val onReady: (List<Path>) -> Unit) {
         val done = HashMap<Long, Path>()
-        val seen = HashSet<Long>()
     }
 
     /** Files are being pulled for the share sheet (a second Share waits for them). */
@@ -313,20 +313,23 @@ class FilesBrowser(
         if (ids.size != entries.size) return
         shareWait = ShareWait(ids, onReady)
         sharePulling = true
-        checkShares(queueJobsNow?.invoke() ?: lastJobs)
+        queueJobsNow?.let { checkShares(it(), missingEnds = true) } ?: checkShares(lastJobs, missingEnds = false)
     }
 
-    /** Settles the [pullForShare] in flight from [list]: ready when every pull is done, over when one failed or vanished. */
-    private fun checkShares(list: List<TransferJob>) {
+    /**
+     * Settles the [pullForShare] in flight from [list]: ready when every pull is done, over when one failed or is gone
+     * (a queued pull cancelled from the tray drops out of the list). [missingEnds] false reads a list that may be
+     * older than the pulls (a job missing from it is just not listed yet).
+     */
+    private fun checkShares(list: List<TransferJob>, missingEnds: Boolean) {
         val wait = shareWait ?: return
         for (id in wait.ids) {
+            if (id in wait.done) continue
             val job = list.firstOrNull { it.id == id }
             if (job == null) {
-                // Gone after it was listed (a queued pull cancelled from the tray drops out): nothing to wait for.
-                if (id in wait.seen && id !in wait.done) return endShareWait()
+                if (missingEnds) return endShareWait()
                 continue
             }
-            wait.seen.add(id)
             when (job.state) {
                 JobState.Done -> {
                     val file = job.hostResult ?: return endShareWait()
@@ -360,7 +363,7 @@ class FilesBrowser(
     internal val backgroundScope: CoroutineScope get() = scope
 
     /** Reads the queue's jobs as they are now (the tray's [transferJobs] is a snapshot that may lag); null without adb. */
-    internal val queueJobsNow: (() -> List<TransferJob>)? = transfers.queue?.let { q -> { q.jobs.value } }
+    internal var queueJobsNow: (() -> List<TransferJob>)? = transfers.queue?.let { q -> { q.jobs.value } }
 
     /** The queue's jobs as they change, from any thread; null without adb. */
     internal val queueJobUpdates: Flow<List<TransferJob>>? = transfers.queue?.jobs

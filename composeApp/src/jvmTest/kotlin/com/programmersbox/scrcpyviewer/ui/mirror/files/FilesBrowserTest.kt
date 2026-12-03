@@ -828,7 +828,9 @@ class FilesBrowserTest {
         val share = Paths.get("/cache/SER/share")
         val paths = listOf("a", "b", "c").zip(listOf("notes.txt", "a.jpg", "app.apk")).map { (dir, n) -> share.resolve(dir).resolve(n) }
         // Finish out of order: the last one first.
-        jobs.value = listOf(shareJob(3, "app.apk", JobState.Done, paths[2]), shareJob(1, "notes.txt", JobState.Running))
+        jobs.value = listOf(
+            shareJob(3, "app.apk", JobState.Done, paths[2]), shareJob(2, "a.jpg", JobState.Queued), shareJob(1, "notes.txt", JobState.Running),
+        )
         runCurrent()
         assertTrue(ready.isEmpty(), "waits for every pull")
         jobs.value = listOf(
@@ -876,6 +878,22 @@ class FilesBrowserTest {
         runCurrent()
         assertFalse(b.sharePulling, "Share is available again")
         jobs.value = listOf(shareJob(1, "notes.txt", JobState.Done, Paths.get("/cache/x/notes.txt")))
+        runCurrent()
+        assertEquals(0, ready)
+    }
+
+    @Test
+    fun aShareJobGoneBeforeTheFirstCheckEndsTheWait() = runTest {
+        val b = browser()
+        // The queue no longer has the job enqueue just returned (cancelled or cleared in between).
+        b.queueJobsNow = { listOf(shareJob(1, "notes.txt", JobState.Running)) }
+        var ready = 0
+        b.pullForShare(listOf("notes.txt", "a.jpg")) { ready++ }
+        assertFalse(b.sharePulling, "Share is available again")
+        jobs.value = listOf(
+            shareJob(1, "notes.txt", JobState.Done, Paths.get("/cache/x/notes.txt")),
+            shareJob(2, "a.jpg", JobState.Done, Paths.get("/cache/x/a.jpg")),
+        )
         runCurrent()
         assertEquals(0, ready)
     }

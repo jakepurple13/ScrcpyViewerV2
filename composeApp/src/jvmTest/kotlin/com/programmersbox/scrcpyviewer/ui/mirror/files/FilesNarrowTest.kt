@@ -403,7 +403,6 @@ class FilesNarrowTest {
 
     @Test
     fun `at every width the bar keeps Share inside and the count at 40 px or more`() = onEdt {
-        val measured = mutableListOf<String>()
         for (width in listOf(280, 344, 360, 380, 400, 520, 700, 1000)) {
             val b = browser()
             val d = barScene(b, width, OpenPlatform.Mac)
@@ -411,12 +410,38 @@ class FilesNarrowTest {
             d.frames(40)
             val share = d.nodes().first { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Share") == true || it.text() == "Share" }
             val count = d.text("1 selected").boundsInRoot.width
-            measured += "$width: count ${count}px, share ${share.boundsInRoot}"
             assertTrue(share.boundsInRoot.shownWithin(width), "Share inside at $width")
             assertTrue(d.text("Pull").boundsInRoot.shownWithin(width), "Pull inside at $width")
             assertTrue(count >= 40f, "count at $width: $count")
         }
-        println(measured.joinToString("\n"))
+    }
+
+    @Test
+    fun `a pending share pull ends when the tab leaves composition`() = onEdt {
+        files.dirs["/sdcard/Download"] = Listing.Entries(listOf(DeviceEntry("a.png", false, 10, PHOTO_TIME)))
+        val jobs = MutableStateFlow<List<TransferJob>>(emptyList())
+        val b = browser(enqueue = { reqs -> reqs.indices.map { it + 1L } }, jobs = jobs)
+        val sharer = RecordingSharer()
+        val shown = mutableStateOf(true)
+        val d = SceneDriver(ImageComposeScene(440, 640, Density(1f)) {
+            CompositionLocalProvider(LocalReduceMotion provides true, LocalSharer provides sharer) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    if (shown.value) Surface { FilesTab(b, zone = ZoneOffset.UTC, locale = Locale.US, motion = false, isMac = true) }
+                }
+            }
+        }).also { it.frames(30) }
+        b.click("a.png")
+        d.frames(40)
+        d.click(d.text("Share").clickable())
+        assertTrue(b.sharePulling, "the pull is pending")
+        shown.value = false
+        d.frames(10)
+        assertFalse(b.sharePulling, "leaving the tab ended the wait")
+        jobs.value = listOf(
+            TransferJob(1, TransferRequest(Paths.get(""), TransferKind.Pull, "/sdcard/Download", "a.png", sharesAfter = true), JobState.Done, 0, null, null, Paths.get("/cache/SER/share/x/a.png")),
+        )
+        d.frames(10)
+        assertTrue(sharer.requests.isEmpty(), "nothing is shared")
     }
 
     @Test
