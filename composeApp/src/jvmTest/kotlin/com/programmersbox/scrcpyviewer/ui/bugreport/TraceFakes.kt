@@ -36,8 +36,12 @@ class FakeTraceTool(
     var cancelDone: CompletableDeferred<Unit>? = null
     var downloadGate: CompletableDeferred<Unit>? = null
 
+    /** A cancel still cleaning up; like the real tool, a download asked for meanwhile waits for it, then starts anew. */
+    @Volatile private var stopping: kotlinx.coroutines.Job? = null
+
     override suspend fun download() {
         downloadGate?.await()
+        stopping?.join()
         downloads++
         val total = build?.bytes ?: 0
         if (state.value !is ToolState.Downloading && state.value != ToolState.Verifying) state.value = ToolState.Downloading(0, total, 0)
@@ -47,7 +51,7 @@ class FakeTraceTool(
     override fun cancel() {
         cancels++
         val done = cancelDone ?: return run { state.value = ToolState.NotDownloaded }
-        CoroutineScope(Dispatchers.Default).launch {
+        stopping = CoroutineScope(Dispatchers.Default).launch {
             done.await()
             state.value = ToolState.NotDownloaded
         }
