@@ -1,7 +1,10 @@
 package com.programmersbox.scrcpyviewer.agent
 
 import com.programmersbox.scrcpyviewer.agent.tools.PhoneDeps
+import com.programmersbox.scrcpyviewer.agent.tools.actionTools
+import com.programmersbox.scrcpyviewer.agent.tools.appTools
 import com.programmersbox.scrcpyviewer.agent.tools.bugReportTools
+import com.programmersbox.scrcpyviewer.agent.tools.deviceTools
 import com.programmersbox.scrcpyviewer.agent.tools.logTools
 import com.programmersbox.scrcpyviewer.agent.tools.screenTools
 import com.programmersbox.scrcpyviewer.agent.tools.resolvePhoneSerial
@@ -88,6 +91,9 @@ class AgentToolsImpl(
         logTools(reg)
         bugReportTools(reg)
         screenTools(reg)
+        appTools(reg)
+        deviceTools(reg)
+        actionTools(reg)
         reg.controlTools()
         reg.clearAndSaveTools()
     }
@@ -633,6 +639,10 @@ class AgentToolsImpl(
             "bugreport_status" to "checked a bug report",
             "bugreport_summary" to "read a bug report",
             "ui_tree" to "read the screen layout",
+            "list_apps" to "listed apps",
+            "app_info" to "read an app",
+            "device_state" to "read device state",
+            "list_actions" to "listed quick actions",
         )
 
         /** The last line of a tool's description: the switch that governs it. */
@@ -650,6 +660,7 @@ class AgentToolsImpl(
             "logcat_query", "logcat_wait_for",
             "bugreport_start", "bugreport_status", "bugreport_summary",
             "ui_tree",
+            "list_apps", "app_info", "device_state", "list_actions",
         )
 
         const val SETTLE_MS = 5_000L
@@ -693,7 +704,7 @@ class AgentToolsImpl(
             max?.let { put("maximum", it) }
         }
 
-        private fun bool(description: String) = buildJsonObject {
+        internal fun bool(description: String) = buildJsonObject {
             put("type", "boolean")
             put("description", description)
         }

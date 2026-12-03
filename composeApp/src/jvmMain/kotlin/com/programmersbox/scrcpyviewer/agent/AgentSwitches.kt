@@ -16,6 +16,9 @@ enum class AgentGroup(val title: String, val tab: AgentTab) {
     Logs("Logs and bug reports", AgentTab.Phone),
     Capture("Network capture", AgentTab.Network),
     Screen("Screen", AgentTab.Phone),
+    Apps("Apps", AgentTab.Phone),
+    Device("Device", AgentTab.Phone),
+    QuickActions("Quick actions", AgentTab.Phone),
 }
 
 /** One on/off switch for something an agent may do. [id] is the key stored in settings. */
@@ -35,6 +38,9 @@ enum class AgentSwitch(
     LogcatRead("logcat_read", "Read logcat", "Search the phone's log and wait for a line. Logs can hold tokens.", SwitchKind.Reads, AgentGroup.Logs, true),
     BugReports("bug_reports", "Bug reports", "Take a bug report and read its summary", SwitchKind.Reads, AgentGroup.Logs, true),
     ScreenLayout("ui_tree", "Screen layout", "Read the text, buttons and layout on screen", SwitchKind.Reads, AgentGroup.Screen, true),
+    AppsList("apps_list", "List apps", "See installed apps, versions and permissions", SwitchKind.Reads, AgentGroup.Apps, true),
+    DeviceState("device_state", "Read device state", "Battery, network, language, display and animation settings", SwitchKind.Reads, AgentGroup.Device, true),
+    ActionsList("actions_list", "See your quick actions", "List the quick actions you've made", SwitchKind.Reads, AgentGroup.QuickActions, true),
 }
 
 /** Whether changes ask the user first or go through. */
