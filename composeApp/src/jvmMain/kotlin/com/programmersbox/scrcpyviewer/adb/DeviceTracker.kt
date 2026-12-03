@@ -11,10 +11,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 
@@ -39,14 +36,23 @@ class DeviceTracker(
     /** Linked remote devices by adb serial (`127.0.0.1:<port>`), attached to their entries as [Device.remote]. */
     private val remotes: StateFlow<Map<String, RemoteInfo>> = MutableStateFlow(emptyMap()),
 ) {
-    private val _devices = MutableStateFlow<List<Device>>(emptyList())
+    /** adb's list with info attached, before [remotes]; [devices] is set from it at the same moment. */
+    private var tracked: List<Device> = emptyList()
+    private val _devices = MutableStateFlow(withRemotes(emptyList(), remotes.value))
 
     /**
      * adb's devices with their info and [Device.remote] attached, then a placeholder (offline, `not reachable`) for
      * each linked remote device adb doesn't list, so a linked phone keeps its row while its link is down.
      */
-    val devices: StateFlow<List<Device>> = combine(_devices, remotes, ::withRemotes)
-        .stateIn(scope, SharingStarted.Eagerly, withRemotes(emptyList(), remotes.value))
+    val devices: StateFlow<List<Device>> = _devices.asStateFlow()
+
+    /** Sets adb's list and publishes it with [remotes] in the same step, so readers never see a stale mix. */
+    private fun publish(list: List<Device> = tracked) = synchronized(publishLock) {
+        tracked = list
+        _devices.value = withRemotes(list, remotes.value)
+    }
+
+    private val publishLock = Any()
 
     private val _connected = MutableStateFlow(false)
     val connected: StateFlow<Boolean> = _connected.asStateFlow()
@@ -63,6 +69,7 @@ class DeviceTracker(
 
     init {
         job = scope.launch { run() }
+        scope.launch { remotes.collect { publish() } }
     }
 
     /** Drops the current connection and device list, then starts tracking again (e.g. after the adb path changed). */
@@ -110,7 +117,7 @@ class DeviceTracker(
             raw = emptyList()
             infoCache.clear()
             inFlight.clear()
-            _devices.value = emptyList()
+            publish(emptyList())
         }
         _connected.value = false
     }
@@ -120,7 +127,7 @@ class DeviceTracker(
         for (d in list) telemetry.rememberSerial(d.serial)
         val toFetch = synchronized(lock) {
             raw = list
-            _devices.value = merged()
+            publish(merged())
             list.filter { it.state == DeviceState.Device }
                 .map { Key(it.serial, it.transportId) }
                 .filter { it !in infoCache && inFlight.add(it) }
@@ -158,7 +165,7 @@ class DeviceTracker(
             if (!inFlight.remove(key)) return
             if (info == null) return
             infoCache[key] = info
-            _devices.value = merged()
+            publish(merged())
             val device = raw.firstOrNull { Key(it.serial, it.transportId) == key } ?: return
             // A version without a leading number (a preview's codename) is rare: no event rather than a made-up one.
             val major = info.androidVersion.substringBefore('.').toIntOrNull() ?: return
