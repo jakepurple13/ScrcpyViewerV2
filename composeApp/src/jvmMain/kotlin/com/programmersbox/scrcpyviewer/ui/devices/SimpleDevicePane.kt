@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.devices
 
+import com.programmersbox.scrcpyviewer.adb.isWifi
 import com.programmersbox.scrcpyviewer.ui.mirror.mirrorOrigin
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -203,15 +204,17 @@ internal fun SimpleDevicePane(
  */
 internal data class WifiButtonState(val label: String, val enabled: Boolean, val hint: String?, val disconnect: String? = null)
 
-internal fun wifiButtonState(device: Device, state: DevicesUiState): WifiButtonState {
+/** The Wi-Fi button for [device]; null for a remote link, which is already off the cable. */
+internal fun wifiButtonState(device: Device, state: DevicesUiState): WifiButtonState? {
     val switching = device.serial in state.switching
     val link = linkOf(device.serial, state.devices)
     return when {
+        device.remote != null -> null
         !device.isTcp && link?.wifi != null -> WifiButtonState(
             "Disconnect Wi-Fi", enabled = true, hint = "Unplug the cable and this device stays connected over Wi-Fi.",
             disconnect = link.wifi.serial,
         )
-        device.isTcp || isOnWifi(device, state.devices) ->
+        device.isWifi || isOnWifi(device, state.devices) ->
             WifiButtonState("Connected over Wi-Fi", enabled = false, hint = "This device is already on Wi-Fi.")
         switching -> WifiButtonState("Connecting over Wi-Fi…", enabled = false, hint = null)
         device.state != DeviceState.Device -> WifiButtonState("Connect over Wi-Fi", enabled = false, hint = null)
@@ -259,6 +262,7 @@ private fun DeviceHeader(device: Device, link: LinkedDevice?, avdName: String?, 
                 val connection = when {
                     emulator -> "Emulator"
                     link?.both == true -> "USB + Wi-Fi"
+                    device.remote != null -> "Remote"
                     device.isTcp -> "Wi-Fi"
                     else -> "USB"
                 }

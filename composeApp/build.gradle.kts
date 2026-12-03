@@ -160,6 +160,7 @@ kotlin {
             implementation(libs.qrose)
             implementation(libs.bouncycastle.bcpkix)
             implementation(project(":capture-protocol"))
+            implementation(project(":remote-protocol"))
             implementation(project.dependencies.platform(libs.koin.bom))
             implementation(libs.koin.core)
             implementation(libs.koin.annotations)
@@ -194,6 +195,7 @@ kotlin {
         }
         jvmTest.dependencies {
             implementation(libs.kotlin.test)
+            implementation(project.dependencies.testFixtures(project(":remote-protocol")))
             implementation(libs.kotlinx.coroutines.test)
             implementation(libs.ktor.client.mock)
             implementation(libs.mcp.kotlin.sdk.client)

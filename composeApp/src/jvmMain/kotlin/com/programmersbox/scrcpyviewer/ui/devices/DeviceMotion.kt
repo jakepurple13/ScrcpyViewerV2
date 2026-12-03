@@ -269,6 +269,7 @@ internal fun chipStatus(device: Device, switching: Boolean): ChipStatus {
     }
     return when {
         switching -> ChipStatus("Connecting over Wi-Fi…", wifi = false, tone = ChipTone.Pending)
+        device.remote != null -> ChipStatus("Remote", wifi = false, tone = tone)
         device.isTcp -> ChipStatus(wifiHost(device.serial)?.let { "Wi-Fi · $it" } ?: "Wi-Fi", wifi = true, tone = tone)
         else -> ChipStatus("USB", wifi = false, tone = tone)
     }

@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.devices
 
+import com.programmersbox.scrcpyviewer.adb.isWifi
 import com.programmersbox.scrcpyviewer.adb.Device
 import com.programmersbox.scrcpyviewer.adb.AdbOutcome
 import com.programmersbox.scrcpyviewer.adb.DeviceState
@@ -333,7 +334,7 @@ class DevicesViewModel(
             mirrors = openMirrors.serials()
                 .map { serial -> devices.firstOrNull { it.serial == serial }?.let(::deviceTitle) ?: serial }
                 .sorted(),
-            wifiDevices = devices.filter { it.isTcp }.map(::deviceTitle),
+            wifiDevices = devices.filter { it.isWifi }.map(::deviceTitle),
         )
     }
 
@@ -406,7 +407,7 @@ class DevicesViewModel(
 
 /** True when [device] is a USB device that also has a Wi-Fi connection in [devices]. */
 fun isOnWifi(device: Device, devices: List<Device>): Boolean =
-    !device.isTcp && linkOf(device.serial, devices)?.both == true
+    !device.isTcp && device.remote == null && linkOf(device.serial, devices)?.both == true
 
 /**
  * "2 ready · 1 needs attention", with the second part left out when every device is ready. A phone on USB and Wi-Fi

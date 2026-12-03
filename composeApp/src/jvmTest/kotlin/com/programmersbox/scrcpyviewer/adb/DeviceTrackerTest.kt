@@ -193,4 +193,32 @@ class DeviceTrackerTest {
         assertTrue(tracker.connected.value)
         assertEquals(0, client.startServerCalls.get(), "restart is not a failure reconnect")
     }
+
+    @Test
+    fun trackerAttachesRemoteInfo(): Unit = runBlocking {
+        serve({ s -> send(s, "OKAY" + frame("127.0.0.1:41000 device product:shiba model:Pixel_8 device:shiba transport_id:9")); Thread.sleep(2000) })
+        val info = remoteInfo("3A28")
+        val remotes = kotlinx.coroutines.flow.MutableStateFlow(mapOf("127.0.0.1:41000" to info))
+        val tracker = DeviceTracker(FakeClient(server.localPort), scope, remotes = remotes)
+        val d = withTimeout(5000) { tracker.devices.first { it.isNotEmpty() } }.single()
+        assertEquals(info, d.remote)
+        assertEquals("remote:3A28", d.optionsKey())
+    }
+
+    @Test
+    fun trackerListsUnreachableRemote(): Unit = runBlocking {
+        serve({ s -> send(s, "OKAY" + frame(one)); Thread.sleep(2000) })
+        val info = remoteInfo("ZZ99", reachable = false, lastSeen = 1_000)
+        val remotes = kotlinx.coroutines.flow.MutableStateFlow(mapOf("127.0.0.1:41001" to info))
+        val tracker = DeviceTracker(FakeClient(server.localPort), scope, remotes = remotes)
+        val list = withTimeout(5000) { tracker.devices.first { it.size == 2 } }
+        val placeholder = list.single { it.serial == "127.0.0.1:41001" }
+        assertEquals(DeviceState.Offline, placeholder.state)
+        assertEquals("not reachable", placeholder.rawState)
+        assertEquals(false, placeholder.remote?.reachable)
+        assertTrue(placeholder.isTcp)
+        // Removing the record removes the placeholder.
+        remotes.value = emptyMap()
+        withTimeout(5000) { tracker.devices.first { it.size == 1 } }
+    }
 }

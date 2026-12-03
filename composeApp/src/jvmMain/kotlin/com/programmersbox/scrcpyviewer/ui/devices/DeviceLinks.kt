@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.devices
 
+import com.programmersbox.scrcpyviewer.adb.isWifi
 import com.programmersbox.scrcpyviewer.adb.Device
 import com.programmersbox.scrcpyviewer.adb.DeviceState
 import com.programmersbox.scrcpyviewer.adb.optionsKey
@@ -43,7 +44,7 @@ internal fun linkDevices(devices: List<Device>): List<LinkedDevice> {
     val pairs = HashMap<String, Pair<Device, Device>>() // by USB serial: the USB entry and its Wi-Fi partner
     val partnered = HashSet<String>() // Wi-Fi serials already joined to a USB entry
     devices.filter { !it.isTcp && !isEmulatorSerial(it.serial) }.forEach { usb ->
-        val wifi = devices.firstOrNull { it.isTcp && it.serial !in partnered && it.optionsKey() == usb.optionsKey() }
+        val wifi = devices.firstOrNull { it.isWifi && it.serial !in partnered && it.optionsKey() == usb.optionsKey() }
         if (wifi != null) {
             partnered += wifi.serial
             pairs[usb.serial] = usb to wifi

@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.devices
 
+import com.programmersbox.scrcpyviewer.adb.isWifi
 import com.programmersbox.scrcpyviewer.ui.mirror.mirrorOrigin
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.animateBounds
@@ -623,13 +624,13 @@ internal fun DeviceMenu(link: LinkedDevice, state: DevicesUiState, actions: RowA
         leadingIcon = { Icon(Icons.Filled.PlayArrow, contentDescription = null, Modifier.size(18.dp)) },
         trailingIcon = { Text("double-click", style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace) },
     )
-    if (device.isTcp) {
+    if (device.isWifi) {
         DropdownMenuItem(
             text = { Text("Disconnect") },
             onClick = { onDismiss(); actions.onDisconnect(device.serial) },
             leadingIcon = { Icon(Icons.Filled.LinkOff, contentDescription = null, Modifier.size(18.dp)) },
         )
-    } else if (!isEmulatorSerial(device.serial)) {
+    } else if (!device.isTcp && !isEmulatorSerial(device.serial)) {
         // An emulator is reached over its own adb port: it has no Wi-Fi to switch to.
         val switching = device.serial in state.switching
         val onWifi = isOnWifi(device, state.devices)
@@ -1053,7 +1054,7 @@ private fun Footer(
             add(BarSpacer)
             // An emulator has no Wi-Fi to switch to: no button.
             state.devices.firstOrNull { it.serial == state.selectedSerial && !isEmulatorSerial(it.serial) }?.let { device ->
-                val wifi = wifiButtonState(device, state)
+                val wifi = wifiButtonState(device, state) ?: return@let
                 val connect = { wifi.disconnect?.let(onDisconnect) ?: onConnectWifi(device.serial) }
                 add(BarItem("wifi", priority = 1, menuLabel = wifi.label, onMenuClick = connect.takeIf { wifi.enabled }) {
                     OutlinedButton(

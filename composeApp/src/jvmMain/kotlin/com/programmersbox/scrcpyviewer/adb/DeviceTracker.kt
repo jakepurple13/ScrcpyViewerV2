@@ -11,7 +11,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 
@@ -33,9 +36,17 @@ class DeviceTracker(
     /** Longest delay between info attempts; a device that never answers is asked this often while it is listed. */
     private val maxInfoRetryMs: Long = 30_000,
     private val telemetry: Telemetry = Telemetry.Noop,
+    /** Linked remote devices by adb serial (`127.0.0.1:<port>`), attached to their entries as [Device.remote]. */
+    private val remotes: StateFlow<Map<String, RemoteInfo>> = MutableStateFlow(emptyMap()),
 ) {
     private val _devices = MutableStateFlow<List<Device>>(emptyList())
-    val devices: StateFlow<List<Device>> = _devices.asStateFlow()
+
+    /**
+     * adb's devices with their info and [Device.remote] attached, then a placeholder (offline, `not reachable`) for
+     * each linked remote device adb doesn't list, so a linked phone keeps its row while its link is down.
+     */
+    val devices: StateFlow<List<Device>> = combine(_devices, remotes, ::withRemotes)
+        .stateIn(scope, SharingStarted.Eagerly, withRemotes(emptyList(), remotes.value))
 
     private val _connected = MutableStateFlow(false)
     val connected: StateFlow<Boolean> = _connected.asStateFlow()
@@ -152,12 +163,21 @@ class DeviceTracker(
             // A version without a leading number (a preview's codename) is rare: no event rather than a made-up one.
             val major = info.androidVersion.substringBefore('.').toIntOrNull() ?: return
             TelemetryEvent.DeviceConnected(
-                connection = connectionOf(device.serial, device.isTcp),
+                connection = connectionOf(device.serial, device.isTcp, remote = remotes.value.containsKey(device.serial)),
                 androidMajor = major,
                 devicesConnected = raw.count { it.state == DeviceState.Device },
             )
         }
         telemetry.track(connected)
+    }
+
+    private fun withRemotes(devices: List<Device>, remotes: Map<String, RemoteInfo>): List<Device> {
+        if (remotes.isEmpty()) return devices
+        val listed = devices.mapTo(HashSet()) { it.serial }
+        return devices.map { d -> remotes[d.serial]?.let { d.copy(remote = it) } ?: d } +
+            remotes.filterKeys { it !in listed }.map { (serial, info) ->
+                Device(serial, DeviceState.Offline, "not reachable", info.name, null, null, isTcp = true, remote = info)
+            }
     }
 
     private fun merged(): List<Device> = raw.map { d -> infoCache[Key(d.serial, d.transportId)]?.let { d.copy(info = it) } ?: d }
