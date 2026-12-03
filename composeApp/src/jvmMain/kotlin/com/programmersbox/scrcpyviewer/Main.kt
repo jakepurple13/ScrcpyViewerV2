@@ -65,6 +65,7 @@ import com.programmersbox.scrcpyviewer.update.UpdateManager
 import com.programmersbox.scrcpyviewer.update.UpdateState
 import kotlinx.coroutines.flow.first
 import com.programmersbox.scrcpyviewer.files.DragCache
+import com.programmersbox.scrcpyviewer.ui.common.ShareFiles
 import kotlin.concurrent.thread
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.mutableStateOf
@@ -136,6 +137,8 @@ fun main() {
     CrashCapture.install(crashTelemetry::get)
     // Files a crashed or killed run left in the Files tab's cache (drags, opened files, APKs being installed).
     thread(name = "drag-cache-sweep", isDaemon = true) { DragCache().sweep() }
+    // Files handed to the share sheet in an earlier run.
+    thread(name = "share-cache-sweep", isDaemon = true) { ShareFiles.clearStale() }
     val koin = startAppKoin()
     koin.get<ActionInbox>().start(koin.get<AppScope>())
     // The AI agent server: listens while Settings › AI has it on (off by default), restarts when its settings change.

@@ -48,6 +48,7 @@ koin-compose = { module = "io.insert-koin:koin-compose" }
 koin-compose-viewmodel = { module = "io.insert-koin:koin-compose-viewmodel" }
 nucleus-updater = { module = "dev.nucleusframework:nucleus.updater-runtime", version.ref = "nucleus" }
 nucleus-application = { module = "dev.nucleusframework:nucleus.nucleus-application", version.ref = "nucleus" }
+nucleus-share = { module = "dev.nucleusframework:nucleus.share", version.ref = "nucleus" }
 # The window backend: Tao (no AWT toolkit, windows or event loop). Ship exactly one backend module (-jbr, -jni or -tao).
 # Compose's `compose.material3` alias stops at 1.9.0; Nucleus 3 pulls 1.13.0 at runtime, so compile against it too.
 compose-material3 = { module = "org.jetbrains.compose.material3:material3", version.ref = "compose-multiplatform" }
