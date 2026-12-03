@@ -62,6 +62,8 @@ internal fun MirrorSplitButton(
     modifier: Modifier = Modifier,
     height: Dp? = null,
     fill: Boolean = false,
+    /** The arrow's content description. */
+    arrowDescription: String = "Choose how to mirror",
     content: @Composable RowScope.() -> Unit,
 ) {
     val end by animateFloatAsState(if (both) SPLIT_INNER_CORNER else 50f, if (motion) layoutSpring() else snap(), label = "mirror corner")
@@ -94,7 +96,7 @@ internal fun MirrorSplitButton(
                 contentPadding = PaddingValues(horizontal = 10.dp),
                 modifier = Modifier.padding(start = 2.dp).then(if (height != null) Modifier.fillMaxHeight() else Modifier),
             ) {
-                Icon(Icons.Filled.ArrowDropDown, contentDescription = "Choose how to mirror", Modifier.size(24.dp))
+                Icon(Icons.Filled.ArrowDropDown, contentDescription = arrowDescription, Modifier.size(24.dp))
             }
         }
     }

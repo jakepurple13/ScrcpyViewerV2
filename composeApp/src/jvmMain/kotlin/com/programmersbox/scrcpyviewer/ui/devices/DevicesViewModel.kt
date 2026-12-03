@@ -1,5 +1,8 @@
 package com.programmersbox.scrcpyviewer.ui.devices
 
+import com.programmersbox.scrcpyviewer.capture.CompanionEdition
+import com.programmersbox.scrcpyviewer.remote.setupKey
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import com.programmersbox.scrcpyviewer.remote.RemoteDevices
 import com.programmersbox.scrcpyviewer.remote.SetupProgress
 import com.programmersbox.scrcpyviewer.adb.isWifi
@@ -127,6 +130,8 @@ class DevicesViewModel(
     private val telemetry: Telemetry,
     /** Remote access: which phones are linked, and the right-click Set up and Turn off actions. */
     private val remote: RemoteDevices,
+    /** The Simple view's companion card: what each device has installed, and installing it. */
+    private val companions: CompanionCards,
     scope: CoroutineScope = defaultViewModelScope(),
 ) : ViewModel(scope) {
     /** Linked phones by hardware serial: true while remote access is on for them. */
@@ -300,6 +305,41 @@ class DevicesViewModel(
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return
         options.saveAsNewPreset(selectedOptionsKey.value ?: return, trimmed)
+    }
+
+    /** The Simple view's companion card for the selected device; null hides it. */
+    val companionCard: StateFlow<CompanionCardState?> = combine(
+        state, companions.infos, companions.installing, remote.progress, remote.linked,
+    ) { s, infos, installing, progress, linked ->
+        companionCard(s.devices.firstOrNull { it.serial == s.selectedSerial }, s.devices, infos, installing, progress, linked)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    init {
+        // Reads a device's companion when it is selected, and again once its info (the key) has loaded.
+        viewModelScope.launch {
+            state.map { s -> s.devices.firstOrNull { it.serial == s.selectedSerial && it.state == DeviceState.Device } }
+                .distinctUntilChangedBy { it?.let { d -> d.serial to d.setupKey() } }
+                .collect { it?.let { d -> companions.load(d) } }
+        }
+    }
+
+    private fun selectedDevice(): Device? = state.value.devices.firstOrNull { it.serial == state.value.selectedSerial }
+
+    /** Installs [edition] of the companion on the selected device (the card's split button). */
+    fun installCompanion(edition: CompanionEdition) {
+        val device = selectedDevice() ?: return
+        viewModelScope.launch { _notices.emit(WifiNotice(companions.install(device, edition))) }
+    }
+
+    /** Runs setup again on the selected device: Try again, and Turn on remote access (no new link is needed). */
+    fun setUpSelected() {
+        selectedDevice()?.let { setUpRemote(it.serial) }
+    }
+
+    /** Turns remote access off for the selected device's phone (the card). */
+    fun turnOffSelected() {
+        val device = selectedDevice() ?: return
+        linkOf(device.serial, state.value.devices)?.let(::turnOffRemote)
     }
 
     /** Requests a mirror window for the selected device. Does nothing unless [DevicesUiState.canMirror]. */

@@ -69,6 +69,7 @@ class DevicesNarrowTest {
     )
 
     private var state by mutableStateOf(base)
+    private var companion by mutableStateOf<CompanionCardState?>(null)
     private var width by mutableIntStateOf(1000)
     private lateinit var panes: ListDetailPanes
 
@@ -89,6 +90,7 @@ class DevicesNarrowTest {
                             DevicesContent(
                                 state, onSelect = { serial -> state = state.copy(selectedSerial = serial) }, onOpen = {}, onQuery = {}, onGroup = {}, onToggle = { _, _ -> }, onValue = { _, _ -> },
                                 onSave = {}, onSaveAsNew = {}, onMirror = {}, panes = panes, motion = true,
+                                companion = companion,
                             )
                         }
                     }
@@ -203,6 +205,50 @@ class DevicesNarrowTest {
             }
         }
     }
+
+    /** The card fits in each state that has a button, and its button is inside the window. */
+    private fun companionCardFits(w: Int) {
+        val phone = CompanionInfo(
+            com.programmersbox.scrcpyviewer.capture.CompanionEdition.PhoneTablet, KindWord.Phone,
+            com.programmersbox.scrcpyviewer.capture.CompanionEdition.PhoneTablet, com.programmersbox.scrcpyviewer.capture.CompanionStatus.Current,
+        )
+        val failed = com.programmersbox.scrcpyviewer.remote.SetupProgress.Failed(
+            com.programmersbox.scrcpyviewer.remote.SetupStep.Linking, "The companion app didn't answer. Open it once on the phone, then try again.",
+        )
+        val cases = listOf(
+            CompanionCardState.NotInstalled(com.programmersbox.scrcpyviewer.capture.CompanionEdition.Wear, KindWord.Watch) to "Install companion app (Wear OS)",
+            CompanionCardState.Installed(phone, RemoteRow.Available) to "Set up remote access",
+            CompanionCardState.Installed(phone, RemoteRow.SettingUp(failed)) to "Try again",
+            CompanionCardState.Installed(phone, RemoteRow.On(unplugged = true)) to "Turn off remote access",
+        )
+        try {
+            for ((card, button) in cases) {
+                companion = card
+                scene(w, base.copy(advanced = false), windowWidth = w) {
+                    // Unclipped bounds: a button below the 700 px scene's fold is clipped to nothing by boundsInRoot.
+                    val placed = nodes().filter { button in it.texts() }.any { n ->
+                        n.size.width > 0 && n.positionInRoot.x >= -0.5f && n.positionInRoot.x + n.size.width <= w + 0.5f
+                    }
+                    assertTrue(placed, "$w dp ${card::class.simpleName}: $button inside")
+                    assertNoSqueezedText("$w dp ${card::class.simpleName}")
+                }
+            }
+        } finally {
+            companion = null
+        }
+    }
+
+    @Test
+    fun companionCardFitsAt360() = companionCardFits(360)
+
+    @Test
+    fun companionCardFitsAt520() = companionCardFits(520)
+
+    @Test
+    fun companionCardFitsAt700() = companionCardFits(700)
+
+    @Test
+    fun companionCardFitsAt1000() = companionCardFits(1000)
 
     @Test
     fun remoteRowsFitAt360() = remoteRowsFit(360)

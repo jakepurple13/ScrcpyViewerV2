@@ -122,6 +122,9 @@ internal fun SimpleDevicePane(
     canMirror: (String) -> Boolean = { true },
     /** A link's preset label, by serial: the split button's menu names a remote link's. */
     linkPreset: (String) -> String? = { null },
+    /** The Scrcpy Vwr Companion card's state; null shows no card. */
+    companion: CompanionCardState? = null,
+    companionActions: CompanionActions = CompanionActions(),
 ) {
     val device = state.devices.firstOrNull { it.serial == state.selectedSerial } ?: return
     Column(modifier.fillMaxSize()) {
@@ -195,6 +198,18 @@ internal fun SimpleDevicePane(
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
+                }
+                if (companion != null) {
+                    CompanionCard(
+                        companion,
+                        onInstall = companionActions.onInstall,
+                        onSetUp = companionActions.onSetUp,
+                        onRetry = companionActions.onSetUp,
+                        onTurnOff = companionActions.onTurnOff,
+                        onTurnOn = companionActions.onSetUp,
+                        motion = titleMotion,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
                 AdvancedLink(onAdvanced, motion)
             }

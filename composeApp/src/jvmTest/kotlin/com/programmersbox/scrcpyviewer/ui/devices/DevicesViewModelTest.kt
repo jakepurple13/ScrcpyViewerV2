@@ -64,10 +64,11 @@ class DevicesViewModelTest {
         options: DeviceOptionsStore = this.options,
         wireless: WirelessAdb = this.wireless,
         remote: com.programmersbox.scrcpyviewer.remote.RemoteDevices = com.programmersbox.scrcpyviewer.remote.RemoteDevices.None,
+        companions: CompanionCards = CompanionCards.None,
     ) =
         DevicesViewModel(
             DeviceSelection(devices, connected, scope), options, presets, MirrorRequests(mirrorRequests), wireless,
-            OpenMirrors { openMirrors }, settings, telemetry, remote, scope,
+            OpenMirrors { openMirrors }, settings, telemetry, remote, companions, scope,
         )
 
     /** Remote access that records starts and lets the test drive progress. */
@@ -572,5 +573,32 @@ class DevicesViewModelTest {
         fake.progress.value = mapOf("R1" to com.programmersbox.scrcpyviewer.remote.SetupProgress.Running(step, false))
         fake.progress.value = mapOf("R1" to com.programmersbox.scrcpyviewer.remote.SetupProgress.Failed(step, "The companion app didn't answer."))
         assertEquals(listOf("The companion app didn't answer."), seen.map { it.text })
+    }
+
+    @Test
+    fun progressSurvivesSelectionChange() {
+        val fake = FakeRemote()
+        val other = device("R2", info = DeviceInfo("Pixel 7", "15", 35, "R2"))
+        val r1 = device("R1", info = DeviceInfo("Pixel 8", "15", 35, "R1"))
+        devices.value = listOf(r1, other)
+        val companions = object : CompanionCards by CompanionCards.None {
+            override val infos = MutableStateFlow(
+                listOf("R1", "R2").associateWith {
+                    CompanionInfo(
+                        com.programmersbox.scrcpyviewer.capture.CompanionEdition.PhoneTablet, KindWord.Phone,
+                        com.programmersbox.scrcpyviewer.capture.CompanionEdition.PhoneTablet,
+                        com.programmersbox.scrcpyviewer.capture.CompanionStatus.Current,
+                    )
+                },
+            )
+        }
+        val vm = vm(remote = fake, companions = companions)
+        vm.select("R1")
+        val running = com.programmersbox.scrcpyviewer.remote.SetupProgress.Running(com.programmersbox.scrcpyviewer.remote.SetupStep.Linking, false)
+        fake.progress.value = mapOf("R1" to running)
+        vm.select("R2")
+        assertEquals(RemoteRow.Available, (vm.companionCard.value as CompanionCardState.Installed).remote)
+        vm.select("R1")
+        assertEquals(RemoteRow.SettingUp(running), (vm.companionCard.value as CompanionCardState.Installed).remote)
     }
 }
