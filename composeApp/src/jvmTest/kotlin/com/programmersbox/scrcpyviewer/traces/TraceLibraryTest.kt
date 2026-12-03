@@ -20,6 +20,8 @@ import java.nio.file.attribute.FileTime
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.createDirectories
 import kotlin.io.path.createTempDirectory
@@ -289,38 +291,84 @@ class TraceLibraryTest {
         assertEquals(listOf("Named", "b.pftrace", "t.pftrace"), after.map { it.name })
     }
 
+    /** A 4-thread io pool whose idleness (nothing running or queued) is observable. */
+    private class Pool {
+        val executor = Executors.newFixedThreadPool(4) as ThreadPoolExecutor
+        val dispatcher = executor.asCoroutineDispatcher()
+        val idle get() = executor.activeCount == 0 && executor.queue.isEmpty()
+    }
+
+    /** Library on [pool] whose local scan blocks on [gate] in its first call only. */
+    private fun heldLibrary(pool: Pool, poolScope: CoroutineScope, gate: CountDownLatch, held: CountDownLatch): TraceLibrary {
+        val calls = AtomicInteger()
+        return TraceLibrary(
+            TracesDir(tracesDir), BugReportSaveDir(reportsDir), BugReportCacheDir(cacheDir), recent, settings, poolScope, trash,
+            pool.dispatcher,
+            afterLocalRead = {
+                if (calls.incrementAndGet() == 1) {
+                    held.countDown()
+                    check(gate.await(10, TimeUnit.SECONDS))
+                }
+            },
+        ) { scanReportZip(it) }
+    }
+
     @Test
     fun staleScanNeverOverwritesNewerState() {
-        val pool = Executors.newFixedThreadPool(4)
+        val pool = Pool()
+        val poolScope = CoroutineScope(SupervisorJob() + pool.dispatcher)
         try {
-            val multi = pool.asCoroutineDispatcher()
-            val multiScope = CoroutineScope(SupervisorJob() + multi)
             val a = trace(elsewhere, "a.pftrace", 1)
             val b = trace(elsewhere, "b.pftrace", 2)
             val gate = CountDownLatch(1)
-            var first = true
-            val lib = TraceLibrary(
-                TracesDir(tracesDir), BugReportSaveDir(reportsDir), BugReportCacheDir(cacheDir), recent, settings, multiScope, trash, multi,
-            ) { zip ->
-                // Only scan A (the first zip read) is held.
-                val hold = synchronized(this) { first.also { first = false } }
-                if (hold) check(gate.await(10, TimeUnit.SECONDS))
-                scanReportZip(zip)
-            }
-            reportZip("r.zip", 1, "t.pftrace" to "x")
-            lib.addOpened(listOf(a))
-            await { lib.entries.first { e -> e.any { it.name == "a.pftrace" } } }
-            // Scan A has published its local list and is held reading the zip. Mutate, which starts scan B.
+            val held = CountDownLatch(1)
+            val lib = heldLibrary(pool, poolScope, gate, held)
+            // Scan A starts, reads the opened list ([a]) and is held before it publishes.
+            settings.update { it.copy(openedTraces = listOf(a.toAbsolutePath().normalize().toString())) }
+            lib.refresh()
+            assertTrue(held.await(10, TimeUnit.SECONDS))
+            // Mutators run meanwhile: add b, forget a. The newer scan publishes the new list.
             lib.addOpened(listOf(b))
             lib.remove(TraceKey.File(a.toAbsolutePath().normalize()))
-            await { lib.entries.first { e -> e.map { it.name } == listOf("b.pftrace", "t.pftrace") } }
+            await { lib.scanningReports.first { !it } }
+            assertEquals(listOf("b.pftrace"), lib.entries.value.map { it.name })
+            // Release A: its stale list (with a) must not land over it.
             gate.countDown()
-            val settled = await { lib.scanningReports.first { !it }; lib.entries.value }
-            assertEquals(listOf("b.pftrace", "t.pftrace"), settled.map { it.name })
+            await { while (!pool.idle) kotlinx.coroutines.yield() }
+            assertEquals(listOf("b.pftrace"), lib.entries.value.map { it.name })
             assertEquals(listOf(b.toAbsolutePath().normalize().toString()), settings.settings.value.openedTraces)
-            multiScope.cancel()
         } finally {
-            pool.shutdownNow()
+            poolScope.cancel()
+            pool.executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun missingPrunePreservesConcurrentAdd() {
+        val pool = Pool()
+        val poolScope = CoroutineScope(SupervisorJob() + pool.dispatcher)
+        try {
+            val c = trace(elsewhere, "c.pftrace", 1)
+            val missing = elsewhere.resolve("missing.pftrace").toAbsolutePath().normalize().toString()
+            settings.update { it.copy(openedTraces = listOf(missing)) }
+            val gate = CountDownLatch(1)
+            val held = CountDownLatch(1)
+            val lib = heldLibrary(pool, poolScope, gate, held)
+            lib.refresh()
+            // Scan A has read [missing] and is held before it prunes it.
+            assertTrue(held.await(10, TimeUnit.SECONDS))
+            lib.addOpened(listOf(c))
+            // Scan B (started by the add) prunes and publishes while A is still held.
+            await { lib.entries.first { e -> e.map { it.name } == listOf("c.pftrace") } }
+            assertEquals(listOf(c.toAbsolutePath().normalize().toString()), settings.settings.value.openedTraces)
+            gate.countDown()
+            await { lib.scanningReports.first { !it } }
+            await { while (!pool.idle) kotlinx.coroutines.yield() }
+            assertEquals(listOf(c.toAbsolutePath().normalize().toString()), settings.settings.value.openedTraces)
+            assertEquals(listOf("c.pftrace"), lib.entries.value.map { it.name })
+        } finally {
+            poolScope.cancel()
+            pool.executor.shutdownNow()
         }
     }
 

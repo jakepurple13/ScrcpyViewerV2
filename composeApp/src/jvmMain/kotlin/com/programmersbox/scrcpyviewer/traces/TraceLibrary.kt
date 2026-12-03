@@ -15,7 +15,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
-import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -25,6 +24,7 @@ import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.time.Instant
 import java.util.zip.ZipFile
+import kotlin.coroutines.coroutineContext
 import kotlin.io.path.exists
 import kotlin.io.path.getLastModifiedTime
 import kotlin.io.path.isRegularFile
@@ -73,6 +73,8 @@ class TraceLibrary internal constructor(
     private val scope: CoroutineScope,
     private val trash: TraceTrash,
     private val io: CoroutineDispatcher,
+    /** Test hook: runs in the local scan after the opened list is read and before it is pruned and published. */
+    private val afterLocalRead: () -> Unit = {},
     private val scanZip: (Path) -> List<TraceFile>,
 ) {
     constructor(
@@ -83,7 +85,7 @@ class TraceLibrary internal constructor(
         settings: AppSettings,
         scope: CoroutineScope,
         trash: TraceTrash = TraceTrash.System,
-    ) : this(dir, reportsDir, cacheDir, recentReports, settings, scope, trash, Dispatchers.IO, ::scanReportZip)
+    ) : this(dir, reportsDir, cacheDir, recentReports, settings, scope, trash, Dispatchers.IO, scanZip = ::scanReportZip)
 
     private val dir = dir.path.norm()
 
@@ -214,6 +216,7 @@ class TraceLibrary internal constructor(
             else Files.list(dir).use { s -> s.filter { it.isRegularFile() && it.isTraceFile() }.map { it.norm() }.toList() }
         }.getOrDefault(emptyList())
         val saved = settings.settings.value.openedTraces
+        afterLocalRead()
         val present = saved.mapNotNull { runCatching { Path.of(it).norm() }.getOrNull() }.filter { it.isRegularFile() }
         // Forget only the paths found missing, from the settings as they are now: an add since the read stays.
         val missing = saved.filter { s -> runCatching { !Path.of(s).norm().isRegularFile() }.getOrDefault(true) }.toSet()
