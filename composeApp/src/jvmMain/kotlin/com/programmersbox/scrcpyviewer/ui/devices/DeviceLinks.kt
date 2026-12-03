@@ -4,41 +4,55 @@ import com.programmersbox.scrcpyviewer.adb.isWifi
 import com.programmersbox.scrcpyviewer.adb.Device
 import com.programmersbox.scrcpyviewer.adb.DeviceState
 import com.programmersbox.scrcpyviewer.adb.optionsKey
+import com.programmersbox.scrcpyviewer.adb.phoneKey
 
 /**
- * One phone on the Devices screen: its USB adb entry, its Wi-Fi adb entry, or both. The two are one phone when they
- * share [optionsKey] (a Wi-Fi entry's is its `ro.serialno` once its info has loaded), so they also share options.
+ * One phone on the Devices screen: its USB adb entry, its Wi-Fi adb entry, its remote-access entry, or any of them
+ * together. USB and Wi-Fi are one phone when they share [optionsKey] (a Wi-Fi entry's is its `ro.serialno` once its
+ * info has loaded), so they also share options; a remote entry joins by [phoneKey] (the hardware serial stored when it
+ * was linked) and keeps its own options.
  */
-internal data class LinkedDevice(val usb: Device?, val wifi: Device?) {
+internal data class LinkedDevice(val usb: Device?, val wifi: Device?, val remote: Device? = null) {
     init {
-        require(usb != null || wifi != null) { "A linked device needs at least one link" }
+        require(usb != null || wifi != null || remote != null) { "A linked device needs at least one link" }
     }
 
     /** True when the phone is connected by USB and over Wi-Fi. */
     val both: Boolean get() = usb != null && wifi != null
 
+    /** The phone's links in the order Mirror tries them: USB, Wi-Fi, then Remote. */
+    val links: List<Device> get() = listOfNotNull(usb, wifi, remote)
+
+    /** True with two links or more: Mirror splits and the row shows a badge per link. */
+    val multi: Boolean get() = links.size >= 2
+
     /**
-     * The link the row selects, double-click mirrors and Mirror uses: USB when ready, else Wi-Fi when ready, else
-     * whichever is there (USB first).
+     * The link the row selects, double-click mirrors and Mirror uses: the first ready one of USB, Wi-Fi and Remote,
+     * else whichever is there (in that order).
      */
-    val primary: Device
-        get() = usb?.takeIf { it.state == DeviceState.Device }
-            ?: wifi?.takeIf { it.state == DeviceState.Device }
-            ?: usb
-            ?: wifi!!
+    val primary: Device get() = links.firstOrNull { it.state == DeviceState.Device } ?: links.first()
+
+    /** A linked device reached only through remote access whose link is down: its row is greyed and sorts last. */
+    val unreachable: Boolean get() = usb == null && wifi == null && remote?.remote?.reachable == false
 
     /** The row's identity: the same while the cable comes and goes. */
-    val key: String get() = usb?.optionsKey() ?: wifi!!.optionsKey()
+    val key: String get() = usb?.optionsKey() ?: wifi?.optionsKey() ?: remote!!.phoneKey()
+
+    /** The phone's hardware serial, as remote access stores it: the remote link's, else `ro.serialno`, else [key]. */
+    val hardwareSerial: String
+        get() = remote?.remote?.hardwareSerial ?: usb?.info?.serialNo ?: wifi?.info?.serialNo ?: key
 
     /** The adb serials of this phone, USB first. */
-    val serials: List<String> get() = listOfNotNull(usb?.serial, wifi?.serial)
+    val serials: List<String> get() = links.map { it.serial }
 
-    fun has(serial: String?): Boolean = serial != null && (usb?.serial == serial || wifi?.serial == serial)
+    fun has(serial: String?): Boolean = serial != null && links.any { it.serial == serial }
 }
 
 /**
- * One [LinkedDevice] per phone, in the order of each phone's first adb entry. A USB entry (never an emulator) pairs
- * with the first Wi-Fi entry of the same [optionsKey]; every other entry stands alone.
+ * One [LinkedDevice] per phone, in the order of each phone's first adb entry; remote devices that can't be reached
+ * now come last. A USB entry (never an emulator) pairs with the first Wi-Fi entry of the same [optionsKey]. A remote
+ * entry joins the phone of the same [phoneKey] while its link is up; while it is down it is left out of that phone's
+ * row (the badge slides away), and a remote-only phone keeps its row, greyed. Every other entry stands alone.
  */
 internal fun linkDevices(devices: List<Device>): List<LinkedDevice> {
     val pairs = HashMap<String, Pair<Device, Device>>() // by USB serial: the USB entry and its Wi-Fi partner
@@ -50,21 +64,30 @@ internal fun linkDevices(devices: List<Device>): List<LinkedDevice> {
             pairs[usb.serial] = usb to wifi
         }
     }
+    val remotes = devices.filter { it.remote != null }
+    val local = devices.filter { it.remote == null }
     val emitted = HashSet<String>()
-    return buildList {
-        devices.forEach { device ->
+    val rows = buildList {
+        local.forEach { device ->
             if (device.serial in emitted) return@forEach
             val pair = pairs[device.serial] ?: pairs.values.firstOrNull { it.second.serial == device.serial }
-            if (pair != null) {
-                emitted += pair.first.serial
-                emitted += pair.second.serial
-                add(LinkedDevice(pair.first, pair.second))
-            } else {
-                emitted += device.serial
-                add(if (device.isTcp) LinkedDevice(null, device) else LinkedDevice(device, null))
+            val (usb, wifi) = when {
+                pair != null -> pair.first to pair.second
+                device.isTcp -> null to device
+                else -> device to null
             }
+            usb?.let { emitted += it.serial }
+            wifi?.let { emitted += it.serial }
+            val phone = (usb ?: wifi)!!.phoneKey()
+            val remote = remotes.firstOrNull { it.serial !in emitted && it.phoneKey() == phone && !isEmulatorSerial(device.serial) }
+            // A remote link that is down is not shown on a phone that has another link.
+            remote?.let { emitted += it.serial }
+            add(LinkedDevice(usb, wifi, remote?.takeIf { it.remote?.reachable == true }))
         }
+        remotes.filter { it.serial !in emitted }.forEach { add(LinkedDevice(null, null, it)) }
     }
+    // Keep adb's order, but put remote devices that can't be reached now after the rest (a stable sort).
+    return rows.sortedBy { it.unreachable }
 }
 
 /** The phone that [serial] belongs to, or null when adb does not list it. */

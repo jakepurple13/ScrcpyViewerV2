@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.toSize
 import com.programmersbox.scrcpyviewer.adb.Device
 import com.programmersbox.scrcpyviewer.adb.DeviceInfo
 import com.programmersbox.scrcpyviewer.adb.DeviceState
+import com.programmersbox.scrcpyviewer.adb.remoteInfo
 import com.programmersbox.scrcpyviewer.options.OptionCatalog
 import com.programmersbox.scrcpyviewer.options.OptionType
 import com.programmersbox.scrcpyviewer.options.OptionValues
@@ -175,6 +176,45 @@ class DevicesNarrowTest {
             }
         }
     }
+
+    private val threeLinks by lazy {
+        val remote = Device(
+            "127.0.0.1:41000", DeviceState.Device, "device", pixelUsb.model, null, 9, true, pixelUsb.info,
+            remote = remoteInfo(hardwareSerial = pixelUsb.info?.serialNo ?: pixelUsb.serial),
+        )
+        val down = Device(
+            "127.0.0.1:41001", DeviceState.Offline, "not reachable", null, null, null, true,
+            remote = remoteInfo(hardwareSerial = "FARAWAY", reachable = false, lastSeen = 0L),
+        )
+        base.copy(devices = listOf(pixelUsb, pixelWifi, remote, tablet, down), selectedSerial = pixelUsb.serial)
+    }
+
+    private fun remoteRowsFit(w: Int) {
+        scene(w, threeLinks, pushed = false, windowWidth = w) {
+            assertTrue(inside(nodes().filter { it.described("Remote") }, w), "$w dp: the Remote badge is inside the window")
+            assertTrue(inside(nodes().filter { n -> n.texts().any { it.startsWith("Not reachable") } }, w), "$w dp: the not-reachable row")
+            assertNoSqueezedText("$w dp list")
+        }
+        for (advanced in listOf(false, true)) {
+            scene(w, threeLinks.copy(advanced = advanced), windowWidth = w) {
+                assertTrue(inside(nodes().filter { "Mirror" in it.texts() }, w), "$w dp advanced $advanced: Mirror inside")
+                assertTrue(inside(nodes().filter { it.described("Choose how to mirror") }, w), "$w dp advanced $advanced: the arrow inside")
+                assertNoSqueezedText("$w dp advanced $advanced")
+            }
+        }
+    }
+
+    @Test
+    fun remoteRowsFitAt360() = remoteRowsFit(360)
+
+    @Test
+    fun remoteRowsFitAt520() = remoteRowsFit(520)
+
+    @Test
+    fun remoteRowsFitAt700() = remoteRowsFit(700)
+
+    @Test
+    fun remoteRowsFitAt1000() = remoteRowsFit(1000)
 
     @Test
     fun `a phone on both links fits at 360 dp`() = bothLinksFit(360)

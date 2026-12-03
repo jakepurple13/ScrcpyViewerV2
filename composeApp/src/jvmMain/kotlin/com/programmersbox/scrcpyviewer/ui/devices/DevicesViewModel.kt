@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.devices
 
+import com.programmersbox.scrcpyviewer.remote.RemoteDevices
 import com.programmersbox.scrcpyviewer.adb.isWifi
 import com.programmersbox.scrcpyviewer.adb.Device
 import com.programmersbox.scrcpyviewer.adb.AdbOutcome
@@ -123,8 +124,36 @@ class DevicesViewModel(
     private val settings: AppSettings,
     /** Gets adb restarts as `adb_restarted` events, and their failures as handled exceptions. */
     private val telemetry: Telemetry,
+    /** Remote access: which phones are linked, and the right-click Set up and Turn off actions. */
+    private val remote: RemoteDevices,
     scope: CoroutineScope = defaultViewModelScope(),
 ) : ViewModel(scope) {
+    /** Linked phones by hardware serial: true while remote access is on for them. */
+    val remoteLinks: StateFlow<Map<String, Boolean>> get() = remote.linked
+
+    private val remoteBusy = MutableStateFlow<Set<String>>(emptySet())
+
+    /** Sets up remote access on the phone on cable [serial] (right-click; sub-PR 4's card replaces it). */
+    fun setUpRemote(serial: String) {
+        val device = state.value.devices.firstOrNull { it.serial == serial && !it.isTcp } ?: return
+        var started = false
+        remoteBusy.update { if (serial in it) it else { started = true; it + serial } }
+        if (!started) return
+        viewModelScope.launch {
+            try {
+                _notices.emit(WifiNotice(remote.setUp(device)))
+            } finally {
+                remoteBusy.update { it - serial }
+            }
+        }
+    }
+
+    /** Turns remote access off for the phone of [link] (over its cable when it has one). */
+    internal fun turnOffRemote(link: LinkedDevice) {
+        val serial = link.hardwareSerial
+        viewModelScope.launch { _notices.emit(WifiNotice(remote.turnOff(serial, link.usb))) }
+    }
+
     private val switching = MutableStateFlow<Set<String>>(emptySet())
     private val restart = MutableStateFlow(RestartUi())
     private val _notices = MutableSharedFlow<WifiNotice>(extraBufferCapacity = 8)
@@ -389,6 +418,10 @@ class DevicesViewModel(
     fun notify(notice: WifiNotice) {
         _notices.tryEmit(notice)
     }
+
+    /** The preset label of one link's options ([serial]'s options key): the split menu names a remote link's. */
+    fun linkPreset(serial: String): String? =
+        state.value.devices.firstOrNull { it.serial == serial }?.let { presetLabel(it.optionsKey()) }
 
     private fun presetLabel(key: String): String {
         val id = options.effectiveBasePresetId(key) ?: return "No preset"

@@ -1,5 +1,9 @@
 package com.programmersbox.scrcpyviewer.di
 
+import com.programmersbox.scrcpyviewer.ui.mirror.network.localComputerName
+import com.programmersbox.scrcpyviewer.remote.RemoteAccess
+import com.programmersbox.scrcpyviewer.remote.RemoteDevices
+import com.programmersbox.scrcpyviewer.remote.RemoteSetupClient
 import com.programmersbox.scrcpyviewer.remote.IrohTransport
 import com.programmersbox.scrcpyviewer.remote.RemoteBridge
 import com.programmersbox.scrcpyviewer.remote.RemoteConnector
@@ -508,6 +512,14 @@ class RemoteModule {
     @Singleton
     fun remoteDirectory(store: RemoteDeviceStore, bridge: RemoteBridge, scope: AppScope): RemoteDirectory =
         RemoteDirectory(store, bridge.status, scope)
+
+    @Singleton
+    fun remoteSetupClient(client: AdbClient, store: RemoteDeviceStore, transport: RemoteTransport, identity: DesktopIdentityStore): RemoteSetupClient =
+        RemoteSetupClient(client, store, transport.peerIdOf(identity.loadOrCreate()), computerName = ::localComputerName)
+
+    @Singleton(binds = [RemoteDevices::class])
+    fun remoteAccess(client: AdbClient, store: RemoteDeviceStore, setup: RemoteSetupClient, bridge: RemoteBridge, tracker: DeviceTracker, scope: AppScope): RemoteAccess =
+        RemoteAccess(client, store, setup, bridge, tracker.devices, scope)
 
     @Singleton(createdAtStart = true)
     fun remoteConnector(wireless: WirelessAdb, bridge: RemoteBridge, store: RemoteDeviceStore, tracker: DeviceTracker, scope: AppScope): RemoteConnector =

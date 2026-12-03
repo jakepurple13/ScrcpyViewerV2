@@ -1,5 +1,7 @@
 package com.programmersbox.scrcpyviewer.ui.devices
 
+import com.programmersbox.scrcpyviewer.remote.LinkPath
+import androidx.compose.material.icons.filled.Public
 import com.programmersbox.scrcpyviewer.adb.isWifi
 import com.programmersbox.scrcpyviewer.ui.mirror.mirrorOrigin
 import androidx.compose.animation.AnimatedVisibility
@@ -118,6 +120,8 @@ internal fun SimpleDevicePane(
     onDisconnect: (String) -> Unit = {},
     /** Whether a serial can mirror now: the split button's menu disables a link that cannot. */
     canMirror: (String) -> Boolean = { true },
+    /** A link's preset label, by serial: the split button's menu names a remote link's. */
+    linkPreset: (String) -> String? = { null },
 ) {
     val device = state.devices.firstOrNull { it.serial == state.selectedSerial } ?: return
     Column(modifier.fillMaxSize()) {
@@ -137,7 +141,7 @@ internal fun SimpleDevicePane(
                     var linkMenu by remember { mutableStateOf(false) }
                     Box {
                         MirrorSplitButton(
-                            both = link?.both == true,
+                            both = link?.multi == true,
                             enabled = state.canMirror,
                             onMirror = onMirror,
                             onArrow = { linkMenu = true },
@@ -152,7 +156,7 @@ internal fun SimpleDevicePane(
                         }
                         if (link != null) {
                             Box(Modifier.align(Alignment.BottomEnd)) {
-                                MirrorLinkMenu(link, linkMenu, onDismiss = { linkMenu = false }, onMirrorOver = onMirrorOver, canMirror = canMirror)
+                                MirrorLinkMenu(link, linkMenu, onDismiss = { linkMenu = false }, onMirrorOver = onMirrorOver, canMirror = canMirror, linkPreset = linkPreset)
                             }
                         }
                     }
@@ -261,7 +265,7 @@ private fun DeviceHeader(device: Device, link: LinkedDevice?, avdName: String?, 
                 val emulator = isEmulatorSerial(device.serial)
                 val connection = when {
                     emulator -> "Emulator"
-                    link?.both == true -> "USB + Wi-Fi"
+                    link != null && link.multi -> link.links.joinToString(" + ", transform = ::linkName)
                     device.remote != null -> "Remote"
                     device.isTcp -> "Wi-Fi"
                     else -> "USB"
@@ -287,8 +291,16 @@ private fun DeviceHeader(device: Device, link: LinkedDevice?, avdName: String?, 
                     // address while it leaves.
                     val usbSerial = remember { arrayOf("") }
                     val wifiSerial = remember { arrayOf("") }
+                    val remotePath = remember { arrayOf("Remote") }
                     link.usb?.let { usbSerial[0] = it.serial }
                     link.wifi?.let { wifiSerial[0] = it.serial }
+                    link.remote?.remote?.let { info ->
+                        remotePath[0] = when (info.path) {
+                            LinkPath.Direct -> "Remote · direct"
+                            LinkPath.Relay -> "Remote · relay"
+                            else -> "Remote"
+                        }
+                    }
                     // The glide goes on the fact, not on its growing wrapper: its bounds spring would carry a width
                     // shrinking to nothing below zero.
                     LinkFact(link.usb != null, motion, Modifier.semantics { contentDescription = "USB link" }) {
@@ -298,6 +310,12 @@ private fun DeviceHeader(device: Device, link: LinkedDevice?, avdName: String?, 
                         Fact(
                             wifiSerial[0], MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer,
                             mono = true, icon = Icons.Filled.Wifi, modifier = glide,
+                        )
+                    }
+                    LinkFact(link.remote != null, motion, Modifier.semantics { contentDescription = "Remote link" }) {
+                        Fact(
+                            remotePath[0], MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer,
+                            icon = Icons.Filled.Public, modifier = glide,
                         )
                     }
                 }
