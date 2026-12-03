@@ -111,6 +111,11 @@ data class Settings(
     val openedTraces: List<String> = emptyList(),
     /** Display names the user gave traces, keyed by the trace's settings key. */
     val traceNames: Map<String, String> = emptyMap(),
+    /**
+     * The phone-side `perfetto` pid of each trace recording the app started, by serial, until its phone is cleaned. A
+     * pid left here (the app quit or the phone went away mid-trace) is stopped when that phone is next cleaned.
+     */
+    val tracePids: Map<String, Int> = emptyMap(),
     /** The AI agent (MCP server) settings; defaults when absent from older files. */
     val agent: AgentSettings = AgentSettings(),
     /** Soft wrap for log lines: shared by the live Logcat tab, a bug report's Logcat and its Kernel log. */

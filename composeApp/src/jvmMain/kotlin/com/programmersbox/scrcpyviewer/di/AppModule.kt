@@ -30,6 +30,8 @@ import com.programmersbox.scrcpyviewer.bugreport.trace.TraceSessions
 import com.programmersbox.scrcpyviewer.traces.TraceLibrary
 import com.programmersbox.scrcpyviewer.traces.TraceWindows
 import com.programmersbox.scrcpyviewer.traces.TracesDir
+import com.programmersbox.scrcpyviewer.traces.record.TraceRecordJobs
+import com.programmersbox.scrcpyviewer.apps.DeviceApps
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceTool
 import com.programmersbox.scrcpyviewer.capture.CertAuthority
 import com.programmersbox.scrcpyviewer.emulator.EmulatorEnvironment
@@ -277,6 +279,11 @@ class AdbModule {
         cacheDir: BugReportCacheDir,
         telemetry: Telemetry,
     ): BugReportWindows = BugReportWindows(settings, jobs, scope, cacheDir, telemetry)
+
+    /** Traces being recorded; app-wide so a recording carries on whatever window or screen is shown. */
+    @Singleton
+    fun traceRecordJobs(client: AdbClient, tools: BundledTools, scope: AppScope, dir: TracesDir, settings: AppSettings): TraceRecordJobs =
+        TraceRecordJobs(client, { serial -> DeviceApps(client, serial, { tools.serverJarOrNull }, tools.serverVersion) }, scope, dir, settings)
 
     @Singleton
     fun wirelessAdb(client: AdbClient, mirrors: Lazy<MirrorController>): WirelessAdb = WirelessAdb(

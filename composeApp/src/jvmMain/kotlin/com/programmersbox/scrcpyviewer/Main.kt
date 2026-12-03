@@ -128,6 +128,7 @@ import com.programmersbox.scrcpyviewer.ui.bugreport.RawTextWindow
 import com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindow
 import com.programmersbox.scrcpyviewer.ui.traces.TraceWindow
 import com.programmersbox.scrcpyviewer.traces.TraceWindows
+import com.programmersbox.scrcpyviewer.traces.record.TraceRecordJobs
 
 fun main() {
     // Nucleus 3 sends macOS trackpad scrolling as PanStart/PanMove/PanEnd instead of Scroll. The mirror forwards only
@@ -162,6 +163,8 @@ fun main() {
     val traceWindows = koin.get<TraceWindows>()
     val bugReportCacheDir = koin.get<BugReportCacheDir>()
     val bugReportJobs = koin.get<BugReportJobs>().also { it.installShutdownHook() }
+    // A trace recording stops with the app and its phone is cleaned, like a bug report.
+    val traceRecordJobs = koin.get<TraceRecordJobs>().also { it.installShutdownHook() }
     // Reports started from the tray popup; their failures show in its rows, since the main window may be closed.
     val trayBugReports = TrayBugReports({ d, origin -> bugReportJobs.start(d, origin) }, bugReportJobs.finished, koin.get<AppScope>())
     val telemetry = koin.get<Telemetry>().also {
@@ -204,7 +207,7 @@ fun main() {
         val shutdown = remember {
             AppShutdown(
                 mirrorController, exit = ::exitApplication, install = updateManager::installPending,
-                animateOut = quit::play, telemetry = telemetry, stopBugReports = bugReportJobs::shutdown,
+                animateOut = quit::play, telemetry = telemetry, stopBugReports = { runCatching { bugReportJobs.shutdown() }; traceRecordJobs.shutdown() },
                 captures = koin.get<CaptureRegistry>(), stopAgentServer = koin.get<AgentServer>()::stop,
             )
         }
