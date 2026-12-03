@@ -119,9 +119,11 @@ class RemoteAccessCoreTest {
         val d = desktop("Studio MacBook")
         assertEquals(hello, withTimeout(5.seconds) { d.control!!.messages.first() })
         val stream = d.link.openStream()
+        // The device may close the stream before our write arrives (write fails) or after (read ends): both are the
+        // stream ending, which is the point.
         val r = withContext(Dispatchers.IO) {
-            stream.output.write(1)
-            withTimeout(5.seconds) { runCatching { stream.input.read() } }
+            runCatching { stream.output.write(1) }.exceptionOrNull()?.let { Result.failure<Int>(it) }
+                ?: withTimeout(5.seconds) { runCatching { stream.input.read() } }
         }
         assertTrue(r.isFailure || r.getOrNull() == -1, "stream ended: $r")
         assertTrue(d.control!!.alive.value)
