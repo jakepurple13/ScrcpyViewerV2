@@ -3,12 +3,24 @@ package com.programmersbox.scrcpyviewer.agent.tools
 /** Words that start the main statement after a `WITH` clause; only the first two read. */
 private val MAIN_VERBS = setOf("SELECT", "VALUES", "INSERT", "UPDATE", "DELETE", "REPLACE")
 
+/**
+ * The pragmas `db_query` runs: ones that read. Others (`hard_heap_limit`, `temp_store_directory`, …) change the whole
+ * process's state, which a read-only connection doesn't stop.
+ */
+private val READ_PRAGMAS = setOf(
+    "TABLE_INFO", "TABLE_XINFO", "INDEX_LIST", "INDEX_INFO", "INDEX_XINFO", "FOREIGN_KEY_LIST", "FOREIGN_KEY_CHECK",
+    "USER_VERSION", "SCHEMA_VERSION", "APPLICATION_ID", "PAGE_COUNT", "PAGE_SIZE", "FREELIST_COUNT", "JOURNAL_MODE",
+    "INTEGRITY_CHECK", "QUICK_CHECK", "DATABASE_LIST", "TABLE_LIST", "COMPILE_OPTIONS", "ENCODING", "COLLATION_LIST",
+    "FUNCTION_LIST", "PRAGMA_LIST",
+)
+
 /** One SQL token: a [word] (upper-cased keyword or name), a quoted name or string ([word] null), or a symbol [sym]. */
 private class Token(val word: String?, val sym: Char?, val start: Int, val end: Int)
 
 /**
  * The one statement in [sql], without comments around it or a closing `;`, when it only reads: its first keyword is
- * `SELECT`, `WITH` (whose main statement is a `SELECT` or `VALUES`), `EXPLAIN`, or `PRAGMA` with no `=`. Null when
+ * `SELECT`, `WITH` (whose main statement is a `SELECT` or `VALUES`), `EXPLAIN`, or a `PRAGMA` from [READ_PRAGMAS]
+ * with no `=`. Null when
  * [sql] holds no statement or more than one, or the statement may write. Semicolons, keywords and `=` inside quotes
  * and comments don't count. The caller still runs it on a read-only connection: this check is the first guard.
  */
@@ -17,13 +29,17 @@ fun readOnlyStatement(sql: String): String? {
     val tokens = statements.singleOrNull() ?: return null
     val ok = when (tokens.first().word) {
         "SELECT", "EXPLAIN" -> true
-        "PRAGMA" -> tokens.none { it.sym == '=' }
+        "PRAGMA" -> tokens.none { it.sym == '=' } && pragmaName(tokens) in READ_PRAGMAS
         "WITH" -> mainVerb(tokens) in setOf("SELECT", "VALUES")
         else -> false
     }
     if (!ok) return null
     return sql.substring(tokens.first().start, tokens.last().end)
 }
+
+/** The pragma a `PRAGMA [schema.]name…` statement names, upper-cased; null when it names none. */
+private fun pragmaName(tokens: List<Token>): String? =
+    if (tokens.getOrNull(2)?.sym == '.') tokens.getOrNull(3)?.word else tokens.getOrNull(1)?.word
 
 /** The first statement word outside parentheses after `WITH`: CTE bodies are always in parentheses. */
 private fun mainVerb(tokens: List<Token>): String? {

@@ -19,7 +19,10 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
+import org.sqlite.ProgressHandler
 import org.sqlite.SQLiteConfig
+import org.sqlite.SQLiteConnection
+import org.sqlite.SQLiteLimits
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -44,10 +47,15 @@ data class DbQueryDto(val columns: List<String>, val rows: List<List<JsonElement
 private const val DEFAULT_ROWS = 100
 private const val MAX_ROWS = 200
 private const val MAX_CELL_CHARS = 2048
-private const val QUERY_TIMEOUT_S = 10
+private const val MAX_VALUE_BYTES = 8 * 1024 * 1024
+
+/** SQLite VM steps between deadline checks: often enough to stop within a few milliseconds. */
+private const val PROGRESS_STEPS = 10_000
 private const val PULL_ATTEMPTS = 3
 private const val MAX_SQL_CHARS = 20_000
 private const val READS_ONLY = "db_query only reads: use one SELECT (or WITH, EXPLAIN, a read-only PRAGMA)."
+private const val TIMED_OUT = "The query took over 10 s and was stopped."
+private const val TOO_BIG = "A value in the answer is over 8 MB; select a part of it (substr) or its length instead."
 
 /** One lock per cached database: a pull, the swap to the newest copy and the queries on it don't overlap. */
 private val cacheLocks = ConcurrentHashMap<Path, Mutex>()
@@ -57,7 +65,7 @@ internal fun AgentToolsImpl.databaseTools(reg: AgentToolsImpl.Registrar) {
     reg.tool(
         "list_databases",
         "Lists an app's SQLite databases: name, size and WAL size in bytes. Works for debuggable apps, or any app " +
-            "on a rooted phone (adb root).",
+            "on a rooted phone (adb root, or root granted in the mirror window's Database tab).",
         schema(
             AgentToolsImpl.SERIAL to serialProp,
             "package" to str("The app's package name, e.g. com.example.app."),
@@ -103,13 +111,16 @@ internal fun AgentToolsImpl.databaseTools(reg: AgentToolsImpl.Registrar) {
             .resolve(DeviceDatabases.localFileName(name))
         val lock = cacheLocks.computeIfAbsent(dbDir) { Mutex() }
         lock.withLock {
-            val file = cachedCopy(devices, access, entry, dbDir)
-                ?: return@tool AgentToolsImpl.Reply.Error("$pkg is writing to $name; try again.", "$serial · $pkg/$name · busy")
             try {
-                val result = withContext(Dispatchers.IO) { query(file, statement, limit) }
+                val file = cachedCopy(devices, access, entry, dbDir)
+                    ?: return@tool AgentToolsImpl.Reply.Error("$pkg is writing to $name; try again.", "$serial · $pkg/$name · busy")
+                val result = withContext(Dispatchers.IO) { query(file, statement, limit, phone.dbQueryTimeoutMs) }
                 ok(result, "$serial · $pkg/$name · ${result.rows.size} rows")
+            } catch (_: QueryTimedOut) {
+                AgentToolsImpl.Reply.Error(TIMED_OUT, "$serial · $pkg/$name · timed out")
             } catch (e: SQLException) {
-                AgentToolsImpl.Reply.Error("SQLite: ${e.message}", "$serial · $pkg/$name · SQL error")
+                val message = if (e.message.orEmpty().contains("too big", ignoreCase = true)) TOO_BIG else "SQLite: ${e.message}"
+                AgentToolsImpl.Reply.Error(message, "$serial · $pkg/$name · SQL error")
             }
         }
     }
@@ -119,20 +130,23 @@ private fun AgentToolsImpl.Call.packageArg(): String =
     string("package")?.takeIf { AgentToolsImpl.PACKAGE.matches(it) }
         ?: throw BadArgs("package must be an Android package name like com.example.app.")
 
-private fun locked(pkg: String) = "$pkg isn't debuggable and the phone isn't rooted, so its databases can't be read."
+private fun locked(pkg: String) =
+    "$pkg isn't debuggable and root isn't available. On a rooted phone, grant root in the mirror window's Database tab first."
+
+/** A statement that ran past its deadline and was interrupted. */
+private class QueryTimedOut : Exception()
 
 /**
- * How the shell reaches [pkg]'s data: run-as for a debuggable app, else adb root. Null otherwise: an `su` binary is
- * never run, since that can show the root manager's prompt on the phone ([com.programmersbox.scrcpyviewer.database.RootProbe.detect] only).
+ * How the shell reaches [pkg]'s data: run-as for a debuggable app, else adb root, else `su` when the user already
+ * granted root in the phone's mirror window ([PhoneDeps.grantedRoot]). Null otherwise: `su` is never run untried,
+ * since that can show the root manager's prompt on the phone ([com.programmersbox.scrcpyviewer.database.RootProbe.detect] only).
  */
 private suspend fun AgentToolsImpl.dataAccess(serial: String, pkg: String): AppDataAccess? {
     val info = parseAppInfo(phone.adb.shell(serial, "dumpsys package $pkg"), pkg)
         ?: throw BadArgs("$pkg isn't installed on $serial.")
     if (info.debuggable) return AppDataAccess.RunAs(pkg)
-    return when (phone.rootProbe(serial).detect()) {
-        RootState.AdbRoot -> AppDataAccess.AdbRoot(pkg)
-        else -> null
-    }
+    if (phone.rootProbe(serial).detect() == RootState.AdbRoot) return AppDataAccess.AdbRoot(pkg)
+    return phone.grantedRoot(serial)?.let { AppDataAccess.Su(pkg, it) }
 }
 
 /**
@@ -155,6 +169,8 @@ private suspend fun cachedCopy(devices: DeviceDatabases, access: AppDataAccess, 
                 withContext(Dispatchers.IO) { foldWal(file) }
                 val target = dbDir.resolve(folder(after))
                 withContext(Dispatchers.IO) {
+                    // A folder left without its file (a copy deleted by hand, or a crash mid-move) is replaced.
+                    if (Files.isDirectory(target) && !Files.isRegularFile(target.resolve(local))) target.deleteRecursively()
                     if (!Files.isDirectory(target)) Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE)
                     dbDir.listDirectoryEntries().filter { it != target && it.isDirectory() }.forEach { it.deleteRecursively() }
                 }
@@ -181,47 +197,66 @@ private fun foldWal(file: Path) {
     }
 }
 
-/** Runs [sql] on a read-only connection to [file]: at most [limit] rows, long cells cut, blobs as their size. */
-private fun query(file: Path, sql: String, limit: Int): DbQueryDto {
+/**
+ * Runs [sql] on a read-only connection to [file]: at most [limit] rows, long cells cut, blobs as their size, values
+ * capped at [MAX_VALUE_BYTES] so a huge one can't be read whole. Throws [QueryTimedOut] after [timeoutMs].
+ */
+private fun query(file: Path, sql: String, limit: Int, timeoutMs: Long): DbQueryDto {
     val config = SQLiteConfig().apply { setReadOnly(true) }
-    config.createConnection("jdbc:sqlite:$file").use { c ->
-        c.createStatement().use { st ->
-            st.queryTimeout = QUERY_TIMEOUT_S
-            st.maxRows = limit + 1
-            if (!st.execute(sql)) return DbQueryDto(emptyList(), emptyList(), truncated = false)
-            st.resultSet.use { rs ->
-                val meta = rs.metaData
-                val columns = (1..meta.columnCount).map { meta.getColumnLabel(it) }
-                val rows = mutableListOf<List<JsonElement>>()
-                var cut = false
-                var truncated = false
-                while (rs.next()) {
-                    if (rows.size == limit) {
-                        truncated = true
-                        break
-                    }
-                    rows += columns.indices.map { i ->
-                        when (val v = rs.getObject(i + 1)) {
-                            null -> JsonNull
-                            is ByteArray -> JsonPrimitive("<blob ${v.size} bytes>")
-                            is Number -> JsonPrimitive(v)
-                            else -> v.toString().let { s ->
-                                if (s.length > MAX_CELL_CHARS) {
-                                    cut = true
-                                    JsonPrimitive(s.take(MAX_CELL_CHARS) + "…")
-                                } else {
-                                    JsonPrimitive(s)
-                                }
+    (config.createConnection("jdbc:sqlite:$file") as SQLiteConnection).use { c ->
+        c.setLimit(SQLiteLimits.SQLITE_LIMIT_LENGTH, MAX_VALUE_BYTES)
+        // Statement.queryTimeout only sets SQLite's busy timeout; this interrupts a statement that keeps running.
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000
+        var timedOut = false
+        ProgressHandler.setHandler(c, PROGRESS_STEPS, object : ProgressHandler() {
+            override fun progress(): Int = if (System.nanoTime() > deadline) 1.also { timedOut = true } else 0
+        })
+        try {
+            return readRows(c, sql, limit)
+        } catch (e: SQLException) {
+            if (timedOut) throw QueryTimedOut()
+            throw e
+        }
+    }
+}
+
+/** Runs [sql] on [c]: at most [limit] rows, long cells cut, blobs as their size. */
+private fun readRows(c: SQLiteConnection, sql: String, limit: Int): DbQueryDto {
+    c.createStatement().use { st ->
+        st.maxRows = limit + 1
+        if (!st.execute(sql)) return DbQueryDto(emptyList(), emptyList(), truncated = false)
+        st.resultSet.use { rs ->
+            val meta = rs.metaData
+            val columns = (1..meta.columnCount).map { meta.getColumnLabel(it) }
+            val rows = mutableListOf<List<JsonElement>>()
+            var cut = false
+            var truncated = false
+            while (rs.next()) {
+                if (rows.size == limit) {
+                    truncated = true
+                    break
+                }
+                rows += columns.indices.map { i ->
+                    when (val v = rs.getObject(i + 1)) {
+                        null -> JsonNull
+                        is ByteArray -> JsonPrimitive("<blob ${v.size} bytes>")
+                        is Number -> JsonPrimitive(v)
+                        else -> v.toString().let { s ->
+                            if (s.length > MAX_CELL_CHARS) {
+                                cut = true
+                                JsonPrimitive(s.take(MAX_CELL_CHARS) + "…")
+                            } else {
+                                JsonPrimitive(s)
                             }
                         }
                     }
                 }
-                val note = listOfNotNull(
-                    if (truncated) "Showing the first $limit rows; more matched. Narrow the query with WHERE or LIMIT." else null,
-                    if (cut) "Cells over $MAX_CELL_CHARS characters were cut (ending in …)." else null,
-                ).joinToString(" ").ifEmpty { null }
-                return DbQueryDto(columns, rows, truncated, note)
             }
+            val note = listOfNotNull(
+                if (truncated) "Showing the first $limit rows; more matched. Narrow the query with WHERE or LIMIT." else null,
+                if (cut) "Cells over $MAX_CELL_CHARS characters were cut (ending in …)." else null,
+            ).joinToString(" ").ifEmpty { null }
+            return DbQueryDto(columns, rows, truncated, note)
         }
     }
 }

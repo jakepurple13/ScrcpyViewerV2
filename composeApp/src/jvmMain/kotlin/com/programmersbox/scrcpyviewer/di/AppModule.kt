@@ -17,6 +17,7 @@ import com.programmersbox.scrcpyviewer.agent.AgentCaptures
 import com.programmersbox.scrcpyviewer.agent.AgentTools
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl
 import com.programmersbox.scrcpyviewer.agent.tools.AdbAgentAdb
+import com.programmersbox.scrcpyviewer.agent.tools.DatabaseRootRegistry
 import com.programmersbox.scrcpyviewer.agent.tools.LogcatBufferRegistry
 import com.programmersbox.scrcpyviewer.agent.tools.MirrorControllerAgentMirror
 import com.programmersbox.scrcpyviewer.agent.tools.PhoneDeps
@@ -417,6 +418,10 @@ class AgentModule {
     @Singleton
     fun logcatBuffers(): LogcatBufferRegistry = LogcatBufferRegistry()
 
+    /** The mirror windows' Database tabs; agents use `su` only where the user granted root there. */
+    @Singleton
+    fun databaseRoots(): DatabaseRootRegistry = DatabaseRootRegistry()
+
     /** What agents read of the captures. */
     @Singleton
     fun agentCaptures(registry: CaptureRegistry, tracker: DeviceTracker, settings: AppSettings): AgentCaptures =
@@ -440,6 +445,7 @@ class AgentModule {
         actions: ActionStore,
         dataDir: DataDir,
         logcat: LogcatBufferRegistry,
+        databaseRoots: DatabaseRootRegistry,
         mirrors: Lazy<MirrorController>,
     ): AgentTools = AgentToolsImpl(
         captures, gate, registry, { settings.settings.value.agent }, APP_VERSION,
@@ -456,6 +462,7 @@ class AgentModule {
             agentDownloads = { Path.of(System.getProperty("user.home"), "Downloads", "Scrcpy Vwr", "agent") },
             databases = { serial -> DeviceDatabases(adb, ShellRunner(adb, serial), serial) },
             rootProbe = { serial -> RootProbe(ShellRunner(adb, serial)) },
+            grantedRoot = databaseRoots::granted,
         ),
     )
 

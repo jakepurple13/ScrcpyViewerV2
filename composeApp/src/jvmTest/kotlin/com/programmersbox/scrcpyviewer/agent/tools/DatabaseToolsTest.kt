@@ -98,11 +98,13 @@ class DatabaseToolsTest {
         probe: FakeProbe = FakeProbe(RootState.None),
         debuggable: Boolean = true,
         settings: AgentSettings? = null,
+        granted: SuStyle? = null,
+        queryTimeoutMs: Long = 10_000,
     ) = AgentHarness(
         PhoneDeps(
             FakeAgentAdb("dumpsys package com.example.notes" to dump("com.example.notes", debuggable)),
             { listOf(device) }, null, { Path.of("") }, { cache }, { emptyList() }, LogcatBuffers { null },
-            databases = { dbs }, rootProbe = { probe },
+            databases = { dbs }, rootProbe = { probe }, grantedRoot = { granted }, dbQueryTimeoutMs = queryTimeoutMs,
         ),
         settings,
     ).also { harness = it }
@@ -178,7 +180,8 @@ class DatabaseToolsTest {
                 val text = client.call(
                     tool, "serial" to "serial", "package" to "com.example.notes", "db" to "notes.db", "sql" to "SELECT 1",
                 ).error()
-                assertEquals("com.example.notes isn't debuggable and the phone isn't rooted, so its databases can't be read.", text)
+                assertEquals("com.example.notes isn't debuggable and root isn't available. On a rooted phone, grant root in the " +
+                        "mirror window's Database tab first.", text)
             }
             assertTrue(dbs.accesses.isEmpty())
             assertEquals(0, dbs.pulls)
@@ -247,11 +250,14 @@ class DatabaseToolsTest {
             "INSERT INTO notes (title) VALUES ('x')",
             "DROP TABLE notes",
             "VACUUM",
+            "VACUUM INTO '/tmp/x.db'",
+            "PRAGMA hard_heap_limit(1)",
         )) {
             assertEquals(refusal, query(sql).error(), sql)
         }
         // The second guard: a PRAGMA that writes without '=' passes the keyword check, but the copy is read-only.
-        query("PRAGMA user_version(7)").error()
+        val second = query("PRAGMA user_version(7)").error()
+        assertTrue(second.startsWith("SQLite:"), second)
         assertEquals("3", query("SELECT count(*) FROM notes").ok().obj["rows"]!!.jsonArray[0].jsonArray[0].jsonPrimitive.content)
         assertEquals(before, checksum(), "the cached copy is unchanged")
         assertEquals(1, dbs.pulls)
@@ -273,6 +279,14 @@ class DatabaseToolsTest {
         assertNull(readOnlyStatement(";;"))
         assertNull(readOnlyStatement("REPLACE INTO notes VALUES (1)"))
         assertNull(readOnlyStatement("WITH x AS (SELECT 1) UPDATE notes SET title = 'a'"))
+        // Only read-only pragma names: these change process-wide state.
+        assertNull(readOnlyStatement("PRAGMA hard_heap_limit(1)"))
+        assertNull(readOnlyStatement("PRAGMA soft_heap_limit"))
+        assertNull(readOnlyStatement("PRAGMA temp_store_directory('/tmp')"))
+        assertNull(readOnlyStatement("PRAGMA"))
+        assertNotNull(readOnlyStatement("PRAGMA table_info(x)"))
+        assertNotNull(readOnlyStatement("pragma main.index_list(notes)"))
+        assertNotNull(readOnlyStatement("PRAGMA user_version"))
     }
 
     @Test
@@ -326,6 +340,52 @@ class DatabaseToolsTest {
         assertEquals("<blob 2 bytes>", row[1].jsonPrimitive.content)
         assertEquals("null", row[2].toString())
         assertTrue("2048" in r["note"]!!.jsonPrimitive.content, r.toString())
+    }
+
+    @Test
+    fun grantedRootInTheDatabaseTabUsesSu(): Unit = runBlocking {
+        val dbs = FakeDatabases(fixture())
+        val probe = FakeProbe(RootState.Available)
+        val h = harness(dbs, probe, debuggable = false, granted = SuStyle.Zero)
+        val client = h.connect(h.start(), "claude-code")
+        client.call("list_databases", "serial" to "serial", "package" to "com.example.notes").ok()
+        assertEquals(listOf<AppDataAccess>(AppDataAccess.Su("com.example.notes", SuStyle.Zero)), dbs.accesses)
+    }
+
+    @Test
+    fun runawayQueryIsStopped(): Unit = runBlocking {
+        val h = harness(FakeDatabases(fixture()), queryTimeoutMs = 300)
+        val client = h.connect(h.start(), "claude-code")
+        suspend fun query(sql: String) = client.call(
+            "db_query", "serial" to "serial", "package" to "com.example.notes", "db" to "notes.db", "sql" to sql,
+        )
+        val text = query("WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c) SELECT count(*) FROM c").error()
+        assertEquals("The query took over 10 s and was stopped.", text)
+        // The database's lock was let go: the next query runs.
+        assertEquals("3", query("SELECT count(*) FROM notes").ok().obj["rows"]!!.jsonArray[0].jsonArray[0].jsonPrimitive.content)
+    }
+
+    @Test
+    fun valueOver8MbIsAnError(): Unit = runBlocking {
+        val h = harness(FakeDatabases(fixture()))
+        val client = h.connect(h.start(), "claude-code")
+        val text = client.call(
+            "db_query", "serial" to "serial", "package" to "com.example.notes", "db" to "notes.db",
+            "sql" to "SELECT randomblob(9000000)",
+        ).error()
+        assertTrue("8 MB" in text, text)
+    }
+
+    @Test
+    fun notADatabaseIsAnSqliteError(): Unit = runBlocking {
+        val junk = Files.createDirectories(tmp.resolve("junk")).resolve("notes.db")
+        Files.write(junk, ByteArray(4096) { 7 })
+        val h = harness(FakeDatabases(junk))
+        val client = h.connect(h.start(), "claude-code")
+        val text = client.call(
+            "db_query", "serial" to "serial", "package" to "com.example.notes", "db" to "notes.db", "sql" to "SELECT 1",
+        ).error()
+        assertTrue(text.startsWith("SQLite:"), text)
     }
 
     @Test

@@ -9,6 +9,7 @@ import com.programmersbox.scrcpyviewer.agent.BadArgs
 import com.programmersbox.scrcpyviewer.bugreport.BugReportJobs
 import com.programmersbox.scrcpyviewer.database.DeviceDatabases
 import com.programmersbox.scrcpyviewer.database.RootProbe
+import com.programmersbox.scrcpyviewer.database.SuStyle
 import com.programmersbox.scrcpyviewer.files.adbErrorLine
 import com.programmersbox.scrcpyviewer.files.pullArgs
 import com.programmersbox.scrcpyviewer.media.RecordResult
@@ -66,6 +67,10 @@ class PhoneDeps(
     val agentDownloads: () -> Path = { Path.of("") },
     val databases: (serial: String) -> DeviceDatabases = { throw IllegalStateException(UNAVAILABLE) },
     val rootProbe: (serial: String) -> RootProbe = { throw IllegalStateException(UNAVAILABLE) },
+    /** How `su` takes a command when the user granted root in the phone's mirror window Database tab; else null. */
+    val grantedRoot: (serial: String) -> SuStyle? = { null },
+    /** How long `db_query` lets one statement run before stopping it. */
+    val dbQueryTimeoutMs: Long = 10_000,
 ) {
     companion object {
         internal const val UNAVAILABLE = "Phone tools aren't available"
