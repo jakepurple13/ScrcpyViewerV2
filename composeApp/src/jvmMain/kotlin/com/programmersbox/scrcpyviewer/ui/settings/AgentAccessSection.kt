@@ -40,7 +40,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.getValue
@@ -87,7 +86,7 @@ import com.programmersbox.scrcpyviewer.ui.theme.TextButton
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-const val AGENT_ACCESS_TITLE = "Let AI agents use network captures"
+const val AGENT_ACCESS_TITLE = "Let AI agents use Scrcpy Vwr"
 const val AGENT_ACCESS_DESCRIPTION =
     "Agents on this computer can read what the Network tab captures and, if you allow it, start and stop watching. " +
         "Only this computer can connect."
@@ -235,8 +234,11 @@ internal fun AgentAccessDetails(b: SettingsBindings) {
     val enabled = b.state.settings.agent.enabled
     var tab by rememberSaveable { mutableStateOf(AgentTab.Overview) }
     val wasOn = rememberSaveable { mutableStateOf(enabled) }
-    LaunchedEffect(enabled) {
-        if (enabled && !wasOn.value) tab = AgentTab.Overview
+    // Turning on shows Overview in that very composition, so the unfold starts on it; the stored tab follows after.
+    val turningOn = enabled && !wasOn.value
+    val shown = if (turningOn) AgentTab.Overview else tab
+    SideEffect {
+        if (turningOn) tab = AgentTab.Overview
         wasOn.value = enabled
     }
     AnimatedVisibility(
@@ -246,7 +248,7 @@ internal fun AgentAccessDetails(b: SettingsBindings) {
         label = "agentDetails",
     ) {
         BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
-            AgentTabs(b, tab, onTab = { tab = it }, width = maxWidth)
+            AgentTabs(b, shown, onTab = { tab = it }, width = maxWidth)
         }
     }
 }
@@ -392,7 +394,7 @@ internal fun AgentPrivacy(b: SettingsBindings) {
     val a = b.state.settings.agent
     val reduceMotion = LocalReduceMotion.current
     SwitchRow(
-        "Hide secrets", "Shown to agents as ${SecretMask.MASK}. MQTT passwords are always hidden.",
+        "Hide secrets from agents", "Shown to agents as ${SecretMask.MASK}. MQTT passwords are always hidden.",
         a.hideSecrets, b.actions.onAgentHideSecrets,
     )
     AnimatedVisibility(visible = a.hideSecrets, enter = privacyEnter(reduceMotion), exit = privacyExit(reduceMotion)) {

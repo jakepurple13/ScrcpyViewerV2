@@ -14,6 +14,8 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -103,6 +105,45 @@ class AgentAccessScreenshotTest {
             Files.write(out, image.encodeToData(org.jetbrains.skia.EncodedImageFormat.PNG)!!.bytes)
         } finally {
             scene.close()
+        }
+    }
+
+    /**
+     * The group switch (off, mixed, on) beside the themed Switch (off, on) in each style, neon on so the glow shows
+     * (`build/screenshots/agent-mixed-switch-<style>.png`).
+     */
+    @Test
+    fun mixedSwitchInEveryStyle() {
+        for (style in com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle.entries) onEdt {
+            val theme = com.programmersbox.scrcpyviewer.ui.theme.AppTheme(mode = ThemeMode.Dark, style = style, neon = true)
+            val scene = ImageComposeScene(420, 80, Density(1f)) {
+                ScrcpyViewerTheme(theme) {
+                    CompositionLocalProvider(LocalReduceMotion provides true) {
+                        Surface {
+                            androidx.compose.foundation.layout.Row(
+                                Modifier.padding(16.dp),
+                                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(16.dp),
+                                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                            ) {
+                                for (s in listOf(ToggleableState.Off, ToggleableState.Indeterminate, ToggleableState.On)) {
+                                    MixedSwitch(s, rememberMixedSwitchLook(s), onClick = {})
+                                }
+                                com.programmersbox.scrcpyviewer.ui.theme.Switch(checked = false, onCheckedChange = null)
+                                com.programmersbox.scrcpyviewer.ui.theme.Switch(checked = true, onCheckedChange = null)
+                            }
+                        }
+                    }
+                }
+            }
+            try {
+                var t = 0L
+                repeat(30) { scene.render(t).close(); t += 16_000_000 }
+                val out = outDir.resolve("agent-mixed-switch-${style.name.lowercase()}.png")
+                Files.createDirectories(out.parent)
+                Files.write(out, scene.render(t).encodeToData(org.jetbrains.skia.EncodedImageFormat.PNG)!!.bytes)
+            } finally {
+                scene.close()
+            }
         }
     }
 

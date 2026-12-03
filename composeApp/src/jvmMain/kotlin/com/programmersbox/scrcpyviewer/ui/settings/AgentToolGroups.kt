@@ -52,7 +52,10 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -79,6 +82,10 @@ import com.programmersbox.scrcpyviewer.ui.common.layoutDp
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import com.programmersbox.scrcpyviewer.ui.mirror.network.NetConfirm
 import com.programmersbox.scrcpyviewer.ui.theme.Switch
+import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
+import com.programmersbox.scrcpyviewer.ui.theme.currentStyle
+import com.programmersbox.scrcpyviewer.ui.theme.neonGlow
+import com.programmersbox.scrcpyviewer.ui.theme.styleSunken
 import kotlinx.coroutines.flow.first
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -334,24 +341,36 @@ internal fun rememberMixedSwitchLook(state: ToggleableState): MixedSwitchLook {
         ToggleableState.Indeterminate -> Triple(26f, 22f, 6f)
     }
     fun spec() = if (reduceMotion) snap<Float>() else layoutSpring()
+    // Soft sinks the track into the surface and colors only the thumb, as the themed Switch does.
+    val soft = currentStyle == ThemeStyle.Soft
     return MixedSwitchLook(
         thumbX = animateFloatAsState(x, spec(), label = "mixedX"),
         thumbW = animateFloatAsState(w, spec(), label = "mixedW"),
         thumbH = animateFloatAsState(h, spec(), label = "mixedH"),
         track = animateColorAsState(
-            when (state) {
-                ToggleableState.On -> scheme.primary
-                ToggleableState.Indeterminate -> scheme.primaryContainer
-                ToggleableState.Off -> scheme.surfaceContainerHighest
+            when {
+                soft -> scheme.surface
+                state == ToggleableState.On -> scheme.primary
+                state == ToggleableState.Indeterminate -> scheme.primaryContainer
+                else -> scheme.surfaceContainerHighest
             },
             tween(TOOL_FADE_MILLIS), label = "mixedTrack",
         ),
-        border = animateColorAsState(if (state == ToggleableState.Off) scheme.outline else scheme.primary, tween(TOOL_FADE_MILLIS), label = "mixedBorder"),
+        border = animateColorAsState(
+            when {
+                soft -> Color.Transparent
+                state == ToggleableState.Off -> scheme.outline
+                else -> scheme.primary
+            },
+            tween(TOOL_FADE_MILLIS), label = "mixedBorder",
+        ),
         thumb = animateColorAsState(
-            when (state) {
-                ToggleableState.On -> scheme.onPrimary
-                ToggleableState.Indeterminate -> scheme.primary
-                ToggleableState.Off -> scheme.outline
+            when {
+                soft && state == ToggleableState.Off -> scheme.onSurfaceVariant.copy(alpha = 0.6f)
+                soft -> scheme.primary
+                state == ToggleableState.On -> scheme.onPrimary
+                state == ToggleableState.Indeterminate -> scheme.primary
+                else -> scheme.outline
             },
             tween(TOOL_FADE_MILLIS), label = "mixedThumb",
         ),
@@ -359,16 +378,25 @@ internal fun rememberMixedSwitchLook(state: ToggleableState): MixedSwitchLook {
 }
 
 /**
- * A Material switch with a third, mixed state (a centered 22×6 dp bar) for a group that is partly on. It only draws
- * [look]: its owner animates it, so it has no effects of its own.
+ * The themed [Switch] with a third, mixed state for a group that is partly on, in the current style: Material and
+ * Glass draw a centered 22×6 dp bar; Soft sinks the track like its switch; Retro shows its checkbox with a dash. On or
+ * mixed, it glows in a neon theme. It only draws [look]: its owner animates it, so it has no effects of its own.
  */
 @Composable
 internal fun MixedSwitch(state: ToggleableState, look: MixedSwitchLook, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val style = currentStyle
+    if (style == ThemeStyle.Retro) {
+        RetroTriCheck(state, onClick, modifier)
+        return
+    }
+    val lit = state != ToggleableState.Off
     Box(
         modifier
-            .minimumInteractiveComponentSize()
+            .then(if (style == ThemeStyle.Material) Modifier.minimumInteractiveComponentSize() else Modifier)
             .triStateToggleable(state = state, role = Role.Switch, onClick = onClick)
             .size(52.dp, 32.dp)
+            .then(if (style == ThemeStyle.Soft) Modifier.styleSunken(CircleShape) else Modifier)
+            .neonGlow(CircleShape, lit, size = 0.7f)
             .drawBehind {
                 val r = size.height / 2
                 drawRoundRect(look.track.value, cornerRadius = CornerRadius(r))
@@ -384,6 +412,32 @@ internal fun MixedSwitch(state: ToggleableState, look: MixedSwitchLook, onClick:
                     look.thumb.value, topLeft = Offset(cx - w / 2, (size.height - h) / 2), size = Size(w, h),
                     cornerRadius = CornerRadius(minOf(w, h) / 2),
                 )
+            },
+    )
+}
+
+/** Retro's checkbox (the themed Switch's Windows 95 look) with a third state: a dash while the group is partly on. */
+@Composable
+private fun RetroTriCheck(state: ToggleableState, onClick: () -> Unit, modifier: Modifier) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    Box(
+        modifier
+            .triStateToggleable(state = state, role = Role.Checkbox, onClick = onClick)
+            .padding(2.dp)
+            .size(16.dp)
+            .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+            .styleSunken(RectangleShape)
+            .drawBehind {
+                val w = size.width
+                val stroke = 2.dp.toPx()
+                when (state) {
+                    ToggleableState.On -> drawPath(
+                        Path().apply { moveTo(w * 0.25f, w * 0.5f); lineTo(w * 0.43f, w * 0.68f); lineTo(w * 0.76f, w * 0.3f) },
+                        ink, style = Stroke(stroke),
+                    )
+                    ToggleableState.Indeterminate -> drawLine(ink, Offset(w * 0.28f, w * 0.5f), Offset(w * 0.72f, w * 0.5f), stroke)
+                    ToggleableState.Off -> Unit
+                }
             },
     )
 }

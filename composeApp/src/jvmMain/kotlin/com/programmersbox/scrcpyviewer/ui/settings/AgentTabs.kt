@@ -41,6 +41,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -363,21 +364,33 @@ private fun ChangeModeCard(b: SettingsBindings) {
             textMin = 160.dp,
         )
     }
-    if (preview) AgentPromptPreview(onDone = { preview = false })
+    AgentPromptPreview(visible = preview, onDone = { preview = false })
 }
+
+/** How long the prompt preview fades in and out. */
+private const val PREVIEW_FADE_MILLIS = 150
 
 /**
  * The prompt an agent's first change shows under Ask me, read-only: its buttons only close it. It scales in with
- * [layoutSpring] and fades; under reduce motion it only fades.
+ * [layoutSpring] and fades, and closes by shrinking back and fading out; under reduce motion it only fades. It stays
+ * composed until its fade-out ends.
  */
 @Composable
-private fun AgentPromptPreview(onDone: () -> Unit) {
+private fun AgentPromptPreview(visible: Boolean, onDone: () -> Unit) {
     val reduceMotion = LocalReduceMotion.current
     val c = remember { agentPromptPreview() }
-    val scale = remember { Animatable(if (reduceMotion) 1f else 0.9f) }
+    val scale = remember { Animatable(0.9f) }
     val alpha = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { alpha.animateTo(1f, tween(150)) }
-    LaunchedEffect(Unit) { if (!reduceMotion) scale.animateTo(1f, layoutSpring()) }
+    LaunchedEffect(visible) { alpha.animateTo(if (visible) 1f else 0f, tween(PREVIEW_FADE_MILLIS)) }
+    LaunchedEffect(visible, reduceMotion) {
+        when {
+            reduceMotion -> scale.snapTo(1f)
+            visible -> scale.animateTo(1f, layoutSpring())
+            else -> scale.animateTo(0.9f, tween(PREVIEW_FADE_MILLIS))
+        }
+    }
+    val shown by remember { derivedStateOf { alpha.value > 0f } }
+    if (!visible && !shown) return
     AlertDialog(
         onDismissRequest = onDone,
         modifier = Modifier.graphicsLayer {
@@ -421,23 +434,7 @@ private fun GroupsPane(b: SettingsBindings, tab: AgentTab) {
 @Composable
 private fun ConnectionPane(b: SettingsBindings) {
     AgentCard { AgentConnection(b) }
-    AgentGroupTitle("Other")
-    AgentCard {
-        Column(Modifier.padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("AI skill for custom actions", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                Text(
-                    AI_SKILL_DESCRIPTION,
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            AiSkillControl(b)
-        }
-    }
 }
-
-const val AI_SKILL_DESCRIPTION =
-    "Teach an AI tool on this computer to write quick actions. They show up in the mirror window as soon as the AI makes them."
 
 @Composable
 internal fun AgentGroupTitle(text: String, top: Dp = 4.dp) {

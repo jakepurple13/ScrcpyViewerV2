@@ -1258,7 +1258,7 @@ class NarrowWidthsTest {
                     d.assertPrimary(label, content, "AI at $window")
                 }
                 d.openAgentTab("Network", content)
-                check(d, "Hide secrets", content, "AI › Network at $window")
+                check(d, "Hide secrets from agents", content, "AI › Network at $window")
                 d.openAgentTab("Connection", content)
                 check(d, "Apply", content, "AI › Connection at $window")
                 d.assertPrimary("New key", content, "AI › Connection at $window")

@@ -339,11 +339,10 @@ class AgentAccessSettingsTest {
             assertNotNull(hit, q)
             assertTrue("agent-access" in hit.entries.map { it.id }, q)
         }
-        // The AI skill row lives on the Connection tab, so the page has one entry, found by the skill's words too.
-        assertEquals(listOf("agent-access"), settingsCategories.single { it.id == SettingsCategoryId.Ai }.entries.map { it.id })
-        for (q in listOf("skill", "custom actions")) {
-            assertNotNull(searchSettings(settingsCategories, q).firstOrNull { it.category.id == SettingsCategoryId.Ai }, q)
-        }
+        // The AI skill keeps its own row, shown with access off too, so a search for it lands on a visible row.
+        assertEquals(listOf("ai-skill", "agent-access"), settingsCategories.single { it.id == SettingsCategoryId.Ai }.entries.map { it.id })
+        val skill = assertNotNull(searchSettings(settingsCategories, "skill").firstOrNull { it.category.id == SettingsCategoryId.Ai })
+        assertEquals("ai-skill", skill.entries.first().id)
     }
 
     // Scenes.
@@ -473,8 +472,7 @@ class AgentAccessSettingsTest {
         }
         tab("Connection")
         for (label in listOf(
-            "Port", "Use a free port if this one is taken", "Access key", "sv_••••••••3f9a", "Other", "AI skill for custom actions",
-            "Add skill to an AI tool…",
+            "Port", "Use a free port if this one is taken", "Access key", "sv_••••••••3f9a",
         )) {
             assertTrue(shown(label), "Connection: $label")
         }
@@ -580,10 +578,17 @@ class AgentAccessSettingsTest {
     }
 
     @Test
-    fun `the AI skill row is on Connection`() = scene({ SettingsUiState(settings = on, agent = listening) }) {
-        assertFalse(shown("AI skill for custom actions"), "not on Overview")
-        tab("Connection")
+    fun `the AI skill row shows with access off`() = scene({ SettingsUiState(settings = Settings()) }) {
         assertTrue(shown("AI skill for custom actions"))
+        assertTrue(shown("Add skill to an AI tool…"))
+    }
+
+    @Test
+    fun `the AI skill row is in one place only`() = scene({ SettingsUiState(settings = on, agent = listening) }) {
+        for (t in listOf("Overview", "Network", "Connection")) {
+            tab(t)
+            assertEquals(1, text("AI skill for custom actions").size, "on $t")
+        }
     }
 
     @Test
@@ -595,10 +600,28 @@ class AgentAccessSettingsTest {
             state = state.copy(settings = Settings())
             frames(90)
             state = state.copy(settings = on)
+            // From the first frame of the unfold: Overview, and no Connection sliding away.
+            repeat(12) {
+                frame()
+                assertTrue(text("Access key").isEmpty(), "frame ${it + 1}: Connection is not composed")
+                assertTrue(text("When an agent wants to change something").isNotEmpty(), "frame ${it + 1}: Overview")
+            }
             frames(90)
             assertTrue(shown("When an agent wants to change something"))
             assertFalse(shown("Access key"))
         }
+    }
+
+    @Test
+    fun `the prompt preview fades out when it closes`() = scene({ SettingsUiState(settings = on, agent = listening) }) {
+        click("Preview the prompt")
+        val prompt = agentPromptPreview()
+        val close = nodes().last { SemanticsActions.OnClick in it.config && it.has(prompt.dismiss) }
+        close.config[SemanticsActions.OnClick].action?.invoke()
+        frames(2)
+        assertTrue(text(prompt.title).isNotEmpty(), "still there, fading out")
+        frames(60)
+        assertTrue(text(prompt.title).isEmpty(), "gone")
     }
 
     @Test
