@@ -32,10 +32,19 @@ fun onEdt(block: () -> Unit) {
  * registered when the first window or scene starts. Tests fork every 25 classes, so a bitmap-only class that runs
  * first in its fork would fail with "No Compose UI graphics implementation is registered". Registering again is a no-op.
  */
-@OptIn(InternalComposeUiApi::class)
 fun testImageBitmap(width: Int, height: Int): ImageBitmap {
-    registerSkikoComposeImplementation()
+    ensureComposeGraphics()
     return ImageBitmap(width, height)
+}
+
+/**
+ * Registers Compose's Skiko graphics backend. Tests that build a low-level scene (`CanvasLayersComposeScene`) or an
+ * [ImageBitmap] without an `ImageComposeScene` or window must call this first, or they fail when they are the first
+ * Compose user in their fork. Calling it again is a no-op.
+ */
+@OptIn(InternalComposeUiApi::class)
+fun ensureComposeGraphics() {
+    registerSkikoComposeImplementation()
 }
 
 /** This rendered image's pixels, read onto the heap; the image and the bitmap copied from it are closed. */

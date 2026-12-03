@@ -17,6 +17,7 @@ import androidx.compose.ui.scene.CanvasLayersComposeScene
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.programmersbox.scrcpyviewer.ui.ensureComposeGraphics
 import kotlinx.coroutines.Dispatchers
 import java.io.File
 import kotlin.test.Test
@@ -53,6 +54,7 @@ class ComposeDragOutStarterTest {
 
     @Test
     fun `starts the OS drag when the pointer is outside the tab`() {
+        ensureComposeGraphics()
         val manager = FakeManager()
         val starter = ComposeDragOutStarter()
         val recomposer = FrameRecomposer(Dispatchers.Unconfined)
