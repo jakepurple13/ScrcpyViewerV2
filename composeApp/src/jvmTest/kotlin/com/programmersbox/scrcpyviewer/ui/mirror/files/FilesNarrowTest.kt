@@ -112,13 +112,23 @@ class FilesNarrowTest {
         dirs["/sdcard/Download/Telegram"] = Listing.Entries(listOf(DeviceEntry("voice.ogg", false, 91_000, PHOTO_TIME)))
     }
 
+    private val tempDirs = mutableListOf<java.nio.file.Path>()
+
+    private fun tempDir(prefix: String) = Files.createTempDirectory(prefix).also { tempDirs.add(it) }
+
+    @kotlin.test.AfterTest
+    fun deleteTempDirs() {
+        tempDirs.forEach { it.toFile().deleteRecursively() }
+        tempDirs.clear()
+    }
+
     private fun browser(
         transfers: FileTransfers = FileTransfers(queue = null, pushTarget = "/sdcard/Download/") {},
         enqueue: (List<TransferRequest>) -> List<Long> = { emptyList() },
         jobs: Flow<List<TransferJob>> = emptyFlow(),
     ) = FilesBrowser(
         "SER", files, transfers, QuickActionsMemory(),
-        AppSettings(Files.createTempDirectory("files-narrow").resolve("settings.json")), "/sdcard/Download",
+        AppSettings(tempDir("files-narrow").resolve("settings.json")), "/sdcard/Download",
         CoroutineScope(Dispatchers.Unconfined), {}, enqueue = enqueue, jobs = jobs,
     )
 
@@ -368,7 +378,7 @@ class FilesNarrowTest {
 
     @Test
     fun `share sends the pulled files with their types`() = onEdt {
-        val dir = Files.createDirectories(Files.createTempDirectory("share-pull").resolve("SER").resolve("share"))
+        val dir = Files.createDirectories(tempDir("share-pull").resolve("SER").resolve("share"))
         files.dirs["/sdcard/Download"] = Listing.Entries(
             listOf(
                 DeviceEntry("a.png", false, 10, PHOTO_TIME),

@@ -335,14 +335,7 @@ private fun ReportWindowBody(report: OpenReport, vm: ReportViewModel, state: Rep
     val badges by vm.badges.collectAsState()
     val copy = rememberCopyAction()
     val platform = remember { OpenPlatform.current() }
-    val snackbarHost = LocalSnackbarHostState.current
-    val shareScope = rememberCoroutineScope()
-    val launcher = rememberShareLauncher(onFailed = { message ->
-        shareScope.launch {
-            snackbarHost?.currentSnackbarData?.dismiss()
-            snackbarHost?.showSnackbar(message)
-        }
-    })
+    val launcher = rememberSnackbarShareLauncher()
     val menu = remember(ready, platform, launcher) {
         listOfNotNull(
             ready?.let { r -> ReportMenuItem("Copy device info", Icons.Outlined.ContentCopy) { copy(deviceInfoText(r.overview)) } },
@@ -388,12 +381,7 @@ private fun ReadySection(
     val copyWithMessage = rememberCopyActionWithMessage()
     val scope = rememberCoroutineScope()
     val snackbar = LocalSnackbarHostState.current
-    val shareLauncher = rememberShareLauncher(onFailed = { message ->
-        scope.launch {
-            snackbar?.currentSnackbarData?.dismiss()
-            snackbar?.showSnackbar(message)
-        }
-    })
+    val shareLauncher = rememberSnackbarShareLauncher()
     // Copies the zip entry out and shows it in Finder (Files, All services, Trace).
     val reveal: (String) -> Unit = { name ->
         scope.launch {

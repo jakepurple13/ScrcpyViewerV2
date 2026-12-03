@@ -52,8 +52,8 @@ class NetworkTabTest {
     fun `Share HAR in the detail menu shares one json file with every row`() = onEdt {
         val prop = "scrcpyviewer.cacheDir"
         val previous = System.getProperty(prop)
-        val cache = java.nio.file.Files.createTempDirectory("share-har").resolve("cache")
-        System.setProperty(prop, cache.toString())
+        val temp = java.nio.file.Files.createTempDirectory("share-har")
+        System.setProperty(prop, temp.resolve("cache").toString())
         try {
             withRig(NetRig().watching()) { r ->
                 val sharer = RecordingSharer()
@@ -82,6 +82,7 @@ class NetworkTabTest {
             }
         } finally {
             if (previous == null) System.clearProperty(prop) else System.setProperty(prop, previous)
+            temp.toFile().deleteRecursively()
         }
     }
 

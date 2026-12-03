@@ -31,6 +31,7 @@ import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
 import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -323,6 +324,36 @@ class MarkupEditorTest {
             assertEquals(0.5f, c.width / c.height, 0.02f)
         }
         e.close()
+    }
+
+    @Test
+    fun `Share, Save and Copy stay inside the window and unsqueezed at 360, 520, 700 and 1000 dp`() = onEdt {
+        for (w in listOf(360, 520, 700, 1000)) {
+            val e = Content(motion = false, w = w, h = 700)
+            val d = e.d
+            d.frames(20)
+            val actions = assertNotNull(d.nodes().firstOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == TOOLBAR_ACTIONS_TAG }, "actions at $w")
+            val shareButton = generateSequence(assertNotNull(d.described("Share"), "Share at $w")) { it.parent }
+                .first { SemanticsActions.OnClick in it.config }
+            for ((name, bounds) in listOf(
+                "Share" to shareButton.boundsInRoot,
+                "Save" to assertNotNull(d.texted("Save"), "Save at $w").boundsInRoot,
+                "Copy" to assertNotNull(d.texted("Copy"), "Copy at $w").boundsInRoot,
+            )) {
+                assertTrue(bounds.width > 1f && bounds.left >= 0f && bounds.right <= w + 0.5f, "$name inside $w: $bounds")
+            }
+            val squeezed = d.nodes().filter { node ->
+                val b = node.boundsInRoot
+                if (node.size.width !in 1..39 || !actions.boundsInRoot.contains(b.center)) return@filter false
+                val text = node.config.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text } ?: return@filter false
+                if (text.length <= 3) return@filter false
+                val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+                node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(layouts)
+                layouts.isEmpty() || layouts.any { l -> l.lineCount > 1 || (0 until l.lineCount).any(l::isLineEllipsized) }
+            }
+            assertTrue(squeezed.isEmpty(), "texts squeezed under 40 px at $w: ${squeezed.map { it.size.width }}")
+            e.close()
+        }
     }
 
     @Test
@@ -851,6 +882,7 @@ class MarkupEditorTest {
             e.close()
         } finally {
             if (previous == null) System.clearProperty(property) else System.setProperty(property, previous)
+            root.toFile().deleteRecursively()
         }
     }
 

@@ -89,8 +89,6 @@ import com.programmersbox.scrcpyviewer.ui.common.onPickerThread
 import com.programmersbox.scrcpyviewer.ui.common.revealInFolder
 import com.programmersbox.scrcpyviewer.ui.common.revealLabel
 import com.programmersbox.scrcpyviewer.ui.theme.TextButton
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.nio.file.Path
 
 private val ExportShape = RoundedCornerShape(8.dp)
@@ -294,7 +292,7 @@ internal fun LogcatExportButton(controller: LogcatController, motion: Boolean, p
                             menu = false
                             controller.export(
                                 format,
-                                { name, _ -> withContext(Dispatchers.IO) { ShareFiles.newFile(name) } },
+                                { name, _ -> ShareFiles.newFile(name) }, // `name` already ends in the extension
                                 share = true,
                                 onDone = { path -> launcher.share(shareAnchor) { file(path.toString(), mimeFor(path)) } },
                             )
