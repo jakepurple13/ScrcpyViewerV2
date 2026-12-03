@@ -7,6 +7,7 @@ import androidx.compose.material.icons.filled.Android
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.IntSize
@@ -78,6 +79,11 @@ data class MirrorUiState(
      * this one only marks that a recording runs.
      */
     val recordingLabel: String? = null,
+    /**
+     * "Recording trace 0:12" while a Perfetto trace records on this phone (red, after [recordingLabel] when both run).
+     * With [StatusReadouts] the status line shows the label from there instead.
+     */
+    val traceLabel: String? = null,
     /** `display-orientation`: how the frame is turned on screen. */
     val orientation: DisplayOrientation = DisplayOrientation.R0,
     /** Install APK… and Push file… can be used (adb available, device connected). */
@@ -103,7 +109,12 @@ data class MirrorUiState(
  * line alone: carried in [MirrorUiState] they would recompose the whole window content on every tick.
  */
 @Stable
-class StatusReadouts(val fps: State<Double>, val recordingLabel: State<String?>)
+class StatusReadouts(
+    val fps: State<Double>,
+    val recordingLabel: State<String?>,
+    /** "Recording trace 0:12" while a trace records on this phone. */
+    val traceLabel: State<String?> = mutableStateOf(null),
+)
 
 /** Milliseconds on the monotonic clock the click dots use. */
 internal fun monotonicMillis(): Long = System.nanoTime() / 1_000_000

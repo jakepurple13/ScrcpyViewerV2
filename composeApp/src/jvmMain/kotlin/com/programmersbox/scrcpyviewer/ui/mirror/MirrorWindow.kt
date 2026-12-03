@@ -85,6 +85,11 @@ import com.programmersbox.scrcpyviewer.ui.window.ScreenGeometry
 import com.programmersbox.scrcpyviewer.ui.window.animateMacFrame
 import com.programmersbox.scrcpyviewer.ui.common.PcClipboard
 import org.koin.compose.koinInject
+import com.programmersbox.scrcpyviewer.state.AppSettings
+import com.programmersbox.scrcpyviewer.traces.record.TraceRecordJobs
+import com.programmersbox.scrcpyviewer.ui.navigation.MainWindowRequests
+import com.programmersbox.scrcpyviewer.ui.traces.record.RecordDialogHost
+import com.programmersbox.scrcpyviewer.ui.traces.record.RecordTraceDialogHost
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.type
 import com.programmersbox.scrcpyviewer.bugreport.BugReportJobs
@@ -184,6 +189,12 @@ fun MirrorWindow(
     bugReportJobs: BugReportJobs = koinInject(),
     /** ⌘⇧O opens a picked report through it. */
     bugReportWindows: BugReportWindows = koinInject(),
+    /** The Actions tab's Record trace tile, its dialog and the status line's "Recording trace" label follow it. */
+    traceRecordJobs: TraceRecordJobs = koinInject(),
+    /** The record dialog starts from the choices saved there. */
+    appSettings: AppSettings = koinInject(),
+    /** A trace this window's dialog saved is shown in the main window's Traces through it. */
+    mainWindowRequests: MainWindowRequests = koinInject(),
 ) {
     val values = session.values
     val e = values.entries
@@ -232,10 +243,13 @@ fun MirrorWindow(
             delay(1_000 - (elapsed / 1_000_000) % 1_000) // tick on the second
         }
     }
-    val readouts = remember(fps, recordingState) {
+    // Traces recording on any phone. Read lazily (by the status line, the tile, the dialog): the elapsed time ticks.
+    val traceJobs = traceRecordJobs.jobs.collectAsState()
+    val readouts = remember(fps, recordingState, traceJobs) {
         StatusReadouts(
             fps = fps,
             recordingLabel = derivedStateOf { if (recordingState.value != null) recordingElapsed.value ?: recordingLabel(0) else null },
+            traceLabel = derivedStateOf { traceRecordingLabel(traceJobs.value[serial]) },
         )
     }
 
@@ -336,6 +350,9 @@ fun MirrorWindow(
     }
     LaunchedEffect(reportTile) { reportTile.watch() }
     val reportJobs by bugReportJobs.jobs.collectAsState()
+    // The Record trace tile opens this window's own dialog, for this phone; its trace lands in the main window's Traces.
+    val traceDialog = remember(serial) { RecordDialogHost(appSettings, controller.devices) }
+    DisposableEffect(traceDialog) { onDispose { mainWindowRequests.showingRecording(traceDialog, null) } }
     val quickActions = rememberQuickActions(
         serial, session, adb, ::notify, onManage = actionsNavigation::open, onNewAction = actionsNavigation::openNew, title = model,
         followers = {
@@ -345,6 +362,8 @@ fun MirrorWindow(
         },
         onTakeBugReport = reportTile::take,
         bugReportTile = { bugReportTile(reportJobs[serial], device?.info?.sdk, reportTile.failure, reportTile.opened) },
+        onRecordTrace = { traceDialog.open(serial) },
+        traceTile = { traceTile(traceJobs.value[serial], device?.info?.sdk) },
     )
     // ⌘⇧O (Ctrl+Shift+O) opens a report file from this window too; a bad file is said here.
     val openReport = rememberOpenReportPicker(bugReportWindows, onError = ::notify)
@@ -1036,6 +1055,12 @@ fun MirrorWindow(
                 SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 80.dp, bottom = 44.dp))
                 // An AI agent's "Let <tool> control capture?": in this window whatever tab is open, sheet or not.
                 quickActions.network?.let { com.programmersbox.scrcpyviewer.ui.mirror.network.AgentPromptDialog(it) }
+                // Record trace, for this phone. A failure shown here isn't reported again by the main window.
+                RecordTraceDialogHost(
+                    traceDialog, traceRecordJobs,
+                    onDone = mainWindowRequests::landRecordedTrace,
+                    onShowing = { mainWindowRequests.showingRecording(traceDialog, it) },
+                )
             }
         }
     }

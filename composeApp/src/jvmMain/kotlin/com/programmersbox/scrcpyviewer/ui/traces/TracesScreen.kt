@@ -6,7 +6,11 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.TooltipArea
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,8 +23,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.FileOpen
+import androidx.compose.material.icons.outlined.Timeline
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
@@ -45,6 +53,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -60,6 +69,9 @@ import com.programmersbox.scrcpyviewer.ui.bugreport.SectionLabel
 import com.programmersbox.scrcpyviewer.ui.bugreport.rememberSnackbarShareLauncher
 import com.programmersbox.scrcpyviewer.ui.common.AdaptiveListDetail
 import com.programmersbox.scrcpyviewer.ui.common.AdaptiveRow
+import com.programmersbox.scrcpyviewer.ui.common.ControlSize
+import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
+import com.programmersbox.scrcpyviewer.ui.traces.record.RECORD_TRACE_LABEL
 import com.programmersbox.scrcpyviewer.ui.common.ListDetailPanes
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.common.LocalSnackbarHostState
@@ -87,13 +99,17 @@ import kotlin.io.path.name
 
 const val TracesTitle = "Traces"
 const val OpenTraceFileText = "Open file…"
+const val RecordTraceText = RECORD_TRACE_LABEL
 const val TraceSearchHint = "Search traces"
 const val RecordedGroupLabel = "Recorded on this computer"
 const val OpenedGroupLabel = "Opened files"
 const val ReportsGroupLabel = "In bug reports"
 const val ScanningReportsText = "Looking in bug reports…"
 const val DropTracesHint = "Drop .perfetto-trace, .pftrace or .trace files here"
-const val EmptyTracesText = "No traces yet. Choose Open file…, or drop a .perfetto-trace, .pftrace or .trace file on this window."
+const val EmptyTracesText = "No traces yet. Choose Record trace or Open file…, or drop a .perfetto-trace, .pftrace or .trace file on this window."
+
+/** The empty state (its text and buttons), for tests. */
+const val EmptyTracesTag = "traces-empty"
 const val NoMatchesText = "No traces match your search."
 const val NoTraceSelectedText = "Pick a trace to see it here."
 
@@ -128,8 +144,9 @@ internal fun TraceEntry.matches(query: String): Boolean {
 
 /**
  * The Traces rail destination, a task screen ([AdaptiveListDetail]): the list of traces (recorded here, opened files,
- * traces in bug reports) with search, Open file… and the drop hint; the panel shows the picked trace in the shared
- * [TraceViewer]. Narrower than two panes the list comes first and the viewer is pushed over it.
+ * traces in bug reports) with search, Record trace ([onRecord], the record dialog), Open file… and the drop hint; the
+ * panel shows the picked trace in the shared [TraceViewer]. Narrower than two panes the list comes first and the
+ * viewer is pushed over it.
  *
  * [entries] and [scanning] come from the library (the report scan never holds back the other groups). A row's right
  * click opens its menu; deleting hides the row with an Undo snackbar, and the file goes to the trash when the
@@ -149,6 +166,7 @@ fun TracesScreen(
     panes: ListDetailPanes = rememberListDetailPanes(),
     recording: List<TraceRecordJob> = emptyList(),
     onStopRecording: (serial: String) -> Unit = {},
+    onRecord: () -> Unit = {},
 ) {
     val selected by state.selected.collectAsState()
     val openRequest by state.openRequest.collectAsState()
@@ -191,6 +209,7 @@ fun TracesScreen(
                 selected = selected,
                 renaming = renaming,
                 onOpenFile = onOpenFile,
+                onRecord = onRecord,
                 onPick = { key ->
                     state.select(key)
                     panes.push()
@@ -345,7 +364,8 @@ private fun EmptyPanel() {
     }
 }
 
-/** The list pane: the header with Open file…, search, the groups, and the drop hint at the end. */
+/** The list pane: the header with Record trace and Open file…, search, the groups, and the drop hint at the end. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TraceList(
     entries: List<TraceEntry>,
@@ -358,6 +378,7 @@ private fun TraceList(
     selected: TraceKey?,
     renaming: TraceKey?,
     onOpenFile: () -> Unit,
+    onRecord: () -> Unit,
     onPick: (TraceKey) -> Unit,
     onRename: (TraceKey, String) -> Unit,
     onRenameCancel: () -> Unit,
@@ -376,13 +397,7 @@ private fun TraceList(
                 text = {
                     Text(TracesTitle, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 },
-                control = {
-                    FilledTonalButton(onClick = onOpenFile) {
-                        Icon(Icons.Outlined.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(OpenTraceFileText, maxLines = 1)
-                    }
-                },
+                control = { size -> HeaderButtons(size, onRecord, onOpenFile) },
                 textMin = 80.dp,
             )
             SearchField(query, onQuery, TraceSearchHint, Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp))
@@ -394,12 +409,22 @@ private fun TraceList(
                 .padding(bottom = 16.dp),
         ) {
             AnimatedVisibility(entries.isEmpty() && recording.isEmpty() && !scanning, enter = enter, exit = exit) {
-                Text(
-                    EmptyTracesText,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
-                )
+                Column(Modifier.fillMaxWidth().testTag(EmptyTracesTag).padding(horizontal = 8.dp, vertical = 12.dp)) {
+                    Text(
+                        EmptyTracesText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    // The header's two actions again; a narrow list wraps Open file… under Record trace.
+                    FlowRow(
+                        Modifier.fillMaxWidth().padding(top = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        RecordButton(onRecord, iconOnly = false)
+                        OpenFileButton(onOpenFile, iconOnly = false)
+                    }
+                }
             }
             AnimatedVisibility(entries.isNotEmpty() && shown.isEmpty() && recording.isEmpty(), enter = enter, exit = exit) {
                 Text(
@@ -518,4 +543,63 @@ private fun DropHint(modifier: Modifier = Modifier) {
             textAlign = TextAlign.Center,
         )
     }
+}
+
+/**
+ * The list header's actions at [size]: Record trace (filled, the primary action) then Open file… (tonal), labels only,
+ * so both fit the 300 dp list of two panes. [ControlSize.Icons] keeps Record trace's label and drops Open file…'s to an
+ * icon; [ControlSize.Menu] drops both. An icon-only button is named by its tooltip. Composed in [AdaptiveRow]'s probes
+ * too, so no effects here.
+ */
+@Composable
+private fun HeaderButtons(size: ControlSize, onRecord: () -> Unit, onOpenFile: () -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        RecordButton(onRecord, iconOnly = size == ControlSize.Menu, leadingIcon = false)
+        OpenFileButton(onOpenFile, iconOnly = size != ControlSize.Full, leadingIcon = false)
+    }
+}
+
+@Composable
+private fun RecordButton(onClick: () -> Unit, iconOnly: Boolean, leadingIcon: Boolean = true) {
+    if (iconOnly) {
+        IconTooltip(RecordTraceText) {
+            FilledIconButton(onClick = onClick) {
+                Icon(Icons.Outlined.Timeline, contentDescription = RecordTraceText, modifier = Modifier.size(18.dp))
+            }
+        }
+    } else {
+        Button(onClick = onClick) {
+            if (leadingIcon) {
+                Icon(Icons.Outlined.Timeline, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(RecordTraceText, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun OpenFileButton(onClick: () -> Unit, iconOnly: Boolean, leadingIcon: Boolean = true) {
+    if (iconOnly) {
+        IconTooltip(OpenTraceFileText) {
+            FilledTonalIconButton(onClick = onClick) {
+                Icon(Icons.Outlined.FileOpen, contentDescription = OpenTraceFileText, modifier = Modifier.size(18.dp))
+            }
+        }
+    } else {
+        FilledTonalButton(onClick = onClick) {
+            if (leadingIcon) {
+                Icon(Icons.Outlined.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(OpenTraceFileText, maxLines = 1)
+        }
+    }
+}
+
+/** An icon-only button named by a tooltip of [label]. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun IconTooltip(label: String, content: @Composable () -> Unit) {
+    TooltipArea(tooltip = { LabelTooltip(label) }) { content() }
 }

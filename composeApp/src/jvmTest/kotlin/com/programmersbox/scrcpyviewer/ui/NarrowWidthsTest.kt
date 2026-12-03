@@ -564,6 +564,8 @@ class NarrowWidthsTest {
                     d.frames(150)
                     // The list pane before any click: Open file… inside the window, no text squeezed (check does both).
                     check(d, com.programmersbox.scrcpyviewer.ui.traces.OpenTraceFileText, content, "Traces list at $window")
+                    // Record trace, the header's primary action, beside it (its label may drop to an icon).
+                    d.assertPrimary(com.programmersbox.scrcpyviewer.ui.traces.RecordTraceText, content, "Traces list at $window")
                     d.assertPrimary("a15-startup", content, "Traces list at $window")
                     d.clickText("a15-startup", content)
                     // The viewer (pushed, or beside the list from 840): its primary action is inside the window.

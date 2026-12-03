@@ -2,6 +2,7 @@ package com.programmersbox.scrcpyviewer.traces.record
 
 import com.programmersbox.scrcpyviewer.adb.AdbClient
 import com.programmersbox.scrcpyviewer.adb.Device
+import com.programmersbox.scrcpyviewer.apps.DeviceApp
 import com.programmersbox.scrcpyviewer.apps.DeviceApps
 import com.programmersbox.scrcpyviewer.di.AppScope
 import com.programmersbox.scrcpyviewer.files.shellQuote
@@ -154,6 +155,9 @@ class TraceRecordJobs(
         }
         return StartResult.Started
     }
+
+    /** [serial]'s launchable apps, for the record dialog's app picker. Throws when the phone can't list them. */
+    suspend fun listApps(serial: String): List<DeviceApp> = apps(serial).list()
 
     /**
      * Stop now: ends the recording on [serial] with `kill -TERM` and keeps what was recorded. Pressed before `perfetto`

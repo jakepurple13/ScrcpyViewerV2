@@ -302,7 +302,7 @@ fun main() {
             // the fade keeps it until it has faded; otherwise it goes at once, as it always has.
             visible = realVisible && (shuttingDown == null || (quit.keepsWindow && !quit.hidden) || !quit.faded),
             titleBar = { MainTitle() },
-            // The ⋮ menu: Open bug report…, Take bug report on each connected device, Settings….
+            // The ⋮ menu: Open bug report…, Take bug report and Record trace on each connected device, Settings….
             titleBarEnd = {
                 val devices by mirrorController.devices.collectAsState()
                 MainMenuButton(
@@ -311,6 +311,8 @@ fun main() {
                     onTakeReport = { takeBugReportInMainWindow(bugReportJobs, it, mainWindowRequests) },
                     onSettings = { mainWindowRequests.show(TopLevelRoute.Settings) },
                     modifier = Modifier.padding(horizontal = 6.dp),
+                    // App opens its record dialog for that phone, over whichever screen is up.
+                    onRecordTrace = { mainWindowRequests.showRecordTraceDialog(it.serial) },
                 )
             },
             minSize = MainWindowMinSize,

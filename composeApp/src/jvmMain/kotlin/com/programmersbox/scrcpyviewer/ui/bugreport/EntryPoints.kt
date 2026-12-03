@@ -8,6 +8,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.TooltipArea
 import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -18,6 +19,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.FileOpen
+import androidx.compose.material.icons.outlined.Timeline
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -74,6 +76,8 @@ import com.programmersbox.scrcpyviewer.ui.mirror.files.shortcutLabel
 import com.programmersbox.scrcpyviewer.ui.theme.OutlinedButton
 import java.nio.file.Path
 import com.programmersbox.scrcpyviewer.bugreport.sections.traceExtensions
+import com.programmersbox.scrcpyviewer.ui.traces.record.canRecordTrace
+import com.programmersbox.scrcpyviewer.ui.traces.record.phoneUnavailableReason
 
 // Where a bug report starts from (other than the Reports screen): the device detail button, the main title bar's ⋮
 // menu and ⌘⇧O in every window, and a report .zip dropped on the main window or a report window.
@@ -158,7 +162,8 @@ fun canTakeBugReport(device: Device): Boolean = device.state == DeviceState.Devi
 
 /**
  * The main window's ⋮ title bar menu: Open bug report… with its shortcut, "Take bug report on" each connected device
- * (one older than Android 7 off), then Settings…. The menu sits beside its button, never in a bar item.
+ * (one older than Android 7 off), "Record trace on" each connected device (one older than Android 9 off, with the
+ * reason; none without [onRecordTrace]), then Settings…. The menu sits beside its button, never in a bar item.
  */
 @Composable
 fun MainMenuButton(
@@ -168,6 +173,7 @@ fun MainMenuButton(
     onSettings: () -> Unit,
     modifier: Modifier = Modifier,
     isMac: Boolean = Os.isMac,
+    onRecordTrace: ((Device) -> Unit)? = null,
 ) {
     var open by remember { mutableStateOf(false) }
     Box(modifier) {
@@ -200,6 +206,32 @@ fun MainMenuButton(
                     enabled = canTakeBugReport(device),
                     leadingIcon = { Icon(Icons.Filled.PhoneAndroid, contentDescription = null, Modifier.size(18.dp)) },
                 )
+            }
+            if (onRecordTrace != null) {
+                Text(
+                    "Record trace on",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 4.dp),
+                )
+                if (connected.isEmpty()) {
+                    DropdownMenuItem(text = { Text("No device connected", maxLines = 1) }, onClick = {}, enabled = false)
+                }
+                connected.forEach { device ->
+                    // A phone older than Android 9 is listed, off, with the reason under its name.
+                    val reason = phoneUnavailableReason(device)
+                    DropdownMenuItem(
+                        text = {
+                            Column {
+                                Text(deviceTitle(device), maxLines = 1)
+                                if (reason != null) Text(reason, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                            }
+                        },
+                        onClick = { open = false; onRecordTrace(device) },
+                        enabled = canRecordTrace(device),
+                        leadingIcon = { Icon(Icons.Outlined.Timeline, contentDescription = null, Modifier.size(18.dp)) },
+                    )
+                }
             }
             HorizontalDivider(Modifier.padding(vertical = 4.dp))
             DropdownMenuItem(text = { Text("Settings…", maxLines = 1) }, onClick = { open = false; onSettings() })

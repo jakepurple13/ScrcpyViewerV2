@@ -20,7 +20,7 @@ import kotlinx.coroutines.flow.update
 /** Why [device] can't record a trace (older than Android 9), or null when it can. */
 fun phoneUnavailableReason(device: Device): String? {
     val sdk = device.info?.sdk ?: return null
-    return if (sdk < TRACE_RECORD_MIN_SDK) "Needs Android 9 or newer" else null
+    return if (sdk < TRACE_RECORD_MIN_SDK) TRACE_NEEDS_ANDROID_9 else null
 }
 
 /**
@@ -83,6 +83,14 @@ class RecordFormState(
 
     fun setBuffer(mb: Int) {
         if (mb in TraceBufferSizesMb) set { it.copy(bufferMb = mb) }
+    }
+
+    /**
+     * Sets every choice at once (Try again after a failure restores that job's options). Saves nothing; the form's
+     * rules still hold: cold start only with App startup, and a buffer size not listed falls back to the default.
+     */
+    fun setOptions(options: TraceRecordOptions) = set {
+        if (options.bufferMb in TraceBufferSizesMb) options else options.copy(bufferMb = TraceRecordOptions().bufferMb)
     }
 
     fun setEnableTraced(on: Boolean) {

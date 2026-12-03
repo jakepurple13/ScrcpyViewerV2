@@ -3,6 +3,7 @@ package com.programmersbox.scrcpyviewer.ui.traces
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
@@ -16,6 +17,7 @@ import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
@@ -69,7 +71,14 @@ class TracesScreenSceneTest {
     @AfterTest
     fun tearDown() = f.close()
 
-    private class Ctx(val driver: SceneDriver, val width: Int, val snackbar: SnackbarHostState, val log: MutableList<String>, val state: () -> TracesState)
+    private class Ctx(
+        val driver: SceneDriver,
+        val width: Int,
+        val snackbar: SnackbarHostState,
+        val log: MutableList<String>,
+        val primary: () -> Color,
+        val state: () -> TracesState,
+    )
 
     private fun scene(
         width: Int,
@@ -85,6 +94,7 @@ class TracesScreenSceneTest {
         val snackbar = SnackbarHostState()
         val log = mutableListOf<String>()
         var made: TracesState? = null
+        var primary = Color.Unspecified
         val d = SceneDriver(ImageComposeScene(width, height, Density(1f)) {
             ScrcpyViewerTheme(ThemeMode.Light) {
                 CompositionLocalProvider(LocalReduceMotion provides reduce, LocalWindowInfo provides info, LocalSnackbarHostState provides snackbar) {
@@ -97,6 +107,7 @@ class TracesScreenSceneTest {
                             },
                         ) {
                             val scope = rememberCoroutineScope()
+                            primary = MaterialTheme.colorScheme.primary
                             val state = remember { TracesState(f.library, f.sessions, scope, closeWindow = { log += "closeWindow" }).also { made = it } }
                             val launcher = remember { PerfettoLauncher(scope) }
                             DisposableEffect(state) { onDispose { state.dispose() } }
@@ -104,6 +115,7 @@ class TracesScreenSceneTest {
                             val scan by f.library.scanningReports.collectAsState()
                             TracesScreen(
                                 state, entries, scanning ?: scan, onOpenFile = { log += "openFile" },
+                                onRecord = { log += "record" },
                                 onOpenWindow = { log += "window:$it" }, perfetto = launcher, tool = f.tool,
                                 panes = rememberListDetailPanes(),
                                 recording = recording,
@@ -116,7 +128,7 @@ class TracesScreenSceneTest {
         })
         try {
             d.frames(60)
-            Ctx(d, width, snackbar, log) { assertNotNull(made) }.block()
+            Ctx(d, width, snackbar, log, { primary }) { assertNotNull(made) }.block()
         } finally {
             d.scene.close()
         }
@@ -405,6 +417,73 @@ class TracesScreenSceneTest {
             assertTrue(text(EmptyTracesText).isNotEmpty(), "$w: empty text")
             click(OpenTraceFileText)
             assertEquals(listOf("openFile"), log)
+        }
+    }
+
+    /** The empty state names both actions and offers both buttons under its text. */
+    @Test
+    fun emptyStateHasBothButtons() {
+        f.reload()
+        assertEquals(
+            "No traces yet. Choose Record trace or Open file…, or drop a .perfetto-trace, .pftrace or .trace file on this window.",
+            EmptyTracesText,
+        )
+        for (w in listOf(360, 520, 700, 1000)) scene(w) {
+            val empty = assertNotNull(text(EmptyTracesText).firstOrNull(), "$w: empty text").bounds()
+            val tags = tagged(EmptyTracesTag)
+            assertEquals(1, tags.size, "$w: the empty state")
+            val inEmpty = nodes().filter { tags.first().bounds().contains(it.bounds().center) }
+            fun button(label: String) = assertNotNull(
+                inEmpty.filter { SemanticsActions.OnClick in it.config && (it.hasText(label) || label in it.described() || it.children.any { c -> label in c.described() }) }
+                    .minByOrNull { it.bounds().width },
+                "$w: $label button in the empty state",
+            ).bounds()
+            val record = button(RecordTraceText)
+            val open = button(OpenTraceFileText)
+            for (b in listOf(record, open)) {
+                assertTrue(b.top >= empty.bottom - 0.5f, "$w: buttons under the text: $b vs $empty")
+                assertTrue(b.left >= -0.5f && b.right <= w + 0.5f, "$w: inside the window: $b")
+            }
+            log.clear()
+            val target = inEmpty.filter { SemanticsActions.OnClick in it.config && it.bounds() == record }.first()
+            target.config[SemanticsActions.OnClick].action?.invoke()
+            driver.frames(10)
+            assertEquals(listOf("record"), log, "$w: Record trace in the empty state")
+        }
+    }
+
+    /** The header: Record trace (filled, primary) then Open file… (tonal), both inside the window at every width. */
+    @Test
+    fun headerHasRecordAndOpen() {
+        f.standard().reload()
+        for (w in listOf(360, 520, 700, 1000)) scene(w) {
+            fun header(label: String) = assertNotNull(
+                (text(label) + described(label)).minByOrNull { it.bounds().top },
+                "$w: $label in the header (texts ${nodes().flatMap { it.texts() }})",
+            )
+            val record = header(RecordTraceText).bounds()
+            val open = header(OpenTraceFileText).bounds()
+            for (b in listOf(record, open)) {
+                assertTrue(b.left >= -0.5f && b.right <= w + 0.5f, "$w: inside the window: $b")
+                assertTrue(b.top < top(TraceSearchHint), "$w: above the search field")
+            }
+            assertTrue(record.left < open.left, "$w: Record trace comes first: $record, $open")
+            // Filled with the primary color; Open file… is tonal.
+            val pixels = driver.snapshot()
+            val buttonOf = { b: Rect ->
+                nodes().filter { SemanticsActions.OnClick in it.config && it.bounds().contains(b.center) }.minBy { it.bounds().width * it.bounds().height }.bounds()
+            }
+            val rb = buttonOf(record)
+            val ob = buttonOf(open)
+            fun near(a: Color, b: Color) = kotlin.math.abs(a.red - b.red) < 0.04f && kotlin.math.abs(a.green - b.green) < 0.04f && kotlin.math.abs(a.blue - b.blue) < 0.04f
+            val recordFill = pixels[(rb.left + 8).toInt(), rb.center.y.toInt()]
+            val openFill = pixels[(ob.left + 8).toInt(), ob.center.y.toInt()]
+            assertTrue(near(recordFill, primary()), "$w: Record trace is filled with primary: $recordFill vs ${primary()}")
+            assertTrue(!near(openFill, primary()), "$w: Open file… is not: $openFill")
+            log.clear()
+            press(RecordTraceText)
+            driver.frames(10)
+            assertEquals(listOf("record"), log, "$w: Record trace calls onRecord")
         }
     }
 

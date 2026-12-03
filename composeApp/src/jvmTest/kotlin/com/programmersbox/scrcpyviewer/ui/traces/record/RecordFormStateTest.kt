@@ -9,6 +9,7 @@ import com.programmersbox.scrcpyviewer.traces.record.TracePreset
 import com.programmersbox.scrcpyviewer.traces.record.TraceRecordOptions
 import com.programmersbox.scrcpyviewer.traces.record.TraceSource
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import java.nio.file.Path
 import kotlin.io.path.createTempDirectory
 import kotlin.test.AfterTest
@@ -109,5 +110,71 @@ class RecordFormStateTest {
         assertTrue(form.enableTraced.value)
         form.setEnableTraced(false)
         assertFalse(form.enableTraced.value)
+    }
+
+    @Test
+    fun setOptionsRestoresAFailedJobsChoices() {
+        val form = RecordFormState(settings, devices, null)
+        val failed = TraceRecordOptions(TracePreset.AppStartup, app = "com.example.shop", coldStart = true, length = TraceLength.S30, bufferMb = 256)
+        form.setOptions(failed)
+        assertEquals(failed, form.options.value)
+        assertNull(settings.settings.value.lastTraceRecord, "setting options saves nothing before Record")
+        // The form's own rules still hold: cold start only with App startup, buffer only from the listed sizes.
+        form.setOptions(TraceRecordOptions(TracePreset.Memory, coldStart = true, bufferMb = 100))
+        assertFalse(form.options.value.coldStart)
+        assertEquals(64, form.options.value.bufferMb)
+        assertEquals(TracePreset.Memory, form.options.value.preset)
+    }
+
+    @Test
+    fun dialogHostOpensForThePhoneWithOptions() {
+        val host = RecordDialogHost(settings, devices)
+        assertNull(host.form)
+        host.open(pixel.serial)
+        assertEquals(pixel.serial, host.form?.serial?.value)
+        assertEquals(TraceRecordOptions(), host.form?.options?.value)
+        val failed = TraceRecordOptions(TracePreset.Battery, length = TraceLength.M1)
+        host.open(a15.serial, failed)
+        assertEquals(a15.serial, host.form?.serial?.value)
+        assertEquals(failed, host.form?.options?.value)
+        host.close()
+        assertNull(host.form)
+        // No phone asked for: the first that can record.
+        host.open(null)
+        assertEquals(a15.serial, host.form?.serial?.value)
+    }
+
+    @Test
+    fun failureSnackbarOffersTryAgain() = kotlinx.coroutines.runBlocking {
+        val snackbar = androidx.compose.material3.SnackbarHostState()
+        val failures = kotlinx.coroutines.flow.MutableSharedFlow<com.programmersbox.scrcpyviewer.traces.record.TraceRecordJob>(extraBufferCapacity = 4)
+        val retried = mutableListOf<com.programmersbox.scrcpyviewer.traces.record.TraceRecordJob>()
+        val options = TraceRecordOptions(TracePreset.Memory, length = TraceLength.S30)
+        val job = com.programmersbox.scrcpyviewer.traces.record.TraceRecordJob(
+            pixel.serial, "Pixel 8 Pro", options,
+            com.programmersbox.scrcpyviewer.traces.record.RecordState.Failed("Pixel 8 Pro disconnected. The trace stopped."), 0,
+        )
+        val collector = launch(kotlinx.coroutines.Dispatchers.Default) { showRecordFailures(failures, snackbar) { retried += it } }
+        kotlinx.coroutines.withTimeout(5_000) { while (failures.subscriptionCount.value == 0) kotlinx.coroutines.delay(10) }
+        failures.emit(job)
+        val shown = kotlinx.coroutines.withTimeout(5_000) {
+            var data = snackbar.currentSnackbarData
+            while (data == null) {
+                kotlinx.coroutines.delay(10)
+                data = snackbar.currentSnackbarData
+            }
+            data
+        }
+        assertEquals("Pixel 8 Pro disconnected. The trace stopped.", shown.visuals.message)
+        assertEquals(TryAgainText, shown.visuals.actionLabel)
+        shown.performAction()
+        kotlinx.coroutines.withTimeout(5_000) { while (retried.isEmpty()) kotlinx.coroutines.delay(10) }
+        assertEquals(listOf(job), retried)
+        // Try again reopens the dialog for that phone with the failed job's choices.
+        val host = RecordDialogHost(settings, devices)
+        host.open(retried.single().serial, retried.single().options)
+        assertEquals(pixel.serial, host.form?.serial?.value)
+        assertEquals(options, host.form?.options?.value)
+        collector.cancel()
     }
 }
