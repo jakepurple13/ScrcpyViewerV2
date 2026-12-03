@@ -50,6 +50,8 @@ class TraceFacts(private val query: suspend (String) -> QueryRows) {
         fun stat(vararg names: String) = stats.filter { it.string(0) in names }.sumOf { it.long(1) ?: 0L }
         val bounds = rowsOrEmpty("SELECT start_ts, end_ts FROM trace_bounds").firstOrNull()
         val start = bounds?.long(0) ?: 0L
+        val bufferSize = stat("traced_buf_buffer_size")
+        val bufferUsedPct = if (bufferSize > 0) minOf(100L, stat("traced_buf_bytes_written") * 100 / bufferSize).toInt() else null
         val realtime = rowsOrEmpty("SELECT clock_value FROM clock_snapshot WHERE clock_id = 1 ORDER BY snapshot_id LIMIT 1")
             .firstOrNull()?.long(0)?.takeIf { it > 0 }
         return TraceInfo(
@@ -59,7 +61,7 @@ class TraceFacts(private val query: suspend (String) -> QueryRows) {
             recordedAt = realtime?.let { Instant.ofEpochSecond(it / 1_000_000_000L, it % 1_000_000_000L) },
             durationNs = maxOf(0L, (bounds?.long(1) ?: start) - start),
             traceBytes = meta["trace_size_bytes"]?.toLongOrNull(),
-            bufferUsedPct = null,
+            bufferUsedPct = bufferUsedPct,
             droppedEvents = stat("traced_buf_chunks_discarded", "traced_buf_trace_writer_packet_loss"),
             overruns = stat("ftrace_cpu_overrun_end"),
             ftraceErrors = stats.filter { it.string(0)?.startsWith("ftrace_") == true && it.string(2) == "error" }.sumOf { it.long(1) ?: 0L },
@@ -126,7 +128,7 @@ class TraceFacts(private val query: suspend (String) -> QueryRows) {
         ).firstOrNull() ?: return null
         val id = row.long(0) ?: return null
         val phases = rowsOrEmpty(
-            "INCLUDE PERFETTO MODULE android.startup.startups;\n" +
+            "INCLUDE PERFETTO MODULE android.startup.startup_breakdowns;\n" +
                 "SELECT reason, sum(dur) AS total FROM android_startup_opinionated_breakdown WHERE startup_id = $id " +
                 "GROUP BY reason ORDER BY total DESC",
         ).mapNotNull { r -> r.string(0)?.let { it to (r.long(1) ?: 0L) } }

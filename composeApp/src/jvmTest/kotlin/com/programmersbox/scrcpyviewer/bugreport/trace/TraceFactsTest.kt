@@ -60,6 +60,8 @@ class TraceFactsTest {
                     listOf("traced_buf_chunks_discarded", 4L, "data_loss"),
                     listOf("ftrace_cpu_overrun_end", 2L, "data_loss"),
                     listOf("ftrace_bundle_invalid_paddding", 1L, "error"),
+                    listOf("traced_buf_buffer_size", 1000L, "info"),
+                    listOf("traced_buf_bytes_written", 250L, "info"),
                 )
                 "trace_bounds" in q -> rows(listOf(1_000L, 5_001_000L))
                 "clock_snapshot" in q -> rows(listOf(1_700_000_000_000_000_000L))
@@ -76,6 +78,7 @@ class TraceFactsTest {
         assertEquals(4L, info.droppedEvents)
         assertEquals(2L, info.overruns)
         assertEquals(1L, info.ftraceErrors)
+        assertEquals(25, info.bufferUsedPct)
         assertEquals("buffers {}", info.config)
         assertEquals("v59.1", info.processorVersion)
     }
