@@ -3,12 +3,15 @@ package com.programmersbox.scrcpyviewer.ui
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.platform.registerSkikoComposeImplementation
 import javax.swing.SwingUtilities
 
 /** Runs [block] on the Swing thread (Navigation 3 lifecycles require it) and rethrows its failure. */
@@ -22,6 +25,17 @@ fun onEdt(block: () -> Unit) {
         }
     }
     error?.let { throw it }
+}
+
+/**
+ * An [ImageBitmap] for a test that has no scene. `ImageBitmap(w, h)` needs Compose's graphics backend, which is
+ * registered when the first window or scene starts. Tests fork every 25 classes, so a bitmap-only class that runs
+ * first in its fork would fail with "No Compose UI graphics implementation is registered". Registering again is a no-op.
+ */
+@OptIn(InternalComposeUiApi::class)
+fun testImageBitmap(width: Int, height: Int): ImageBitmap {
+    registerSkikoComposeImplementation()
+    return ImageBitmap(width, height)
 }
 
 /** This rendered image's pixels, read onto the heap; the image and the bitmap copied from it are closed. */

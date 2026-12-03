@@ -11,6 +11,7 @@ import com.programmersbox.scrcpyviewer.state.AfterScreenshot
 import com.programmersbox.scrcpyviewer.telemetry.FakeTelemetry
 import com.programmersbox.scrcpyviewer.telemetry.Telemetry
 import com.programmersbox.scrcpyviewer.telemetry.TelemetryEvent
+import com.programmersbox.scrcpyviewer.ui.testImageBitmap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -38,7 +39,7 @@ class ScreenshotThumbnailStateTest {
     @AfterTest
     fun tearDown() = scope.cancel()
 
-    private fun bitmap() = ImageBitmap(4, 8)
+    private fun bitmap() = testImageBitmap(4, 8)
 
     private fun advance(millis: Long) {
         scheduler.advanceTimeBy(millis)
