@@ -27,16 +27,18 @@ fun tabSources(tab: TraceTab): Set<DataSource> = when (tab) {
 /**
  * The tabs to dim: those with sources ([sourcesOf]) none of which the trace has ([present]). Nothing is dimmed until
  * the trace's sources are known ([present] null). A tab in [lit] has data found another way (Memory with only ART GC
- * slices) and is never dimmed.
+ * slices) and is never dimmed. A tab in [dark] was checked by its own queries and has nothing to show (Power with only
+ * battery counters it doesn't read), so it is dimmed whatever its sources say.
  */
 internal fun dimmedTabs(
     present: Set<DataSource>?,
     sourcesOf: (TraceTab) -> Set<DataSource> = ::tabSources,
     lit: Set<TraceTab> = emptySet(),
+    dark: Set<TraceTab> = emptySet(),
 ): Set<TraceTab> {
     if (present == null) return emptySet()
     return TraceTab.entries.filter { tab ->
-        tab !in lit && sourcesOf(tab).let { it.isNotEmpty() && it.none(present::contains) }
+        tab !in lit && (tab in dark || sourcesOf(tab).let { it.isNotEmpty() && it.none(present::contains) })
     }.toSet()
 }
 

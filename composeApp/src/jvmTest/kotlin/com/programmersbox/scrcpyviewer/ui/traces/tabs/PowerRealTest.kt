@@ -12,8 +12,9 @@ import kotlin.test.assertTrue
 /**
  * The Power queries on real traces. Local only: skipped unless `-PtraceProcessor=PATH` and the trace named by each
  * test are given: `-PtraceProcessorTrace=PATH` (the Galaxy A15 trace: battery level and current a second, no power
- * rails, a few GMS "WakeLock" slices) and `-PtraceProcessorPowerTrace=PATH` (a 10 s Battery-preset trace from the
- * Galaxy A15, which has no power rails).
+ * rails, a few GMS app sections named "WakeLock") and `-PtraceProcessorPowerTrace=PATH` (a 10 s Battery-preset trace
+ * from the Galaxy A15 with the wakelock sources: no power rails, and no wakelocks: the trace holds none of the
+ * wakeup_source events, with 2 ftrace setup errors, and the app wakelocks data source wrote nothing).
  */
 class PowerRealTest {
     private val binary: Path? = System.getProperty("scrcpyviewer.traceProcessor")?.let(Path::of)?.takeIf(Files::exists)
@@ -42,7 +43,7 @@ class PowerRealTest {
         assertTrue(current.points.size >= 5, "${current.points.size} current samples")
         assertTrue(current.points.all { it.first in f.rangeNs }, "inside the trace")
         assertTrue(f.rails.isEmpty(), "the A15 has no power rails")
-        assertTrue(f.wakelocks.isNotEmpty() && f.wakelocks.all { it.count > 0 && it.totalNs > 0 }, "the GMS WakeLock slices: ${f.wakelocks}")
+        assertTrue(f.wakelocks.isEmpty(), "GMS's WakeLock app sections are not wakelocks: ${f.wakelocks}")
         assertTrue(hasPowerData(session::query))
     }
 
@@ -56,6 +57,8 @@ class PowerRealTest {
         assertTrue(assertNotNull(f.level, "battery level").points.size >= 5)
         assertTrue(assertNotNull(f.current, "battery current").points.size >= 5)
         assertTrue(f.rails.isEmpty(), "the A15 has no power rails: ${f.rails}")
+        // Any wakelock found has the shape the table expects (none on the A15 so far).
+        assertTrue(f.wakelocks.all { it.tag.isNotBlank() && it.count > 0 && it.totalNs >= 0 }, "${f.wakelocks}")
         assertTrue(hasPowerData(session::query))
     }
 }

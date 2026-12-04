@@ -36,7 +36,7 @@ data class RailEnergy(val trackId: Long, val name: String, val subsystem: String
 }
 
 /**
- * A wakelock [tag] held by [owner] (the uid's package or process, else "uid N", else the slice's process): held
+ * A wakelock [tag] held by [owner] (the uid's package or process, else "uid N"; [KernelOwner] for the kernel's): held
  * [count] times for [totalNs] in all, first at [firstNs].
  */
 data class Wakelock(val tag: String, val owner: String, val uid: Long?, val count: Int, val totalNs: Long, val firstNs: Long)
@@ -75,7 +75,7 @@ fun formatPercent(pct: Double): String = "${pct.roundToLong()}%"
 /**
  * The Power tab's facts, or null when the trace has none of them: no battery counters, no power rails and no
  * wakelocks. Rails come from the stdlib's `android.power_rails` (else `power.rails.*` counter tracks, without
- * subsystems), wakelocks from `android.app_wakelocks` (else "WakeLock" slices). Only numbers are formatted into the
+ * subsystems), wakelocks from `android.app_wakelocks` (else kernel "Wakelock(…)" slices). Only numbers are formatted into the
  * SQL.
  */
 suspend fun powerFacts(q: suspend (String) -> QueryRows): PowerFacts? {
@@ -135,13 +135,16 @@ private val railQueries = listOf(
         "FROM counter_track t WHERE t.type = 'power_rails' OR t.name GLOB 'power.rails.*'",
 )
 
-/** A "WakeLock" slice, or one named "WakeLock <tag>". */
-private const val WakelockSliceWhere = "(s.name = 'WakeLock' OR s.name GLOB 'WakeLock *')"
+/**
+ * A kernel wakelock slice: the processor names each one held "Wakelock(<tag>)", from the kernel's
+ * power/wakeup_source_activate and _deactivate events. App sections named "WakeLock" (GMS has them) are not wakelocks.
+ */
+private const val WakelockSliceWhere = "s.name GLOB 'Wakelock(*)'"
 
 /**
- * Wakelocks grouped by tag and owner, longest total first: the stdlib's (owner by the uid's package, else a process
- * with that uid), then "WakeLock" slices (owner by the slice's process; a slice still held at the end counts to the
- * trace's end). Columns: tag, uid, count, total, first, owner name, owner pid.
+ * Wakelocks grouped by tag and owner, longest total first: the stdlib's app wakelocks (owner by the uid's package,
+ * else a process with that uid), then kernel wakelock slices (owner [KernelOwner]; one still held at the end counts
+ * to the trace's end). Columns: tag, uid, count, total, first, owner name, owner pid.
  */
 private val wakelockQueries = listOf(
     "INCLUDE PERFETTO MODULE android.app_wakelocks;\n" +
@@ -149,13 +152,14 @@ private val wakelockQueries = listOf(
         "coalesce((SELECT pl.package_name FROM package_list pl WHERE pl.uid = w.uid % 100000 ORDER BY pl.package_name LIMIT 1), " +
         "(SELECT p.name FROM process p WHERE p.uid = w.uid AND p.name IS NOT NULL ORDER BY p.upid LIMIT 1)), NULL " +
         "FROM android_app_wakelocks w GROUP BY w.name, w.uid ORDER BY total DESC, w.name LIMIT ${WakelocksLimit + 1}",
-    "SELECT CASE WHEN s.name GLOB 'WakeLock *' THEN substr(s.name, 10) ELSE s.name END AS tag, NULL, count(*), " +
+    // "Wakelock(" is 9 characters: the tag is what follows, without the closing parenthesis.
+    "SELECT substr(s.name, 10, length(s.name) - 10) AS tag, NULL, count(*), " +
         "sum(CASE WHEN s.dur < 0 THEN (SELECT end_ts FROM trace_bounds) - s.ts ELSE s.dur END) AS total, min(s.ts), " +
-        "p.name, p.pid FROM slice s " +
-        "LEFT JOIN thread_track tt ON s.track_id = tt.id LEFT JOIN thread t ON t.utid = tt.utid " +
-        "LEFT JOIN process_track pt ON s.track_id = pt.id LEFT JOIN process p ON p.upid = coalesce(t.upid, pt.upid) " +
-        "WHERE $WakelockSliceWhere GROUP BY tag, p.upid ORDER BY total DESC, tag LIMIT ${WakelocksLimit + 1}",
+        "'$KernelOwner', NULL FROM slice s WHERE $WakelockSliceWhere GROUP BY tag ORDER BY total DESC, tag LIMIT ${WakelocksLimit + 1}",
 )
+
+/** A kernel wakelock's owner in the table. */
+const val KernelOwner = "kernel"
 
 /** The rows of the first of [sqls] that runs and has rows (a missing module or table is a [QueryException]); none, empty. */
 private suspend fun firstNonEmpty(q: suspend (String) -> QueryRows, sqls: List<String>): List<List<Any?>> {

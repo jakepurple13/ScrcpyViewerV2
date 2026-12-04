@@ -14,8 +14,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.bugreport.trace.formatMillis
-import com.programmersbox.scrcpyviewer.bugreport.trace.formatSeconds
 import com.programmersbox.scrcpyviewer.traces.record.TraceSource
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.formatDurationNs
 import com.programmersbox.scrcpyviewer.ui.traces.FactsLoad
 import com.programmersbox.scrcpyviewer.ui.traces.FactsSwitch
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.common.DataTable
@@ -41,7 +41,7 @@ const val NoRailsText = "This phone doesn't expose power rails, so the trace has
 const val CurrentNote = "Whether charging reads above or below 0 depends on the phone."
 
 /** Under the rails table: what the numbers are. */
-fun railsNote(spanNs: Long): String = "Energy each rail used over ${formatSeconds(spanNs)}, and its average power."
+fun railsNote(spanNs: Long): String = "Energy each rail used over ${formatDurationNs(spanNs)}, and its average power."
 
 /** "Showing the N longest-held wakelocks", over a capped table. */
 fun wakelocksCapNote(shown: Int): String = "Showing the $shown longest-held wakelocks"

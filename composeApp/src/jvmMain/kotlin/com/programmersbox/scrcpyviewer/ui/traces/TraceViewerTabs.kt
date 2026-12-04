@@ -133,19 +133,24 @@ internal class ViewerFacts(private val query: suspend (String) -> QueryRows, pri
      */
     var lit by mutableStateOf<Set<TraceTab>>(emptySet())
         private set
+    /** Tabs whose own checks found nothing they show, whatever the sources say (Power); set with [present]. */
+    var dark by mutableStateOf<Set<TraceTab>>(emptySet())
+        private set
     private val sourcesLock = Mutex()
 
     /**
      * The data sources the trace has: asked once (a few one-row queries), then kept. Without memory counters, one more
-     * asks for GC slices, which light the Memory tab; without battery counters or rails, a few more ask for wakelocks,
-     * which light the Power tab.
+     * asks for GC slices, which light the Memory tab. The Power tab is lit or dimmed by its own one-row checks (the
+     * battery counters and rails it reads, and wakelocks), as other battery counters alone show nothing there.
      */
     suspend fun sources(): Set<DataSource> = sourcesLock.withLock {
         present ?: facts.sources().also { found ->
+            val power = hasPowerData(query)
             lit = buildSet {
                 if (DataSource.MemoryCounters !in found && hasGcSlices(query)) add(TraceTab.Memory)
-                if (DataSource.BatteryCounters !in found && DataSource.PowerRails !in found && hasPowerData(query)) add(TraceTab.Power)
+                if (power) add(TraceTab.Power)
             }
+            dark = if (power) emptySet() else setOf(TraceTab.Power)
             present = found
         }
     }
@@ -217,7 +222,7 @@ internal fun ReadyViewer(
     }
     Column(Modifier.fillMaxSize()) {
         TraceTabRow(
-            tab, onSelect = { tab = it }, dimmed = dimmedTabs(facts.present, lit = facts.lit),
+            tab, onSelect = { tab = it }, dimmed = dimmedTabs(facts.present, lit = facts.lit, dark = facts.dark),
             counts = facts.jankyFrames?.takeIf { it > 0 }?.let { mapOf(TraceTab.Frames to it) }.orEmpty(),
         )
         AnimatedContent(

@@ -201,24 +201,35 @@ class PowerTabSceneTest {
         }
     }
 
-    /** Only wakelock slices (no battery counters, no rails): the tab is lit, and the missing sections say so. */
+    /** Only kernel wakelock slices (no battery counters, no rails): the tab is lit, and the missing sections say so. */
     @Test
     fun wakelocksOnlyIsLit() {
-        val db = PowerDb(
-            slices = listOf(FakeProcSlice(200 * MS, 30 * MS, 1, "WakeLock")),
-            processes = listOf(FakeUidProcess(1, 100, "com.google.android.gms", 10_050)),
-            bounds = 0L..1_000 * MS,
-        )
+        val db = PowerDb(slices = listOf(FakeProcSlice(200 * MS, 30 * MS, 1, "Wakelock(eventpoll)")), bounds = 0L..1_000 * MS)
         viewer(700, db) {
             assertEquals(false, powerDimmed(), "Power lit")
             openPower(700)
             assertTrue(text(NoLevelText).isNotEmpty(), "level note")
             scrollTo(WakelocksTitle)
-            scrollTo("com.google.android.gms")
-            assertTrue(text("com.google.android.gms").isNotEmpty(), "the wakelock row")
+            scrollTo("eventpoll")
+            assertTrue(text("eventpoll").isNotEmpty() && text(KernelOwner).isNotEmpty(), "the kernel wakelock row")
         }
-        viewer(700, PowerDb(slices = listOf(FakeProcSlice(0, 1, 1, "not a wakelock")))) {
+        // An app section named "WakeLock" is not a wakelock.
+        viewer(700, PowerDb(slices = listOf(FakeProcSlice(0, 1, 1, "WakeLock"), FakeProcSlice(0, 1, 1, "not a wakelock")))) {
             assertEquals(true, powerDimmed(), "Power dimmed")
+        }
+    }
+
+    /**
+     * Battery counters the tab doesn't read (charge, voltage): the trace's sources include battery counters, but the
+     * tab's own checks find nothing, so it stays dimmed and shows the no-data card.
+     */
+    @Test
+    fun otherBatteryCountersStayDimmed() {
+        val db = PowerDb(listOf(FakeCounter("batt.charge_uah", 0, 3_000_000.0), FakeCounter("batt.voltage_uv", 0, 4_200_000.0)))
+        viewer(700, db) {
+            assertEquals(true, powerDimmed(), "Power dimmed")
+            openPower(700)
+            assertTrue(text(noDataText(PowerMissing)).isNotEmpty(), "the card")
         }
     }
 

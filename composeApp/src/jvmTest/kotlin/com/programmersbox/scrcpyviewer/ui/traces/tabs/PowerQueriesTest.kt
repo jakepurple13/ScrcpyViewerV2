@@ -246,23 +246,41 @@ class PowerQueriesTest {
         assertTrue(hasPowerData(db::query), "wakelocks light the tab")
     }
 
-    /** Without the stdlib module (or with it empty): `WakeLock` slices, tag after the name, owner the process. */
+    /**
+     * Without the stdlib module (or with it empty): kernel `Wakelock(<tag>)` slices, tag inside the parentheses, owner
+     * "kernel", longest total first.
+     */
     @Test
     fun wakelocksFromSlices() = runBlocking {
         val slices = listOf(
-            FakeProcSlice(1 * SEC, 30 * MS, 1, "WakeLock"),
-            FakeProcSlice(2 * SEC, 20 * MS, 1, "WakeLock"),
-            FakeProcSlice(3 * SEC, 90 * MS, 2, "WakeLock *alarm*"),
-            FakeProcSlice(4 * SEC, 500 * MS, 2, "not a wakelock"),
+            FakeProcSlice(1 * SEC, 30 * MS, 1, "Wakelock(PowerManagerService.Display)"),
+            FakeProcSlice(2 * SEC, 20 * MS, 1, "Wakelock(PowerManagerService.Display)"),
+            FakeProcSlice(3 * SEC, 90 * MS, 2, "Wakelock(eventpoll)"),
+            // Still held at the end (10 s): counts to the trace's end.
+            FakeProcSlice(9 * SEC, -1, 2, "Wakelock(radio-interface)"),
+            // App sections named like wakelocks (GMS has them) are not wakelocks.
+            FakeProcSlice(4 * SEC, 500 * MS, 1, "WakeLock"),
+            FakeProcSlice(5 * SEC, 500 * MS, 1, "WakeLock *alarm*"),
+            FakeProcSlice(6 * SEC, 500 * MS, 2, "not a wakelock"),
         )
-        val processes = listOf(FakeUidProcess(1, 100, "com.google.android.gms", 10_050), FakeUidProcess(2, 200, null, null))
+        val processes = listOf(FakeUidProcess(1, 100, "com.google.android.gms", 10_050))
         for (module in listOf(null, emptyList<FakeWakelock>())) {
             val f = assertNotNull(powerFacts(PowerDb(slices = slices, processes = processes, wakelockModule = module).kept()::query))
-            assertEquals(listOf("*alarm*", "WakeLock"), f.wakelocks.map { it.tag }, "module $module")
-            assertEquals(listOf("<unknown> (pid 200)", "com.google.android.gms"), f.wakelocks.map { it.owner })
-            assertEquals(listOf(1, 2), f.wakelocks.map { it.count })
-            assertEquals(50 * MS, f.wakelocks[1].totalNs)
+            assertEquals(listOf("radio-interface", "eventpoll", "PowerManagerService.Display"), f.wakelocks.map { it.tag }, "module $module")
+            assertEquals(listOf(KernelOwner), f.wakelocks.map { it.owner }.distinct())
+            assertEquals(listOf(1, 1, 2), f.wakelocks.map { it.count })
+            assertEquals(1 * SEC, f.wakelocks[0].totalNs)
+            assertEquals(50 * MS, f.wakelocks[2].totalNs)
+            assertEquals(1 * SEC, f.wakelocks[2].firstNs)
         }
+    }
+
+    /** Only app sections named "WakeLock": no wakelocks, so (with nothing else) no power data. */
+    @Test
+    fun appWakeLockSectionsAreNotWakelocks() = runBlocking {
+        val db = PowerDb(slices = listOf(FakeProcSlice(0, 20 * MS, 1, "WakeLock"), FakeProcSlice(SEC, 20 * MS, 1, "WakeLock tag"))).kept()
+        assertNull(powerFacts(db::query))
+        assertFalse(hasPowerData(db::query))
     }
 
     /** More wakelock groups than the table lists: the longest held, and a flag for the cap note. */
@@ -280,7 +298,9 @@ class PowerQueriesTest {
     fun hasPowerDataChecksEachSource() = runBlocking {
         assertTrue(hasPowerData(PowerDb(listOf(FakeCounter("batt.current_ua", 0, 1.0))).kept()::query))
         assertTrue(hasPowerData(PowerDb(rail("power.rails.gpu", 0.0, 1.0)).kept()::query))
-        assertTrue(hasPowerData(PowerDb(slices = listOf(FakeProcSlice(0, 1, 1, "WakeLock"))).kept()::query))
+        assertTrue(hasPowerData(PowerDb(slices = listOf(FakeProcSlice(0, 1, 1, "Wakelock(eventpoll)"))).kept()::query))
+        // Battery counters the tab doesn't read are not power data (the tab stays dimmed).
+        assertFalse(hasPowerData(PowerDb(listOf(FakeCounter("batt.charge_uah", 0, 1.0), FakeCounter("batt.voltage_uv", 0, 1.0))).kept()::query))
         val db = PowerDb(slices = listOf(FakeProcSlice(0, 1, 1, "Choreographer#doFrame"))).kept()
         assertFalse(hasPowerData(db::query))
         assertTrue(db.asked.all { "LIMIT 1" in it }, "one-row checks: ${db.asked}")

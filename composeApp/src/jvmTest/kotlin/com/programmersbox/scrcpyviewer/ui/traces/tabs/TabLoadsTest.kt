@@ -100,5 +100,9 @@ class TabLoadsTest {
         assertTrue(TraceTab.Frames !in dimmedTabs(setOf(DataSource.FrameTimeline)), "and lit with one")
         assertTrue(TraceTab.Memory in bare, "Memory without memory counters is dimmed")
         assertTrue(TraceTab.Memory !in dimmedTabs(emptySet(), lit = setOf(TraceTab.Memory)), "unless lit another way (GC slices)")
+        val battery = setOf(DataSource.BatteryCounters)
+        assertTrue(TraceTab.Power in dimmedTabs(battery, dark = setOf(TraceTab.Power)), "dark: dimmed though its source is there")
+        assertTrue(TraceTab.Power !in dimmedTabs(battery), "lit by its source otherwise")
+        assertTrue(dimmedTabs(null, dark = setOf(TraceTab.Power)).isEmpty(), "nothing dimmed until the sources are known")
     }
 }
