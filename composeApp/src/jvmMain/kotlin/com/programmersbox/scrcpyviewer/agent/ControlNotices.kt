@@ -43,6 +43,22 @@ interface ControlEvents {
     }
 }
 
+/** These listeners and [other]: each event goes to both, this one first. */
+operator fun ControlEvents.plus(other: ControlEvents): ControlEvents {
+    val first = this
+    return object : ControlEvents {
+        override fun started(serial: String, tool: String, askedUser: Boolean) {
+            first.started(serial, tool, askedUser)
+            other.started(serial, tool, askedUser)
+        }
+
+        override fun ended(serial: String, tool: String, end: ControlEnd) {
+            first.ended(serial, tool, end)
+            other.ended(serial, tool, end)
+        }
+    }
+}
+
 /** A system notification: a title, a line, up to two buttons, and what clicking its body does. */
 data class Notice(
     val title: String,

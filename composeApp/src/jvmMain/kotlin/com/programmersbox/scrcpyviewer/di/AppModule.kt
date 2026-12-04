@@ -85,7 +85,14 @@ import com.programmersbox.scrcpyviewer.update.UpdateManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import androidx.compose.runtime.snapshotFlow
+import com.programmersbox.scrcpyviewer.agent.AgentBoard
+import com.programmersbox.scrcpyviewer.agent.SessionActivity
+import com.programmersbox.scrcpyviewer.agent.plus
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -448,8 +455,32 @@ class AgentModule {
 
     /** Off / Ask me / Allow for agent control; the mirror window's banner takes grants back through it. */
     @Singleton
-    fun permissionGate(windows: DeviceWindows, settings: AppSettings, notices: ControlNotices): PermissionGate =
-        PermissionGate({ settings.settings.value.agent }, windows, events = notices)
+    fun permissionGate(windows: DeviceWindows, settings: AppSettings, notices: ControlNotices, board: AgentBoard): PermissionGate =
+        PermissionGate({ settings.settings.value.agent }, windows, events = notices + board)
+
+    /** What every agent controls right now, for the Agents screen. */
+    @Singleton
+    fun agentBoard(
+        server: Lazy<AgentServer>,
+        background: BackgroundSessions,
+        registry: CaptureRegistry,
+        tracker: DeviceTracker,
+        scope: AppScope,
+    ): AgentBoard = AgentBoard(
+        // The server needs the gate, which needs this board: read its sessions on first collect.
+        sessions = flow { emitAll(server.value.sessions) },
+        background = background.sessions,
+        windowActivity = { serial ->
+            val controller = registry.controller(serial)
+            if (controller == null) {
+                emptyFlow()
+            } else {
+                snapshotFlow { SessionActivity(lastAction = controller.agentLast, recording = controller.agentRecording) }
+            }
+        },
+        deviceName = { serial -> deviceName(tracker, serial) },
+        scope = scope,
+    )
 
     /** Sessions agents run with no mirror window; their permission question is a system notification. */
     @Singleton
