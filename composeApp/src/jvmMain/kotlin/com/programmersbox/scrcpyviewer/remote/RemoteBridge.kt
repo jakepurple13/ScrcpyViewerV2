@@ -15,6 +15,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -75,7 +77,13 @@ class RemoteBridge(
      * Bound on the first dial, so a computer with no linked device never starts iroh. [setRelay] replaces it (under
      * [lock]) with a new lazy one that first waits for the old one to close: one identity is bound at a time.
      */
-    @Volatile private var endpoint: Deferred<RemoteEndpoint> = lazyEndpoint(relay, after = null)
+    @Volatile private var endpoint: Deferred<RemoteEndpoint> = lazyEndpoint({ currentRelay() }, after = null)
+
+    /** The relay [setRelay] last moved to; null until then, so [relay] is read. */
+    @Volatile private var relayNow: RelayConfig? = null
+
+    /** The relay this computer is on now: what the endpoint binds with and every session sends after Hello. */
+    private fun currentRelay(): RelayConfig = relayNow ?: relay()
     private val lock = Any()
     private val workers = HashMap<PeerId, Worker>()
 
@@ -158,14 +166,17 @@ class RemoteBridge(
             live.forEach { (control, link) ->
                 launch {
                     withTimeoutOrNull(2.seconds) {
-                        runCatching { control.send(RemoteControl.SetRelay(urls)) }.onFailure { if (it is CancellationException) throw it }
-                        // Closing at once could drop the message unread; give the device time to drop the link itself.
-                        link?.awaitClosed()
+                        runCatching {
+                            control.send(RemoteControl.SetRelay(urls))
+                            // Closing at once could drop the message unread; give the device time to drop the link itself.
+                            link?.awaitClosed()
+                        }.onFailure { if (it is CancellationException) throw it }
                     }
                 }
             }
         }
         synchronized(lock) {
+            relayNow = relay
             val old = endpoint
             val restart = workers.values.map { w -> w.stop("relay changed"); w.restartRecord() }
             workers.clear()
@@ -326,6 +337,10 @@ class RemoteBridge(
                 step = 0
                 cameUp = true
                 status(BridgeStatus.Up(l.path.value, clock(), hello.adbReady))
+                // Every session tells the device the relay, so one that was offline, busy or redialing during a
+                // relay change (or was code-linked) catches up. The device ignores an unchanged relay. Best effort.
+                runCatching { c.send(RemoteControl.SetRelay(currentRelay().toUrls())) }
+                    .onFailure { if (it is CancellationException) throw it }
                 var busy: String? = null
                 var ended: String? = null
                 c.messages.collect { m ->
@@ -390,3 +405,23 @@ class RemoteBridge(
 /** The park for a device's EndSession [endSessionReason]: "remote access off" is the owner turning remote access off. */
 internal fun parkReasonOf(endSessionReason: String): ParkReason =
     if (endSessionReason == "remote access off") ParkReason.TurnedOffOnPhone else ParkReason.EndedOnPhone
+
+/**
+ * Applies each relay in [relays] after the first (the one the bridge already binds with) through [apply]. A change
+ * that throws is passed to [onError] and the next change still applies.
+ */
+internal suspend fun followRelayChanges(
+    relays: Flow<RelayConfig>,
+    apply: suspend (RelayConfig) -> Unit,
+    onError: (Throwable) -> Unit = { System.err.println("Relay change failed: $it") },
+) {
+    relays.distinctUntilChanged().drop(1).collect { r ->
+        try {
+            apply(r)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            onError(e)
+        }
+    }
+}

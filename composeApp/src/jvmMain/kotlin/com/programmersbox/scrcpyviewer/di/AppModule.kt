@@ -13,6 +13,7 @@ import com.programmersbox.scrcpyviewer.remote.RemoteSetupClient
 import com.programmersbox.scrcpyviewer.remote.RemoteSetupFlow
 import com.programmersbox.scrcpyviewer.remote.IrohTransport
 import com.programmersbox.scrcpyviewer.remote.RemoteBridge
+import com.programmersbox.scrcpyviewer.remote.followRelayChanges
 import com.programmersbox.scrcpyviewer.remote.CodeLinking
 import com.programmersbox.scrcpyviewer.remote.RemoteCodeLink
 import com.programmersbox.scrcpyviewer.remote.RemoteConnector
@@ -95,8 +96,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -545,7 +544,7 @@ class RemoteModule {
             b.follow(store.devices) { id, parked -> store.setParked(id, parked) }
             // A relay change in Settings: tell the linked devices, then rebind and redial (not a park).
             scope.launch {
-                settings.settings.map { desktopRelay(it) }.distinctUntilChanged().drop(1).collect { b.setRelay(it) }
+                followRelayChanges(settings.settings.map { desktopRelay(it) }, apply = b::setRelay)
             }
         }
 
