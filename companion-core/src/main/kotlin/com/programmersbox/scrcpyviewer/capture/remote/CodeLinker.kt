@@ -92,7 +92,9 @@ class CodeLinker(
         var note: String? = null
         while (true) {
             val code = codes()
+            // Both probe adb's socket: never on the caller's thread, which on Android is the main one.
             val ready = withContext(Dispatchers.IO) { adbReady() }
+            val deviceHello = if (offer == null) withContext(Dispatchers.IO) { hello() } else null
             // The slow KDF runs before the code shows, so its endpoint is up by the time anyone can type it.
             val keys = if (offer == null) withContext(Dispatchers.Default) { code.deriveKeys() } else null
             var asked: String? = null
@@ -111,7 +113,7 @@ class CodeLinker(
                     _state.value = CodeLinkState.Showing(code, clock() + lifetime.inWholeMilliseconds, ready, note)
                     offer(code, approve)
                 } else {
-                    offerCode(transport, relay, keys!!, hello(), deviceId, approve, lifetime, onBound = {
+                    offerCode(transport, relay, keys!!, deviceHello!!, deviceId, approve, lifetime, onBound = {
                         _state.value = CodeLinkState.Showing(code, clock() + lifetime.inWholeMilliseconds, ready, note)
                     })
                 }

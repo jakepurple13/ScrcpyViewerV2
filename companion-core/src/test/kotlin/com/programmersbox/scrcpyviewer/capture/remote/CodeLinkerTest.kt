@@ -19,6 +19,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
@@ -73,6 +74,28 @@ class CodeLinkerTest {
     )
 
     private suspend fun CodeLinker.awaitState(test: (CodeLinkState) -> Boolean) = withTimeout(20.seconds) { state.first(test) }
+
+    @Test
+    fun helloIsBuiltOffTheCallersThread(): Unit = runBlocking {
+        // deviceHello() probes adb's socket; on Android the caller is the main thread, which must not touch the network.
+        val main = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "fake-main") }
+        val mainDispatcher = main.asCoroutineDispatcher()
+        val helloThread = AtomicReference<String>()
+        val l = CodeLinker(
+            transport, RelayConfig.Public, deviceId, linked, prefs, { helloThread.set(Thread.currentThread().name); deviceHello },
+            onLinked = {}, codes = { PairingCode.parse("482913")!! }, clock = { 1_000L }, adbReady = { true },
+            lifetime = 10.seconds,
+        )
+        val mainScope = CoroutineScope(SupervisorJob() + mainDispatcher)
+        try {
+            l.start(mainScope)
+            l.awaitState { it is CodeLinkState.Showing }
+            assertTrue(helloThread.get()?.startsWith("fake-main") == false, "hello() ran on ${helloThread.get()}")
+        } finally {
+            mainScope.cancel()
+            main.shutdownNow()
+        }
+    }
 
     @Test
     fun allowStoresComputerAndTurnsOn(): Unit = runBlocking {
