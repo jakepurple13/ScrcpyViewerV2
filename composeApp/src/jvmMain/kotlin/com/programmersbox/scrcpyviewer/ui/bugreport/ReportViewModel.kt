@@ -145,9 +145,6 @@ class ReportViewModel(
 ) : AutoCloseable {
     private val scope = CoroutineScope(parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job]))
 
-    /** The built-in trace: one processor session per window, stopped by [close]. Null without a [TraceTool]. */
-    val inApp: InAppTrace? = traceTool?.let { tool -> InAppTrace(tool, scope, ::extract) }
-
     /**
      * The trace the Trace section shows, held through the shared [TraceSessions] and let go by [close]. Null without
      * the sessions, the tool and a resolver.
@@ -227,11 +224,6 @@ class ReportViewModel(
 
     /** Sections parsing for the first time (a spinner on their sidebar item). */
     val parsing: StateFlow<Set<ReportSection>> = _parsing.asStateFlow()
-
-    private val _perfettoTrace = MutableStateFlow<TraceFile?>(null)
-
-    /** The trace last asked to open in Perfetto UI, whose card shows [perfetto]'s state; null before the first. */
-    val perfettoTrace: StateFlow<TraceFile?> = _perfettoTrace.asStateFlow()
 
     private val _health = MutableStateFlow<ReportHealth?>(null)
 
@@ -395,14 +387,7 @@ class ReportViewModel(
     fun openInPerfetto(trace: TraceFile): Boolean {
         synchronized(lock) {
             if (closed) return false
-            // Set first, so Starting never shows on the card that was active before.
-            val before = _perfettoTrace.value
-            _perfettoTrace.value = trace
-            if (!perfetto.open(trace.name) { extract(trace.entry) }) {
-                _perfettoTrace.value = before
-                return false
-            }
-            return true
+            return perfetto.open(trace.name) { extract(trace.entry) }
         }
     }
 
@@ -673,8 +658,7 @@ class ReportViewModel(
         val text = synchronized(lock) { mainTextState }
         // A waiting Perfetto UI server closes its socket as it is cancelled.
         perfetto.close()
-        // Cancels a starting trace processor; a running one is stopped off this thread.
-        inApp?.close()
+        // Lets go of the held trace; its processor stops off this thread unless another view holds it.
         trace?.close()
         scope.cancel()
         text?.close()

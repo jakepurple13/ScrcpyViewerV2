@@ -154,12 +154,39 @@ fun TraceViewer(
     onRecordAgain: ((TraceSource) -> Unit)? = null,
     onReload: ((TraceQueries) -> Unit)? = null,
 ) {
+    val scope = rememberCoroutineScope()
+    val wait = remember(tool) { ToolWait(tool, scope) }
+    TraceViewer(
+        handle, header, tool, wait, onOpenInPerfetto, perfetto, menu, modifier,
+        onOpenInNewWindow, onBack, onRetry, onRecordAgain, onReload,
+    )
+}
+
+/**
+ * [TraceViewer] on the host's own [wait] for the tool: a host that shows its own download progress (the bug report's
+ * sidebar ring) passes the [ToolWait] it follows, so its Cancel stops that progress at once.
+ */
+@Composable
+internal fun TraceViewer(
+    handle: TraceHandle,
+    header: TraceHeader,
+    tool: TraceTool,
+    wait: ToolWait,
+    onOpenInPerfetto: () -> Unit,
+    perfetto: PerfettoOpen,
+    menu: TraceViewerMenu,
+    modifier: Modifier = Modifier,
+    onOpenInNewWindow: (() -> Unit)? = null,
+    onBack: (() -> Unit)? = null,
+    onRetry: (() -> Unit)? = null,
+    onRecordAgain: ((TraceSource) -> Unit)? = null,
+    onReload: ((TraceQueries) -> Unit)? = null,
+) {
     val load by handle.state.collectAsState()
     val reduce = LocalReduceMotion.current
     // The handoff ignores a click while a server runs; the buttons are off then too.
     val busy = perfetto is PerfettoOpen.Starting || perfetto is PerfettoOpen.Waiting || perfetto is PerfettoOpen.NoBrowser
     val scope = rememberCoroutineScope()
-    val wait = remember(tool) { ToolWait(tool, scope) }
     // "Download canceled…" from this view's Cancel, in the host's toast.
     val snackbar = LocalSnackbarHostState.current
     LaunchedEffect(wait, snackbar) {

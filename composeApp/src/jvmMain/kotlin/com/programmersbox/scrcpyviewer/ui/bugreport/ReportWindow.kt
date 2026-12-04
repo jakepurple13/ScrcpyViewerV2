@@ -122,12 +122,13 @@ import com.programmersbox.scrcpyviewer.ui.bugreport.sections.GraphicsScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PowerScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.RadiosScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.SetupScreen
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PerfettoSite
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceScreen
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.InAppTraceUi
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ToolCardActions
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ToolCardView
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ReportTraceSection
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceProcessorTool
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceTool
+import com.programmersbox.scrcpyviewer.traces.TraceWindows
+import com.programmersbox.scrcpyviewer.ui.common.mimeFor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceSessions
 import com.programmersbox.scrcpyviewer.traces.TraceLibrary
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -147,7 +148,6 @@ import java.nio.file.Path
 import com.programmersbox.scrcpyviewer.ui.common.rememberCopyAction
 import com.programmersbox.scrcpyviewer.ui.common.rememberCopyActionWithMessage
 import com.programmersbox.scrcpyviewer.ui.common.revealInFolder
-import com.programmersbox.scrcpyviewer.ui.common.openWebUrl
 import com.programmersbox.scrcpyviewer.ui.common.revealLabel
 import com.programmersbox.scrcpyviewer.ui.common.systemReducesMotion
 import com.programmersbox.scrcpyviewer.ui.navigation.SHARED_AXIS_ENTER_DELAY_MILLIS
@@ -211,6 +211,7 @@ fun ReportWindow(
     traceTool: TraceProcessorTool = koinInject(),
     traceSessions: TraceSessions = koinInject(),
     traceLibrary: TraceLibrary = koinInject(),
+    traceWindows: TraceWindows = koinInject(),
     opener: () -> Rectangle? = { null },
     onClose: () -> Unit,
 ) {
@@ -254,8 +255,6 @@ fun ReportWindow(
             snackbar.showSnackbar(message)
         }
     }
-    // "Download canceled…" and other notes from the built-in trace.
-    LaunchedEffect(vm) { vm.inApp?.notices?.collect { toast(it) } }
     val openReport = rememberOpenReportPicker(windows, onError = toast)
     val drop = remember(windows) { ReportZipDropTarget({ zips -> zips.forEach { windows.open(it, onError = toast) } }) }
     LocalNucleusApplicationScope.current.AppWindow(
@@ -314,7 +313,7 @@ fun ReportWindow(
         CompositionLocalProvider(LocalSnackbarHostState provides snackbar) {
             Box(Modifier.fillMaxSize().reportZipDrop(drop)) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-                    ReportWindowBody(report, vm, state, windows)
+                    ReportWindowBody(report, vm, state, windows, traceTool, traceWindows)
                 }
                 ReportDropOverlay(drop)
                 FlashOutline(flash.value)
@@ -341,7 +340,14 @@ internal fun crashShareAction(launcher: ShareLauncher): ((CrashEvent) -> Unit)? 
 
 /** The window's content for [vm]: the shell at once, the section bodies once the report has opened. */
 @Composable
-private fun ReportWindowBody(report: OpenReport, vm: ReportViewModel, state: ReportState, windows: BugReportWindows) {
+private fun ReportWindowBody(
+    report: OpenReport,
+    vm: ReportViewModel,
+    state: ReportState,
+    windows: BugReportWindows,
+    traceTool: TraceTool,
+    traceWindows: TraceWindows,
+) {
     val ready = state as? ReportState.Ready
     val counts by vm.searchCounts.collectAsState()
     val parsing by vm.parsing.collectAsState()
@@ -350,7 +356,8 @@ private fun ReportWindowBody(report: OpenReport, vm: ReportViewModel, state: Rep
     val services by remember(vm) { vm.section(ReportSection.Services) }.collectAsState()
     val servicesCount = ((services as? SectionState.Ready<*>)?.data as? List<*>)?.size ?: 0
     val badges by vm.badges.collectAsState()
-    val ring by (vm.inApp?.downloadProgress ?: remember { MutableStateFlow<Float?>(null) }).collectAsState()
+    // The Trace item's ring while this window's trace waits for the tool's download.
+    val ring by (vm.trace?.downloadRing ?: remember { MutableStateFlow<Float?>(null) }).collectAsState()
     val progress = remember(ring) { ring?.let { mapOf(ReportSection.Trace to it) } ?: emptyMap() }
     val copy = rememberCopyAction()
     val platform = remember { OpenPlatform.current() }
@@ -382,7 +389,7 @@ private fun ReportWindowBody(report: OpenReport, vm: ReportViewModel, state: Rep
         when (state) {
             ReportState.Loading -> Loading("Opening report…")
             is ReportState.Failed -> Message(state.message)
-            is ReportState.Ready -> ReadySection(report, vm, state, section, windows, platform)
+            is ReportState.Ready -> ReadySection(report, vm, state, section, windows, platform, traceTool, traceWindows)
         }
     }
 }
@@ -396,6 +403,8 @@ private fun ReadySection(
     section: ReportSection,
     windows: BugReportWindows,
     platform: OpenPlatform,
+    traceTool: TraceTool,
+    traceWindows: TraceWindows,
 ) {
     val copy = rememberCopyAction()
     val copyWithMessage = rememberCopyActionWithMessage()
@@ -509,43 +518,35 @@ private fun ReadySection(
         ReportSection.Trace -> {
             val sectionState by remember(section) { vm.section(section) }.collectAsState()
             val perfetto by vm.perfetto.state.collectAsState()
-            val active by vm.perfettoTrace.collectAsState()
-            val inApp = vm.inApp
-            val phase by (inApp?.phase ?: remember { MutableStateFlow<InAppPhase>(InAppPhase.Idle) }).collectAsState()
-            val card by (inApp?.card ?: remember { MutableStateFlow<ToolCardView?>(null) }).collectAsState()
-            val scrollPending by (inApp?.scrollPending ?: remember { MutableStateFlow(false) }).collectAsState()
-            val inAppUi = inApp?.let { app ->
-                val t = phase.trace
-                InAppTraceUi(
-                    trace = t, card = card, onOpenHere = app::openHere,
-                    actions = ToolCardActions(
-                        onDownload = app::download, onCancel = app::cancel, onBack = app::back,
-                        // The card closes as Perfetto UI opens, unless the trace is open here (until Task 4's viewer).
-                        onOpenInPerfetto = {
-                            if (t != null && vm.openInPerfetto(t) && app.phase.value !is InAppPhase.Ready) app.dismiss()
-                        },
-                        onKeepInstalled = app::keepInstalled, onRetryRead = app::retryRead,
-                    ),
-                    scrollPending = scrollPending, onScrolled = app::scrolled,
-                )
-            }
+            val trace = vm.trace
+            val selected by (trace?.selected ?: remember { MutableStateFlow(null) }).collectAsState()
+            val handle by (trace?.handle ?: remember { MutableStateFlow(null) }).collectAsState()
+            val data = (sectionState as? SectionState.Ready<*>)?.data as? TraceData
+            // The first trace opens as the section opens; its tool card still asks before any download.
+            LaunchedEffect(trace, data) { if (data != null) trace?.showFirst(data) }
             if (sectionState is SectionState.Loading) {
                 SectionPlaceholder(section, sectionState)
             } else {
-                TraceScreen(
-                    (sectionState as? SectionState.Ready<*>)?.data as? TraceData, perfetto,
-                    onOpen = vm::openInPerfetto,
+                ReportTraceSection(
+                    data, selected, handle, traceTool, trace?.wait, perfetto,
+                    onPick = { trace?.show(it) },
+                    onOpenInPerfetto = { vm.openInPerfetto(it) },
+                    onOpenInNewWindow = { t -> trace?.let { traceWindows.open(it.key(t)) } },
                     onReveal = { reveal(it.entry) },
-                    // Port busy: the trace is already copied out, at [path].
-                    onRevealPath = { path ->
-                        if (!revealInFolder(path)) scope.launch { snackbar?.showSnackbar("Couldn't show ${path.fileName}") }
+                    onShare = if (shareLauncher.supported) {
+                        { t ->
+                            shareLauncher.share {
+                                val path = withContext(Dispatchers.IO) { vm.extract(t.entry) }
+                                file(path.toString(), mimeFor(path))
+                            }
+                        }
+                    } else {
+                        null
                     },
-                    onOpenSite = {
-                        if (!openWebUrl(PerfettoSite)) scope.launch { snackbar?.showSnackbar("Couldn't open a browser") }
-                    },
+                    onCloseTrace = { trace?.closeTrace() },
+                    onRetry = { trace?.retry() },
+                    onReload = { trace?.reload(it) },
                     onOpenHealth = { vm.go(ReportSection.Health) },
-                    activeTrace = active,
-                    inApp = inAppUi,
                 )
             }
         }

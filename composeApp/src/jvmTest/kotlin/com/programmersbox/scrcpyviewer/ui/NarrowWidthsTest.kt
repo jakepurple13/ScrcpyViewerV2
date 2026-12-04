@@ -1567,77 +1567,102 @@ class NarrowWidthsTest {
         }
     }
 
-    // Bug report window on Trace: Open in Perfetto UI inside at every width, the no-trace card's health link, and the
-    // built-in trace's Ask card with its Download and open.
+    // Bug report window on Trace: Open in Perfetto UI inside at every width, the no-trace card's health link, the
+    // shared viewer under the held trace's card (its Ask card's Download and open, and the Ready viewer's header), and
+    // several cards with one open.
+
+    private fun reportTraceScene(
+        window: Int,
+        data: com.programmersbox.scrcpyviewer.bugreport.sections.TraceData,
+        held: com.programmersbox.scrcpyviewer.bugreport.sections.TraceFile?,
+        load: com.programmersbox.scrcpyviewer.bugreport.trace.TraceLoad,
+        block: SceneDriver.() -> Unit,
+    ) = onEdt {
+        val info = object : WindowInfo {
+            override val isWindowFocused = true
+            override val containerSize get() = IntSize(window, 700)
+        }
+        val handle = held?.let { com.programmersbox.scrcpyviewer.ui.bugreport.FakeReportHandle(it, load) }
+        val tool = com.programmersbox.scrcpyviewer.ui.bugreport.FakeTraceTool(
+            initial = com.programmersbox.scrcpyviewer.bugreport.trace.ToolState.NotDownloaded,
+        )
+        val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+            ScrcpyViewerTheme(ThemeMode.Light) {
+                CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                    Surface {
+                        Box(Modifier.width(window.dp).height(700.dp)) {
+                            com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindowContent(
+                                source = com.programmersbox.scrcpyviewer.bugreport.ReportSource.Imported,
+                                fileName = "dumpstate-2026-11-30-17-28-24.zip",
+                                selected = com.programmersbox.scrcpyviewer.bugreport.ReportSection.Trace,
+                                onSelect = {}, badges = emptyMap(), counts = emptyMap(),
+                                search = "", onSearch = {}, onEnter = {}, menu = emptyList(),
+                            ) {
+                                com.programmersbox.scrcpyviewer.ui.bugreport.sections.ReportTraceSection(
+                                    data, held, handle, tool, com.programmersbox.scrcpyviewer.ui.bugreport.sections.PerfettoOpen.Idle(),
+                                    onPick = {}, onOpenInPerfetto = {}, onOpenInNewWindow = {}, onReveal = {}, onShare = null,
+                                    onCloseTrace = {}, onRetry = {}, onReload = {}, onOpenHealth = {},
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        })
+        try {
+            d.frames(150)
+            d.block()
+        } finally {
+            d.scene.close()
+        }
+    }
 
     @Test
     fun `Report window - Trace at every window width`() {
         val trace = com.programmersbox.scrcpyviewer.bugreport.sections.TraceFile(
             "FS/data/misc/perfetto-traces/bugreport/systrace.pftrace", "systrace.pftrace", 48_200_000,
         )
-        val ask = com.programmersbox.scrcpyviewer.ui.bugreport.sections.InAppTraceUi(
-            trace, com.programmersbox.scrcpyviewer.ui.bugreport.sections.ToolCardView.Ask(14_376_168, "macOS arm64"),
-            onOpenHere = {}, actions = com.programmersbox.scrcpyviewer.ui.bugreport.sections.ToolCardActions(),
-        )
-        val timelineScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Unconfined)
-        val ready = com.programmersbox.scrcpyviewer.ui.bugreport.sections.InAppTraceUi(
-            trace,
-            com.programmersbox.scrcpyviewer.ui.bugreport.sections.ToolCardView.Ready(
-                "v59.1", com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceSummary(1_000_000_000, 2, 3, 2),
-                downloadedHere = false, timeline = com.programmersbox.scrcpyviewer.ui.bugreport.FakeTimelineSource().model(timelineScope),
-            ),
-            onOpenHere = {}, actions = com.programmersbox.scrcpyviewer.ui.bugreport.sections.ToolCardActions(),
-        )
-        val cases = listOf(
-            Triple(com.programmersbox.scrcpyviewer.bugreport.sections.TraceData(listOf(trace), null), "Open in Perfetto UI", null),
-            Triple(
+        val one = com.programmersbox.scrcpyviewer.bugreport.sections.TraceData(listOf(trace), null)
+        val waiting = com.programmersbox.scrcpyviewer.bugreport.trace.TraceLoad.WaitingForTool
+        val ready = com.programmersbox.scrcpyviewer.bugreport.trace.TraceLoad.Ready(com.programmersbox.scrcpyviewer.ui.bugreport.emptyLoadedTrace())
+        val perfetto = com.programmersbox.scrcpyviewer.ui.traces.OpenInPerfettoText
+        for (window in windows) {
+            // Nothing open: the card's own Open in Perfetto UI.
+            reportTraceScene(window, one, held = null, load = waiting) { check(this, perfetto, window, "Trace card at $window") }
+            reportTraceScene(
+                window,
                 com.programmersbox.scrcpyviewer.bugreport.sections.TraceData(
                     emptyList(), com.programmersbox.scrcpyviewer.bugreport.sections.NoTraceReason.SaveFailed,
                 ),
-                "See Report health", null,
-            ),
-            Triple(com.programmersbox.scrcpyviewer.bugreport.sections.TraceData(listOf(trace), null), "Download and open", ask),
-            // The built-in timeline: its zoom buttons (labels dropped under 700 dp) and lanes.
-            Triple(com.programmersbox.scrcpyviewer.bugreport.sections.TraceData(listOf(trace), null), "Zoom in", ready),
-        )
-        try {
-            for ((data, primary, inApp) in cases) for (window in windows) onEdt {
-                val info = object : WindowInfo {
-                    override val isWindowFocused = true
-                    override val containerSize get() = IntSize(window, 700)
-                }
-                val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
-                    ScrcpyViewerTheme(ThemeMode.Light) {
-                        CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
-                            Surface {
-                                Box(Modifier.width(window.dp).height(700.dp)) {
-                                    com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindowContent(
-                                        source = com.programmersbox.scrcpyviewer.bugreport.ReportSource.Imported,
-                                        fileName = "dumpstate-2026-11-30-17-28-24.zip",
-                                        selected = com.programmersbox.scrcpyviewer.bugreport.ReportSection.Trace,
-                                        onSelect = {}, badges = emptyMap(), counts = emptyMap(),
-                                        search = "", onSearch = {}, onEnter = {}, menu = emptyList(),
-                                    ) {
-                                        com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceScreen(
-                                            data, com.programmersbox.scrcpyviewer.ui.bugreport.sections.PerfettoOpen.Idle(),
-                                            onOpen = {}, onReveal = {}, onRevealPath = {}, onOpenSite = {}, onOpenHealth = {},
-                                            inApp = inApp,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                })
-                try {
-                    d.frames(150)
-                    check(d, primary, window, "Trace $primary at $window")
-                } finally {
-                    d.scene.close()
-                }
+                held = null, load = waiting,
+            ) { check(this, "See Report health", window, "No trace at $window") }
+            // The viewer's Ask card.
+            reportTraceScene(window, one, held = trace, load = waiting) {
+                check(this, "Download and open", window, "Trace Ask at $window")
+                assertPrimary(perfetto, window, "Trace Ask at $window")
             }
-        } finally {
-            timelineScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+            // The Ready viewer: its header's Open in Perfetto UI (a label, or an icon under 600 dp) and its tabs.
+            reportTraceScene(window, one, held = trace, load = ready) {
+                check(this, perfetto, window, "Trace viewer at $window")
+                assertPrimary(com.programmersbox.scrcpyviewer.ui.traces.TraceTab.Overview.label, window, "Trace viewer at $window")
+            }
+        }
+    }
+
+    @Test
+    fun `Report window - Trace with several traces at every window width`() {
+        val traces = listOf("systrace.pftrace", "startup.perfetto-trace", "old.perfetto-trace").mapIndexed { i, name ->
+            com.programmersbox.scrcpyviewer.bugreport.sections.TraceFile("FS/data/misc/perfetto-traces/$name", name, 3_100_000L * (i + 1))
+        }
+        val data = com.programmersbox.scrcpyviewer.bugreport.sections.TraceData(traces, null)
+        val waiting = com.programmersbox.scrcpyviewer.bugreport.trace.TraceLoad.WaitingForTool
+        for (window in windows) {
+            reportTraceScene(window, data, held = traces[0], load = waiting) {
+                check(this, "Download and open", window, "Several traces at $window")
+            }
+            reportTraceScene(window, data, held = null, load = waiting) {
+                check(this, com.programmersbox.scrcpyviewer.ui.bugreport.sections.OpenHereText, window, "Several traces, none open, at $window")
+            }
         }
     }
 

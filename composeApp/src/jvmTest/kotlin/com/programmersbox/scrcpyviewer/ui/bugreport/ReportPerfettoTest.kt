@@ -77,7 +77,6 @@ class ReportPerfettoTest {
             vm.trace()
             val gone = TraceFile("FS/data/misc/perfetto-traces/bugreport/gone.pftrace", "gone.pftrace", 1)
             assertTrue(vm.openInPerfetto(gone))
-            assertEquals(gone, vm.perfettoTrace.value)
             val failed = vm.awaitState { it is PerfettoOpen.Failed } as PerfettoOpen.Failed
             assertTrue(failed.message.startsWith("Couldn't copy gone.pftrace out of the report: "), failed.message)
             assertEquals(0, servers.get(), "no server without the file")
@@ -119,7 +118,6 @@ class ReportPerfettoTest {
         try {
             val trace = vm.trace()
             vm.openInPerfetto(trace)
-            assertEquals(trace, vm.perfettoTrace.value)
             val waiting = vm.awaitState { it is PerfettoOpen.Waiting } as PerfettoOpen.Waiting
             assertEquals(listOf(waiting.url), opened)
             assertTrue(waiting.url.startsWith("https://ui.perfetto.dev/#!/?url=http://127.0.0.1:$port/systrace.pftrace"))
