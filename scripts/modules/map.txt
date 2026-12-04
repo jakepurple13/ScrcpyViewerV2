@@ -161,3 +161,7 @@ feature:database file:com/programmersbox/scrcpyviewer/agent/tools/DatabaseRootRe
 feature:logcat file:com/programmersbox/scrcpyviewer/agent/tools/LogcatBufferRegistry.kt
 core:testing file:com/programmersbox/scrcpyviewer/telemetry/FakeTelemetry.kt
 core:testing file:com/programmersbox/scrcpyviewer/telemetry/TestOwnException.kt
+core:testing file:com/programmersbox/scrcpyviewer/adb/FakeWirelessAdb.kt
+core:testing file:com/programmersbox/scrcpyviewer/scrcpy/LocalPairLauncher.kt
+core:testing file:com/programmersbox/scrcpyviewer/scrcpy/DeviceEnds.kt
+core:testing file:com/programmersbox/scrcpyviewer/scrcpy/FakeDevice.kt

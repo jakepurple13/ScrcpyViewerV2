@@ -61,16 +61,16 @@ fun gifHeight(width: Int, srcW: Int, srcH: Int): Int {
 }
 
 /** The Linux system libraries the bundled FFmpeg's libavdevice links; a desktop has them, a minimal install may not. */
-internal const val LINUX_FFMPEG_LIBRARIES = "libasound2t64 (libasound2 on older systems), libpulse0, libxcb1, libxcb-shm0, libdrm2 and libudev1"
+const val LINUX_FFMPEG_LIBRARIES = "libasound2t64 (libasound2 on older systems), libpulse0, libxcb1, libxcb-shm0, libdrm2 and libudev1"
 
 /** What the user is told when they are missing on Linux. */
-internal const val LINUX_FFMPEG_MESSAGE = "FFmpeg needs a few system libraries: install $LINUX_FFMPEG_LIBRARIES, then try again"
+const val LINUX_FFMPEG_MESSAGE = "FFmpeg needs a few system libraries: install $LINUX_FFMPEG_LIBRARIES, then try again"
 
 /**
  * Why the bundled FFmpeg can't be used, for the user. On Linux a native library that fails to load (anywhere in
  * [e]'s causes) is nearly always a missing system library, so the message names the ones to install.
  */
-internal fun ffmpegUnavailableReason(e: Throwable, linux: Boolean = com.programmersbox.scrcpyviewer.Os.isLinux): String {
+fun ffmpegUnavailableReason(e: Throwable, linux: Boolean = com.programmersbox.scrcpyviewer.Os.isLinux): String {
     val nativeLoad = generateSequence(e) { it.cause }.any {
         it is UnsatisfiedLinkError || it is NoClassDefFoundError || it.message?.contains("error while loading shared libraries") == true
     }

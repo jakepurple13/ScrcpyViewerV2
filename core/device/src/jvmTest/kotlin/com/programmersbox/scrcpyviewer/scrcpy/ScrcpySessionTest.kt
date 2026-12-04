@@ -28,40 +28,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
-/** Device ends of the local socket pairs a [LocalPairLauncher] hands to the session. */
-class DeviceEnds(val video: Socket?, val audio: Socket?, val control: Socket?)
-
-/** Returns connected loopback socket pairs; the test drives the device ends. */
-class LocalPairLauncher(
-    private val video: Boolean = true,
-    private val audio: Boolean = false,
-    private val control: Boolean = true,
-    /** Runs at the start of [ServerConnection.cleanup]. */
-    private val onCleanup: () -> Unit = {},
-) : ConnectionStarter {
-    val device = CompletableDeferred<DeviceEnds>()
-    @Volatile var cleanups = 0
-
-    override suspend fun start(serial: String, values: OptionValues): ServerConnection = withContext(Dispatchers.IO) {
-        ServerSocket(0, 50, InetAddress.getLoopbackAddress()).use { ss ->
-            fun pair(enabled: Boolean): Pair<Socket?, Socket?> {
-                if (!enabled) return null to null
-                val host = Socket(InetAddress.getLoopbackAddress(), ss.localPort)
-                return host to ss.accept()
-            }
-            val (v, dv) = pair(video)
-            val (a, da) = pair(audio)
-            val (c, dc) = pair(control)
-            device.complete(DeviceEnds(dv, da, dc))
-            ServerConnection(v, a, c, DeviceMeta("Fake"), FakeProcess()) {
-                onCleanup()
-                cleanups++
-                listOfNotNull(v, a, c).forEach { it.close() }
-            }
-        }
-    }
-}
-
 class RecordingVideoSink(private val throwOnPacket: Boolean = false) : VideoSink {
     val metas = CopyOnWriteArrayList<VideoCodecMeta>()
     val sessions = CopyOnWriteArrayList<IntSize>()
@@ -131,7 +97,7 @@ class ScrcpySessionTest {
         val out = DataOutputStream(dev.video!!.getOutputStream())
         out.writeInt(StreamProtocol.CODEC_H264)
         out.writeSession(1080, 2400)
-        dev.video.close()
+        dev.video!!.close()
         s.await(SessionStatus.Disconnected)
         withTimeout(5_000) { while (launcher.cleanups == 0 || !sink.closed) delay(10) }
         s.close()

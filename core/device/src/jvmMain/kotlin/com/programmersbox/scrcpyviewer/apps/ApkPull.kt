@@ -28,7 +28,7 @@ data class ApkProgress(val done: Long, val total: Long) {
     val fraction: Float get() = if (total <= 0) 0f else (done.toFloat() / total).coerceIn(0f, 1f)
 }
 
-internal object ApkPaths {
+object ApkPaths {
     /** The paths in `pm path` output (`package:/data/app/.../base.apk` lines), base first, each once. */
     fun parse(output: String): List<String> {
         val paths = output.lineSequence()

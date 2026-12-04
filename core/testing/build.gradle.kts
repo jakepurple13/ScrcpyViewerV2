@@ -12,6 +12,7 @@ kotlin {
             implementation(libs.kotlinx.coroutines.swing)
             implementation(libs.kotlin.test.junit)
             implementation(project(":core:common"))
+            implementation(project(":core:device"))
         }
     }
 }

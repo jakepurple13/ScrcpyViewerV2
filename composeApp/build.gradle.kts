@@ -58,17 +58,6 @@ val exportLicenses = "exportLibraryDefinitionsJvm"
 
 val hostOs: String = System.getProperty("os.name").lowercase()
 
-val hostClassifier: String = run {
-    val os = hostOs
-    val arch = System.getProperty("os.arch").lowercase()
-    val isArm = arch == "aarch64" || arch == "arm64"
-    when {
-        os.contains("mac") -> if (isArm) "macosx-arm64" else "macosx-x86_64"
-        os.contains("win") -> "windows-x86_64"
-        else -> "linux-x86_64"
-    }
-}
-
 kotlin {
     sourceSets {
         // The Wire plugin generates the protobuf classes into commonMain (the only target is jvm).
@@ -90,6 +79,7 @@ kotlin {
             implementation(libs.bouncycastle.bcpkix)
             implementation(project(":capture-protocol"))
             implementation(project(":core:common"))
+            implementation(project(":core:device"))
             implementation(libs.nucleus.updater)
             implementation(libs.nucleus.application)
             implementation(libs.nucleus.share)
@@ -106,17 +96,6 @@ kotlin {
             implementation(libs.ktor.server.cio)
             implementation(libs.ktor.server.sse)
             implementation(libs.mcp.kotlin.sdk.server)
-            // Only icon and resource parsing is used: the signing parts (BouncyCastle) and annotations stay out.
-            implementation("net.dongliu:apk-parser:${libs.versions.apk.parser.get()}") {
-                exclude(group = "org.bouncycastle")
-                exclude(group = "com.google.code.findbugs")
-            }
-            val ffmpeg = libs.versions.ffmpeg.get()
-            val javacpp = libs.versions.javacpp.get()
-            implementation("org.bytedeco:ffmpeg:$ffmpeg")
-            implementation("org.bytedeco:ffmpeg:$ffmpeg:$hostClassifier")
-            implementation("org.bytedeco:javacpp:$javacpp")
-            implementation("org.bytedeco:javacpp:$javacpp:$hostClassifier")
         }
         jvmTest.dependencies {
             implementation(libs.ktor.client.mock)
