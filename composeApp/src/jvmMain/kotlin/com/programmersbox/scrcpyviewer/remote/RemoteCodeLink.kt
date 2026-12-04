@@ -15,6 +15,12 @@ sealed interface CodeLinkOutcome {
     data class Failed(val message: String) : CodeLinkOutcome
 }
 
+/** Links a device by the code it shows; [RemoteCodeLink] in the app, a fake in tests. */
+fun interface CodeLinking {
+    /** [onMatchCode] gets the 4 digits the device shows too, once it has checked the code. */
+    suspend fun link(code: PairingCode, onMatchCode: (String) -> Unit): CodeLinkOutcome
+}
+
 /**
  * Links a device that shows a 6-digit code (spec 5.4) over the bridge's own endpoint, whose id the device then trusts,
  * and stores it. The bridge then dials it and the connector runs `adb connect`, which raises "Allow debugging?" on
@@ -26,9 +32,8 @@ class RemoteCodeLink(
     private val store: RemoteDeviceStore,
     private val computerName: () -> String,
     private val approvalTimeout: Duration = 2.minutes,
-) {
-    /** [onMatchCode] gets the 4 digits the device shows too, once it has checked the code. */
-    suspend fun link(code: PairingCode, onMatchCode: (String) -> Unit): CodeLinkOutcome {
+) : CodeLinking {
+    override suspend fun link(code: PairingCode, onMatchCode: (String) -> Unit): CodeLinkOutcome {
         val desktop = RemoteControl.Hello(REMOTE_PROTOCOL_VERSION, DeviceKind.Computer, Edition.Desktop, computerName())
         val result = try {
             linkByCode(transport, bridge.endpoint(), code, desktop, approvalTimeout = approvalTimeout, onMatchCode = onMatchCode)

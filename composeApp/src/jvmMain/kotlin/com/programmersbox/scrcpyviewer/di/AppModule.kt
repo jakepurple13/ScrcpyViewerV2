@@ -13,6 +13,7 @@ import com.programmersbox.scrcpyviewer.remote.RemoteSetupClient
 import com.programmersbox.scrcpyviewer.remote.RemoteSetupFlow
 import com.programmersbox.scrcpyviewer.remote.IrohTransport
 import com.programmersbox.scrcpyviewer.remote.RemoteBridge
+import com.programmersbox.scrcpyviewer.remote.CodeLinking
 import com.programmersbox.scrcpyviewer.remote.RemoteCodeLink
 import com.programmersbox.scrcpyviewer.remote.RemoteConnector
 import com.programmersbox.scrcpyviewer.remote.RemoteSerials
@@ -547,7 +548,7 @@ class RemoteModule {
         scope = scope,
     )
 
-    @Singleton
+    @Singleton(binds = [CodeLinking::class])
     fun remoteCodeLink(transport: RemoteTransport, bridge: RemoteBridge, store: RemoteDeviceStore): RemoteCodeLink =
         RemoteCodeLink(transport, bridge, store, computerName = ::localComputerName)
 

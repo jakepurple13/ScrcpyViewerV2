@@ -35,6 +35,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -58,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.LookaheadScope
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
@@ -92,15 +94,17 @@ data class WifiPairingActions(
     val submit: () -> Unit = {},
     val restartAdb: () -> Unit = {},
     val startScan: () -> Unit = {},
+    /** Text typed or pasted into the Remote tab's code boxes. */
+    val typeCode: (String) -> Unit = {},
 )
 
 fun WifiPairingViewModel.actions() = WifiPairingActions(
     selectTab = ::selectTab, choose = ::choose, setCode = ::setCode, setIp = ::setIp, setPort = ::setPort,
     setPairPort = ::setPairPort, setPairCode = ::setPairCode, submit = ::submit, restartAdb = ::restartAdb,
-    startScan = ::startScan,
+    startScan = ::startScan, typeCode = ::typeCode,
 )
 
-private val PairingTabLabels = mapOf(PairingTab.Qr to "QR code", PairingTab.Code to "Pairing code", PairingTab.Ip to "IP address")
+private val PairingTabLabels = mapOf(PairingTab.Qr to "QR code", PairingTab.Code to "Pairing code", PairingTab.Ip to "IP address", PairingTab.Remote to "Remote")
 
 /**
  * "Pair device over Wi-Fi": QR code, pairing code and IP address tabs.
@@ -116,6 +120,8 @@ fun WifiPairingDialog(
     onDismiss: () -> Unit,
     visibleState: MutableTransitionState<Boolean> = remember { MutableTransitionState(true) },
     anchor: PairDialogAnchor? = null,
+    /** Opened from Connect with a code: the morph starts from that button's face. */
+    fromCode: Boolean = false,
 ) {
     ContainerTransformDialog(
         visibleState = visibleState,
@@ -123,7 +129,7 @@ fun WifiPairingDialog(
         origin = ContainerOrigin(
             color = MaterialTheme.colorScheme.secondaryContainer,
             cornerRadius = null,
-            face = { PairButtonFace() },
+            face = { if (fromCode) PairButtonFace(Icons.Filled.Public, "Connect with a code") else PairButtonFace() },
         ),
         containerColor = AlertDialogDefaults.containerColor,
         cornerRadius = 28.dp,
@@ -144,18 +150,18 @@ fun WifiPairingDialog(
     }
 }
 
-/** The "Pair over Wi-Fi" button's label, shown on the morphing container while it is still button-sized. */
+/** The label of the button the dialog grew from, shown on the morphing container while it is still button-sized. */
 @Composable
-private fun PairButtonFace() {
+private fun PairButtonFace(icon: ImageVector = Icons.Filled.Wifi, label: String = "Pair over Wi-Fi") {
     Box(contentAlignment = Alignment.Center) {
         CompositionLocalProvider(
             LocalContentColor provides MaterialTheme.colorScheme.onSecondaryContainer,
             LocalTextStyle provides MaterialTheme.typography.labelLarge,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.wrapContentSize(unbounded = true)) {
-                Icon(Icons.Filled.Wifi, contentDescription = null, Modifier.size(18.dp))
+                Icon(icon, contentDescription = null, Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Pair over Wi-Fi", maxLines = 1)
+                Text(label, maxLines = 1)
             }
         }
     }
@@ -206,10 +212,10 @@ private fun PairingBody(state: WifiPairingState, actions: WifiPairingActions) {
                 )
             }
         }
-        // Three equal tabs when they fit; a scrolling row once the body is too narrow for the labels.
+        // Equal tabs when they fit; a scrolling row once the body is too narrow for the four labels.
         BoxWithConstraints {
             AnimatedContent(
-                targetState = maxWidth < 360.dp,
+                targetState = maxWidth < 440.dp,
                 transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(150)) },
                 label = "tab row",
             ) { narrow ->
@@ -236,6 +242,7 @@ private fun PairingBody(state: WifiPairingState, actions: WifiPairingActions) {
                     PairingTab.Qr -> QrTab(state)
                     PairingTab.Code -> CodeTab(state, actions)
                     PairingTab.Ip -> IpTab(state, actions)
+                    PairingTab.Remote -> RemoteTab(state, actions)
                 }
             }
         }
@@ -314,14 +321,14 @@ private fun QrTab(state: WifiPairingState) {
 }
 
 @Composable
-private fun StatusLine(text: String, trailing: String? = null) {
+internal fun StatusLine(text: String, trailing: String? = null, spinner: Boolean = true) {
     Row(
         Modifier.fillMaxWidth().clip(styledCorner(10.dp)).background(MaterialTheme.colorScheme.surfaceContainerLow)
             .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+        if (spinner) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
         Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
         if (trailing != null) {
             Text(trailing, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

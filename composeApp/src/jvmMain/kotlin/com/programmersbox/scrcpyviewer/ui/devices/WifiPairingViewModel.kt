@@ -3,16 +3,23 @@ package com.programmersbox.scrcpyviewer.ui.devices
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.programmersbox.scrcpyviewer.adb.AdbOutcome
+import com.programmersbox.scrcpyviewer.adb.Device
+import com.programmersbox.scrcpyviewer.adb.DeviceState
 import com.programmersbox.scrcpyviewer.adb.MdnsService
 import com.programmersbox.scrcpyviewer.adb.MdnsType
 import com.programmersbox.scrcpyviewer.adb.NetworkScanner
 import com.programmersbox.scrcpyviewer.adb.WirelessAdb
 import com.programmersbox.scrcpyviewer.adb.WirelessParsers
+import com.programmersbox.scrcpyviewer.remote.CodeLinkOutcome
+import com.programmersbox.scrcpyviewer.remote.CodeLinking
+import com.programmersbox.scrcpyviewer.remote.PairingCode
+import com.programmersbox.scrcpyviewer.remote.PeerId
 import com.programmersbox.scrcpyviewer.telemetry.Telemetry
 import com.programmersbox.scrcpyviewer.telemetry.TelemetryEvent
 import com.programmersbox.scrcpyviewer.ui.common.defaultViewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -27,7 +34,33 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.koin.core.annotation.KoinViewModel
 import kotlin.random.Random
 
-enum class PairingTab { Qr, Code, Ip }
+enum class PairingTab { Qr, Code, Ip, Remote }
+
+/** Where linking a device by its code is, on the Remote tab (spec 5.4). */
+sealed interface RemoteLinkUi {
+    data class Entering(val digits: String = "") : RemoteLinkUi
+    data object Looking : RemoteLinkUi
+    data class Match(val code: String) : RemoteLinkUi
+
+    /**
+     * Linked to [peer]; waiting for adb to list it ready. [adbOff] when the device said remote debugging is off, so
+     * adb can't reach it until it has been set up over a cable once.
+     */
+    data class Authorizing(val name: String, val adbOff: Boolean, val peer: PeerId) : RemoteLinkUi
+    data class Failed(val message: String) : RemoteLinkUi
+}
+
+/** The Remote tab's line for [ui]. */
+fun remoteLinkText(ui: RemoteLinkUi): String = when (ui) {
+    is RemoteLinkUi.Entering ->
+        "On the device, open Scrcpy Vwr Companion and tap Link a computer. Type the 6-digit code it shows."
+    RemoteLinkUi.Looking -> "Looking for the device…"
+    is RemoteLinkUi.Match -> "Check that the device shows ${ui.code}, then tap Allow on it."
+    is RemoteLinkUi.Authorizing ->
+        if (ui.adbOff) "Linked to ${ui.name}. Remote debugging is off on it: plug it into a computer once and set up remote access."
+        else "Linked to ${ui.name}. Tap Allow on its \"Allow debugging?\" prompt."
+    is RemoteLinkUi.Failed -> ui.message
+}
 
 data class WifiPairingState(
     val tab: PairingTab = PairingTab.Qr,
@@ -55,14 +88,22 @@ data class WifiPairingState(
     val scanTotal: Int = 0,
     /** Addresses that answered on the port, or null before the first scan. */
     val scanResults: List<String>? = null,
+    /** The Remote tab's link. */
+    val remote: RemoteLinkUi = RemoteLinkUi.Entering(),
 ) {
-    val primaryLabel: String get() = if (tab == PairingTab.Ip) "Connect" else "Pair"
+    val primaryLabel: String
+        get() = when (tab) {
+            PairingTab.Ip -> "Connect"
+            PairingTab.Remote -> if (remote is RemoteLinkUi.Failed) "Try again" else "Link"
+            else -> "Pair"
+        }
 
     val primaryEnabled: Boolean
         get() = !busy && when (tab) {
             PairingTab.Qr -> false
             PairingTab.Code -> chosen != null && code.length == 6
             PairingTab.Ip -> ip.isNotBlank() && port.isNotBlank()
+            PairingTab.Remote -> remote is RemoteLinkUi.Failed || (remote is RemoteLinkUi.Entering && remote.digits.length == 6)
         }
 }
 
@@ -76,6 +117,8 @@ class WifiPairingViewModel(
     private val wireless: WirelessAdb,
     /** Gets a `wifi_pairing` event for each pair or connect that ends, and for each finished network scan. */
     private val telemetry: Telemetry,
+    /** Links a device by the code it shows (the Remote tab). */
+    private val linking: CodeLinking,
     random: Random = Random.Default,
     private val pollMs: Long = 1000,
     private val connectWaitMs: Long = 10_000,
@@ -86,6 +129,13 @@ class WifiPairingViewModel(
 
     /** A successful pair or connect, for the snackbar. */
     val results: Flow<WifiNotice> = _results.receiveAsFlow()
+
+    private val _remoteReady = Channel<String>(Channel.CONFLATED)
+
+    /** The serial of a device linked on the Remote tab, once adb lists it ready: the screen selects it and closes. */
+    val remoteReady: Flow<String> = _remoteReady.receiveAsFlow()
+
+    private var linkJob: Job? = null
 
     private val _state = MutableStateFlow(
         run {
@@ -117,6 +167,64 @@ class WifiPairingViewModel(
 
     fun selectTab(tab: PairingTab) = _state.update { it.copy(tab = tab, error = null) }
 
+    /** Starts the dialog on [tab], before it first shows (Connect with a code opens it on the Remote tab). */
+    fun openOn(tab: PairingTab) = selectTab(tab)
+
+    /** Typed or pasted text in the code boxes: digits only, up to 6; the sixth starts the link. */
+    fun typeCode(text: String) {
+        val now = _state.value.remote as? RemoteLinkUi.Entering ?: return
+        val digits = text.filter(Char::isDigit).take(6)
+        if (digits == now.digits) return
+        _state.update { it.copy(remote = RemoteLinkUi.Entering(digits)) }
+        if (digits.length == 6) linkCode()
+    }
+
+    /** Links the device showing the 6 digits typed. */
+    fun linkCode() {
+        val entering = _state.value.remote as? RemoteLinkUi.Entering ?: return
+        val code = PairingCode.parse(entering.digits) ?: return
+        if (linkJob?.isActive == true) return
+        _state.update { it.copy(remote = RemoteLinkUi.Looking) }
+        linkJob = viewModelScope.launch {
+            val outcome = try {
+                linking.link(code) { match ->
+                    _state.update { s -> if (s.remote == RemoteLinkUi.Looking || s.remote is RemoteLinkUi.Match) s.copy(remote = RemoteLinkUi.Match(match)) else s }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                CodeLinkOutcome.Failed("Couldn't link: ${e.message ?: e::class.simpleName}")
+            }
+            val next = when (outcome) {
+                is CodeLinkOutcome.Linked -> RemoteLinkUi.Authorizing(outcome.record.name, adbOff = false, peer = outcome.record.id)
+                is CodeLinkOutcome.Failed -> RemoteLinkUi.Failed(outcome.message)
+            }
+            _state.update { it.copy(remote = next) }
+        }
+    }
+
+    /** After a failed link: empty boxes for a new code. */
+    fun retryCode() {
+        if (_state.value.remote !is RemoteLinkUi.Failed) return
+        _state.update { it.copy(remote = RemoteLinkUi.Entering()) }
+    }
+
+    /**
+     * The devices adb lists now. Once the linked device is ready it goes to [remoteReady]; until then a device that
+     * says remote debugging is off turns the waiting line into how to fix that.
+     */
+    fun devicesChanged(devices: List<Device>) {
+        val waiting = _state.value.remote as? RemoteLinkUi.Authorizing ?: return
+        val mine = devices.filter { it.remote?.peer == waiting.peer }
+        val ready = mine.firstOrNull { it.state == DeviceState.Device }
+        if (ready != null) {
+            _remoteReady.trySend(ready.serial)
+            return
+        }
+        val adbOff = mine.any { d -> d.remote?.let { it.reachable && !it.adbReady } == true }
+        if (adbOff != waiting.adbOff) _state.update { it.copy(remote = waiting.copy(adbOff = adbOff)) }
+    }
+
     fun choose(address: String) = _state.update { it.copy(chosen = address, error = null) }
 
     fun setCode(s: String) = _state.update { it.copy(code = s.filter(Char::isDigit).take(6), error = null) }
@@ -143,6 +251,7 @@ class WifiPairingViewModel(
                 viewModelScope.launch { pairAndConnect(service, s.code, PairingTab.Code) }
             }
             PairingTab.Ip -> submitIp(s)
+            PairingTab.Remote -> if (s.remote is RemoteLinkUi.Failed) retryCode() else linkCode()
         }
     }
 
@@ -267,6 +376,7 @@ class WifiPairingViewModel(
             PairingTab.Qr -> "qr"
             PairingTab.Code -> "code"
             PairingTab.Ip -> "ip"
+            PairingTab.Remote -> "remote"
         }
 
     private fun pairError(outcome: AdbOutcome): String = when (outcome) {
