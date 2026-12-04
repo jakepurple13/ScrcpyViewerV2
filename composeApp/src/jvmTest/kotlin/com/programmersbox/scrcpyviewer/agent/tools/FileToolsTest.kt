@@ -7,6 +7,7 @@ import com.programmersbox.scrcpyviewer.agent.call
 import com.programmersbox.scrcpyviewer.agent.error
 import com.programmersbox.scrcpyviewer.agent.obj
 import com.programmersbox.scrcpyviewer.agent.ok
+import com.programmersbox.scrcpyviewer.files.hostFileName
 import com.programmersbox.scrcpyviewer.files.listCommand
 import com.programmersbox.scrcpyviewer.files.shellQuote
 import kotlinx.coroutines.runBlocking
@@ -170,7 +171,8 @@ class FileToolsTest {
 
         // A quote in the name stays one shell word, and the name on disk is the last segment.
         val q = client.call("pull_file", "path" to "/sdcard/$quote").ok().obj
-        assertEquals(downloads.resolve(quote).toString(), q["path"]!!.jsonPrimitive.content)
+        // Windows names can't hold `"`; hostFileName swaps it there, as the tool does.
+        assertEquals(downloads.resolve(hostFileName(quote)).toString(), q["path"]!!.jsonPrimitive.content)
 
         // `..` in an app path, a newline, a NUL, a relative path without a package: refused before any shell.
         val before = adb.commands.size
