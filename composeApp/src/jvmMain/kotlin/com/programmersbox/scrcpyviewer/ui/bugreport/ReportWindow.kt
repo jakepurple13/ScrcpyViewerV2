@@ -779,21 +779,6 @@ private fun Message(text: String) {
     }
 }
 
-/** The outline flashed on a window asked to open again, at [alpha]. */
-@Composable
-internal fun FlashOutline(alpha: Float) {
-    val color = MaterialTheme.colorScheme.primary
-    Box(
-        Modifier.fillMaxSize().drawBehind {
-            if (alpha > 0f) {
-                val w = 4.dp.toPx()
-                drawRect(color.copy(alpha = alpha.coerceIn(0f, 1f)), topLeft = androidx.compose.ui.geometry.Offset(w / 2, w / 2),
-                    size = androidx.compose.ui.geometry.Size(size.width - w, size.height - w), style = Stroke(w))
-            }
-        },
-    )
-}
-
 /** The title bar slot: [title], and at the end the always-on-top pin. */
 @Composable
 internal fun ReportTitleBar(title: String, pinned: Boolean, motion: Boolean, onTogglePin: () -> Unit) {

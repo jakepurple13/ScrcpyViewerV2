@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.bugreport.sections.NoTraceReason
 import com.programmersbox.scrcpyviewer.ui.theme.TextButton
 import java.nio.file.Path
+import androidx.compose.foundation.shape.RoundedCornerShape
 
 /** Where "Open in Perfetto UI" is: the trace's own Perfetto UI handoff, start to end. */
 sealed interface PerfettoOpen {
@@ -94,3 +95,8 @@ internal fun NoTraceCard(reason: NoTraceReason, onOpenHealth: () -> Unit, modifi
         }
     }
 }
+
+/** The trace and no-trace cards' shape and padding. */
+internal val TraceCardShape = RoundedCornerShape(16.dp)
+
+internal val TraceCardPadding = 26.dp

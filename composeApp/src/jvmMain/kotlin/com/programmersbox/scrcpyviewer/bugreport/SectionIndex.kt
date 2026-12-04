@@ -41,9 +41,6 @@ internal val BootKeys = setOf(
     "nr_cpus",
 )
 
-/** One entry in the report zip. */
-data class ZipItem(val name: String, val size: Long)
-
 private val sectionOpen = Regex("^------ (.+?) \\((.*)\\) ------$")
 private val sectionClose = Regex("^------ .* was the duration of '.*' ------$")
 // Android 11+ names the priority in the line: `DUMP OF SERVICE HIGH meminfo:`.

@@ -1,7 +1,7 @@
 package com.programmersbox.scrcpyviewer.traces
 
 import com.programmersbox.scrcpyviewer.bugreport.BugReportCacheDir
-import com.programmersbox.scrcpyviewer.bugreport.BugReportFile
+import com.programmersbox.scrcpyviewer.bugreport.ReportZip
 import com.programmersbox.scrcpyviewer.bugreport.BugReportSaveDir
 import com.programmersbox.scrcpyviewer.bugreport.ZipItem
 import com.programmersbox.scrcpyviewer.bugreport.sections.TraceFile
@@ -249,9 +249,9 @@ class TraceLibrary internal constructor(
             is TraceKey.File -> if (key.path.exists()) key.path else throw NoSuchFileException(key.path.toString())
             is TraceKey.InReport -> {
                 val zip = reportZipPath(key.zip)
-                val folder = extractDir.resolve(BugReportFile.cacheKey(zip))
+                val folder = extractDir.resolve(ReportZip.cacheKey(zip))
                 val mutex = synchronized(lock) { extracting.getOrPut("$folder!${key.entry}") { Mutex() } }
-                mutex.withLock { BugReportFile.extractOnce(zip, key.entry, folder) }
+                mutex.withLock { ReportZip.extractOnce(zip, key.entry, folder) }
             }
         }
     }
@@ -328,7 +328,7 @@ class TraceLibrary internal constructor(
      */
     private fun pruneExtracted(zips: Collection<Path>) {
         if (!Files.isDirectory(extractDir)) return
-        val keep = zips.mapNotNull { runCatching { BugReportFile.cacheKey(it) }.getOrNull() }.toSet()
+        val keep = zips.mapNotNull { runCatching { ReportZip.cacheKey(it) }.getOrNull() }.toSet()
         val folders = runCatching { Files.list(extractDir).use { it.toList() } }.getOrDefault(emptyList())
         folders.filter { it.name !in keep }.forEach { runCatching { it.toFile().deleteRecursively() } }
     }

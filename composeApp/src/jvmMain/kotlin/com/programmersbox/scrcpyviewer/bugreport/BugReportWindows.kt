@@ -95,10 +95,6 @@ data class LoadedReport(val deviceName: String, val mainName: String, val mainPa
 /** A raw text window: zip [entry] of [zip], at [target]. */
 data class RawRequest(val zip: Path, val entry: String, val target: RawTarget)
 
-/** Where opened reports cache their extracted main text. */
-@JvmInline
-value class BugReportCacheDir(val path: Path)
-
 /** Recent keeps this many report files. */
 const val RECENT_BUG_REPORTS = 10
 

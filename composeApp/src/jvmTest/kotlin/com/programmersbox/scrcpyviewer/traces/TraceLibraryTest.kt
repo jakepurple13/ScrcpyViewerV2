@@ -301,7 +301,7 @@ class TraceLibraryTest {
         gone.deleteExisting()
         lib.reload()
         val names = extractRoot.toFile().list()!!.toSet()
-        assertEquals(setOf(com.programmersbox.scrcpyviewer.bugreport.BugReportFile.cacheKey(keep.toRealPath())), names, "only the current zip's folder stays")
+        assertEquals(setOf(com.programmersbox.scrcpyviewer.bugreport.ReportZip.cacheKey(keep.toRealPath())), names, "only the current zip's folder stays")
         assertTrue(paths.first { it.toString().contains("a.pftrace") }.exists(), "current zip's copy stays")
     }
 

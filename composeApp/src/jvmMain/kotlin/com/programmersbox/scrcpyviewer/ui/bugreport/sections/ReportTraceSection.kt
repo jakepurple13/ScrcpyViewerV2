@@ -330,10 +330,6 @@ private fun CardViewer(
     }
 }
 
-/** The trace and no-trace cards' shape and padding. */
-internal val TraceCardShape = RoundedCornerShape(16.dp)
-internal val TraceCardPadding = 26.dp
-
 /** Extra space above each card: with the column's 8 dp, about 24 dp between blocks. */
 private val CardGap = 16.dp
 

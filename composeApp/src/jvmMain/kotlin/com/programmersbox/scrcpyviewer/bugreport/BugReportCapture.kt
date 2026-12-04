@@ -58,6 +58,3 @@ internal fun Flow<String>.bugreportzLines(onOther: (String) -> Unit = {}): Flow<
     line(pending.toString())
 }
 
-/** Where taken bug reports are saved: `~/Downloads/Scrcpy Vwr/Bug reports`. */
-@JvmInline
-value class BugReportSaveDir(val path: Path)
