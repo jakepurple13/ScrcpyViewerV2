@@ -133,6 +133,20 @@ class RemoteAccessDisconnectTest {
     }
 
     @Test
+    fun failedConnectEmitsNoEvent(): Unit = runBlocking {
+        delay(100)
+        store.setParked(peer, Parked(ParkReason.EndedOnPhone, 1_000))
+        until("the phone's own park says so") { events.isNotEmpty() }
+        events.clear()
+        access.connect(record.hardwareSerial)
+        delay(100)
+        // The one dial didn't reach the phone: the bridge parks it again, with the same reason, as failed.
+        store.setParked(peer, Parked(ParkReason.EndedOnPhone, 1_000, failed = true))
+        delay(300)
+        assertTrue(events.isEmpty(), "$events")
+    }
+
+    @Test
     fun forgetRemovesRecord(): Unit = runBlocking {
         access.forget(record.hardwareSerial)
         assertTrue(store.devices.value.isEmpty())

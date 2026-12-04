@@ -25,6 +25,7 @@ import com.programmersbox.scrcpyviewer.remote.ParkReason
 import com.programmersbox.scrcpyviewer.remote.Parked
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
+import com.programmersbox.scrcpyviewer.ui.common.rememberListDetailPanes
 import com.programmersbox.scrcpyviewer.ui.onEdt
 import com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme
 import com.programmersbox.scrcpyviewer.ui.theme.ThemeMode
@@ -203,6 +204,33 @@ class NotConnectedSectionTest {
             d.frames(30)
             assertEquals(listOf("3A28"), calls.forgotten)
             assertFalse("Forget Pixel 8?" in d.texts(), "dialog closed")
+        } finally {
+            d.scene.close()
+        }
+    }
+
+    @Test
+    fun emptyListWithParkedDeviceExplainsWhere() = onEdt {
+        // The only phone is parked: the list says where it went, not "No devices", and the section stays below.
+        val state = DevicesUiState(devices = listOf(parked()), adbConnected = true)
+        val d = SceneDriver(ImageComposeScene(1000, 700, Density(1f)) {
+            ScrcpyViewerTheme(ThemeMode.Light) {
+                CompositionLocalProvider(LocalReduceMotion provides true) {
+                    Surface(Modifier.fillMaxSize()) {
+                        DevicesContent(
+                            state, onSelect = {}, onOpen = {}, onQuery = {}, onGroup = {}, onToggle = { _, _ -> }, onValue = { _, _ -> },
+                            onSave = {}, onSaveAsNew = {}, onMirror = {}, panes = rememberListDetailPanes(), motion = false,
+                        )
+                    }
+                }
+            }
+        })
+        try {
+            d.frames(60)
+            val texts = d.texts()
+            assertTrue("No connected devices. Your linked devices are under Not connected." in texts, "$texts")
+            assertFalse(texts.any { it.startsWith("No devices.") }, "$texts")
+            assertTrue("Not connected (1)" in texts, "$texts")
         } finally {
             d.scene.close()
         }

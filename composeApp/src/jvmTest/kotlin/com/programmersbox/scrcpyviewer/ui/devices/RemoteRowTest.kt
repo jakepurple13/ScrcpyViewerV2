@@ -103,6 +103,24 @@ class RemoteRowTest {
     }
 
     @Test
+    fun parkedRemoteOnUsbOffersConnect() = onEdt {
+        // On its cable, a phone whose remote link is parked stays in the list: its menu brings the link back.
+        val parked = remote(
+            remoteInfo(hardwareSerial = "R5CX12GDWPZ", reachable = false).copy(parked = Parked(ParkReason.Disconnected, now)),
+        )
+        val link = LinkedDevice(usb, null, parked)
+        val texts = menuTexts(link, mapOf("R5CX12GDWPZ" to true))
+        assertTrue("Connect remote" in texts, "$texts")
+        assertFalse("Disconnect" in texts, "$texts")
+        val connected = mutableListOf<String>()
+        menuTexts(link, mapOf("R5CX12GDWPZ" to true), click = "Connect remote", onConnectRemote = { connected += it })
+        assertEquals(listOf("R5CX12GDWPZ"), connected)
+        // Not parked: no Connect remote.
+        val up = remote(remoteInfo(hardwareSerial = "R5CX12GDWPZ"))
+        assertFalse("Connect remote" in menuTexts(LinkedDevice(usb, null, up), mapOf("R5CX12GDWPZ" to true)))
+    }
+
+    @Test
     fun setUpItemOnlyOnUsbRow() = onEdt {
         assertEquals(
             listOf("Mirror", "double-click", "Connect over Wi-Fi", "Set up remote access"),
@@ -149,12 +167,13 @@ class RemoteRowTest {
         onSetUp: (String) -> Unit = {},
         onTurnOff: (LinkedDevice) -> Unit = {},
         onDisconnectRemote: (String) -> Unit = {},
+        onConnectRemote: (String) -> Unit = {},
     ): List<String> {
         val state = DevicesUiState(devices = link.links, adbConnected = true)
         val actions = RowActions(
             onOpen = {}, onConnectWifi = {}, onDisconnect = {}, canMirror = { true },
             remoteLinks = remoteLinks, onSetUpRemote = onSetUp, onTurnOffRemote = onTurnOff,
-            onDisconnectRemote = onDisconnectRemote,
+            onDisconnectRemote = onDisconnectRemote, onConnectRemote = onConnectRemote,
         )
         val d = SceneDriver(ImageComposeScene(400, 300, Density(1f)) {
             ScrcpyViewerTheme(ThemeMode.Light) {

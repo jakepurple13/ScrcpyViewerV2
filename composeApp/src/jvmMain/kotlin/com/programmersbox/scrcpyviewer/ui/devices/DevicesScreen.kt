@@ -562,7 +562,9 @@ private fun DeviceColumn(
                     Text("Starting adb…", style = MaterialTheme.typography.bodyMedium)
                 }
                 entries.isEmpty() -> Text(
-                    "No devices. Connect a device with USB debugging on, or pair one over Wi-Fi.",
+                    // Phones parked in the Not connected section below: say where they went.
+                    if (waiting.isNotEmpty()) "No connected devices. Your linked devices are under Not connected."
+                    else "No devices. Connect a device with USB debugging on, or pair one over Wi-Fi.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(4.dp),
@@ -731,7 +733,8 @@ private fun ConnectWifiItem(device: Device, state: DevicesUiState, actions: RowA
 
 /**
  * Set up remote access on a phone on its cable that isn't linked; Turn on remote access on one where it was turned off
- * (on its cable); Disconnect (or "Disconnect remote" beside a Wi-Fi link) and Turn off remote access where it is on.
+ * (on its cable); Disconnect (or "Disconnect remote" beside a Wi-Fi link) and Turn off remote access where it is on;
+ * Connect remote on a phone on its cable whose remote link is parked.
  */
 @Composable
 private fun RemoteItems(link: LinkedDevice, actions: RowActions, onDismiss: () -> Unit) {
@@ -755,6 +758,14 @@ private fun RemoteItems(link: LinkedDevice, actions: RowActions, onDismiss: () -
                     text = { Text(if (link.wifi != null) "Disconnect remote" else "Disconnect") },
                     onClick = { onDismiss(); actions.onDisconnectRemote(link.hardwareSerial) },
                     leadingIcon = { Icon(Icons.Filled.LinkOff, contentDescription = null, Modifier.size(18.dp)) },
+                )
+            }
+            // Parked on a phone that stays in the list (it is on its cable): Connect brings the remote link back.
+            if (usb != null && link.remote?.remote?.parked != null) {
+                DropdownMenuItem(
+                    text = { Text("Connect remote") },
+                    onClick = { onDismiss(); actions.onConnectRemote(link.hardwareSerial) },
+                    leadingIcon = { Icon(Icons.Filled.Public, contentDescription = null, Modifier.size(18.dp)) },
                 )
             }
             DropdownMenuItem(

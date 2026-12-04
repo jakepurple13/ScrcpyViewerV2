@@ -111,6 +111,9 @@ class RemoteAccess(
                     // The latest record, not this emission's: a turnOff that has finished leaves it disabled.
                     val latest = store.devices.value.firstOrNull { it.id == id } ?: continue
                     if (!r.enabled || !latest.enabled) continue
+                    // A Connect that didn't reach the phone parks it again with the reason it had: the Not connected
+                    // section's failure line says so, and the phone said nothing new.
+                    if (r.parked?.failed == true) continue
                     when (r.parked?.reason) {
                         ParkReason.TurnedOffOnPhone -> _events.emit("${r.name} turned remote access off. Disconnected.")
                         ParkReason.EndedOnPhone -> _events.emit("${r.name} ended the session.")

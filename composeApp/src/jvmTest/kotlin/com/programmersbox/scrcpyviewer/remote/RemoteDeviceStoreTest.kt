@@ -172,6 +172,19 @@ class RemoteDeviceStoreTest {
     }
 
     @Test
+    fun addClearsPark() {
+        // Setting the phone up again on its cable brings it back, wherever it was parked.
+        val s = store()
+        s.add(peer('a'), hello(), "AAA")
+        s.setEnabled(peer('a'), false)
+        s.setParked(peer('a'), Parked(ParkReason.Disconnected, 7))
+        s.add(peer('a'), hello(), "AAA")
+        val r = store().devices.value.single()
+        assertEquals(true, r.enabled)
+        assertNull(r.parked)
+    }
+
+    @Test
     fun oldFileWithoutParkedLoads() {
         store().add(peer('a'), hello(), "AAA")
         // An older app wrote no "parked" key at all.

@@ -357,6 +357,41 @@ class NarrowWidthsTest {
     @Test
     fun `Devices - Not connected failure line at every window width`() = notConnectedAtEveryWidth(failed = true)
 
+    /** Every phone parked: the empty list says where they went, and the Not connected header fits the window. */
+    @Test
+    fun `Devices - only parked devices at every window width`() {
+        val parked = Device(
+            "127.0.0.1:41000", DeviceState.Offline, "not reachable", null, null, null, true, null,
+            remote = remoteInfo(hardwareSerial = "3A28", reachable = false)
+                .copy(parked = Parked(ParkReason.Disconnected, System.currentTimeMillis())),
+        )
+        for (window in windows) onEdt {
+            val content = window - RAIL
+            val state = devices.copy(devices = listOf(parked), selectedSerial = null)
+            val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true) {
+                        Surface {
+                            Box(Modifier.width(content.dp).fillMaxHeight()) {
+                                DevicesContent(
+                                    state, onSelect = {}, onOpen = {}, onQuery = {}, onGroup = {}, onToggle = { _, _ -> }, onValue = { _, _ -> },
+                                    onSave = {}, onSaveAsNew = {}, onMirror = {}, panes = rememberListDetailPanes(), motion = false,
+                                )
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                check(d, "No connected devices. Your linked devices are under Not connected.", content, "Devices only parked at $window")
+                d.assertPrimary("Not connected (1)", content, "Devices only parked at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
     private fun notConnectedAtEveryWidth(failed: Boolean) {
         val parked = Device(
             "127.0.0.1:41000", DeviceState.Offline, "not reachable", null, null, null, true, null,
