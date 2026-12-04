@@ -672,6 +672,55 @@ class NarrowWidthsTest {
         }
     }
 
+    // Trace viewer's CPU tab (in the trace window, no rail): the per-core bars and the busiest process inside the
+    // window at every width; the process table scrolls sideways rather than squeeze its columns.
+
+    @Test
+    fun `Trace viewer - CPU tab at every window width`() {
+        val ms = 1_000_000L
+        val source = com.programmersbox.scrcpyviewer.ui.bugreport.FakeTimelineSource()
+        for (window in windows) {
+            val db = com.programmersbox.scrcpyviewer.ui.traces.tabs.fakeCpuDb()
+            try {
+                onEdt {
+                    val info = object : WindowInfo {
+                        override val isWindowFocused = true
+                        override val containerSize get() = IntSize(window, 700)
+                    }
+                    val trace = com.programmersbox.scrcpyviewer.bugreport.trace.LoadedTrace(
+                        db, com.programmersbox.scrcpyviewer.bugreport.trace.TraceTimeline(db::query), source.bounds, source.cpuList,
+                        source.trackList, hasJank = false, com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceSummary(1_000 * ms, 2, 3, 2), "v59.1",
+                    )
+                    val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                        ScrcpyViewerTheme(ThemeMode.Light) {
+                            CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                                Surface {
+                                    Box(Modifier.width(window.dp).height(700.dp)) {
+                                        com.programmersbox.scrcpyviewer.ui.traces.ReadyViewer(
+                                            trace, com.programmersbox.scrcpyviewer.bugreport.trace.TraceKey.File(java.nio.file.Path.of("/tmp/a15.perfetto-trace")),
+                                            com.programmersbox.scrcpyviewer.ui.traces.TraceHeader("a15", "meta"), {}, true,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    })
+                    try {
+                        d.frames(150)
+                        d.clickText(com.programmersbox.scrcpyviewer.ui.traces.TraceTab.Cpu.label, window)
+                        val where = "CPU tab at $window"
+                        check(d, "CPU 3", window, where)
+                        d.assertPrimary("com.example.app", window, where)
+                    } finally {
+                        d.scene.close()
+                    }
+                }
+            } finally {
+                db.close()
+            }
+        }
+    }
+
     // Record trace dialog: the card over the window (no rail), Record in its sticky footer at every width.
 
     @Test
