@@ -139,4 +139,28 @@ class RemoteDirectoryTest {
         store.remove(peer)
         withTimeout(5.seconds) { while ("disconnect 127.0.0.1:41000" !in adb.calls) delay(20) }
     }
+
+    @Test
+    fun parkedDeviceIsAdbDisconnected(): Unit = runBlocking {
+        val adb = FakeWirelessAdb()
+        val devices = MutableStateFlow(listOf(device(DeviceState.Device)))
+        status.value = mapOf(peer to BridgeStatus.Up(LinkPath.Direct, now))
+        RemoteConnector(adb, status, store.devices, devices, scope, retryDelay = 200.milliseconds)
+        delay(300)
+        store.setParked(peer, Parked(ParkReason.Disconnected, now))
+        withTimeout(5.seconds) { while ("disconnect 127.0.0.1:41000" !in adb.calls) delay(20) }
+        devices.value = emptyList()
+        adb.calls.clear()
+        delay(600)
+        assertTrue(adb.calls.none { it.startsWith("connect") }, "a parked device is not dialed by adb: ${adb.calls}")
+    }
+
+    @Test
+    fun infoCarriesPark(): Unit = runBlocking {
+        val dir = RemoteDirectory(store, status, scope, clock = { now })
+        assertEquals(null, dir.infos.value.getValue(record.adbSerial).parked)
+        store.setParked(peer, Parked(ParkReason.EndedOnPhone, now))
+        val info = withTimeout(5.seconds) { dir.infos.first { it.getValue(record.adbSerial).parked != null } }
+        assertEquals(ParkReason.EndedOnPhone, info.getValue(record.adbSerial).parked?.reason)
+    }
 }

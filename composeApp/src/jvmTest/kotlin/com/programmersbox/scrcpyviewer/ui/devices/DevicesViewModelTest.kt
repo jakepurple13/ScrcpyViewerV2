@@ -78,6 +78,10 @@ class DevicesViewModelTest {
         val started = mutableListOf<String>()
         override fun start(device: Device) { started += device.serial }
         override suspend fun turnOff(hardwareSerial: String, usb: Device?) = "off"
+        override suspend fun disconnect(hardwareSerial: String) = "disconnected"
+        override fun connect(hardwareSerial: String) = Unit
+        override fun forget(hardwareSerial: String) = Unit
+        override val events = MutableSharedFlow<String>(extraBufferCapacity = 8)
     }
 
     private val pixel = device("R1", info = DeviceInfo("Pixel 8 Pro", "15", 35, "R1"))
@@ -559,6 +563,15 @@ class DevicesViewModelTest {
         vm.setAdvanced(false)
         assertFalse(vm.state.value.advanced)
         assertFalse(AppSettings(dir.resolve("settings.json")).settings.value.advancedDeviceOptions)
+    }
+
+    @Test
+    fun remoteEventsBecomeNotices() {
+        val fake = FakeRemote()
+        val vm = vm(remote = fake)
+        val seen = notices(vm)
+        fake.events.tryEmit("Galaxy A15 ended the session.")
+        assertEquals(listOf("Galaxy A15 ended the session."), seen.map { it.text })
     }
 
     @Test

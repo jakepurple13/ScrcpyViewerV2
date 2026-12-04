@@ -534,8 +534,19 @@ class RemoteModule {
         RemoteSetupFlow(client, wireless, setup, bridge.status, tracker.devices)
 
     @Singleton(binds = [RemoteDevices::class])
-    fun remoteAccess(store: RemoteDeviceStore, setup: RemoteSetupClient, bridge: RemoteBridge, flow: RemoteSetupFlow, scope: AppScope): RemoteAccess =
-        RemoteAccess(store, setup, bridge, flow, scope)
+    fun remoteAccess(
+        store: RemoteDeviceStore,
+        setup: RemoteSetupClient,
+        bridge: RemoteBridge,
+        flow: RemoteSetupFlow,
+        scope: AppScope,
+        mirrorController: Lazy<MirrorController>,
+    ): RemoteAccess =
+        RemoteAccess(
+            store, setup, bridge, flow, scope,
+            closeMirror = { mirrorController.value.requestClose(it) },
+            dialOnce = bridge::dialOnce,
+        )
 
     @Singleton(binds = [CompanionCards::class])
     fun companionCards(client: AdbClient, tools: BundledTools, scope: AppScope): AppCompanionCards = AppCompanionCards(

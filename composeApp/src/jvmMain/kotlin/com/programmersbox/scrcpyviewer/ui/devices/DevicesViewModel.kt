@@ -160,6 +160,8 @@ class DevicesViewModel(
     val notices: SharedFlow<WifiNotice> = _notices.asSharedFlow()
 
     init {
+        // A phone that turned remote access off or ended the session says so in the snackbar.
+        viewModelScope.launch { remote.events.collect { _notices.emit(WifiNotice(it)) } }
         // A setup that ends says so in the snackbar, whichever device is selected by then.
         viewModelScope.launch {
             var before = remote.progress.value
