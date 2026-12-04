@@ -35,6 +35,8 @@ data class DeviceDto(
     /** missing, outdated, newer, current or unknown; null without a mirror window. */
     val companion: String?,
     val tunnelAvailable: Boolean?,
+    /** How the phone reaches this computer: remote (a linked device), wifi (adb over TCP) or usb. */
+    val connection: String? = null,
 )
 
 @Serializable
