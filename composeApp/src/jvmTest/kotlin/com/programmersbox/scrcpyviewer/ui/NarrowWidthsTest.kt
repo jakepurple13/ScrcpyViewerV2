@@ -426,7 +426,11 @@ class NarrowWidthsTest {
                     val layouts = mutableListOf<TextLayoutResult>()
                     node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(layouts)
                     val layout = layouts.single()
-                    assertFalse(layout.hasVisualOverflow, "failure line cut at $window")
+                    // Lines cut off at the bottom are the failure this guards. Width is checked with a pixel of slack:
+                    // on Windows the line can measure a fraction of a pixel over its column at some widths.
+                    assertFalse(layout.didOverflowHeight, "failure line cut at $window")
+                    val widest = (0 until layout.lineCount).maxOf(layout::getLineRight)
+                    assertTrue(widest <= layout.size.width + 1f, "failure line wider than its column at $window")
                     assertTrue((0 until layout.lineCount).none(layout::isLineEllipsized), "failure line ellipsized at $window")
                 }
             } finally {
