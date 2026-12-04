@@ -64,6 +64,12 @@ fun watchCard(view: RemoteView, now: Long): RemoteCard {
     }
 }
 
+/** The Remove dialog's question. */
+fun removeConfirm(name: String): String = "Remove $name? It won't be able to connect until you link it again."
+
+/** The line under the app bar: "Linked to Studio MacBook" for the first linked computer; null when none. */
+fun linkedHeader(computers: List<LinkedComputer>): String? = computers.firstOrNull()?.let { "Linked to ${it.name}" }
+
 fun remoteFooter(version: String): String = "Version $version · while remote access is on, only computers you linked can connect"
 
 /** "0:42", "12:48" or "1:05:10". */

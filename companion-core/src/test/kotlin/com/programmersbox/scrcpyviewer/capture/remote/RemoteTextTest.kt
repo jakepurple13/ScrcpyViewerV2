@@ -128,4 +128,13 @@ class RemoteTextTest {
     @Test fun footerNamesVersion() {
         assertEquals("Version 1.2 · while remote access is on, only computers you linked can connect", remoteFooter("1.2"))
     }
+
+    @Test fun removeAsksByName() {
+        assertEquals("Remove Studio MacBook? It won't be able to connect until you link it again.", removeConfirm("Studio MacBook"))
+    }
+
+    @Test fun headerNamesFirstComputer() {
+        assertEquals("Linked to Studio MacBook", linkedHeader(listOf(studio, studio.copy(name = "Field laptop"))))
+        assertNull(linkedHeader(emptyList()))
+    }
 }

@@ -12,10 +12,21 @@ import android.provider.MediaStore
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
-import com.programmersbox.scrcpyviewer.capture.remote.RemotePrefs
+import com.programmersbox.scrcpyviewer.capture.remote.LinkedComputer
+import com.programmersbox.scrcpyviewer.capture.remote.RemoteAction
+import com.programmersbox.scrcpyviewer.capture.remote.RemoteActions
+import com.programmersbox.scrcpyviewer.capture.remote.RemoteStatus
 import com.programmersbox.scrcpyviewer.capture.remote.codeLinker
-import com.programmersbox.scrcpyviewer.capture.remote.remoteDir
+import com.programmersbox.scrcpyviewer.capture.remote.linkedHeader
+import com.programmersbox.scrcpyviewer.capture.remote.remoteFooter
 import com.programmersbox.scrcpyviewer.capture.ui.RemoteSection
+import com.programmersbox.scrcpyviewer.capture.ui.RemoteSectionActions
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -63,7 +74,6 @@ private const val CA_FILE = "scrcpy-vwr-ca.crt"
 /** The companion's one screen: status, HTTPS certificate row, About; plus certificate help. */
 class MainActivity : ComponentActivity() {
     private var certState by mutableStateOf(CertState.Missing)
-    private var remoteOn by mutableStateOf(false)
     private val linker by lazy { codeLinker(this) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -83,8 +93,10 @@ class MainActivity : ComponentActivity() {
                 var showHelp by rememberSaveable { mutableStateOf(false) }
                 BackHandler(enabled = showHelp) { showHelp = false }
                 val labels = remember { HashMap<String, String>() }
+                val remoteView by remember { RemoteStatus.view(this@MainActivity, lifecycleScope) }.collectAsState()
+                val remoteActions = remember { remoteSectionActions() }
                 Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding()) {
-                    AppBar()
+                    AppBar(linkedHeader(remoteView.computers))
                     AnimatedContent(
                         targetState = showHelp,
                         transitionSpec = { pageTransition(toHelp = targetState) },
@@ -108,8 +120,8 @@ class MainActivity : ComponentActivity() {
                                     onUninstall = {
                                         startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:$packageName")))
                                     },
-                                    version = versionName(),
-                                    remote = { RemoteSection(linker, remoteOn) },
+                                    footer = remoteFooter(versionName()),
+                                    remote = { RemoteSection(remoteView, linker, remoteActions) },
                                 )
                             }
                         }
@@ -127,10 +139,21 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        remoteOn = RemotePrefs(remoteDir(this)).enabled
         // The user may have just installed the certificate in Settings.
         certState = readCertState(File(getExternalFilesDir(null), CA_FILE))
     }
+
+    private fun remoteSectionActions() = RemoteSectionActions(
+        onAction = { action ->
+            when (action) {
+                RemoteAction.TurnOn -> RemoteActions.turnOn(this)
+                RemoteAction.Cancel, RemoteAction.TurnOff -> RemoteActions.turnOff(this)
+                RemoteAction.EndSession -> RemoteActions.endSession(this)
+            }
+        },
+        onToggle = { on -> if (on) RemoteActions.turnOn(this) else RemoteActions.turnOff(this) },
+        onRemove = { c: LinkedComputer -> RemoteActions.remove(this, c.id) },
+    )
 
     private fun versionName(): String =
         runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull().orEmpty()
@@ -162,7 +185,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @androidx.compose.runtime.Composable
-private fun AppBar() {
+private fun AppBar(subtitle: String?) {
     Row(
         Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -174,6 +197,18 @@ private fun AppBar() {
             Image(painterResource(R.drawable.ic_launcher_background), null, Modifier.matchParentSize())
             Image(painterResource(R.drawable.ic_launcher_foreground), null, Modifier.requiredSize(45.dp))
         }
-        Text("Scrcpy Vwr Companion", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Column {
+            Text("Scrcpy Vwr Companion", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            // Kept while it folds away, so the line doesn't blank before it leaves.
+            var shown by remember { mutableStateOf(subtitle.orEmpty()) }
+            if (subtitle != null) shown = subtitle
+            AnimatedVisibility(
+                visible = subtitle != null,
+                enter = fadeIn(tween(200)) + expandVertically(),
+                exit = fadeOut(tween(120)) + shrinkVertically(),
+            ) {
+                Text(shown, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
     }
 }

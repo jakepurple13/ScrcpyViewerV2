@@ -96,8 +96,9 @@ private fun shape(s: CaptureState): CaptureState = when (s) {
 }
 
 /**
- * The home screen. [state] drives the status card; [onStop] stops watching and tells the desktop (also used by OK on
- * the disconnected card, which resets the phone to Idle).
+ * The home screen, in the phone mockup's order: [remote] (Remote access, computers, Link a computer), Network capture,
+ * HTTPS certificate, About, then [footer]. [state] drives the capture status card; [onStop] stops watching and tells
+ * the desktop (also used by OK on the disconnected card, which resets the phone to Idle).
  */
 @Composable
 fun CaptureHome(
@@ -107,7 +108,7 @@ fun CaptureHome(
     onStop: () -> Unit,
     onOpenCertHelp: () -> Unit,
     onUninstall: () -> Unit,
-    version: String,
+    footer: String,
     modifier: Modifier = Modifier,
     remote: @Composable () -> Unit = {},
 ) {
@@ -116,6 +117,8 @@ fun CaptureHome(
         modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        remote()
+        Section("Network capture")
         AnimatedContent(
             targetState = shape(state),
             transitionSpec = { stateTransition() },
@@ -137,7 +140,6 @@ fun CaptureHome(
                 }
             }
         }
-        remote()
         Section("HTTPS")
         Card { CertRow(certState, onOpenCertHelp) }
         Section("About")
@@ -156,7 +158,7 @@ fun CaptureHome(
             InfoRow(DeleteIcon, "Uninstall", "Or use Uninstall in Scrcpy Vwr’s Network tab", accent = true, onClick = onUninstall)
         }
         Text(
-            "Version $version · nothing leaves this phone except to the computer it’s plugged into",
+            footer,
             Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -207,7 +209,7 @@ private fun StatusCard(state: CaptureState, cert: CertState, label: (String) -> 
 }
 
 @Composable
-private fun Orb(icon: ImageVector, bg: Color, fg: Color, pulse: Boolean, ringColor: Color) {
+internal fun Orb(icon: ImageVector, bg: Color, fg: Color, pulse: Boolean, ringColor: Color) {
     Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
         if (pulse) PulseRing(ringColor)
         Box(Modifier.size(44.dp).clip(CircleShape).background(bg), contentAlignment = Alignment.Center) {
