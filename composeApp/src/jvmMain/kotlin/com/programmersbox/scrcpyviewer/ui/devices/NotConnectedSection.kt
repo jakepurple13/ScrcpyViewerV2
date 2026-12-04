@@ -209,8 +209,7 @@ private fun NotConnectedEntry(
                 style = MaterialTheme.typography.bodySmall,
                 color = if (info.parked?.failed == true && info.enabled) MaterialTheme.colorScheme.error
                 else MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
+                // No line cap: the failure copy ends with what to do, so it wraps in full at any width.
             )
         }
         Spacer(Modifier.width(8.dp))

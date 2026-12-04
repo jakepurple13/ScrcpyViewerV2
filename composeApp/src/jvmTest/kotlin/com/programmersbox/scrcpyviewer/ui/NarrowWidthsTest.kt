@@ -351,11 +351,17 @@ class NarrowWidthsTest {
 
     /** A phone disconnected from remote access: the Not connected section opens, and its Connect fits every window. */
     @Test
-    fun `Devices - Not connected section at every window width`() {
+    fun `Devices - Not connected section at every window width`() = notConnectedAtEveryWidth(failed = false)
+
+    /** After a Connect that failed: the whole failure line shows (its instruction is at the end) beside Connect. */
+    @Test
+    fun `Devices - Not connected failure line at every window width`() = notConnectedAtEveryWidth(failed = true)
+
+    private fun notConnectedAtEveryWidth(failed: Boolean) {
         val parked = Device(
             "127.0.0.1:41000", DeviceState.Offline, "not reachable", null, null, null, true, null,
             remote = remoteInfo(hardwareSerial = "3A28", reachable = false)
-                .copy(parked = Parked(ParkReason.EndedOnPhone, System.currentTimeMillis())),
+                .copy(parked = Parked(ParkReason.EndedOnPhone, System.currentTimeMillis(), failed)),
         )
         for (window in windows) onEdt {
             val content = window - RAIL
@@ -378,6 +384,16 @@ class NarrowWidthsTest {
                 d.frames(150)
                 d.clickText("Not connected (1)", content)
                 check(d, "Connect", content, "Devices Not connected at $window")
+                if (failed) {
+                    val line = "Couldn't connect. Check that remote access is on on the phone, then Connect."
+                    val node = d.text(line).singleOrNull { it.displayed(content) }
+                    assertNotNull(node, "failure line shown at $window")
+                    val layouts = mutableListOf<TextLayoutResult>()
+                    node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(layouts)
+                    val layout = layouts.single()
+                    assertFalse(layout.hasVisualOverflow, "failure line cut at $window")
+                    assertTrue((0 until layout.lineCount).none(layout::isLineEllipsized), "failure line ellipsized at $window")
+                }
             } finally {
                 d.scene.close()
             }
