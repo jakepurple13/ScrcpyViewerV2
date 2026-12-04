@@ -170,10 +170,11 @@ class AppNavigationTest {
     }
 
     @Test
-    fun `the Reports rail item sits between Actions and Settings and shows the Bug reports screen`() = withFakeAppKoin {
+    fun `the Reports rail item sits between Actions and Traces and shows the Bug reports screen`() = withFakeAppKoin {
         assertEquals(
             listOf(
                 TopLevelRoute.Devices, TopLevelRoute.Presets, TopLevelRoute.Actions, TopLevelRoute.Agents, TopLevelRoute.Reports,
+                TopLevelRoute.Traces,
                 TopLevelRoute.Settings,
             ),
             TopLevelRoute.all,
@@ -194,6 +195,87 @@ class AppNavigationTest {
                 driver.scene.close()
             }
         }
+    }
+
+    @Test
+    fun `the Traces rail item sits after Reports and shows the Traces screen`() = withFakeAppKoin {
+        assertEquals(TopLevelRoute.all.indexOf(TopLevelRoute.Reports) + 1, TopLevelRoute.all.indexOf(TopLevelRoute.Traces))
+        val navigator = TopLevelNavigator()
+        onEdt {
+            val driver = SceneDriver(ImageComposeScene(1280, 800, Density(1f)) { App(navigator = navigator) })
+            try {
+                driver.frames(10)
+                assertTrue("Traces" in driver.texts(), "the rail names Traces")
+                navigator.select(TopLevelRoute.Traces)
+                driver.frames(40)
+                val texts = driver.texts()
+                assertTrue(com.programmersbox.scrcpyviewer.ui.traces.OpenTraceFileText in texts, "Open file… in $texts")
+                assertTrue(com.programmersbox.scrcpyviewer.ui.traces.DropTracesHint in texts, "drop hint in $texts")
+            } finally {
+                driver.scene.close()
+            }
+        }
+    }
+
+    @Test
+    fun `Record trace opens the record dialog from Traces and from the title bar menu, and a landed trace shows in Traces`() = withFakeAppKoin { koin ->
+        val navigator = TopLevelNavigator()
+        val requests = koin.get<com.programmersbox.scrcpyviewer.ui.navigation.MainWindowRequests>()
+        val recordTitle = com.programmersbox.scrcpyviewer.ui.traces.record.RecordTitle
+        val recordTrace = com.programmersbox.scrcpyviewer.ui.traces.RecordTraceText
+        onEdt {
+            val driver = SceneDriver(ImageComposeScene(1280, 800, Density(1f)) { App(navigator = navigator) })
+            try {
+                driver.frames(10)
+                navigator.select(TopLevelRoute.Traces)
+                driver.frames(40)
+                assertTrue(recordTrace in driver.texts(), "Record trace in ${driver.texts()}")
+                assertTrue(recordTitle !in driver.texts())
+                driver.clickText(recordTrace)
+                driver.frames(40)
+                assertTrue(recordTitle in driver.texts(), "the record dialog opened: ${driver.texts()}")
+            } finally {
+                driver.scene.close()
+            }
+        }
+        // The ⋮ menu's "Record trace on" a phone: the dialog opens over whichever screen is up, for that phone.
+        val other = TopLevelNavigator()
+        val landed = Files.createTempDirectory("landed")
+        onEdt {
+            val driver = SceneDriver(ImageComposeScene(1280, 800, Density(1f)) { App(navigator = other) })
+            try {
+                driver.frames(10)
+                requests.showRecordTraceDialog("39121FDJH004AB")
+                driver.frames(40)
+                assertTrue(recordTitle in driver.texts(), "the record dialog opened: ${driver.texts()}")
+                assertTrue(driver.texts().any { "Pixel 8 Pro" in it }, "for that phone: ${driver.texts()}")
+                assertEquals(TopLevelRoute.Devices, other.current, "the screen stays")
+                // A trace recorded from another window (a mirror's dialog) lands in Traces.
+                val file = landed.resolve("x.perfetto-trace").also { Files.write(it, byteArrayOf(1)) }
+                requests.landRecordedTrace(file)
+                driver.frames(40)
+                assertEquals(TopLevelRoute.Traces, other.current)
+            } finally {
+                driver.scene.close()
+                landed.toFile().deleteRecursively()
+            }
+        }
+    }
+
+    @OptIn(InternalComposeUiApi::class)
+    private fun SceneDriver.clickText(label: String) {
+        fun SemanticsNode.has(): Boolean = config.getOrNull(SemanticsProperties.Text)?.any { it.text == label } == true || children.any { it.has() }
+        val nodes = mutableListOf<SemanticsNode>()
+        fun walk(node: SemanticsNode) {
+            nodes += node
+            node.children.forEach(::walk)
+        }
+        scene.semanticsOwners.forEach { walk(it.unmergedRootSemanticsNode) }
+        val node = assertNotNull(
+            nodes.filter { it.layoutInfo.isPlaced && androidx.compose.ui.semantics.SemanticsActions.OnClick in it.config && it.has() }.lastOrNull(),
+            "no $label to click",
+        )
+        node.config[androidx.compose.ui.semantics.SemanticsActions.OnClick].action?.invoke()
     }
 
     @Test

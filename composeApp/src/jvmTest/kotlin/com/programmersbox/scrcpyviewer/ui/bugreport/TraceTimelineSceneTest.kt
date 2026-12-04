@@ -26,23 +26,14 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
-import com.programmersbox.scrcpyviewer.bugreport.ReportSection
-import com.programmersbox.scrcpyviewer.bugreport.ReportSource
-import com.programmersbox.scrcpyviewer.bugreport.sections.TraceData
-import com.programmersbox.scrcpyviewer.bugreport.sections.TraceFile
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.InAppTraceUi
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.LaneSizes
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.Lane
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.OverFrameText
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PerfettoOpen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TimelineCanvasTag
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TimelineShownWindow
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ToolCardActions
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ToolCardView
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceScreen
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceSummary
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceTimelineModel
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceTimelineView
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.layoutLanes
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.paletteColor
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.timelinePalette
@@ -60,16 +51,14 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * The built-in timeline in the Trace section's Ready card, in a report window at 360, 520, 700 and 1000 dp (one scene
- * per width), over a fake trace. Reduce motion is on unless a test turns it off, so zooms land at once.
+ * The timeline view (the trace viewer's Timeline tab) at 360, 520, 700 and 1000 dp (one scene per width), over a fake
+ * trace. Reduce motion is on unless a test turns it off, so zooms land at once.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 class TraceTimelineSceneTest {
     private val widths = listOf(360, 520, 700, 1000)
     private val height = 1400
-    private val systrace = TraceFile("FS/data/misc/perfetto-traces/bugreport/systrace.pftrace", "systrace.pftrace", 38_400_000)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-    private val summary = TraceSummary(1_000_000_000, 2, 3, 2)
 
     @AfterTest
     fun tearDown() {
@@ -92,21 +81,7 @@ class TraceTimelineSceneTest {
                 CompositionLocalProvider(LocalReduceMotion provides reduce, LocalWindowInfo provides info) {
                     Surface {
                         Box(Modifier.width(width.dp).height(height.dp)) {
-                            ReportWindowContent(
-                                source = ReportSource.FromDevice, fileName = "bugreport.zip", selected = ReportSection.Trace,
-                                onSelect = {}, badges = emptyMap(), counts = emptyMap(), search = "", onSearch = {},
-                                onEnter = {}, menu = emptyList(),
-                            ) {
-                                TraceScreen(
-                                    TraceData(listOf(systrace), null), PerfettoOpen.Idle(), onOpen = {}, onReveal = {},
-                                    onRevealPath = {}, onOpenSite = {}, onOpenHealth = {},
-                                    inApp = InAppTraceUi(
-                                        systrace, ToolCardView.Ready("v59.1", summary, downloadedHere = false, timeline = model), {},
-                                        ToolCardActions(onOpenInPerfetto = { perfettoCalls += "perfetto" }),
-                                        scrollPending = false,
-                                    ),
-                                )
-                            }
+                            TraceTimelineView(model, onOpenInPerfetto = { perfettoCalls += "perfetto" }, perfetto = true)
                         }
                     }
                 }
@@ -138,7 +113,6 @@ class TraceTimelineSceneTest {
 
     /** Clicks the button labelled or described [label]. */
     private fun View.press(label: String, frames: Int = 10) {
-        // The last match: the trace card above has its own Open in Perfetto UI.
         val target = nodes().last { label in it.texts() || label in it.described() }.bounds()
         nodes().filter { it.config.getOrNull(SemanticsActions.OnClick) != null && it.bounds().contains(target.center) }
             .minBy { it.bounds().width * it.bounds().height }

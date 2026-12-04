@@ -90,6 +90,7 @@ import com.programmersbox.scrcpyviewer.ui.common.OvershootEasing
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -148,7 +149,6 @@ import com.programmersbox.scrcpyviewer.bugreport.BugReportWindows
 import com.programmersbox.scrcpyviewer.bugreport.JobState
 import com.programmersbox.scrcpyviewer.ui.bugreport.CANCELLED_MESSAGE
 import com.programmersbox.scrcpyviewer.ui.bugreport.ReportDropOverlay
-import com.programmersbox.scrcpyviewer.ui.bugreport.ReportZipDropTarget
 import com.programmersbox.scrcpyviewer.ui.bugreport.ReportsRailRing
 import com.programmersbox.scrcpyviewer.ui.bugreport.reportZipDrop
 import com.programmersbox.scrcpyviewer.ui.bugreport.takeBugReportInMainWindow
@@ -158,6 +158,25 @@ import com.programmersbox.scrcpyviewer.ui.bugreport.TakeReportDialogState
 import com.programmersbox.scrcpyviewer.ui.bugreport.finishedMessage
 import com.programmersbox.scrcpyviewer.ui.bugreport.railProgress
 import com.programmersbox.scrcpyviewer.ui.common.onPickerThread
+import androidx.compose.material.icons.outlined.Timeline
+import androidx.compose.runtime.DisposableEffect
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceKey
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceSessions
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceTool
+import com.programmersbox.scrcpyviewer.traces.PerfettoLauncher
+import com.programmersbox.scrcpyviewer.traces.TraceWindows
+import com.programmersbox.scrcpyviewer.traces.TraceLibrary
+import com.programmersbox.scrcpyviewer.ui.bugreport.mainWindowDropTarget
+import com.programmersbox.scrcpyviewer.ui.traces.TracesScreen
+import com.programmersbox.scrcpyviewer.ui.traces.TracesState
+import com.programmersbox.scrcpyviewer.traces.record.TraceRecordJobs
+import com.programmersbox.scrcpyviewer.traces.record.TraceSource
+import com.programmersbox.scrcpyviewer.ui.traces.record.RecordDialogHost
+import com.programmersbox.scrcpyviewer.ui.traces.record.RecordTraceDialogHost
+import com.programmersbox.scrcpyviewer.ui.traces.record.canRecordTrace
+import com.programmersbox.scrcpyviewer.ui.traces.record.mainWindowFailures
+import com.programmersbox.scrcpyviewer.ui.traces.record.showRecordFailures
+import java.nio.file.Path
 import com.programmersbox.scrcpyviewer.ui.common.rememberPickerGuard
 
 private val TopLevelRoute.label: String
@@ -167,6 +186,7 @@ private val TopLevelRoute.label: String
         TopLevelRoute.Actions -> "Actions"
         TopLevelRoute.Agents -> "Agents"
         TopLevelRoute.Reports -> "Reports"
+        TopLevelRoute.Traces -> "Traces"
         TopLevelRoute.Settings -> "Settings"
     }
 
@@ -177,6 +197,7 @@ private val TopLevelRoute.icon: ImageVector
         TopLevelRoute.Actions -> Icons.Filled.Bolt
         TopLevelRoute.Agents -> Icons.Filled.AutoAwesome
         TopLevelRoute.Reports -> Icons.Filled.BugReport
+        TopLevelRoute.Traces -> Icons.Outlined.Timeline
         TopLevelRoute.Settings -> Icons.Filled.Settings
     }
 
@@ -374,6 +395,7 @@ fun App(
     devicesPanes: ListDetailPanes = rememberListDetailPanes(),
     presetsPanes: ListDetailPanes = rememberListDetailPanes(),
     actionsPanes: ListDetailPanes = rememberListDetailPanes(),
+    tracesPanes: ListDetailPanes = rememberListDetailPanes(),
     agentsPanes: ListDetailPanes = rememberListDetailPanes(),
     agentsSelection: AgentsSelection = remember { AgentsSelection() },
     agentBoardState: StateFlow<BoardState> = koinInject<AgentBoard>().state,
@@ -390,6 +412,11 @@ fun App(
     inbox: ActionInbox = koinInject(),
     bugReportJobs: BugReportJobs = koinInject(),
     bugReportWindows: BugReportWindows = koinInject(),
+    traceLibrary: TraceLibrary = koinInject(),
+    traceSessions: TraceSessions = koinInject(),
+    traceTool: TraceTool = koinInject(),
+    traceWindows: TraceWindows = koinInject(),
+    traceRecordJobs: TraceRecordJobs = koinInject(),
     snackbar: SnackbarHostState = remember { SnackbarHostState() },
     permissionGate: PermissionGate = koinInject(),
     backgroundSessions: BackgroundSessions = koinInject(),
@@ -492,8 +519,75 @@ fun App(
         mirrorController.devices.value.firstOrNull { it.serial == serial }
             ?.let { takeBugReportInMainWindow(bugReportJobs, it, mainWindowRequests) }
     }
-    // A report .zip dropped anywhere on the window opens it.
-    val reportDrop = remember(bugReportWindows) { ReportZipDropTarget({ zips -> zips.forEach { bugReportWindows.open(it) } }) }
+    // Traces: the list is read at launch and each time the screen shows. The panel's trace stays loaded across tab
+    // switches; it is let go when the main window closes (app exit), as is the window's Perfetto UI handoff.
+    LaunchedEffect(traceLibrary) { traceLibrary.refresh() }
+    // Each trace in its own window (Main.kt hosts them); a deleted trace's window closes.
+    val openTraceWindow: (TraceKey) -> Unit = traceWindows::open
+    val closeTraceWindow: (TraceKey) -> Unit = traceWindows::close
+    val tracesState = remember(traceLibrary, traceSessions) { TracesState(traceLibrary, traceSessions, scope, closeTraceWindow) }
+    val tracePerfetto = remember { PerfettoLauncher(scope) }
+    DisposableEffect(tracesState, tracePerfetto) {
+        onDispose {
+            tracesState.dispose()
+            tracePerfetto.close()
+        }
+    }
+    // Recording traces: jobs from any window, and this window's record dialog (each mirror window has its own).
+    val recordJobs by traceRecordJobs.jobs.collectAsStateWithLifecycle()
+    val recordDialog = remember(appSettings, mirrorController) { RecordDialogHost(appSettings, mirrorController.devices) }
+    // Once, for as long as the main window lives: each finished recording refreshes the list, each failure is reported.
+    DisposableEffect(tracesState, traceRecordJobs) {
+        val following = tracesState.followFinished(traceRecordJobs.finished)
+        onDispose { following.cancel() }
+    }
+    // A failure no dialog shows (this window's, or a mirror window's), and not started in a mirror window that is still
+    // open (that window says it): its message, with Try again for that phone.
+    LaunchedEffect(tracesState, snackbar, recordDialog) {
+        showRecordFailures(mainWindowFailures(tracesState.failures, mainWindowRequests), snackbar) { job ->
+            recordDialog.open(job.serial, job.options)
+        }
+    }
+    // A saved trace: listed at the top of Recorded, selected and opened in Traces, from whichever screen it was started.
+    val landTrace: (Path) -> Unit = { file ->
+        tracesState.landRecorded(file)
+        navigator.select(TopLevelRoute.Traces)
+    }
+    val latestLandTrace by rememberUpdatedState(landTrace)
+    // The title bar's "Record trace on" a phone, and traces a mirror window's dialog saved.
+    LaunchedEffect(mainWindowRequests, recordDialog) { mainWindowRequests.recordTraceDialogs.collect { recordDialog.open(it) } }
+    // A trace window's "Record again with …".
+    LaunchedEffect(mainWindowRequests, recordDialog) { mainWindowRequests.recordAgainRequests.collect(recordDialog::recordAgain) }
+    // A viewer tab's "Record again with …" shows only while a phone that can record is connected.
+    val recordDevices by mirrorController.devices.collectAsStateWithLifecycle()
+    val recordAgain: ((TraceSource) -> Unit)? = if (recordDevices.any(::canRecordTrace)) recordDialog::recordAgain else null
+    LaunchedEffect(mainWindowRequests) { mainWindowRequests.landedTraces.collect { latestLandTrace(it) } }
+    val traceEntries by traceLibrary.entries.collectAsStateWithLifecycle()
+    val scanningTraces by traceLibrary.scanningReports.collectAsStateWithLifecycle()
+    // Opened or dropped trace files: remembered in Opened files, the first shown in the panel.
+    val openTraces: (List<Path>) -> Unit = { files ->
+        val refused = traceLibrary.addOpened(files)
+        val first = (files - refused.toSet()).firstOrNull()
+        if (first != null) {
+            navigator.select(TopLevelRoute.Traces)
+            tracesState.select(TraceKey.File(first.toAbsolutePath().normalize()))
+            tracesPanes.push()
+        }
+        if (refused.isNotEmpty()) scope.launch { snackbar.showSnackbar("${refused.first().fileName} isn't a Perfetto trace.") }
+    }
+    val tracePicker = rememberPickerGuard()
+    val openTraceFile: () -> Unit = {
+        tracePicker.launch(scope) {
+            val files = onPickerThread { nativeDialogs.open("Open trace", listOf("perfetto-trace", "pftrace", "trace"), multiple = true) }
+            if (files.isNotEmpty()) openTraces(files)
+        }
+    }
+    // A report .zip dropped anywhere on the window opens it; a trace file opens in Traces.
+    // The drop target lives across recompositions; it calls the latest openTraces, not the first.
+    val latestOpenTraces by rememberUpdatedState(openTraces)
+    val reportDrop = remember(bugReportWindows) {
+        mainWindowDropTarget({ zips -> zips.forEach { bugReportWindows.open(it) } }, { latestOpenTraces(it) })
+    }
     // A file that isn't a report, or a job that ended: said in this window whichever screen is up.
     LaunchedEffect(bugReportWindows) { bugReportWindows.errors.collect { snackbar.showSnackbar(it) } }
     LaunchedEffect(bugReportJobs) {
@@ -565,6 +659,8 @@ fun App(
                                     onInfoRetry = deviceInfoViewModel::retry,
                                     reportJobs = reportJobs,
                                     onTakeBugReport = takeReport,
+                                    traceJobs = recordJobs,
+                                    onRecordTrace = { serial -> recordDialog.open(serial) },
                                 )
 
                                 TopLevelRoute.Presets -> PresetsScreen(
@@ -603,6 +699,25 @@ fun App(
                                     onCancel = cancelReport,
                                 )
 
+                                TopLevelRoute.Traces -> {
+                                    // Each time the screen shows, the disk is read again.
+                                    LaunchedEffect(traceLibrary) { traceLibrary.refresh() }
+                                    TracesScreen(
+                                        state = tracesState,
+                                        entries = traceEntries,
+                                        scanning = scanningTraces,
+                                        onOpenFile = openTraceFile,
+                                        onOpenWindow = openTraceWindow,
+                                        perfetto = tracePerfetto,
+                                        tool = traceTool,
+                                        panes = tracesPanes,
+                                        recording = recordJobs.values.toList(),
+                                        onStopRecording = traceRecordJobs::stop,
+                                        onRecord = { recordDialog.open(null) },
+                                        onRecordAgain = recordAgain,
+                                    )
+                                }
+
                                 TopLevelRoute.Settings -> SettingsScreen(
                                     settingsViewModel,
                                     updateViewModel,
@@ -618,6 +733,11 @@ fun App(
                 }
                 ReportDropOverlay(reportDrop)
                 TakeReportDialogHost(reportDialog, reportJobs, onCancel = cancelReport)
+                RecordTraceDialogHost(
+                    recordDialog, traceRecordJobs, onDone = landTrace, onShowing = tracesState::showingRecording,
+                    // Started here: this window reports its end, even if a mirror window started the last one there.
+                    onStarted = { mainWindowRequests.recordStartedIn(null, it) },
+                )
                 // Waits while the privacy prompt is open; the prompt opens only when this is not up.
                 if (updateDialogWanted && !privacyPromptOpen) {
                     UpdateDialog(

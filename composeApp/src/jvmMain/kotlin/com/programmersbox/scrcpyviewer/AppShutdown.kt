@@ -58,7 +58,8 @@ class AppShutdown(
     private val startedAtMs: Long = ManagementFactory.getRuntimeMXBean().startTime,
     private val clock: () -> Long = System::currentTimeMillis,
     /**
-     * Stops running bug reports: kills their pulls and deletes their partial files ([BugReportJobs.shutdown]). Blocks,
+     * Stops running bug reports and trace recordings: kills their pulls and deletes their partial files
+     * ([BugReportJobs.shutdown], `TraceRecordJobs.shutdown`). Blocks,
      * bounded by itself; runs on [installDispatcher] after the FFmpeg cleanup.
      */
     private val stopBugReports: () -> Unit = {},

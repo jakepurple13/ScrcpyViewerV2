@@ -277,6 +277,8 @@ data class QuickActionsUiState(
     val root: RootState = RootState.Unknown,
     /** The built-in Bug report tile. */
     val bugReport: BugReportTileState = BugReportTileState(),
+    /** The built-in Record trace tile. */
+    val trace: TraceTileState = TraceTileState(),
     /** Network capture is running (the Network segment shows a blinking green dot). */
     val networkLive: Boolean = false,
     /** A Network view is in its own window (the Network segment shows a window icon). */
@@ -347,6 +349,9 @@ sealed interface QuickActionEvent {
 
     /** The Bug report tile: take a report on this device. */
     data object TakeBugReport : QuickActionEvent
+
+    /** The Record trace tile: open this window's record dialog for its device (its running view while one records). */
+    data object RecordTrace : QuickActionEvent
 }
 
 /**
@@ -394,6 +399,10 @@ class QuickActions internal constructor(
     private val onTakeBugReport: () -> Unit = {},
     /** The Bug report tile as the window sees it (its device's job); read with [uiState]. */
     private val bugReportTile: () -> BugReportTileState = { BugReportTileState() },
+    /** The Record trace tile was tapped. */
+    private val onRecordTrace: () -> Unit = {},
+    /** The Record trace tile as the window sees it (its device's recording); read with [uiState]. */
+    private val traceTile: () -> TraceTileState = { TraceTileState() },
     private val notify: (String) -> Unit,
 ) {
     var open by mutableStateOf(false)
@@ -450,6 +459,7 @@ class QuickActions internal constructor(
                 databasePopped = database?.popped == true,
                 root = root,
                 bugReport = bugReportTile(),
+                trace = traceTile(),
                 networkLive = network?.session is SessionState.Watching,
                 networkPopped = network?.windows?.isNotEmpty() == true,
             )
@@ -646,6 +656,7 @@ class QuickActions internal constructor(
             QuickActionEvent.AskRoot -> database?.askRoot()
             QuickActionEvent.ShowDebuggableApps -> showDebuggableApps()
             QuickActionEvent.TakeBugReport -> onTakeBugReport()
+            QuickActionEvent.RecordTrace -> onRecordTrace()
         }
     }
 
@@ -957,6 +968,10 @@ fun rememberQuickActions(
     onTakeBugReport: () -> Unit = {},
     /** The Bug report tile's state, read with the sheet's state. */
     bugReportTile: () -> BugReportTileState = { BugReportTileState() },
+    /** The Record trace tile was tapped. */
+    onRecordTrace: () -> Unit = {},
+    /** The Record trace tile's state, read with the sheet's state. */
+    traceTile: () -> TraceTileState = { TraceTileState() },
     /** Asks for a folder on the computer (the Apps tab's Save APK to…); null when cancelled. */
     chooseFolder: suspend (title: String) -> java.nio.file.Path? = { null },
     store: ActionStore = koinInject(),
@@ -981,6 +996,8 @@ fun rememberQuickActions(
     val currentFollowers by rememberUpdatedState(followers)
     val currentOnTakeBugReport by rememberUpdatedState(onTakeBugReport)
     val currentBugReportTile by rememberUpdatedState(bugReportTile)
+    val currentOnRecordTrace by rememberUpdatedState(onRecordTrace)
+    val currentTraceTile by rememberUpdatedState(traceTile)
     val scope = rememberCoroutineScope()
     val actions = remember(serial, adb) {
         val runner = adb?.let { ShellRunner(it, serial) }
@@ -1078,6 +1095,8 @@ fun rememberQuickActions(
             telemetry = telemetry,
             onTakeBugReport = { currentOnTakeBugReport() },
             bugReportTile = { currentBugReportTile() },
+            onRecordTrace = { currentOnRecordTrace() },
+            traceTile = { currentTraceTile() },
         ) { currentNotify(it) }
     }
     DisposableEffect(actions) {

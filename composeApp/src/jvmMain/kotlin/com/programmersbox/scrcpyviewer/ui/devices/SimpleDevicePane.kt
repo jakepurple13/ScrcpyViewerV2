@@ -80,6 +80,9 @@ import com.programmersbox.scrcpyviewer.bugreport.BUG_REPORT_SDK_REASON
 import com.programmersbox.scrcpyviewer.bugreport.BugReportJob
 import com.programmersbox.scrcpyviewer.bugreport.bugReportSdkTooOld
 import com.programmersbox.scrcpyviewer.ui.bugreport.TakeBugReportButton
+import com.programmersbox.scrcpyviewer.traces.record.TraceRecordJob
+import com.programmersbox.scrcpyviewer.ui.traces.record.RecordTraceButton
+import com.programmersbox.scrcpyviewer.ui.traces.record.phoneUnavailableReason
 import com.programmersbox.scrcpyviewer.options.OptionCatalog
 import com.programmersbox.scrcpyviewer.options.OptionValues
 import com.programmersbox.scrcpyviewer.ui.common.DetailBackButton
@@ -111,6 +114,10 @@ internal fun SimpleDevicePane(
     reportJob: BugReportJob? = null,
     /** Take bug report, with the device's serial; null shows no button. */
     onTakeBugReport: ((String) -> Unit)? = null,
+    /** The trace recording on this device, if any: its button shows the step. */
+    traceJob: TraceRecordJob? = null,
+    /** Record trace, with the device's serial (opens the record dialog for it); null shows no button. */
+    onRecordTrace: ((String) -> Unit)? = null,
     /** Mirrors over one link of a phone on USB and Wi-Fi (the split Mirror button's menu), by serial. */
     onMirrorOver: (String) -> Unit = {},
     /** Disconnects a Wi-Fi serial (the Wi-Fi button of a phone on both links). */
@@ -163,6 +170,22 @@ internal fun SimpleDevicePane(
                         if (reportJob == null && bugReportSdkTooOld(device.info?.sdk)) {
                             Text(
                                 BUG_REPORT_SDK_REASON,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                    if (onRecordTrace != null) {
+                        RecordTraceButton(
+                            device, traceJob, onClick = { onRecordTrace(device.serial) },
+                            Modifier.fillMaxWidth().height(44.dp), fill = true,
+                        )
+                        val reason = phoneUnavailableReason(device)
+                        if (traceJob == null && reason != null) {
+                            Text(
+                                reason,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,

@@ -41,6 +41,7 @@ import dev.nucleusframework.application.nucleusApplication
 import dev.nucleusframework.window.material.MaterialDecoratedWindow
 import dev.nucleusframework.window.material.MaterialTitleBar
 import com.programmersbox.scrcpyviewer.adb.AdbClient
+import com.programmersbox.scrcpyviewer.adb.DeviceTracker
 import androidx.compose.runtime.CompositionLocalProvider
 import com.programmersbox.scrcpyviewer.ui.mirror.TaoMirrorWindowHandle
 import com.programmersbox.scrcpyviewer.ui.mirror.LocalMirrorWindowHandle
@@ -126,6 +127,10 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.type
 import com.programmersbox.scrcpyviewer.ui.bugreport.RawTextWindow
 import com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindow
+import com.programmersbox.scrcpyviewer.ui.traces.TraceWindow
+import com.programmersbox.scrcpyviewer.traces.TraceWindows
+import com.programmersbox.scrcpyviewer.traces.record.TraceLeftovers
+import com.programmersbox.scrcpyviewer.traces.record.TraceRecordJobs
 
 fun main() {
     // Nucleus 3 sends macOS trackpad scrolling as PanStart/PanMove/PanEnd instead of Scroll. The mirror forwards only
@@ -157,8 +162,13 @@ fun main() {
     val inputFollowing = koin.get<InputFollowing>()
     // Now, before any bug report job can finish: it opens finished reports, and those are not replayed.
     val bugReportWindows = koin.get<BugReportWindows>()
+    val traceWindows = koin.get<TraceWindows>()
     val bugReportCacheDir = koin.get<BugReportCacheDir>()
     val bugReportJobs = koin.get<BugReportJobs>().also { it.installShutdownHook() }
+    // A trace recording stops with the app and its phone is cleaned, like a bug report.
+    val traceRecordJobs = koin.get<TraceRecordJobs>().also { it.installShutdownHook() }
+    // A phone that went away mid-trace (or an app killed while recording) is cleaned when it next connects.
+    TraceLeftovers(koin.get<DeviceTracker>().devices, traceRecordJobs::cleanLeftovers, koin.get<AppScope>()).start()
     // Reports started from the tray popup; their failures show in its rows, since the main window may be closed.
     val trayBugReports = TrayBugReports({ d, origin -> bugReportJobs.start(d, origin) }, bugReportJobs.finished, koin.get<AppScope>())
     val telemetry = koin.get<Telemetry>().also {
@@ -185,6 +195,7 @@ fun main() {
         val reports by bugReportWindows.open.collectAsState()
         val rawWindows by bugReportWindows.raw.collectAsState()
         val loadedReports by bugReportWindows.loaded.collectAsState()
+        val traceWindowsOpen by traceWindows.open.collectAsState()
         // Launch: the settings saved by the last run pick the effect, once.
         // A fade launch stays hidden until its opacity is 0 (macOS), so it never shows one opaque frame first.
         val launch = remember { LaunchHandoff(launchEffectNow(settings, fullscreen = false), hideForFade = Os.isMac) }
@@ -201,7 +212,7 @@ fun main() {
         val shutdown = remember {
             AppShutdown(
                 mirrorController, exit = ::exitApplication, install = updateManager::installPending,
-                animateOut = quit::play, telemetry = telemetry, stopBugReports = bugReportJobs::shutdown,
+                animateOut = quit::play, telemetry = telemetry, stopBugReports = { runCatching { bugReportJobs.shutdown() }; traceRecordJobs.shutdown() },
                 captures = koin.get<CaptureRegistry>(), stopAgentServer = koin.get<AgentServer>()::stop,
             )
         }
@@ -292,7 +303,7 @@ fun main() {
             // the fade keeps it until it has faded; otherwise it goes at once, as it always has.
             visible = realVisible && (shuttingDown == null || (quit.keepsWindow && !quit.hidden) || !quit.faded),
             titleBar = { MainTitle() },
-            // The ⋮ menu: Open bug report…, Take bug report on each connected device, Settings….
+            // The ⋮ menu: Open bug report…, Take bug report and Record trace on each connected device, Settings….
             titleBarEnd = {
                 val devices by mirrorController.devices.collectAsState()
                 MainMenuButton(
@@ -301,6 +312,8 @@ fun main() {
                     onTakeReport = { takeBugReportInMainWindow(bugReportJobs, it, mainWindowRequests) },
                     onSettings = { mainWindowRequests.show(TopLevelRoute.Settings) },
                     modifier = Modifier.padding(horizontal = 6.dp),
+                    // App opens its record dialog for that phone, over whichever screen is up.
+                    onRecordTrace = { mainWindowRequests.showRecordTraceDialog(it.serial) },
                 )
             },
             minSize = MainWindowMinSize,
@@ -413,6 +426,17 @@ fun main() {
                     // The window it was opened from (focused last), else the main window: it opens on that screen.
                     opener = { LastActiveWindow.bounds() ?: mainWindow?.screenRect() },
                 ) { bugReportWindows.close(r.zip) }
+            }
+        }
+        // One window per open trace, each holding its own loaded trace; they close with the app.
+        for (t in traceWindowsOpen) {
+            // By cascade too: a trace opened again while its window fades out gets a new window.
+            key(t.key, t.cascade) {
+                TraceWindow(
+                    t, settings.appTheme, windows = traceWindows,
+                    // The window it was opened from (focused last), else the main window: it opens on that screen.
+                    opener = { LastActiveWindow.bounds() ?: mainWindow?.screenRect() },
+                ) { traceWindows.closed(t) }
             }
         }
         // One raw text window per file per report; they close with their report.
