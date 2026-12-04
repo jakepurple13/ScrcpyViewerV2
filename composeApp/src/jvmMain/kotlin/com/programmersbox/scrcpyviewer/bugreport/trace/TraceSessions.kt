@@ -161,10 +161,20 @@ class TraceSessions(
      * When [key]'s load failed, starts it again in the same shared entry, so every holder (the Traces panel and a
      * trace window alike) sees the new load. Otherwise does nothing.
      */
-    fun retry(key: TraceKey) {
+    fun retry(key: TraceKey) = restart(key) { it is TraceLoad.Failed }
+
+    /**
+     * Stops [key]'s processor and reads the trace again in the same shared entry, for every holder, when [stuck] is
+     * still its session (a query that wouldn't stop, see the SQL tab). A later call for a session already replaced, or
+     * while the new one loads, does nothing, so several views asking at once restart it once.
+     */
+    fun reload(key: TraceKey, stuck: TraceQueries) = restart(key) { (it as? TraceLoad.Ready)?.trace?.queries === stuck }
+
+    /** Restarts [key]'s load in its entry when [now] holds for the entry's state; the old processor is closed. */
+    private inline fun restart(key: TraceKey, now: (TraceLoad) -> Boolean) {
         val (entry, old) = synchronized(lock) {
             val e = entries[key.normalized()] ?: return
-            if (e.state.value !is TraceLoad.Failed) return
+            if (!now(e.state.value)) return
             val old = e.job to e.session
             e.job = null
             e.session = null

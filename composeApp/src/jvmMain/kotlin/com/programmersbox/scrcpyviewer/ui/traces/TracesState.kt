@@ -2,6 +2,7 @@ package com.programmersbox.scrcpyviewer.ui.traces
 
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceHandle
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceKey
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceQueries
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceSessions
 import com.programmersbox.scrcpyviewer.traces.TraceEntry
 import com.programmersbox.scrcpyviewer.traces.TraceGroup
@@ -130,6 +131,12 @@ class TracesState(
         _handle.value = acquire(key)
         old?.release()
         sessions.retry(key)
+    }
+
+    /** Reads the panel's trace again for every holder when [stuck] is still its session (a SQL query that wouldn't stop). */
+    fun reload(stuck: TraceQueries) {
+        val key = _selected.value ?: return
+        sessions.reload(key, stuck)
     }
 
     /**

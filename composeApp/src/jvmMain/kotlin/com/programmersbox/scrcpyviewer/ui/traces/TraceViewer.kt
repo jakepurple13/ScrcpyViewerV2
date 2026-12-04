@@ -51,9 +51,13 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceHandle
+import com.programmersbox.scrcpyviewer.bugreport.trace.QueryException
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceKey
+import com.programmersbox.scrcpyviewer.ui.traces.tabs.SqlState
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceQueries
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceLoad
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceTool
+import com.programmersbox.scrcpyviewer.traces.record.TraceSource
 import com.programmersbox.scrcpyviewer.ui.bugreport.isRunning
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.NoBrowserText
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.OpenedText
@@ -88,8 +92,8 @@ import kotlinx.coroutines.withContext
 import java.nio.file.Files
 import kotlin.math.roundToInt
 
-/** The viewer's tabs, in order. More come in sub-PR 3. */
-enum class TraceTab(val label: String) { Overview("Overview"), Timeline("Timeline"), Info("Trace info") }
+/** The viewer's tabs, in order. [tabSources] says which data sources feed each one. */
+enum class TraceTab(val label: String) { Overview("Overview"), Timeline("Timeline"), Frames("Frames"), Cpu("CPU"), Memory("Memory"), Power("Power"), Logcat("Logcat"), Sql("SQL"), Info("Trace info") }
 
 /**
  * What the viewer's header says: the trace's [name] and a [meta] line (device · Android · length · size · when).
@@ -132,7 +136,9 @@ private val StackButtonsWidth = 520.dp
  * name and [TraceHeader.meta], Open in new window when [onOpenInNewWindow], Open in Perfetto UI, and the ⋮ [menu]),
  * then [handle]'s trace. Until it is ready the trace processor card shows in place of the tabs: the [tool]'s download
  * (asked for, followed or joined here, or the installed older version kept), the read's progress, or why it failed
- * (Try again when [onRetry]). Ready, it shows Overview, Timeline and Trace info.
+ * (Try again when [onRetry]). [onReload] reads the trace again for every holder when the given session is still its
+ * own: the SQL tab asks for it when a cancelled query keeps the processor busy (no reload without it). Ready, it shows its [TraceTab]s; a tab with no data offers "Record again with …", which
+ * calls [onRecordAgain] with the source to tick (no button when it is null: no phone can record).
  *
  * [perfetto] is the host's Perfetto UI handoff: the button is off while it is busy, and its status shows under the
  * header. The labels drop under 600 dp of viewer width; the card's buttons stack under 520.
@@ -149,6 +155,8 @@ fun TraceViewer(
     onOpenInNewWindow: (() -> Unit)? = null,
     onBack: (() -> Unit)? = null,
     onRetry: (() -> Unit)? = null,
+    onRecordAgain: ((TraceSource) -> Unit)? = null,
+    onReload: ((TraceQueries) -> Unit)? = null,
 ) {
     val load by handle.state.collectAsState()
     val reduce = LocalReduceMotion.current
@@ -156,6 +164,14 @@ fun TraceViewer(
     val busy = perfetto is PerfettoOpen.Starting || perfetto is PerfettoOpen.Waiting || perfetto is PerfettoOpen.NoBrowser
     val scope = rememberCoroutineScope()
     val wait = remember(tool) { ToolWait(tool, scope) }
+    // The SQL tab's text, result and note outlive a reload (the trace read again after a query that wouldn't stop).
+    val sql = remember(handle) {
+        fun current() = (handle.state.value as? TraceLoad.Ready)?.trace?.queries
+        SqlState(
+            { q -> (current() ?: throw QueryException("The trace isn't loaded")).query(q) }, scope,
+            reloader = onReload?.let { reload -> { val stuck = current(); { if (stuck != null) reload(stuck) } } },
+        )
+    }
     BoxWithConstraints(modifier.fillMaxSize()) {
         val width = maxWidth
         Column(Modifier.fillMaxSize()) {
@@ -173,7 +189,7 @@ fun TraceViewer(
                 label = "traceLoad",
             ) { shown ->
                 if (shown is TraceLoad.Ready) {
-                    ReadyViewer(shown.trace, handle.key, header, onOpenInPerfetto, !busy)
+                    ReadyViewer(shown.trace, handle.key, header, onOpenInPerfetto, !busy, onRecordAgain, sql)
                 } else {
                     NotReady(shown, handle, tool, wait, width < StackButtonsWidth, !busy, onOpenInPerfetto, onRetry)
                 }

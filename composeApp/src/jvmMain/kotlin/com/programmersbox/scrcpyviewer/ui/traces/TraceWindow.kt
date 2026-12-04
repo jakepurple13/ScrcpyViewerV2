@@ -39,6 +39,7 @@ import androidx.compose.ui.window.rememberWindowState
 import com.programmersbox.scrcpyviewer.Os
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceHandle
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceKey
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceQueries
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceSessions
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceTool
 import com.programmersbox.scrcpyviewer.traces.OpenTrace
@@ -46,6 +47,7 @@ import com.programmersbox.scrcpyviewer.traces.PerfettoLauncher
 import com.programmersbox.scrcpyviewer.traces.TraceEntry
 import com.programmersbox.scrcpyviewer.traces.TraceLibrary
 import com.programmersbox.scrcpyviewer.traces.TraceWindows
+import com.programmersbox.scrcpyviewer.traces.record.TraceSource
 import com.programmersbox.scrcpyviewer.ui.bugreport.FlashOutline
 import com.programmersbox.scrcpyviewer.ui.bugreport.rememberSnackbarShareLauncher
 import com.programmersbox.scrcpyviewer.ui.bugreport.reportWindowBounds
@@ -58,8 +60,11 @@ import com.programmersbox.scrcpyviewer.ui.common.mimeFor
 import com.programmersbox.scrcpyviewer.ui.common.rememberShareAnchor
 import com.programmersbox.scrcpyviewer.ui.common.revealInFolder
 import com.programmersbox.scrcpyviewer.ui.common.systemReducesMotion
+import com.programmersbox.scrcpyviewer.ui.mirror.MirrorController
 import com.programmersbox.scrcpyviewer.ui.mirror.shrunkAroundCenter
+import com.programmersbox.scrcpyviewer.ui.navigation.MainWindowRequests
 import com.programmersbox.scrcpyviewer.ui.theme.AppTheme
+import com.programmersbox.scrcpyviewer.ui.traces.record.canRecordTrace
 import com.programmersbox.scrcpyviewer.ui.window.AppWindow
 import com.programmersbox.scrcpyviewer.ui.window.ScreenGeometry
 import com.programmersbox.scrcpyviewer.ui.window.animateMacFrame
@@ -131,6 +136,9 @@ private class WindowTrace(
         sessions.retry(key)
     }
 
+    /** Reads the trace again for every holder when [stuck] is still its session (a SQL query that wouldn't stop). */
+    fun reload(stuck: TraceQueries) = sessions.reload(key, stuck)
+
     private fun release() {
         synchronized(lock) {
             released = true
@@ -147,6 +155,7 @@ private class WindowTrace(
  * What a trace window shows: the shared [TraceViewer] on its own handle of [key]'s trace (held while this is
  * composed), with no Open in new window. Its ⋮ › Close trace calls [onClose], which closes the window. Open in
  * Perfetto UI uses the window's own launcher, closed with it. [entry] gives the header's name and detail.
+ * [onRecordAgain] is a tab's "Record again with …" (null while no phone can record).
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -158,6 +167,7 @@ fun TraceWindowContent(
     tool: TraceTool,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    onRecordAgain: ((TraceSource) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val trace = remember(sessions, key) { WindowTrace(sessions, key) { library.resolve(key) } }
@@ -208,6 +218,8 @@ fun TraceWindowContent(
             ),
             modifier = modifier,
             onRetry = trace::retry,
+            onReload = trace::reload,
+            onRecordAgain = onRecordAgain,
         )
     }
 }
@@ -232,6 +244,8 @@ fun TraceWindow(
     library: TraceLibrary = koinInject(),
     tool: TraceTool = koinInject(),
     screenGeometry: ScreenGeometry = koinInject(),
+    mirrors: MirrorController = koinInject(),
+    mainWindowRequests: MainWindowRequests = koinInject(),
     opener: () -> Rectangle? = { null },
     onClose: () -> Unit,
 ) {
@@ -239,6 +253,9 @@ fun TraceWindow(
     val reduceAtOpen = remember { systemReducesMotion() }
     val entries by library.entries.collectAsState()
     val entry = entries.firstOrNull { it.key == open.key }
+    // A tab's "Record again with …" opens the main window's record dialog, while a phone that can record is connected.
+    val devices by mirrors.devices.collectAsState()
+    val recordAgain: ((TraceSource) -> Unit)? = if (devices.any(::canRecordTrace)) mainWindowRequests::recordAgain else null
     val header = traceHeader(open.key, entry)
     // The device comes from a recorded trace's sidecar; other traces' titles are "<name> · Trace".
     val title = traceWindowTitle(header.name, header.device)
@@ -338,6 +355,7 @@ fun TraceWindow(
                         library = library,
                         tool = tool,
                         onClose = startClosing,
+                        onRecordAgain = recordAgain,
                     )
                 }
                 FlashOutline(flash.value)

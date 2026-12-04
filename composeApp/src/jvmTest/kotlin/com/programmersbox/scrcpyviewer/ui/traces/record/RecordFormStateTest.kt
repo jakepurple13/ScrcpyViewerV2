@@ -58,6 +58,30 @@ class RecordFormStateTest {
         assertEquals(256, again.options.value.bufferMb)
     }
 
+    /** A viewer tab's "Record again with …": the last choices with that source ticked, the first phone that can record. */
+    @Test
+    fun recordAgainTicksTheSource() {
+        val form = RecordFormState(settings, devices, null)
+        form.pickPreset(TracePreset.General)
+        form.setLength(TraceLength.S30)
+        form.remember()
+        val host = RecordDialogHost(settings, devices)
+        host.recordAgain(TraceSource.FrameTimeline)
+        val opened = host.form!!.options.value
+        assertEquals(TracePreset.Custom, opened.preset, "ticking by hand makes it Custom")
+        assertEquals(TracePreset.General.sources + TraceSource.FrameTimeline, opened.sources)
+        assertEquals(TraceLength.S30, opened.length, "the rest of the last choices kept")
+        assertEquals(a15.serial, host.form!!.serial.value, "the first phone that can record")
+        // A source already ticked stays ticked, and the preset stays.
+        host.recordAgain(TraceSource.Logcat)
+        assertEquals(TracePreset.General, host.form!!.options.value.preset)
+        assertEquals(TracePreset.General.sources, host.form!!.options.value.sources)
+        // Nothing remembered: the defaults plus the source.
+        val fresh = RecordDialogHost(AppSettings(tmp.resolve("other.json")), devices)
+        fresh.recordAgain(TraceSource.PowerRails)
+        assertEquals(TracePreset.Scrolling.sources + TraceSource.PowerRails, fresh.form!!.options.value.sources)
+    }
+
     @Test
     fun toggleMakesCustom() {
         val form = RecordFormState(settings, devices, null)

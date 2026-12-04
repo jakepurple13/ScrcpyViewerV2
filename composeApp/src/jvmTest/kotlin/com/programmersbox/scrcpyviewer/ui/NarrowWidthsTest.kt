@@ -160,6 +160,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.test.fail
 import kotlin.test.Test
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
@@ -289,6 +290,34 @@ class NarrowWidthsTest {
         val node = assertNotNull(nodes().lastOrNull { SemanticsActions.OnClick in it.config && it.displayed(width) && it.has() }, "no $label to click")
         node.config[SemanticsActions.OnClick].action?.invoke()
         frames(150)
+    }
+
+    /**
+     * Clicks the trace viewer's [label] tab. The tab row scrolls sideways when narrow, so it first scrolls until the
+     * whole tab (its label and 16 dp padding, the click target) is inside [width]. Checking the label alone passes
+     * while the tab's padding still sticks out past the edge, as wider glyphs (DejaVu on Linux CI) bring about.
+     */
+    private fun SceneDriver.clickTraceTab(label: String, width: Int) {
+        fun SemanticsNode.has(): Boolean = label in texts() || children.any { it.has() }
+        repeat(80) {
+            val tab = assertNotNull(
+                nodes().firstOrNull { it.config.getOrNull(SemanticsProperties.Role) == Role.Tab && it.has() },
+                "no $label tab",
+            )
+            if (tab.displayed(width)) {
+                tab.config[SemanticsActions.OnClick].action?.invoke()
+                frames(150)
+                return
+            }
+            scene.sendPointerEvent(
+                PointerEventType.Scroll,
+                Offset(width / 2f, tab.boundsInRoot.center.y),
+                scrollDelta = Offset(5f, 0f),
+                type = androidx.compose.ui.input.pointer.PointerType.Mouse,
+            )
+            frames(5)
+        }
+        fail("the $label tab never came inside $width")
     }
 
     private fun check(scene: SceneDriver, label: String, width: Int, where: String) {
@@ -617,6 +646,312 @@ class NarrowWidthsTest {
             }
         } finally {
             f.close()
+        }
+    }
+
+    // Trace viewer's Frames tab (in the trace window, no rail): the percentiles and the first janky frame's time (a
+    // click jumps to it) inside the window at every width; the table scrolls sideways rather than squeeze its columns.
+
+    @Test
+    fun `Trace viewer - Frames tab at every window width`() {
+        val ms = 1_000_000L
+        val frames = (0 until 40).map { i ->
+            com.programmersbox.scrcpyviewer.ui.traces.tabs.FakeFrame(i * 20 * ms, 9 * ms, if (i == 25) "App Deadline Missed" else "None")
+        }
+        val source = com.programmersbox.scrcpyviewer.ui.bugreport.FakeTimelineSource()
+        for (window in windows) {
+            val db = com.programmersbox.scrcpyviewer.ui.traces.tabs.FramesDb(frames, List(40) { 11_111_111L })
+            try {
+                onEdt {
+                    val info = object : WindowInfo {
+                        override val isWindowFocused = true
+                        override val containerSize get() = IntSize(window, 700)
+                    }
+                    val trace = com.programmersbox.scrcpyviewer.bugreport.trace.LoadedTrace(
+                        db, com.programmersbox.scrcpyviewer.bugreport.trace.TraceTimeline(db::query), source.bounds, source.cpuList,
+                        source.trackList, hasJank = true, com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceSummary(1_000 * ms, 2, 3, 2), "v59.1",
+                    )
+                    val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                        ScrcpyViewerTheme(ThemeMode.Light) {
+                            CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                                Surface {
+                                    Box(Modifier.width(window.dp).height(700.dp)) {
+                                        com.programmersbox.scrcpyviewer.ui.traces.ReadyViewer(
+                                            trace, com.programmersbox.scrcpyviewer.bugreport.trace.TraceKey.File(java.nio.file.Path.of("/tmp/a15.perfetto-trace")),
+                                            com.programmersbox.scrcpyviewer.ui.traces.TraceHeader("a15", "meta"), {}, true,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    })
+                    try {
+                        d.frames(150)
+                        d.clickTraceTab(com.programmersbox.scrcpyviewer.ui.traces.TraceTab.Frames.label, window)
+                        val where = "Frames tab at $window"
+                        check(d, "p99", window, where)
+                        d.assertPrimary(com.programmersbox.scrcpyviewer.bugreport.trace.formatSeconds(500 * ms), window, where)
+                    } finally {
+                        d.scene.close()
+                    }
+                }
+            } finally {
+                db.close()
+            }
+        }
+    }
+
+    // Trace viewer's CPU tab (in the trace window, no rail): the per-core bars and the busiest process inside the
+    // window at every width; the process table scrolls sideways rather than squeeze its columns.
+
+    @Test
+    fun `Trace viewer - CPU tab at every window width`() {
+        val ms = 1_000_000L
+        val source = com.programmersbox.scrcpyviewer.ui.bugreport.FakeTimelineSource()
+        for (window in windows) {
+            val db = com.programmersbox.scrcpyviewer.ui.traces.tabs.fakeCpuDb()
+            try {
+                onEdt {
+                    val info = object : WindowInfo {
+                        override val isWindowFocused = true
+                        override val containerSize get() = IntSize(window, 700)
+                    }
+                    val trace = com.programmersbox.scrcpyviewer.bugreport.trace.LoadedTrace(
+                        db, com.programmersbox.scrcpyviewer.bugreport.trace.TraceTimeline(db::query), source.bounds, source.cpuList,
+                        source.trackList, hasJank = false, com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceSummary(1_000 * ms, 2, 3, 2), "v59.1",
+                    )
+                    val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                        ScrcpyViewerTheme(ThemeMode.Light) {
+                            CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                                Surface {
+                                    Box(Modifier.width(window.dp).height(700.dp)) {
+                                        com.programmersbox.scrcpyviewer.ui.traces.ReadyViewer(
+                                            trace, com.programmersbox.scrcpyviewer.bugreport.trace.TraceKey.File(java.nio.file.Path.of("/tmp/a15.perfetto-trace")),
+                                            com.programmersbox.scrcpyviewer.ui.traces.TraceHeader("a15", "meta"), {}, true,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    })
+                    try {
+                        d.frames(150)
+                        d.clickTraceTab(com.programmersbox.scrcpyviewer.ui.traces.TraceTab.Cpu.label, window)
+                        val where = "CPU tab at $window"
+                        check(d, "CPU 3", window, where)
+                        d.assertPrimary("com.example.app", window, where)
+                    } finally {
+                        d.scene.close()
+                    }
+                }
+            } finally {
+                db.close()
+            }
+        }
+    }
+
+    // Trace viewer's Memory tab (in the trace window, no rail): the RSS chart's title and its biggest process in the
+    // legend inside the window at every width.
+
+    @Test
+    fun `Trace viewer - Memory tab at every window width`() {
+        val ms = 1_000_000L
+        val source = com.programmersbox.scrcpyviewer.ui.bugreport.FakeTimelineSource()
+        for (window in windows) {
+            val db = com.programmersbox.scrcpyviewer.ui.traces.tabs.fakeMemoryDb()
+            try {
+                onEdt {
+                    val info = object : WindowInfo {
+                        override val isWindowFocused = true
+                        override val containerSize get() = IntSize(window, 700)
+                    }
+                    val trace = com.programmersbox.scrcpyviewer.bugreport.trace.LoadedTrace(
+                        db, com.programmersbox.scrcpyviewer.bugreport.trace.TraceTimeline(db::query), source.bounds, source.cpuList,
+                        source.trackList, hasJank = false, com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceSummary(1_000 * ms, 2, 3, 2), "v59.1",
+                    )
+                    val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                        ScrcpyViewerTheme(ThemeMode.Light) {
+                            CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                                Surface {
+                                    Box(Modifier.width(window.dp).height(700.dp)) {
+                                        com.programmersbox.scrcpyviewer.ui.traces.ReadyViewer(
+                                            trace, com.programmersbox.scrcpyviewer.bugreport.trace.TraceKey.File(java.nio.file.Path.of("/tmp/a15.perfetto-trace")),
+                                            com.programmersbox.scrcpyviewer.ui.traces.TraceHeader("a15", "meta"), {}, true,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    })
+                    try {
+                        d.frames(150)
+                        val memory = com.programmersbox.scrcpyviewer.ui.traces.TraceTab.Memory.label
+                        d.clickTraceTab(memory, window)
+                        val where = "Memory tab at $window"
+                        check(d, com.programmersbox.scrcpyviewer.ui.traces.tabs.RssTitle, window, where)
+                        d.assertPrimary("com.example.app", window, where)
+                    } finally {
+                        d.scene.close()
+                    }
+                }
+            } finally {
+                db.close()
+            }
+        }
+    }
+
+    // Trace viewer's Power tab (in the trace window, no rail): the battery level chart's title and its legend inside
+    // the window at every width.
+
+    @Test
+    fun `Trace viewer - Power tab at every window width`() {
+        val ms = 1_000_000L
+        val source = com.programmersbox.scrcpyviewer.ui.bugreport.FakeTimelineSource()
+        for (window in windows) {
+            val db = com.programmersbox.scrcpyviewer.ui.traces.tabs.fakePowerDb()
+            try {
+                onEdt {
+                    val info = object : WindowInfo {
+                        override val isWindowFocused = true
+                        override val containerSize get() = IntSize(window, 700)
+                    }
+                    val trace = com.programmersbox.scrcpyviewer.bugreport.trace.LoadedTrace(
+                        db, com.programmersbox.scrcpyviewer.bugreport.trace.TraceTimeline(db::query), source.bounds, source.cpuList,
+                        source.trackList, hasJank = false, com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceSummary(1_000 * ms, 2, 3, 2), "v59.1",
+                    )
+                    val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                        ScrcpyViewerTheme(ThemeMode.Light) {
+                            CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                                Surface {
+                                    Box(Modifier.width(window.dp).height(700.dp)) {
+                                        com.programmersbox.scrcpyviewer.ui.traces.ReadyViewer(
+                                            trace, com.programmersbox.scrcpyviewer.bugreport.trace.TraceKey.File(java.nio.file.Path.of("/tmp/a15.perfetto-trace")),
+                                            com.programmersbox.scrcpyviewer.ui.traces.TraceHeader("a15", "meta"), {}, true,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    })
+                    try {
+                        d.frames(150)
+                        val power = com.programmersbox.scrcpyviewer.ui.traces.TraceTab.Power.label
+                        d.clickTraceTab(power, window)
+                        val where = "Power tab at $window"
+                        check(d, com.programmersbox.scrcpyviewer.ui.traces.tabs.LevelTitle, window, where)
+                        d.assertPrimary(com.programmersbox.scrcpyviewer.ui.traces.tabs.BatteryLevelLabel, window, where)
+                    } finally {
+                        d.scene.close()
+                    }
+                }
+            } finally {
+                db.close()
+            }
+        }
+    }
+
+    // Trace viewer's Logcat tab (in the trace window, no rail): the search field and a line's message inside the window
+    // at every width.
+
+    @Test
+    fun `Trace viewer - Logcat tab at every window width`() {
+        val ms = 1_000_000L
+        val source = com.programmersbox.scrcpyviewer.ui.bugreport.FakeTimelineSource()
+        for (window in windows) {
+            val db = com.programmersbox.scrcpyviewer.ui.traces.tabs.fakeLogDb()
+            try {
+                onEdt {
+                    val info = object : WindowInfo {
+                        override val isWindowFocused = true
+                        override val containerSize get() = IntSize(window, 700)
+                    }
+                    val trace = com.programmersbox.scrcpyviewer.bugreport.trace.LoadedTrace(
+                        db, com.programmersbox.scrcpyviewer.bugreport.trace.TraceTimeline(db::query), source.bounds, source.cpuList,
+                        source.trackList, hasJank = false, com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceSummary(1_000 * ms, 2, 3, 2), "v59.1",
+                    )
+                    val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                        ScrcpyViewerTheme(ThemeMode.Light) {
+                            CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                                Surface {
+                                    Box(Modifier.width(window.dp).height(700.dp)) {
+                                        com.programmersbox.scrcpyviewer.ui.traces.ReadyViewer(
+                                            trace, com.programmersbox.scrcpyviewer.bugreport.trace.TraceKey.File(java.nio.file.Path.of("/tmp/a15.perfetto-trace")),
+                                            com.programmersbox.scrcpyviewer.ui.traces.TraceHeader("a15", "meta"), {}, true,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    })
+                    try {
+                        d.frames(150)
+                        val logcat = com.programmersbox.scrcpyviewer.ui.traces.TraceTab.Logcat.label
+                        d.clickTraceTab(logcat, window)
+                        val where = "Logcat tab at $window"
+                        check(d, com.programmersbox.scrcpyviewer.ui.traces.tabs.LogSearchHint, window, where)
+                        d.assertPrimary("Sync failed: timeout", window, where)
+                    } finally {
+                        d.scene.close()
+                    }
+                }
+            } finally {
+                db.close()
+            }
+        }
+    }
+
+    // Trace viewer's SQL tab (in the trace window, no rail): Run inside the window at every width, and after a run the
+    // row count and a result cell.
+
+    @Test
+    fun `Trace viewer - SQL tab at every window width`() {
+        val ms = 1_000_000L
+        val source = com.programmersbox.scrcpyviewer.ui.bugreport.FakeTimelineSource()
+        for (window in windows) {
+            val db = com.programmersbox.scrcpyviewer.ui.traces.tabs.fakeLogDb()
+            try {
+                onEdt {
+                    val info = object : WindowInfo {
+                        override val isWindowFocused = true
+                        override val containerSize get() = IntSize(window, 700)
+                    }
+                    val trace = com.programmersbox.scrcpyviewer.bugreport.trace.LoadedTrace(
+                        db, com.programmersbox.scrcpyviewer.bugreport.trace.TraceTimeline(db::query), source.bounds, source.cpuList,
+                        source.trackList, hasJank = false, com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceSummary(1_000 * ms, 2, 3, 2), "v59.1",
+                    )
+                    val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                        ScrcpyViewerTheme(ThemeMode.Light) {
+                            CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                                Surface {
+                                    Box(Modifier.width(window.dp).height(700.dp)) {
+                                        com.programmersbox.scrcpyviewer.ui.traces.ReadyViewer(
+                                            trace, com.programmersbox.scrcpyviewer.bugreport.trace.TraceKey.File(java.nio.file.Path.of("/tmp/a15.perfetto-trace")),
+                                            com.programmersbox.scrcpyviewer.ui.traces.TraceHeader("a15", "meta"), {}, true,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    })
+                    try {
+                        d.frames(150)
+                        val sql = com.programmersbox.scrcpyviewer.ui.traces.TraceTab.Sql.label
+                        d.clickTraceTab(sql, window)
+                        val where = "SQL tab at $window"
+                        check(d, com.programmersbox.scrcpyviewer.ui.traces.tabs.RunText, window, where)
+                        d.nodes().single { it.config.getOrNull(SemanticsProperties.TestTag) == com.programmersbox.scrcpyviewer.ui.traces.tabs.SqlFieldTag }
+                            .config[SemanticsActions.SetText].action?.invoke(androidx.compose.ui.text.AnnotatedString("SELECT tag, msg FROM android_logs ORDER BY ts"))
+                        d.frames(5)
+                        d.clickText(com.programmersbox.scrcpyviewer.ui.traces.tabs.RunText, window)
+                        check(d, "SyncJob", window, where)
+                        d.assertPrimary(com.programmersbox.scrcpyviewer.ui.traces.tabs.CopyCsvText, window, where)
+                    } finally {
+                        d.scene.close()
+                    }
+                }
+            } finally {
+                db.close()
+            }
         }
     }
 

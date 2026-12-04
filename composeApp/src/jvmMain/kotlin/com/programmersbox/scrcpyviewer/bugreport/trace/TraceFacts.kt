@@ -71,7 +71,8 @@ class TraceFacts(private val query: suspend (String) -> QueryRows) {
     }
 
     suspend fun sources(): Set<DataSource> = buildSet {
-        for ((source, sql) in SOURCE_CHECKS) if (rowsOrEmpty("$sql LIMIT 1").isNotEmpty()) add(source)
+        // A source with several checks is asked until one finds it.
+        for ((source, sql) in SOURCE_CHECKS) if (source !in this && rowsOrEmpty("$sql LIMIT 1").isNotEmpty()) add(source)
     }
 
     /** The facts worth a headline, only for kinds the trace has data for. */
@@ -93,14 +94,13 @@ class TraceFacts(private val query: suspend (String) -> QueryRows) {
     }
 
     private suspend fun jankyFrames(start: Long): StandOut? {
-        val counts = rowsOrEmpty(
-            "SELECT count(*), sum(CASE WHEN jank_type IS NOT NULL AND jank_type != 'None' THEN 1 ELSE 0 END) FROM actual_frame_timeline_slice",
-        ).firstOrNull() ?: return null
+        // Finished frames only, as the Frames tab counts them (FrameCounts.kt).
+        val counts = rowsOrEmpty(FrameCountSql).firstOrNull() ?: return null
         val total = counts.long(0) ?: 0L
         if (total == 0L) return null
         val janky = counts.long(1) ?: 0L
         val worst = if (janky == 0L) null else rowsOrEmpty(
-            "SELECT ts, dur FROM actual_frame_timeline_slice WHERE jank_type IS NOT NULL AND jank_type != 'None' ORDER BY dur DESC LIMIT 1",
+            "SELECT ts, dur FROM $FinishedFrames AND $JankyFrameWhere ORDER BY dur DESC LIMIT 1",
         ).firstOrNull()
         val at = worst?.long(0)
         val detail = if (worst == null || at == null) "no janky frames" else "worst ${formatMillis(worst.long(1) ?: 0L)} at ${formatSeconds(at - start)}"
@@ -150,11 +150,7 @@ class TraceFacts(private val query: suspend (String) -> QueryRows) {
         return StartupPhases(row.string(1) ?: "", row.long(2) ?: 0L, phases, row.string(3) ?: "cold")
     }
 
-    private suspend fun rowsOrEmpty(sql: String): List<List<Any?>> = try {
-        query(sql).rows
-    } catch (e: QueryException) {
-        emptyList()
-    }
+    private suspend fun rowsOrEmpty(sql: String): List<List<Any?>> = rowsOrEmpty(query, sql)
 
     private companion object {
         val SOURCE_CHECKS = listOf(
@@ -164,25 +160,12 @@ class TraceFacts(private val query: suspend (String) -> QueryRows) {
             DataSource.FrameTimeline to "SELECT 1 FROM actual_frame_timeline_slice",
             DataSource.Logcat to "SELECT 1 FROM android_logs",
             DataSource.MemoryCounters to "SELECT 1 FROM process_counter_track WHERE name LIKE 'mem.rss%'",
+            // A trace with system meminfo but no process stats still has memory counters (asked only without mem.rss).
+            DataSource.MemoryCounters to "SELECT 1 FROM counter_track WHERE name IN ('MemAvailable', 'MemFree')",
             DataSource.BatteryCounters to "SELECT 1 FROM counter_track WHERE name LIKE 'batt.%'",
             DataSource.PowerRails to "SELECT 1 FROM counter_track WHERE name LIKE 'power.rails.%' OR name LIKE 'power.%'",
             DataSource.JavaHeap to "SELECT 1 FROM heap_graph_object",
             DataSource.NativeHeap to "SELECT 1 FROM heap_profile_allocation",
         )
     }
-}
-
-private fun List<Any?>.long(i: Int): Long? = when (val v = getOrNull(i)) {
-    is Long -> v
-    is Int -> v.toLong()
-    is Double -> v.toLong()
-    is String -> v.toLongOrNull()
-    else -> null
-}
-
-private fun List<Any?>.string(i: Int): String? = when (val v = getOrNull(i)) {
-    null -> null
-    is String -> v
-    is ByteArray -> v.decodeToString()
-    else -> v.toString()
 }

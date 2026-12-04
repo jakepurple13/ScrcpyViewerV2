@@ -40,7 +40,12 @@ import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TimelineShownWindow
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceSummary
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.UpdateTitle
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
+import com.programmersbox.scrcpyviewer.traces.record.TraceSource
 import com.programmersbox.scrcpyviewer.ui.onEdt
+import com.programmersbox.scrcpyviewer.ui.traces.tabs.NoDataCard
+import com.programmersbox.scrcpyviewer.ui.traces.tabs.tabScene
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme
 import com.programmersbox.scrcpyviewer.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -52,7 +57,10 @@ import kotlin.test.assertTrue
 
 private const val MS = 1_000_000L
 
-/** A processor answering the Overview and Trace info queries for a 1 s trace (see [FakeTimelineSource]). */
+/**
+ * A processor answering the Overview and Trace info queries for a 1 s trace (see [FakeTimelineSource]). Its sources
+ * light every tab: scheduling, frames, logcat, memory and battery counters (both the source check and the Power tab's).
+ */
 private class FakeFactsQueries : TraceQueries {
     override val version: String = "v59.1"
     private fun rows(vararg body: List<Any?>) = QueryRows(listOf("a", "b", "c", "d"), body.toList())
@@ -65,7 +73,10 @@ private class FakeFactsQueries : TraceQueries {
         "android_startup_opinionated_breakdown" in sql -> rows(listOf("Bind application", 200 * MS), listOf("Activity start", 120 * MS))
         "android_startups" in sql -> rows(listOf(1L, "com.example", 420 * MS, "cold"))
         "SELECT 1 FROM sched_slice" in sql -> rows(listOf(1L))
+        "SELECT 1 FROM actual_frame_timeline_slice" in sql -> rows(listOf(1L))
         "SELECT 1 FROM android_logs" in sql -> rows(listOf(1L))
+        "SELECT 1 FROM process_counter_track" in sql -> rows(listOf(1L))
+        "SELECT 1 FROM counter_track WHERE name" in sql && "batt." in sql -> rows(listOf(1L))
         "FROM metadata" in sql -> rows(
             listOf("android_device_manufacturer", "Samsung", null),
             listOf("android_build_fingerprint", "samsung/a15/a15:16", null),
@@ -188,12 +199,15 @@ class TraceViewerSceneTest {
         return out.single()
     }
 
+    private val tabLabels = TraceTab.entries.map { it.label }.toSet()
+
     private fun SceneDriver.assertTextsFit(w: Int) {
         for (n in nodes()) {
             val t = n.texts().firstOrNull() ?: continue
             val b = n.bounds()
             if (t.length < 6 || b.top > height || b.bottom < 0) continue
-            assertTrue(b.left >= -0.5f && b.right <= w + 0.5f, "$w: \"$t\" inside the window ($b)")
+            // The tab row scrolls sideways: a tab's label may sit past the edge.
+            if (t !in tabLabels) assertTrue(b.left >= -0.5f && b.right <= w + 0.5f, "$w: \"$t\" inside the window ($b)")
             if (b.width >= 40f) continue
             val layout = n.layout()
             val natural = layout.multiParagraph.intrinsics.maxIntrinsicWidth
@@ -438,6 +452,55 @@ class TraceViewerSceneTest {
             val after = tops.last()
             assertTrue(after > before.top + 50f, "one column pushes the heading down: ${before.top} -> $after")
             assertTrue(tops.any { it > before.top + 0.5f && it < after - 0.5f }, "glides between: $tops")
+        }
+    }
+
+    private fun SceneDriver.tabDimmed(tab: TraceTab): Boolean? =
+        nodes().single { n -> n.config.getOrNull(SemanticsProperties.Role) == androidx.compose.ui.semantics.Role.Tab && tab.label in n.texts() + n.children.flatMap { it.texts() } }
+            .config.getOrNull(TraceTabDimmed)
+
+    @Test
+    fun tabWithoutSourcesIsDimmed() {
+        // The fake trace's sources: Overview, Timeline and Trace info need none, so every tab is lit.
+        scene(1000) {
+            for (tab in TraceTab.entries) assertEquals(false, tabDimmed(tab), "${tab.label} lit")
+        }
+        // A tab none of whose sources the trace has: dimmed, and it still opens.
+        var selected by androidx.compose.runtime.mutableStateOf(TraceTab.Overview)
+        for (w in widths) {
+            selected = TraceTab.Overview
+            tabScene(w, content = { TraceTabRow(selected, onSelect = { selected = it }, dimmed = setOf(TraceTab.Info)) }) {
+                assertEquals(true, tabDimmed(TraceTab.Info), "$w: Trace info dimmed")
+                assertEquals(false, tabDimmed(TraceTab.Overview), "$w: Overview lit")
+                click(TraceTab.Info.label)
+                frames(10)
+                assertEquals(TraceTab.Info, selected, "$w: a dimmed tab still opens")
+                assertEquals(true, tabDimmed(TraceTab.Info), "$w: and stays dimmed")
+            }
+        }
+    }
+
+    @Test
+    fun recordAgainShownOnlyWithCallback() {
+        val missing = "Frame timeline"
+        val records = "The Scrolling and frames and App startup presets record it"
+        val button = "Record again with Frame timeline"
+        for (w in widths) {
+            val asked = mutableListOf<TraceSource>()
+            tabScene(w, content = { NoDataCard(missing, records, TraceSource.FrameTimeline, onRecordAgain = { asked += it }) }) {
+                assertTrue(text("Frame timeline isn't in this trace.").isNotEmpty(), "$w: what is missing")
+                assertTrue(text("$records.").isNotEmpty(), "$w: what records it")
+                assertInside(button, w)
+                click(button)
+                frames(5)
+                assertEquals(listOf(TraceSource.FrameTimeline), asked, "$w: asks for that source")
+                assertTextsFit(w)
+            }
+            // No phone connected: no callback, no button; the card still says what is missing.
+            tabScene(w, content = { NoDataCard(missing, records, TraceSource.FrameTimeline, onRecordAgain = null) }) {
+                assertTrue(text("Frame timeline isn't in this trace.").isNotEmpty(), "$w: what is missing")
+                assertTrue(text(button).isEmpty(), "$w: no button without a phone")
+            }
         }
     }
 

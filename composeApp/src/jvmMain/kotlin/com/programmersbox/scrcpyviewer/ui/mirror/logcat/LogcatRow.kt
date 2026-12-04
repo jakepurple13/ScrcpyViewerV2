@@ -419,12 +419,12 @@ private fun FilterCell(text: String, color: Color, onClick: (exclude: Boolean) -
     )
 }
 
-/** The level letter on a rounded square, 18 × 17 dp. */
+/** The level letter (or [letter] in its place) on a rounded square, 18 × 17 dp. Also the trace viewer's Logcat tab's. */
 @Composable
-private fun LevelBadge(level: LogLevel) {
+internal fun LevelBadge(level: LogLevel, letter: Char = level.letter) {
     val (bg, fg) = LogcatColors.level(level)
     Box(Modifier.padding(top = 1.dp).size(18.dp, 17.dp).background(bg, BadgeShape), contentAlignment = Alignment.Center) {
-        Text(level.letter.toString(), style = LogRowStyle.copy(fontSize = 11.sp, lineHeight = 11.sp), color = fg, fontWeight = FontWeight.SemiBold)
+        Text(letter.toString(), style = LogRowStyle.copy(fontSize = 11.sp, lineHeight = 11.sp), color = fg, fontWeight = FontWeight.SemiBold)
     }
 }
 

@@ -157,7 +157,7 @@ internal val TraceSource.detail: String
         TraceSource.FrameTimeline -> "Expected and actual frames, jank types (Android 12+)"
         TraceSource.Logcat -> "Log lines recorded with the trace"
         TraceSource.MemoryCounters -> "RSS, swap, low-memory kills, GC"
-        TraceSource.BatteryCounters -> "Level, current, charge"
+        TraceSource.BatteryCounters -> "Level, current, wakelocks"
         TraceSource.PowerRails -> "Energy per subsystem (phones with power rails, such as Pixels)"
         TraceSource.JavaHeapDump -> "Every object, for leaks (debuggable apps; needs an app to focus on)"
         TraceSource.NativeHeap -> "Allocation call stacks (profileable apps; needs an app to focus on)"

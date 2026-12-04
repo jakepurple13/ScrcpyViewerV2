@@ -82,7 +82,10 @@ fun buildTraceConfig(options: TraceRecordOptions, sdk: Int): String {
     sb.append("buffers {\n  size_kb: ${options.bufferMb * 1024}\n  fill_policy: RING_BUFFER\n}\n")
     sb.append("buffers {\n  size_kb: 4096\n  fill_policy: RING_BUFFER\n}\n")
 
-    val ftrace = has(TraceSource.Scheduling) || has(TraceSource.CpuFrequency) || has(TraceSource.AppTracing)
+    // Memory counters also record ART's GC slices (atrace "dalvik") for the Memory tab's GC table. Battery counters
+    // also record wakelocks for the Power tab: kernel wakeup sources (ftrace) and batterystats' (atrace "power").
+    val ftrace = has(TraceSource.Scheduling) || has(TraceSource.CpuFrequency) || has(TraceSource.AppTracing) ||
+        has(TraceSource.MemoryCounters) || has(TraceSource.BatteryCounters)
     if (ftrace) {
         sb.append("data_sources {\n  config {\n    name: \"linux.ftrace\"\n    target_buffer: 0\n    ftrace_config {\n")
         if (has(TraceSource.Scheduling)) {
@@ -91,9 +94,21 @@ fun buildTraceConfig(options: TraceRecordOptions, sdk: Int): String {
         if (has(TraceSource.CpuFrequency)) {
             sb.append("      ftrace_events: \"power/cpu_frequency\"\n      ftrace_events: \"power/cpu_idle\"\n")
         }
+        if (has(TraceSource.BatteryCounters)) {
+            sb.append("      ftrace_events: \"power/wakeup_source_activate\"\n      ftrace_events: \"power/wakeup_source_deactivate\"\n")
+        }
+        // Each category once: app tracing's list holds "dalvik", which memory counters add alone; battery adds "power".
+        val categories = buildList {
+            if (has(TraceSource.AppTracing)) addAll(AtraceCategories)
+            if (has(TraceSource.MemoryCounters)) add("dalvik")
+            if (has(TraceSource.BatteryCounters)) add("power")
+        }.distinct()
+        for (c in categories) sb.append("      atrace_categories: \"$c\"\n")
+        // App tracing follows the chosen app; GC slices and wakelocks alone come from every app.
         if (has(TraceSource.AppTracing)) {
-            for (c in AtraceCategories) sb.append("      atrace_categories: \"$c\"\n")
             sb.append("      atrace_apps: \"${app ?: "*"}\"\n")
+        } else if (categories.isNotEmpty()) {
+            sb.append("      atrace_apps: \"*\"\n")
         }
         sb.append("    }\n  }\n}\n")
     }
@@ -114,6 +129,10 @@ fun buildTraceConfig(options: TraceRecordOptions, sdk: Int): String {
         }
         if (has(TraceSource.PowerRails)) sb.append("      collect_power_rails: true\n")
         sb.append("    }\n  }\n}\n")
+    }
+    if (has(TraceSource.BatteryCounters)) {
+        // App wakelocks with their owners, for the Power tab (newer Android; perfetto skips it where it's unknown).
+        sb.append("data_sources {\n  config {\n    name: \"android.app_wakelocks\"\n    target_buffer: 1\n  }\n}\n")
     }
     if (app != null && has(TraceSource.JavaHeapDump)) {
         sb.append("data_sources {\n  config {\n    name: \"android.java_hprof\"\n    target_buffer: 0\n    java_hprof_config {\n      process_cmdline: \"$app\"\n    }\n  }\n}\n")

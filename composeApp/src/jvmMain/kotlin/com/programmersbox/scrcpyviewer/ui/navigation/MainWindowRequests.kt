@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.navigation
 
+import com.programmersbox.scrcpyviewer.traces.record.TraceSource
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -48,6 +49,17 @@ class MainWindowRequests {
     /** Opens the main window's record dialog for [serial] (the ⋮ menu). */
     fun showRecordTraceDialog(serial: String) {
         _recordTraceDialogs.tryEmit(serial)
+    }
+
+    private val _recordAgain = MutableSharedFlow<TraceSource>(extraBufferCapacity = 8)
+
+    /** A trace window's "Record again with …": App opens its record dialog with that source ticked. */
+    val recordAgainRequests: SharedFlow<TraceSource> = _recordAgain.asSharedFlow()
+
+    /** Brings the main window forward and opens its record dialog with the last choices plus [source]. */
+    fun recordAgain(source: TraceSource) {
+        show()
+        _recordAgain.tryEmit(source)
     }
 
     private val _landedTraces = MutableSharedFlow<Path>(extraBufferCapacity = 8)

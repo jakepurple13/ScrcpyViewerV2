@@ -156,8 +156,10 @@ import com.programmersbox.scrcpyviewer.ui.bugreport.mainWindowDropTarget
 import com.programmersbox.scrcpyviewer.ui.traces.TracesScreen
 import com.programmersbox.scrcpyviewer.ui.traces.TracesState
 import com.programmersbox.scrcpyviewer.traces.record.TraceRecordJobs
+import com.programmersbox.scrcpyviewer.traces.record.TraceSource
 import com.programmersbox.scrcpyviewer.ui.traces.record.RecordDialogHost
 import com.programmersbox.scrcpyviewer.ui.traces.record.RecordTraceDialogHost
+import com.programmersbox.scrcpyviewer.ui.traces.record.canRecordTrace
 import com.programmersbox.scrcpyviewer.ui.traces.record.mainWindowFailures
 import com.programmersbox.scrcpyviewer.ui.traces.record.showRecordFailures
 import java.nio.file.Path
@@ -470,6 +472,11 @@ fun App(
     val latestLandTrace by rememberUpdatedState(landTrace)
     // The title bar's "Record trace on" a phone, and traces a mirror window's dialog saved.
     LaunchedEffect(mainWindowRequests, recordDialog) { mainWindowRequests.recordTraceDialogs.collect { recordDialog.open(it) } }
+    // A trace window's "Record again with …".
+    LaunchedEffect(mainWindowRequests, recordDialog) { mainWindowRequests.recordAgainRequests.collect(recordDialog::recordAgain) }
+    // A viewer tab's "Record again with …" shows only while a phone that can record is connected.
+    val recordDevices by mirrorController.devices.collectAsStateWithLifecycle()
+    val recordAgain: ((TraceSource) -> Unit)? = if (recordDevices.any(::canRecordTrace)) recordDialog::recordAgain else null
     LaunchedEffect(mainWindowRequests) { mainWindowRequests.landedTraces.collect { latestLandTrace(it) } }
     val traceEntries by traceLibrary.entries.collectAsStateWithLifecycle()
     val scanningTraces by traceLibrary.scanningReports.collectAsStateWithLifecycle()
@@ -610,6 +617,7 @@ fun App(
                                         recording = recordJobs.values.toList(),
                                         onStopRecording = traceRecordJobs::stop,
                                         onRecord = { recordDialog.open(null) },
+                                        onRecordAgain = recordAgain,
                                     )
                                 }
 

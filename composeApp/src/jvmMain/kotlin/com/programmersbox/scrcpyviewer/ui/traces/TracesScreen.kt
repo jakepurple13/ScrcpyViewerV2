@@ -62,6 +62,7 @@ import com.programmersbox.scrcpyviewer.traces.PerfettoLauncher
 import com.programmersbox.scrcpyviewer.traces.TraceEntry
 import com.programmersbox.scrcpyviewer.traces.TraceGroup
 import com.programmersbox.scrcpyviewer.traces.record.TraceRecordJob
+import com.programmersbox.scrcpyviewer.traces.record.TraceSource
 import com.programmersbox.scrcpyviewer.ui.bugreport.ExpandingRows
 import com.programmersbox.scrcpyviewer.ui.bugreport.SectionLabel
 import com.programmersbox.scrcpyviewer.ui.bugreport.rememberSnackbarShareLauncher
@@ -151,6 +152,7 @@ internal fun TraceEntry.matches(query: String): Boolean {
  * [entries] and [scanning] come from the library (the report scan never holds back the other groups). A row's right
  * click opens its menu; deleting hides the row with an Undo snackbar, and the file goes to the trash when the
  * snackbar ends. [onOpenWindow] opens a trace in its own window; [perfetto] is the main window's Perfetto UI handoff.
+ * [onRecordAgain] is a tab's "Record again with …" (null while no phone can record).
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -167,6 +169,7 @@ fun TracesScreen(
     recording: List<TraceRecordJob> = emptyList(),
     onStopRecording: (serial: String) -> Unit = {},
     onRecord: () -> Unit = {},
+    onRecordAgain: ((TraceSource) -> Unit)? = null,
 ) {
     val selected by state.selected.collectAsState()
     val openRequest by state.openRequest.collectAsState()
@@ -277,6 +280,8 @@ fun TracesScreen(
                             onOpenInNewWindow = { onOpenWindow(shown.key) },
                             onBack = onBack,
                             onRetry = state::retry,
+                            onReload = state::reload,
+                            onRecordAgain = onRecordAgain,
                         )
                     }
                 }
