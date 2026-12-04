@@ -72,7 +72,11 @@ class BackgroundSessionsTest {
     private val notifier = FakeNotifier()
     private val agentsShown = CopyOnWriteArrayList<String>()
     private var now = 1_000L
-    private val sessions = BackgroundSessions(mirrors, { "Galaxy A15" }, notifier, { agentsShown += it }, scope, clock = { now })
+    /** The serials whose recording [BackgroundSessions] stopped (an agent taken back while others stay). */
+    private val recordingStops = CopyOnWriteArrayList<String>()
+    private val sessions = BackgroundSessions(
+        mirrors, { "Galaxy A15" }, notifier, { agentsShown += it }, scope, clock = { now }, stopRecording = { recordingStops += it },
+    )
     private val events = Recorder()
     private val registry = CaptureRegistry(scope)
     private val gate = PermissionGate({ AgentSettings(enabled = true) }, registry + sessions, events = events)
@@ -250,5 +254,87 @@ class BackgroundSessionsTest {
         eventually { "s" !in sessions.sessions.value }
         openWindow()
         assertEquals(Gate.Refused(PermissionGate.NO_ANSWER), gated.await())
+    }
+
+    @Test
+    fun showWindowCarriesTheRecordingAndLastActionsToTheWindow() = runBlocking<Unit> {
+        val session = openInBackground()
+        grant("claude-code")
+        session.noteAgentCall("claude-code", "tap")
+        session.noteAgentRecording("claude-code", 500L)
+        mirrors.showWindow("s")
+        eventually { "s" !in sessions.sessions.value }
+        val window = openWindow()
+        // The window's chip shows the recording, so its Take back stops it (the chip checks agentRecording's tool).
+        eventually { window.agentRecording == AgentRecordingNote("claude-code", 500L) }
+        eventually { window.agentLast["claude-code"] == "tap" }
+        assertEquals(AgentRecordingNote("claude-code", 500L), window.agentActivity.value.recording)
+        assertEquals("tap", window.agentActivity.value.lastAction["claude-code"])
+    }
+
+    @Test
+    fun anAnswerInTheAppCompletesTheQuestionAndTakesTheNoticeAway() = runBlocking<Unit> {
+        val session = openInBackground()
+        val allowed = scope.async { session.askAgentChange("Claude Code", "tap", null) }
+        eventually { session.activity.value.asking && notifier.notices.size == 1 }
+        assertEquals(listOf("Claude Code"), session.activity.value.askingAgents)
+        assertTrue(sessions.answer("s", allowed = true))
+        assertEquals(AgentAnswer.Allowed, allowed.await())
+        assertEquals(notifier.notices.toList(), notifier.dismissed.toList(), "the notice went")
+        assertTrue(sessions.allowedRecently("s"), "an Allow in the app is the user's own action")
+        assertFalse(session.activity.value.asking)
+        assertEquals(emptyList(), session.activity.value.askingAgents)
+        // The notice's own button, pressed late, changes nothing: the first answer won.
+        notifier.press("Don't allow")
+
+        val denied = scope.async { session.askAgentChange("Codex", "tap", null) }
+        eventually { session.activity.value.asking && notifier.notices.size == 2 }
+        notifier.press("Don't allow")
+        assertEquals(AgentAnswer.Denied, denied.await())
+        assertFalse(sessions.answer("s", allowed = true), "nothing left to answer")
+    }
+
+    @Test
+    fun aQuestionWhoseNoticeCantShowIsAnsweredInAgents() = runBlocking<Unit> {
+        val silent = BackgroundSession("s", { "Galaxy A15" }, Notifier.None, {})
+        val answer = scope.async { silent.askAgentChange("Claude Code", "tap", null) }
+        eventually { silent.activity.value.asking }
+        assertEquals(listOf("Claude Code"), silent.activity.value.askingAgents)
+        assertTrue(silent.answer(allowed = true, agent = "Claude Code"))
+        assertEquals(AgentAnswer.Allowed, answer.await())
+    }
+
+    @Test
+    fun anEndedSessionAsksNothing() = runBlocking<Unit> {
+        val session = openInBackground()
+        session.ended()
+        assertEquals(AgentAnswer.Closed, session.askAgentChange("Claude Code", "tap", null))
+        assertTrue(notifier.notices.isEmpty(), "no notice flashed")
+        assertFalse(session.activity.value.asking)
+    }
+
+    @Test
+    fun takeBackFromTheAppEndsTheSessionOnlyWithTheLastAgent() = runBlocking<Unit> {
+        val session = openInBackground()
+        grant("claude-code")
+        grant("codex")
+        session.noteAgentRecording("claude-code", 500L)
+        val windowTakeBacks = CopyOnWriteArrayList<String>()
+        val inWindow = { _: String, tool: String -> windowTakeBacks += tool; true }
+        takeBackControl("s", "claude-code", gate, sessions, inWindow)
+        assertTrue("s" in sessions.sessions.value, "codex still controls it")
+        assertTrue(gate.granted("s", "codex"))
+        assertFalse(gate.granted("s", "claude-code"))
+        assertEquals(listOf("codex"), gate.controllers("s"))
+        assertEquals(listOf("s"), recordingStops.toList(), "the taken-back agent's recording stopped")
+        takeBackControl("s", "codex", gate, sessions, inWindow)
+        eventually { "s" !in sessions.sessions.value }
+        eventually { "s" !in mirrors.open.value }
+        assertEquals(listOf("s"), recordingStops.toList(), "codex wasn't recording")
+        assertTrue(windowTakeBacks.isEmpty(), "a background session takes back here, not in a window")
+        assertEquals(
+            listOf("start s claude-code", "start s codex", "end s claude-code TakenBack", "end s codex TakenBack"),
+            events.log,
+        )
     }
 }

@@ -73,6 +73,8 @@ import com.programmersbox.scrcpyviewer.agent.AgentLabels
 import com.programmersbox.scrcpyviewer.agent.AgentSession
 import com.programmersbox.scrcpyviewer.agent.BoardState
 import com.programmersbox.scrcpyviewer.agent.ControlRow
+import com.programmersbox.scrcpyviewer.agent.Notifier
+import com.programmersbox.scrcpyviewer.agent.RowKind
 import com.programmersbox.scrcpyviewer.agent.RunMode
 import com.programmersbox.scrcpyviewer.media.Screenshot
 import com.programmersbox.scrcpyviewer.media.VideoFrame
@@ -123,12 +125,14 @@ data class AgentsActions(
     val takeBack: (serial: String, tool: String) -> Unit,
     /** End session: the background session ends (its recording is saved). */
     val endSession: (String) -> Unit,
+    /** Don't allow or Allow on a waiting row: answers [agent]'s question on that phone, as its notification would. */
+    val answer: (serial: String, agent: String, allowed: Boolean) -> Unit = { _, _, _ -> },
 )
 
-/** One row of Controlling a phone: a phone and the agent on it. */
-data class AgentRowKey(val serial: String, val tool: String)
+/** One row of Controlling a phone: a phone and the agent on it (or asking for it, or none). */
+data class AgentRowKey(val serial: String, val tool: String, val kind: RowKind = RowKind.Controlling)
 
-val ControlRow.key: AgentRowKey get() = AgentRowKey(serial, tool)
+val ControlRow.key: AgentRowKey get() = AgentRowKey(serial, tool, kind)
 
 /**
  * Which row the Agents screen shows. Hoist it above the navigation (App does), so a click on a background session's
@@ -192,7 +196,8 @@ private const val PREVIEW_MAX_PX_HEIGHT = 700
 
 /**
  * The Agents destination: every phone an agent controls, in a window or in the background (a row per phone and
- * agent), then the connected agents. A task screen: two panes from 840 dp, else the list first and the picked row's
+ * agent), with a background session's waiting question (answered here too) and any background session no agent
+ * controls, then the connected agents. A task screen: two panes from 840 dp, else the list first and the picked row's
  * detail pushed over it. [frames] gives a phone's session frames for the live preview, or null without a session.
  */
 @Composable
@@ -205,7 +210,7 @@ fun AgentsScreen(
     selection: AgentsSelection = rememberAgentsSelection(),
     now: () -> Long = System::currentTimeMillis,
 ) {
-    val rows = state.controlling
+    val rows = state.rows
     val current = rows.firstOrNull { it.key == selection.selected } ?: rows.firstOrNull()
     // A notice asked for a phone: pick its row once it is there, and open it over a narrow list.
     LaunchedEffect(rows, selection.pendingSerial) {
@@ -224,12 +229,18 @@ fun AgentsScreen(
         delay(PENDING_GRACE_MILLIS)
         selection.dropPending(pending)
     }
-    // The open row left (taken back, session ended): back to the list, as the other task screens do.
+    // The open row left (taken back, session ended): back to the list, as the other task screens do. When the same
+    // phone has another row (its question became control, or control ended and the session runs on), that one opens.
     LaunchedEffect(rows) {
         val picked = selection.selected ?: return@LaunchedEffect
         if (rows.none { it.key == picked }) {
-            selection.clear()
-            panes.back()
+            val samePhone = rows.firstOrNull { it.serial == picked.serial }
+            if (samePhone != null) {
+                selection.select(samePhone.key)
+            } else {
+                selection.clear()
+                panes.back()
+            }
         }
     }
     val reduceMotion = LocalReduceMotion.current
@@ -240,7 +251,7 @@ fun AgentsScreen(
         hasSelection = current != null,
         twoPaneOnlyWithSelection = true,
         list = {
-            AgentList(state, current?.key) { row ->
+            AgentList(state, current?.key, actions) { row ->
                 selection.select(row.key)
                 panes.push()
             }
@@ -270,7 +281,7 @@ fun AgentsScreen(
 }
 
 @Composable
-private fun AgentList(state: BoardState, selected: AgentRowKey?, onSelect: (ControlRow) -> Unit) {
+private fun AgentList(state: BoardState, selected: AgentRowKey?, actions: AgentsActions, onSelect: (ControlRow) -> Unit) {
     val reduceMotion = LocalReduceMotion.current
     val material = currentStyle == ThemeStyle.Material
     val highlight = rememberRowHighlight()
@@ -283,7 +294,7 @@ private fun AgentList(state: BoardState, selected: AgentRowKey?, onSelect: (Cont
         Text("Agents", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 4.dp, bottom = 10.dp))
         SectionLabel("Controlling a phone")
         AnimatedVisibility(
-            state.controlling.isEmpty(),
+            state.rows.isEmpty(),
             enter = if (reduceMotion) fadeIn(tween(120)) else expandFadeIn(),
             exit = if (reduceMotion) fadeOut(tween(120)) else shrinkFadeOut(),
         ) {
@@ -295,10 +306,10 @@ private fun AgentList(state: BoardState, selected: AgentRowKey?, onSelect: (Cont
             )
         }
         ExpandingRows(
-            state.controlling, key = { it.key },
+            state.rows, key = { it.key },
             modifier = if (material) Modifier.highlightContainer(highlight) else Modifier,
         ) { row ->
-            ControlRowItem(row, selected = row.key == selected, highlight = highlight) { onSelect(row) }
+            ControlRowItem(row, selected = row.key == selected, highlight = highlight, actions = actions) { onSelect(row) }
         }
         AnimatedVisibility(
             state.connected.isNotEmpty(),
@@ -362,11 +373,11 @@ private fun <T> ExpandingRows(
 }
 
 @Composable
-private fun ControlRowItem(row: ControlRow, selected: Boolean, highlight: RowHighlight, onClick: () -> Unit) {
+private fun ControlRowItem(row: ControlRow, selected: Boolean, highlight: RowHighlight, actions: AgentsActions, onClick: () -> Unit) {
     val shape = styledCorner(12.dp)
     val material = currentStyle == ThemeStyle.Material
     val origin = remember { RowOrigin() }
-    Row(
+    Column(
         Modifier
             .fillMaxWidth()
             .then(if (material) Modifier.selectionHighlightTarget(highlight.state, selected).rowOrigin(highlight, origin) else Modifier)
@@ -379,25 +390,66 @@ private fun ControlRowItem(row: ControlRow, selected: Boolean, highlight: RowHig
             )
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(row.phone, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(
-                rowSubtitle(row),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text(row.phone, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    rowSubtitle(row),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (row.kind == RowKind.Asking) WaitingChip() else ModeChip(row.mode)
         }
-        ModeChip(row.mode)
+        // A waiting phone is answered right in the list, as on its notification.
+        if (row.kind == RowKind.Asking) {
+            AnswerButtons(row, actions, Modifier.align(Alignment.End).padding(top = 8.dp))
+        }
     }
 }
 
-/** "Claude Code · tapped “Search”", or the agent alone before its first action. */
-internal fun rowSubtitle(row: ControlRow): String = row.lastAction?.let { "${row.agent} · $it" } ?: row.agent
+/**
+ * "Claude Code · tapped “Search”", or the agent alone before its first action; a waiting row says what it asks, and a
+ * session with no agent says so.
+ */
+internal fun rowSubtitle(row: ControlRow): String = when (row.kind) {
+    RowKind.Asking -> "${row.agent} · $ASKS_TO_CONTROL"
+    RowKind.NoAgent -> row.agent
+    RowKind.Controlling -> row.lastAction?.let { "${row.agent} · $it" } ?: row.agent
+}
+
+/** A waiting row's subtitle after the agent. */
+const val ASKS_TO_CONTROL = "asks to control it"
+
+/** A waiting row's chip. */
+const val WAITING_FOR_YOU = "Waiting for you"
+
+/** Don't allow and Allow: they answer the waiting question as the notification's buttons would. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AnswerButtons(row: ControlRow, actions: AgentsActions, modifier: Modifier = Modifier) {
+    FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton({ actions.answer(row.serial, row.tool, false) }) { Text(Notifier.DONT_ALLOW, maxLines = 1) }
+        Button({ actions.answer(row.serial, row.tool, true) }) { Text(Notifier.ALLOW, maxLines = 1) }
+    }
+}
+
+/** "Waiting for you": a background question waits on the user (the tertiary container, apart from the mode chips). */
+@Composable
+private fun WaitingChip() {
+    Text(
+        WAITING_FOR_YOU,
+        Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.tertiaryContainer).padding(horizontal = 8.dp, vertical = 3.dp),
+        color = MaterialTheme.colorScheme.onTertiaryContainer,
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 1,
+        softWrap = false,
+    )
+}
 
 private val ConnectedTime: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault())
 
@@ -496,18 +548,36 @@ private fun AgentDetail(
                                 FactText(if (bg) "In the background (no window)" else "In a mirror window")
                             }
                         }
-                        Fact("Last action") {
-                            Crossfade(row.lastAction ?: "Nothing yet", label = "lastAction") { FactText(it) }
+                        when (row.kind) {
+                            RowKind.Asking -> Fact("Asks") { FactText("To control this phone") }
+                            RowKind.NoAgent -> Unit
+                            RowKind.Controlling -> Fact("Last action") {
+                                Crossfade(row.lastAction ?: "Nothing yet", label = "lastAction") { FactText(it) }
+                            }
                         }
                         row.recordingSince?.let { since -> Fact("Recording") { RecordingTime(since, now) } }
                     }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        BackgroundOnly(background, reduceMotion) {
+                    when (row.kind) {
+                        RowKind.Asking -> AnswerButtons(row, actions)
+                        // No agent controls it: it can get a window, or end.
+                        RowKind.NoAgent -> FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
                             OutlinedButton({ actions.showWindow(row.serial) }) { Text("Show window", maxLines = 1) }
+                            Button({ actions.endSession(row.serial) }) { Text("End session", maxLines = 1) }
                         }
-                        Button({ actions.takeBack(row.serial, row.tool) }) { Text("Take back", maxLines = 1) }
-                        BackgroundOnly(background, reduceMotion) {
-                            OutlinedButton({ actions.endSession(row.serial) }) { Text("End session", maxLines = 1) }
+                        RowKind.Controlling -> FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            BackgroundOnly(background, reduceMotion) {
+                                OutlinedButton({ actions.showWindow(row.serial) }) { Text("Show window", maxLines = 1) }
+                            }
+                            Button({ actions.takeBack(row.serial, row.tool) }) { Text("Take back", maxLines = 1) }
+                            BackgroundOnly(background, reduceMotion) {
+                                OutlinedButton({ actions.endSession(row.serial) }) { Text("End session", maxLines = 1) }
+                            }
                         }
                     }
                 }

@@ -117,6 +117,9 @@ interface Notifier {
  * When control ends the "controlling" notice goes away, so its buttons never act on a later grant. When it ends
  * because the agent left or access turned off, [takeBack] also runs, so the window drops the agent as its chip's
  * Take back would (banner, watch list, the agent's recording).
+ *
+ * A background session ([inBackground]) has no window: its "controlling" notice says to take it back in Agents, and
+ * clicking its body opens Agents on that phone ([showAgents]).
  */
 class ControlNotices(
     private val enabled: () -> Boolean,
@@ -125,6 +128,10 @@ class ControlNotices(
     private val windowInFront: (serial: String) -> Boolean,
     private val showWindow: (serial: String) -> Unit,
     private val takeBack: (serial: String, tool: String) -> Unit,
+    /** True while [serial] runs as a background session (no mirror window). */
+    private val inBackground: (serial: String) -> Boolean = { false },
+    /** Opens Agents on [serial]'s phone: a background session's notice body does that, as it has no window. */
+    private val showAgents: (serial: String) -> Unit = {},
 ) : ControlEvents {
     /** The "controlling" notices still shown, by serial and tool. */
     private val shown = java.util.concurrent.ConcurrentHashMap<Pair<String, String>, () -> Unit>()
@@ -134,15 +141,17 @@ class ControlNotices(
         notifier.prepare()
         if (askedUser && windowInFront(serial)) return
         val agent = AgentLabels.label(tool)
+        val background = inBackground(serial)
         val dismiss = notifier.show(
             Notice(
                 title = controllingTitle(agent, deviceName(serial)),
-                message = CONTROLLING_MESSAGE,
+                message = if (background) BACKGROUND_CONTROLLING_MESSAGE else CONTROLLING_MESSAGE,
                 buttons = listOf(
                     NoticeButton(SHOW_WINDOW) { showWindow(serial) },
                     NoticeButton(TAKE_BACK) { takeBack(serial, tool) },
                 ),
-                onClick = { showWindow(serial) },
+                // A background session has no window to bring forward: its body opens Agents on that phone.
+                onClick = if (background) ({ showAgents(serial) }) else ({ showWindow(serial) }),
             ),
         )
         if (dismiss != null) shown.put(serial to tool, dismiss)?.invoke()
@@ -165,6 +174,7 @@ class ControlNotices(
         const val SHOW_WINDOW = "Show window"
         const val TAKE_BACK = "Take back"
         const val CONTROLLING_MESSAGE = "It can act on this phone until you take it back or close its window."
+        const val BACKGROUND_CONTROLLING_MESSAGE = "It can act on this phone until you take it back in Agents."
         const val ACCESS_OFF_MESSAGE = "Agent access was turned off in Settings › AI."
 
         fun controllingTitle(agent: String, device: String) = "$agent is controlling $device"

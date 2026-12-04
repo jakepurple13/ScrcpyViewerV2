@@ -8,31 +8,34 @@ import com.programmersbox.scrcpyviewer.actions.ActionStore
 import com.programmersbox.scrcpyviewer.actions.AgentConfigInstaller
 import com.programmersbox.scrcpyviewer.actions.AiSkillInstaller
 import com.programmersbox.scrcpyviewer.adb.AdbClient
-import com.programmersbox.scrcpyviewer.agent.AgentActivity
-import com.programmersbox.scrcpyviewer.agent.AgentServer
 import com.programmersbox.scrcpyviewer.agent.AgentAccess
-import com.programmersbox.scrcpyviewer.agent.AgentToolConfigs
-import com.programmersbox.scrcpyviewer.agent.AppAgentAccess
+import com.programmersbox.scrcpyviewer.agent.AgentActivity
+import com.programmersbox.scrcpyviewer.agent.AgentBoard
 import com.programmersbox.scrcpyviewer.agent.AgentCaptures
+import com.programmersbox.scrcpyviewer.agent.AgentServer
+import com.programmersbox.scrcpyviewer.agent.AgentToolConfigs
 import com.programmersbox.scrcpyviewer.agent.AgentTools
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl
+import com.programmersbox.scrcpyviewer.agent.AppAgentAccess
+import com.programmersbox.scrcpyviewer.agent.BackgroundSessions
+import com.programmersbox.scrcpyviewer.agent.ControlNotices
+import com.programmersbox.scrcpyviewer.agent.DeviceWindows
+import com.programmersbox.scrcpyviewer.agent.Notifier
+import com.programmersbox.scrcpyviewer.agent.NucleusNotifier
+import com.programmersbox.scrcpyviewer.agent.PermissionGate
+import com.programmersbox.scrcpyviewer.agent.followAgentPresence
+import com.programmersbox.scrcpyviewer.agent.plus
+import com.programmersbox.scrcpyviewer.agent.takeBackControl
 import com.programmersbox.scrcpyviewer.agent.tools.AdbAgentAdb
 import com.programmersbox.scrcpyviewer.agent.tools.DatabaseRootRegistry
 import com.programmersbox.scrcpyviewer.agent.tools.LogcatBufferRegistry
 import com.programmersbox.scrcpyviewer.agent.tools.MirrorAgentSessions
 import com.programmersbox.scrcpyviewer.agent.tools.MirrorControllerAgentMirror
-import com.programmersbox.scrcpyviewer.agent.tools.sessionKind
 import com.programmersbox.scrcpyviewer.agent.tools.PhoneDeps
+import com.programmersbox.scrcpyviewer.agent.tools.sessionKind
 import com.programmersbox.scrcpyviewer.agent.tools.sweepAgentDbCache
 import com.programmersbox.scrcpyviewer.agent.tools.sweepAgentPushCache
-import com.programmersbox.scrcpyviewer.agent.PermissionGate
-import com.programmersbox.scrcpyviewer.agent.BackgroundSessions
-import com.programmersbox.scrcpyviewer.agent.DeviceWindows
-import com.programmersbox.scrcpyviewer.agent.plus
-import com.programmersbox.scrcpyviewer.agent.ControlNotices
-import com.programmersbox.scrcpyviewer.agent.Notifier
-import com.programmersbox.scrcpyviewer.agent.NucleusNotifier
-import com.programmersbox.scrcpyviewer.agent.followAgentPresence
+import com.programmersbox.scrcpyviewer.agent.windowActivityFrom
 import com.programmersbox.scrcpyviewer.ui.devices.deviceTitle
 import com.programmersbox.scrcpyviewer.adb.DeviceTracker
 import com.programmersbox.scrcpyviewer.adb.DnsSdDiscovery
@@ -85,9 +88,6 @@ import com.programmersbox.scrcpyviewer.update.UpdateManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import com.programmersbox.scrcpyviewer.agent.AgentBoard
-import com.programmersbox.scrcpyviewer.agent.windowActivityFrom
-import com.programmersbox.scrcpyviewer.agent.plus
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
@@ -507,6 +507,8 @@ class AgentModule {
         mirrors: Lazy<MirrorController>,
         registry: CaptureRegistry,
         background: BackgroundSessions,
+        gate: Lazy<PermissionGate>,
+        mainWindow: MainWindowRequests,
     ): ControlNotices = ControlNotices(
         enabled = { settings.settings.value.agent.notifyControl },
         notifier = notifier,
@@ -514,10 +516,15 @@ class AgentModule {
         // An Allow on a background session's notification is the user's own action too.
         windowInFront = { serial -> windows.isFocused(serial) || background.allowedRecently(serial) },
         showWindow = { serial -> mirrors.value.showWindow(serial) },
-        // A background session ends; closing it saves the agent's recording.
+        // As Agents' Take back: a background session ends only with its last agent (saving the recording); a mirror
+        // window runs its chip's Take back. The gate needs these notices, so it is read when a button is pressed.
         takeBack = { serial, tool ->
-            if (background.window(serial) != null) background.end(serial) else registry.controller(serial)?.requestTakeBack(tool)
+            takeBackControl(serial, tool, gate.value, background) { s, t ->
+                registry.controller(s)?.let { it.requestTakeBack(t); true } ?: false
+            }
         },
+        inBackground = { serial -> serial in mirrors.value.background.value },
+        showAgents = { serial -> mainWindow.showAgents(serial) },
     )
 
     private fun deviceName(tracker: DeviceTracker, serial: String): String =

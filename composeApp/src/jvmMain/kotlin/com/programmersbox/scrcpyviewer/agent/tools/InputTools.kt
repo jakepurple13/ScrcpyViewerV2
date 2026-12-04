@@ -20,8 +20,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
-private const val VIEW_ONLY = "The mirror window isn't accepting input (it may be view-only)."
-private const val NO_FRAME = "The mirror window shows no picture yet. Try again in a moment."
+private const val VIEW_ONLY = "The phone's session isn't accepting input (it may be view-only)."
+private const val NO_FRAME = "The phone's session shows no picture yet. Try again in a moment."
 private const val MAX_TEXT = 2000
 private const val TEXT_CHUNK = 100
 private const val SWIPE_DEFAULT_MS = 300
@@ -59,14 +59,17 @@ private class Screen(device: IntSize, val frame: IntSize) {
     )
 }
 
-/** `tap`, `swipe`, `type_text` and `press_key`: input through the phone's mirror window, as the user's own. */
+/**
+ * `tap`, `swipe`, `type_text` and `press_key`: input through the phone's session (its mirror window or a background
+ * session), as the user's own.
+ */
 internal fun AgentToolsImpl.inputTools(reg: AgentToolsImpl.Registrar) {
     reg.tool(
         "tap",
-        "Taps the phone's screen through its mirror window. Pass exactly one of: x and y (device pixels, as ui_tree " +
-            "bounds and screenshot use), text (an element whose text or description is this, case-insensitive; an exact " +
-            "match wins over one that only contains it), or resource_id (an element's id, with or without its " +
-            "\"package:id/\" part). An element is tapped at its center, or at the center of the nearest clickable " +
+        "Taps the phone's screen through its session (mirror window or background). Pass exactly one of: x and y " +
+            "(device pixels, as ui_tree bounds and screenshot use), text (an element whose text or description is " +
+            "this, case-insensitive; an exact match wins over one that only contains it), or resource_id (an " +
+            "element's id, with or without its \"package:id/\" part). An element is tapped at its center, or at the center of the nearest clickable " +
             "element around it when it isn't clickable itself; the answer gives the bounds tapped. When several " +
             "elements match, nothing is tapped and they are listed with their bounds: tap by x and y instead.",
         schema(
@@ -125,8 +128,8 @@ internal fun AgentToolsImpl.inputTools(reg: AgentToolsImpl.Registrar) {
 
     reg.tool(
         "swipe",
-        "Swipes on the phone's screen through its mirror window, from x1, y1 to x2, y2 (device pixels, as ui_tree " +
-            "bounds use), over duration_ms. Swipe up (y2 smaller than y1) to scroll a list down.",
+        "Swipes on the phone's screen through its session (mirror window or background), from x1, y1 to x2, y2 " +
+            "(device pixels, as ui_tree bounds use), over duration_ms. Swipe up (y2 smaller than y1) to scroll a list down.",
         schema(
             AgentToolsImpl.SERIAL to serialProp,
             "x1" to int("Start, from the left, in device pixels."),
@@ -167,8 +170,8 @@ internal fun AgentToolsImpl.inputTools(reg: AgentToolsImpl.Registrar) {
 
     reg.tool(
         "type_text",
-        "Types text on the phone through its mirror window, into whatever has focus (tap a field first; the answer " +
-            "says when it couldn't confirm a text field had focus). At most " +
+        "Types text on the phone through its session (mirror window or background), into whatever has focus (tap " +
+            "a field first; the answer says when it couldn't confirm a text field had focus). At most " +
             "$MAX_TEXT characters. Characters the phone's keyboard can't inject as text (some emoji and other " +
             "scripts, depending on the phone) may be dropped: check with ui_tree. Use press_key for enter or delete.",
         schema(AgentToolsImpl.SERIAL to serialProp, "text" to str("The text to type.")),
@@ -192,7 +195,7 @@ internal fun AgentToolsImpl.inputTools(reg: AgentToolsImpl.Registrar) {
                     typed == 0 -> notTaken(serial)
                     !phone.mirror.isOpen(serial) -> partly(PermissionGate.closed(serial))
                     else -> Reply.Error(
-                        "Typed $typed of ${text.length} characters before the mirror window stopped accepting input.",
+                        "Typed $typed of ${text.length} characters before the phone's session stopped accepting input.",
                         "$serial · $typed of ${text.length} chars",
                     )
                 }
@@ -205,7 +208,7 @@ internal fun AgentToolsImpl.inputTools(reg: AgentToolsImpl.Registrar) {
 
     reg.tool(
         "press_key",
-        "Presses a key on the phone through its mirror window: ${KEY_NAMES.keys.joinToString()}.",
+        "Presses a key on the phone through its session (mirror window or background): ${KEY_NAMES.keys.joinToString()}.",
         schema(AgentToolsImpl.SERIAL to serialProp, "key" to str("The key to press.", KEY_NAMES.keys.toList())),
         readOnly = false, switch = AgentSwitch.Input,
     ) {

@@ -4,6 +4,9 @@ import androidx.compose.ui.unit.IntSize
 import com.programmersbox.scrcpyviewer.adb.Device
 import com.programmersbox.scrcpyviewer.adb.DeviceState
 import com.programmersbox.scrcpyviewer.agent.AgentHarness
+import com.programmersbox.scrcpyviewer.agent.AgentSettings
+import com.programmersbox.scrcpyviewer.agent.AgentSwitch
+import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl
 import com.programmersbox.scrcpyviewer.agent.BackgroundSessions
 import com.programmersbox.scrcpyviewer.agent.ChangeMode
 import com.programmersbox.scrcpyviewer.agent.Notice
@@ -13,6 +16,7 @@ import com.programmersbox.scrcpyviewer.agent.call
 import com.programmersbox.scrcpyviewer.agent.error
 import com.programmersbox.scrcpyviewer.agent.ok
 import com.programmersbox.scrcpyviewer.agent.text
+import com.programmersbox.scrcpyviewer.agent.withSwitch
 import com.programmersbox.scrcpyviewer.options.OptionValues
 import com.programmersbox.scrcpyviewer.scrcpy.ConnectionStarter
 import com.programmersbox.scrcpyviewer.scrcpy.ControlMessage
@@ -102,7 +106,12 @@ class SessionToolsTest {
      * A client for [name] on a server whose gate sees the mirror windows and the background sessions. With [held] the
      * background sessions' own list never updates: the gate must still find a session right after it opens.
      */
-    private suspend fun client(mode: ChangeMode = ChangeMode.Ask, held: Boolean = false, name: String = "claude-code"): Client {
+    private suspend fun client(
+        mode: ChangeMode = ChangeMode.Ask,
+        held: Boolean = false,
+        name: String = "claude-code",
+        configure: (AgentSettings) -> AgentSettings = { it },
+    ): Client {
         val sessionScope = if (held) CoroutineScope(SupervisorJob() + Held) else scope
         val background = BackgroundSessions(mirrors, { "Galaxy A15" }, notifier, {}, sessionScope)
         val adb = FakeAgentAdb("wm size" to "Physical size: 1080x2340\n")
@@ -111,7 +120,7 @@ class SessionToolsTest {
             sessions = Counting(MirrorAgentSessions(lazyOf(mirrors), background) { "Galaxy A15" }),
             background = background,
         ).also { harness = it }
-        h.settings = h.settings.copy(changeMode = mode)
+        h.settings = configure(h.settings.copy(changeMode = mode))
         return h.connect(h.start(), name)
     }
 
@@ -148,6 +157,45 @@ class SessionToolsTest {
         assertTrue("didn't allow" in started.await().error())
         eventually { "serial" !in mirrors.open.value }
         assertTrue(mirrors.background.value.isEmpty())
+    }
+
+    @Test
+    fun showWindowDuringTheQuestionSaysAWindowOpened(): Unit = runBlocking {
+        val c = client()
+        val started = scope.async { c.call("start_session", "serial" to "serial", "window" to false) }
+        eventually { notifier.notices.size == 1 }
+        mirrors.showWindow("serial")
+        notifier.press("Allow")
+        assertEquals("Opened a mirror window on Galaxy A15.", started.await().ok().text)
+        assertTrue("serial" in mirrors.open.value, "the session goes on in its window")
+        assertTrue(mirrors.background.value.isEmpty())
+    }
+
+    @Test
+    fun aCallCancelledDuringTheQuestionEndsTheSessionItOpened(): Unit = runBlocking {
+        val c = client()
+        val started = scope.async { runCatching { c.call("start_session", "serial" to "serial", "window" to false) } }
+        eventually { notifier.notices.size == 1 }
+        assertTrue("serial" in mirrors.background.value)
+        // The agent goes away mid-question: its call is cancelled.
+        harness!!.transports.getValue(c).terminateSession()
+        c.close()
+        eventually { "serial" !in mirrors.open.value }
+        assertTrue(mirrors.background.value.isEmpty())
+        withTimeout(10_000) { started.await() }
+    }
+
+    @Test
+    fun startSessionWithTheSwitchOffIsRefused(): Unit = runBlocking {
+        val c = client { it.withSwitch(AgentSwitch.Sessions, false) }
+        assertEquals(
+            AgentToolsImpl.switchOff(AgentSwitch.Sessions),
+            c.call("start_session", "serial" to "serial", "window" to false).error(),
+        )
+        assertEquals(AgentToolsImpl.switchOff(AgentSwitch.Sessions), c.call("start_session", "serial" to "serial", "window" to true).error())
+        assertTrue(opens.isEmpty(), "nothing started")
+        assertTrue(notifier.notices.isEmpty(), "nothing asked")
+        assertTrue("serial" !in mirrors.open.value)
     }
 
     @Test

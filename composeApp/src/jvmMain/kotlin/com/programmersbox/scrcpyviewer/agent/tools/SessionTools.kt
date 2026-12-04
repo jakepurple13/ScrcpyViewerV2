@@ -120,6 +120,11 @@ internal fun AgentToolsImpl.sessionTools(reg: AgentToolsImpl.Registrar) {
                 }
             }
         }
+        // The user pressed Show window while the question was open: the session goes on in its window.
+        if (sessions.kind(serial) == SessionKind.Window) {
+            sessionOwners.remove(serial)
+            return@tool Reply.Ok("Opened a mirror window on $name.", "$serial · window")
+        }
         Reply.Ok("Running in the background on $name.", "$serial · background")
     }
 

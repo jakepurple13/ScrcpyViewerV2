@@ -156,7 +156,8 @@ class ControlNoticesTest {
         assertTrue(!gate.granted("a", "codex"))
     }
 
-    private class Rig(var enabled: Boolean = true, var front: Boolean = false) {
+    private class Rig(var enabled: Boolean = true, var front: Boolean = false, var background: Boolean = false) {
+        val agentsShown = mutableListOf<String>()
         val shown = mutableListOf<Notice>()
         val dismissed = mutableListOf<String>()
         var prepares = 0
@@ -178,7 +179,24 @@ class ControlNoticesTest {
             windowInFront = { front },
             showWindow = { focused += it },
             takeBack = { s, t -> takenBack += s to t },
+            inBackground = { background },
+            showAgents = { agentsShown += it },
         )
+    }
+
+    @Test
+    fun aBackgroundSessionsControllingNoticeOpensAgents() {
+        val rig = Rig(background = true)
+        rig.notices.started("a", "claude-code", askedUser = false)
+        val n = rig.shown.single()
+        assertEquals("Claude Code is controlling Galaxy A15", n.title)
+        assertEquals("It can act on this phone until you take it back in Agents.", n.message)
+        assertEquals(ControlNotices.BACKGROUND_CONTROLLING_MESSAGE, n.message)
+        n.onClick()
+        assertEquals(listOf("a"), rig.agentsShown, "the body opens Agents on that phone")
+        assertTrue(rig.focused.isEmpty(), "clicking the body makes no window")
+        n.buttons.single { it.label == "Show window" }.onClick()
+        assertEquals(listOf("a"), rig.focused, "Show window still gives it a window")
     }
 
     @Test

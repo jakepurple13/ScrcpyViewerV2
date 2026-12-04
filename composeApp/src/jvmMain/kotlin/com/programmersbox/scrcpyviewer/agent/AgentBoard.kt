@@ -18,12 +18,27 @@ import kotlinx.coroutines.flow.update
 /** Where a controlled phone runs: in a mirror window, or as a background session with none. */
 enum class RunMode { Window, Background }
 
-/** One agent controlling one phone right now. */
+/** What a row of the Agents screen's "Controlling a phone" stands for. */
+enum class RowKind {
+    /** An agent controls the phone. */
+    Controlling,
+
+    /** A background session's question waits for the user: the row answers it. */
+    Asking,
+
+    /** A background session no agent controls any more (control ended some other way): show it or end it. */
+    NoAgent,
+}
+
+/** One agent controlling one phone right now; or, by [kind], one asking to, or a background session with none. */
 data class ControlRow(
     val serial: String,
     /** The phone's name. */
     val phone: String,
-    /** The `clientInfo.name` the gate keys by. */
+    /**
+     * The `clientInfo.name` the gate keys by. An [RowKind.Asking] row holds the asking agent's label (what its
+     * question knows); a [RowKind.NoAgent] row holds "".
+     */
     val tool: String,
     /** [tool] as a person reads it ("Claude Code"). */
     val agent: String,
@@ -32,6 +47,8 @@ data class ControlRow(
     val lastAction: String?,
     /** When (epoch millis) the agent's screen recording began, or null when it isn't recording. */
     val recordingSince: Long?,
+    /** Control, a waiting question, or a background session with no agent. */
+    val kind: RowKind = RowKind.Controlling,
 )
 
 /** What the Agents screen shows. */
@@ -42,7 +59,14 @@ data class BoardState(
     val connected: List<AgentSession> = emptyList(),
     /** Serials of background sessions with a question waiting on the user. */
     val asking: Set<String> = emptySet(),
-)
+    /** One [RowKind.Asking] row per question a background session waits on, oldest first per phone. */
+    val waiting: List<ControlRow> = emptyList(),
+    /** One [RowKind.NoAgent] row per background session no agent controls or asks about. */
+    val idle: List<ControlRow> = emptyList(),
+) {
+    /** The rows of "Controlling a phone": questions first, then control, then sessions with no agent. */
+    val rows: List<ControlRow> get() = waiting + controlling + idle
+}
 
 /**
  * What every agent controls right now. It hears [ControlEvents] from the permission gate (a start adds a row, an end
@@ -101,20 +125,42 @@ class AgentBoard(
             }
         }
 
+    /** Each background session's activity, by serial. */
     @OptIn(ExperimentalCoroutinesApi::class)
-    private val asking: Flow<Set<String>> = background.flatMapLatest { bg ->
+    private val backgroundActivity: Flow<Map<String, SessionActivity>> = background.flatMapLatest { bg ->
         if (bg.isEmpty()) {
-            flowOf(emptySet())
+            flowOf(emptyMap())
         } else {
-            combine(bg.map { (serial, session) -> session.activity.map { serial to it.asking } }) { pairs ->
-                pairs.filter { it.second }.mapTo(LinkedHashSet()) { it.first }
-            }
+            combine(bg.map { (serial, session) -> session.activity.map { serial to it } }) { pairs -> pairs.toMap() }
         }
     }
 
-    val state: StateFlow<BoardState> = combine(rows, sessions, asking) { controlling, connected, asking ->
-        BoardState(controlling, connected.sortedByDescending { it.connectedAt }, asking)
+    val state: StateFlow<BoardState> = combine(rows, sessions, backgroundActivity) { controlling, connected, bg ->
+        val controlled = controlling.mapTo(HashSet()) { it.serial }
+        val waiting = bg.flatMap { (serial, act) ->
+            act.askingAgents.distinct().map { agent ->
+                ControlRow(serial, deviceName(serial), agent, agent, RunMode.Background, null, null, RowKind.Asking)
+            }
+        }
+        val idle = bg.filter { (serial, act) -> serial !in controlled && !act.asking }.map { (serial, act) ->
+            ControlRow(
+                serial, deviceName(serial), tool = "", agent = NO_AGENT, mode = RunMode.Background, lastAction = null,
+                recordingSince = act.recording?.startedAtMillis, kind = RowKind.NoAgent,
+            )
+        }
+        BoardState(
+            controlling,
+            connected.sortedByDescending { it.connectedAt },
+            asking = bg.filterValues { it.asking }.keys,
+            waiting = waiting,
+            idle = idle,
+        )
     }.stateIn(scope, SharingStarted.Eagerly, BoardState())
+
+    companion object {
+        /** An idle background session's agent. */
+        const val NO_AGENT = "No agent"
+    }
 }
 
 /**

@@ -43,6 +43,7 @@ import com.programmersbox.scrcpyviewer.agent.AgentBoard
 import com.programmersbox.scrcpyviewer.agent.BackgroundSessions
 import com.programmersbox.scrcpyviewer.agent.BoardState
 import com.programmersbox.scrcpyviewer.agent.PermissionGate
+import com.programmersbox.scrcpyviewer.agent.takeBackControl
 import com.programmersbox.scrcpyviewer.ui.agents.AgentsActions
 import com.programmersbox.scrcpyviewer.ui.agents.AgentsScreen
 import com.programmersbox.scrcpyviewer.ui.agents.AgentsSelection
@@ -459,17 +460,15 @@ fun App(
     val agentsActions = remember(mirrorController, permissionGate, backgroundSessions, captureRegistry) {
         AgentsActions(
             showWindow = mirrorController::showWindow,
+            // A background session ends with its last agent (saving its recording); a mirror window runs its chip's
+            // Take back (it also stops that agent's recording). A "controlling" notice's Take back does the same.
             takeBack = { serial, tool ->
-                if (serial in mirrorController.background.value) {
-                    // A background session: the agent loses control and the session ends, saving its recording.
-                    permissionGate.takeBack(serial, tool)
-                    backgroundSessions.end(serial)
-                } else {
-                    // A mirror window runs its chip's Take back (it also stops that agent's recording).
-                    captureRegistry.controller(serial)?.requestTakeBack(tool) ?: permissionGate.takeBack(serial, tool)
+                takeBackControl(serial, tool, permissionGate, backgroundSessions) { s, t ->
+                    captureRegistry.controller(s)?.let { it.requestTakeBack(t); true } ?: false
                 }
             },
             endSession = backgroundSessions::end,
+            answer = { serial, agent, allowed -> backgroundSessions.answer(serial, allowed, agent) },
         )
     }
     // Bug reports: jobs from any entry point, the open windows and Recent, and the dialog for one started here.

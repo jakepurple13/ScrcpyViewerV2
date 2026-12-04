@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.agent.AgentSession
 import com.programmersbox.scrcpyviewer.agent.BoardState
 import com.programmersbox.scrcpyviewer.agent.ControlRow
+import com.programmersbox.scrcpyviewer.agent.RowKind
 import com.programmersbox.scrcpyviewer.agent.RunMode
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
 import com.programmersbox.scrcpyviewer.ui.common.ListDetailPanes
@@ -65,6 +66,15 @@ class AgentsScreenTest {
         showWindow = { calls += "show $it" },
         takeBack = { serial, tool -> calls += "take $serial $tool" },
         endSession = { calls += "end $it" },
+        answer = { serial, agent, allowed -> calls += "answer $serial $agent $allowed" },
+    )
+    private val asking = ControlRow(
+        serial = "R5CX12GDWPZ", phone = "Galaxy A15", tool = "Claude Code", agent = "Claude Code",
+        mode = RunMode.Background, lastAction = null, recordingSince = null, kind = RowKind.Asking,
+    )
+    private val idle = ControlRow(
+        serial = "R5CX12GDWPZ", phone = "Galaxy A15", tool = "", agent = "No agent",
+        mode = RunMode.Background, lastAction = null, recordingSince = null, kind = RowKind.NoAgent,
     )
 
     private fun scene(screenWidth: Int, windowWidth: Int, start: BoardState, block: SceneDriver.() -> Unit) = onEdt {
@@ -195,5 +205,55 @@ class AgentsScreenTest {
         state = BoardState(listOf(window))
         frames(120)
         assertTrue(!panes.pushed, "back on the list")
+    }
+
+    @Test
+    fun aWaitingRowAnswersInTheApp() = scene(1000, 1100, BoardState(listOf(window), waiting = listOf(asking), asking = setOf("R5CX12GDWPZ"))) {
+        val t = texts()
+        assertTrue("Galaxy A15" in t && "Waiting for you" in t, "the waiting row in $t")
+        assertTrue("Don't allow" in t && "Allow" in t, "both answers in $t")
+        click("Allow")
+        assertEquals(listOf("answer R5CX12GDWPZ Claude Code true"), calls)
+        click("Don't allow")
+        assertEquals("answer R5CX12GDWPZ Claude Code false", calls.last())
+    }
+
+    @Test
+    fun aWaitingRowShowsAtTheNarrowestWidth() = scene(299, 360, BoardState(waiting = listOf(asking), asking = setOf("R5CX12GDWPZ"))) {
+        val t = texts()
+        assertTrue("Waiting for you" in t && "Allow" in t && "Don't allow" in t, "answerable from the list in $t")
+        click("Allow")
+        assertEquals(listOf("answer R5CX12GDWPZ Claude Code true"), calls)
+    }
+
+    @Test
+    fun aNoticeClickOpensTheWaitingRow() = scene(299, 360, BoardState(listOf(window), waiting = listOf(asking), asking = setOf("R5CX12GDWPZ"))) {
+        selection.show("R5CX12GDWPZ")
+        frames(120)
+        assertTrue(panes.pushed, "the waiting phone opened")
+        assertTrue(described("Back to list").isNotEmpty())
+        assertTrue("Allow" in texts() && "Don't allow" in texts(), "its detail answers too: ${texts()}")
+    }
+
+    @Test
+    fun theOpenPhoneStaysOpenWhenItsQuestionBecomesControl() = scene(299, 360, BoardState(waiting = listOf(asking), asking = setOf("R5CX12GDWPZ"))) {
+        click("Galaxy A15")
+        assertTrue(panes.pushed)
+        state = BoardState(listOf(background))
+        frames(120)
+        assertTrue(panes.pushed, "the same phone's new row stays open")
+        assertTrue("Take back" in texts(), "now its control detail: ${texts()}")
+    }
+
+    @Test
+    fun aSessionWithNoAgentOffersShowWindowAndEndSession() = scene(1000, 1100, BoardState(idle = listOf(idle))) {
+        val t = texts()
+        assertTrue("No agent" in t && "Background" in t, "the idle row in $t")
+        assertTrue("Show window" in t && "End session" in t, "its detail in $t")
+        assertTrue("Take back" !in t, "no agent to take back: $t")
+        click("End session")
+        assertEquals(listOf("end R5CX12GDWPZ"), calls)
+        click("Show window")
+        assertEquals("show R5CX12GDWPZ", calls.last())
     }
 }

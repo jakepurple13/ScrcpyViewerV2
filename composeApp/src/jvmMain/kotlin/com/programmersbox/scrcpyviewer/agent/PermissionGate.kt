@@ -287,6 +287,9 @@ class PermissionGate(
         end(Key(serial, tool), ControlEnd.TakenBack)
     }
 
+    /** The tools controlling [serial] now (from their first allowed change until their control ends). */
+    fun controllers(serial: String): List<String> = controlling.filter { it.serial == serial }.map { it.tool }
+
     /** No session of [tool] is connected any more: its grants on every phone end (a new session asks again). */
     fun toolLeft(tool: String) {
         releases.incrementAndGet()
@@ -306,9 +309,13 @@ class PermissionGate(
         windows.onOpened(::onWindowOpened)
     }
 
-    /** A window opened: grants carried to it from the session it continues (Show window) show in its chip. */
+    /**
+     * A window opened: what agents did in the session it continues (Show window) shows in its chip, the grants carried
+     * to it with their last actions and recording.
+     */
     private suspend fun onWindowOpened(w: DeviceWindow) {
         grants.keys.filter { it.serial == w.serial && holds(it, w) }.forEach { w.noteAgentGranted(it.tool) }
+        windows.handOver(w)
     }
 
     /** [serial]'s mirror window closed: every grant and refusal on it ends, and its idle locks go. */
@@ -370,6 +377,8 @@ class PermissionGate(
         fun noSession(serial: String) =
             "No session on $serial. Ask the user whether to run it in the background or open a window, then call start_session."
 
-        fun closed(serial: String) = "The mirror window for $serial closed."
+        /** The phone's session (its mirror window or its background session) ended under a call. */
+        fun closed(serial: String) =
+            "The session on $serial ended (its mirror window closed or its background session ended)."
     }
 }

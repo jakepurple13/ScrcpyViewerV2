@@ -109,6 +109,45 @@ class AgentBoardTest {
     }
 
     @Test
+    fun aQuestionShowsAWaitingRowWithItsAgent() = runTest(UnconfinedTestDispatcher()) {
+        val a = session("a")
+        background.value = mapOf("a" to a)
+        val board = board(backgroundScope)
+        val question = launch { a.askAgentChange("Claude Code", "tap", null) }
+        assertEquals(
+            listOf(ControlRow("a", "Phone a", "Claude Code", "Claude Code", RunMode.Background, null, null, RowKind.Asking)),
+            board.state.value.waiting,
+        )
+        assertEquals(emptyList(), board.state.value.idle, "a phone that is asking is not idle")
+        assertEquals(emptyList(), board.state.value.controlling)
+        a.ended()
+        question.join()
+        assertEquals(emptyList(), board.state.value.waiting)
+    }
+
+    @Test
+    fun aBackgroundSessionNoAgentControlsIsAnIdleRow() = runTest(UnconfinedTestDispatcher()) {
+        val a = session("a")
+        background.value = mapOf("a" to a)
+        val board = board(backgroundScope)
+        assertEquals(
+            listOf(ControlRow("a", "Phone a", "", "No agent", RunMode.Background, null, null, RowKind.NoAgent)),
+            board.state.value.idle,
+        )
+        board.started("a", "claude-code", false)
+        assertEquals(emptyList(), board.state.value.idle)
+        assertEquals(listOf("a"), board.state.value.controlling.map { it.serial })
+        board.ended("a", "claude-code", ControlEnd.ModeChanged)
+        assertEquals(listOf("a"), board.state.value.idle.map { it.serial }, "control ended but the session runs on")
+        // A window's phone with no agent is the user's: no row.
+        board.started("w", "codex", false)
+        board.ended("w", "codex", ControlEnd.TakenBack)
+        assertEquals(listOf("a"), board.state.value.idle.map { it.serial })
+        background.value = emptyMap()
+        assertEquals(emptyList(), board.state.value.idle)
+    }
+
+    @Test
     fun aWindowThatRegistersAfterTheStartFillsTheRow() = runTest(UnconfinedTestDispatcher()) {
         val controllers = MutableStateFlow<Map<String, MutableStateFlow<SessionActivity>>>(emptyMap())
         val board = board(backgroundScope, windowActivityFrom(controllers) { it })

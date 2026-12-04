@@ -50,6 +50,12 @@ interface DeviceWindows {
 
     /** Calls [listener] with each window that opens from now on. */
     fun onOpened(listener: suspend (DeviceWindow) -> Unit) = Unit
+
+    /**
+     * [w] opened for a phone whose session ran here before (Show window on a background session): it gets what agents
+     * did there (their recording and last actions), so its agent chip goes on where the session left off.
+     */
+    suspend fun handOver(w: DeviceWindow) = Unit
 }
 
 /** These windows and [other]'s: a serial's window is this one's when it has one, else [other]'s. */
@@ -66,6 +72,11 @@ operator fun DeviceWindows.plus(other: DeviceWindows): DeviceWindows {
         override fun onOpened(listener: suspend (DeviceWindow) -> Unit) {
             first.onOpened(listener)
             other.onOpened(listener)
+        }
+
+        override suspend fun handOver(w: DeviceWindow) {
+            first.handOver(w)
+            other.handOver(w)
         }
     }
 }

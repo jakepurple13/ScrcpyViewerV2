@@ -489,6 +489,74 @@ class NarrowWidthsTest {
         }
     }
 
+    private fun agentsScene(window: Int, board: com.programmersbox.scrcpyviewer.agent.BoardState) =
+        SceneDriver(ImageComposeScene(window, 800, Density(1f)) {
+            ScrcpyViewerTheme(ThemeMode.Light) {
+                CompositionLocalProvider(LocalReduceMotion provides true) {
+                    Surface {
+                        Box(Modifier.width((window - RAIL).dp).fillMaxHeight()) {
+                            com.programmersbox.scrcpyviewer.ui.agents.AgentsScreen(
+                                board, frames = { null },
+                                actions = com.programmersbox.scrcpyviewer.ui.agents.AgentsActions({}, { _, _ -> }, {}),
+                                panes = rememberListDetailPanes(),
+                                now = { MATRIX_TIME + 42_000 },
+                            )
+                        }
+                    }
+                }
+            }
+        })
+
+    @Test
+    fun `Agents - Allow on a waiting phone at every window width`() {
+        val board = com.programmersbox.scrcpyviewer.agent.BoardState(
+            waiting = listOf(
+                com.programmersbox.scrcpyviewer.agent.ControlRow(
+                    "R5CX12GDWPZ", "Galaxy A15", "Claude Code", "Claude Code",
+                    com.programmersbox.scrcpyviewer.agent.RunMode.Background, null, null,
+                    com.programmersbox.scrcpyviewer.agent.RowKind.Asking,
+                ),
+            ),
+            controlling = agentsBoard.controlling.drop(1),
+            asking = setOf("R5CX12GDWPZ"),
+        )
+        for (window in windows) onEdt {
+            val content = window - RAIL
+            val d = agentsScene(window, board)
+            try {
+                d.frames(150)
+                // The list answers at every width; no click needed.
+                check(d, "Allow", content, "Agents waiting at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
+    @Test
+    fun `Agents - End session on a phone with no agent at every window width`() {
+        val board = com.programmersbox.scrcpyviewer.agent.BoardState(
+            idle = listOf(
+                com.programmersbox.scrcpyviewer.agent.ControlRow(
+                    "R5CX12GDWPZ", "Galaxy A15", "", "No agent",
+                    com.programmersbox.scrcpyviewer.agent.RunMode.Background, null, null,
+                    com.programmersbox.scrcpyviewer.agent.RowKind.NoAgent,
+                ),
+            ),
+        )
+        for (window in windows) onEdt {
+            val content = window - RAIL
+            val d = agentsScene(window, board)
+            try {
+                d.frames(150)
+                if (window < 840) d.clickText("Galaxy A15", content)
+                check(d, "End session", content, "Agents no agent at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
     // Settings: the sidebar is always there, so Appearance's Theme control shows beside it at every width.
 
     @Test
