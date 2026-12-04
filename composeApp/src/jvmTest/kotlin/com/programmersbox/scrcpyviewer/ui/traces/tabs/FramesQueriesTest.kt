@@ -2,6 +2,8 @@ package com.programmersbox.scrcpyviewer.ui.traces.tabs
 
 import com.programmersbox.scrcpyviewer.bugreport.trace.QueryException
 import com.programmersbox.scrcpyviewer.bugreport.trace.QueryRows
+import com.programmersbox.scrcpyviewer.bugreport.trace.StandOutKind
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceFacts
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceQueries
 import kotlinx.coroutines.runBlocking
 import java.sql.Connection
@@ -160,6 +162,24 @@ class FramesQueriesTest {
         assertEquals(5 * MS, f.p50Ns)
         assertTrue(f.jankyRows.isEmpty())
         assertEquals(0, jankyFrameCount(db(frames)::query))
+    }
+
+    /**
+     * The Overview's janky-frames card and the Frames tab count the same frames: an unfinished 'Unknown' frame at the
+     * trace's end (dur -1) is in neither, and the card's worst frame is a finished one.
+     */
+    @Test
+    fun overviewAndFramesAgree() = runBlocking {
+        val frames = (1..20).map { i -> FakeFrame(i * 10 * MS, i * MS, if (i % 5 == 0) "App Deadline Missed" else "None") } +
+            FakeFrame(900 * MS, -1, "Unknown") + FakeFrame(950 * MS, -1, "Unknown")
+        val db = db(frames)
+        val f = framesFacts(db::query)!!
+        assertEquals(20, f.count)
+        assertEquals(4, f.janky)
+        assertEquals(4, jankyFrameCount(db::query))
+        val card = TraceFacts(db::query).standOuts().single { it.kind == StandOutKind.JankyFrames }
+        assertEquals("${f.janky} of ${f.count}", card.value)
+        assertEquals(200 * MS, card.atNs, "the worst finished janky frame")
     }
 
     @Test

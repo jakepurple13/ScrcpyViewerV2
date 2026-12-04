@@ -109,7 +109,9 @@ class TraceFactsTest {
 
     @Test
     fun jankyFramesCountAndWorst() = runBlocking {
+        val frameQueries = mutableListOf<String>()
         val fake = Fake { q ->
+            if ("actual_frame_timeline_slice" in q) frameQueries += q
             when {
                 "FROM trace_bounds" in q -> rows(listOf(1_000_000_000L))
                 "count(*)" in q -> rows(listOf(612L, 14L))
@@ -122,6 +124,8 @@ class TraceFactsTest {
         assertEquals("14 of 612", jank.value)
         assertEquals("worst 48.2 ms at 4.210 s", jank.detail)
         assertEquals(5_210_000_000L, jank.atNs)
+        // Finished frames only, as the Frames tab counts them.
+        assertEquals(listOf(FrameCountSql, "SELECT ts, dur FROM $FinishedFrames AND $JankyFrameWhere ORDER BY dur DESC LIMIT 1"), frameQueries)
     }
 
     @Test

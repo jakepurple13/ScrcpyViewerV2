@@ -1,5 +1,8 @@
 package com.programmersbox.scrcpyviewer.ui.traces.tabs
 
+import com.programmersbox.scrcpyviewer.bugreport.trace.FinishedFrames
+import com.programmersbox.scrcpyviewer.bugreport.trace.FrameCountSql
+import com.programmersbox.scrcpyviewer.bugreport.trace.JankyFrameWhere
 import com.programmersbox.scrcpyviewer.bugreport.trace.QueryException
 import com.programmersbox.scrcpyviewer.bugreport.trace.QueryRows
 import com.programmersbox.scrcpyviewer.bugreport.trace.long
@@ -35,15 +38,12 @@ const val DefaultFrameBudgetNs = 16_666_667L
 /** The histogram's bars. */
 internal const val FrameHistogramBars = 24
 
-/** A frame the frame timeline marked janky. */
-private const val JankyWhere = "jank_type IS NOT NULL AND jank_type != 'None'"
-
-/** The frames counted: finished ones (an unfinished frame has a dur of -1). */
-private const val Frames = "actual_frame_timeline_slice WHERE dur >= 0"
+/** The frames counted, as the Overview counts them (FrameCounts.kt). */
+private const val Frames = FinishedFrames
 
 /** Finished frames and how many of them are janky; null when the trace has none (or no frame timeline). */
 private suspend fun frameCounts(q: suspend (String) -> QueryRows): Pair<Int, Int>? {
-    val row = rows(q, "SELECT count(*), sum(CASE WHEN $JankyWhere THEN 1 ELSE 0 END) FROM $Frames").firstOrNull() ?: return null
+    val row = rows(q, FrameCountSql).firstOrNull() ?: return null
     val count = (row.long(0) ?: 0L).toInt()
     return if (count == 0) null else count to (row.long(1) ?: 0L).toInt()
 }
@@ -84,7 +84,7 @@ suspend fun framesFacts(q: suspend (String) -> QueryRows): FramesFacts? {
 
     val jankyRows = if (janky == 0) emptyList() else rows(
         q,
-        "SELECT ts, dur, jank_type, layer_name, name FROM $Frames AND $JankyWhere " +
+        "SELECT ts, dur, jank_type, layer_name, name FROM $Frames AND $JankyFrameWhere " +
             "ORDER BY ts LIMIT $JankyFramesLimit",
     ).mapNotNull { r ->
         val ts = r.long(0) ?: return@mapNotNull null

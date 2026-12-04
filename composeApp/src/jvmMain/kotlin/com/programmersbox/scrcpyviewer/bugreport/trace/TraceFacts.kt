@@ -94,14 +94,13 @@ class TraceFacts(private val query: suspend (String) -> QueryRows) {
     }
 
     private suspend fun jankyFrames(start: Long): StandOut? {
-        val counts = rowsOrEmpty(
-            "SELECT count(*), sum(CASE WHEN jank_type IS NOT NULL AND jank_type != 'None' THEN 1 ELSE 0 END) FROM actual_frame_timeline_slice",
-        ).firstOrNull() ?: return null
+        // Finished frames only, as the Frames tab counts them (FrameCounts.kt).
+        val counts = rowsOrEmpty(FrameCountSql).firstOrNull() ?: return null
         val total = counts.long(0) ?: 0L
         if (total == 0L) return null
         val janky = counts.long(1) ?: 0L
         val worst = if (janky == 0L) null else rowsOrEmpty(
-            "SELECT ts, dur FROM actual_frame_timeline_slice WHERE jank_type IS NOT NULL AND jank_type != 'None' ORDER BY dur DESC LIMIT 1",
+            "SELECT ts, dur FROM $FinishedFrames AND $JankyFrameWhere ORDER BY dur DESC LIMIT 1",
         ).firstOrNull()
         val at = worst?.long(0)
         val detail = if (worst == null || at == null) "no janky frames" else "worst ${formatMillis(worst.long(1) ?: 0L)} at ${formatSeconds(at - start)}"
