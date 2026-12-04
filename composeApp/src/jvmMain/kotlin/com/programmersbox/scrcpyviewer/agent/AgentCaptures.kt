@@ -120,6 +120,7 @@ class AgentCaptures(
                 companion = st?.let { companionName(it.companion) },
                 tunnelAvailable = st?.tunnelAvailable,
                 capabilities = capabilities,
+                sessionMode = on.sessionMode.wire,
             )
         }
     }

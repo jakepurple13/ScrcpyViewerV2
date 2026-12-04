@@ -16,6 +16,7 @@ import com.programmersbox.scrcpyviewer.agent.AgentConfigStatus
 import com.programmersbox.scrcpyviewer.agent.AgentGroup
 import com.programmersbox.scrcpyviewer.agent.AgentSwitch
 import com.programmersbox.scrcpyviewer.agent.ChangeMode
+import com.programmersbox.scrcpyviewer.agent.SessionMode
 import com.programmersbox.scrcpyviewer.agent.withGroup
 import com.programmersbox.scrcpyviewer.agent.withSwitch
 import com.programmersbox.scrcpyviewer.agent.AgentSession
@@ -291,6 +292,8 @@ class SettingsViewModel(
     fun setAgentGroup(g: AgentGroup, on: Boolean) = agentChange { it.withGroup(g, on) }
 
     fun setAgentChangeMode(m: ChangeMode) = agentChange { it.copy(changeMode = m) }
+
+    fun setAgentSessionMode(m: SessionMode) = agentChange { it.copy(sessionMode = m) }
 
     fun setAgentNotifyControl(value: Boolean) = agentChange { it.copy(notifyControl = value) }
 

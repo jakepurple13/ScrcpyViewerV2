@@ -62,6 +62,12 @@ enum class AgentSwitch(
 /** Whether changes ask the user first or go through. */
 enum class ChangeMode { Ask, Allow }
 
+/**
+ * Where `start_session` runs a phone: [Ask] has the agent ask the user in its chat; [Window] and [Background] decide
+ * for it, whatever it passes. [wire] is what list_devices says.
+ */
+enum class SessionMode(val wire: String) { Ask("ask"), Window("window"), Background("background") }
+
 fun AgentSettings.isOn(s: AgentSwitch): Boolean = switches[s.id] ?: s.default
 
 fun AgentSettings.withSwitch(s: AgentSwitch, on: Boolean): AgentSettings = copy(switches = switches + (s.id to on))

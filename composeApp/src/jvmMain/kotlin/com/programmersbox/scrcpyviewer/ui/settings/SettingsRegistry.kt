@@ -82,6 +82,7 @@ class SettingsActions(
     val onResetInstallId: () -> Unit = {},
     val onAgentEnabled: (Boolean) -> Unit = {},
     val onAgentChangeMode: (com.programmersbox.scrcpyviewer.agent.ChangeMode) -> Unit = {},
+    val onAgentSessionMode: (com.programmersbox.scrcpyviewer.agent.SessionMode) -> Unit = {},
     val onAgentSwitch: (com.programmersbox.scrcpyviewer.agent.AgentSwitch, Boolean) -> Unit = { _, _ -> },
     val onAgentGroup: (com.programmersbox.scrcpyviewer.agent.AgentGroup, Boolean) -> Unit = { _, _ -> },
     val onAgentNotifyControl: (Boolean) -> Unit = {},

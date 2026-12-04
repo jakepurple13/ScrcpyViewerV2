@@ -205,6 +205,16 @@ class AgentToolsTest {
     }
 
     @Test
+    fun listDevicesSaysTheSessionMode(): Unit = runBlocking {
+        settings = settings.copy(sessionMode = SessionMode.Window)
+        openWindow()
+        val client = connect(startServer(), "claude-code")
+        val mode = Json.parseToJsonElement(client.call("list_devices").ok().text).jsonArray.single()
+            .jsonObject["sessionMode"]!!.jsonPrimitive.content
+        assertEquals("window", mode)
+    }
+
+    @Test
     fun aRefusedCallIsInTheActivityList(): Unit = runBlocking {
         settings = settings.withSwitch(AgentSwitch.CaptureRead, false)
         openWindow()
