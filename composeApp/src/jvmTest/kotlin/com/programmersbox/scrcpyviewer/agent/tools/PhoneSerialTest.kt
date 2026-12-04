@@ -87,6 +87,8 @@ class PhoneSerialTest {
             "list_databases" to AgentSwitch.AppDatabases, "db_query" to AgentSwitch.AppDatabases,
             "list_dir" to AgentSwitch.FilesPull, "pull_file" to AgentSwitch.FilesPull,
             "device_state" to AgentSwitch.DeviceState, "list_actions" to AgentSwitch.ActionsList,
+            "tap" to AgentSwitch.Input, "swipe" to AgentSwitch.Input, "type_text" to AgentSwitch.Input,
+            "press_key" to AgentSwitch.Input,
         )
         // list_devices and stop_capture are never refused, so no switch governs them.
         val unswitched = setOf("list_devices", "stop_capture")

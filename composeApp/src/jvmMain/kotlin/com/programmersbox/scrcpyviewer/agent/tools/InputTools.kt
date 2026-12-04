@@ -1,0 +1,237 @@
+package com.programmersbox.scrcpyviewer.agent.tools
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.IntSize
+import com.programmersbox.scrcpyviewer.agent.AgentSwitch
+import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl
+import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.int
+import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.schema
+import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.serialProp
+import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.str
+import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Reply
+import com.programmersbox.scrcpyviewer.agent.BadArgs
+import com.programmersbox.scrcpyviewer.scrcpy.ControlMessage
+import com.programmersbox.scrcpyviewer.scrcpy.ControlMessage.Companion.POINTER_ID_VIRTUAL_FINGER
+import com.programmersbox.scrcpyviewer.scrcpy.Position
+import com.programmersbox.scrcpyviewer.ui.mirror.InputMapper
+import kotlinx.coroutines.delay
+
+private const val VIEW_ONLY = "The mirror window isn't accepting input (it may be view-only)."
+private const val NO_FRAME = "The mirror window shows no picture yet. Try again in a moment."
+private const val MAX_TEXT = 2000
+private const val TEXT_CHUNK = 100
+private const val SWIPE_DEFAULT_MS = 300
+private const val SWIPE_MIN_MS = 50
+private const val SWIPE_MAX_MS = 5000
+private const val MOVE_EVERY_MS = 16
+private const val MAX_LISTED = 5
+private const val CHIP_TEXT = 40
+
+/** `press_key`'s names and their Android keycodes. */
+internal val KEY_NAMES: Map<String, Int> = linkedMapOf(
+    "back" to 4, "home" to 3, "recents" to 187, "enter" to 66, "delete" to 67, "tab" to 61, "escape" to 111,
+    "space" to 62, "menu" to 82, "search" to 84, "power" to 26, "volume_up" to 24, "volume_down" to 25,
+    "volume_mute" to 164, "dpad_up" to 19, "dpad_down" to 20, "dpad_left" to 21, "dpad_right" to 22, "dpad_center" to 23,
+)
+
+/**
+ * Device pixels (the space of `ui_tree` bounds and screenshots) to the frame the mirror window shows, which touches
+ * are sent in. [device] is `wm size`'s natural orientation: turned to match a landscape frame.
+ */
+private class Screen(device: IntSize, val frame: IntSize) {
+    val device: IntSize = if ((frame.width > frame.height) != (device.width > device.height)) IntSize(device.height, device.width) else device
+
+    fun check(name: String, x: Int, y: Int) {
+        if (x !in 0 until device.width || y !in 0 until device.height) {
+            throw BadArgs("$name ($x, $y) is outside the screen (0, 0 to ${device.width - 1}, ${device.height - 1} in device pixels).")
+        }
+    }
+
+    fun position(x: Float, y: Float) = Position(
+        (x * frame.width / device.width).toInt(), (y * frame.height / device.height).toInt(), frame.width, frame.height,
+    )
+}
+
+/** `tap`, `swipe`, `type_text` and `press_key`: input through the phone's mirror window, as the user's own. */
+internal fun AgentToolsImpl.inputTools(reg: AgentToolsImpl.Registrar) {
+    reg.tool(
+        "tap",
+        "Taps the phone's screen through its mirror window. Pass exactly one of: x and y (device pixels, as ui_tree " +
+            "bounds and screenshot use), text (an element whose text or description is this, case-insensitive; an exact " +
+            "match wins over one that only contains it), or resource_id (an element's id, with or without its " +
+            "\"package:id/\" part). An element is tapped at its center. When several elements match, nothing is tapped " +
+            "and they are listed with their bounds: tap by x and y instead.",
+        schema(
+            AgentToolsImpl.SERIAL to serialProp,
+            "x" to int("Horizontal position in device pixels, from the left."),
+            "y" to int("Vertical position in device pixels, from the top."),
+            "text" to str("Tap the element with this text or description."),
+            "resource_id" to str("Tap the element with this id, e.g. login or com.example.app:id/login."),
+        ),
+        readOnly = false, switch = AgentSwitch.Input,
+    ) {
+        val x = int("x")
+        val y = int("y")
+        val text = string("text")
+        val id = string("resource_id")
+        val given = listOf(x != null || y != null, text != null, id != null).count { it }
+        if (given != 1 || (x == null) != (y == null)) {
+            throw BadArgs("Pass exactly one of: x and y, text, or resource_id.")
+        }
+        val action = when {
+            text != null -> "tap “${text.take(CHIP_TEXT)}”"
+            id != null -> "tap the element $id"
+            else -> "tap at $x, $y"
+        }
+        change(AgentSwitch.Input, action)?.let { return@tool it }
+        val serial = phoneSerial()
+        val screen = screen(serial) ?: return@tool Reply.Error(NO_FRAME, "$serial · no picture")
+        val (px, py) = if (x != null && y != null) {
+            screen.check("The point", x, y)
+            x to y
+        } else {
+            val node = try {
+                findNode(serial, text, id)
+            } catch (e: IllegalStateException) {
+                return@tool Reply.Error(e.message.orEmpty(), "$serial · no layout")
+            }
+            ((node.bounds[0] + node.bounds[2]) / 2) to ((node.bounds[1] + node.bounds[3]) / 2)
+        }
+        val at = screen.position(px.toFloat(), py.toFloat())
+        if (!touch(serial, InputMapper.ACTION_DOWN, at, 1f) || !touch(serial, InputMapper.ACTION_UP, at, 0f)) {
+            return@tool Reply.Error(VIEW_ONLY, "$serial · view-only")
+        }
+        phone.mirror.showTap(serial, Offset(at.x.toFloat(), at.y.toFloat()))
+        actionWords = text?.let { "tapped “${it.take(CHIP_TEXT)}”" }
+        Reply.Ok("Tapped at $px, $py.", "$serial · tapped $px, $py")
+    }
+
+    reg.tool(
+        "swipe",
+        "Swipes on the phone's screen through its mirror window, from x1, y1 to x2, y2 (device pixels, as ui_tree " +
+            "bounds use), over duration_ms. Swipe up (y2 smaller than y1) to scroll a list down.",
+        schema(
+            AgentToolsImpl.SERIAL to serialProp,
+            "x1" to int("Start, from the left, in device pixels."),
+            "y1" to int("Start, from the top, in device pixels."),
+            "x2" to int("End, from the left, in device pixels."),
+            "y2" to int("End, from the top, in device pixels."),
+            "duration_ms" to int("How long the swipe takes, $SWIPE_MIN_MS to $SWIPE_MAX_MS ms (default $SWIPE_DEFAULT_MS).", SWIPE_MIN_MS, SWIPE_MAX_MS),
+        ),
+        readOnly = false, switch = AgentSwitch.Input,
+    ) {
+        val x1 = int("x1") ?: throw BadArgs("Pass x1, y1, x2 and y2.")
+        val y1 = int("y1") ?: throw BadArgs("Pass x1, y1, x2 and y2.")
+        val x2 = int("x2") ?: throw BadArgs("Pass x1, y1, x2 and y2.")
+        val y2 = int("y2") ?: throw BadArgs("Pass x1, y1, x2 and y2.")
+        val duration = int("duration_ms") ?: SWIPE_DEFAULT_MS
+        if (duration !in SWIPE_MIN_MS..SWIPE_MAX_MS) throw BadArgs("duration_ms must be $SWIPE_MIN_MS to $SWIPE_MAX_MS.")
+        change(AgentSwitch.Input, "swipe")?.let { return@tool it }
+        val serial = phoneSerial()
+        val screen = screen(serial) ?: return@tool Reply.Error(NO_FRAME, "$serial · no picture")
+        screen.check("The start", x1, y1)
+        screen.check("The end", x2, y2)
+        val steps = maxOf(1, duration / MOVE_EVERY_MS)
+        fun at(i: Int) = screen.position(x1 + (x2 - x1) * i / steps.toFloat(), y1 + (y2 - y1) * i / steps.toFloat())
+        if (!touch(serial, InputMapper.ACTION_DOWN, at(0), 1f)) return@tool Reply.Error(VIEW_ONLY, "$serial · view-only")
+        for (i in 1..steps) {
+            delay(MOVE_EVERY_MS.toLong())
+            if (!touch(serial, InputMapper.ACTION_MOVE, at(i), 1f)) return@tool Reply.Error(VIEW_ONLY, "$serial · view-only")
+        }
+        if (!touch(serial, InputMapper.ACTION_UP, at(steps), 0f)) return@tool Reply.Error(VIEW_ONLY, "$serial · view-only")
+        Reply.Ok("Swiped from $x1, $y1 to $x2, $y2.", "$serial · swiped")
+    }
+
+    reg.tool(
+        "type_text",
+        "Types text on the phone through its mirror window, into whatever has focus (tap a field first). At most " +
+            "$MAX_TEXT characters. Characters the phone's keyboard can't inject as text (some emoji and other " +
+            "scripts, depending on the phone) may be dropped: check with ui_tree. Use press_key for enter or delete.",
+        schema(AgentToolsImpl.SERIAL to serialProp, "text" to str("The text to type.")),
+        readOnly = false, switch = AgentSwitch.Input,
+    ) {
+        val text = string("text") ?: throw BadArgs("Pass text: what to type.")
+        if (text.length > MAX_TEXT) throw BadArgs("At most $MAX_TEXT characters a call; send the rest in another call.")
+        change(AgentSwitch.Input, "type text")?.let { return@tool it }
+        val serial = phoneSerial()
+        for (chunk in chunks(text)) {
+            if (!phone.mirror.send(serial, ControlMessage.InjectText(chunk))) return@tool Reply.Error(VIEW_ONLY, "$serial · view-only")
+        }
+        Reply.Ok("Typed ${text.length} characters.", "$serial · ${text.length} chars")
+    }
+
+    reg.tool(
+        "press_key",
+        "Presses a key on the phone through its mirror window: ${KEY_NAMES.keys.joinToString()}.",
+        schema(AgentToolsImpl.SERIAL to serialProp, "key" to str("The key to press.", KEY_NAMES.keys.toList())),
+        readOnly = false, switch = AgentSwitch.Input,
+    ) {
+        val name = string("key")?.lowercase() ?: throw BadArgs("Pass key: one of ${KEY_NAMES.keys.joinToString()}.")
+        val code = KEY_NAMES[name]
+            ?: throw BadArgs("Unknown key \"${name.take(CHIP_TEXT)}\": use one of ${KEY_NAMES.keys.joinToString()}.")
+        change(AgentSwitch.Input, "press $name")?.let { return@tool it }
+        val serial = phoneSerial()
+        val sent = phone.mirror.send(serial, ControlMessage.InjectKeycode(InputMapper.KEY_ACTION_DOWN, code, 0, 0)) &&
+            phone.mirror.send(serial, ControlMessage.InjectKeycode(InputMapper.KEY_ACTION_UP, code, 0, 0))
+        if (!sent) return@tool Reply.Error(VIEW_ONLY, "$serial · view-only")
+        actionWords = "pressed $name"
+        Reply.Ok("Pressed $name.", "$serial · $name")
+    }
+}
+
+private suspend fun AgentToolsImpl.screen(serial: String): Screen? {
+    val frame = phone.mirror.frameSize(serial)?.takeIf { it.width > 0 && it.height > 0 } ?: return null
+    return Screen(deviceSize(serial), frame)
+}
+
+private fun AgentToolsImpl.touch(serial: String, action: Int, at: Position, pressure: Float): Boolean =
+    phone.mirror.send(serial, ControlMessage.InjectTouch(action, POINTER_ID_VIRTUAL_FINGER, at, pressure, 0, 0))
+
+/**
+ * The one element on screen with [text] (text or description; exact matches win over containing ones) or [id]
+ * (after ":id/"). Throws [BadArgs] when none or several match, [IllegalStateException] when the screen can't be read.
+ */
+private suspend fun AgentToolsImpl.findNode(serial: String, text: String?, id: String?): UiNodeDto {
+    val nodes = readScreen(serial, maxNodes = Int.MAX_VALUE).nodes.flatMap { it.flatten() }
+    val matches = if (text != null) {
+        val exact = nodes.filter { it.text.equals(text, ignoreCase = true) || it.desc.equals(text, ignoreCase = true) }
+        exact.ifEmpty {
+            nodes.filter { it.text.orEmpty().contains(text, ignoreCase = true) || it.desc.orEmpty().contains(text, ignoreCase = true) }
+        }
+    } else {
+        val want = id!!.substringAfter(":id/")
+        nodes.filter { it.id.equals(want, ignoreCase = true) }
+    }
+    val what = if (text != null) "text \"${text.take(CHIP_TEXT)}\"" else "resource_id \"${id?.take(CHIP_TEXT)}\""
+    return when (matches.size) {
+        0 -> throw BadArgs("Nothing on screen matches $what. Call ui_tree to see what is there.")
+        1 -> matches.single()
+        else -> throw BadArgs(
+            "${matches.size} elements match $what, so nothing was tapped: " +
+                matches.take(MAX_LISTED).joinToString("; ") { it.label() } +
+                (if (matches.size > MAX_LISTED) "; and ${matches.size - MAX_LISTED} more" else "") +
+                ". Tap one by x and y (its center) instead.",
+        )
+    }
+}
+
+private fun UiNodeDto.flatten(): List<UiNodeDto> = listOf(this) + children.orEmpty().flatMap { it.flatten() }
+
+private fun UiNodeDto.label(): String {
+    val name = listOfNotNull(text?.let { "\"$it\"" }, desc?.let { "desc \"$it\"" }, id?.let { "id $it" }).joinToString(" ")
+    val (l, t, r, b) = bounds
+    return "$cls $name at [$l,$t][$r,$b]"
+}
+
+/** [text] in pieces of at most [TEXT_CHUNK] chars, never splitting a surrogate pair. */
+private fun chunks(text: String): List<String> {
+    val out = mutableListOf<String>()
+    var start = 0
+    while (start < text.length) {
+        var end = minOf(start + TEXT_CHUNK, text.length)
+        if (end < text.length && Character.isHighSurrogate(text[end - 1])) end--
+        out += text.substring(start, end)
+        start = end
+    }
+    return out
+}

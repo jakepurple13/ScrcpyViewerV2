@@ -1,0 +1,218 @@
+package com.programmersbox.scrcpyviewer.agent.tools
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.IntSize
+import com.programmersbox.scrcpyviewer.adb.Device
+import com.programmersbox.scrcpyviewer.adb.DeviceState
+import com.programmersbox.scrcpyviewer.agent.AgentHarness
+import com.programmersbox.scrcpyviewer.agent.AgentSettings
+import com.programmersbox.scrcpyviewer.agent.AgentSwitch
+import com.programmersbox.scrcpyviewer.agent.ChangeMode
+import com.programmersbox.scrcpyviewer.agent.call
+import com.programmersbox.scrcpyviewer.agent.error
+import com.programmersbox.scrcpyviewer.agent.ok
+import com.programmersbox.scrcpyviewer.agent.text
+import com.programmersbox.scrcpyviewer.agent.withSwitch
+import com.programmersbox.scrcpyviewer.scrcpy.ControlMessage
+import com.programmersbox.scrcpyviewer.scrcpy.ControlMessage.Companion.POINTER_ID_VIRTUAL_FINGER
+import com.programmersbox.scrcpyviewer.scrcpy.Position
+import com.programmersbox.scrcpyviewer.ui.mirror.InputMapper
+import com.programmersbox.scrcpyviewer.ui.mirror.network.NetConfirm
+import io.modelcontextprotocol.kotlin.sdk.client.Client
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import java.nio.file.Path
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class InputToolsTest {
+    private var harness: AgentHarness? = null
+
+    @AfterTest
+    fun tearDown() {
+        harness?.close()
+    }
+
+    private val device = Device("serial", DeviceState.Device, "device", "Pixel", "p", 1, false)
+    private val dump = checkNotNull(javaClass.getResource("/agent/window_dump.xml")).readText()
+
+    /** The phone is 1080x2340; the mirror window shows it at half size. */
+    private val mirror = FakeAgentMirror(open = mutableSetOf("serial"), modelName = "Galaxy A15").apply {
+        frameSizes["serial"] = IntSize(540, 1170)
+    }
+
+    private fun adb(screen: String = dump) = FakeAgentAdb("wm size" to "Physical size: 1080x2340\n", "uiautomator dump" to screen)
+
+    private suspend fun client(
+        adb: FakeAgentAdb = adb(),
+        mode: ChangeMode = ChangeMode.Allow,
+        configure: (AgentSettings) -> AgentSettings = { it },
+    ): Client {
+        val h = AgentHarness(
+            PhoneDeps(adb, { listOf(device) }, null, { Path.of("") }, { Path.of("") }, { emptyList() }, LogcatBuffers { null }, mirror = mirror),
+        ).also { harness = it }
+        h.settings = configure(h.settings.copy(changeMode = mode))
+        val port = h.start()
+        h.openWindow()
+        return h.connect(port, "claude-code")
+    }
+
+    private val h get() = harness!!
+
+    private fun touch(action: Int, x: Int, y: Int, pressure: Float) =
+        ControlMessage.InjectTouch(action, POINTER_ID_VIRTUAL_FINGER, Position(x, y, 540, 1170), pressure, 0, 0)
+
+    private fun sent() = mirror.sent.map { it.second }
+
+    @Test
+    fun tapConvertsDevicePixels(): Unit = runBlocking {
+        val c = client()
+        c.call("tap", "x" to 540, "y" to 1170).ok()
+        assertEquals(listOf(touch(InputMapper.ACTION_DOWN, 270, 585, 1f), touch(InputMapper.ACTION_UP, 270, 585, 0f)), sent())
+        assertEquals(listOf("serial" to Offset(270f, 585f)), mirror.taps)
+        assertEquals("serial · tapped 540, 1170", h.activity.events.value.single().summary)
+
+        assertTrue("outside the screen" in c.call("tap", "x" to 1080, "y" to 10).error())
+        assertTrue("outside the screen" in c.call("tap", "x" to -1, "y" to 10).error())
+        assertTrue("exactly one" in c.call("tap", "x" to 10).error())
+        assertTrue("exactly one" in c.call("tap", "x" to 10, "y" to 10, "text" to "Save").error())
+        assertTrue("exactly one" in c.call("tap").error())
+        assertEquals(2, mirror.sent.size, "nothing more sent")
+    }
+
+    @Test
+    fun tapByTextTapsTheCenter(): Unit = runBlocking {
+        val c = client()
+        // "Save" is [40,300][500,420]: its center (270, 360) is (135, 180) on the frame.
+        c.call("tap", "text" to "save").ok()
+        assertEquals(listOf(touch(InputMapper.ACTION_DOWN, 135, 180, 1f), touch(InputMapper.ACTION_UP, 135, 180, 0f)), sent())
+        mirror.sent.clear()
+        // A description counts as text: "More options" is [960,63][1080,210].
+        c.call("tap", "text" to "More options").ok()
+        assertEquals(touch(InputMapper.ACTION_DOWN, 510, 68, 1f), sent().first())
+        mirror.sent.clear()
+        // By id: the part after ":id/", or the whole id.
+        c.call("tap", "resource_id" to "title").ok()
+        assertEquals(touch(InputMapper.ACTION_DOWN, 270, 68, 1f), sent().first())
+        mirror.sent.clear()
+        c.call("tap", "resource_id" to "com.example.app:id/save").ok()
+        assertEquals(touch(InputMapper.ACTION_DOWN, 135, 180, 1f), sent().first())
+        mirror.sent.clear()
+        assertEquals("Nothing on screen matches text \"Cancel\". Call ui_tree to see what is there.", c.call("tap", "text" to "Cancel").error())
+        assertTrue(mirror.sent.isEmpty())
+        assertTrue(h.activity.events.value.none { "Save" in it.summary }, "summaries carry no screen text")
+    }
+
+    @Test
+    fun ambiguousTextIsRefused(): Unit = runBlocking {
+        val two = dump.replace("text=\"Wi-Fi\"", "text=\"Save\"")
+        val c = client(adb(two))
+        val e = c.call("tap", "text" to "Save").error()
+        assertTrue("2 elements match" in e, e)
+        assertTrue("[40,300][500,420]" in e && "[40,440][500,560]" in e, e)
+        assertTrue(mirror.sent.isEmpty(), "nothing tapped")
+        assertTrue(mirror.taps.isEmpty())
+    }
+
+    @Test
+    fun swipeSendsDownMovesUp(): Unit = runBlocking {
+        val c = client()
+        c.call("swipe", "x1" to 100, "y1" to 2000, "x2" to 100, "y2" to 400, "duration_ms" to 160).ok()
+        val m = sent().map { it as ControlMessage.InjectTouch }
+        assertEquals(touch(InputMapper.ACTION_DOWN, 50, 1000, 1f), m.first())
+        assertEquals(touch(InputMapper.ACTION_UP, 50, 200, 0f), m.last())
+        val moves = m.drop(1).dropLast(1)
+        assertEquals(10, moves.size, "one move every 16 ms")
+        assertTrue(moves.all { it.action == InputMapper.ACTION_MOVE && it.pressure == 1f })
+        assertEquals(Position(50, 200, 540, 1170), moves.last().position)
+        assertTrue(moves.zipWithNext().all { (a, b) -> b.position.y < a.position.y }, "moves along the line")
+        assertTrue("duration_ms" in c.call("swipe", "x1" to 1, "y1" to 1, "x2" to 2, "y2" to 2, "duration_ms" to 10).error())
+        assertTrue("duration_ms" in c.call("swipe", "x1" to 1, "y1" to 1, "x2" to 2, "y2" to 2, "duration_ms" to 5001).error())
+        assertTrue("outside the screen" in c.call("swipe", "x1" to 1, "y1" to 1, "x2" to 2, "y2" to 2340).error())
+    }
+
+    @Test
+    fun typeChunksBy100(): Unit = runBlocking {
+        val c = client()
+        val text = "a".repeat(250)
+        c.call("type_text", "text" to text).ok()
+        assertEquals(listOf(100, 100, 50), sent().map { (it as ControlMessage.InjectText).text.length })
+        assertEquals(text, sent().joinToString("") { (it as ControlMessage.InjectText).text })
+        assertEquals("serial · 250 chars", h.activity.events.value.single().summary)
+        mirror.sent.clear()
+        // A pair of surrogates never splits across two messages.
+        val emoji = "a".repeat(99) + "😀" + "b"
+        c.call("type_text", "text" to emoji).ok()
+        assertEquals(listOf(99, 3), sent().map { (it as ControlMessage.InjectText).text.length })
+        mirror.sent.clear()
+        assertTrue("2000" in c.call("type_text", "text" to "a".repeat(2001)).error())
+        assertTrue(mirror.sent.isEmpty())
+    }
+
+    @Test
+    fun pressKeyNames(): Unit = runBlocking {
+        val c = client()
+        val names = mapOf(
+            "back" to 4, "home" to 3, "recents" to 187, "enter" to 66, "delete" to 67, "tab" to 61, "escape" to 111,
+            "space" to 62, "menu" to 82, "search" to 84, "power" to 26, "volume_up" to 24, "volume_down" to 25,
+            "volume_mute" to 164, "dpad_up" to 19, "dpad_down" to 20, "dpad_left" to 21, "dpad_right" to 22, "dpad_center" to 23,
+        )
+        for ((name, code) in names) {
+            mirror.sent.clear()
+            c.call("press_key", "key" to name.uppercase()).ok()
+            assertEquals(
+                listOf(
+                    ControlMessage.InjectKeycode(InputMapper.KEY_ACTION_DOWN, code, 0, 0),
+                    ControlMessage.InjectKeycode(InputMapper.KEY_ACTION_UP, code, 0, 0),
+                ),
+                sent(), name,
+            )
+        }
+    }
+
+    @Test
+    fun unknownKeyListsNames(): Unit = runBlocking {
+        val c = client()
+        val e = c.call("press_key", "key" to "launch_rockets").error()
+        assertTrue("Unknown key \"launch_rockets\"" in e && "back" in e && "dpad_center" in e, e)
+        assertTrue(mirror.sent.isEmpty())
+    }
+
+    @Test
+    fun viewOnlyWindowIsAnError(): Unit = runBlocking {
+        val c = client()
+        mirror.control = false
+        val msg = "The mirror window isn't accepting input (it may be view-only)."
+        assertEquals(msg, c.call("tap", "x" to 10, "y" to 10).error())
+        assertEquals(msg, c.call("press_key", "key" to "back").error())
+        assertEquals(msg, c.call("type_text", "text" to "hi").error())
+        assertEquals(msg, c.call("swipe", "x1" to 1, "y1" to 1, "x2" to 2, "y2" to 2, "duration_ms" to 50).error())
+        assertTrue(mirror.taps.isEmpty())
+    }
+
+    @Test
+    fun theFirstCallAsks(): Unit = runBlocking {
+        val c = client(mode = ChangeMode.Ask)
+        val tap = h.bg().async { c.call("tap", "x" to 10, "y" to 10) }
+        h.until { h.controller.confirm is NetConfirm.AgentControl }
+        assertEquals("Let Claude Code tap and type on Galaxy A15?", h.onUi { h.controller.confirm!!.title })
+        assertTrue(mirror.sent.isEmpty(), "nothing sent before the user answers")
+        h.onUi { h.controller.allowAgentControl(h.controller.confirm!!) }
+        withTimeout(10_000) { tap.await() }.ok()
+        assertEquals(2, mirror.sent.size)
+        // The grant covers the next call: no second prompt.
+        c.call("press_key", "key" to "back").ok()
+        assertEquals(4, mirror.sent.size)
+    }
+
+    @Test
+    fun switchOffRefuses(): Unit = runBlocking {
+        val c = client { it.withSwitch(AgentSwitch.Input, false) }
+        val e = c.call("tap", "x" to 10, "y" to 10).text
+        assertEquals("\"Tap, swipe and type\" is off in Scrcpy Vwr Settings › AI › Phone. Ask the user to turn it on.", e)
+        assertTrue(mirror.sent.isEmpty())
+    }
+}

@@ -30,14 +30,26 @@ internal fun AgentToolsImpl.screenTools(reg: AgentToolsImpl.Registrar) {
         readOnly = true, switch = AgentSwitch.ScreenLayout,
     ) {
         val serial = phoneSerial()
-        val dump = phone.adb.shell(serial, dumpCommand())
-        if ("<hierarchy" !in dump) return@tool AgentToolsImpl.Reply.Error(DUMP_FAILED, "$serial · no layout")
         val tree = try {
-            val start = listOf(dump.indexOf("<?xml"), dump.indexOf("<hierarchy")).filter { it >= 0 }.min()
-            parseUiTree(dump.substring(start), string("text"), string("package"))
-        } catch (e: IllegalArgumentException) {
+            readScreen(serial, string("text"), string("package"))
+        } catch (e: IllegalStateException) {
             return@tool AgentToolsImpl.Reply.Error(e.message.orEmpty(), "$serial · no layout")
         }
         ok(tree, "$serial · ${tree.count} nodes")
+    }
+}
+
+/**
+ * [serial]'s screen layout through [parseUiTree] (its [text], [pkg] and [maxNodes]). Throws [IllegalStateException]
+ * with the agent's message when the phone couldn't dump it or the dump doesn't parse.
+ */
+internal suspend fun AgentToolsImpl.readScreen(serial: String, text: String? = null, pkg: String? = null, maxNodes: Int = 400): UiTreeDto {
+    val dump = phone.adb.shell(serial, dumpCommand())
+    if ("<hierarchy" !in dump) throw IllegalStateException(DUMP_FAILED)
+    return try {
+        val start = listOf(dump.indexOf("<?xml"), dump.indexOf("<hierarchy")).filter { it >= 0 }.min()
+        parseUiTree(dump.substring(start), text, pkg, maxNodes)
+    } catch (e: IllegalArgumentException) {
+        throw IllegalStateException(e.message.orEmpty(), e)
     }
 }

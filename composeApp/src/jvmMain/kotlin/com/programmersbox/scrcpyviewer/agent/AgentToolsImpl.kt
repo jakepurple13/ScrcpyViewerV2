@@ -9,6 +9,7 @@ import com.programmersbox.scrcpyviewer.agent.tools.bugReportTools
 import com.programmersbox.scrcpyviewer.agent.tools.databaseTools
 import com.programmersbox.scrcpyviewer.agent.tools.deviceTools
 import com.programmersbox.scrcpyviewer.agent.tools.fileTools
+import com.programmersbox.scrcpyviewer.agent.tools.inputTools
 import com.programmersbox.scrcpyviewer.agent.tools.logTools
 import com.programmersbox.scrcpyviewer.agent.tools.parseWmSize
 import com.programmersbox.scrcpyviewer.agent.tools.recordingTools
@@ -143,6 +144,7 @@ class AgentToolsImpl(
         screenTools(reg)
         screenshotTools(reg)
         recordingTools(reg)
+        inputTools(reg)
         appTools(reg)
         databaseTools(reg)
         fileTools(reg)
@@ -173,6 +175,9 @@ class AgentToolsImpl(
         /** The device this call named ([serial]), for the mirror window's agent banner. */
         var device: String? = null
             private set
+
+        /** The agent chip's words for this call when they depend on it (`tapped “Save”`); else [ACTION_WORDS]. */
+        var actionWords: String? = null
 
         fun string(name: String): String? = (args[name] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.contentOrNull
             ?.trim()?.ifEmpty { null }
@@ -291,7 +296,7 @@ class AgentToolsImpl(
                 }
                 session.record(name, reply.summary, refused = reply is Reply.Refused)
                 // The mirror window's banner: this tool read or controlled the device just now.
-                if (reply is Reply.Ok || reply is Reply.Image) call.device?.let { registry.controller(it)?.noteAgentCall(call.tool, ACTION_WORDS[name] ?: name) }
+                if (reply is Reply.Ok || reply is Reply.Image) call.device?.let { registry.controller(it)?.noteAgentCall(call.tool, call.actionWords ?: ACTION_WORDS[name] ?: name) }
                 reply.toCallToolResult()
             }
         }
@@ -715,6 +720,10 @@ class AgentToolsImpl(
             "pull_file" to "copied a file",
             "device_state" to "read device state",
             "list_actions" to "listed quick actions",
+            "tap" to "tapped",
+            "swipe" to "swiped",
+            "type_text" to "typed text",
+            "press_key" to "pressed a key",
         )
 
         /** The last line of a tool's description: the switch that governs it. */
@@ -734,6 +743,7 @@ class AgentToolsImpl(
             "ui_tree", "screenshot", "recording_start", "recording_stop",
             "list_apps", "app_info", "list_databases", "db_query",
             "list_dir", "pull_file", "device_state", "list_actions",
+            "tap", "swipe", "type_text", "press_key",
         )
 
         const val SETTLE_MS = 5_000L
