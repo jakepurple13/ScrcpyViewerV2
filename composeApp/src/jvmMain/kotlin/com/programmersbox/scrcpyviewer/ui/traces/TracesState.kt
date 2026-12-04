@@ -33,7 +33,7 @@ import kotlin.io.path.name
  */
 class TracesState(
     val library: TraceLibrary,
-    private val sessions: TraceSessions,
+    sessions: TraceSessions,
     val scope: CoroutineScope,
     private val closeWindow: (TraceKey) -> Unit = {},
 ) {
@@ -42,18 +42,18 @@ class TracesState(
     /** The row shown in the panel, or null. */
     val selected: StateFlow<TraceKey?> = _selected.asStateFlow()
 
-    private val _handle = MutableStateFlow<TraceHandle?>(null)
+    private val hold = TraceHold(sessions, library::resolve)
 
     /** The panel's hold on [selected]'s trace, or null with nothing selected. */
-    val handle: StateFlow<TraceHandle?> = _handle.asStateFlow()
+    val handle: StateFlow<TraceHandle?> = hold.handle
 
     /** Shows [key] in the panel. The trace shown before is released first, so its processor can stop before this loads. */
     fun select(key: TraceKey) {
-        if (_selected.value == key && _handle.value != null) return
-        _handle.value?.release()
-        _handle.value = null
+        if (_selected.value == key && hold.handle.value != null) return
+        // Released before the selection moves, so no one sees the new row with the old trace's handle.
+        hold.release()
         _selected.value = key
-        _handle.value = acquire(key)
+        hold.hold(key)
     }
 
     private val _openRequest = MutableStateFlow<TraceKey?>(null)
@@ -116,8 +116,7 @@ class TracesState(
 
     /** ⋮ › Close trace: the panel lets go of its trace and returns to its empty state. */
     fun closeTrace() {
-        _handle.value?.release()
-        _handle.value = null
+        hold.release()
         _selected.value = null
     }
 
@@ -125,19 +124,10 @@ class TracesState(
      * The load failed: loads the same trace again, in the shared session, so a trace window showing it loads too. The
      * panel takes a new handle (its viewer state starts over) before letting go of the old one, so the session stays.
      */
-    fun retry() {
-        val key = _selected.value ?: return
-        val old = _handle.value
-        _handle.value = acquire(key)
-        old?.release()
-        sessions.retry(key)
-    }
+    fun retry() = hold.retry()
 
     /** Reads the panel's trace again for every holder when [stuck] is still its session (a SQL query that wouldn't stop). */
-    fun reload(stuck: TraceQueries) {
-        val key = _selected.value ?: return
-        sessions.reload(key, stuck)
-    }
+    fun reload(stuck: TraceQueries) = hold.reload(stuck)
 
     /**
      * Delete… / Remove from list: closes [key]'s trace window, and when the panel shows it, moves the panel to the next
@@ -151,8 +141,7 @@ class TracesState(
         if (_selected.value == key) {
             val at = visible.indexOf(key)
             val next = if (at < 0) null else visible.getOrNull(at + 1) ?: visible.getOrNull(at - 1)
-            _handle.value?.release()
-            _handle.value = null
+            hold.release()
             _selected.value = null
             if (next != null) select(next)
         }
@@ -186,10 +175,5 @@ class TracesState(
     suspend fun resolve(key: TraceKey): Path = library.resolve(key)
 
     /** The main window closed: lets go of the panel's trace. */
-    fun dispose() {
-        _handle.value?.release()
-        _handle.value = null
-    }
-
-    private fun acquire(key: TraceKey): TraceHandle = sessions.acquire(key) { library.resolve(key) }
+    fun dispose() = hold.release()
 }

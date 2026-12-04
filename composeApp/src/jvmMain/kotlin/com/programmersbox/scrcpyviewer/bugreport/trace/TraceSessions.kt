@@ -272,7 +272,22 @@ private fun TraceKey.displayName(): String = when (this) {
     is TraceKey.InReport -> entry.substringAfterLast('/')
 }
 
-private fun TraceKey.normalized(): TraceKey = when (this) {
+/**
+ * The one spelling of [this] key that [TraceSessions], trace windows and the Traces list all use, so one trace reached
+ * by two spellings shares one processor: a file by its absolute, normalized path; a report's zip by [reportZipPath].
+ */
+internal fun TraceKey.normalized(): TraceKey = when (this) {
     is TraceKey.File -> TraceKey.File(path.toAbsolutePath().normalize())
-    is TraceKey.InReport -> this
+    is TraceKey.InReport -> TraceKey.InReport(reportZipPath(zip), entry)
 }
+
+/**
+ * A report zip's path as keys name it: its real path when it exists (symlinks resolved, so `/var` and `/private/var`
+ * on macOS agree), else absolute and normalized.
+ */
+internal fun reportZipPath(zip: Path): Path =
+    try {
+        zip.toRealPath()
+    } catch (_: IOException) {
+        zip.toAbsolutePath().normalize()
+    }
