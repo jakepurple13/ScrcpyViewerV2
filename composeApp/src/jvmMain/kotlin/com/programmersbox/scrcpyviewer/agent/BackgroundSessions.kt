@@ -48,6 +48,17 @@ class BackgroundSession(
     @Volatile
     private var over = false
 
+    /** Show window gave this session a mirror window. */
+    @Volatile
+    private var windowed = false
+
+    override val handedOff: Boolean get() = windowed && !over
+
+    /** Show window: the session goes on in a mirror window. */
+    internal fun handOff() {
+        windowed = true
+    }
+
     /** When (by [clock]) the user last pressed Allow on this session's notification. */
     @Volatile
     private var allowedAt: Long? = null
@@ -131,6 +142,12 @@ class BackgroundSessions(
 
     private val listeners = CopyOnWriteArrayList<(String) -> Unit>()
 
+    /**
+     * Sessions that got a window (Show window) and still run, kept until they end: the gate carries their grants to
+     * the window, and a question they asked still answers.
+     */
+    private val shown = ConcurrentHashMap<String, BackgroundSession>()
+
     init {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             combine(mirrors.background, mirrors.open) { background, open -> background to open.keys }
@@ -144,10 +161,21 @@ class BackgroundSessions(
             before[serial] ?: BackgroundSession(serial, { deviceName(serial) }, notifier, onShowAgents, clock)
         }
         for ((serial, session) in before) {
-            // Still open: it got a window, and the session goes on there.
-            if (serial in background || serial in open) continue
+            if (serial in background) continue
+            if (serial in open) {
+                // It got a window, and the session goes on there.
+                session.handOff()
+                shown[serial] = session
+                continue
+            }
             session.ended()
             listeners.forEach { it(serial) }
+        }
+        // A shown session's end is its window's to report.
+        for ((serial, session) in shown) {
+            if (serial in open) continue
+            shown.remove(serial)
+            session.ended()
         }
     }
 
@@ -166,7 +194,8 @@ class BackgroundSessions(
      * True when the user pressed Allow on [serial]'s background notification in the last [ALLOWED_IN_FRONT_MS]: the
      * control that follows is their own doing, as an Allow in a window in front is.
      */
-    fun allowedRecently(serial: String): Boolean = _sessions.value[serial]?.allowedWithin(ALLOWED_IN_FRONT_MS) == true
+    fun allowedRecently(serial: String): Boolean =
+        (_sessions.value[serial] ?: shown[serial])?.allowedWithin(ALLOWED_IN_FRONT_MS) == true
 
     companion object {
         const val ALLOWED_IN_FRONT_MS = 5_000L

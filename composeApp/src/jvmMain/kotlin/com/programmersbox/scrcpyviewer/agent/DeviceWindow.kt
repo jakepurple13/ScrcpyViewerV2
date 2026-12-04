@@ -8,6 +8,12 @@ interface DeviceWindow {
     val serial: String
 
     /**
+     * True when this phone's session moved on to a mirror window and still runs (Show window on a background
+     * session): what the user granted here holds in that window.
+     */
+    val handedOff: Boolean get() = false
+
+    /**
      * Asks the user: may [tool] [action] (on [app]) here? [phrase] names the change in the title ("tap and type").
      * Allow covers every change until the window closes; with [everyTime] it covers this change only.
      */
@@ -41,6 +47,9 @@ interface DeviceWindows {
 
     /** Calls [listener] with the serial each time a device's window closes. */
     fun onClosed(listener: (serial: String) -> Unit)
+
+    /** Calls [listener] with each window that opens from now on. */
+    fun onOpened(listener: suspend (DeviceWindow) -> Unit) = Unit
 }
 
 /** These windows and [other]'s: a serial's window is this one's when it has one, else [other]'s. */
@@ -52,6 +61,11 @@ operator fun DeviceWindows.plus(other: DeviceWindows): DeviceWindows {
         override fun onClosed(listener: (serial: String) -> Unit) {
             first.onClosed(listener)
             other.onClosed(listener)
+        }
+
+        override fun onOpened(listener: suspend (DeviceWindow) -> Unit) {
+            first.onOpened(listener)
+            other.onOpened(listener)
         }
     }
 }

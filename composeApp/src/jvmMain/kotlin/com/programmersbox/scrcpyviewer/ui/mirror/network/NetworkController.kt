@@ -341,7 +341,6 @@ class NetworkController(
     private var rootUsed = false
 
     init {
-        registry.register(this)
         // Either tab's picker reading the packages refreshes the uids too.
         this.installedApps.onLoaded { uids = uidMap(it) }
         scope.launch { capture.state.collect(::onState) }
@@ -1504,5 +1503,10 @@ class NetworkController(
             for (p in packages) p.uids.forEach { byUid.getOrPut(it) { mutableListOf() } += p.name }
             return byUid
         }
+    }
+
+    // Last, once every property is set: the registry's open listeners call into this controller at once.
+    init {
+        registry.register(this)
     }
 }

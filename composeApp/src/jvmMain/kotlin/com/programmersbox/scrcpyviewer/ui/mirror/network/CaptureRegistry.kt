@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -24,6 +25,14 @@ class CaptureRegistry(val scope: CoroutineScope) : DeviceWindows {
 
     internal fun register(controller: NetworkController) {
         _controllers.update { it + (controller.serial to controller) }
+        openedListeners.forEach { listener -> scope.launch { listener(controller) } }
+    }
+
+    private val openedListeners = CopyOnWriteArrayList<suspend (DeviceWindow) -> Unit>()
+
+    /** Calls [listener] (on [scope]) with each mirror window's controller as it registers. */
+    override fun onOpened(listener: suspend (DeviceWindow) -> Unit) {
+        openedListeners += listener
     }
 
     private val closedListeners = CopyOnWriteArrayList<(String) -> Unit>()

@@ -111,8 +111,23 @@ class PermissionGate(
     /** True while [tool] holds an Ask me grant on [serial]'s open mirror window. */
     fun granted(serial: String, tool: String): Boolean {
         val w = windows.window(serial) ?: return false
-        return grants[Key(serial, tool)]?.holds(w) == true
+        return holds(Key(serial, tool), w)
     }
+
+    /**
+     * True when [key]'s grant is for [w], or for the place [w] took over with the same session (Show window on a
+     * background session): the grant moves to [w].
+     */
+    private fun holds(key: Key, w: DeviceWindow): Boolean {
+        val held = grants[key]?.window?.get() ?: return false
+        if (held === w) return true
+        if (!held.handedOff) return false
+        grants[key] = Grant(WeakReference(w))
+        return true
+    }
+
+    /** [c], or the mirror window its session moved to when that is open. */
+    private fun current(c: DeviceWindow): DeviceWindow = if (c.handedOff) windows.window(c.serial) ?: c else c
 
     /**
      * May [tool] [action] (on [app]) on [serial]? Under Ask me this waits for the user's answer; [phrase] names the
@@ -124,7 +139,7 @@ class PermissionGate(
         return lock(key).withLock {
             val c = windows.window(serial) ?: return@withLock Gate.Refused(noWindow(serial))
             if (allow) return@withLock Gate.Allowed.also { start(key, askedUser = false) }
-            if (grants[key]?.holds(c) == true) return@withLock Gate.Allowed
+            if (holds(key, c)) return@withLock Gate.Allowed
             // Control taken under Allow mode holds no grant: once the mode is Ask me it is over.
             end(key, ControlEnd.ModeChanged)
             denied[key]?.let { until -> if (clock() < until) return@withLock Gate.Refused(deniedCopy(tool, serial, phrase)) }
@@ -167,8 +182,10 @@ class PermissionGate(
             AgentAnswer.Allowed -> {
                 denied.remove(key)
                 if (!everyTime) {
-                    grants[key] = Grant(WeakReference(c))
-                    c.noteAgentGranted(tool)
+                    // Show window while the question was open: the grant is the new window's.
+                    val w = current(c)
+                    grants[key] = Grant(WeakReference(w))
+                    w.noteAgentGranted(tool)
                     start(key, askedUser = true)
                 }
                 Gate.Allowed
@@ -189,7 +206,7 @@ class PermissionGate(
         return lock(key).withLock {
             val c = windows.window(serial) ?: return@withLock Gate.Refused(noWindow(serial))
             if (allow) return@withLock Gate.Allowed.also { start(key, askedUser = false) }
-            if (grants[key]?.holds(c) == true) return@withLock askWholePhone(key, c, serial)
+            if (holds(key, c)) return@withLock askWholePhone(key, c, serial)
             end(key, ControlEnd.ModeChanged)
             denied[key]?.let { until -> if (clock() < until) return@withLock Gate.Refused(deniedCopy(tool, serial)) }
             deniedAll[key]?.let { until -> if (clock() < until) return@withLock Gate.Refused(ALL_DENIED) }
@@ -225,9 +242,9 @@ class PermissionGate(
         }
     }
 
-    /** No answer came: the question timed out, or its window closed. */
+    /** No answer came: the question timed out, or its window closed (a session moved to a window still runs). */
     private fun unanswered(c: DeviceWindow, serial: String): Gate.Refused =
-        if (windows.window(serial) === c) Gate.Refused(NO_ANSWER) else Gate.Refused(closed(serial))
+        if (windows.window(serial) === c || c.handedOff) Gate.Refused(NO_ANSWER) else Gate.Refused(closed(serial))
 
     /**
      * The refusal while [tool] is in its Don't allow minute on [serial], else null. Never asks: clear and save follow
@@ -260,6 +277,12 @@ class PermissionGate(
 
     init {
         windows.onClosed(::onWindowClosed)
+        windows.onOpened(::onWindowOpened)
+    }
+
+    /** A window opened: grants carried to it from the session it continues (Show window) show in its chip. */
+    private suspend fun onWindowOpened(w: DeviceWindow) {
+        grants.keys.filter { it.serial == w.serial && holds(it, w) }.forEach { w.noteAgentGranted(it.tool) }
     }
 
     /** [serial]'s mirror window closed: every grant and refusal on it ends, and its idle locks go. */

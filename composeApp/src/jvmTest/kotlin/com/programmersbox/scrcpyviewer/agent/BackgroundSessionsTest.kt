@@ -7,7 +7,14 @@ import com.programmersbox.scrcpyviewer.scrcpy.LocalPairLauncher
 import com.programmersbox.scrcpyviewer.scrcpy.ScrcpySession
 import com.programmersbox.scrcpyviewer.ui.mirror.MirrorController
 import com.programmersbox.scrcpyviewer.ui.mirror.network.AgentAnswer
+import com.programmersbox.scrcpyviewer.telemetry.FakeTelemetry
 import com.programmersbox.scrcpyviewer.ui.mirror.network.CaptureRegistry
+import com.programmersbox.scrcpyviewer.ui.mirror.network.FakeCapture
+import com.programmersbox.scrcpyviewer.ui.mirror.network.FakeInstaller
+import com.programmersbox.scrcpyviewer.ui.mirror.network.FakeProbe
+import com.programmersbox.scrcpyviewer.ui.mirror.network.FakeSetup
+import com.programmersbox.scrcpyviewer.ui.mirror.network.NetworkController
+import com.programmersbox.scrcpyviewer.ui.mirror.network.app
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -18,10 +25,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** Background sessions (a scrcpy session with no mirror window) as the gate's [DeviceWindow]: a notification asks. */
@@ -65,7 +74,17 @@ class BackgroundSessionsTest {
     private var now = 1_000L
     private val sessions = BackgroundSessions(mirrors, { "Galaxy A15" }, notifier, { agentsShown += it }, scope, clock = { now })
     private val events = Recorder()
-    private val gate = PermissionGate({ AgentSettings(enabled = true) }, CaptureRegistry(scope) + sessions, events = events)
+    private val registry = CaptureRegistry(scope)
+    private val gate = PermissionGate({ AgentSettings(enabled = true) }, registry + sessions, events = events)
+
+    /** The mirror window composing for "s" after Show window: its controller registers. */
+    private fun openWindow(): NetworkController = NetworkController(
+        serial = "s", installer = FakeInstaller(), setup = FakeSetup(),
+        sessionFactory = { sink -> FakeCapture(sink) }, probe = FakeProbe(),
+        apps = { listOf(app("com.a")) }, parentScope = scope, registry = registry, notify = {},
+        telemetry = FakeTelemetry(), autoStart = false, saveAutoStart = {}, io = EmptyCoroutineContext,
+        computerName = { "Studio" }, deviceName = { "Galaxy A15" },
+    )
 
     @AfterTest
     fun tearDown() {
@@ -184,5 +203,52 @@ class BackgroundSessionsTest {
             events.log,
         )
         assertTrue("s" !in mirrors.open.value)
+    }
+
+    @Test
+    fun showWindowKeepsTheGrant() = runBlocking<Unit> {
+        openInBackground()
+        grant("claude-code")
+        mirrors.showWindow("s")
+        eventually { "s" !in sessions.sessions.value }
+        val window = openWindow()
+        assertTrue(gate.granted("s", "claude-code"))
+        assertEquals(Gate.Allowed, gate.allowChange("claude-code", "s", "tap", null, phrase = "tap and type"))
+        assertEquals(1, notifier.notices.size) // no new question on the notifier
+        assertNull(window.confirm) // nor in the window
+        eventually { "claude-code" in window.agentsGranted } // the window's chip lists the agent
+        assertEquals(listOf("start s claude-code"), events.log)
+    }
+
+    @Test
+    fun anAllowAfterShowWindowGrantsInTheWindowWithNoControllingNotice() = runBlocking<Unit> {
+        val notices = ControlNotices(
+            enabled = { true }, notifier = notifier, deviceName = { "Galaxy A15" },
+            windowInFront = { sessions.allowedRecently(it) }, showWindow = {}, takeBack = { _, _ -> },
+        )
+        val noticed = PermissionGate({ AgentSettings(enabled = true) }, registry + sessions, events = notices)
+        openInBackground()
+        val gated = scope.async { noticed.allowChange("claude-code", "s", "tap", null, phrase = "tap and type") }
+        eventually { notifier.notices.size == 1 }
+        mirrors.showWindow("s")
+        eventually { "s" !in sessions.sessions.value }
+        val window = openWindow()
+        notifier.press("Allow")
+        assertEquals(Gate.Allowed, gated.await())
+        assertEquals(1, notifier.notices.size) // no "controlling" notice after the user's own Allow
+        assertTrue(noticed.granted("s", "claude-code"))
+        eventually { "claude-code" in window.agentsGranted }
+    }
+
+    @Test
+    fun aTimeoutAfterShowWindowIsNoAnswer() = runBlocking<Unit> {
+        val quick = PermissionGate({ AgentSettings(enabled = true) }, registry + sessions, answerTimeoutMs = 500)
+        openInBackground()
+        val gated = scope.async { quick.allowChange("claude-code", "s", "tap", null, phrase = "tap and type") }
+        eventually { notifier.notices.size == 1 }
+        mirrors.showWindow("s")
+        eventually { "s" !in sessions.sessions.value }
+        openWindow()
+        assertEquals(Gate.Refused(PermissionGate.NO_ANSWER), gated.await())
     }
 }
