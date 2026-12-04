@@ -136,7 +136,9 @@ class PushToolsTest {
         val c = client(adb, mode = ChangeMode.Ask)
         val msg = "push_file only copies files from your home folder, outside hidden folders. Ask the user to copy that " +
             "file somewhere in their home folder first."
-        for (p in listOf(ssh, hidden, outside, Path.of("/etc/hosts"), library, appData)) {
+        // `/etc/hosts` isn't absolute on Windows (no drive), so it only joins the list elsewhere.
+        val system = listOfNotNull(Path.of("/etc/hosts").takeIf { it.isAbsolute })
+        for (p in listOf(ssh, hidden, outside, library, appData) + system) {
             assertEquals(msg, c.call("push_file", "name" to "x.txt", "path" to p.toString()).error(), p.toString())
         }
         assertTrue(adb.pushes.isEmpty() && adb.commands.isEmpty(), "nothing reaches the phone")
