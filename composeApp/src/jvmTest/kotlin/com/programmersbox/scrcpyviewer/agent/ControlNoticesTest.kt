@@ -200,6 +200,51 @@ class ControlNoticesTest {
     }
 
     @Test
+    fun aBackgroundSessionsStoppedNoticeOpensAgents() {
+        val rig = Rig(background = true)
+        rig.notices.ended("a", "claude-code", ControlEnd.AgentLeft)
+        val n = rig.shown.single()
+        assertEquals("Claude Code stopped controlling Galaxy A15", n.title)
+        n.onClick()
+        assertEquals(listOf("a"), rig.agentsShown, "the body opens Agents on that phone")
+        assertTrue(rig.focused.isEmpty(), "clicking the body makes no window of the background session")
+    }
+
+    @Test
+    fun aStoppedNoticeForAPhoneThatWasInTheBackgroundOpensAgentsEvenOnceItsSessionEnded() {
+        // Take back ends a background session with its last agent, before the notice shows and is clicked.
+        val rig = Rig(background = true)
+        val notices = ControlNotices(
+            enabled = { true },
+            notifier = object : Notifier {
+                override fun show(notice: Notice): (() -> Unit) {
+                    rig.shown += notice
+                    return {}
+                }
+            },
+            deviceName = { "Galaxy A15" },
+            windowInFront = { false },
+            showWindow = { rig.focused += it },
+            takeBack = { _, _ -> rig.background = false },
+            inBackground = { rig.background },
+            showAgents = { rig.agentsShown += it },
+        )
+        notices.ended("a", "claude-code", ControlEnd.AccessOff)
+        rig.shown.single().onClick()
+        assertEquals(listOf("a"), rig.agentsShown)
+        assertTrue(rig.focused.isEmpty(), "no new mirror window for a phone the user had in the background")
+    }
+
+    @Test
+    fun aStoppedNoticeForAWindowStillShowsTheWindow() {
+        val rig = Rig()
+        rig.notices.ended("a", "claude-code", ControlEnd.AgentLeft)
+        rig.shown.single().onClick()
+        assertEquals(listOf("a"), rig.focused)
+        assertTrue(rig.agentsShown.isEmpty())
+    }
+
+    @Test
     fun theControllingNoticeNamesTheAgentAndPhoneAndItsButtonsAct() {
         val rig = Rig()
         rig.notices.started("a", "claude-code", askedUser = true)
