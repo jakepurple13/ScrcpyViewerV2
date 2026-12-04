@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -130,7 +131,7 @@ fun RemoteStatusCard(card: RemoteCard, onAction: (RemoteAction) -> Unit, onToggl
             Orb(GlobeIcon, orb, orbFg, pulse = c.pulse, ringColor = orb)
             AnimatedContent(
                 targetState = card.title to card.body,
-                contentKey = { it.first },
+                contentKey = { it },
                 transitionSpec = {
                     (fadeIn(tween(200)) + slideInVertically(tween(200)) { -it / 6 })
                         .togetherWith(fadeOut(tween(120)))
@@ -242,7 +243,15 @@ fun ComputersCard(computers: List<LinkedComputer>, now: Long, onRemove: (LinkedC
 fun RecentSessionsCard(recent: List<PastSession>, now: Long, limit: Int) {
     Card {
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = ListMax), userScrollEnabled = false) {
-            items(recent.take(limit), key = { "${it.start}-${it.computer}" }) { s ->
+            val shown = recent.take(limit)
+            // Same computer and start can repeat; the n-th repeat gets its own key.
+            val seen = HashMap<String, Int>()
+            val keys = shown.map { s ->
+                val base = "${s.start}-${s.computer}"
+                val n = seen.merge(base, 1, Int::plus)!!
+                if (n == 1) base else "$base#$n"
+            }
+            itemsIndexed(shown, key = { i, _ -> keys[i] }) { _, s ->
                 val (whenLine, length) = sessionLine(s, now)
                 Row(
                     Modifier.animateItem().fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),

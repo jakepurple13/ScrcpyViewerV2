@@ -77,6 +77,13 @@ class RemoteTextTest {
         assertEquals(false, card.toggleOn)
     }
 
+    @Test fun watchOffMentionsAdbWhenReady() {
+        assertEquals(
+            "Reach this watch from your computer, anywhere. Remote debugging stays on until this watch restarts.",
+            watchCard(view(adbReady = true), now).body,
+        )
+    }
+
     @Test fun watchCopyIsShort() {
         assertEquals(RemoteCard("Remote access off", "Reach this watch from your computer, anywhere.", null, RemoteAction.TurnOn, false), watchCard(view(), now))
         assertEquals(RemoteCard("Turning on…", "", null, RemoteAction.Cancel, true), watchCard(view(RemoteState.Starting), now))

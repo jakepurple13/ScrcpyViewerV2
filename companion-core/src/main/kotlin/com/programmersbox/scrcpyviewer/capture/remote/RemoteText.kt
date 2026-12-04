@@ -52,7 +52,12 @@ fun remoteCard(view: RemoteView, kind: String, now: Long): RemoteCard {
 fun watchCard(view: RemoteView, now: Long): RemoteCard {
     if (!view.available) return RemoteCard("Remote access isn't available", REMOTE_UNAVAILABLE, null, null, false)
     return when (val st = view.state) {
-        RemoteState.Off -> RemoteCard("Remote access off", "Reach this watch from your computer, anywhere.", null, RemoteAction.TurnOn, false)
+        RemoteState.Off -> RemoteCard(
+            "Remote access off",
+            "Reach this watch from your computer, anywhere." +
+                if (view.adbReady) " Remote debugging stays on until this watch restarts." else "",
+            null, RemoteAction.TurnOn, false,
+        )
         RemoteState.Starting -> RemoteCard("Turning on…", "", null, RemoteAction.Cancel, true)
         is RemoteState.Online -> RemoteCard(
             "Online",

@@ -122,7 +122,10 @@ object RemoteActions {
         CoroutineScope(Dispatchers.IO).launch {
             RemotePrefs(File(app.filesDir, "remote")).enabled = true
             RemoteStatus.refreshNow()
-            app.startForegroundService(Intent(app, RemoteAccessService::class.java).setAction(ACTION_START))
+            // Background-start limits (ForegroundServiceStartNotAllowedException) and missing permission must not crash a tap.
+            runCatching {
+                app.startForegroundService(Intent(app, RemoteAccessService::class.java).setAction(ACTION_START))
+            }
         }
     }
 
