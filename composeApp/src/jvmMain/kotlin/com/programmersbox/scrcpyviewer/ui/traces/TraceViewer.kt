@@ -90,7 +90,7 @@ import java.nio.file.Files
 import kotlin.math.roundToInt
 
 /** The viewer's tabs, in order. [tabSources] says which data sources feed each one. */
-enum class TraceTab(val label: String) { Overview("Overview"), Timeline("Timeline"), Frames("Frames"), Cpu("CPU"), Memory("Memory"), Power("Power"), Info("Trace info") }
+enum class TraceTab(val label: String) { Overview("Overview"), Timeline("Timeline"), Frames("Frames"), Cpu("CPU"), Memory("Memory"), Power("Power"), Logcat("Logcat"), Info("Trace info") }
 
 /**
  * What the viewer's header says: the trace's [name] and a [meta] line (device · Android · length · size · when).

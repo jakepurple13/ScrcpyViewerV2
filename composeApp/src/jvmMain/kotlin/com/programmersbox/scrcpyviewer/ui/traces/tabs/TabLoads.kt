@@ -22,6 +22,7 @@ fun tabSources(tab: TraceTab): Set<DataSource> = when (tab) {
     TraceTab.Cpu -> setOf(DataSource.Scheduling, DataSource.CpuFrequency)
     TraceTab.Memory -> setOf(DataSource.MemoryCounters)
     TraceTab.Power -> setOf(DataSource.BatteryCounters, DataSource.PowerRails)
+    TraceTab.Logcat -> setOf(DataSource.Logcat)
 }
 
 /**
