@@ -101,6 +101,37 @@ class CommandTemplateTest {
     }
 
     @Test
+    fun `defaults can't bring in unmodelled syntax`() {
+        for ((template, default, value) in listOf(
+            Triple("echo {a}'{x}'", "$", "\\';echo PWNED;#"),
+            Triple("echo {a}\"{x}\"{a}", "`", "\$(echo PWNED)"),
+            Triple("echo {a} {x} ))", "$((", "a[\$(echo PWNED >&2)]"),
+            Triple("{a}\n{x}\nEOF", "cat <<EOF", "\$(echo PWNED)"),
+        )) {
+            assertNull(
+                CommandTemplate.substituteForShell(template, mapOf("x" to value), raw = mapOf("a" to default)),
+                "refused: $template with a=$default",
+            )
+        }
+    }
+
+    @Test
+    fun `commands that evaluate text take no values`() {
+        for (template in listOf("eval {x}", "sh -c '{x}'", "su -c \"{x}\"", "[[ {x} -eq 0 ]]", "(( {x} ))", "let {x}", "echo a;eval {x}")) {
+            assertNull(shell(template, "1"), "refused: $template")
+        }
+        // Through a default too.
+        assertNull(CommandTemplate.substituteForShell("{a} {x}", mapOf("x" to "1"), raw = mapOf("a" to "eval")))
+        // Defaults alone still run, and plain words that contain the names are fine.
+        assertEquals("eval hi", CommandTemplate.substituteForShell("eval {x}", emptyMap(), raw = mapOf("x" to "hi")))
+        assertEquals("echo evaluate 'v'", shell("echo evaluate {x}", "v"))
+        assertEquals(
+            "logcat --pid=\$(pidof -s 'com.a')",
+            CommandTemplate.substituteForShell("logcat --pid=\$(pidof -s {package})", mapOf("package" to "com.a")),
+        )
+    }
+
+    @Test
     fun `a variable right after a dollar is refused`() {
         assertNull(CommandTemplate.substituteForShell("echo {d}{x}", mapOf("x" to "(echo PWNED)"), raw = mapOf("d" to "$")))
         assertNull(CommandTemplate.substituteForShell("echo \"{d}{x}\"", mapOf("x" to "(echo PWNED)"), raw = mapOf("d" to "$")))

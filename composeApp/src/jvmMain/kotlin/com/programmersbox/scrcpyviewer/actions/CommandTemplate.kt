@@ -23,14 +23,16 @@ object CommandTemplate {
      * backslash escapes and `#` comments.
      *
      * With [quoted] values it refuses (null) what this can't model: a value holding NUL, CR or LF; a variable in a
-     * comment, after a backslash or after `$`; a heredoc (`<<`), `$'…'`, backticks, `${…}`, `$((…))` or `$(…)` inside
-     * double quotes anywhere in the command; and quotes left open at the end. With no [quoted] values it is
-     * [substitute].
+     * comment, after a backslash or after `$`; a heredoc (`<<`), `$'…'`, backticks, `${…}`, `$((…))`, `((`, `[[`,
+     * the words `eval`, `let` or `-c`, or `$(…)` inside double quotes anywhere in the command as built; and quotes left
+     * open at the end. With no [quoted] values it is [substitute].
      */
     fun substituteForShell(command: String, quoted: Map<String, String>, raw: Map<String, String> = emptyMap()): String? {
         if (quoted.isEmpty()) return substitute(command, raw)
         if (quoted.values.any { v -> v.any { it == '\u0000' || it == '\r' || it == '\n' } }) return null
-        if (UNMODELLED.any { it in command }) return null
+        // Checked on the command as built (defaults in, agent values as a plain word): a default can bring syntax in.
+        val built = substitute(command, raw + quoted.mapValues { "v" })
+        if (UNMODELLED.any { it in built } || EVALUATES.containsMatchIn(built)) return null
         val sh = ShellScan()
         val out = StringBuilder()
         var i = 0
@@ -63,7 +65,10 @@ object CommandTemplate {
     }
 
     /** Shell syntax whose quoting [ShellScan] doesn't follow. */
-    private val UNMODELLED = listOf("<<", "$'", "`", "\${", "$((")
+    private val UNMODELLED = listOf("<<", "$'", "`", "\${", "$((", "[[", "((")
+
+    /** Words that run a correctly quoted value as code: `eval`, `let`, and `-c` (`sh -c`, `su -c`). */
+    private val EVALUATES = Regex("""(^|[\s;&|()])(eval|let|-c)($|[\s;&|()])""")
 
     private enum class ShellQuote { None, Single, Double }
 

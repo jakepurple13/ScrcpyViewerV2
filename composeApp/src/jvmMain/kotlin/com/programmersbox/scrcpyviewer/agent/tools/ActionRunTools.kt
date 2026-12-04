@@ -29,7 +29,9 @@ internal fun AgentToolsImpl.actionRunTools(reg: AgentToolsImpl.Registrar) {
         "Runs one of the user's quick actions (see list_actions) on the phone by id or exact name, and answers its " +
             "output (at most $MAX_OUTPUT characters). A toggle needs on: true runs its on command, false its off " +
             "command. A run-once action's {variables} take values, else the action's defaults; values are inserted " +
-            "quoted for the shell, so each stays one literal word. An action marked confirm asks the user every time.",
+            "quoted for the shell, so each stays one literal word. Values are filled only into plain command words; " +
+            "actions whose command evaluates text (eval, sh -c, arithmetic) take no values from agents. An action " +
+            "marked confirm asks the user every time.",
         schema(
             AgentToolsImpl.SERIAL to serialProp,
             "id" to str("The action's id from list_actions. Used before name when both are given."),
