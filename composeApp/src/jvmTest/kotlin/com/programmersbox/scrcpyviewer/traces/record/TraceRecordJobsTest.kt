@@ -562,6 +562,9 @@ internal class FakeTraceAdb : AdbClient(adbPath = { error("no real adb in tests"
     fun configPath(index: Int = 0): String = starts()[index].substringAfter("cat '").substringBefore('\'')
 
     override suspend fun shell(serial: String, cmd: String): String {
+        // Read the hold before the command shows in [shells]: a test that clears holdRm once it sees the rm must
+        // not race this call out of its hold.
+        val hold = holdRm
         shells += cmd
         return when {
             "perfetto --txt" in cmd -> {
@@ -577,7 +580,7 @@ internal class FakeTraceAdb : AdbClient(adbPath = { error("no real adb in tests"
             }
             cmd.startsWith("stat -c %s") -> statOutput
             "rm -f" in cmd -> {
-                holdRm?.await()
+                hold?.await()
                 ""
             }
             cmd.startsWith("getprop") -> "34\n"
