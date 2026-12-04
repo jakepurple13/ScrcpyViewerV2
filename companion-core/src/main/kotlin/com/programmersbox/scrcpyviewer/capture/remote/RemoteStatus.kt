@@ -9,6 +9,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -19,6 +24,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 const val ACTION_REMOVE = "com.programmersbox.scrcpyviewer.capture.remote.REMOVE"
@@ -55,7 +61,20 @@ private fun activeNetworkLabel(context: Context): String? {
     return networkLabel(ALL_TRANSPORTS.filterTo(HashSet()) { caps.hasTransport(it) })
 }
 
+/** Reads once at start, then again every [period] and whenever [refresh] fires. */
+internal fun <T> probes(refresh: Flow<Unit>, period: Duration, read: () -> T): Flow<T> {
+    val tick = flow { while (true) { delay(period); emit(Unit) } }
+    return merge(tick, refresh).onStart { emit(Unit) }.map { read() }
+}
+
 object RemoteStatus {
+    private val refresh = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /** Re-reads prefs and probes now (after the user turns remote access on or off, or removes a computer). */
+    internal fun refreshNow() {
+        refresh.tryEmit(Unit)
+    }
+
     private val _state = MutableStateFlow<RemoteState>(RemoteState.Off)
 
     /** Set by [RemoteAccessService]; Off after onDestroy. */
@@ -72,12 +91,9 @@ object RemoteStatus {
         val linked = sharedLinkedComputers(dir)
         val recent = sharedRecentSessions(dir)
         val prefs = RemotePrefs(dir)
-        val probes: Flow<Triple<Boolean, Boolean, String?>> = flow {
-            while (true) {
-                emit(Triple(prefs.enabled, adbListening(), activeNetworkLabel(app)))
-                delay(5.seconds)
-            }
-        }.flowOn(Dispatchers.IO)
+        val probes: Flow<Triple<Boolean, Boolean, String?>> =
+            probes(refresh, 5.seconds) { Triple(prefs.enabled, adbListening(), activeNetworkLabel(app)) }
+                .flowOn(Dispatchers.IO)
         val initial = RemoteView(RemoteState.Off, false, false, null, linked.all.value, recent.all.value, AndroidIroh.available)
         return combine(state, probes, linked.all, recent.all) { st, (enabled, adb, net), computers, past ->
             RemoteView(st, enabled, adb, net, computers, past, AndroidIroh.available)
@@ -91,12 +107,17 @@ object RemoteActions {
         val app = context.applicationContext
         CoroutineScope(Dispatchers.IO).launch {
             RemotePrefs(File(app.filesDir, "remote")).enabled = true
+            RemoteStatus.refreshNow()
             app.startForegroundService(Intent(app, RemoteAccessService::class.java).setAction(ACTION_START))
         }
     }
 
     /** Ends any session with EndSession, then stops. */
-    fun turnOff(context: Context) = send(context, ACTION_STOP)
+    fun turnOff(context: Context) {
+        send(context, ACTION_STOP)
+        // The service writes enabled = false; read again once it has had a moment.
+        CoroutineScope(Dispatchers.IO).launch { repeat(3) { delay(400); RemoteStatus.refreshNow() } }
+    }
 
     fun endSession(context: Context) = send(context, ACTION_END_SESSION)
 

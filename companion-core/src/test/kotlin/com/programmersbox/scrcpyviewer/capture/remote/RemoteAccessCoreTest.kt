@@ -214,7 +214,7 @@ class RemoteAccessCoreTest {
     @Test fun removingTheConnectedComputerEndsItsSession(): Unit = runBlocking {
         val d = desktop("Studio MacBook")
         until("in session") { core.state.value is RemoteState.InSession }
-        core.endSessionWith(PeerId("c".repeat(64)))
+        core.endSessionWith(PeerId("c".repeat(64))) // another id: nothing to end
         delay(300)
         assertIs<RemoteState.InSession>(core.state.value)
         val end = scope.async(start = CoroutineStart.UNDISPATCHED) {
@@ -222,5 +222,19 @@ class RemoteAccessCoreTest {
         }
         core.endSessionWith(d.endpoint.id)
         assertEquals(RemoteControl.EndSession("ended by owner"), withTimeout(5.seconds) { end.await() })
+    }
+
+    @Test fun endSessionWithReturnsOnlyAfterTheEndIsSent(): Unit = runBlocking {
+        val d = desktop("Studio MacBook")
+        until("in session") { core.state.value is RemoteState.InSession }
+        var received = false
+        val watcher = scope.async(start = CoroutineStart.UNDISPATCHED) {
+            d.control!!.messages.first { it is RemoteControl.EndSession }
+            received = true
+            d.link.close()
+        }
+        core.endSessionWith(d.endpoint.id)
+        assertTrue(received, "EndSession sent before endSessionWith returns (so before linked.remove)")
+        watcher.await()
     }
 }

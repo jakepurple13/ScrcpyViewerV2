@@ -168,16 +168,19 @@ class RemoteAccessCore(
     /** Tells the computer the owner ended the session, then closes the link. The computer may dial again. */
     fun endSession() {
         val s = session ?: return
-        scope.launch {
-            runCatching { s.control.send(RemoteControl.EndSession("ended by owner")) }
-            withTimeoutOrNull(2.seconds) { s.link.awaitClosed() }
-            s.control.close()
-        }
+        scope.launch { endNow(s) }
     }
 
-    /** Ends the session if it is with [id]; another computer's session stays. */
-    fun endSessionWith(id: PeerId) {
-        if (session?.computer?.id == id) endSession()
+    private suspend fun endNow(s: Session) {
+        runCatching { s.control.send(RemoteControl.EndSession("ended by owner")) }
+        withTimeoutOrNull(2.seconds) { s.link.awaitClosed() }
+        s.control.close()
+    }
+
+    /** Ends the session if it is with [id], waiting for it (2 s cap); another computer's session stays. */
+    suspend fun endSessionWith(id: PeerId) {
+        val s = session ?: return
+        if (s.computer.id == id) endNow(s) // returns once the computer is told (2 s cap on its close)
     }
 
     /**

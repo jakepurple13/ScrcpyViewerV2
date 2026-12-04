@@ -2,9 +2,17 @@ package com.programmersbox.scrcpyviewer.capture.remote
 
 import android.net.NetworkCapabilities
 import com.programmersbox.scrcpyviewer.remote.PeerId
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.time.Duration.Companion.seconds
 
 class RemoteStatusTest {
     @Test fun serviceGoneReadsOff() {
@@ -24,5 +32,17 @@ class RemoteStatusTest {
             "Wi-Fi",
             networkLabel(setOf(NetworkCapabilities.TRANSPORT_CELLULAR, NetworkCapabilities.TRANSPORT_WIFI)),
         )
+    }
+
+    @Test fun refreshRereadsWithoutWaitingForTheTick(): Unit = runBlocking {
+        var value = 0
+        val refresh = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        val seen = async {
+            withTimeout(5.seconds) { probes(refresh, 60.seconds) { value }.take(2).toList() }
+        }
+        delay(200) // first read done, now waiting on a 60 s tick
+        value = 7
+        refresh.tryEmit(Unit)
+        assertEquals(listOf(0, 7), seen.await())
     }
 }

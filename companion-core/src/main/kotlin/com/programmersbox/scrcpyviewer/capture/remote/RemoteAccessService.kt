@@ -102,7 +102,7 @@ class RemoteAccessService : Service() {
                 val id = intent?.getStringExtra(EXTRA_REMOVE_ID)?.let(::PeerId)
                 val c = core
                 if (id != null) coreScope.launch(Dispatchers.IO) {
-                    c?.endSessionWith(id)
+                    c?.endSessionWith(id) // waits for the end to be sent (2 s cap), then unlinks
                     linked.remove(id)
                 }
                 if (c == null) shutDown() // nothing runs: don't leave the service up just to unlink
