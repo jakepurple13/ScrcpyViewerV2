@@ -577,6 +577,10 @@ tasks.matching { it.name == "jvmTest" }.configureEach {
         project.findProperty("traceProcessorTrace")?.let { trace ->
             systemProperty("scrcpyviewer.traceProcessorTrace", trace.toString())
         }
+        // MemoryRealTest reads a Memory-preset trace (process stats and meminfo) when given.
+        project.findProperty("traceProcessorMemoryTrace")?.let {
+            systemProperty("scrcpyviewer.traceProcessorMemoryTrace", it.toString())
+        }
         // TraceFactsRealTest also checks a sched + freq only trace (a bug report's) when given.
         project.findProperty("traceProcessorSchedTrace")?.let { systemProperty("scrcpyviewer.traceProcessorSchedTrace", it.toString()) }
         // TraceTimelineRealTest saves its rendering here (else to the temp folder).

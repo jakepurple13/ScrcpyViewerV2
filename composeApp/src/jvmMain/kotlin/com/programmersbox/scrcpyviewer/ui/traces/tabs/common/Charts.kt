@@ -26,10 +26,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.bugreport.trace.formatMillis
 import com.programmersbox.scrcpyviewer.bugreport.trace.formatSeconds
@@ -66,6 +68,13 @@ private fun seriesColors(): List<Color> {
     val scheme = MaterialTheme.colorScheme
     return listOf(scheme.primary, scheme.tertiary, scheme.secondary, scheme.outline)
 }
+
+/**
+ * Series past the colors (the second round of them) are dashed, so a line keeps its own look: solid for the first
+ * [colorCount], dashed after.
+ */
+private fun Density.seriesDash(index: Int, colorCount: Int): PathEffect? =
+    if (index < colorCount) null else PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()))
 
 /** A small label over a plot's corner, on the surface so a line under it doesn't cross it. */
 @Composable
@@ -120,7 +129,7 @@ fun LineChart(series: List<ChartSeries>, xRange: LongRange, yLabel: (Double) -> 
                             val y = (size.height - (v - lo) / (hi - lo) * size.height).toFloat()
                             if (j == 0) path.moveTo(x, y) else path.lineTo(x, y)
                         }
-                        drawPath(path, colors[i % colors.size], style = Stroke(2.dp.toPx()))
+                        drawPath(path, colors[i % colors.size], style = Stroke(2.dp.toPx(), pathEffect = seriesDash(i, colors.size)))
                     }
                 }
                 AxisLabel(yLabel(hi), Modifier.align(Alignment.TopStart))
@@ -131,7 +140,18 @@ fun LineChart(series: List<ChartSeries>, xRange: LongRange, yLabel: (Double) -> 
         FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             series.forEachIndexed { i, s ->
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Box(Modifier.size(10.dp).clip(styledCorner(3.dp)).background(colors[i % colors.size]))
+                    val color = colors[i % colors.size]
+                    if (i < colors.size) {
+                        Box(Modifier.size(10.dp).clip(styledCorner(3.dp)).background(color))
+                    } else {
+                        // A dashed line's swatch is a short dashed line.
+                        Canvas(Modifier.width(14.dp).height(10.dp)) {
+                            drawLine(
+                                color, Offset(0f, size.height / 2), Offset(size.width, size.height / 2),
+                                strokeWidth = 2.dp.toPx(), pathEffect = seriesDash(i, colors.size),
+                            )
+                        }
+                    }
                     Text(s.label, style = MaterialTheme.typography.bodySmall)
                 }
             }

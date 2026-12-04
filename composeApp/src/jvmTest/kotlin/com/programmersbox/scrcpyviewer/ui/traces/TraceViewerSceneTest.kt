@@ -72,6 +72,7 @@ private class FakeFactsQueries : TraceQueries {
         "SELECT 1 FROM sched_slice" in sql -> rows(listOf(1L))
         "SELECT 1 FROM actual_frame_timeline_slice" in sql -> rows(listOf(1L))
         "SELECT 1 FROM android_logs" in sql -> rows(listOf(1L))
+        "SELECT 1 FROM process_counter_track" in sql -> rows(listOf(1L))
         "FROM metadata" in sql -> rows(
             listOf("android_device_manufacturer", "Samsung", null),
             listOf("android_build_fingerprint", "samsung/a15/a15:16", null),

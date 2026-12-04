@@ -721,6 +721,68 @@ class NarrowWidthsTest {
         }
     }
 
+    // Trace viewer's Memory tab (in the trace window, no rail): the RSS chart's title and its biggest process in the
+    // legend inside the window at every width.
+
+    @Test
+    fun `Trace viewer - Memory tab at every window width`() {
+        val ms = 1_000_000L
+        val source = com.programmersbox.scrcpyviewer.ui.bugreport.FakeTimelineSource()
+        for (window in windows) {
+            val db = com.programmersbox.scrcpyviewer.ui.traces.tabs.fakeMemoryDb()
+            try {
+                onEdt {
+                    val info = object : WindowInfo {
+                        override val isWindowFocused = true
+                        override val containerSize get() = IntSize(window, 700)
+                    }
+                    val trace = com.programmersbox.scrcpyviewer.bugreport.trace.LoadedTrace(
+                        db, com.programmersbox.scrcpyviewer.bugreport.trace.TraceTimeline(db::query), source.bounds, source.cpuList,
+                        source.trackList, hasJank = false, com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceSummary(1_000 * ms, 2, 3, 2), "v59.1",
+                    )
+                    val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                        ScrcpyViewerTheme(ThemeMode.Light) {
+                            CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                                Surface {
+                                    Box(Modifier.width(window.dp).height(700.dp)) {
+                                        com.programmersbox.scrcpyviewer.ui.traces.ReadyViewer(
+                                            trace, com.programmersbox.scrcpyviewer.bugreport.trace.TraceKey.File(java.nio.file.Path.of("/tmp/a15.perfetto-trace")),
+                                            com.programmersbox.scrcpyviewer.ui.traces.TraceHeader("a15", "meta"), {}, true,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    })
+                    try {
+                        d.frames(150)
+                        // The tab row scrolls sideways when narrow: bring Memory into view first.
+                        val memory = com.programmersbox.scrcpyviewer.ui.traces.TraceTab.Memory.label
+                        repeat(40) {
+                            val tab = d.text(memory).firstOrNull() ?: return@repeat
+                            if (tab.displayed(window)) return@repeat
+                            d.scene.sendPointerEvent(
+                                androidx.compose.ui.input.pointer.PointerEventType.Scroll,
+                                androidx.compose.ui.geometry.Offset(window / 2f, tab.boundsInRoot.center.y),
+                                scrollDelta = androidx.compose.ui.geometry.Offset(5f, 0f),
+                                type = androidx.compose.ui.input.pointer.PointerType.Mouse,
+                            )
+                            d.frames(5)
+                        }
+                        d.clickText(memory, window)
+                        val where = "Memory tab at $window"
+                        check(d, com.programmersbox.scrcpyviewer.ui.traces.tabs.RssTitle, window, where)
+                        d.assertPrimary("com.example.app", window, where)
+                    } finally {
+                        d.scene.close()
+                    }
+                }
+            } finally {
+                db.close()
+            }
+        }
+    }
+
     // Record trace dialog: the card over the window (no rail), Record in its sticky footer at every width.
 
     @Test

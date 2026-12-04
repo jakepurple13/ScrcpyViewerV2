@@ -69,11 +69,14 @@ import com.programmersbox.scrcpyviewer.ui.traces.tabs.CpuFacts
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.CpuTab
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.FramesFacts
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.FramesTab
+import com.programmersbox.scrcpyviewer.ui.traces.tabs.MemoryFacts
+import com.programmersbox.scrcpyviewer.ui.traces.tabs.MemoryTab
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.TabLoads
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.cpuFacts
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.dimmedTabs
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.framesFacts
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.jankyFrameCount
+import com.programmersbox.scrcpyviewer.ui.traces.tabs.memoryFacts
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -134,6 +137,7 @@ internal class ViewerFacts(private val query: suspend (String) -> QueryRows, pri
     val overview: State<FactsLoad<OverviewFacts>> get() = loads.state(TraceTab.Overview)
     val frames: State<FactsLoad<FramesFacts?>> get() = loads.state(TraceTab.Frames)
     val cpu: State<FactsLoad<CpuFacts?>> get() = loads.state(TraceTab.Cpu)
+    val memory: State<FactsLoad<MemoryFacts?>> get() = loads.state(TraceTab.Memory)
     val info: State<FactsLoad<InfoFacts>> get() = loads.state(TraceTab.Info)
 
     /** [tab] opened: runs its queries unless they have answered, and stops the other tabs' running ones. */
@@ -142,6 +146,7 @@ internal class ViewerFacts(private val query: suspend (String) -> QueryRows, pri
             TraceTab.Overview -> loads.load(tab) { OverviewFacts(facts.standOuts(), facts.startup(), sources()) }
             TraceTab.Frames -> loads.load(tab) { framesFacts(query) }
             TraceTab.Cpu -> loads.load(tab) { cpuFacts(query) }
+            TraceTab.Memory -> loads.load(tab) { memoryFacts(query) }
             TraceTab.Info -> loads.load(tab) { InfoFacts(facts.info(version), sources()) }
             TraceTab.Timeline -> loads.cancelOthers(tab)
         }
@@ -206,6 +211,7 @@ internal fun ReadyViewer(
                 }
                 TraceTab.Frames -> FramesTab(facts.frames.value, trace.bounds.start, onJump = jump, onRecordAgain, page)
                 TraceTab.Cpu -> CpuTab(facts.cpu.value, onRecordAgain, page)
+                TraceTab.Memory -> MemoryTab(facts.memory.value, trace.bounds.start, onJump = jump, onRecordAgain, page)
                 TraceTab.Info -> TraceInfoTab(facts.info.value, key, header, page)
             }
         }
