@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.programmersbox.scrcpyviewer.apps.ApkInfo
 import com.programmersbox.scrcpyviewer.apps.DeviceApp
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
@@ -46,16 +47,16 @@ class AppsNarrowTest {
         DeviceApp("com.android.settings", "Settings", true, "14", 34),
     )
 
-    private class Content(widthDp: Int, apps: List<DeviceApp>, reduceMotion: Boolean) {
+    private class Content(widthDp: Int, apps: List<DeviceApp>, reduceMotion: Boolean, heightPx: Int = 800) {
         var width by mutableStateOf(widthDp)
-        val driver = SceneDriver(ImageComposeScene(480, 800, Density(1f)) {
+        val driver = SceneDriver(ImageComposeScene(maxOf(480, widthDp), heightPx, Density(1f)) {
             CompositionLocalProvider(LocalReduceMotion provides reduceMotion) {
                 ScrcpyViewerTheme(ThemeMode.Light) {
                     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
                         // The outer box frees the inner one from the scene's tight constraints.
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopStart) {
-                            Box(Modifier.width(width.dp).height(800.dp)) {
-                                AppsTabContent(AppsUiState(apps = apps), enabled = true, onEvent = {})
+                            Box(Modifier.width(width.dp).height(heightPx.dp)) {
+                                AppsTabContent(AppsUiState(apps = apps, apks = mapOf("com.android.chrome" to ApkInfo(listOf("/x/base.apk"), listOf(5_000_000)))), enabled = true, onEvent = {})
                             }
                         }
                     }
@@ -169,26 +170,57 @@ class AppsNarrowTest {
 
     @Test
     fun `narrowing with the options open glides the sheet height and the boxes`() = onEdt {
-        val c = Content(480, apps, reduceMotion = false)
+        // Tall enough that the sheet at 280 (with its APK card) never reaches the top and scrolls.
+        val c = Content(480, apps, reduceMotion = false, heightPx = 1000)
         val d = c.driver
         d.click(checkNotNull(d.text("Chrome")))
         d.frames(60)
         val codeBefore = checkNotNull(d.text("Version code")).unclipped()
         val logcatBefore = sheetTop(d)
+        val dbBefore = checkNotNull(d.text("Databases")).unclipped()
         c.width = 280
         d.frames(4)
+        val dbMid = checkNotNull(d.text("Databases")).unclipped()
         val mid = checkNotNull(d.text("Version code")).unclipped()
         val logcatMid = sheetTop(d)
         d.frames(150)
         val codeAfter = checkNotNull(d.text("Version code")).unclipped()
         val logcatAfter = sheetTop(d)
+        val dbAfter = checkNotNull(d.text("Databases")).unclipped()
         fun between(mid: Float, from: Float, to: Float) = mid > minOf(from, to) + 0.5f && mid < maxOf(from, to) - 0.5f
+        assertTrue(between(dbMid.left, dbBefore.left, dbAfter.left), "Databases mid-glide: ${dbBefore.left} / ${dbMid.left} / ${dbAfter.left}")
         assertTrue(kotlin.math.abs(codeAfter.top - codeBefore.top) > 1f, "Version code moved: $codeBefore -> $codeAfter")
         assertTrue(between(mid.top, codeBefore.top, codeAfter.top), "a box mid-glide: ${codeBefore.top} / ${mid.top} / ${codeAfter.top}")
         assertTrue(between(mid.left, codeBefore.left, codeAfter.left), "its left mid-glide: ${codeBefore.left} / ${mid.left} / ${codeAfter.left}")
         val a = minOf(logcatBefore, logcatAfter)
         val b = maxOf(logcatBefore, logcatAfter)
         assertTrue(logcatMid > a + 0.5f && logcatMid < b - 0.5f, "the sheet's height is mid-change: its title at $logcatBefore, $logcatMid, $logcatAfter")
+    }
+
+    private fun SceneDriver.described(text: String): SemanticsNode? =
+        nodes().firstOrNull { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(text) == true }
+
+    @Test
+    fun `the APK card's buttons and text fit at every width`() = onEdt {
+        for (width in listOf(280, 360, 520, 700, 1000)) {
+            val d = Content(width, apps, reduceMotion = true).driver
+            d.click(checkNotNull(d.text("Chrome")))
+            assertInside(d.described("Save APK to Downloads"), width.toFloat(), "Downloads at $width")
+            assertInside(d.described("Save APK to…"), width.toFloat(), "Save to… at $width")
+            val title = checkNotNull(d.text("APK · 4.8 MB")) { "APK title at $width" }.unclipped()
+            assertTrue(title.width >= 40f, "APK title not squeezed at $width: $title")
+            val line = checkNotNull(d.text("Chrome 131.apk")) { "file name at $width" }.unclipped()
+            assertTrue(line.width >= 40f && line.right <= width + 0.5f, "file name line fits at $width: $line")
+        }
+    }
+
+    @Test
+    fun `in a short tab the sheet scrolls rather than push its title off the top`() = onEdt {
+        val d = Content(360, apps, reduceMotion = true, heightPx = 420).driver
+        d.click(checkNotNull(d.text("Chrome")))
+        val title = sheetTop(d)
+        assertTrue(title >= 0f, "sheet title inside the tab: $title")
+        assertNotNull(d.described("Save APK to Downloads"), "the APK card is there, below the fold")
     }
 
     @Test
