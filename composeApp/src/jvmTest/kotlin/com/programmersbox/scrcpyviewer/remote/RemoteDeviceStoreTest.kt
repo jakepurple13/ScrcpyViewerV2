@@ -115,4 +115,29 @@ class RemoteDeviceStoreTest {
         val ids = DesktopIdentityStore(blocker.resolve("remote-identity.json"))
         assertEquals(ids.loadOrCreate().bytes.toList(), ids.loadOrCreate().bytes.toList())
     }
+
+    @Test
+    fun learnedSerialReplacesPlaceholder() {
+        val s = store()
+        val r = s.add(peer('a'), hello(), codeSerial(peer('a')))
+        s.learnSerial(peer('a'), "3A28HW")
+        assertEquals("3A28HW", s.devices.value.single().hardwareSerial)
+        assertEquals(r.port, s.devices.value.single().port)
+        s.learnSerial(peer('a'), "3A28HW") // unchanged: no write
+        assertEquals(1, s.devices.value.size)
+    }
+
+    @Test
+    fun learnedSerialMergesOlderRecord() {
+        // Linked over USB once (b), then by code (a): the same phone, one row.
+        val s = store()
+        s.add(peer('b'), hello(), "3A28HW")
+        val code = s.add(peer('a'), hello(), codeSerial(peer('a')))
+        s.learnSerial(peer('a'), "3A28HW")
+        val only = s.devices.value.single()
+        assertEquals(peer('a'), only.id)
+        assertEquals("3A28HW", only.hardwareSerial)
+        assertEquals(code.port, only.port, "the live link's port stays")
+    }
 }
+

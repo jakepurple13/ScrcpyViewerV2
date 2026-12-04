@@ -63,6 +63,18 @@ class RemoteDeviceStore(
         record
     }
 
+    /**
+     * Gives [id]'s record the hardware serial adb reported, in place of a placeholder ([codeSerial]). Another record
+     * with that serial is the same phone linked earlier: it is dropped, and [id]'s record (its link is live) keeps its
+     * own port. Options follow the serial, so they carry over.
+     */
+    fun learnSerial(id: PeerId, serial: String) = synchronized(lock) {
+        val list = _devices.value
+        val mine = list.firstOrNull { it.id == id } ?: return@synchronized
+        if (mine.hardwareSerial == serial) return@synchronized
+        save(list.filterNot { it.id != id && it.hardwareSerial == serial }.map { if (it.id == id) it.copy(hardwareSerial = serial) else it })
+    }
+
     fun remove(id: PeerId) = synchronized(lock) { save(_devices.value.filterNot { it.id == id }) }
 
     fun setEnabled(id: PeerId, on: Boolean) = update(id) { it.copy(enabled = on) }

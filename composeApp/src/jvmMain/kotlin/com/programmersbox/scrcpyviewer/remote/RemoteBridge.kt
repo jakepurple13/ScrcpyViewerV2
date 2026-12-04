@@ -73,6 +73,9 @@ class RemoteBridge(
     private val lock = Any()
     private val workers = HashMap<PeerId, Worker>()
 
+    /** This computer's lasting endpoint (bound on first use): code linking runs on it, so the device trusts its id. */
+    suspend fun endpoint(): RemoteEndpoint = endpoint.await()
+
     /** Keeps one worker per enabled record in [devices]; a removed or disabled device's worker stops. */
     fun follow(devices: Flow<List<RemoteDeviceRecord>>) {
         scope.launch { devices.collect(::reconcile) }
