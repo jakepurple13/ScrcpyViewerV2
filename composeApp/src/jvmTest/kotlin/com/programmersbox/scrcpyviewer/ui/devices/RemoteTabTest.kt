@@ -73,6 +73,10 @@ class RemoteTabTest {
     private suspend fun awaitRemote(vm: WifiPairingViewModel, condition: (RemoteLinkUi) -> Boolean) =
         withTimeout(3000) { while (!condition(vm.state.value.remote)) delay(5) }
 
+    /** Looking is set before the link call starts on another thread: wait for the call itself. */
+    private suspend fun awaitLinkCalls(linking: FakeLinking, count: Int) =
+        withTimeout(3000) { while (synchronized(linking.codes) { linking.codes.size } < count) delay(5) }
+
     private val peer = PeerId("a".repeat(64))
     private val record = RemoteDeviceRecord(peer, "Pixel 8", "code:aaaa", DeviceKind.Phone, Edition.Phone, 41000, linkedAt = 0)
 
@@ -84,6 +88,7 @@ class RemoteTabTest {
         assertEquals(RemoteLinkUi.Entering("12345"), vm.state.value.remote)
         vm.typeCode("123456")
         awaitRemote(vm) { it == RemoteLinkUi.Looking }
+        awaitLinkCalls(linking, 1)
         vm.typeCode("1234567")
         delay(50)
         assertEquals(listOf("123456"), linking.codes)
@@ -95,6 +100,7 @@ class RemoteTabTest {
         val vm = vm(linking)
         vm.typeCode("12a3 456")
         awaitRemote(vm) { it == RemoteLinkUi.Looking }
+        awaitLinkCalls(linking, 1)
         assertEquals(listOf("123456"), linking.codes)
     }
 
