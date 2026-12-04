@@ -1,7 +1,5 @@
 package com.programmersbox.scrcpyviewer.bugreport.trace
 
-import com.programmersbox.scrcpyviewer.ui.bugreport.TraceSessionStarter
-import com.programmersbox.scrcpyviewer.ui.bugreport.loadedBytes
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceSummary
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -24,6 +22,15 @@ import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.seconds
+
+/** Starts a processor for a trace: binary, the trace's real path, and a callback for its progress lines. */
+typealias TraceSessionStarter = suspend (binary: Path, trace: Path, onProgress: (String) -> Unit) -> TraceQueries
+
+private val LoadingLine = Regex("""(?:Loading trace|Trace loaded):?\s*([\d.]+)\s*MB""")
+
+/** Bytes loaded so far from a trace_processor_shell progress line ("Loading trace: 12.34 MB"), or null. */
+internal fun loadedBytes(line: String): Long? =
+    LoadingLine.find(line)?.groupValues?.get(1)?.toDoubleOrNull()?.let { (it * 1e6).toLong() }
 
 /** Which trace a session holds: a file on disk, or an entry of a report's zip. */
 sealed interface TraceKey {
@@ -272,7 +279,22 @@ private fun TraceKey.displayName(): String = when (this) {
     is TraceKey.InReport -> entry.substringAfterLast('/')
 }
 
-private fun TraceKey.normalized(): TraceKey = when (this) {
+/**
+ * The one spelling of [this] key that [TraceSessions], trace windows and the Traces list all use, so one trace reached
+ * by two spellings shares one processor: a file by its absolute, normalized path; a report's zip by [reportZipPath].
+ */
+internal fun TraceKey.normalized(): TraceKey = when (this) {
     is TraceKey.File -> TraceKey.File(path.toAbsolutePath().normalize())
-    is TraceKey.InReport -> this
+    is TraceKey.InReport -> TraceKey.InReport(reportZipPath(zip), entry)
 }
+
+/**
+ * A report zip's path as keys name it: its real path when it exists (symlinks resolved, so `/var` and `/private/var`
+ * on macOS agree), else absolute and normalized.
+ */
+internal fun reportZipPath(zip: Path): Path =
+    try {
+        zip.toRealPath()
+    } catch (_: IOException) {
+        zip.toAbsolutePath().normalize()
+    }

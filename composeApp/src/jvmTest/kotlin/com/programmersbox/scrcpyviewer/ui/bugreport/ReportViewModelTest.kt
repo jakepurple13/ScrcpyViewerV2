@@ -10,9 +10,19 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.CrashSource
 import com.programmersbox.scrcpyviewer.bugreport.sections.CrashType
 import com.programmersbox.scrcpyviewer.bugreport.writeFixtureZip
 import com.programmersbox.scrcpyviewer.bugreport.sections.TraceFile
+import com.programmersbox.scrcpyviewer.bugreport.BugReportCacheDir
+import com.programmersbox.scrcpyviewer.bugreport.BugReportSaveDir
 import com.programmersbox.scrcpyviewer.bugreport.trace.ToolState
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceKey
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceLoad
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceProcessorStartException
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceSessions
+import com.programmersbox.scrcpyviewer.state.AppSettings
+import com.programmersbox.scrcpyviewer.traces.TraceLibrary
+import com.programmersbox.scrcpyviewer.traces.TracesDir
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.CrashGrouping
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -311,20 +321,33 @@ class ReportViewModelTest {
         vm.close()
     }
 
+    private val traceEntry = "FS/data/misc/perfetto-traces/bugreport/systrace.pftrace"
+
+    private fun tracedZip(name: String) = writeFixtureZip(
+        dir.resolve(name),
+        "main_entry.txt" to "bugreport-x.txt",
+        "bugreport-x.txt" to "== dumpstate: 2026-11-30 11:42:07\n",
+        traceEntry to "not really a trace",
+    )
+
+    /** The shared trace library over [cache] (its report traces go next to it, in `report-traces-cache`). */
+    private fun library(cache: Path) = TraceLibrary(
+        TracesDir(dir.resolve("Traces")), BugReportSaveDir(dir.resolve("Bug reports")), BugReportCacheDir(cache),
+        MutableStateFlow(emptyList()), AppSettings(dir.resolve("settings.json")), scope,
+    )
+
     @Test
     fun closingTheWindowCancelsATraceProcessorStillStarting() = runBlocking<Unit> {
-        val entry = "FS/data/misc/perfetto-traces/bugreport/systrace.pftrace"
-        val traced = writeFixtureZip(
-            dir.resolve("traced.zip"),
-            "main_entry.txt" to "bugreport-x.txt",
-            "bugreport-x.txt" to "== dumpstate: 2026-11-30 11:42:07\n",
-            entry to "not really a trace",
-        )
+        val traced = tracedZip("traced.zip")
         val tool = FakeTraceTool(initial = ToolState.Ready(dir.resolve("tps"), "v59.1", 1))
         val starter = FakeStarter(hold = true)
-        val vm = ReportViewModel(traced, dir.resolve("cache-trace"), scope, traceTool = tool, startTraceSession = starter.start)
+        val sessions = TraceSessions(tool, scope, starter.start)
+        val cache = dir.resolve("cache-trace")
+        val vm = ReportViewModel(
+            traced, cache, scope, traceSessions = sessions, traceTool = tool, resolveTrace = library(cache)::resolve,
+        )
         withTimeout(30_000) { vm.state.first { it is ReportState.Ready } }
-        vm.inApp!!.openHere(TraceFile(entry, "systrace.pftrace", 18))
+        vm.trace!!.show(TraceFile(traceEntry, "systrace.pftrace", 18))
         withTimeout(30_000) { starter.started.await() }
         // The processor gets the copied-out file, by its real path.
         val trace = starter.starts.single().second
@@ -332,26 +355,59 @@ class ReportViewModelTest {
         assertEquals(trace, trace.toRealPath())
         vm.close()
         withTimeout(30_000) { starter.cancelled.await() }
+        assertTrue(sessions.loaded.value.isEmpty())
     }
 
     @Test
     fun closingTheWindowStopsItsTraceProcessor() = runBlocking<Unit> {
-        val entry = "FS/data/misc/perfetto-traces/bugreport/systrace.pftrace"
-        val traced = writeFixtureZip(
-            dir.resolve("traced2.zip"),
-            "main_entry.txt" to "bugreport-x.txt",
-            "bugreport-x.txt" to "== dumpstate: 2026-11-30 11:42:07\n",
-            entry to "not really a trace",
-        )
+        val traced = tracedZip("traced2.zip")
+        val tool = FakeTraceTool(initial = ToolState.Ready(dir.resolve("tps"), "v59.1", 1))
         val starter = FakeStarter()
+        val sessions = TraceSessions(tool, scope, starter.start)
+        val cache = dir.resolve("cache-trace2")
         val vm = ReportViewModel(
-            traced, dir.resolve("cache-trace2"), scope,
-            traceTool = FakeTraceTool(initial = ToolState.Ready(dir.resolve("tps"), "v59.1", 1)), startTraceSession = starter.start,
+            traced, cache, scope, traceSessions = sessions, traceTool = tool, resolveTrace = library(cache)::resolve,
         )
         withTimeout(30_000) { vm.state.first { it is ReportState.Ready } }
-        vm.inApp!!.openHere(TraceFile(entry, "systrace.pftrace", 18))
-        withTimeout(30_000) { vm.inApp!!.phase.first { it is InAppPhase.Ready } }
+        val t = vm.trace!!
+        t.show(TraceFile(traceEntry, "systrace.pftrace", 18))
+        withTimeout(30_000) { t.handle.value!!.state.first { it is TraceLoad.Ready } }
         vm.close()
         withTimeout(30_000) { starter.sessions.single().closed.await() }
+    }
+
+    /**
+     * RF2: a trace window shows the report's trace; the report closes. The file was resolved into the library's cache
+     * (not the window's `extracted` folder, which goes with the window), so a retry there still finds it.
+     */
+    @Test
+    fun `trace window outlives the report`() = runBlocking<Unit> {
+        val traced = tracedZip("traced3.zip")
+        val tool = FakeTraceTool(initial = ToolState.Ready(dir.resolve("tps"), "v59.1", 1))
+        val starter = FakeStarter(fail = TraceProcessorStartException("trace processor stopped (exit code 1)"))
+        val sessions = TraceSessions(tool, scope, starter.start)
+        val cache = dir.resolve("cache-trace3")
+        val library = library(cache)
+        val vm = ReportViewModel(traced, cache, scope, traceSessions = sessions, traceTool = tool, resolveTrace = library::resolve)
+        withTimeout(30_000) { vm.state.first { it is ReportState.Ready } }
+        val t = vm.trace!!
+        val file = TraceFile(traceEntry, "systrace.pftrace", 18)
+        t.show(file)
+        val key = t.key(file)
+        // The trace window opened from the report holds the same key.
+        val window = sessions.acquire(key) { library.resolve(key) }
+        withTimeout(30_000) { window.state.first { it is TraceLoad.Failed } }
+        val path = starter.starts.single().second
+        assertTrue(path.startsWith(dir.resolve("report-traces-cache").toRealPath()), "in the library's cache: $path")
+        assertFalse(path.startsWith(cache.toRealPath()), "not in the window's extracted folder: $path")
+        vm.close()
+        assertTrue(Files.exists(path), "the file outlives the report")
+        assertEquals(setOf<TraceKey>(key), sessions.loaded.value)
+        starter.fail = null
+        sessions.retry(key)
+        withTimeout(30_000) { window.state.first { it is TraceLoad.Ready } }
+        assertEquals(2, starter.starts.size)
+        assertEquals(path, starter.starts.last().second)
+        window.release()
     }
 }

@@ -37,9 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.rememberWindowState
 import com.programmersbox.scrcpyviewer.Os
-import com.programmersbox.scrcpyviewer.bugreport.trace.TraceHandle
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceKey
-import com.programmersbox.scrcpyviewer.bugreport.trace.TraceQueries
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceSessions
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceTool
 import com.programmersbox.scrcpyviewer.traces.OpenTrace
@@ -79,9 +77,6 @@ import dev.nucleusframework.application.NucleusWindow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 import java.awt.Rectangle
@@ -111,44 +106,16 @@ fun traceWindowTitle(name: String, device: String?): String {
 }
 
 /**
- * One trace window's own claim on [key]'s trace: acquired when remembered, released when forgotten (the window
- * closed) or abandoned. [retry] takes a new handle and restarts the shared failed load, so it starts over for
+ * One trace window's own claim on [key]'s trace, a [TraceHold]: held when remembered, released when forgotten (the
+ * window closed) or abandoned. Its retry takes a new handle and restarts the shared failed load, so it starts over for
  * every holder.
  */
-private class WindowTrace(
-    private val sessions: TraceSessions,
-    private val key: TraceKey,
-    private val resolve: suspend () -> Path,
-) : RememberObserver {
-    private val lock = Any()
-    private var released = false
-    private val _handle = MutableStateFlow(sessions.acquire(key, resolve))
-    val handle: StateFlow<TraceHandle> = _handle.asStateFlow()
-
-    fun retry() {
-        synchronized(lock) {
-            if (released) return
-            // The new handle first, so the shared session stays; then that session loads again for every holder.
-            val old = _handle.value
-            _handle.value = sessions.acquire(key, resolve)
-            old.release()
-        }
-        sessions.retry(key)
-    }
-
-    /** Reads the trace again for every holder when [stuck] is still its session (a SQL query that wouldn't stop). */
-    fun reload(stuck: TraceQueries) = sessions.reload(key, stuck)
-
-    private fun release() {
-        synchronized(lock) {
-            released = true
-            _handle.value.release()
-        }
-    }
+private class WindowTrace(sessions: TraceSessions, key: TraceKey, resolve: suspend (TraceKey) -> Path) : RememberObserver {
+    val hold = TraceHold(sessions, resolve).also { it.hold(key) }
 
     override fun onRemembered() {}
-    override fun onForgotten() = release()
-    override fun onAbandoned() = release()
+    override fun onForgotten() = hold.release()
+    override fun onAbandoned() = hold.release()
 }
 
 /**
@@ -170,8 +137,8 @@ fun TraceWindowContent(
     onRecordAgain: ((TraceSource) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
-    val trace = remember(sessions, key) { WindowTrace(sessions, key) { library.resolve(key) } }
-    val handle by trace.handle.collectAsState()
+    val trace = remember(sessions, key) { WindowTrace(sessions, key, library::resolve) }
+    val held by trace.hold.handle.collectAsState()
     val perfetto = remember { PerfettoLauncher(scope) }
     DisposableEffect(perfetto) { onDispose { perfetto.close() } }
     val perfettoState by perfetto.state.collectAsState()
@@ -180,6 +147,8 @@ fun TraceWindowContent(
     val launcher = rememberSnackbarShareLauncher()
     val menuAnchor = rememberShareAnchor()
     val filePath = (key as? TraceKey.File)?.path
+    // Null only once the window is forgotten (released).
+    val handle = held ?: return
     // Per handle: a retry starts the viewer's own state (tool prompt, tab, facts) over.
     key(handle.key, handle) {
         TraceViewer(
@@ -217,8 +186,8 @@ fun TraceWindowContent(
                 shareAnchor = menuAnchor,
             ),
             modifier = modifier,
-            onRetry = trace::retry,
-            onReload = trace::reload,
+            onRetry = trace.hold::retry,
+            onReload = trace.hold::reload,
             onRecordAgain = onRecordAgain,
         )
     }

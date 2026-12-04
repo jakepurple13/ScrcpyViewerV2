@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -68,14 +67,6 @@ sealed interface ToolCardView {
     /** [traceBytes] 0 or less when the trace's size isn't known: the bar then runs without an end, with the bytes read. */
     data class Reading(val loadedBytes: Long?, val traceBytes: Long) : ToolCardView
 
-    /** [timeline] draws the trace; without one (screenshots of the card alone) the summary box stands in. */
-    data class Ready(
-        val version: String,
-        val summary: TraceSummary,
-        val downloadedHere: Boolean,
-        val timeline: TraceTimelineModel? = null,
-    ) : ToolCardView
-
     /** [bytes] is the download's size (for "free up" on a full disk). */
     data class DownloadFailed(val reason: ToolFailure, val bytes: Long) : ToolCardView
 
@@ -106,8 +97,6 @@ const val DownloadBody = "You can keep using the other sections. This window sho
 const val CheckTitle = "Checking the download"
 const val ReadTitle = "Reading the trace"
 const val ReadBody = "Trace processor is reading the trace on this computer. Nothing is uploaded."
-const val ReadyTitle = "Trace ready"
-const val TimelineSlotText = "Timeline loads here"
 const val OfflineTitle = "Couldn't download the trace processor"
 const val OfflineBody = "This computer looks offline. Connect to the internet and try again. Nothing was saved."
 const val OtherBody = "The download stopped before it finished. Try again. Nothing was saved."
@@ -125,8 +114,6 @@ const val CheckingText = "Checking for the trace processor…"
 /** "12.0 MB read", for a trace whose size isn't known. */
 fun readBytes(bytes: Long) = "${megabytes(bytes)} read"
 fun checkBody(version: String) = "Comparing it with the SHA-256 the app expects for $version."
-fun readyBody(version: String, downloadedHere: Boolean) =
-    if (downloadedHere) "Trace processor $version is saved. Next time traces open right away." else "Opened with trace processor $version."
 fun diskFullBody(bytes: Long) = "This computer is out of disk space. Free up ${megabytes(bytes)} and try again. Nothing was saved."
 fun updateBody(installed: String, pinned: String, bytes: Long) =
     "Trace processor $pinned replaces the installed $installed. It's a ${megabytes(bytes)} download."
@@ -232,21 +219,6 @@ private fun CardContent(view: ToolCardView, actions: ToolCardActions, stacked: B
             }
             CardButtons(stacked) { m ->
                 TextButton(onClick = actions.onOpenInPerfetto, modifier = m, enabled = perfetto) { Text("Open in Perfetto UI instead") }
-            }
-        }
-        is ToolCardView.Ready -> {
-            Head(Icons.Filled.Check, ReadyTitle, readyBody(view.version, view.downloadedHere))
-            val timeline = view.timeline
-            if (timeline != null) return TraceTimelineView(timeline, actions.onOpenInPerfetto, perfetto)
-            val s = view.summary
-            TimelineSlot(
-                listOf(
-                    recordedFor(s.durationNs), counted(s.cpus, "CPU", "CPUs"),
-                    counted(s.processes, "process", "processes"), counted(s.threads, "thread", "threads"),
-                ),
-            )
-            CardButtons(stacked) { m ->
-                OutlinedButton(onClick = actions.onOpenInPerfetto, modifier = m, enabled = perfetto) { IconLabel(Icons.AutoMirrored.Outlined.OpenInNew, "Open in Perfetto UI") }
             }
         }
         is ToolCardView.DownloadFailed -> DownloadFailedContent(view, actions, stacked, perfetto)

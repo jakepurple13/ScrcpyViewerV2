@@ -8,6 +8,8 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.TraceFile
 import com.programmersbox.scrcpyviewer.bugreport.sections.traceExtensions
 import com.programmersbox.scrcpyviewer.bugreport.sections.traceFilesIn
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceKey
+import com.programmersbox.scrcpyviewer.bugreport.trace.normalized
+import com.programmersbox.scrcpyviewer.bugreport.trace.reportZipPath
 import com.programmersbox.scrcpyviewer.state.AppSettings
 import com.programmersbox.scrcpyviewer.traces.record.TracePreset
 import com.programmersbox.scrcpyviewer.traces.record.TraceSidecar
@@ -85,6 +87,8 @@ class TraceLibrary internal constructor(
     private val scope: CoroutineScope,
     private val trash: TraceTrash,
     private val io: CoroutineDispatcher,
+    /** The zips of the reports open now: their extracted traces stay even when they've left the recents. */
+    private val openReports: () -> Collection<Path> = { emptyList() },
     /** Test hook: runs in the local scan after the opened list is read and before it is pruned and published. */
     private val afterLocalRead: () -> Unit = {},
     private val scanZip: (Path) -> List<TraceFile>,
@@ -97,7 +101,11 @@ class TraceLibrary internal constructor(
         settings: AppSettings,
         scope: CoroutineScope,
         trash: TraceTrash = TraceTrash.System,
-    ) : this(dir, reportsDir, cacheDir, recentReports, settings, scope, trash, Dispatchers.IO, scanZip = ::scanReportZip)
+        openReports: () -> Collection<Path> = { emptyList() },
+    ) : this(
+        dir, reportsDir, cacheDir, recentReports, settings, scope, trash, Dispatchers.IO,
+        openReports = openReports, scanZip = ::scanReportZip,
+    )
 
     private val dir = dir.path.norm()
 
@@ -240,7 +248,7 @@ class TraceLibrary internal constructor(
         when (key) {
             is TraceKey.File -> if (key.path.exists()) key.path else throw NoSuchFileException(key.path.toString())
             is TraceKey.InReport -> {
-                val zip = key.zip.norm()
+                val zip = reportZipPath(key.zip)
                 val folder = extractDir.resolve(BugReportFile.cacheKey(zip))
                 val mutex = synchronized(lock) { extracting.getOrPut("$folder!${key.entry}") { Mutex() } }
                 mutex.withLock { BugReportFile.extractOnce(zip, key.entry, folder) }
@@ -283,14 +291,18 @@ class TraceLibrary internal constructor(
     }
 
     private fun CoroutineScope.scanReports(): List<TraceEntry> {
+        // Spelled as report keys spell them, so a report listed twice (a recent report in the Bug reports folder, a
+        // symlinked folder) is one set of rows, and its cache folder is the one [resolve] writes.
         val zips = LinkedHashSet<Path>()
-        recentReports.value.forEach { zips.add(it.norm()) }
+        recentReports.value.forEach { zips.add(reportZipPath(it)) }
         runCatching {
             if (Files.isDirectory(reportsDir.path)) {
-                Files.list(reportsDir.path).use { s -> s.filter { it.name.endsWith(".zip") }.forEach { zips.add(it.norm()) } }
+                Files.list(reportsDir.path).use { s -> s.filter { it.name.endsWith(".zip") }.forEach { zips.add(reportZipPath(it)) } }
             }
         }
-        pruneExtracted(zips)
+        // An open report keeps its extracted traces (a viewer or a share may be reading one) even out of the recents.
+        val open = runCatching { openReports().map(::reportZipPath) }.getOrDefault(emptyList())
+        pruneExtracted(zips + open)
         val out = ArrayList<TraceEntry>()
         for (zip in zips) {
             ensureActive()
@@ -302,7 +314,7 @@ class TraceLibrary internal constructor(
             val modified = Instant.ofEpochMilli(mtime)
             for (t in found) {
                 out += TraceEntry(
-                    TraceKey.InReport(zip, t.entry), TraceGroup.InReports, t.name,
+                    TraceKey.InReport(zip, t.entry).normalized(), TraceGroup.InReports, t.name,
                     "${zip.name} · ${formatBytes(t.bytes)}", modified, t.bytes, zip.name,
                 )
             }

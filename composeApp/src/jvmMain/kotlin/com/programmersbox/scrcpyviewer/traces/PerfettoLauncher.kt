@@ -16,9 +16,9 @@ import java.nio.file.Path
 
 /**
  * "Open in Perfetto UI" for any trace file on disk: serves it once on 127.0.0.1:9001 and sends the browser to it
- * ([state] follows along). The same state machine as the report view model's, taking a path instead of extracting.
- * One launcher per window; one server at a time. [server] makes the one-shot server, [openBrowser] opens its URL
- * and returns false when no browser could be opened.
+ * ([state] follows along). One launcher per window, the bug report's included (its traces are copied out first);
+ * one server at a time. [server] makes the one-shot server, [openBrowser] opens its URL and returns false when no
+ * browser could be opened.
  */
 class PerfettoLauncher(
     private val scope: CoroutineScope,
@@ -34,11 +34,18 @@ class PerfettoLauncher(
     val state: StateFlow<PerfettoOpen> = _state.asStateFlow()
 
     /** Opens [path] in Perfetto UI. A call while a server is starting or waiting is ignored: returns false. */
-    fun open(path: Path): Boolean {
+    fun open(path: Path): Boolean = open(path.fileName?.toString() ?: path.toString()) { path }
+
+    /**
+     * Opens the trace [resolve] gives (a trace copied out of a report, say) in Perfetto UI. [state] is Starting while it
+     * resolves; a failure there ends in Failed("Couldn't copy [name] out of the report: …"). A call while a server is
+     * starting or waiting (or the trace still resolving) is ignored: returns false.
+     */
+    fun open(name: String, resolve: suspend () -> Path): Boolean {
         synchronized(lock) {
             if (closed || job?.isActive == true) return false
             _state.value = PerfettoOpen.Starting
-            job = scope.launch { _state.value = serve(path) }
+            job = scope.launch { _state.value = resolveAndServe(name, resolve) }
             return true
         }
     }
@@ -50,6 +57,17 @@ class PerfettoLauncher(
             job
         }
         running?.cancel()
+    }
+
+    private suspend fun resolveAndServe(name: String, resolve: suspend () -> Path): PerfettoOpen {
+        val path = try {
+            resolve()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return PerfettoOpen.Failed("Couldn't copy $name out of the report: ${e.message ?: e.javaClass.simpleName}")
+        }
+        return serve(path)
     }
 
     private suspend fun serve(path: Path): PerfettoOpen {

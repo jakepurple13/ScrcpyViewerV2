@@ -12,9 +12,11 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -34,6 +36,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -50,43 +53,42 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.programmersbox.scrcpyviewer.bugreport.trace.TraceHandle
 import com.programmersbox.scrcpyviewer.bugreport.trace.QueryException
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceHandle
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceKey
-import com.programmersbox.scrcpyviewer.ui.traces.tabs.SqlState
-import com.programmersbox.scrcpyviewer.bugreport.trace.TraceQueries
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceLoad
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceQueries
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceTool
 import com.programmersbox.scrcpyviewer.traces.record.TraceSource
-import com.programmersbox.scrcpyviewer.ui.bugreport.isRunning
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.CardButtons
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.NoBrowserText
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.OpenedText
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PerfettoOpen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PerfettoSite
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PortBusyText
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.StartingText
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ToolCardActions
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ToolCardView
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceToolCard
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.WaitingText
-import com.programmersbox.scrcpyviewer.ui.bugreport.waitingCardView
 import com.programmersbox.scrcpyviewer.ui.common.BackArrowRow
 import com.programmersbox.scrcpyviewer.ui.common.BarItem
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
+import com.programmersbox.scrcpyviewer.ui.common.LocalSnackbarHostState
 import com.programmersbox.scrcpyviewer.ui.common.OpenPlatform
 import com.programmersbox.scrcpyviewer.ui.common.PriorityBar
 import com.programmersbox.scrcpyviewer.ui.common.ShareAnchorRef
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
+import com.programmersbox.scrcpyviewer.ui.common.openWebUrl
+import com.programmersbox.scrcpyviewer.ui.common.revealInFolder
 import com.programmersbox.scrcpyviewer.ui.common.revealLabel
 import com.programmersbox.scrcpyviewer.ui.theme.FilledTonalButton
 import com.programmersbox.scrcpyviewer.ui.theme.OutlinedButton
+import com.programmersbox.scrcpyviewer.ui.theme.TextButton
 import com.programmersbox.scrcpyviewer.ui.theme.warnColor
+import com.programmersbox.scrcpyviewer.ui.traces.tabs.SqlState
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.nio.file.Files
@@ -135,7 +137,8 @@ private val StackButtonsWidth = 520.dp
  * One trace, shared by the Traces screen's detail pane and a trace window: a header (back arrow when [onBack], the
  * name and [TraceHeader.meta], Open in new window when [onOpenInNewWindow], Open in Perfetto UI, and the ⋮ [menu]),
  * then [handle]'s trace. Until it is ready the trace processor card shows in place of the tabs: the [tool]'s download
- * (asked for, followed or joined here, or the installed older version kept), the read's progress, or why it failed
+ * (asked for, followed or joined here, or the installed older version kept; Cancel says [DownloadCanceledText] in the
+ * host's [LocalSnackbarHostState], in this view only), the read's progress, or why it failed
  * (Try again when [onRetry]). [onReload] reads the trace again for every holder when the given session is still its
  * own: the SQL tab asks for it when a cancelled query keeps the processor busy (no reload without it). Ready, it shows its [TraceTab]s; a tab with no data offers "Record again with …", which
  * calls [onRecordAgain] with the source to tick (no button when it is null: no phone can record).
@@ -158,12 +161,53 @@ fun TraceViewer(
     onRecordAgain: ((TraceSource) -> Unit)? = null,
     onReload: ((TraceQueries) -> Unit)? = null,
 ) {
+    val scope = rememberCoroutineScope()
+    val wait = remember(tool) { ToolWait(tool, scope) }
+    TraceViewer(
+        handle, header, tool, wait, onOpenInPerfetto, perfetto, menu, modifier,
+        onOpenInNewWindow, onBack, onRetry, onRecordAgain, onReload,
+    )
+}
+
+/**
+ * [TraceViewer] on the host's own [wait] for the tool: a host that shows its own download progress (the bug report's
+ * sidebar ring) passes the [ToolWait] it follows, so its Cancel stops that progress at once.
+ */
+@Composable
+internal fun TraceViewer(
+    handle: TraceHandle,
+    header: TraceHeader,
+    tool: TraceTool,
+    wait: ToolWait,
+    onOpenInPerfetto: () -> Unit,
+    perfetto: PerfettoOpen,
+    menu: TraceViewerMenu,
+    modifier: Modifier = Modifier,
+    onOpenInNewWindow: (() -> Unit)? = null,
+    onBack: (() -> Unit)? = null,
+    onRetry: (() -> Unit)? = null,
+    onRecordAgain: ((TraceSource) -> Unit)? = null,
+    onReload: ((TraceQueries) -> Unit)? = null,
+    showPerfettoStatus: Boolean = true,
+    collectNotices: Boolean = true,
+) {
     val load by handle.state.collectAsState()
     val reduce = LocalReduceMotion.current
     // The handoff ignores a click while a server runs; the buttons are off then too.
     val busy = perfetto is PerfettoOpen.Starting || perfetto is PerfettoOpen.Waiting || perfetto is PerfettoOpen.NoBrowser
     val scope = rememberCoroutineScope()
-    val wait = remember(tool) { ToolWait(tool, scope) }
+    // "Download canceled…" from this view's Cancel, in the host's toast. A host showing two viewers on one wait (one
+    // closing) lets only one of them say it.
+    val snackbar = LocalSnackbarHostState.current
+    LaunchedEffect(wait, snackbar, collectNotices) {
+        if (!collectNotices) return@LaunchedEffect
+        wait.notices.collect { message ->
+            launch {
+                snackbar?.currentSnackbarData?.dismiss()
+                snackbar?.showSnackbar(message)
+            }
+        }
+    }
     // The SQL tab's text, result and note outlive a reload (the trace read again after a query that wouldn't stop).
     val sql = remember(handle) {
         fun current() = (handle.state.value as? TraceLoad.Ready)?.trace?.queries
@@ -176,7 +220,7 @@ fun TraceViewer(
         val width = maxWidth
         Column(Modifier.fillMaxSize()) {
             ViewerHeader(header, width >= HeaderLabelsMinWidth, !busy, onOpenInPerfetto, onOpenInNewWindow, onBack, menu)
-            PerfettoStatus(perfetto)
+            PerfettoStatus(perfetto.takeIf { showPerfettoStatus } ?: PerfettoOpen.Idle())
             // Not ready ↔ ready cross-fades; the card's own states glide inside it.
             AnimatedContent(
                 targetState = load,
@@ -334,7 +378,8 @@ private fun TraceMenu(menu: TraceViewerMenu) {
     }
 }
 
-private val PerfettoOpen.statusText: String?
+/** The status [PerfettoStatus] shows for this; null when there is none (idle without a note). */
+internal val PerfettoOpen.statusText: String?
     get() = when (this) {
         is PerfettoOpen.Idle -> note
         PerfettoOpen.Starting -> StartingText
@@ -345,17 +390,25 @@ private val PerfettoOpen.statusText: String?
         is PerfettoOpen.Failed -> message
     }
 
-/** The Perfetto UI handoff's status under the header, sliding open and shut (a fade under reduce motion). */
+/**
+ * The Perfetto UI handoff's status (under a viewer's header, or a report trace card's buttons), sliding open and shut
+ * (a fade under reduce motion): its text, the link to open by hand while waiting or without a browser, and with the port
+ * busy, Show in Finder (the copied-out file) and Open ui.perfetto.dev to drag it in.
+ */
 @Composable
-private fun PerfettoStatus(perfetto: PerfettoOpen) {
+internal fun PerfettoStatus(perfetto: PerfettoOpen, modifier: Modifier = Modifier, padding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
     val reduce = LocalReduceMotion.current
     val text = perfetto.statusText
     // While it slides shut, the last status stays on it.
     var last by remember { mutableStateOf(perfetto) }
     SideEffect { if (text != null) last = perfetto }
     val shown = if (text != null) perfetto else last
+    val snackbar = LocalSnackbarHostState.current
+    val scope = rememberCoroutineScope()
+    val reveal = remember { revealLabel(OpenPlatform.current()) }
     AnimatedVisibility(
         text != null,
+        modifier,
         enter = if (reduce) fadeIn(tween(120)) else expandVertically(layoutSpring(), expandFrom = Alignment.Top) + fadeIn(tween(150)),
         exit = if (reduce) fadeOut(tween(120)) else shrinkVertically(layoutSpring(), shrinkTowards = Alignment.Top) + fadeOut(tween(120)),
     ) {
@@ -364,7 +417,7 @@ private fun PerfettoStatus(perfetto: PerfettoOpen) {
             is PerfettoOpen.Idle, is PerfettoOpen.PortBusy -> warnColor()
             else -> MaterialTheme.colorScheme.onSurfaceVariant
         }
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+        Column(Modifier.fillMaxWidth().padding(padding), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(shown.statusText.orEmpty(), style = MaterialTheme.typography.bodySmall, color = color)
             val url = (shown as? PerfettoOpen.Waiting)?.url ?: (shown as? PerfettoOpen.NoBrowser)?.url
             if (url != null) {
@@ -372,9 +425,22 @@ private fun PerfettoStatus(perfetto: PerfettoOpen) {
                     Text(url, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
                 }
             }
+            if (shown is PerfettoOpen.PortBusy) {
+                fun say(message: String) = scope.launch { snackbar?.showSnackbar(message) }
+                CardButtons(stacked = false) { m ->
+                    OutlinedButton(onClick = { if (!revealInFolder(shown.path)) say("Couldn't show ${shown.path.fileName}") }, modifier = m) {
+                        Text(reveal)
+                    }
+                    TextButton(onClick = { if (!openWebUrl(PerfettoSite)) say("Couldn't open a browser") }, modifier = m) {
+                        Text(OpenPerfettoSiteText)
+                    }
+                }
+            }
         }
     }
 }
+
+const val OpenPerfettoSiteText = "Open ui.perfetto.dev"
 
 /** The trace processor card until the trace is ready: the tool's download, the read's progress, or the failure. */
 @Composable
@@ -393,10 +459,7 @@ private fun NotReady(
     val flags by wait.flags.collectAsState()
     val traceBytes by produceState(0L, handle.key) { value = fileSize(handle.key) }
     val view = when (load) {
-        TraceLoad.WaitingForTool -> waitingCardView(
-            state, scanned, tool, flags.asked, flags.startedHere, flags.pending,
-            canceling = flags.canceling && state.isRunning, traceBytes,
-        )
+        TraceLoad.WaitingForTool -> waitingCardView(flags, state, scanned, tool, traceBytes)
         is TraceLoad.Reading -> ToolCardView.Reading(load.loadedBytes, traceBytes)
         is TraceLoad.Failed -> ToolCardView.ReadFailed(load.message, retry = onRetry != null, back = false)
         // Only while the ready content fades in.
@@ -421,46 +484,4 @@ private fun NotReady(
 internal suspend fun fileSize(key: TraceKey): Long = when (key) {
     is TraceKey.File -> withContext(Dispatchers.IO) { runCatching { Files.size(key.path) }.getOrDefault(0L) }
     is TraceKey.InReport -> 0L
-}
-
-/**
- * This view's side of the app-wide download while its trace waits for the tool (as the bug report's built-in trace
- * does): whether the user asked here, whether this view started it, a download call not yet returned, and a cancel
- * the tool is still cleaning up.
- */
-internal class ToolWait(private val tool: TraceTool, private val scope: CoroutineScope) {
-    data class Flags(val asked: Boolean, val startedHere: Boolean, val pending: Boolean = false, val canceling: Boolean = false)
-
-    val flags = MutableStateFlow(Flags(asked = tool.state.value.isRunning, startedHere = false))
-    private var call: Job? = null
-
-    /** Download and open, Try again, Update and open: downloads the pinned build, or joins the running download. */
-    fun download() {
-        val f = flags.value
-        val canceling = f.canceling && tool.state.value.isRunning
-        // A cancel still cleaning up leaves the tool running, but that download is the one being stopped, not another view's.
-        val joined = tool.state.value.isRunning && !canceling
-        flags.value = Flags(asked = true, startedHere = !joined, pending = true)
-        val job = scope.launch(start = CoroutineStart.LAZY) {
-            try {
-                tool.download()
-            } finally {
-                if (call === currentCoroutineContext()[Job]) flags.update { it.copy(pending = false) }
-            }
-        }
-        call = job
-        job.start()
-    }
-
-    /** Cancel: stops the download (every view's) and asks again. */
-    fun cancel() {
-        call?.cancel()
-        tool.cancel()
-        flags.value = Flags(asked = false, startedHere = false, canceling = tool.state.value.isRunning)
-    }
-
-    /** Back from a download error to the ask card. */
-    fun back() {
-        flags.update { it.copy(asked = false, startedHere = false, pending = false) }
-    }
 }

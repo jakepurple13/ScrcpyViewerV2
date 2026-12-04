@@ -2,6 +2,7 @@ package com.programmersbox.scrcpyviewer.traces
 
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceKey
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceSessions
+import com.programmersbox.scrcpyviewer.bugreport.trace.normalized
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -84,10 +85,4 @@ class TraceWindows(val sessions: TraceSessions) {
             closing -= k
         }
     }
-}
-
-/** Keyed as [TraceSessions] keys it: a file by its absolute, normalized path. */
-private fun TraceKey.normalized(): TraceKey = when (this) {
-    is TraceKey.File -> TraceKey.File(path.toAbsolutePath().normalize())
-    is TraceKey.InReport -> this
 }

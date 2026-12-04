@@ -2,6 +2,7 @@ package com.programmersbox.scrcpyviewer.traces
 
 import com.programmersbox.scrcpyviewer.bugreport.PerfettoUiServer
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PerfettoOpen
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -112,6 +113,30 @@ class PerfettoLauncherTest {
             delay(200)
             assertEquals(1, servers.get(), "one server")
             assertIs<PerfettoOpen.Waiting>(l.state.value)
+        } finally {
+            l.close()
+        }
+    }
+
+    /** A trace copied out first: Starting while it copies (a second open ignored), then why the copy failed. */
+    @Test
+    fun openWithResolveShowsStartingThenFailed() = runBlocking<Unit> {
+        val servers = AtomicInteger()
+        val l = launcher(freePort(), servers)
+        val copying = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        try {
+            assertTrue(l.open("big.pftrace") { copying.complete(Unit); gate.await(); throw java.io.IOException("disk full") })
+            withTimeout(10_000) { copying.await() }
+            assertEquals(PerfettoOpen.Starting, l.state.value)
+            assertFalse(l.open(trace), "busy while it copies")
+            gate.complete(Unit)
+            val failed = l.awaitState { it is PerfettoOpen.Failed }
+            assertEquals(PerfettoOpen.Failed("Couldn't copy big.pftrace out of the report: disk full"), failed)
+            assertEquals(0, servers.get(), "no server without the file")
+            // Resolved: served like a path. The job ends just after it sets Failed; retry until a click lands.
+            withTimeout(5_000) { while (!l.open("my.pftrace") { trace }) delay(20) }
+            assertEquals("fake trace bytes", fetch(l.awaitState { it is PerfettoOpen.Waiting } as PerfettoOpen.Waiting))
         } finally {
             l.close()
         }

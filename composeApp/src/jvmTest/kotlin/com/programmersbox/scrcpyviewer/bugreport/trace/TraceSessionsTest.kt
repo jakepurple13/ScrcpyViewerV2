@@ -11,15 +11,18 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.util.Collections
+import kotlin.io.path.createDirectories
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.writeText
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -286,5 +289,31 @@ class TraceSessionsTest {
         a.state.await("ready") { it is TraceLoad.Ready }
         b.state.await("ready") { it is TraceLoad.Ready }
         assertEquals(1, starter.starts.size)
+    }
+
+    /** Review focus 1: one report trace reached by `dir/./r.zip`, `dir/r.zip` and a symlinked folder is one processor. */
+    @Test
+    fun inReportZipSpellingsShareOneSession() = runBlocking<Unit> {
+        val starter = FakeStarter()
+        val s = sessions(FakeTraceTool(initial = ready), starter)
+        val reports = dir.resolve("reports").createDirectories()
+        val zip = reports.resolve("r.zip").also { it.writeText("zip") }
+        val link = Files.createSymbolicLink(dir.resolve("linked"), reports)
+        val a = s.acquire(TraceKey.InReport(reports.resolve("./r.zip"), "FS/data/misc/perfetto-traces/t.pftrace"), resolve)
+        val b = s.acquire(TraceKey.InReport(zip, "FS/data/misc/perfetto-traces/t.pftrace"), resolve)
+        val c = s.acquire(TraceKey.InReport(link.resolve("r.zip"), "FS/data/misc/perfetto-traces/t.pftrace"), resolve)
+        a.state.await("a ready") { it is TraceLoad.Ready }
+        b.state.await("b ready") { it is TraceLoad.Ready }
+        c.state.await("c ready") { it is TraceLoad.Ready }
+        assertEquals(1, starter.starts.size)
+        assertEquals(1, s.loaded.value.size)
+        assertEquals(a.key, c.key)
+    }
+
+    @Test
+    fun readsTheProcessorsProgressLines() {
+        assertEquals(12_340_000L, loadedBytes("Loading trace: 12.34 MB"))
+        assertEquals(38_400_000L, loadedBytes("Trace loaded: 38.40 MB in 1.2s (32.0 MB/s)"))
+        assertNull(loadedBytes("[HTTP] Starting HTTP server on 127.0.0.1:41234"))
     }
 }

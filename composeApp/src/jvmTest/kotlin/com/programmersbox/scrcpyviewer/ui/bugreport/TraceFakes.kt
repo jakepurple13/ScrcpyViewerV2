@@ -6,6 +6,7 @@ import com.programmersbox.scrcpyviewer.bugreport.trace.ToolPlatform
 import com.programmersbox.scrcpyviewer.bugreport.trace.ToolState
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceProcessorManifest
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceQueries
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceSessionStarter
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceTool
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope

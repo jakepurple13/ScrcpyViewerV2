@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -82,70 +83,67 @@ import com.programmersbox.scrcpyviewer.bugreport.ReportSection
 import com.programmersbox.scrcpyviewer.bugreport.ReportSource
 import com.programmersbox.scrcpyviewer.bugreport.sections.AppInfo
 import com.programmersbox.scrcpyviewer.bugreport.sections.BatteryData
+import com.programmersbox.scrcpyviewer.bugreport.sections.CpuData
+import com.programmersbox.scrcpyviewer.bugreport.sections.CrashEvent
 import com.programmersbox.scrcpyviewer.bugreport.sections.CrashSource
+import com.programmersbox.scrcpyviewer.bugreport.sections.GraphicsData
 import com.programmersbox.scrcpyviewer.bugreport.sections.HeatData
 import com.programmersbox.scrcpyviewer.bugreport.sections.KeptAwakeData
 import com.programmersbox.scrcpyviewer.bugreport.sections.KernelLog
 import com.programmersbox.scrcpyviewer.bugreport.sections.MemoryData
 import com.programmersbox.scrcpyviewer.bugreport.sections.NetworkData
 import com.programmersbox.scrcpyviewer.bugreport.sections.Overview
-import com.programmersbox.scrcpyviewer.bugreport.sections.ReportEntry
-import com.programmersbox.scrcpyviewer.bugreport.sections.ReportHealth
-import com.programmersbox.scrcpyviewer.bugreport.sections.StorageData
-import com.programmersbox.scrcpyviewer.bugreport.sections.RunningData
-import com.programmersbox.scrcpyviewer.bugreport.sections.CpuData
-import com.programmersbox.scrcpyviewer.bugreport.sections.GraphicsData
 import com.programmersbox.scrcpyviewer.bugreport.sections.PowerData
 import com.programmersbox.scrcpyviewer.bugreport.sections.RadiosData
+import com.programmersbox.scrcpyviewer.bugreport.sections.ReportEntry
+import com.programmersbox.scrcpyviewer.bugreport.sections.ReportHealth
+import com.programmersbox.scrcpyviewer.bugreport.sections.RunningData
 import com.programmersbox.scrcpyviewer.bugreport.sections.SetupData
-import com.programmersbox.scrcpyviewer.bugreport.sections.TraceData
+import com.programmersbox.scrcpyviewer.bugreport.sections.StorageData
 import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineData
+import com.programmersbox.scrcpyviewer.bugreport.sections.TraceData
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceProcessorTool
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceSessions
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceTool
+import com.programmersbox.scrcpyviewer.traces.TraceLibrary
+import com.programmersbox.scrcpyviewer.traces.TraceWindows
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.AllServicesScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.AppsScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.BatteryScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.CpuScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.CrashesScreen
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.isProtoSource
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.FilesScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.GraphicsScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.HeatScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.KeptAwakeScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.KernelLogScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.MemoryScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.NetworkScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.OverviewScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PowerScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PropertiesScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.RadiosScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ReportHealthScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ReportInfo
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.StorageScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ReportTraceSection
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.RunningScreen
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.CpuScreen
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.GraphicsScreen
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PowerScreen
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.RadiosScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.SetupScreen
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PerfettoSite
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceScreen
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.InAppTraceUi
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ToolCardActions
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ToolCardView
-import com.programmersbox.scrcpyviewer.bugreport.trace.TraceProcessorTool
-import kotlinx.coroutines.flow.MutableStateFlow
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.StorageScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TimelineScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.badge
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.crashCopyText
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.isProtoSource
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedAccelerate
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.common.LocalSnackbarHostState
 import com.programmersbox.scrcpyviewer.ui.common.OpenPlatform
 import com.programmersbox.scrcpyviewer.ui.common.ShareLauncher
-import com.programmersbox.scrcpyviewer.ui.common.rememberShareLauncher
-import com.programmersbox.scrcpyviewer.bugreport.sections.CrashEvent
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.badge
-import androidx.compose.material.icons.outlined.Share
-import java.nio.file.Path
+import com.programmersbox.scrcpyviewer.ui.common.mimeFor
 import com.programmersbox.scrcpyviewer.ui.common.rememberCopyAction
 import com.programmersbox.scrcpyviewer.ui.common.rememberCopyActionWithMessage
+import com.programmersbox.scrcpyviewer.ui.common.rememberShareLauncher
 import com.programmersbox.scrcpyviewer.ui.common.revealInFolder
-import com.programmersbox.scrcpyviewer.ui.common.openWebUrl
 import com.programmersbox.scrcpyviewer.ui.common.revealLabel
 import com.programmersbox.scrcpyviewer.ui.common.systemReducesMotion
 import com.programmersbox.scrcpyviewer.ui.navigation.SHARED_AXIS_ENTER_DELAY_MILLIS
@@ -159,11 +157,13 @@ import com.programmersbox.scrcpyviewer.ui.window.launch.fadeWindow
 import com.programmersbox.scrcpyviewer.ui.window.launch.setWindowAlpha
 import dev.nucleusframework.application.LocalNucleusApplicationScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 import java.awt.Rectangle
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.Path
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -207,13 +207,19 @@ fun ReportWindow(
     cacheDir: BugReportCacheDir = koinInject(),
     screenGeometry: ScreenGeometry = koinInject(),
     traceTool: TraceProcessorTool = koinInject(),
+    traceSessions: TraceSessions = koinInject(),
+    traceLibrary: TraceLibrary = koinInject(),
+    traceWindows: TraceWindows = koinInject(),
     opener: () -> Rectangle? = { null },
     onClose: () -> Unit,
 ) {
     val motion = remember { !systemReducesMotion() }
     val scope = rememberCoroutineScope()
     val vm = remember(report.zip) {
-        ReportViewModel(report.zip, cacheDir.path, scope, report.start, report.logcatQuery, traceTool = traceTool)
+        ReportViewModel(
+            report.zip, cacheDir.path, scope, report.start, report.logcatQuery,
+            traceSessions = traceSessions, traceTool = traceTool, resolveTrace = traceLibrary::resolve,
+        )
     }
     DisposableEffect(vm) { onDispose { vm.close() } }
     val state by vm.state.collectAsState()
@@ -247,8 +253,6 @@ fun ReportWindow(
             snackbar.showSnackbar(message)
         }
     }
-    // "Download canceled…" and other notes from the built-in trace.
-    LaunchedEffect(vm) { vm.inApp?.notices?.collect { toast(it) } }
     val openReport = rememberOpenReportPicker(windows, onError = toast)
     val drop = remember(windows) { ReportZipDropTarget({ zips -> zips.forEach { windows.open(it, onError = toast) } }) }
     LocalNucleusApplicationScope.current.AppWindow(
@@ -307,7 +311,7 @@ fun ReportWindow(
         CompositionLocalProvider(LocalSnackbarHostState provides snackbar) {
             Box(Modifier.fillMaxSize().reportZipDrop(drop)) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-                    ReportWindowBody(report, vm, state, windows)
+                    ReportWindowBody(report, vm, state, windows, traceTool, traceWindows, traceLibrary)
                 }
                 ReportDropOverlay(drop)
                 FlashOutline(flash.value)
@@ -334,7 +338,15 @@ internal fun crashShareAction(launcher: ShareLauncher): ((CrashEvent) -> Unit)? 
 
 /** The window's content for [vm]: the shell at once, the section bodies once the report has opened. */
 @Composable
-private fun ReportWindowBody(report: OpenReport, vm: ReportViewModel, state: ReportState, windows: BugReportWindows) {
+private fun ReportWindowBody(
+    report: OpenReport,
+    vm: ReportViewModel,
+    state: ReportState,
+    windows: BugReportWindows,
+    traceTool: TraceTool,
+    traceWindows: TraceWindows,
+    traceLibrary: TraceLibrary,
+) {
     val ready = state as? ReportState.Ready
     val counts by vm.searchCounts.collectAsState()
     val parsing by vm.parsing.collectAsState()
@@ -343,7 +355,8 @@ private fun ReportWindowBody(report: OpenReport, vm: ReportViewModel, state: Rep
     val services by remember(vm) { vm.section(ReportSection.Services) }.collectAsState()
     val servicesCount = ((services as? SectionState.Ready<*>)?.data as? List<*>)?.size ?: 0
     val badges by vm.badges.collectAsState()
-    val ring by (vm.inApp?.downloadProgress ?: remember { MutableStateFlow<Float?>(null) }).collectAsState()
+    // The Trace item's ring while this window's trace waits for the tool's download.
+    val ring by (vm.trace?.downloadRing ?: remember { MutableStateFlow<Float?>(null) }).collectAsState()
     val progress = remember(ring) { ring?.let { mapOf(ReportSection.Trace to it) } ?: emptyMap() }
     val copy = rememberCopyAction()
     val platform = remember { OpenPlatform.current() }
@@ -375,7 +388,7 @@ private fun ReportWindowBody(report: OpenReport, vm: ReportViewModel, state: Rep
         when (state) {
             ReportState.Loading -> Loading("Opening report…")
             is ReportState.Failed -> Message(state.message)
-            is ReportState.Ready -> ReadySection(report, vm, state, section, windows, platform)
+            is ReportState.Ready -> ReadySection(report, vm, state, section, windows, platform, traceTool, traceWindows, traceLibrary)
         }
     }
 }
@@ -389,6 +402,9 @@ private fun ReadySection(
     section: ReportSection,
     windows: BugReportWindows,
     platform: OpenPlatform,
+    traceTool: TraceTool,
+    traceWindows: TraceWindows,
+    traceLibrary: TraceLibrary,
 ) {
     val copy = rememberCopyAction()
     val copyWithMessage = rememberCopyActionWithMessage()
@@ -501,41 +517,39 @@ private fun ReadySection(
         }
         ReportSection.Trace -> {
             val sectionState by remember(section) { vm.section(section) }.collectAsState()
-            val perfetto by vm.perfettoState.collectAsState()
-            val active by vm.perfettoTrace.collectAsState()
-            val inApp = vm.inApp
-            val phase by (inApp?.phase ?: remember { MutableStateFlow<InAppPhase>(InAppPhase.Idle) }).collectAsState()
-            val card by (inApp?.card ?: remember { MutableStateFlow<ToolCardView?>(null) }).collectAsState()
-            val scrollPending by (inApp?.scrollPending ?: remember { MutableStateFlow(false) }).collectAsState()
-            val inAppUi = inApp?.let { app ->
-                val t = phase.trace
-                InAppTraceUi(
-                    trace = t, card = card, onOpenHere = app::openHere,
-                    actions = ToolCardActions(
-                        onDownload = app::download, onCancel = app::cancel, onBack = app::back,
-                        onOpenInPerfetto = { t?.let(vm::openInPerfettoFromCard) },
-                        onKeepInstalled = app::keepInstalled, onRetryRead = app::retryRead,
-                    ),
-                    scrollPending = scrollPending, onScrolled = app::scrolled,
-                )
-            }
+            val perfetto by vm.perfetto.state.collectAsState()
+            val perfettoTrace by vm.perfettoTrace.collectAsState()
+            // The window always gives its view model the shared sessions, so the report's trace is there.
+            val trace = checkNotNull(vm.trace) { "A report window's view model holds its trace" }
+            val selected by trace.selected.collectAsState()
+            val handle by trace.handle.collectAsState()
+            val data = (sectionState as? SectionState.Ready<*>)?.data as? TraceData
+            // The first trace opens as the section opens; its tool card still asks before any download.
+            LaunchedEffect(trace, data) { if (data != null) trace.showFirst(data) }
             if (sectionState is SectionState.Loading) {
                 SectionPlaceholder(section, sectionState)
             } else {
-                TraceScreen(
-                    (sectionState as? SectionState.Ready<*>)?.data as? TraceData, perfetto,
-                    onOpen = vm::openInPerfetto,
+                ReportTraceSection(
+                    data, selected, handle, traceTool, trace.wait, perfetto, perfettoTrace,
+                    onPick = trace::show,
+                    onOpenInPerfetto = { vm.openInPerfetto(it) },
+                    onOpenInNewWindow = { t -> traceWindows.open(trace.key(t)) },
                     onReveal = { reveal(it.entry) },
-                    // Port busy: the trace is already copied out, at [path].
-                    onRevealPath = { path ->
-                        if (!revealInFolder(path)) scope.launch { snackbar?.showSnackbar("Couldn't show ${path.fileName}") }
+                    onShare = if (shareLauncher.supported) {
+                        { t ->
+                            shareLauncher.share {
+                                // The library's cached copy, as the Traces panel shares: it outlives this window.
+                                val path = traceLibrary.resolve(trace.key(t))
+                                file(path.toString(), mimeFor(path))
+                            }
+                        }
+                    } else {
+                        null
                     },
-                    onOpenSite = {
-                        if (!openWebUrl(PerfettoSite)) scope.launch { snackbar?.showSnackbar("Couldn't open a browser") }
-                    },
+                    onCloseTrace = trace::closeTrace,
+                    onRetry = trace::retry,
+                    onReload = trace::reload,
                     onOpenHealth = { vm.go(ReportSection.Health) },
-                    activeTrace = active,
-                    inApp = inAppUi,
                 )
             }
         }
