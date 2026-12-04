@@ -98,6 +98,21 @@ class LogcatTabSceneTest {
 
     private fun SceneDriver.shown(): List<String> = allMessages.filter { text(it).isNotEmpty() }
 
+    /** Waits (up to 5 s of real time) for the lines filtered off the UI thread to be [expected], then checks them. */
+    private fun SceneDriver.awaitShown(expected: List<String>, message: String) {
+        awaitUntil { shown() == expected }
+        assertEquals(expected, shown(), message)
+    }
+
+    private fun SceneDriver.awaitUntil(done: () -> Boolean) {
+        val until = System.nanoTime() + 5_000_000_000L
+        while (!done() && System.nanoTime() < until) {
+            Thread.sleep(5)
+            frames(2)
+        }
+        frames(10)
+    }
+
     @Test
     fun linesAtEveryWidth() {
         for (w in TabWidths) {
@@ -126,11 +141,11 @@ class LogcatTabSceneTest {
                 open(TraceTab.Logcat, w)
                 for (l in LogLevelLetters) assertTrue(tagged(logLevelChipTag(l)).isNotEmpty(), "$w: chip $l")
                 clickTag(logLevelChipTag('E'))
-                assertEquals(allMessages - "Sync failed: timeout", shown(), "$w: errors off")
+                awaitShown(allMessages - "Sync failed: timeout", "$w: errors off")
                 clickTag(logLevelChipTag('V'))
-                assertEquals(allMessages - "Sync failed: timeout" - "frame skipped", shown(), "$w: verbose off too")
+                awaitShown(allMessages - "Sync failed: timeout" - "frame skipped", "$w: verbose off too")
                 clickTag(logLevelChipTag('E'))
-                assertEquals(allMessages - "frame skipped", shown(), "$w: errors back")
+                awaitShown(allMessages - "frame skipped", "$w: errors back")
                 assertTextsFit(w, 800, inside = false)
             }
         }
@@ -148,14 +163,14 @@ class LogcatTabSceneTest {
                 }
                 clickTag(logPackageItemTag("com.example.sync"))
                 frames(30)
-                assertEquals(listOf("Sync failed: timeout", "retrying in 5 s", "frame skipped"), shown(), "$w: only the app's lines")
+                awaitShown(listOf("Sync failed: timeout", "retrying in 5 s", "frame skipped"), "$w: only the app's lines")
                 open(TraceTab.Overview, w)
                 open(TraceTab.Logcat, w)
                 assertEquals(listOf("Sync failed: timeout", "retrying in 5 s", "frame skipped"), shown(), "$w: kept after a tab switch")
                 clickTag(LogPackageMenuTag)
                 clickTag(logPackageItemTag(null))
                 frames(30)
-                assertEquals(allMessages, shown(), "$w: all apps again")
+                awaitShown(allMessages, "$w: all apps again")
                 assertTextsFit(w, 800, inside = false)
             }
         }
@@ -169,13 +184,14 @@ class LogcatTabSceneTest {
             val field = tagged(LogSearchFieldTag).single()
             field.config[SemanticsActions.SetText].action?.invoke(AnnotatedString("SYNCJOB"))
             frames(30)
-            assertEquals(listOf("Sync failed: timeout", "retrying in 5 s"), shown(), "by tag")
+            awaitShown(listOf("Sync failed: timeout", "retrying in 5 s"), "by tag")
             tagged(LogSearchFieldTag).single().config[SemanticsActions.SetText].action?.invoke(AnnotatedString("underrun"))
             frames(30)
-            assertEquals(listOf("underrun on track 7"), shown(), "by message")
+            awaitShown(listOf("underrun on track 7"), "by message")
             tagged(LogSearchFieldTag).single().config[SemanticsActions.SetText].action?.invoke(AnnotatedString("nothing like it"))
             frames(30)
-            assertTrue(shown().isEmpty() && text(NoMatchingLinesText).isNotEmpty(), "no match says so")
+            awaitShown(emptyList(), "no match")
+            assertTrue(text(NoMatchingLinesText).isNotEmpty(), "no match says so")
         }
     }
 
@@ -221,6 +237,32 @@ class LogcatTabSceneTest {
         }
     }
 
+    /**
+     * Quick successive search changes over many lines: each change cancels the pass in flight, and the list ends on
+     * the newest text's lines (and stays there).
+     */
+    @Test
+    fun newestSearchWins() {
+        val total = 20_000
+        val db = LogDb((1..total).map { FakeLog(it.toLong() * 1_000, 4, "T", "line $it", 1, "p") })
+        viewer(700, db) {
+            open(TraceTab.Logcat, 700)
+            frames(30)
+            for (t in listOf("line 1", "line 12", "line 123", "line 1234")) {
+                tagged(LogSearchFieldTag).single().config[SemanticsActions.SetText].action?.invoke(AnnotatedString(t))
+                frame()
+            }
+            // "line 1234" and "line 12340" to "line 12349".
+            val newest = logCountText(11, total)
+            awaitUntil { text(newest).isNotEmpty() }
+            assertTrue(text(newest).isNotEmpty(), "the newest search's count")
+            assertTrue(text("line 1234").isNotEmpty() && text("line 12349").isNotEmpty(), "the newest search's lines")
+            Thread.sleep(200)
+            frames(30)
+            assertTrue(text(newest).isNotEmpty(), "no stale pass lands later")
+        }
+    }
+
     /** Without reduce motion the tab settles with its lines shown. */
     @Test
     fun settlesWithMotion() {
@@ -229,7 +271,7 @@ class LogcatTabSceneTest {
             frames(120)
             clickTag(logLevelChipTag('W'))
             frames(120)
-            assertEquals(allMessages - "underrun on track 7", shown())
+            awaitShown(allMessages - "underrun on track 7", "warnings off")
         }
     }
 }

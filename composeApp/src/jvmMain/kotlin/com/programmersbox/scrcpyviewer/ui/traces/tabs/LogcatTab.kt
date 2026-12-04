@@ -32,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -60,6 +61,9 @@ import com.programmersbox.scrcpyviewer.ui.theme.OutlinedTextField
 import com.programmersbox.scrcpyviewer.ui.theme.styledCorner
 import com.programmersbox.scrcpyviewer.ui.traces.FactsLoad
 import com.programmersbox.scrcpyviewer.ui.traces.FactsSwitch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 /** What the no-data card names when the trace has no logcat. */
@@ -101,10 +105,28 @@ internal class LogcatFilter {
         levels = if (level in levels) levels - level else levels + level
     }
 
-    fun keeps(line: TraceLogLine, words: String): Boolean =
-        (line.level !in LogLevelLetters || line.level in levels) &&
+}
+
+/**
+ * The [lines] kept by [levels], [process] and [words] (as [LogcatFilter] says), with their places in the query's
+ * order. [check] runs every few thousand lines, so a pass whose inputs are stale can stop early.
+ */
+internal inline fun filterLogLines(
+    lines: List<TraceLogLine>,
+    levels: Set<Char>,
+    process: String?,
+    words: String,
+    check: () -> Unit = {},
+): List<IndexedValue<TraceLogLine>> {
+    val out = ArrayList<IndexedValue<TraceLogLine>>()
+    for ((i, line) in lines.withIndex()) {
+        if (i % 4096 == 0) check()
+        val keep = (line.level !in LogLevelLetters || line.level in levels) &&
             (process == null || line.process == process) &&
             (words.isEmpty() || line.msg.contains(words, true) || line.tag.contains(words, true) || line.process?.contains(words, true) == true)
+        if (keep) out += IndexedValue(i, line)
+    }
+    return out
 }
 
 /** [letter]'s level for the app's logcat colors: F is logcat's Assert; an unknown one takes Verbose's. */
@@ -141,7 +163,15 @@ internal fun LogcatTab(
             val words = filter.search.trim()
             val levels = filter.levels
             val process = filter.process
-            val shown = remember(page, words, levels, process) { page.lines.withIndex().filter { filter.keeps(it.value, words) } }
+            // The filters as the tab opened: filtered here once, so kept filters show at once after a tab switch.
+            val opened = remember(page) { listOf(words, levels, process) }
+            val first = remember(page) { filterLogLines(page.lines, levels, process, words) }
+            // Each change filters off the UI thread (up to LogLinesLimit lines per keystroke). A newer change cancels
+            // the pass in flight, so only the newest inputs' lines are published; the old list stays until then.
+            val shown by produceState(first, page, words, levels, process) {
+                if (value === first && listOf(words, levels, process) == opened) return@produceState
+                value = withContext(Dispatchers.Default) { filterLogLines(page.lines, levels, process, words) { ensureActive() } }
+            }
             // Exactly the page's height: the list scrolls, not the page around it.
             Column(Modifier.fillMaxWidth().height(pageHeight)) {
                 OutlinedTextField(
