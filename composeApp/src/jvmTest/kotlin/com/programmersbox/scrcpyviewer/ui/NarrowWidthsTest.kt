@@ -74,6 +74,9 @@ import com.programmersbox.scrcpyviewer.adb.AdbClient
 import com.programmersbox.scrcpyviewer.adb.Device
 import com.programmersbox.scrcpyviewer.adb.DeviceInfo
 import com.programmersbox.scrcpyviewer.adb.DeviceState
+import com.programmersbox.scrcpyviewer.adb.remoteInfo
+import com.programmersbox.scrcpyviewer.remote.ParkReason
+import com.programmersbox.scrcpyviewer.remote.Parked
 import com.programmersbox.scrcpyviewer.adb.ShellEvent
 import com.programmersbox.scrcpyviewer.adb.ShellResult
 import com.programmersbox.scrcpyviewer.adb.ShellRunner
@@ -340,6 +343,41 @@ class NarrowWidthsTest {
                 d.frames(150)
                 if (window < 840) d.clickText("SM X710", content)
                 check(d, "Mirror", content, "Devices at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
+    /** A phone disconnected from remote access: the Not connected section opens, and its Connect fits every window. */
+    @Test
+    fun `Devices - Not connected section at every window width`() {
+        val parked = Device(
+            "127.0.0.1:41000", DeviceState.Offline, "not reachable", null, null, null, true, null,
+            remote = remoteInfo(hardwareSerial = "3A28", reachable = false)
+                .copy(parked = Parked(ParkReason.EndedOnPhone, System.currentTimeMillis())),
+        )
+        for (window in windows) onEdt {
+            val content = window - RAIL
+            val state = devices.copy(devices = devices.devices + parked)
+            val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true) {
+                        Surface {
+                            Box(Modifier.width(content.dp).fillMaxHeight()) {
+                                DevicesContent(
+                                    state, onSelect = {}, onOpen = {}, onQuery = {}, onGroup = {}, onToggle = { _, _ -> }, onValue = { _, _ -> },
+                                    onSave = {}, onSaveAsNew = {}, onMirror = {}, panes = rememberListDetailPanes(), motion = false,
+                                )
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                d.clickText("Not connected (1)", content)
+                check(d, "Connect", content, "Devices Not connected at $window")
             } finally {
                 d.scene.close()
             }

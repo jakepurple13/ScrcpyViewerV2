@@ -17,6 +17,8 @@ import com.programmersbox.scrcpyviewer.adb.DeviceInfo
 import com.programmersbox.scrcpyviewer.adb.DeviceState
 import com.programmersbox.scrcpyviewer.adb.RemoteInfo
 import com.programmersbox.scrcpyviewer.adb.remoteInfo
+import com.programmersbox.scrcpyviewer.remote.ParkReason
+import com.programmersbox.scrcpyviewer.remote.Parked
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
 import com.programmersbox.scrcpyviewer.ui.onEdt
 import com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme
@@ -71,7 +73,33 @@ class RemoteRowTest {
         val state = DevicesUiState(devices = listOf(up), adbConnected = true, selectedSerial = up.serial)
         assertNull(wifiButtonState(up, state))
         val texts = menuTexts(linkDevices(listOf(up)).single(), mapOf("R5CX12GDWPZ" to true))
-        assertEquals(listOf("Mirror", "double-click", "Turn off remote access"), texts)
+        assertEquals(listOf("Mirror", "double-click", "Disconnect", "Turn off remote access"), texts)
+    }
+
+    @Test
+    fun disconnectItemLabel() = onEdt {
+        val up = remote(remoteInfo(hardwareSerial = "R5CX12GDWPZ"))
+        // A remote-only row: "Disconnect".
+        assertEquals(
+            listOf("Mirror", "double-click", "Disconnect", "Turn off remote access"),
+            menuTexts(linkDevices(listOf(up)).single(), mapOf("R5CX12GDWPZ" to true)),
+        )
+        // The same phone on Wi-Fi too: "Disconnect remote", next to Wi-Fi's own disconnect.
+        val wifi = Device("192.168.1.42:5555", DeviceState.Device, "device", "SM_A156U1", null, 2, true, info)
+        val both = menuTexts(LinkedDevice(null, wifi, up), mapOf("R5CX12GDWPZ" to true))
+        assertEquals(
+            listOf("Disconnect Wi-Fi", "Disconnect remote", "Turn off remote access"),
+            both.filter { it.startsWith("Disconnect") || it.startsWith("Turn") },
+        )
+        // Parked: no Disconnect (it already is).
+        val parked = remote(
+            remoteInfo(hardwareSerial = "R5CX12GDWPZ", reachable = false).copy(parked = Parked(ParkReason.Disconnected, now)),
+        )
+        assertFalse("Disconnect" in menuTexts(LinkedDevice(null, null, parked), mapOf("R5CX12GDWPZ" to true)))
+        // Clicking it disconnects the phone by its hardware serial.
+        val disconnected = mutableListOf<String>()
+        menuTexts(linkDevices(listOf(up)).single(), mapOf("R5CX12GDWPZ" to true), click = "Disconnect", onDisconnectRemote = { disconnected += it })
+        assertEquals(listOf("R5CX12GDWPZ"), disconnected)
     }
 
     @Test
@@ -120,11 +148,13 @@ class RemoteRowTest {
         click: String? = null,
         onSetUp: (String) -> Unit = {},
         onTurnOff: (LinkedDevice) -> Unit = {},
+        onDisconnectRemote: (String) -> Unit = {},
     ): List<String> {
         val state = DevicesUiState(devices = link.links, adbConnected = true)
         val actions = RowActions(
             onOpen = {}, onConnectWifi = {}, onDisconnect = {}, canMirror = { true },
             remoteLinks = remoteLinks, onSetUpRemote = onSetUp, onTurnOffRemote = onTurnOff,
+            onDisconnectRemote = onDisconnectRemote,
         )
         val d = SceneDriver(ImageComposeScene(400, 300, Density(1f)) {
             ScrcpyViewerTheme(ThemeMode.Light) {

@@ -152,6 +152,17 @@ class DevicesViewModel(
         viewModelScope.launch { _notices.emit(WifiNotice(remote.turnOff(serial, link.usb))) }
     }
 
+    /** Stops dialing the phone with [hardwareSerial] until Connect (the row menu's Disconnect); the snackbar says so. */
+    fun disconnectRemote(hardwareSerial: String) {
+        viewModelScope.launch { _notices.emit(WifiNotice(remote.disconnect(hardwareSerial))) }
+    }
+
+    /** Dials a phone in the Not connected section once (its Connect button). */
+    fun connectRemote(hardwareSerial: String) = remote.connect(hardwareSerial)
+
+    /** Removes a phone in the Not connected section from this computer's linked devices (its ✕, once confirmed). */
+    fun forgetRemote(hardwareSerial: String) = remote.forget(hardwareSerial)
+
     private val switching = MutableStateFlow<Set<String>>(emptySet())
     private val restart = MutableStateFlow(RestartUi())
     private val _notices = MutableSharedFlow<WifiNotice>(extraBufferCapacity = 8)
