@@ -52,6 +52,7 @@ enum class AgentSwitch(
     FilesPull("files_pull", "Copy files from the phone", "List folders and copy files to Downloads/Scrcpy Vwr/agent", SwitchKind.PrivateData, AgentGroup.Files, true),
     FilesPush("files_push", "Copy files to the phone", "Put files in Download or a debuggable app's folder", SwitchKind.Changes, AgentGroup.Files, true, "copy files to"),
     DeviceState("device_state", "Read device state", "Battery, network, language, display and animation settings", SwitchKind.Reads, AgentGroup.Device, true),
+    DeviceSettings("device_settings", "Change device settings", "Dark mode, font size, animations, language, stay awake, show taps", SwitchKind.Changes, AgentGroup.Device, true, "change settings on"),
     ActionsList("actions_list", "See your quick actions", "List the quick actions you've made", SwitchKind.Reads, AgentGroup.QuickActions, true),
 }
 

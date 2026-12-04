@@ -9,6 +9,7 @@ import com.programmersbox.scrcpyviewer.agent.tools.bugReportTools
 import com.programmersbox.scrcpyviewer.agent.tools.databaseTools
 import com.programmersbox.scrcpyviewer.agent.tools.deviceTools
 import com.programmersbox.scrcpyviewer.agent.tools.appControlTools
+import com.programmersbox.scrcpyviewer.agent.tools.deviceSettingTools
 import com.programmersbox.scrcpyviewer.agent.tools.fileTools
 import com.programmersbox.scrcpyviewer.agent.tools.inputTools
 import com.programmersbox.scrcpyviewer.agent.tools.logTools
@@ -152,6 +153,7 @@ class AgentToolsImpl(
         databaseTools(reg)
         fileTools(reg)
         pushTools(reg)
+        deviceSettingTools(reg)
         deviceTools(reg)
         actionTools(reg)
         reg.controlTools()
@@ -737,6 +739,7 @@ class AgentToolsImpl(
             "set_permission" to "changed a permission",
             "open_link" to "opened a link",
             "push_file" to "copied a file to the phone",
+            "set_device_setting" to "changed a setting",
         )
 
         /** The last line of a tool's description: the switch that governs it. */
@@ -758,7 +761,7 @@ class AgentToolsImpl(
             "list_dir", "pull_file", "device_state", "list_actions",
             "tap", "swipe", "type_text", "press_key",
             "launch_app", "stop_app", "clear_app_data", "set_permission", "open_link",
-            "push_file",
+            "push_file", "set_device_setting",
         )
 
         const val SETTLE_MS = 5_000L
