@@ -2,6 +2,8 @@ package com.programmersbox.scrcpyviewer.actions
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class CommandTemplateTest {
@@ -69,5 +71,88 @@ class CommandTemplateTest {
             ),
         )
         assertEquals("awk '{print}' 'v'", CommandTemplate.substituteForShell("awk '{{print}}' {x}", mapOf("x" to "v")))
+    }
+
+    @Test
+    fun `an apostrophe in a comment doesn't open a quote`() {
+        assertEquals("echo hi # don't\necho ';echo PWNED'", shell("echo hi # don't\necho {x}", ";echo PWNED"))
+        // # inside a word is not a comment.
+        assertEquals("echo a#b ';x'", shell("echo a#b {x}", ";x"))
+    }
+
+    @Test
+    fun `values the scanner can't place are refused`() {
+        for ((template, value) in listOf(
+            "echo hi # {x}" to "a\necho PWNED #",
+            "echo hi # {x}" to "a",
+            "cat <<EOF\n{x}\nEOF" to "\$(echo PWNED)",
+            "cat <<'EOF'\n{x}\nEOF" to "a\nEOF\necho PWNED #",
+            "echo \\{x}" to ";echo PWNED;'",
+            "echo \"\\{x}\"" to "\"; echo PWNED; #",
+            "echo \$'{x}'" to "\\';echo PWNED;#",
+            "echo `echo {x}`" to "\$(echo PWNED)",
+            "echo \${{x}}" to "(echo PWNED)",
+            "echo \"\$(echo '{x}')\"" to "';echo PWNED;'",
+            "echo \$(( {x} ))" to "1",
+            "echo '{x}" to "a",
+        )) {
+            assertNull(shell(template, value), "refused: $template with $value")
+        }
+    }
+
+    @Test
+    fun `a variable right after a dollar is refused`() {
+        assertNull(CommandTemplate.substituteForShell("echo {d}{x}", mapOf("x" to "(echo PWNED)"), raw = mapOf("d" to "$")))
+        assertNull(CommandTemplate.substituteForShell("echo \"{d}{x}\"", mapOf("x" to "(echo PWNED)"), raw = mapOf("d" to "$")))
+    }
+
+    @Test
+    fun `line breaks and NUL in values are refused`() {
+        for (v in listOf("a\nb", "a\rb", "a\u0000b")) assertNull(shell("echo {x}", v))
+    }
+
+    @Test
+    fun `defaults move the quote state`() {
+        // it's leaves a quote open, so the value would sit inside it: refused.
+        assertNull(
+            CommandTemplate.substituteForShell("echo {a} {x}", mapOf("x" to ";echo PWNED;'"), raw = mapOf("a" to "it's")),
+        )
+        // A default that opens a quote and one that closes it: the value between them is inside single quotes.
+        assertEquals(
+            "echo 'a '\\''c' 'd'",
+            CommandTemplate.substituteForShell("echo {a}{x}{b} 'd'", mapOf("x" to "'c"), raw = mapOf("a" to "'a ", "b" to "'")),
+        )
+    }
+
+    @Test
+    fun `defaults alone run as written`() {
+        assertEquals("cat <<EOF\nhi\nEOF", CommandTemplate.substituteForShell("cat <<EOF\n{x}\nEOF", emptyMap(), raw = mapOf("x" to "hi")))
+    }
+
+    /** What `/bin/sh -c` prints for [cmd]. */
+    private fun sh(cmd: String): String {
+        val p = ProcessBuilder("/bin/sh", "-c", cmd).redirectErrorStream(true).start()
+        val out = p.inputStream.readBytes().decodeToString()
+        p.waitFor()
+        return out
+    }
+
+    @Test
+    fun `values come out of a real shell literally`() {
+        if (System.getProperty("os.name").startsWith("Windows")) return
+        val hostile = "a';echo PWNED;'\"\$(echo PWNED)`echo PWNED`\\ \$HOME #x"
+        for (template in listOf("printf %s {x}", "printf %s '{x}'", "printf %s \"{x}\"", "printf %s x{x}y", "echo hi # don't\nprintf %s {x}")) {
+            val cmd = assertNotNull(shell(template, hostile), template)
+            val expected = when {
+                template.startsWith("echo hi") -> "hi\n$hostile"
+                "x{x}y" in template -> "x${hostile}y"
+                else -> hostile
+            }
+            assertEquals(expected, sh(cmd), "$template → $cmd")
+        }
+        val withDefault = CommandTemplate.substituteForShell(
+            "printf '%s|' {a} {x}", mapOf("x" to hostile), raw = mapOf("a" to "'x y'"),
+        )
+        assertEquals("x y|$hostile|", sh(assertNotNull(withDefault)))
     }
 }

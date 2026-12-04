@@ -113,5 +113,11 @@ private fun substitute(action: RunOnceAction, values: Map<String, String>): Stri
         val them = if (missing.size == 1) "it" else "them"
         throw BadArgs("Pass values for ${missing.joinToString()}: ${action.name} has no default for $them.")
     }
-    return CommandTemplate.substituteForShell(action.command, values, raw = defaults)
+    values.entries.firstOrNull { (_, v) -> v.any { it == '\u0000' || it == '\r' || it == '\n' } }?.let { (k, _) ->
+        throw BadArgs("The value for ${k.take(CHIP_NAME)} can't hold a line break or NUL.")
+    }
+    return CommandTemplate.substituteForShell(action.command, values, raw = defaults) ?: throw BadArgs(TOO_COMPLEX)
 }
+
+private const val TOO_COMPLEX =
+    "This action's command is too complex to fill safely; leave out values or ask the user to run it."

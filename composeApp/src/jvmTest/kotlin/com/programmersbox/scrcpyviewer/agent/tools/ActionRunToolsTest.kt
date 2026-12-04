@@ -178,6 +178,31 @@ class ActionRunToolsTest {
     }
 
     @Test
+    fun commandsTooComplexToFillAreRefused(): Unit = runBlocking {
+        val heredoc = RunOnceAction(
+            "here", "Heredoc", command = "cat <<EOF\n{x}\nEOF", variables = mapOf("x" to Variable("X", default = "hi")),
+        )
+        val adb = FakeAgentAdb("( cat" to "hi\n__svwr_exit=0\n")
+        val c = client(adb, actions = listOf(heredoc), mode = ChangeMode.Ask)
+        val e = c.call("run_action", "id" to "here", "values" to mapOf("x" to "\$(echo PWNED)")).error()
+        assertEquals("This action's command is too complex to fill safely; leave out values or ask the user to run it.", e)
+        assertTrue(adb.commands.isEmpty())
+        assertEquals(null, h.controller.confirm, "refused before the gate")
+        // With its defaults only, it runs as written.
+        h.settings = h.settings.copy(changeMode = ChangeMode.Allow)
+        c.call("run_action", "id" to "here").ok()
+        assertEquals(listOf(wrapped("cat <<EOF\nhi\nEOF")), adb.commands)
+    }
+
+    @Test
+    fun lineBreaksInValuesAreRefused(): Unit = runBlocking {
+        val adb = FakeAgentAdb()
+        val e = client(adb).call("run_action", "id" to "ping", "values" to mapOf("package" to "com.a\nreboot")).error()
+        assertTrue("package" in e && "line break" in e, e)
+        assertTrue(adb.commands.isEmpty())
+    }
+
+    @Test
     fun unknownValueIsBadArgs(): Unit = runBlocking {
         val adb = FakeAgentAdb()
         val e = client(adb).call("run_action", "id" to "ping", "values" to mapOf("package" to "com.a", "pkg" to "com.b")).error()
