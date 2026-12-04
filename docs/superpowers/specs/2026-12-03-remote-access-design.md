@@ -277,6 +277,38 @@ Debug builds show Public, disabled, with a note.
   `WRITE_SECURE_SETTINGS` and the `specialUse` service need no Play review.
 - Release defaults to the Public relay like debug builds until we host one; the Settings field allows a custom one.
 
+### 5.11 Chosen disconnects and the companion download (decided 2026-12-04)
+
+Added after the sub-PR 7 hand check, where a phone that turned remote access off stayed in the desktop's device list.
+Mockups: https://claude.ai/artifact/XuQwBGFsCTggLxX9jvhbD9 (disconnect) and
+https://claude.ai/artifact/C9kfTC6yS2usmL2g347xt5 (download, option C).
+
+**Rule.** A disconnect someone chose is final until someone asks to connect again. A link that drops by itself keeps
+redialing, as in 5.1.
+
+| What happened | Desktop does | Where the device shows | How it comes back |
+|---|---|---|---|
+| The phone owner turns remote access off (EndSession "remote access off") | `adb disconnect`, closes the device's mirror window, stops dialing | "Not connected": *Turned off on the phone* | Connect (dials once), or set up on its cable |
+| The phone owner taps End session (EndSession with any other reason) | Same | "Not connected": *Session ended on the phone* | Connect |
+| Disconnect on the desktop (new; remote access stays on on the phone) | Closes the link, then as above | "Not connected": *Disconnected* | Connect |
+| Turn off remote access on the desktop (exists) | Tells the phone, then as above | "Not connected": *Remote access off* | Connect (turns it back on here and dials once) |
+| The link drops by itself | Redials with backoff | Stays in the list: "Not reachable · seen …" | By itself |
+
+- A parked device stays parked across app restarts (it is stored with the device record).
+- Connect dials once. If that fails, the device stays in "Not connected" and says
+  "Couldn't connect. Check that remote access is on on the phone, then Connect."
+- "Not connected (n)" is a collapsed section under the device list. It shows only devices whose only connection is the
+  parked remote link; a device also on USB or Wi-Fi keeps its row. Each entry has its reason and when, a Connect button
+  and ✕ (forget: removes the link on this computer after a confirmation).
+- A snackbar says what happened: "<name> turned remote access off. Disconnected.", "<name> ended the session.",
+  "Disconnected from <name>. It won't reconnect until you press Connect."
+
+**Download companion app.** Settings › Tools gets a "Companion app" entry with two cards: Phone & tablet (Android 10+)
+and Wear OS watch (Wear OS 3+), each with the app version and a Download button. Download copies the bundled APK to
+`~/Downloads/Scrcpy Vwr/Companion/` as `scrcpy-vwr-companion-<version>.apk` or
+`scrcpy-vwr-companion-wear-<version>.apk`, then the card offers Show in Finder (Show in folder elsewhere) and Share….
+A build without the bundled APK shows "Not included in this build" and no button.
+
 ## 6. Privacy and safety
 
 - iroh links are QUIC with TLS keyed to each side's `NodeId`, so the relay sees only encrypted bytes.
