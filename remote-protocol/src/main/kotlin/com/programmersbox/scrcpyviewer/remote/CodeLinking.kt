@@ -94,8 +94,11 @@ suspend fun offerCode(
     deviceId: PeerId,
     approve: suspend (desktop: RemoteControl.Hello, matchCode: String) -> Boolean,
     lifetime: Duration = 2.minutes,
+    /** Called once the code endpoint is bound: from then on the code works, so the device can show it. */
+    onBound: () -> Unit = {},
 ): OfferResult {
     val endpoint = transport.bind(keys.endpoint, relay, ALPN_PAIR)
+    onBound()
     try {
         val link = withTimeoutOrNull(lifetime) { endpoint.incoming().first() } ?: return OfferResult.Expired
         try {

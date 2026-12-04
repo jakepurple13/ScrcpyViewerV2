@@ -93,11 +93,11 @@ class CodeLinker(
         while (true) {
             val code = codes()
             val ready = withContext(Dispatchers.IO) { adbReady() }
-            _state.value = CodeLinkState.Showing(code, clock() + lifetime.inWholeMilliseconds, ready, note)
+            // The slow KDF runs before the code shows, so its endpoint is up by the time anyone can type it.
+            val keys = if (offer == null) withContext(Dispatchers.Default) { code.deriveKeys() } else null
             var asked: String? = null
             var unanswered = false
-            val result = try {
-                (offer ?: ::offerOnTransport)(code) { desktop, match ->
+            val approve: suspend (RemoteControl.Hello, String) -> Boolean = { desktop, match ->
                     asked = desktop.name
                     val answer = CompletableDeferred<Boolean>().also { pending = it }
                     _state.value = CodeLinkState.Asking(desktop.name, match)
@@ -105,6 +105,15 @@ class CodeLinker(
                     pending = null
                     if (allowed == null) unanswered = true
                     allowed ?: false
+                }
+            val result = try {
+                if (offer != null) {
+                    _state.value = CodeLinkState.Showing(code, clock() + lifetime.inWholeMilliseconds, ready, note)
+                    offer(code, approve)
+                } else {
+                    offerCode(transport, relay, keys!!, hello(), deviceId, approve, lifetime, onBound = {
+                        _state.value = CodeLinkState.Showing(code, clock() + lifetime.inWholeMilliseconds, ready, note)
+                    })
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -128,13 +137,5 @@ class CodeLinker(
                 OfferResult.Expired -> null
             }
         }
-    }
-
-    private suspend fun offerOnTransport(
-        code: PairingCode,
-        approve: suspend (RemoteControl.Hello, String) -> Boolean,
-    ): OfferResult {
-        val keys = withContext(Dispatchers.Default) { code.deriveKeys() }
-        return offerCode(transport, relay, keys, hello(), deviceId, { desktop, match -> approve(desktop, match) }, lifetime)
     }
 }

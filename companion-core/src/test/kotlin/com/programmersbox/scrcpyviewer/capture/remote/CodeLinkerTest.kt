@@ -1,6 +1,8 @@
 package com.programmersbox.scrcpyviewer.capture.remote
 
+import com.programmersbox.scrcpyviewer.remote.ALPN_PAIR
 import com.programmersbox.scrcpyviewer.remote.ALPN_REMOTE
+import com.programmersbox.scrcpyviewer.remote.deriveKeys
 import com.programmersbox.scrcpyviewer.remote.DeviceKind
 import com.programmersbox.scrcpyviewer.remote.Edition
 import com.programmersbox.scrcpyviewer.remote.InMemoryTransport
@@ -65,7 +67,7 @@ class CodeLinkerTest {
         codes = { PairingCode.parse(codeList[next++ % codeList.size])!! },
         clock = { 1_000L },
         adbReady = { adbReady },
-        lifetime = 2.seconds,
+        lifetime = 10.seconds,
         askTimeout = askTimeout,
         offer = offer,
     )
@@ -77,7 +79,7 @@ class CodeLinkerTest {
         val l = linker()
         l.start(scope)
         val showing = assertIs<CodeLinkState.Showing>(l.awaitState { it is CodeLinkState.Showing })
-        assertEquals(1_000L + 2_000L, showing.expiresAt)
+        assertEquals(1_000L + 10_000L, showing.expiresAt)
         val desktop = transport.bind(SecretIdentity.generate(), RelayConfig.Public, ALPN_REMOTE)
         val seen = AtomicReference<String>()
         val result = async(Dispatchers.Default) { linkByCode(transport, desktop, showing.code, studio, onMatchCode = { seen.set(it) }) }
@@ -174,5 +176,16 @@ class CodeLinkerTest {
         l.start(scope)
         val u = assertIs<CodeLinkState.Unavailable>(l.awaitState { it is CodeLinkState.Unavailable })
         assertEquals("Couldn't start linking: no network. Check the connection, then try again.", u.message)
+    }
+
+    @Test
+    fun aShownCodeIsAlreadyLive(): Unit = runBlocking {
+        // The owner may type fast: by the time the code shows, its endpoint answers.
+        val keys = PairingCode.parse(codeList[0])!!.deriveKeys() // derived ahead, so the connect below is immediate
+        val l = linker()
+        l.start(scope)
+        assertIs<CodeLinkState.Showing>(l.awaitState { it is CodeLinkState.Showing })
+        val desktop = transport.bind(SecretIdentity.generate(), RelayConfig.Public, ALPN_REMOTE)
+        withTimeout(1.seconds) { desktop.connect(transport.peerIdOf(keys.endpoint), alpn = ALPN_PAIR) }.close()
     }
 }
