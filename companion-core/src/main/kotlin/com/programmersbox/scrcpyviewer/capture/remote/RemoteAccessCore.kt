@@ -171,8 +171,12 @@ class RemoteAccessCore(
         scope.launch { endNow(s) }
     }
 
-    private suspend fun endNow(s: Session) {
-        runCatching { s.control.send(RemoteControl.EndSession("ended by owner")) }
+    /**
+     * Sends EndSession, then gives the computer up to 2 s to close its side before closing ours. Closing at once can
+     * drop the message while it is still in flight.
+     */
+    private suspend fun endNow(s: Session, reason: String = "ended by owner") {
+        runCatching { s.control.send(RemoteControl.EndSession(reason)) }
         withTimeoutOrNull(2.seconds) { s.link.awaitClosed() }
         s.control.close()
     }
@@ -195,10 +199,8 @@ class RemoteAccessCore(
         endpoint = null
         _state.value = RemoteState.Off
         scope.launch {
-            if (s != null) {
-                runCatching { withTimeoutOrNull(2.seconds) { s.control.send(RemoteControl.EndSession("remote access off")) } }
-                s.link.close("remote access off")
-            }
+            if (s != null) withTimeoutOrNull(4.seconds) { endNow(s, "remote access off") }
+            s?.link?.close("remote access off")
             ep?.close()
         }
     }
