@@ -432,6 +432,16 @@ class NetworkController(
     var agentLast by mutableStateOf<Map<String, String>>(emptyMap())
         private set
 
+    private val _takeBackRequests = MutableSharedFlow<String>(extraBufferCapacity = 8)
+
+    /** Take back pressed outside the window (a system notification); the window runs its chip's Take back for it. */
+    val takeBackRequests: SharedFlow<String> = _takeBackRequests.asSharedFlow()
+
+    /** Asks this window to take [tool] back as its chip would (also stopping that agent's recording). Any thread. */
+    fun requestTakeBack(tool: String) {
+        _takeBackRequests.tryEmit(tool)
+    }
+
     /**
      * The banner's Take back: [tool] loses its Ask me grant (its next control call asks again), leaves the banner, and
      * stops watching, as `stop_capture` ([removeAgent]).

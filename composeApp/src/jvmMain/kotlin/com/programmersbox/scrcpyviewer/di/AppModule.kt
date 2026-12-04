@@ -24,6 +24,11 @@ import com.programmersbox.scrcpyviewer.agent.tools.PhoneDeps
 import com.programmersbox.scrcpyviewer.agent.tools.sweepAgentDbCache
 import com.programmersbox.scrcpyviewer.agent.tools.sweepAgentPushCache
 import com.programmersbox.scrcpyviewer.agent.PermissionGate
+import com.programmersbox.scrcpyviewer.agent.ControlNotices
+import com.programmersbox.scrcpyviewer.agent.Notifier
+import com.programmersbox.scrcpyviewer.agent.NucleusNotifier
+import com.programmersbox.scrcpyviewer.agent.followAgentPresence
+import com.programmersbox.scrcpyviewer.ui.devices.deviceTitle
 import com.programmersbox.scrcpyviewer.adb.DeviceTracker
 import com.programmersbox.scrcpyviewer.adb.DnsSdDiscovery
 import com.programmersbox.scrcpyviewer.adb.WirelessAdb
@@ -431,8 +436,30 @@ class AgentModule {
 
     /** Off / Ask me / Allow for agent control; the mirror window's banner takes grants back through it. */
     @Singleton
-    fun permissionGate(registry: CaptureRegistry, settings: AppSettings): PermissionGate =
-        PermissionGate({ settings.settings.value.agent }, registry)
+    fun permissionGate(registry: CaptureRegistry, settings: AppSettings, notices: ControlNotices): PermissionGate =
+        PermissionGate({ settings.settings.value.agent }, registry, events = notices)
+
+    /** System notifications (agent control). */
+    @Singleton
+    fun notifier(): Notifier = NucleusNotifier()
+
+    /** A system notification when an agent takes or loses control of a phone (Settings › AI › Overview). */
+    @Singleton
+    fun controlNotices(
+        settings: AppSettings,
+        notifier: Notifier,
+        tracker: DeviceTracker,
+        windows: MirrorWindows,
+        mirrors: Lazy<MirrorController>,
+        registry: CaptureRegistry,
+    ): ControlNotices = ControlNotices(
+        enabled = { settings.settings.value.agent.notifyControl },
+        notifier = notifier,
+        deviceName = { serial -> tracker.devices.value.firstOrNull { it.serial == serial }?.let(::deviceTitle) ?: serial },
+        windowInFront = windows::isFocused,
+        showWindow = { serial -> mirrors.value.focus(serial) },
+        takeBack = { serial, tool -> registry.controller(serial)?.requestTakeBack(tool) },
+    )
 
     @Singleton
     fun agentTools(
@@ -502,6 +529,8 @@ class AgentModule {
         activity: AgentActivity,
         scope: AppScope,
         registry: CaptureRegistry,
+        gate: PermissionGate,
+        notifier: Notifier,
     ): AgentServer =
         AgentServer(
             settings = settings.settings.map { it.agent }.stateIn(scope, SharingStarted.Eagerly, settings.settings.value.agent),
@@ -509,7 +538,13 @@ class AgentModule {
             activity = activity,
             appVersion = APP_VERSION,
             toolsInUse = registry::agentToolsInUse,
-        )
+        ).also { server ->
+            // An agent's control ends when it leaves or access turns off; the first agent asks to notify (macOS).
+            scope.followAgentPresence(
+                server.sessions, settings.settings.map { it.agent.enabled }, gate,
+                onAgents = { if (settings.settings.value.agent.notifyControl) notifier.prepare() },
+            )
+        }
 }
 
 /** Where Nucleus keeps the last downloaded installer, the base for the next differential download. */

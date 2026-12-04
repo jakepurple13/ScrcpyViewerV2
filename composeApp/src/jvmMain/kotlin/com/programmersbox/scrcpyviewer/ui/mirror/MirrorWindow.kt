@@ -657,11 +657,17 @@ fun MirrorWindow(
             LaunchedEffect(session) { session.fps.collect { if (it > 0) println("[$serial] %.1f fps".format(it)) } }
         }
         // A window that gained focus but closed before registering must not stay the "last focused".
-        DisposableEffect(serial) { onDispose { mirrorWindows.clearFocused(serial) } }
+        DisposableEffect(serial) {
+            onDispose {
+                mirrorWindows.clearFocused(serial)
+                mirrorWindows.focusChanged(serial, false)
+            }
+        }
         LaunchedEffect(session, handle) {
             windowHandle = handle
             handle.focused.collect {
                 windowFocused = it
+                mirrorWindows.focusChanged(serial, it)
                 // The menu bar's "Focus the front window" arranges around the window focused last.
                 if (it) mirrorWindows.focused(serial)
             }

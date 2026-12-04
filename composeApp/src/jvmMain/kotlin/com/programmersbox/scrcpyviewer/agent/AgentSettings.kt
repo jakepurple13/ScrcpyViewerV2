@@ -15,6 +15,8 @@ data class AgentSettings(
     /** Per-tool switches by [AgentSwitch.id]; a missing id means the switch's default. */
     val switches: Map<String, Boolean> = emptyMap(),
     val changeMode: ChangeMode = ChangeMode.Ask,
+    /** A system notification when an agent takes control of a phone or loses it ([ControlNotices]). */
+    val notifyControl: Boolean = true,
     /**
      * Legacy fields, read only to migrate old files in [normalized]; null afterwards and never written (an older build
      * decodes a null `control` as invalid and resets the whole file).
@@ -56,7 +58,7 @@ data class AgentSettings(
 
     /** Never includes [key]. */
     override fun toString(): String =
-        "AgentSettings(enabled=$enabled, switches=$switches, changeMode=$changeMode, " +
+        "AgentSettings(enabled=$enabled, switches=$switches, changeMode=$changeMode, notifyControl=$notifyControl, " +
             "hideSecrets=$hideSecrets, extraSecretNames=$extraSecretNames, bodyLimitKb=$bodyLimitKb, " +
             "port=$port, portFallback=$portFallback, key=${if (key == null) "null" else "***"})"
 }

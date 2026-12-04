@@ -268,7 +268,7 @@ private fun TitleAndDescription(title: String, description: String?) {
 
 /** A row whose whole width toggles its switch. */
 @Composable
-private fun SwitchRow(title: String, description: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun SwitchRow(title: String, description: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
     AdaptiveRow(
         text = { TitleAndDescription(title, description) },
         control = { Switch(checked = checked, onCheckedChange = null) },

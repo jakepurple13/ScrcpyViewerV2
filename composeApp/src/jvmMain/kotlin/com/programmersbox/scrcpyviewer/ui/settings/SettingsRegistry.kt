@@ -84,6 +84,7 @@ class SettingsActions(
     val onAgentChangeMode: (com.programmersbox.scrcpyviewer.agent.ChangeMode) -> Unit = {},
     val onAgentSwitch: (com.programmersbox.scrcpyviewer.agent.AgentSwitch, Boolean) -> Unit = { _, _ -> },
     val onAgentGroup: (com.programmersbox.scrcpyviewer.agent.AgentGroup, Boolean) -> Unit = { _, _ -> },
+    val onAgentNotifyControl: (Boolean) -> Unit = {},
     val onAgentHideSecrets: (Boolean) -> Unit = {},
     val onAgentAddSecretName: (String) -> Unit = {},
     val onAgentRemoveSecretName: (String) -> Unit = {},

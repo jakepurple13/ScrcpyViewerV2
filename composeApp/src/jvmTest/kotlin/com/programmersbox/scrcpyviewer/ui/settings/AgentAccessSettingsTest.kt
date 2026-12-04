@@ -148,8 +148,12 @@ class AgentAccessSettingsTest {
         vm.setAgentBodyLimit(256)
         vm.setAgentBodyLimit(100)
         vm.setAgentPortFallback(false)
+        vm.setAgentNotifyControl(false)
         assertEquals(
-            AgentSettings(changeMode = ChangeMode.Allow, switches = mapOf("all_apps" to true, "clear_save" to false), hideSecrets = false, bodyLimitKb = 256, portFallback = false),
+            AgentSettings(
+                changeMode = ChangeMode.Allow, switches = mapOf("all_apps" to true, "clear_save" to false), hideSecrets = false,
+                bodyLimitKb = 256, portFallback = false, notifyControl = false,
+            ),
             settings.settings.value.agent,
         )
     }
@@ -683,6 +687,16 @@ class AgentAccessSettingsTest {
         assertTrue(text(prompt.title).isNotEmpty(), "still there, fading out")
         frames(60)
         assertTrue(text(prompt.title).isEmpty(), "gone")
+    }
+
+    @Test
+    fun `the notify switch sits on Overview and flips the setting`() {
+        val flips = mutableListOf<Boolean>()
+        scene({ SettingsUiState(settings = on, agent = listening) }, SettingsActions(onAgentNotifyControl = { flips += it })) {
+            assertTrue(shown(NOTIFY_CONTROL_TITLE), "on Overview")
+            click(NOTIFY_CONTROL_TITLE)
+            assertEquals(listOf(false), flips, "on by default, so a click turns it off")
+        }
     }
 
     @Test

@@ -1,0 +1,166 @@
+package com.programmersbox.scrcpyviewer.agent
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+
+/** Why an agent stopped controlling a phone. */
+enum class ControlEnd {
+    /** The user pressed Take back (in the chip or on a notification). */
+    TakenBack,
+
+    /** The phone's mirror window closed. */
+    WindowClosed,
+
+    /** No session of the agent has been connected for [AGENT_GONE_GRACE_MS]. */
+    AgentLeft,
+
+    /** Control taken under Allow mode, met under Ask me: the agent must ask now. Shows no notice. */
+    ModeChanged,
+
+    /** Agent access was turned off in Settings › AI. */
+    AccessOff,
+}
+
+/**
+ * What [PermissionGate] reports as agents take and lose control of phones. An agent controls a phone from its first
+ * allowed change there (an Ask me Allow, or any change under Allow) until a [ControlEnd]. Each start has one end.
+ */
+interface ControlEvents {
+    /** [tool] took control of [serial]. [askedUser]: the user just pressed Allow in its window. */
+    fun started(serial: String, tool: String, askedUser: Boolean)
+
+    fun ended(serial: String, tool: String, end: ControlEnd)
+
+    object None : ControlEvents {
+        override fun started(serial: String, tool: String, askedUser: Boolean) = Unit
+
+        override fun ended(serial: String, tool: String, end: ControlEnd) = Unit
+    }
+}
+
+/** A system notification: a title, a line, up to two buttons, and what clicking its body does. */
+data class Notice(
+    val title: String,
+    val message: String,
+    val buttons: List<NoticeButton> = emptyList(),
+    val onClick: () -> Unit = {},
+)
+
+data class NoticeButton(val label: String, val onClick: () -> Unit)
+
+/** Shows [Notice]s through the operating system. */
+interface Notifier {
+    /** Asks the system for permission to notify, once (macOS); a no-op where none is needed. */
+    fun prepare() = Unit
+
+    /** Shows [notice]; returns what takes it away again (screen and Notification Center), or null when not shown. */
+    fun show(notice: Notice): (() -> Unit)?
+
+    object None : Notifier {
+        override fun show(notice: Notice): (() -> Unit)? = null
+    }
+}
+
+/**
+ * Turns [ControlEvents] into system notifications, one per phone, skipping any that would only repeat what the user
+ * just did: no "controlling" notice when they pressed Allow in that window and it is still in front ([windowInFront]),
+ * and no "stopped" notice after their own Take back or closing the window. Under Allow mode no prompt shows, so its
+ * "controlling" notice always does. Nothing shows while [enabled] (Settings › AI) is off.
+ *
+ * When control ends the "controlling" notice goes away, so its buttons never act on a later grant. When it ends
+ * because the agent left or access turned off, [takeBack] also runs, so the window drops the agent as its chip's
+ * Take back would (banner, watch list, the agent's recording).
+ */
+class ControlNotices(
+    private val enabled: () -> Boolean,
+    private val notifier: Notifier,
+    private val deviceName: (serial: String) -> String,
+    private val windowInFront: (serial: String) -> Boolean,
+    private val showWindow: (serial: String) -> Unit,
+    private val takeBack: (serial: String, tool: String) -> Unit,
+) : ControlEvents {
+    /** The "controlling" notices still shown, by serial and tool. */
+    private val shown = java.util.concurrent.ConcurrentHashMap<Pair<String, String>, () -> Unit>()
+
+    override fun started(serial: String, tool: String, askedUser: Boolean) {
+        if (!enabled()) return
+        notifier.prepare()
+        if (askedUser && windowInFront(serial)) return
+        val agent = AgentLabels.label(tool)
+        val dismiss = notifier.show(
+            Notice(
+                title = controllingTitle(agent, deviceName(serial)),
+                message = CONTROLLING_MESSAGE,
+                buttons = listOf(
+                    NoticeButton(SHOW_WINDOW) { showWindow(serial) },
+                    NoticeButton(TAKE_BACK) { takeBack(serial, tool) },
+                ),
+                onClick = { showWindow(serial) },
+            ),
+        )
+        if (dismiss != null) shown.put(serial to tool, dismiss)?.invoke()
+    }
+
+    override fun ended(serial: String, tool: String, end: ControlEnd) {
+        shown.remove(serial to tool)?.invoke()
+        if (end == ControlEnd.AgentLeft || end == ControlEnd.AccessOff) takeBack(serial, tool)
+        if (!enabled()) return
+        val agent = AgentLabels.label(tool)
+        val message = when (end) {
+            ControlEnd.TakenBack, ControlEnd.WindowClosed, ControlEnd.ModeChanged -> return
+            ControlEnd.AgentLeft -> agentLeftMessage(agent)
+            ControlEnd.AccessOff -> ACCESS_OFF_MESSAGE
+        }
+        notifier.show(Notice(stoppedTitle(agent, deviceName(serial)), message, onClick = { showWindow(serial) }))
+    }
+
+    companion object {
+        const val SHOW_WINDOW = "Show window"
+        const val TAKE_BACK = "Take back"
+        const val CONTROLLING_MESSAGE = "It can act on this phone until you take it back or close its window."
+        const val ACCESS_OFF_MESSAGE = "Agent access was turned off in Settings › AI."
+
+        fun controllingTitle(agent: String, device: String) = "$agent is controlling $device"
+
+        fun stoppedTitle(agent: String, device: String) = "$agent stopped controlling $device"
+
+        fun agentLeftMessage(agent: String) = "$agent disconnected from Scrcpy Vwr."
+    }
+}
+
+/** How long an agent may be gone (a reconnect, a key change) before its control ends. */
+const val AGENT_GONE_GRACE_MS = 30_000L
+
+/**
+ * Ends an agent's control ([PermissionGate.toolLeft]) once no session of it has been connected for [graceMs], and every
+ * agent's ([PermissionGate.accessOff]) when [enabled] turns off. [onAgents] runs each time the connected agents change
+ * and some are connected (the notification permission is asked then, not at app start).
+ */
+fun CoroutineScope.followAgentPresence(
+    sessions: Flow<List<AgentSession>>,
+    enabled: Flow<Boolean>,
+    gate: PermissionGate,
+    onAgents: () -> Unit = {},
+    graceMs: Long = AGENT_GONE_GRACE_MS,
+): Job = launch {
+    launch { enabled.distinctUntilChanged().collect { on -> if (!on) gate.accessOff() } }
+    var present = emptySet<String>()
+    // Written only by the collector below; a finished job left in it is harmless to cancel.
+    val leaving = HashMap<String, Job>()
+    sessions.map { list -> list.mapTo(HashSet()) { it.toolName } }.distinctUntilChanged().collect { now ->
+        if (now.isNotEmpty()) onAgents()
+        for (tool in now) leaving.remove(tool)?.cancel()
+        for (tool in present - now) {
+            leaving[tool] = launch {
+                delay(graceMs)
+                gate.toolLeft(tool)
+            }
+        }
+        present = now
+    }
+}

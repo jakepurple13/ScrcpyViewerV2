@@ -232,8 +232,9 @@ These tools change the phone, each behind its own switch in **Settings â€º AI â€
 | `logcat_clear` | Empty the phone's log. |
 
 A switch turned off refuses its tools (tell the user; don't retry). Under **Ask me** the user gets a prompt on the first
-change in a mirror window; if they say no, don't retry for a minute. Under **Allow** there is no prompt, and every
-change switched on is covered until that window closes. Prefer the least destructive tool, and undo your
+change in a mirror window; if they say no, don't retry for a minute. Its yes, like **Allow** mode (no prompt), covers
+every change switched on until that window closes or you stay disconnected for 30 s. The user may get a system
+notification when you take control of a phone and when it ends. Prefer the least destructive tool, and undo your
 `set_device_setting` changes when the test is done.
 
 Example, open an app and press a button:

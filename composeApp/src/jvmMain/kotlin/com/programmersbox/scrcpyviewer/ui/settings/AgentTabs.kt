@@ -383,12 +383,20 @@ private fun ChangeModeCard(b: SettingsBindings) {
             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
             textMin = 160.dp,
         )
+        SwitchRow(
+            NOTIFY_CONTROL_TITLE, NOTIFY_CONTROL_DESCRIPTION,
+            b.state.settings.agent.notifyControl, b.actions.onAgentNotifyControl,
+        )
     }
     AgentPromptPreview(visible = preview, onDone = { preview = false })
 }
 
 /** How long the prompt preview fades in and out. */
 private const val PREVIEW_FADE_MILLIS = 150
+
+internal const val NOTIFY_CONTROL_TITLE = "Notify me when an agent takes or gives back a phone"
+internal const val NOTIFY_CONTROL_DESCRIPTION =
+    "A system notification, skipped when it would only repeat what you just did in the mirror window."
 
 /**
  * The prompt an agent's first change shows under Ask me, read-only: its buttons only close it. It scales in with

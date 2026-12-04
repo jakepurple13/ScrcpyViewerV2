@@ -292,6 +292,8 @@ class SettingsViewModel(
 
     fun setAgentChangeMode(m: ChangeMode) = agentChange { it.copy(changeMode = m) }
 
+    fun setAgentNotifyControl(value: Boolean) = agentChange { it.copy(notifyControl = value) }
+
     fun setAgentHideSecrets(value: Boolean) = agentChange { it.copy(hideSecrets = value) }
 
     /** Adds [raw] (cleaned by [cleanSecretName]) unless it is already masked; anything else is ignored. */

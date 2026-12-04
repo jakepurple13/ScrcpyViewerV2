@@ -478,6 +478,7 @@ fun rememberAgentStrip(network: NetworkController?, reduceMotion: Boolean, onSto
             Unit
         }
     }
+    LaunchedEffect(network) { network?.takeBackRequests?.collect { onTakeBack(it) } }
     if (network == null) return null
     val apps by network.agentApps.collectAsState()
     val agents = agentPresences(

@@ -606,7 +606,8 @@ class AgentServer(
               filled quoted and refused for commands that evaluate text); logcat_clear empties the log.
             Changing the phone follows the user's settings in Settings › AI: a switch turned off refuses it; Ask me
             prompts the user on the first change on a mirror window and waits up to 60 s (if they say no,
-            don't retry for a minute); Allow covers every change switched on until that window closes. Other Phone tools never change the phone
+            don't retry for a minute); Allow covers every change switched on until that window closes or you stay
+            disconnected for 30 s. Other Phone tools never change the phone
             (bugreport_start does start a bug report).
             Use these tools rather than adb while Scrcpy Vwr is connected.
         """.trimIndent()

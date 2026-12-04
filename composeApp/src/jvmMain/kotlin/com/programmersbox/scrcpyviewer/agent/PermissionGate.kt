@@ -73,6 +73,7 @@ class PermissionGate(
     private val windows: DeviceWindows,
     private val clock: () -> Long = System::currentTimeMillis,
     private val answerTimeoutMs: Long = ANSWER_TIMEOUT_MS,
+    private val events: ControlEvents = ControlEvents.None,
 ) {
     private data class Key(val serial: String, val tool: String)
 
@@ -90,6 +91,23 @@ class PermissionGate(
 
     private val locks = ConcurrentHashMap<Key, Mutex>()
 
+    /** Tools controlling a phone, from their first allowed change ([ControlEvents.started]) to its end. */
+    private val controlling = ConcurrentHashMap.newKeySet<Key>()
+
+    private fun start(key: Key, askedUser: Boolean) {
+        if (controlling.add(key)) events.started(key.serial, key.tool, askedUser)
+    }
+
+    private fun end(key: Key, why: ControlEnd) {
+        if (controlling.remove(key)) events.ended(key.serial, key.tool, why)
+    }
+
+    /**
+     * Bumped when control ends behind a tool's back ([toolLeft], [accessOff]); an Allow answered across a bump grants
+     * nothing, so a prompt open while access turned off can't leave a silent grant.
+     */
+    private val releases = java.util.concurrent.atomic.AtomicLong()
+
     /** True while [tool] holds an Ask me grant on [serial]'s open mirror window. */
     fun granted(serial: String, tool: String): Boolean {
         val w = windows.window(serial) ?: return false
@@ -105,7 +123,10 @@ class PermissionGate(
         val key = Key(serial, tool)
         return lock(key).withLock {
             val c = windows.window(serial) ?: return@withLock Gate.Refused(noWindow(serial))
-            if (allow || grants[key]?.holds(c) == true) return@withLock Gate.Allowed
+            if (allow) return@withLock Gate.Allowed.also { start(key, askedUser = false) }
+            if (grants[key]?.holds(c) == true) return@withLock Gate.Allowed
+            // Control taken under Allow mode holds no grant: once the mode is Ask me it is over.
+            end(key, ControlEnd.ModeChanged)
             denied[key]?.let { until -> if (clock() < until) return@withLock Gate.Refused(deniedCopy(tool, serial, phrase)) }
             askControl(key, c, tool, serial, action, app, phrase)
         }
@@ -133,7 +154,9 @@ class PermissionGate(
         key: Key, c: DeviceWindow, tool: String, serial: String, action: String, app: String?,
         phrase: String = CAPTURE_PHRASE, everyTime: Boolean = false,
     ): Gate {
+        val before = releases.get()
         val answer = withTimeoutOrNull(answerTimeoutMs) { c.askAgentChange(AgentLabels.label(tool), action, app, phrase, everyTime) }
+        if (answer == AgentAnswer.Allowed && releases.get() != before) return Gate.Refused(RELEASED)
         return when (answer) {
             null, AgentAnswer.Closed -> unanswered(c, serial)
             AgentAnswer.Dismissed -> Gate.Refused(DISMISSED)
@@ -146,6 +169,7 @@ class PermissionGate(
                 if (!everyTime) {
                     grants[key] = Grant(WeakReference(c))
                     c.noteAgentGranted(tool)
+                    start(key, askedUser = true)
                 }
                 Gate.Allowed
             }
@@ -164,8 +188,9 @@ class PermissionGate(
         val key = Key(serial, tool)
         return lock(key).withLock {
             val c = windows.window(serial) ?: return@withLock Gate.Refused(noWindow(serial))
-            if (allow) return@withLock Gate.Allowed
+            if (allow) return@withLock Gate.Allowed.also { start(key, askedUser = false) }
             if (grants[key]?.holds(c) == true) return@withLock askWholePhone(key, c, serial)
+            end(key, ControlEnd.ModeChanged)
             denied[key]?.let { until -> if (clock() < until) return@withLock Gate.Refused(deniedCopy(tool, serial)) }
             deniedAll[key]?.let { until -> if (clock() < until) return@withLock Gate.Refused(ALL_DENIED) }
             askControl(key, c, tool, serial, WHOLE_PHONE_VERB, null)
@@ -216,6 +241,21 @@ class PermissionGate(
     /** The banner's Take back: [tool] loses its grant on [serial] (its next control call asks again). */
     fun takeBack(serial: String, tool: String) {
         grants.remove(Key(serial, tool))
+        end(Key(serial, tool), ControlEnd.TakenBack)
+    }
+
+    /** No session of [tool] is connected any more: its grants on every phone end (a new session asks again). */
+    fun toolLeft(tool: String) {
+        releases.incrementAndGet()
+        grants.keys.removeIf { it.tool == tool }
+        controlling.filter { it.tool == tool }.forEach { end(it, ControlEnd.AgentLeft) }
+    }
+
+    /** Agent access was turned off: every grant and every agent's control ends. */
+    fun accessOff() {
+        releases.incrementAndGet()
+        grants.clear()
+        controlling.toList().forEach { end(it, ControlEnd.AccessOff) }
     }
 
     init {
@@ -225,6 +265,7 @@ class PermissionGate(
     /** [serial]'s mirror window closed: every grant and refusal on it ends, and its idle locks go. */
     fun onWindowClosed(serial: String) {
         grants.keys.removeIf { it.serial == serial }
+        controlling.filter { it.serial == serial }.forEach { end(it, ControlEnd.WindowClosed) }
         denied.keys.removeIf { it.serial == serial }
         deniedAll.keys.removeIf { it.serial == serial }
         locks.entries.removeIf { (key, lock) -> key.serial == serial && !lock.isLocked }
@@ -240,6 +281,9 @@ class PermissionGate(
         const val DENY_MS = 60_000L
 
         const val NO_ANSWER = "No answer from the user"
+
+        /** Agent access turned off, or an agent's session ended, while the prompt was open. */
+        const val RELEASED = "Agent access changed while the user was being asked. Ask again."
 
         /** Esc or a click outside the prompt: this call only is refused. */
         const val DISMISSED = "The user dismissed the prompt"
