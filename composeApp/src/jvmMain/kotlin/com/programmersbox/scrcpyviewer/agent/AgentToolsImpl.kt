@@ -306,6 +306,13 @@ class AgentToolsImpl(
         private fun sessionRefusal(switch: AgentSwitch, phone: String, message: String): String =
             if (switch.group != AgentGroup.Capture && message == PermissionGate.noWindow(phone)) PermissionGate.noSession(phone) else message
 
+        /** The refusal [change] would give for [switch] on [serial] in this tool's Don't allow minute, else null; never asks. */
+        fun denied(switch: AgentSwitch, serial: String): Reply? =
+            gate.deniedChange(tool, serial, changePhrase(switch))?.let { Reply.Refused(it.message) }
+
+        /** This tool's Don't allow minute on [serial] outlives the session about to end ([PermissionGate.keepDenial]). */
+        fun keepDenial(serial: String) = gate.keepDenial(tool, serial)
+
         private fun changePhrase(switch: AgentSwitch): String {
             require(switch.kind == SwitchKind.Changes) { "${switch.id} isn't a Changes switch" }
             return requireNotNull(switch.promptPhrase) { "${switch.id} has no prompt phrase" }

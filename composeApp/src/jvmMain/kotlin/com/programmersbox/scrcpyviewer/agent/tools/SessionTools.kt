@@ -101,6 +101,8 @@ internal fun AgentToolsImpl.sessionTools(reg: AgentToolsImpl.Registrar) {
             sessionOwners.remove(serial)
             return@tool Reply.Ok("Opened a mirror window on $name.", "$serial · window")
         }
+        // In the Don't allow minute the gate would refuse: say so before starting scrcpy only to stop it again.
+        denied(AgentSwitch.Sessions, serial)?.let { return@tool it }
         val opened = kind == null
         if (opened) sessions.open(serial, window = false)
         var started = false
@@ -109,8 +111,14 @@ internal fun AgentToolsImpl.sessionTools(reg: AgentToolsImpl.Registrar) {
             if (opened) sessionOwners[serial] = tool
             started = true
         } finally {
-            // A refusal, no answer or a call cancelled while asking: the session it opened ends.
-            if (opened && !started) withContext(NonCancellable) { sessions.end(serial) }
+            // A refusal, no answer or a call cancelled while asking: the session it opened ends. A Don't allow
+            // outlives it, so a retry in the minute is refused before it opens another.
+            if (opened && !started) {
+                withContext(NonCancellable) {
+                    keepDenial(serial)
+                    sessions.end(serial)
+                }
+            }
         }
         Reply.Ok("Running in the background on $name.", "$serial · background")
     }

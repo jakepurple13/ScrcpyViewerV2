@@ -89,6 +89,9 @@ class PermissionGate(
     private val denied = ConcurrentHashMap<Key, Long>()
     private val deniedAll = ConcurrentHashMap<Key, Long>()
 
+    /** Don't allow minutes [keepDenial] kept past their window closing; [onWindowClosed] leaves them. */
+    private val keptDenied = ConcurrentHashMap<Key, Long>()
+
     private val locks = ConcurrentHashMap<Key, Mutex>()
 
     /** Tools controlling a phone, from their first allowed change ([ControlEvents.started]) to its end. */
@@ -253,6 +256,29 @@ class PermissionGate(
     fun blocked(tool: String, serial: String): Gate.Refused? {
         val until = denied[Key(serial, tool)] ?: return null
         return if (clock() < until) Gate.Refused(deniedCopy(tool, serial)) else null
+    }
+
+    /**
+     * [allowChange]'s refusal while [tool] is in its Don't allow minute on [serial] (or one [keepDenial] kept), else
+     * null; null under Allow, which never refuses for a denial. Never asks: a check before work that the answer
+     * would undo (opening a session only to close it).
+     */
+    fun deniedChange(tool: String, serial: String, phrase: String): Gate.Refused? {
+        if (settings().changeMode == ChangeMode.Allow) return null
+        val key = Key(serial, tool)
+        val until = maxOf(denied[key] ?: 0L, keptDenied[key] ?: 0L)
+        if (clock() < until) return Gate.Refused(deniedCopy(tool, serial, phrase))
+        keptDenied.remove(key)
+        return null
+    }
+
+    /**
+     * Keeps [tool]'s Don't allow minute on [serial] past its window or session closing (which clears [denied]): a
+     * background session the answer ended. The next [deniedChange] in the minute refuses before a new one opens.
+     */
+    fun keepDenial(tool: String, serial: String) {
+        val key = Key(serial, tool)
+        denied[key]?.let { keptDenied[key] = it }
     }
 
     /** The banner's Take back: [tool] loses its grant on [serial] (its next control call asks again). */

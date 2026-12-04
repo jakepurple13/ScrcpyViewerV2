@@ -78,6 +78,16 @@ class SessionToolsTest {
         override fun dispatch(context: CoroutineContext, block: Runnable) = Unit
     }
 
+    /** Every [AgentSessions.open] the tools made. */
+    private val opens = CopyOnWriteArrayList<Pair<String, Boolean>>()
+
+    private inner class Counting(private val real: AgentSessions) : AgentSessions by real {
+        override fun open(serial: String, window: Boolean) {
+            opens += serial to window
+            real.open(serial, window)
+        }
+    }
+
     private val notifier = FakeNotifier()
     private val mirror = FakeAgentMirror(open = mutableSetOf("serial"), modelName = "Galaxy A15")
 
@@ -98,7 +108,7 @@ class SessionToolsTest {
         val adb = FakeAgentAdb("wm size" to "Physical size: 1080x2340\n")
         val h = AgentHarness(
             PhoneDeps(adb, { listOf(device) }, null, { Path.of("") }, { Path.of("") }, { emptyList() }, LogcatBuffers { null }, mirror = mirror),
-            sessions = MirrorAgentSessions(lazyOf(mirrors), background) { "Galaxy A15" },
+            sessions = Counting(MirrorAgentSessions(lazyOf(mirrors), background) { "Galaxy A15" }),
             background = background,
         ).also { harness = it }
         h.settings = h.settings.copy(changeMode = mode)
@@ -138,6 +148,21 @@ class SessionToolsTest {
         assertTrue("didn't allow" in started.await().error())
         eventually { "serial" !in mirrors.open.value }
         assertTrue(mirrors.background.value.isEmpty())
+    }
+
+    @Test
+    fun aRetryInTheDontAllowMinuteOpensNothing(): Unit = runBlocking {
+        val c = client()
+        val started = scope.async { c.call("start_session", "serial" to "serial", "window" to false) }
+        eventually { notifier.notices.size == 1 }
+        notifier.press("Don't allow")
+        val refused = started.await().error()
+        eventually { "serial" !in mirrors.open.value }
+
+        assertEquals(refused, c.call("start_session", "serial" to "serial", "window" to false).error())
+        assertEquals(listOf("serial" to false), opens.toList(), "no second session started")
+        assertEquals(1, notifier.notices.size, "not asked again")
+        assertTrue("serial" !in mirrors.open.value)
     }
 
     @Test
