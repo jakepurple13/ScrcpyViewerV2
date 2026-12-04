@@ -364,6 +364,18 @@ class SettingsNarrowTest {
     }
 
     @Test
+    fun `companion cards show a Download button inside the window at every width`() {
+        for (w in listOf(360, 520, 700, 1000)) {
+            scene(w, selected = SettingsCategoryId.Tools, reduceMotion = true) {
+                assertTrue(text("Phone & tablet").isNotEmpty() && text("Wear OS watch").isNotEmpty(), "both titles at $w")
+                val buttons = nodes().filter { SemanticsActions.OnClick in it.config && it.has("Download") && it.shown() }
+                assertTrue(buttons.size >= 2, "a Download per card at $w: ${buttons.size}")
+                assertTrue(buttons.all { it.size.width >= 40 }, "no squeezed button at $w")
+            }
+        }
+    }
+
+    @Test
     fun `launch and quit tiles share one row at 1000`() = scene(1000) {
         val tiles = tiles()
         assertEquals(1, tiles.map { it.top }.distinct().size, "one top: $tiles")

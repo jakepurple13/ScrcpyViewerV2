@@ -45,6 +45,9 @@ import com.programmersbox.scrcpyviewer.adb.WirelessAdb
 import com.programmersbox.scrcpyviewer.adb.optionsKey
 import com.programmersbox.scrcpyviewer.bugreport.BugReportJobs
 import com.programmersbox.scrcpyviewer.bugreport.BugReportSaveDir
+import com.programmersbox.scrcpyviewer.capture.CompanionApkSaver
+import com.programmersbox.scrcpyviewer.capture.CompanionEdition
+import com.programmersbox.scrcpyviewer.capture.CompanionSaveDir
 import com.programmersbox.scrcpyviewer.bugreport.BugReportCacheDir
 import com.programmersbox.scrcpyviewer.bugreport.BugReportWindows
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceProcessorTool
@@ -186,6 +189,18 @@ class StorageModule {
     @Singleton
     fun bugReportSaveDir(): BugReportSaveDir =
         BugReportSaveDir(Path.of(System.getProperty("user.home"), "Downloads", "Scrcpy Vwr", "Bug reports"))
+
+    /** Where saved companion APKs go. */
+    @Singleton
+    fun companionSaveDir(): CompanionSaveDir =
+        CompanionSaveDir(Path.of(System.getProperty("user.home"), "Downloads", "Scrcpy Vwr", "Companion"))
+
+    @Singleton
+    fun companionApkSaver(tools: BundledTools, dir: CompanionSaveDir): CompanionApkSaver =
+        CompanionApkSaver(
+            { if (it == CompanionEdition.PhoneTablet) tools.companionApkOrNull else tools.companionWearApkOrNull },
+            dir.path,
+        )
 
     /** Where opened reports keep their extracted main text. */
     @Singleton
