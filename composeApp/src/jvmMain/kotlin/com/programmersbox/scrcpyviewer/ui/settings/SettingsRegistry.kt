@@ -102,7 +102,6 @@ class SettingsActions(
     val onToolsDownload: () -> Unit = {},
     val onToolsCancel: () -> Unit = {},
     val onToolsRemove: () -> Unit = {},
-    /** Shows the installed trace processor in the file manager. */
     /** Saves the relay; the bridge rebinds and linked devices get it. Called only after a custom relay's check passed. */
     val onRemoteRelay: (com.programmersbox.scrcpyviewer.remote.RelayConfig) -> Unit = {},
     /** Probes a custom relay before it is saved. */
@@ -110,6 +109,7 @@ class SettingsActions(
         com.programmersbox.scrcpyviewer.remote.RelayCheckResult.Unreachable("No relay check")
     },
     val onCompanionDownload: (com.programmersbox.scrcpyviewer.capture.CompanionEdition) -> Unit = {},
+    /** Shows the installed trace processor in the file manager. */
     val onToolsReveal: (java.nio.file.Path) -> Unit = {},
     val onSelectCategory: (SettingsCategoryId) -> Unit = {},
     val onQuery: (String) -> Unit = {},

@@ -41,6 +41,8 @@ import com.programmersbox.scrcpyviewer.ui.common.LocalSnackbarHostState
 import com.programmersbox.scrcpyviewer.ui.common.collapseSpring
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import com.programmersbox.scrcpyviewer.ui.theme.Button
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 const val REMOTE_ACCESS_DESCRIPTION =
@@ -95,6 +97,8 @@ internal fun RelayControl(b: SettingsBindings) {
     var custom by remember(saved is RelayConfig.Custom, debug) { mutableStateOf(!debug && saved is RelayConfig.Custom) }
     var draft by remember(savedUrl) { mutableStateOf(savedUrl) }
     var checking by remember { mutableStateOf(false) }
+    // The running check: picking Public cancels it, so a late Ok can't save Custom over Public.
+    var checkJob by remember { mutableStateOf<Job?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     // The last error, kept while its line folds away.
     var lastError by remember { mutableStateOf("") }
@@ -109,6 +113,9 @@ internal fun RelayControl(b: SettingsBindings) {
     }
 
     fun usePublic() {
+        checkJob?.cancel()
+        checkJob = null
+        checking = false
         custom = false
         error = null
         if (saved != RelayConfig.Public) {
@@ -126,12 +133,14 @@ internal fun RelayControl(b: SettingsBindings) {
         }
         error = null
         checking = true
-        scope.launch {
+        checkJob = scope.launch {
             val result = try {
                 b.actions.onCheckRelay(url)
             } finally {
                 checking = false
             }
+            // A check that ignores cancellation still mustn't save once Public was picked.
+            ensureActive()
             when (result) {
                 RelayCheckResult.Ok -> {
                     val relay = RelayConfig.Custom(listOf(url))

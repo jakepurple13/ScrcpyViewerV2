@@ -209,6 +209,50 @@ class RemoteAccessSettingsTest {
     }
 
     @Test
+    fun publicDuringCheckCancelsIt() {
+        val gate = CompletableDeferred<Unit>()
+        val calls = Calls()
+        val snackbar = SnackbarHostState()
+        val toasts = mutableListOf<String>()
+        page(calls = calls, snackbar = snackbar, check = { gate.await(); RelayCheckResult.Ok }) {
+            click(RELAY_CUSTOM)
+            type("https://relay.example.com")
+            click(RELAY_USE)
+            assertTrue(shows(RELAY_CHECKING), "checking")
+            // Saved is Public, so pick Custom's sibling: Public cancels the check.
+            click(RELAY_PUBLIC)
+            snackbar.currentSnackbarData?.visuals?.message?.let(toasts::add)
+            gate.complete(Unit)
+            frames(120)
+            snackbar.currentSnackbarData?.visuals?.message?.let(toasts::add)
+            assertTrue(radio(RELAY_PUBLIC).selected(), "Public stays chosen")
+            assertTrue(calls.saved.none { it is RelayConfig.Custom }, "a late Ok saves nothing: ${calls.saved}")
+            assertTrue(toasts.none { it.startsWith("Using https://") }, "no custom toast: $toasts")
+            click(RELAY_CUSTOM)
+            assertTrue(shows(RELAY_USE), "the button is back to Use this relay")
+            assertFalse(shows(RELAY_CHECKING))
+        }
+    }
+
+    @Test
+    fun publicDuringCheckFromSavedCustomSavesPublicOnly() {
+        val gate = CompletableDeferred<Unit>()
+        val calls = Calls()
+        val snackbar = SnackbarHostState()
+        page(settings = Settings(remoteRelay = custom), calls = calls, snackbar = snackbar, check = { gate.await(); RelayCheckResult.Ok }) {
+            type("https://other.example.com")
+            click(RELAY_USE)
+            assertTrue(shows(RELAY_CHECKING), "checking")
+            click(RELAY_PUBLIC)
+            gate.complete(Unit)
+            frames(120)
+            assertEquals(listOf<RelayConfig>(RelayConfig.Public), calls.saved)
+            assertEquals("Using the public relay. Linked devices reconnect.", snackbar.currentSnackbarData?.visuals?.message)
+            assertTrue(radio(RELAY_PUBLIC).selected())
+        }
+    }
+
+    @Test
     fun `an unreachable relay shows the error and the setting is unchanged`() {
         val calls = Calls()
         page(calls = calls, check = { RelayCheckResult.Unreachable("HTTP 404") }) {
