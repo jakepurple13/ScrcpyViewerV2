@@ -191,20 +191,6 @@ sealed interface NetConfirm {
     }
 }
 
-/** The user's answer to an agent's question ([NetworkController.askAgent]). */
-enum class AgentAnswer {
-    Allowed,
-
-    /** Don't allow: the tool is refused for a minute. */
-    Denied,
-
-    /** Esc or a click outside: refused this once. */
-    Dismissed,
-
-    /** The mirror window closed first. */
-    Closed,
-}
-
 /**
  * Why a capture ended, for `network_capture_stopped` (sent snake_case). [Autostart]: the auto-start switch stopped it
  * because no tab or window was watching. [Agent]: the last AI agent let go of a capture agents started.

@@ -2,7 +2,7 @@
 core:common:
 core:device: core:common
 core:ui: core:device core:common
-core:mirror-api: core:ui core:common
+core:mirror-api: core:ui core:device core:common
 core:agent-api: core:common
 core:testing: core:ui core:common
 feature:logcat: core:ui core:device core:common

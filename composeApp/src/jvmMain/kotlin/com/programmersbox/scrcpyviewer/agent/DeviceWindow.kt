@@ -1,7 +1,6 @@
 package com.programmersbox.scrcpyviewer.agent
 
 import com.programmersbox.scrcpyviewer.ui.mirror.network.AgentAnswer
-import com.programmersbox.scrcpyviewer.ui.mirror.network.NetConfirm
 import kotlinx.coroutines.flow.StateFlow
 
 /** A window that shows one device to the user: where agent prompts and the agent chip live. */
@@ -25,7 +24,7 @@ interface DeviceWindow {
         tool: String,
         action: String,
         app: String?,
-        phrase: String = NetConfirm.AgentControl.CAPTURE_PHRASE,
+        phrase: String = AGENT_CAPTURE_PHRASE,
         everyTime: Boolean = false,
     ): AgentAnswer
 

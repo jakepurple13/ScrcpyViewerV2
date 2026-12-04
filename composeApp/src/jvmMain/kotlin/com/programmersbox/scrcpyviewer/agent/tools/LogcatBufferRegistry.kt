@@ -42,3 +42,11 @@ class LogcatBufferRegistry(private val ui: CoroutineContext = Dispatchers.Main) 
         }
     }
 }
+
+/** The lines of a phone's open mirror logcat; null when it has no mirror logcat with lines. */
+fun interface LogcatBuffers {
+    fun lines(serial: String): List<LogcatItem.Line>?
+
+    /** Empties the phone's mirror Logcat tab while it is running; true when it did. */
+    suspend fun clear(serial: String): Boolean = false
+}

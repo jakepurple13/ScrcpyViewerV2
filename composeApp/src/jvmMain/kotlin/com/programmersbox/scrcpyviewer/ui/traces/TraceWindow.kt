@@ -58,7 +58,7 @@ import com.programmersbox.scrcpyviewer.ui.common.mimeFor
 import com.programmersbox.scrcpyviewer.ui.common.rememberShareAnchor
 import com.programmersbox.scrcpyviewer.ui.common.revealInFolder
 import com.programmersbox.scrcpyviewer.ui.common.systemReducesMotion
-import com.programmersbox.scrcpyviewer.ui.mirror.MirrorController
+import com.programmersbox.scrcpyviewer.adb.DeviceTracker
 import com.programmersbox.scrcpyviewer.ui.mirror.shrunkAroundCenter
 import com.programmersbox.scrcpyviewer.ui.navigation.MainWindowRequests
 import com.programmersbox.scrcpyviewer.ui.theme.AppTheme
@@ -213,7 +213,7 @@ fun TraceWindow(
     library: TraceLibrary = koinInject(),
     tool: TraceTool = koinInject(),
     screenGeometry: ScreenGeometry = koinInject(),
-    mirrors: MirrorController = koinInject(),
+    tracker: DeviceTracker = koinInject(),
     mainWindowRequests: MainWindowRequests = koinInject(),
     opener: () -> Rectangle? = { null },
     onClose: () -> Unit,
@@ -223,7 +223,7 @@ fun TraceWindow(
     val entries by library.entries.collectAsState()
     val entry = entries.firstOrNull { it.key == open.key }
     // A tab's "Record again with …" opens the main window's record dialog, while a phone that can record is connected.
-    val devices by mirrors.devices.collectAsState()
+    val devices by tracker.devices.collectAsState()
     val recordAgain: ((TraceSource) -> Unit)? = if (devices.any(::canRecordTrace)) mainWindowRequests::recordAgain else null
     val header = traceHeader(open.key, entry)
     // The device comes from a recorded trace's sidecar; other traces' titles are "<name> · Trace".
