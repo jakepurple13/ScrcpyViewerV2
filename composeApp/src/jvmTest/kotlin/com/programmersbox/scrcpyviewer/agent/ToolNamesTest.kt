@@ -51,7 +51,15 @@ class ToolNamesTest {
             assertTrue(tool in text, "instructions name $tool")
         }
         assertTrue("Use these tools rather than adb" in text)
-        assertTrue("No Phone tool changes the phone" in text)
+        assertFalse("No Phone tool changes the phone" in text)
+        for (tool in listOf(
+            "tap", "swipe", "type_text", "press_key", "launch_app", "stop_app", "clear_app_data", "set_permission", "open_link",
+            "push_file", "set_device_setting", "run_action", "logcat_clear",
+        )) {
+            assertTrue(Regex("\\b$tool\\b").containsMatchIn(text), "instructions name change tool $tool")
+        }
+        assertTrue("mirror window open" in text && "Ask me" in text && "Allow" in text && "Off" in text)
+        assertTrue("don't retry for a minute" in text.substringAfter("Phone tools"), "the phone part repeats the no-retry rule")
         assertTrue("Data tab" in text && "Database tab" !in text)
         assertTrue("never asks first" in text, "recording is not gated")
         assertTrue("recording_stop after" in text)

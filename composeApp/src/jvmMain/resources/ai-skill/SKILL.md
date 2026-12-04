@@ -215,7 +215,34 @@ they need no mirror window, and each follows its switch in **Settings › AI ›
 switch to ask the user for.
 
 Database tools read debuggable apps, or any app once the user grants root in the mirror window's **Data** tab.
-None of these tools change the phone's settings or apps.
+The read tools above change nothing on the phone (`bugreport_start` starts a bug report).
+
+### Change the phone
+
+These tools change the phone, each behind its own switch in **Settings › AI › Phone** (the ones tagged
+"Asks first" or "Changes the phone"). All need the phone's mirror window open.
+
+| Tool | What it does |
+|------|--------------|
+| `tap`, `swipe`, `type_text`, `press_key` | Drive the screen. `tap` takes `x` and `y`, or the `text` or `resource_id` of an element. |
+| `launch_app`, `stop_app`, `clear_app_data`, `set_permission`, `open_link` | Open, force-stop and reset apps, grant or revoke a runtime permission, open a link. `clear_app_data` erases the app's data. |
+| `push_file` | Copy a file to the phone. Local files only from the user's home folder, outside hidden folders. |
+| `set_device_setting` | Dark mode, font size, animations, stay awake, show taps. It returns `previous`: pass it back to undo. Locale is refused. |
+| `run_action` | Run one of the user's quick actions (see `list_actions`). Ones that confirm ask the user every time. |
+| `logcat_clear` | Empty the phone's log. |
+
+Under **Off** these are refused (tell the user; don't retry). Under **Ask me** the user gets a prompt on the first
+change in a mirror window; if they say no, don't retry for a minute. Under **Allow** there is no prompt, and every
+change switched on is covered until that window closes. Prefer the least destructive tool, and undo your
+`set_device_setting` changes when the test is done.
+
+Example, open an app and press a button:
+
+1. `launch_app` with `package: "com.example.shop"`.
+2. `ui_tree` to read the buttons on screen.
+3. `tap` with `text: "Sign in"`. If several elements match, nothing is tapped and they are listed with their
+   bounds: tap by `x` and `y` instead.
+4. `ui_tree` again (or `screenshot`) to check the result.
 
 ### Record a test
 

@@ -72,13 +72,13 @@ class AgentSettingsNarrowTest {
         val content = window - 61
         val info = object : WindowInfo {
             override val isWindowFocused = true
-            override val containerSize get() = IntSize(window, 4000)
+            override val containerSize get() = IntSize(window, 7000)
         }
-        val d = SceneDriver(ImageComposeScene(1280, 4000, Density(1f)) {
+        val d = SceneDriver(ImageComposeScene(1280, 7000, Density(1f)) {
             ScrcpyViewerTheme(ThemeMode.Light) {
                 CompositionLocalProvider(LocalReduceMotion provides false, LocalWindowInfo provides info) {
                     Surface {
-                        Box(Modifier.width(content.dp).height(4000.dp)) {
+                        Box(Modifier.width(content.dp).height(7000.dp)) {
                             SettingsContent(state, UpdateUiState(), SettingsNav(selected = SettingsCategoryId.Ai), SettingsActions())
                         }
                     }
@@ -232,15 +232,24 @@ class AgentSettingsNarrowTest {
                 assertTrue(n.displayed(content), "$where: $g group inside the window")
             }
             // Opening the private-data groups keeps their switches and tags inside the window.
-            for (g in listOf("Screen", "Apps", "Files")) {
+            // Opening every other group shows the Changes switches too.
+            for (g in listOf("Screen", "Apps", "Files", "Device", "Quick actions")) {
                 assertNotNull(nodes().firstOrNull { it.described("Show $g tools") }, "$where: $g opens").config[SemanticsActions.OnClick].action?.invoke()
                 frames(150)
             }
-            for (title in listOf("Screenshots", "Screen recording", "App databases", "Copy files from the phone")) {
-                val n = assertNotNull(nodes().firstOrNull { title in it.texts() && it.boundsInRoot.height > 0f }, "$where: row $title")
+            for (title in listOf(
+                "Clear logcat", "Screenshots", "Screen recording", "Tap, swipe and type", "App databases", "Open, stop and reset apps",
+                "Copy files from the phone", "Copy files to the phone", "Change device settings", "Run quick actions",
+            )) {
+                val n = assertNotNull(nodes().firstOrNull { title in it.texts() && it.boundsInRoot.height > 0f }, "$where: row $title; have ${nodes().flatMap { it.texts() }}")
                 assertTrue(n.displayed(content), "$where: row $title inside the window")
             }
             assertNoShortTexts(where)
+            for (tag in listOf("Asks first")) {
+                val tags = nodes().filter { tag in it.texts() && it.boundsInRoot.height > 0f }
+                assertTrue(tags.size >= 7, "$where: every Changes switch has its tag, got ${tags.size}")
+                for (t in tags) assertTrue(t.displayed(content), "$where: tag $tag inside the window")
+            }
             for (line in listOf("only looks.", "can show private things.", "changes the phone, after you allow it.")) {
                 val n = assertNotNull(nodes().firstOrNull { line in it.texts() }, "$where: legend line $line")
                 assertTrue(n.displayed(content), "$where: legend line $line inside the window")
