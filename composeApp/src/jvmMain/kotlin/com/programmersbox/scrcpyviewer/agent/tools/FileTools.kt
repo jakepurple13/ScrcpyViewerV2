@@ -36,7 +36,6 @@ data class PulledFileDto(val path: String, val size: Long, val text: String? = n
 private const val MAX_ENTRIES = 500
 private const val MAX_PULL_BYTES = 200L * 1024 * 1024
 private const val MAX_INLINE_BYTES = 64 * 1024
-private const val EXIT = "__svwr_exit="
 
 private const val PATH_HELP =
     "an absolute path on the phone (/sdcard/Download), or with package, a path inside the app's data folder (files/notes.txt)"
@@ -154,8 +153,8 @@ private fun createUnique(dir: Path, name: String): Path {
  * bytes, so errors go to /dev/null and the exit code follows the file as a marker, which is cut off.
  */
 private suspend fun AgentToolsImpl.readInApp(serial: String, target: PhonePath): ByteArray? {
-    val raw = phone.adb.execOut(serial, target.shell("cat ${shellQuote(target.path)} 2>/dev/null; printf $EXIT%s \$?"))
-    val marker = EXIT.toByteArray()
+    val raw = phone.adb.execOut(serial, target.shell("cat ${shellQuote(target.path)} 2>/dev/null; printf $EXIT_MARKER%s \$?"))
+    val marker = EXIT_MARKER.toByteArray()
     val at = lastIndexOf(raw, marker)
     if (at < 0) return null
     val exit = String(raw, at + marker.size, raw.size - at - marker.size).trim().toIntOrNull()
@@ -201,14 +200,6 @@ private suspend fun AgentToolsImpl.notDebuggable(serial: String, pkg: String): A
     return AgentToolsImpl.Reply.Refused(
         "$pkg isn't debuggable, so its data folder can't be read. Pass an absolute path in shared storage instead.",
     )
-}
-
-/** Runs [cmd] with its exit code echoed after it: the output before the marker, and the code (null when missing). */
-private suspend fun AgentToolsImpl.runWithExit(serial: String, cmd: String): Pair<String, Int?> {
-    val raw = phone.adb.shell(serial, "$cmd 2>&1; echo $EXIT\$?")
-    val at = raw.lastIndexOf(EXIT)
-    if (at < 0) return raw to null
-    return raw.substring(0, at) to raw.substring(at + EXIT.length).trim().toIntOrNull()
 }
 
 /** The file's text when it is at most [MAX_INLINE_BYTES] of valid UTF-8 without NUL; else null. */

@@ -3,10 +3,16 @@ package com.programmersbox.scrcpyviewer.agent.tools
 import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatController
 import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatItem
 import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatRun
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.CoroutineContext
 
-/** The mirror windows' Logcat tabs by serial: what agents read before asking the phone. */
-class LogcatBufferRegistry : LogcatBuffers {
+/**
+ * The mirror windows' Logcat tabs by serial: what agents read before asking the phone. [ui] is the thread the tabs'
+ * state is written on.
+ */
+class LogcatBufferRegistry(private val ui: CoroutineContext = Dispatchers.Main) : LogcatBuffers {
     private val controllers = ConcurrentHashMap<String, LogcatController>()
 
     fun register(serial: String, c: LogcatController) {
@@ -22,4 +28,14 @@ class LogcatBufferRegistry : LogcatBuffers {
     override fun lines(serial: String): List<LogcatItem.Line>? =
         controllers[serial]?.takeIf { it.run == LogcatRun.Running }
             ?.items?.filterIsInstance<LogcatItem.Line>()?.takeIf { it.isNotEmpty() }
+
+    /** Empties the tab on the UI thread, only while it is streaming (the tab [lines] reads). */
+    override suspend fun clear(serial: String): Boolean {
+        val c = controllers[serial] ?: return false
+        return withContext(ui) {
+            if (c.run != LogcatRun.Running) return@withContext false
+            c.clear()
+            true
+        }
+    }
 }

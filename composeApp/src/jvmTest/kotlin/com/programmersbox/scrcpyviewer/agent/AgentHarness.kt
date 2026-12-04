@@ -169,6 +169,7 @@ private fun toJson(v: Any?): JsonElement = when (v) {
     is Number -> JsonPrimitive(v)
     is Boolean -> JsonPrimitive(v)
     is List<*> -> JsonArray(v.map(::toJson))
+    is Map<*, *> -> JsonObject(v.entries.associate { (k, e) -> k.toString() to toJson(e) })
     else -> error("unsupported $v")
 }
 

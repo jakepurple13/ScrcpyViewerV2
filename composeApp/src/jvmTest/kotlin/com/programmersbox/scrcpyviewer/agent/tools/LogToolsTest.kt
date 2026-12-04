@@ -5,15 +5,18 @@ import com.programmersbox.scrcpyviewer.adb.DeviceState
 import com.programmersbox.scrcpyviewer.agent.AgentHarness
 import com.programmersbox.scrcpyviewer.agent.AgentSettings
 import com.programmersbox.scrcpyviewer.agent.AgentSwitch
+import com.programmersbox.scrcpyviewer.agent.ChangeMode
 import com.programmersbox.scrcpyviewer.agent.call
 import com.programmersbox.scrcpyviewer.agent.error
 import com.programmersbox.scrcpyviewer.agent.obj
 import com.programmersbox.scrcpyviewer.agent.ok
+import com.programmersbox.scrcpyviewer.agent.text
 import com.programmersbox.scrcpyviewer.agent.withSwitch
 import com.programmersbox.scrcpyviewer.logcat.LogcatEntry
 import com.programmersbox.scrcpyviewer.logcat.LogcatQuery
 import com.programmersbox.scrcpyviewer.logcat.parseThreadtime
 import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatItem
+import io.modelcontextprotocol.kotlin.sdk.client.Client
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -53,8 +56,9 @@ class LogToolsTest {
         adb: FakeAgentAdb,
         buffers: LogcatBuffers = LogcatBuffers { null },
         settings: AgentSettings? = null,
+        mirror: AgentMirror = NoMirror,
     ) = AgentHarness(
-        PhoneDeps(adb, { listOf(device) }, null, { Path.of("") }, { Path.of("") }, { emptyList() }, buffers),
+        PhoneDeps(adb, { listOf(device) }, null, { Path.of("") }, { Path.of("") }, { emptyList() }, buffers, mirror = mirror),
         settings,
     ).also { harness = it }
 
@@ -187,10 +191,14 @@ class LogToolsTest {
         client.call("logcat_query", "serial" to "serial", "since" to "yesterday; rm").error()
     }
 
+    /** The phone's clock when a wait starts, and the stream that starts there. */
+    private val waitStart = "12-03 10:00:00.000"
+    private val waitStream = "logcat -v threadtime -T '$waitStart'"
+
     @Test
     fun waitReturnsTheFirstMatch(): Unit = runBlocking {
-        val adb = FakeAgentAdb("ps" to ps)
-        adb.streams["logcat -v threadtime -T 1"] =
+        val adb = FakeAgentAdb("ps" to ps, "date" to "$waitStart\n")
+        adb.streams[waitStream] =
             flowOf(three[0] + "\n", three[1].take(20), three[1].drop(20) + "\n", three[2] + "\n")
         val h = harness(adb)
         val client = h.connect(h.start(), "claude-code")
@@ -198,14 +206,28 @@ class LogToolsTest {
         assertEquals(false, r["timedOut"]!!.jsonPrimitive.boolean)
         assertEquals("careful", r["line"]!!.jsonObject["message"]!!.jsonPrimitive.content)
         assertEquals("com.a", r["line"]!!.jsonObject["pkg"]!!.jsonPrimitive.content)
+        assertTrue("date '+%m-%d %H:%M:%S.000'" in adb.commands, adb.commands.toString())
     }
 
     @Test
-    fun waitSkipsTheLineLogcatReplays(): Unit = runBlocking {
-        // `-T 1` prints the newest line already in the log before any new one: an old match is not news.
-        val adb = FakeAgentAdb("ps" to ps)
-        adb.streams["logcat -v threadtime -T 1"] = flowOf(
+    fun waitAfterClearKeepsTheFirstLine(): Unit = runBlocking {
+        // After logcat -c the log is empty: the first line logcat prints from the start time is already new.
+        val adb = FakeAgentAdb("ps" to ps, "date" to "$waitStart\n")
+        adb.streams[waitStream] = flowOf(
             "--------- beginning of main\n",
+            l("10:00:04.000", 1234, 'E', "B", "new boom") + "\n",
+        )
+        val h = harness(adb)
+        val client = h.connect(h.start(), "claude-code")
+        val r = client.call("logcat_wait_for", "serial" to "serial", "filter" to "boom").ok().obj
+        assertEquals("new boom", r["line"]!!.jsonObject["message"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun waitWithoutThePhoneClockSkipsTheReplayedLine(): Unit = runBlocking {
+        // `-T 1` prints the newest line already in the log before any new one: an old match is not news.
+        val adb = FakeAgentAdb("ps" to ps, "date" to "date: bad format\n")
+        adb.streams["logcat -v threadtime -T 1"] = flowOf(
             l("09:59:59.000", 1234, 'E', "B", "old boom") + "\n",
             l("10:00:04.000", 1234, 'E', "B", "new boom") + "\n",
         )
@@ -217,13 +239,65 @@ class LogToolsTest {
 
     @Test
     fun waitTimesOut(): Unit = runBlocking {
-        val adb = FakeAgentAdb("ps" to ps)
-        adb.streams["logcat -v threadtime -T 1"] = flow { awaitCancellation() }
+        val adb = FakeAgentAdb("ps" to ps, "date" to "$waitStart\n")
+        adb.streams[waitStream] = flow { awaitCancellation() }
         val h = harness(adb)
         val client = h.connect(h.start(), "claude-code")
         val r = client.call("logcat_wait_for", "serial" to "serial", "filter" to "boom", "timeout_ms" to 50).ok().obj
         assertEquals(true, r["timedOut"]!!.jsonPrimitive.boolean)
         assertTrue(r["line"] == null || r["line"] is JsonNull)
+    }
+
+    /** Buffers that record [clear] calls. */
+    private class ClearingBuffers : LogcatBuffers {
+        val cleared = mutableListOf<String>()
+
+        override fun lines(serial: String): List<LogcatItem.Line>? = null
+
+        override suspend fun clear(serial: String): Boolean {
+            cleared += serial
+            return true
+        }
+    }
+
+    private suspend fun clearClient(adb: FakeAgentAdb, buffers: LogcatBuffers): Client {
+        val h = harness(adb, buffers, mirror = FakeAgentMirror(open = mutableSetOf("serial")))
+        h.settings = h.settings.copy(changeMode = ChangeMode.Allow)
+        val port = h.start()
+        h.openWindow()
+        return h.connect(port, "claude-code")
+    }
+
+    @Test
+    fun logcatClearClearsBoth(): Unit = runBlocking {
+        val adb = FakeAgentAdb("logcat -c" to "__svwr_exit=0\n")
+        val buffers = ClearingBuffers()
+        val r = clearClient(adb, buffers).call("logcat_clear", "serial" to "serial").ok()
+        assertEquals(listOf("logcat -c 2>&1; echo __svwr_exit=\$?"), adb.commands)
+        assertEquals(listOf("serial"), buffers.cleared)
+        assertTrue("Logcat tab" in r.text, r.text)
+    }
+
+    @Test
+    fun logcatClearFailureLeavesTheTab(): Unit = runBlocking {
+        val adb = FakeAgentAdb("logcat -c" to "failed to clear the 'main' log\n__svwr_exit=1\n")
+        val buffers = ClearingBuffers()
+        val e = clearClient(adb, buffers).call("logcat_clear", "serial" to "serial").error()
+        assertTrue("failed to clear" in e, e)
+        assertTrue(buffers.cleared.isEmpty())
+    }
+
+    @Test
+    fun logcatClearNeedsItsSwitch(): Unit = runBlocking {
+        val adb = FakeAgentAdb()
+        val base = AgentSettings(enabled = true, key = "k", changeMode = ChangeMode.Allow)
+        val h = harness(adb, settings = base.withSwitch(AgentSwitch.LogcatClear, false))
+        val client = h.connect(h.start(), "claude-code")
+        assertEquals(
+            "\"Clear logcat\" is off in Scrcpy Vwr Settings › AI › Phone. Ask the user to turn it on.",
+            client.call("logcat_clear", "serial" to "serial").text,
+        )
+        assertTrue(adb.commands.isEmpty())
     }
 
     @Test

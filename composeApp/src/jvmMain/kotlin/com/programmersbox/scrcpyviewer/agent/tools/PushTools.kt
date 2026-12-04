@@ -19,12 +19,10 @@ import java.nio.file.Path
 import java.security.SecureRandom
 import java.util.Base64
 
-private const val EXIT = "__svwr_exit="
 private const val MB = 1024L * 1024
 private const val MAX_FILE_BYTES = 200 * MB
 internal const val MAX_CONTENT_BYTES = 3 * MB
 private const val MAX_NAME_BYTES = 255
-private const val SHOWN_OUTPUT = 300
 private const val CHIP_NAME = 60
 private const val CHIP_PATH = 120
 private const val DOWNLOAD = "/sdcard/Download"
@@ -113,17 +111,14 @@ private suspend fun AgentToolsImpl.pushIntoApp(serial: String, pkg: String, loca
         phone.adb.push(serial, local, hop)?.let { return it }
         // adb push keeps the local file's mode (often 600, owned by shell): the app must be able to read it.
         val (chmodOut, chmodExit) = runWithExit(serial, "chmod 644 ${shellQuote(hop)}")
-        if (chmodExit != 0) return detail(chmodOut, chmodExit)
+        if (chmodExit != 0) return exitDetail(chmodOut, chmodExit)
         val copy = "mkdir -p files && cp ${shellQuote(hop)} ${shellQuote(target)}"
         val (out, exit) = runWithExit(serial, "run-as $pkg sh -c ${shellQuote(copy)}")
-        return if (exit == 0) null else detail(out, exit)
+        return if (exit == 0) null else exitDetail(out, exit)
     } finally {
-        withContext(NonCancellable) { runCatching { phone.adb.shell(serial, "rm -f ${shellQuote(hop)} 2>&1; echo $EXIT\$?") } }
+        withContext(NonCancellable) { runCatching { phone.adb.shell(serial, "rm -f ${shellQuote(hop)} 2>&1; echo $EXIT_MARKER\$?") } }
     }
 }
-
-private fun detail(out: String, exit: Int?): String =
-    out.trim().ifEmpty { if (exit == null) "no answer from the phone" else "exit code $exit" }.take(SHOWN_OUTPUT)
 
 private val random = SecureRandom()
 
@@ -254,12 +249,4 @@ private suspend fun AgentToolsImpl.notDebuggable(serial: String, pkg: String): R
         ?: throw BadArgs("$pkg isn't installed on $serial.")
     if (info.debuggable) return null
     return Reply.Refused("$pkg isn't debuggable, so files can't be put in its data folder. Leave out package to use Download.")
-}
-
-/** Runs [cmd] with its exit code echoed after it: the output before the marker, and the code (null when missing). */
-private suspend fun AgentToolsImpl.runWithExit(serial: String, cmd: String): Pair<String, Int?> {
-    val raw = phone.adb.shell(serial, "$cmd 2>&1; echo $EXIT\$?")
-    val at = raw.lastIndexOf(EXIT)
-    if (at < 0) return raw to null
-    return raw.substring(0, at) to raw.substring(at + EXIT.length).trim().toIntOrNull()
 }

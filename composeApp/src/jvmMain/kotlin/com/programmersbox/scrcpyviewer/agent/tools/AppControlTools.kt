@@ -11,9 +11,7 @@ import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Reply
 import com.programmersbox.scrcpyviewer.agent.BadArgs
 import com.programmersbox.scrcpyviewer.files.shellQuote
 
-private const val EXIT = "__svwr_exit="
 private const val MAX_URL = 2000
-private const val SHOWN_OUTPUT = 300
 private val PERMISSION = Regex("""^[A-Za-z0-9_.]+$""")
 
 private const val PACKAGE_HELP = "The app's package name, like com.example.shop (see list_apps)."
@@ -134,17 +132,3 @@ private const val CHIP_URL = 60
 private fun AgentToolsImpl.Call.appPackage(): String =
     string("package")?.takeIf { PACKAGE.matches(it) }
         ?: throw BadArgs("Pass package: an Android package name like com.example.shop. See list_apps.")
-
-/** An error naming [what] with the first of the command's own words, so the agent sees the phone's reason. */
-private fun failed(what: String, out: String, exit: Int?, serial: String): Reply.Error {
-    val detail = out.trim().ifEmpty { if (exit == null) "no answer from the phone" else "exit code $exit" }.take(SHOWN_OUTPUT)
-    return Reply.Error("$what: $detail", "$serial · failed")
-}
-
-/** Runs [cmd] with its exit code echoed after it: the output before the marker, and the code (null when missing). */
-private suspend fun AgentToolsImpl.runWithExit(serial: String, cmd: String): Pair<String, Int?> {
-    val raw = phone.adb.shell(serial, "$cmd 2>&1; echo $EXIT\$?")
-    val at = raw.lastIndexOf(EXIT)
-    if (at < 0) return raw to null
-    return raw.substring(0, at) to raw.substring(at + EXIT.length).trim().toIntOrNull()
-}

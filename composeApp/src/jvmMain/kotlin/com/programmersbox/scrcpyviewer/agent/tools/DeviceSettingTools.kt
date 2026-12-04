@@ -97,22 +97,5 @@ internal fun AgentToolsImpl.deviceSettingTools(reg: AgentToolsImpl.Registrar) {
 /** A `settings get` answer: null when blank or the word "null" (not set). */
 private fun unset(out: String): String? = out.trim().takeIf { it.isNotEmpty() && it != "null" }
 
-private const val EXIT = "__svwr_exit="
-private const val SHOWN_OUTPUT = 300
-
-/** An error naming [what] with the start of the command's own words, so the agent sees the phone's reason. */
-private fun failed(what: String, out: String, exit: Int?, serial: String): Reply.Error {
-    val detail = out.trim().ifEmpty { if (exit == null) "no answer from the phone" else "exit code $exit" }.take(SHOWN_OUTPUT)
-    return Reply.Error("$what: $detail", "$serial · failed")
-}
-
-/** Runs [cmd] with its exit code echoed after it: the output before the marker, and the code (null when missing). */
-private suspend fun AgentToolsImpl.runWithExit(serial: String, cmd: String): Pair<String, Int?> {
-    val raw = phone.adb.shell(serial, "$cmd 2>&1; echo $EXIT\$?")
-    val at = raw.lastIndexOf(EXIT)
-    if (at < 0) return raw to null
-    return raw.substring(0, at) to raw.substring(at + EXIT.length).trim().toIntOrNull()
-}
-
 /** A `settings get` answer that is a number; error text and "null" count as not set. */
 private fun number(out: String): String? = unset(out)?.takeIf { it.toDoubleOrNull() != null }

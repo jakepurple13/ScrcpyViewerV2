@@ -3,6 +3,7 @@ package com.programmersbox.scrcpyviewer.agent
 import androidx.compose.ui.unit.IntSize
 import com.programmersbox.scrcpyviewer.agent.tools.AgentRecordings
 import com.programmersbox.scrcpyviewer.agent.tools.PhoneDeps
+import com.programmersbox.scrcpyviewer.agent.tools.actionRunTools
 import com.programmersbox.scrcpyviewer.agent.tools.actionTools
 import com.programmersbox.scrcpyviewer.agent.tools.appTools
 import com.programmersbox.scrcpyviewer.agent.tools.bugReportTools
@@ -160,6 +161,7 @@ class AgentToolsImpl(
         deviceSettingTools(reg)
         deviceTools(reg)
         actionTools(reg)
+        actionRunTools(reg)
         reg.controlTools()
         reg.clearAndSaveTools()
     }
@@ -249,6 +251,25 @@ class AgentToolsImpl(
             val serial = phoneSerial()
             val g = gate.allowChange(tool, serial, action, null, phrase = switch.promptPhrase ?: PermissionGate.CAPTURE_PHRASE)
             return (g as? Gate.Refused)?.let { Reply.Refused(it.message) }
+        }
+
+        /**
+         * Asks the user about this [action] alone, even under Allow or a grant (a quick action marked confirm); call
+         * after [change]. Null: go ahead; else the refusal to answer with.
+         */
+        suspend fun confirmEveryTime(switch: AgentSwitch, action: String): Reply? {
+            val g = gate.askEveryTime(tool, phoneSerial(), action, switch.promptPhrase ?: PermissionGate.CAPTURE_PHRASE)
+            return (g as? Gate.Refused)?.let { Reply.Refused(it.message) }
+        }
+
+        /** [name] as an object of names to text (numbers and booleans as written); null when left out. */
+        fun stringMap(name: String): Map<String, String>? = when (val v = args[name]) {
+            null, JsonNull -> null
+            is JsonObject -> v.mapValues { (key, value) ->
+                (value as? JsonPrimitive)?.takeUnless { it is JsonNull }?.contentOrNull
+                    ?: throw BadArgs("$name.$key must be text, a number or true/false.")
+            }
+            else -> throw BadArgs("$name must be an object of names to values.")
         }
 
         /** Package names to watch: Android package syntax only, at most [MAX_APPS] a call. */
@@ -744,6 +765,8 @@ class AgentToolsImpl(
             "open_link" to "opened a link",
             "push_file" to "copied a file to the phone",
             "set_device_setting" to "changed a setting",
+            "run_action" to "ran a quick action",
+            "logcat_clear" to "cleared logcat",
         )
 
         /** The last line of a tool's description: the switch that governs it. */
@@ -765,7 +788,7 @@ class AgentToolsImpl(
             "list_dir", "pull_file", "device_state", "list_actions",
             "tap", "swipe", "type_text", "press_key",
             "launch_app", "stop_app", "clear_app_data", "set_permission", "open_link",
-            "push_file", "set_device_setting",
+            "push_file", "set_device_setting", "run_action", "logcat_clear",
         )
 
         const val SETTLE_MS = 5_000L

@@ -455,7 +455,7 @@ class AgentAccessSettingsTest {
         assertTrue(shown("Listening on 127.0.0.1:47321 · 2 tools connected"))
         // Overview.
         for (label in listOf(
-            "Tools on", "18 of 19", "Server", "Listening", "AI tools", "2 connected", "When an agent wants to change something",
+            "Tools on", "20 of 21", "Server", "Listening", "AI tools", "2 connected", "When an agent wants to change something",
             "Ask me", "Allow", "Preview the prompt", "Claude Code", "Gemini CLI", "Codex", "Grok CLI", "Add to an AI tool…",
             "Copy settings", "Recent activity", "Disconnect all",
         )) {
@@ -644,7 +644,7 @@ class AgentAccessSettingsTest {
         val some = on.copy(agent = on.agent.withSwitch(AgentSwitch.BugReports, false))
         scene({ SettingsUiState(settings = some, agent = listening) }, actions) {
             tab("Phone")
-            assertTrue(shown("1 of 2 on"))
+            assertTrue(shown("2 of 3 on"))
             assertEquals(ToggleableState.Indeterminate, groupSwitch(AgentGroup.Logs).config[SemanticsProperties.ToggleableState])
             assertEquals(ToggleableState.Off, toolSwitch(AgentSwitch.BugReports).config[SemanticsProperties.ToggleableState])
             groupSwitch(AgentGroup.Logs).config[SemanticsActions.OnClick].action?.invoke()

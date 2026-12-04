@@ -6,6 +6,7 @@ import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.int
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.schema
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.serialProp
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.str
+import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Reply
 import com.programmersbox.scrcpyviewer.agent.BadArgs
 import com.programmersbox.scrcpyviewer.logcat.EntryInfo
 import com.programmersbox.scrcpyviewer.logcat.LineSplitter
@@ -41,6 +42,7 @@ private const val MAX_MESSAGE = 2000
 private const val DEFAULT_WAIT_MS = 30_000L
 private const val MAX_WAIT_MS = 120_000L
 private const val PS_COMMAND = "ps -A -o PID,NAME"
+private const val DATE_COMMAND = "date '+%m-%d %H:%M:%S.000'"
 
 private fun LogcatLine.dto(pkg: String?) = LogLineDto(
     time = timestamp, pid = pid, pkg = pkg, level = level.word, tag = tag,
@@ -56,7 +58,16 @@ private suspend fun PhoneDeps.processes(serial: String): Map<Int, String> = try 
     emptyMap()
 }
 
-/** `logcat_query` and `logcat_wait_for`: a phone's log, from the open mirror Logcat tab or straight from the phone. */
+/** The phone's clock as logcat's `-T` takes it (MM-DD HH:MM:SS.000); null when `date` fails. */
+private suspend fun PhoneDeps.deviceTime(serial: String): String? = try {
+    adb.shell(serial, DATE_COMMAND).trim().takeIf { sinceFormat.matches(it) }
+} catch (e: CancellationException) {
+    throw e
+} catch (e: Exception) {
+    null
+}
+
+/** `logcat_query`, `logcat_wait_for` and `logcat_clear`: a phone's log, from the mirror Logcat tab or the phone. */
 internal fun AgentToolsImpl.logTools(reg: AgentToolsImpl.Registrar) {
     reg.tool(
         "logcat_query",
@@ -135,12 +146,14 @@ internal fun AgentToolsImpl.logTools(reg: AgentToolsImpl.Registrar) {
         val ps = phone.processes(serial)
         val splitter = LineSplitter()
         var seq = 0L
+        // From the phone's clock now, so the first line after a clear isn't lost. Without the clock, `-T 1` starts with
+        // the newest line already in the log; only the lines after it are new.
+        val start = phone.deviceTime(serial)
         val hit = withTimeoutOrNull(timeout) {
-            // `-T 1` starts with the newest line already in the log; only the lines after it are new.
-            phone.adb.stream(serial, "logcat -v threadtime -T 1")
+            phone.adb.stream(serial, if (start != null) "logcat -v threadtime -T '$start'" else "logcat -v threadtime -T 1")
                 .transform { chunk -> splitter.feed(chunk).forEach { emit(it) } }
                 .mapNotNull { parseThreadtime(it) }
-                .drop(1)
+                .drop(if (start != null) 0 else 1)
                 .firstOrNull { line ->
                     val process = ps[line.pid]
                     val now = System.currentTimeMillis()
@@ -149,5 +162,22 @@ internal fun AgentToolsImpl.logTools(reg: AgentToolsImpl.Registrar) {
         }
         val dto = hit?.let { it.dto(ps[it.pid]?.let(::packageOf)) }
         ok(LogWaitDto(dto, timedOut = dto == null), "$serial · ${if (dto == null) "timed out" else "1 line"}")
+    }
+    reg.tool(
+        "logcat_clear",
+        "Empties the phone's log buffer (logcat -c), and the mirror window's Logcat tab when it is running. Lines " +
+            "already cleared can't be read again.",
+        schema(AgentToolsImpl.SERIAL to serialProp),
+        readOnly = false, switch = AgentSwitch.LogcatClear,
+    ) {
+        change(AgentSwitch.LogcatClear, "clear the log")?.let { return@tool it }
+        val serial = phoneSerial()
+        val (out, exit) = runWithExit(serial, "logcat -c")
+        if (exit != 0) return@tool failed("Couldn't clear the log", out, exit, serial)
+        if (phone.logcat.clear(serial)) {
+            Reply.Ok("Cleared the phone's log and the Logcat tab.", "$serial · cleared logcat and the tab")
+        } else {
+            Reply.Ok("Cleared the phone's log.", "$serial · cleared logcat")
+        }
     }
 }

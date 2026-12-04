@@ -28,6 +28,7 @@ import java.nio.file.Path
 import java.time.LocalDateTime
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -108,6 +109,23 @@ class LogcatBufferRegistryTest {
         assertTrue(paused.controller.items.isNotEmpty())
         assertNull(reg.lines("a"))
         assertNull(reg.lines("b"))
+    }
+
+    @Test
+    fun `clear empties a running tab only`() = runTest {
+        val running = env()
+        feed(running)
+        val paused = env()
+        feed(paused)
+        paused.controller.pause()
+        val reg = LogcatBufferRegistry(ui = Dispatchers.Unconfined)
+        reg.register("a", running.controller)
+        reg.register("b", paused.controller)
+        assertTrue(reg.clear("a"))
+        assertTrue(running.controller.items.isEmpty())
+        assertFalse(reg.clear("b"))
+        assertTrue(paused.controller.items.isNotEmpty())
+        assertFalse(reg.clear("other"))
     }
 
     @Test

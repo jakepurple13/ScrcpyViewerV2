@@ -1,0 +1,98 @@
+package com.programmersbox.scrcpyviewer.agent.tools
+
+import com.programmersbox.scrcpyviewer.actions.CommandTemplate
+import com.programmersbox.scrcpyviewer.actions.CustomAction
+import com.programmersbox.scrcpyviewer.actions.RunOnceAction
+import com.programmersbox.scrcpyviewer.actions.ToggleAction
+import com.programmersbox.scrcpyviewer.agent.AgentSwitch
+import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl
+import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.bool
+import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.schema
+import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.serialProp
+import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.str
+import com.programmersbox.scrcpyviewer.agent.BadArgs
+import com.programmersbox.scrcpyviewer.files.shellQuote
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+/** What `run_action` answers: the command's output (cut to [MAX_OUTPUT] characters, with a note when it was). */
+@Serializable
+data class ActionRunDto(val name: String, val output: String, val note: String? = null)
+
+private const val MAX_OUTPUT = 8 * 1024
+private const val CHIP_NAME = 60
+
+/** `run_action`: runs one of the user's quick actions on the phone, as its mirror window would. */
+internal fun AgentToolsImpl.actionRunTools(reg: AgentToolsImpl.Registrar) {
+    reg.tool(
+        "run_action",
+        "Runs one of the user's quick actions (see list_actions) on the phone by id or exact name, and answers its " +
+            "output (at most $MAX_OUTPUT characters). A toggle needs on: true runs its on command, false its off " +
+            "command. A run-once action's {variables} take values, else the action's defaults; values are quoted " +
+            "for the shell. An action marked confirm asks the user every time.",
+        schema(
+            AgentToolsImpl.SERIAL to serialProp,
+            "id" to str("The action's id from list_actions."),
+            "name" to str("The action's exact name, when id is left out."),
+            "on" to bool("For a toggle: true to turn it on, false to turn it off."),
+            "values" to buildJsonObject {
+                put("type", "object")
+                put("additionalProperties", buildJsonObject { put("type", "string") })
+                put("description", "For a run-once action: a value per variable name, e.g. {\"package\": \"com.example.app\"}.")
+            },
+        ),
+        readOnly = false, switch = AgentSwitch.RunActions,
+    ) {
+        val action = findAction(phone.actions())
+        val (command, verb) = when (action) {
+            is ToggleAction -> {
+                val on = bool("on") ?: throw BadArgs("Pass on: true runs ${action.name}'s on command, false its off command.")
+                (if (on) action.on else action.off) to "run ${action.name.take(CHIP_NAME)} (${if (on) "on" else "off"})"
+            }
+            is RunOnceAction -> substitute(action, stringMap("values").orEmpty()) to "run ${action.name.take(CHIP_NAME)}"
+        }
+        change(AgentSwitch.RunActions, verb)?.let { return@tool it }
+        if (action is RunOnceAction && action.confirm) confirmEveryTime(AgentSwitch.RunActions, verb)?.let { return@tool it }
+        val serial = phoneSerial()
+        // In braces on its own line: the whole command's errors are kept, and a trailing #comment can't hide the exit code.
+        val (out, exit) = runWithExit(serial, "{ $command\n}")
+        if (exit != 0) return@tool failed("${action.name} failed", out, exit, serial)
+        val text = out.trim()
+        val dto = if (text.length > MAX_OUTPUT) {
+            ActionRunDto(action.name, text.take(MAX_OUTPUT), "Showing the first $MAX_OUTPUT of ${text.length} characters.")
+        } else {
+            ActionRunDto(action.name, text)
+        }
+        ok(dto, "$serial · ran ${action.name.take(CHIP_NAME)}")
+    }
+}
+
+/** The action named by `id`, else by exact `name`; refuses with the actions' names when there is none. */
+private fun AgentToolsImpl.Call.findAction(actions: List<CustomAction>): CustomAction {
+    val id = string("id")
+    val name = string("name")
+    val names = actions.joinToString { "\"${it.name}\"" }.ifEmpty { "none yet" }
+    if (id == null && name == null) throw BadArgs("Pass id or name (see list_actions). Actions: $names.")
+    val found = actions.firstOrNull { if (id != null) it.id == id else it.name == name }
+    if (found != null) return found
+    val asked = if (id != null) "with id \"${id.take(CHIP_NAME)}\"" else "named \"${name.orEmpty().take(CHIP_NAME)}\""
+    throw BadArgs("No quick action $asked. Actions: $names.")
+}
+
+/**
+ * [action]'s command with its variables filled: the agent's [values] quoted for the shell, else the user's defaults as
+ * written (as the mirror window runs them). A variable with neither is refused by name.
+ */
+private fun substitute(action: RunOnceAction, values: Map<String, String>): String {
+    val variables = CommandTemplate.variables(action.command)
+    val filled = variables.associateWith { v ->
+        values[v]?.let(::shellQuote) ?: action.variables[v]?.default?.takeIf { it.isNotEmpty() }
+    }
+    val missing = filled.filterValues { it == null }.keys
+    if (missing.isNotEmpty()) {
+        val them = if (missing.size == 1) "it" else "them"
+        throw BadArgs("Pass values for ${missing.joinToString()}: ${action.name} has no default for $them.")
+    }
+    return CommandTemplate.substitute(action.command, filled.mapValues { it.value!! })
+}

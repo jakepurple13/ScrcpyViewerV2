@@ -42,6 +42,7 @@ enum class AgentSwitch(
     Export("export", "Copy as curl or mosquitto_pub", "Turn a request into a command", SwitchKind.Reads, AgentGroup.Capture, true),
     LogcatRead("logcat_read", "Read logcat", "Search the phone's log and wait for a line. Logs can hold tokens.", SwitchKind.Reads, AgentGroup.Logs, true),
     BugReports("bug_reports", "Bug reports", "Take a bug report and read its summary", SwitchKind.Reads, AgentGroup.Logs, true),
+    LogcatClear("logcat_clear", "Clear logcat", "Empty the phone's log buffer", SwitchKind.Changes, AgentGroup.Logs, true, "clear the log on"),
     ScreenLayout("ui_tree", "Screen layout", "Read the text, buttons and layout on screen", SwitchKind.Reads, AgentGroup.Screen, true),
     Screenshots("screenshot", "Screenshots", "See what's on the phone's screen", SwitchKind.PrivateData, AgentGroup.Screen, true),
     ScreenRecording("recording", "Screen recording", "Record the mirror window to your Recordings folder", SwitchKind.PrivateData, AgentGroup.Screen, true),
@@ -54,6 +55,7 @@ enum class AgentSwitch(
     DeviceState("device_state", "Read device state", "Battery, network, language, display and animation settings", SwitchKind.Reads, AgentGroup.Device, true),
     DeviceSettings("device_settings", "Change device settings", "Dark mode, font size, animations, language, stay awake, show taps", SwitchKind.Changes, AgentGroup.Device, true, "change settings on"),
     ActionsList("actions_list", "See your quick actions", "List the quick actions you've made", SwitchKind.Reads, AgentGroup.QuickActions, true),
+    RunActions("actions_run", "Run quick actions", "Run the quick actions you've made, toggles included", SwitchKind.Changes, AgentGroup.QuickActions, true, "run quick actions on"),
 }
 
 /** Whether changes ask the user first or go through. */

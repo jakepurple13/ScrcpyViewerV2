@@ -60,6 +60,9 @@ class AdbAgentAdb(private val client: AdbClient) : AgentAdb {
 /** The lines of a phone's open mirror logcat; null when it has no mirror logcat with lines. */
 fun interface LogcatBuffers {
     fun lines(serial: String): List<LogcatItem.Line>?
+
+    /** Empties the phone's mirror Logcat tab while it is running; true when it did. */
+    suspend fun clear(serial: String): Boolean = false
 }
 
 /** What the phone tools read: adb, attached devices, bug report jobs, quick actions, mirror logcat buffers. */
