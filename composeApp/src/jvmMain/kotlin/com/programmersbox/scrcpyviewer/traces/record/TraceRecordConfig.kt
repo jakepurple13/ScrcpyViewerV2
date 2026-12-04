@@ -82,7 +82,9 @@ fun buildTraceConfig(options: TraceRecordOptions, sdk: Int): String {
     sb.append("buffers {\n  size_kb: ${options.bufferMb * 1024}\n  fill_policy: RING_BUFFER\n}\n")
     sb.append("buffers {\n  size_kb: 4096\n  fill_policy: RING_BUFFER\n}\n")
 
-    val ftrace = has(TraceSource.Scheduling) || has(TraceSource.CpuFrequency) || has(TraceSource.AppTracing)
+    // Memory counters also record ART's GC slices (atrace "dalvik") for the Memory tab's GC table.
+    val ftrace = has(TraceSource.Scheduling) || has(TraceSource.CpuFrequency) || has(TraceSource.AppTracing) ||
+        has(TraceSource.MemoryCounters)
     if (ftrace) {
         sb.append("data_sources {\n  config {\n    name: \"linux.ftrace\"\n    target_buffer: 0\n    ftrace_config {\n")
         if (has(TraceSource.Scheduling)) {
@@ -92,8 +94,13 @@ fun buildTraceConfig(options: TraceRecordOptions, sdk: Int): String {
             sb.append("      ftrace_events: \"power/cpu_frequency\"\n      ftrace_events: \"power/cpu_idle\"\n")
         }
         if (has(TraceSource.AppTracing)) {
+            // "dalvik" is among these, so memory counters add nothing more.
             for (c in AtraceCategories) sb.append("      atrace_categories: \"$c\"\n")
             sb.append("      atrace_apps: \"${app ?: "*"}\"\n")
+        } else if (has(TraceSource.MemoryCounters)) {
+            // Only GC slices, from every app, as the memory counters cover every process.
+            sb.append("      atrace_categories: \"dalvik\"\n")
+            sb.append("      atrace_apps: \"*\"\n")
         }
         sb.append("    }\n  }\n}\n")
     }

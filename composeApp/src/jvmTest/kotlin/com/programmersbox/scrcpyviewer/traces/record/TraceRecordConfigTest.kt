@@ -66,6 +66,27 @@ class TraceRecordConfigTest {
         assertTrue("atrace_apps: \"com.x\"" in buildTraceConfig(TraceRecordOptions(app = "com.x"), 34))
     }
 
+    /**
+     * Memory counters add ART's GC slices (atrace "dalvik", every app) without the rest of app tracing; with app tracing
+     * on too, "dalvik" and atrace_apps appear once.
+     */
+    @Test
+    fun memoryCountersRecordGcSlices() {
+        val memory = buildTraceConfig(TraceRecordOptions(preset = TracePreset.Memory), 34)
+        assertTrue("atrace_categories: \"dalvik\"" in memory)
+        assertTrue("atrace_apps: \"*\"" in memory)
+        assertFalse("atrace_categories: \"gfx\"" in memory, "not all of app tracing")
+        val alone = buildTraceConfig(TraceRecordOptions(preset = TracePreset.Custom, sources = setOf(TraceSource.MemoryCounters)), 34)
+        assertTrue("name: \"linux.ftrace\"" in alone && "atrace_categories: \"dalvik\"" in alone, "the ftrace block for it alone")
+        assertFalse("sched/sched_switch" in alone)
+        for (preset in listOf(TracePreset.General, TracePreset.AppStartup)) {
+            val c = buildTraceConfig(TraceRecordOptions(preset = preset, app = "com.x"), 34)
+            assertEquals(1, Regex("atrace_categories: \"dalvik\"").findAll(c).count(), "$preset: dalvik once")
+            assertEquals(1, Regex("atrace_apps: ").findAll(c).count(), "$preset: one atrace_apps")
+        }
+        assertFalse("dalvik" in buildTraceConfig(TraceRecordOptions(preset = TracePreset.Battery), 34))
+    }
+
     @Test
     fun frameTimelineDroppedUnderSdk31() {
         val o = TraceRecordOptions()
