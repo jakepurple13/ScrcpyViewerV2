@@ -29,12 +29,15 @@ class LogcatBufferRegistry(private val ui: CoroutineContext = Dispatchers.Main) 
         controllers[serial]?.takeIf { it.run == LogcatRun.Running }
             ?.items?.filterIsInstance<LogcatItem.Line>()?.takeIf { it.isNotEmpty() }
 
-    /** Empties the tab on the UI thread, only while it is streaming (the tab [lines] reads). */
+    /**
+     * Empties the tab on the UI thread, only while it is streaming (the tab [lines] reads). Called once the phone's
+     * buffer is empty too, so the tab says so.
+     */
     override suspend fun clear(serial: String): Boolean {
         val c = controllers[serial] ?: return false
         return withContext(ui) {
             if (c.run != LogcatRun.Running) return@withContext false
-            c.clear()
+            c.clear(deviceCleared = true)
             true
         }
     }

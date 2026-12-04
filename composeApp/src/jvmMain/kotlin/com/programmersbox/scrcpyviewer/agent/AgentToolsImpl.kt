@@ -254,10 +254,12 @@ class AgentToolsImpl(
         }
 
         /**
-         * Asks the user about this [action] alone, even under Allow or a grant (a quick action marked confirm); call
-         * after [change]. Null: go ahead; else the refusal to answer with.
+         * [change] for a change the user wants asked about every time (a quick action marked confirm): [switch] on,
+         * then the phone, then one prompt for this [action] alone, even under Allow or a grant. The ask checks the
+         * window and the Don't allow minute itself. Null: go ahead; else the refusal to answer with.
          */
         suspend fun confirmEveryTime(switch: AgentSwitch, action: String): Reply? {
+            if (!settings().isOn(switch)) return Reply.Refused(switchOff(switch))
             val g = gate.askEveryTime(tool, phoneSerial(), action, switch.promptPhrase ?: PermissionGate.CAPTURE_PHRASE)
             return (g as? Gate.Refused)?.let { Reply.Refused(it.message) }
         }

@@ -11,7 +11,6 @@ import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.schema
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.serialProp
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.str
 import com.programmersbox.scrcpyviewer.agent.BadArgs
-import com.programmersbox.scrcpyviewer.files.shellQuote
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -29,17 +28,21 @@ internal fun AgentToolsImpl.actionRunTools(reg: AgentToolsImpl.Registrar) {
         "run_action",
         "Runs one of the user's quick actions (see list_actions) on the phone by id or exact name, and answers its " +
             "output (at most $MAX_OUTPUT characters). A toggle needs on: true runs its on command, false its off " +
-            "command. A run-once action's {variables} take values, else the action's defaults; values are quoted " +
-            "for the shell. An action marked confirm asks the user every time.",
+            "command. A run-once action's {variables} take values, else the action's defaults; values are inserted " +
+            "quoted for the shell, so each stays one literal word. An action marked confirm asks the user every time.",
         schema(
             AgentToolsImpl.SERIAL to serialProp,
-            "id" to str("The action's id from list_actions."),
+            "id" to str("The action's id from list_actions. Used before name when both are given."),
             "name" to str("The action's exact name, when id is left out."),
             "on" to bool("For a toggle: true to turn it on, false to turn it off."),
             "values" to buildJsonObject {
                 put("type", "object")
                 put("additionalProperties", buildJsonObject { put("type", "string") })
-                put("description", "For a run-once action: a value per variable name, e.g. {\"package\": \"com.example.app\"}.")
+                put(
+                    "description",
+                    "For a run-once action: a value per variable name, e.g. {\"package\": \"com.example.app\"}. " +
+                        "Inserted quoted for the shell.",
+                )
             },
         ),
         readOnly = false, switch = AgentSwitch.RunActions,
@@ -52,15 +55,23 @@ internal fun AgentToolsImpl.actionRunTools(reg: AgentToolsImpl.Registrar) {
             }
             is RunOnceAction -> substitute(action, stringMap("values").orEmpty()) to "run ${action.name.take(CHIP_NAME)}"
         }
-        change(AgentSwitch.RunActions, verb)?.let { return@tool it }
-        if (action is RunOnceAction && action.confirm) confirmEveryTime(AgentSwitch.RunActions, verb)?.let { return@tool it }
+        // A confirm action gets one prompt, for this run alone; the others go through the usual gate.
+        val refused = if (action is RunOnceAction && action.confirm) {
+            confirmEveryTime(AgentSwitch.RunActions, verb)
+        } else {
+            change(AgentSwitch.RunActions, verb)
+        }
+        refused?.let { return@tool it }
         val serial = phoneSerial()
-        // In braces on its own line: the whole command's errors are kept, and a trailing #comment can't hide the exit code.
-        val (out, exit) = runWithExit(serial, "{ $command\n}")
+        // In a subshell on its own line: the whole command's errors are kept, and neither an `exit` nor a trailing
+        // #comment can hide the exit code.
+        val (out, exit) = runWithExit(serial, "( $command\n)")
         if (exit != 0) return@tool failed("${action.name} failed", out, exit, serial)
         val text = out.trim()
         val dto = if (text.length > MAX_OUTPUT) {
-            ActionRunDto(action.name, text.take(MAX_OUTPUT), "Showing the first $MAX_OUTPUT of ${text.length} characters.")
+            // Never half an emoji: a high surrogate at the cut goes too.
+            val end = if (text[MAX_OUTPUT - 1].isHighSurrogate()) MAX_OUTPUT - 1 else MAX_OUTPUT
+            ActionRunDto(action.name, text.take(end), "Showing the first $end of ${text.length} characters.")
         } else {
             ActionRunDto(action.name, text)
         }
@@ -76,23 +87,31 @@ private fun AgentToolsImpl.Call.findAction(actions: List<CustomAction>): CustomA
     if (id == null && name == null) throw BadArgs("Pass id or name (see list_actions). Actions: $names.")
     val found = actions.firstOrNull { if (id != null) it.id == id else it.name == name }
     if (found != null) return found
-    val asked = if (id != null) "with id \"${id.take(CHIP_NAME)}\"" else "named \"${name.orEmpty().take(CHIP_NAME)}\""
+    val asked = when {
+        id != null && name != null -> "with id \"${id.take(CHIP_NAME)}\" (id is used before name when both are given)"
+        id != null -> "with id \"${id.take(CHIP_NAME)}\""
+        else -> "named \"${name.orEmpty().take(CHIP_NAME)}\""
+    }
     throw BadArgs("No quick action $asked. Actions: $names.")
 }
 
 /**
- * [action]'s command with its variables filled: the agent's [values] quoted for the shell, else the user's defaults as
- * written (as the mirror window runs them). A variable with neither is refused by name.
+ * [action]'s command with its variables filled: the agent's [values] quoted for where each variable sits in the
+ * command, else the user's defaults as written (as the mirror window runs them). A variable with neither, or a value
+ * for a variable the command doesn't have, is refused by name.
  */
 private fun substitute(action: RunOnceAction, values: Map<String, String>): String {
     val variables = CommandTemplate.variables(action.command)
-    val filled = variables.associateWith { v ->
-        values[v]?.let(::shellQuote) ?: action.variables[v]?.default?.takeIf { it.isNotEmpty() }
+    val unknown = values.keys - variables.toSet()
+    if (unknown.isNotEmpty()) {
+        val known = if (variables.isEmpty()) "it has no variables" else "its variables are ${variables.joinToString()}"
+        throw BadArgs("${action.name} has no variable ${unknown.joinToString { it.take(CHIP_NAME) }}: $known.")
     }
-    val missing = filled.filterValues { it == null }.keys
+    val defaults = variables.filter { it !in values }.associateWith { action.variables[it]?.default.orEmpty() }
+    val missing = defaults.filterValues { it.isEmpty() }.keys
     if (missing.isNotEmpty()) {
         val them = if (missing.size == 1) "it" else "them"
         throw BadArgs("Pass values for ${missing.joinToString()}: ${action.name} has no default for $them.")
     }
-    return CommandTemplate.substitute(action.command, filled.mapValues { it.value!! })
+    return CommandTemplate.substituteForShell(action.command, values, raw = defaults)
 }

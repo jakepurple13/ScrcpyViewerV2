@@ -45,10 +45,10 @@ private class RegistrySource : LogcatSource(object : AdbClient(adbPath = { error
 class LogcatBufferRegistryTest {
     private class Env(val controller: LogcatController, val source: RegistrySource)
 
-    private fun TestScope.env(): Env {
+    private fun TestScope.env(notify: (String) -> Unit = {}): Env {
         val source = RegistrySource()
         val controller = LogcatController(
-            source = source, scope = backgroundScope, notify = {}, clock = { testScheduler.currentTime },
+            source = source, scope = backgroundScope, notify = notify, clock = { testScheduler.currentTime },
             io = StandardTestDispatcher(testScheduler), now = { LocalDateTime.of(2026, 12, 3, 10, 0, 0) },
         )
         return Env(controller, source)
@@ -113,7 +113,8 @@ class LogcatBufferRegistryTest {
 
     @Test
     fun `clear empties a running tab only`() = runTest {
-        val running = env()
+        val toasts = mutableListOf<String>()
+        val running = env(toasts::add)
         feed(running)
         val paused = env()
         feed(paused)
@@ -123,6 +124,8 @@ class LogcatBufferRegistryTest {
         reg.register("b", paused.controller)
         assertTrue(reg.clear("a"))
         assertTrue(running.controller.items.isEmpty())
+        // The phone's buffer was cleared too: no "older lines stay on the device" toast.
+        assertEquals(listOf("Log cleared on the phone."), toasts)
         assertFalse(reg.clear("b"))
         assertTrue(paused.controller.items.isNotEmpty())
         assertFalse(reg.clear("other"))

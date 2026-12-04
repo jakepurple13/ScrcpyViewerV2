@@ -65,11 +65,11 @@ class ActionRunToolsTest {
 
     private val h get() = harness!!
 
-    private fun wrapped(cmd: String) = "{ $cmd\n} 2>&1; echo __svwr_exit=\$?"
+    private fun wrapped(cmd: String) = "( $cmd\n) 2>&1; echo __svwr_exit=\$?"
 
     @Test
     fun togglesRunOnAndOff(): Unit = runBlocking {
-        val adb = FakeAgentAdb("{ svc wifi" to "__svwr_exit=0\n")
+        val adb = FakeAgentAdb("( svc wifi" to "__svwr_exit=0\n")
         val c = client(adb)
         c.call("run_action", "id" to "wifi", "on" to true).ok()
         c.call("run_action", "name" to "Wi-Fi", "on" to false).ok()
@@ -81,7 +81,7 @@ class ActionRunToolsTest {
 
     @Test
     fun runOnceSubstitutesValues(): Unit = runBlocking {
-        val adb = FakeAgentAdb("{ am broadcast" to "Broadcast completed: result=0\n__svwr_exit=0\n")
+        val adb = FakeAgentAdb("( am broadcast" to "Broadcast completed: result=0\n__svwr_exit=0\n")
         val c = client(adb)
         val r = c.call("run_action", "id" to "ping", "values" to mapOf("package" to "com.example.app")).ok().obj
         assertEquals("Broadcast completed: result=0", r["output"]!!.jsonPrimitive.content)
@@ -111,7 +111,7 @@ class ActionRunToolsTest {
 
     @Test
     fun confirmActionsAlwaysAsk(): Unit = runBlocking {
-        val adb = FakeAgentAdb("{ pm trim-caches" to "__svwr_exit=0\n")
+        val adb = FakeAgentAdb("( pm trim-caches" to "__svwr_exit=0\n")
         val c = client(adb, mode = ChangeMode.Allow)
         repeat(2) { i ->
             val call = h.bg().async { c.call("run_action", "id" to "wipe") }
@@ -132,7 +132,7 @@ class ActionRunToolsTest {
 
     @Test
     fun confirmActionsAskEvenAfterAGrant(): Unit = runBlocking {
-        val adb = FakeAgentAdb("{ svc wifi" to "__svwr_exit=0\n", "{ pm trim-caches" to "__svwr_exit=0\n")
+        val adb = FakeAgentAdb("( svc wifi" to "__svwr_exit=0\n", "( pm trim-caches" to "__svwr_exit=0\n")
         val c = client(adb, mode = ChangeMode.Ask)
         val first = h.bg().async { c.call("run_action", "id" to "wifi", "on" to true) }
         h.until { h.controller.confirm is NetConfirm.AgentControl }
@@ -148,15 +148,77 @@ class ActionRunToolsTest {
 
     @Test
     fun outputIsCapped(): Unit = runBlocking {
-        val adb = FakeAgentAdb("{ dumpsys" to "x".repeat(10_000) + "\n__svwr_exit=0\n")
+        val adb = FakeAgentAdb("( dumpsys" to "x".repeat(10_000) + "\n__svwr_exit=0\n")
         val r = client(adb).call("run_action", "id" to "dump").ok().obj
         assertEquals(8 * 1024, r["output"]!!.jsonPrimitive.content.length)
         assertTrue("8192" in r["note"]!!.jsonPrimitive.content, r.toString())
     }
 
     @Test
+    fun outputCapKeepsEmojiWhole(): Unit = runBlocking {
+        // An emoji is two chars: one straddling the cap is left out, not cut in half.
+        val adb = FakeAgentAdb("( dumpsys" to "x".repeat(8 * 1024 - 1) + "😀" + "y".repeat(10) + "\n__svwr_exit=0\n")
+        val r = client(adb).call("run_action", "id" to "dump").ok().obj
+        val out = r["output"]!!.jsonPrimitive.content
+        assertEquals(8 * 1024 - 1, out.length)
+        assertTrue(!out.last().isHighSurrogate())
+        assertTrue("characters" in r["note"]!!.jsonPrimitive.content, r.toString())
+    }
+
+    @Test
+    fun valuesCantBreakOutOfTheTemplatesQuotes(): Unit = runBlocking {
+        val open = RunOnceAction(
+            "open", "Open link", command = "am start -d '{url}' && echo \"{note}\"",
+            variables = mapOf("url" to Variable("Link"), "note" to Variable("Note")),
+        )
+        val adb = FakeAgentAdb("( am start" to "__svwr_exit=0\n")
+        client(adb, actions = listOf(open))
+            .call("run_action", "id" to "open", "values" to mapOf("url" to "a';reboot;'", "note" to "\$(reboot)`id`")).ok()
+        assertEquals(listOf(wrapped("am start -d 'a'\\'';reboot;'\\''' && echo \"\\$(reboot)\\`id\\`\"")), adb.commands)
+    }
+
+    @Test
+    fun unknownValueIsBadArgs(): Unit = runBlocking {
+        val adb = FakeAgentAdb()
+        val e = client(adb).call("run_action", "id" to "ping", "values" to mapOf("package" to "com.a", "pkg" to "com.b")).error()
+        assertTrue("pkg" in e && "action" in e && "package" in e, e)
+        assertTrue(adb.commands.isEmpty())
+    }
+
+    @Test
+    fun exitInTheCommandKeepsTheExitCode(): Unit = runBlocking {
+        // In a subshell, the action's own `exit` ends only the subshell: the exit marker still prints.
+        val quit = RunOnceAction("quit", "Quit", command = "echo hi; exit 0")
+        val adb = FakeAgentAdb("( echo hi" to "hi\n__svwr_exit=0\n")
+        val r = client(adb, actions = listOf(quit)).call("run_action", "id" to "quit").ok().obj
+        assertEquals("hi", r["output"]!!.jsonPrimitive.content)
+        assertEquals(listOf(wrapped("echo hi; exit 0")), adb.commands)
+    }
+
+    @Test
+    fun idComesBeforeName(): Unit = runBlocking {
+        val adb = FakeAgentAdb()
+        val e = client(adb).call("run_action", "id" to "nope", "name" to "Wi-Fi", "on" to true).error()
+        assertTrue("id" in e && "before name" in e, e)
+        assertTrue(adb.commands.isEmpty())
+    }
+
+    @Test
+    fun confirmActionAsksOnceOnFirstCall(): Unit = runBlocking {
+        val adb = FakeAgentAdb("( pm trim-caches" to "__svwr_exit=0\n")
+        val c = client(adb, mode = ChangeMode.Ask)
+        val call = h.bg().async { c.call("run_action", "id" to "wipe") }
+        h.until { h.controller.confirm is NetConfirm.AgentControl }
+        assertEquals(true, (h.onUi { h.controller.confirm } as NetConfirm.AgentControl).everyTime, "the one prompt is the every-time ask")
+        h.onUi { h.controller.allowAgentControl(h.controller.confirm!!) }
+        // No second prompt: the call finishes on this one answer.
+        withTimeout(10_000) { call.await() }.ok()
+        assertEquals(1, adb.commands.size)
+    }
+
+    @Test
     fun failureIsAnErrorWithTheOutput(): Unit = runBlocking {
-        val adb = FakeAgentAdb("{ dumpsys" to "dumpsys: nope\n__svwr_exit=1\n")
+        val adb = FakeAgentAdb("( dumpsys" to "dumpsys: nope\n__svwr_exit=1\n")
         val e = client(adb).call("run_action", "id" to "dump").error()
         assertTrue("dumpsys: nope" in e && "Dump" in e, e)
     }
@@ -169,6 +231,11 @@ class ActionRunToolsTest {
             "\"Run quick actions\" is off in Scrcpy Vwr Settings › AI › Phone. Ask the user to turn it on.",
             c.call("run_action", "id" to "wifi", "on" to true).text,
         )
+        assertEquals(
+            "\"Run quick actions\" is off in Scrcpy Vwr Settings › AI › Phone. Ask the user to turn it on.",
+            c.call("run_action", "id" to "wipe").text,
+        )
         assertTrue(adb.commands.isEmpty())
+        assertEquals(null, h.controller.confirm)
     }
 }
