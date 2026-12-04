@@ -11,8 +11,11 @@ import com.programmersbox.scrcpyviewer.agent.ok
 import com.programmersbox.scrcpyviewer.agent.text
 import com.programmersbox.scrcpyviewer.agent.withSwitch
 import com.programmersbox.scrcpyviewer.files.shellQuote
+import com.programmersbox.scrcpyviewer.ui.mirror.network.NetConfirm
 import io.modelcontextprotocol.kotlin.sdk.client.Client
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.Path
@@ -50,7 +53,7 @@ class PushToolsTest {
         switchOn: Boolean = true,
     ): Client {
         val h = AgentHarness(
-            PhoneDeps(adb, { listOf(device) }, null, { Path.of("") }, { cache }, { emptyList() }, LogcatBuffers { null }, mirror = mirror),
+            PhoneDeps(adb, { listOf(device) }, null, { Path.of("") }, { cache }, { emptyList() }, LogcatBuffers { null }, mirror = mirror, home = { local }),
         ).also { harness = it }
         h.settings = h.settings.copy(changeMode = mode).withSwitch(AgentSwitch.FilesPush, switchOn)
         val port = h.start()
@@ -113,10 +116,56 @@ class PushToolsTest {
         val adb = FakeAgentAdb("stat " to missing)
         val r = client(adb).call("push_file", "name" to "photo.jpg", "path" to photo.toString()).ok()
         val push = adb.pushes.single()
-        assertEquals(photo, push.local)
+        assertEquals(photo.toRealPath(), push.local)
         assertEquals("/sdcard/Download/photo.jpg", push.target)
-        assertTrue("2.0 KB" in r.text || "2 KB" in r.text, r.text)
+        assertTrue("2.0 KB" in r.text, r.text)
+        assertEquals("serial · ~/photo.jpg → photo.jpg · 2.0 KB", h.activity.events.value.last().summary)
         assertTrue(Files.exists(photo), "the user's own file is never deleted")
+    }
+
+    @Test
+    fun secretFoldersAreRefused(): Unit = runBlocking {
+        val ssh = Files.createDirectories(local.resolve(".ssh")).resolve("id_rsa").also { it.writeText("key") }
+        val hidden = Files.createDirectories(local.resolve("a").resolve(".hidden")).resolve("x").also { it.writeText("x") }
+        val outside = tmp.resolve("outside.txt").also { it.writeText("x") }
+        val adb = FakeAgentAdb()
+        val c = client(adb, mode = ChangeMode.Ask)
+        val msg = "push_file only copies files from your home folder, outside hidden folders. Ask the user to copy that " +
+            "file somewhere in their home folder first."
+        for (p in listOf(ssh, hidden, outside, Path.of("/etc/hosts"))) {
+            assertEquals(msg, c.call("push_file", "name" to "x.txt", "path" to p.toString()).error(), p.toString())
+        }
+        assertTrue(adb.pushes.isEmpty() && adb.commands.isEmpty(), "nothing reaches the phone")
+        assertNull(h.controller.confirm, "refused before asking")
+    }
+
+    @Test
+    fun promptShowsTheSourcePath(): Unit = runBlocking {
+        val file = Files.createDirectories(local.resolve("Documents")).resolve("a.txt").also { it.writeText("hello") }
+        val adb = FakeAgentAdb("stat " to missing)
+        val c = client(adb, mode = ChangeMode.Ask)
+        val call = h.bg().async { c.call("push_file", "name" to "b.txt", "path" to file.toString()) }
+        h.until { h.controller.confirm is NetConfirm.AgentControl }
+        assertEquals("copy ~/Documents/a.txt as b.txt to Download", h.onUi { (h.controller.confirm as NetConfirm.AgentControl).verb })
+        h.onUi { h.controller.allowAgentControl(h.controller.confirm!!) }
+        withTimeout(10_000) { call.await() }.ok()
+        assertEquals("serial · ~/Documents/a.txt → b.txt · 5 B", h.activity.events.value.last().summary)
+    }
+
+    @Test
+    fun fileSwappedWhileAskingIsRefused(): Unit = runBlocking {
+        val file = local.resolve("a.txt").also { it.writeText("hello") }
+        val secret = Files.createDirectories(local.resolve(".ssh")).resolve("id_rsa").also { it.writeText("key") }
+        val adb = FakeAgentAdb("stat " to missing)
+        val c = client(adb, mode = ChangeMode.Ask)
+        val call = h.bg().async { c.call("push_file", "name" to "a.txt", "path" to file.toString()) }
+        h.until { h.controller.confirm is NetConfirm.AgentControl }
+        Files.delete(file)
+        Files.createSymbolicLink(file, secret)
+        h.onUi { h.controller.allowAgentControl(h.controller.confirm!!) }
+        val e = withTimeout(10_000) { call.await() }.error()
+        assertTrue("link" in e, e)
+        assertTrue(adb.pushes.isEmpty())
     }
 
     @Test
@@ -213,7 +262,7 @@ class PushToolsTest {
     fun pushStaysInAllowedFolders(): Unit = runBlocking {
         val adb = FakeAgentAdb()
         val c = client(adb, mode = ChangeMode.Ask)
-        for (bad in listOf("../x", "a/b", "/etc/hosts", "..", ".", "a\\b", "a\u0000b", "a\nb", "a\rb", "", "x".repeat(256))) {
+        for (bad in listOf("../x", "a/b", "/etc/hosts", "..", ".", "a\\b", "a\u0000b", "a\nb", "a\rb", "", "x".repeat(256), "photo‮gpj.exe", "a​b.txt")) {
             val e = c.call("push_file", "name" to bad, "content" to "hi").error()
             assertTrue("name" in e, "${bad.take(20)}: $e")
             c.call("push_file", "name" to bad, "content" to "hi", "package" to "com.example.notes").error()
@@ -254,8 +303,8 @@ class PushToolsTest {
 
     @Test
     fun tooBigIsRefused(): Unit = runBlocking {
-        // Content over 5 MB can't arrive through MCP (the SDK stops messages at 4 MiB), so its cap is checked directly.
-        val cap = 5 * 1024 * 1024
+        // The 3 MB cap sits under MCP's 4 MiB message limit, but its base64 doesn't, so the cap is checked directly too.
+        val cap = 3 * 1024 * 1024
         assertNull(decodeContent(Base64.getEncoder().encodeToString(ByteArray(cap + 1)), "base64"))
         assertNull(decodeContent("a".repeat(cap + 1), "text"))
         assertEquals(cap, decodeContent(Base64.getEncoder().encodeToString(ByteArray(cap)), "base64")!!.size)
@@ -278,6 +327,8 @@ class PushToolsTest {
         val e = c.call("push_file", "name" to "a.bin", "content" to "not base64!!", "encoding" to "base64").error()
         assertTrue("base64" in e, e)
         assertTrue("encoding" in c.call("push_file", "name" to "a.bin", "content" to "x", "encoding" to "hex").error())
+        val file = local.resolve("a.bin").also { it.writeText("x") }
+        assertTrue("encoding" in c.call("push_file", "name" to "a.bin", "path" to file.toString(), "encoding" to "hex").error())
         val both = c.call("push_file", "name" to "a.bin", "content" to "x", "path" to local.toString()).error()
         assertTrue("path" in both && "content" in both, both)
         val neither = c.call("push_file", "name" to "a.bin").error()

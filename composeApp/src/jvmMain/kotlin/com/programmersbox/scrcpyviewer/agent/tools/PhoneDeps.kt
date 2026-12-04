@@ -92,6 +92,8 @@ class PhoneDeps(
      * pruning could delete one mid-push.
      */
     val pushCacheDir: () -> Path = { cacheDir().resolveSibling(PUSH_CACHE) },
+    /** The user's home folder: the only place `push_file` copies computer files from. */
+    val home: () -> Path = { Path.of(System.getProperty("user.home")) },
     /** How long `db_query` lets one statement run before stopping it. */
     val dbQueryTimeoutMs: Long = 10_000,
 ) {

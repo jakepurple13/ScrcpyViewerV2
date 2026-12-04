@@ -22,10 +22,11 @@ import java.util.Base64
 private const val EXIT = "__svwr_exit="
 private const val MB = 1024L * 1024
 private const val MAX_FILE_BYTES = 200 * MB
-internal const val MAX_CONTENT_BYTES = 5 * MB
+internal const val MAX_CONTENT_BYTES = 3 * MB
 private const val MAX_NAME_BYTES = 255
 private const val SHOWN_OUTPUT = 300
 private const val CHIP_NAME = 60
+private const val CHIP_PATH = 120
 private const val DOWNLOAD = "/sdcard/Download"
 private const val HOP = "/data/local/tmp/svwr_"
 
@@ -34,16 +35,16 @@ internal fun AgentToolsImpl.pushTools(reg: AgentToolsImpl.Registrar) {
     reg.tool(
         "push_file",
         "Copies a file to the phone: into /sdcard/Download, or with package into files/ of that debuggable app's data " +
-            "folder. Give the file's name and either content (text, or base64 with encoding) or path, an absolute path " +
-            "of a file on this computer (up to ${MAX_FILE_BYTES / MB} MB). A file with the same name is replaced, and " +
-            "the answer says so. Large content may exceed the MCP message limit (about 4 MB): save it to a file and " +
-            "pass path instead.",
+            "folder. Give the file's name and either content (text, or base64 with encoding; up to " +
+            "${MAX_CONTENT_BYTES / MB} MB) or path, an absolute path of a file in the user's home folder on this " +
+            "computer, outside hidden folders (up to ${MAX_FILE_BYTES / MB} MB). A file with the same name is replaced, " +
+            "and the answer says so.",
         schema(
             AgentToolsImpl.SERIAL to serialProp,
             "name" to str("The file's name on the phone, like notes.txt: no folders (no / or \\), not . or .."),
             "content" to str("The file's content. Leave out when you pass path."),
             "encoding" to str("How content is written: text (UTF-8, the default) or base64 for binary files.", listOf("text", "base64")),
-            "path" to str("An absolute path of a file on this computer to copy. Leave out when you pass content."),
+            "path" to str("An absolute path of a file in the user's home folder on this computer. Leave out when you pass content."),
             "package" to str("A debuggable app's package name, like com.example.app: the file goes into its files/ folder."),
             required = listOf("name"),
         ),
@@ -53,16 +54,14 @@ internal fun AgentToolsImpl.pushTools(reg: AgentToolsImpl.Registrar) {
         val pkg = string("package")?.also {
             if (!PACKAGE.matches(it)) throw BadArgs("package must be an Android package name like com.example.app.")
         }
-        val source = source() ?: return@tool Reply.Refused(
-            "That content is over ${MAX_CONTENT_BYTES / MB} MB. Save it to a file on this computer and pass path instead.",
+        val home = phone.home()
+        val source = source(home) ?: return@tool Reply.Refused(
+            "That content is over ${MAX_CONTENT_BYTES / MB} MB. Save it to a file in the user's home folder and pass path instead.",
         )
-        if (source is Source.Local && source.size > MAX_FILE_BYTES) {
-            return@tool Reply.Refused(
-                "${source.path} is ${formatSize(source.size)}; push_file copies files up to ${MAX_FILE_BYTES / MB} MB.",
-            )
-        }
+        if (source is Source.Local) tooBig(source)?.let { return@tool it }
         val where = if (pkg == null) "Download" else "$pkg's files"
-        change(AgentSwitch.FilesPush, "copy ${name.take(CHIP_NAME)} to $where")?.let { return@tool it }
+        val from = if (source is Source.Local) "${source.shown.take(CHIP_PATH)} as " else ""
+        change(AgentSwitch.FilesPush, "copy $from${name.take(CHIP_NAME)} to $where")?.let { return@tool it }
         val serial = phoneSerial()
         if (pkg != null) notDebuggable(serial, pkg)?.let { return@tool it }
 
@@ -73,22 +72,24 @@ internal fun AgentToolsImpl.pushTools(reg: AgentToolsImpl.Registrar) {
         val (probeOut, probeExit) = runWithExit(serial, probe)
         val existing = if (probeExit == 0) probeOut.lineSequence().map { it.trim() }.lastOrNull { it.isNotEmpty() } else null
         if (existing != null && !existing.startsWith("regular")) {
-            val kind = if (existing == "directory" || existing.isEmpty()) "folder" else existing
+            val kind = if (existing == "directory") "folder" else existing
             throw BadArgs("${if (pkg == null) target else "files/$name"} is a $kind on the phone; pick another name.")
         }
 
-        val local = when (source) {
-            is Source.Local -> source.path
-            is Source.Content -> withContext(Dispatchers.IO) {
-                val dir = Files.createDirectories(phone.pushCacheDir())
-                Files.createTempFile(dir, "push-", ".tmp").also { Files.write(it, source.bytes) }
-            }
+        // The file may have changed while the user was asked: check it again, and push its real path.
+        val checked = when (source) {
+            is Source.Local -> localFile(source.path, home).also { now -> tooBig(now)?.let { return@tool it } }
+            is Source.Content -> source
         }
-        val size = source.size
+        val local = when (checked) {
+            is Source.Local -> checked.real
+            is Source.Content -> withContext(Dispatchers.IO) { tempCopy(phone.pushCacheDir(), checked.bytes) }
+        }
+        val size = checked.size
         val failure = try {
             if (pkg == null) phone.adb.push(serial, local, target) else pushIntoApp(serial, pkg, local, target)
         } finally {
-            if (source is Source.Content) withContext(NonCancellable + Dispatchers.IO) { Files.deleteIfExists(local) }
+            if (checked is Source.Content) withContext(NonCancellable + Dispatchers.IO) { Files.deleteIfExists(local) }
         }
         if (failure != null) return@tool Reply.Error("Couldn't copy $name to the phone: $failure", "$serial · failed")
         val sized = formatSize(size)
@@ -97,7 +98,8 @@ internal fun AgentToolsImpl.pushTools(reg: AgentToolsImpl.Registrar) {
         } else {
             "Copied $sized to $shown."
         }
-        Reply.Ok(text, "$serial · $name · $sized${if (existing != null) " · replaced" else ""}")
+        val what = if (checked is Source.Local) "${checked.shown} → $name" else name
+        Reply.Ok(text, "$serial · $what · $sized${if (existing != null) " · replaced" else ""}")
     }
 }
 
@@ -135,7 +137,63 @@ private sealed interface Source {
         override val size: Long get() = bytes.size.toLong()
     }
 
-    class Local(val path: Path, override val size: Long) : Source
+    /** [path] as given; [real] with every link resolved; [shown] as `~/Documents/a.txt`. */
+    class Local(val path: Path, val real: Path, val shown: String, override val size: Long) : Source
+}
+
+private const val OUTSIDE_HOME = "push_file only copies files from your home folder, outside hidden folders. Ask the user " +
+    "to copy that file somewhere in their home folder first."
+
+/** Refuses [file] over [MAX_FILE_BYTES]; null when it fits. */
+private fun tooBig(file: Source.Local): Reply? = if (file.size <= MAX_FILE_BYTES) {
+    null
+} else {
+    Reply.Refused("${file.shown} is ${formatSize(file.size)}; push_file copies files up to ${MAX_FILE_BYTES / MB} MB.")
+}
+
+/** [bytes] in a new temp file in [dir]; the file is removed when writing fails. */
+private fun tempCopy(dir: Path, bytes: ByteArray): Path {
+    val file = Files.createTempFile(Files.createDirectories(dir), "push-", ".tmp")
+    try {
+        Files.write(file, bytes)
+    } catch (t: Throwable) {
+        Files.deleteIfExists(file)
+        throw t
+    }
+    return file
+}
+
+/** Deletes `push_file`'s leftover temp copies: at app start and when the agent server stops. */
+fun sweepAgentPushCache(dir: Path) {
+    runCatching { dir.toFile().deleteRecursively() }
+}
+
+/**
+ * [file] checked as a computer file push_file may send: absolute, not a link, a readable regular file, and (links in
+ * its folders resolved) inside [home] with no hidden folder or name below it.
+ */
+private suspend fun localFile(file: Path, home: Path): Source.Local = withContext(Dispatchers.IO) {
+    if (!file.isAbsolute) throw BadArgs("path must be an absolute path on this computer.")
+    if (Files.isSymbolicLink(file)) throw BadArgs("path is a link; pass the file it points to.")
+    val real = try {
+        file.toRealPath()
+    } catch (_: Exception) {
+        throw BadArgs("path isn't a file on this computer.")
+    }
+    val realHome = try {
+        home.toRealPath()
+    } catch (_: Exception) {
+        throw BadArgs(OUTSIDE_HOME)
+    }
+    if (!real.startsWith(realHome) || real == realHome) throw BadArgs(OUTSIDE_HOME)
+    val below = realHome.relativize(real)
+    if (below.any { it.toString().startsWith(".") }) throw BadArgs(OUTSIDE_HOME)
+    when {
+        Files.isDirectory(real, LinkOption.NOFOLLOW_LINKS) -> throw BadArgs("path is a folder; push_file copies one file.")
+        !Files.isRegularFile(real, LinkOption.NOFOLLOW_LINKS) -> throw BadArgs("path isn't a file on this computer.")
+        !Files.isReadable(real) -> throw BadArgs("path can't be read.")
+    }
+    Source.Local(file, real, "~/" + below.joinToString("/"), Files.size(real))
 }
 
 /** The `name` argument: one plain file name, never a path. */
@@ -144,31 +202,27 @@ private fun AgentToolsImpl.Call.fileName(): String {
     if (name == "." || name == "..") throw BadArgs("name must be a file name, not . or ..")
     if (name.any { it == '/' || it == '\\' }) throw BadArgs("name can't hold / or \\: it is a file name, not a path.")
     if (name.any { it.isISOControl() }) throw BadArgs("name can't hold a line break, NUL or other control characters.")
+    if (name.any { Character.getType(it) == Character.FORMAT.toInt() }) {
+        throw BadArgs("name can't hold invisible formatting characters (direction marks, zero-width spaces).")
+    }
     if (name.toByteArray().size > MAX_NAME_BYTES) throw BadArgs("name is at most $MAX_NAME_BYTES bytes.")
     return name
 }
 
 /** Exactly one of `content` and `path`, checked; null when content is over [MAX_CONTENT_BYTES]. */
-private suspend fun AgentToolsImpl.Call.source(): Source? {
+private suspend fun AgentToolsImpl.Call.source(home: Path): Source? {
+    val encoding = string("encoding") ?: "text"
+    if (encoding != "text" && encoding != "base64") throw BadArgs("encoding must be \"text\" or \"base64\".")
     val content = rawString("content")
     val path = string("path")
     if ((content == null) == (path == null)) throw BadArgs("Pass either content or path (exactly one).")
-    if (content != null) return decodeContent(content, string("encoding") ?: "text")?.let { Source.Content(it) }
+    if (content != null) return decodeContent(content, encoding)?.let { Source.Content(it) }
     val file = try {
         Path.of(path!!)
     } catch (_: Exception) {
         throw BadArgs("path isn't a valid file path on this computer.")
     }
-    if (!file.isAbsolute) throw BadArgs("path must be an absolute path on this computer.")
-    return withContext(Dispatchers.IO) {
-        when {
-            Files.isSymbolicLink(file) -> throw BadArgs("path is a link; pass the file it points to.")
-            Files.isDirectory(file, LinkOption.NOFOLLOW_LINKS) -> throw BadArgs("path is a folder; push_file copies one file.")
-            !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) -> throw BadArgs("path isn't a file on this computer.")
-            !Files.isReadable(file) -> throw BadArgs("path can't be read.")
-        }
-        Source.Local(file, Files.size(file))
-    }
+    return localFile(file, home)
 }
 
 /**

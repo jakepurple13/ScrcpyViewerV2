@@ -20,6 +20,7 @@ import com.programmersbox.scrcpyviewer.agent.tools.resolvePhoneSerial
 import com.programmersbox.scrcpyviewer.agent.tools.screenTools
 import com.programmersbox.scrcpyviewer.agent.tools.screenshotTools
 import com.programmersbox.scrcpyviewer.agent.tools.sweepAgentDbCache
+import com.programmersbox.scrcpyviewer.agent.tools.sweepAgentPushCache
 import com.programmersbox.scrcpyviewer.capture.Kind
 import com.programmersbox.scrcpyviewer.capture.SessionState
 import com.programmersbox.scrcpyviewer.capture.protocol.CaptureMode
@@ -137,7 +138,10 @@ class AgentToolsImpl(
     }.also { deviceSizes[serial] = it }
 
     /** `db_query`'s private copies go with the server, as the Data tab's go with its window. */
-    override fun serverStopped() = sweepAgentDbCache(phone.dbCacheDir())
+    override fun serverStopped() {
+        sweepAgentDbCache(phone.dbCacheDir())
+        sweepAgentPushCache(phone.pushCacheDir())
+    }
 
     override fun register(server: Server, session: AgentSessionContext) {
         val reg = Registrar(server, session)

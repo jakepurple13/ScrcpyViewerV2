@@ -22,6 +22,7 @@ import com.programmersbox.scrcpyviewer.agent.tools.LogcatBufferRegistry
 import com.programmersbox.scrcpyviewer.agent.tools.MirrorControllerAgentMirror
 import com.programmersbox.scrcpyviewer.agent.tools.PhoneDeps
 import com.programmersbox.scrcpyviewer.agent.tools.sweepAgentDbCache
+import com.programmersbox.scrcpyviewer.agent.tools.sweepAgentPushCache
 import com.programmersbox.scrcpyviewer.agent.PermissionGate
 import com.programmersbox.scrcpyviewer.adb.DeviceTracker
 import com.programmersbox.scrcpyviewer.adb.DnsSdDiscovery
@@ -453,7 +454,12 @@ class AgentModule {
     ): AgentTools {
         val dbCache = dataDir.path.resolve(PhoneDeps.DB_CACHE)
         // db_query's private copies from the last run go at start, off the UI thread, as the Data tab's do.
-        scope.launch(Dispatchers.IO) { sweepAgentDbCache(dbCache) }
+        val pushCache = dataDir.path.resolve(PhoneDeps.PUSH_CACHE)
+        // push_file's temp copies left by a crash mid-push go too.
+        scope.launch(Dispatchers.IO) {
+            sweepAgentDbCache(dbCache)
+            sweepAgentPushCache(pushCache)
+        }
         return AgentToolsImpl(
             captures, gate, registry, { settings.settings.value.agent }, APP_VERSION,
             phone = PhoneDeps(
@@ -471,6 +477,7 @@ class AgentModule {
                 rootProbe = { serial -> RootProbe(ShellRunner(adb, serial)) },
                 grantedRoot = databaseRoots::granted,
                 dbCacheDir = { dbCache },
+                pushCacheDir = { pushCache },
             ),
         )
     }
