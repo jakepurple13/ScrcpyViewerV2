@@ -518,20 +518,22 @@ private fun ReadySection(
         ReportSection.Trace -> {
             val sectionState by remember(section) { vm.section(section) }.collectAsState()
             val perfetto by vm.perfetto.state.collectAsState()
-            val trace = vm.trace
-            val selected by (trace?.selected ?: remember { MutableStateFlow(null) }).collectAsState()
-            val handle by (trace?.handle ?: remember { MutableStateFlow(null) }).collectAsState()
+            val perfettoTrace by vm.perfettoTrace.collectAsState()
+            // The window always gives its view model the shared sessions, so the report's trace is there.
+            val trace = checkNotNull(vm.trace) { "A report window's view model holds its trace" }
+            val selected by trace.selected.collectAsState()
+            val handle by trace.handle.collectAsState()
             val data = (sectionState as? SectionState.Ready<*>)?.data as? TraceData
             // The first trace opens as the section opens; its tool card still asks before any download.
-            LaunchedEffect(trace, data) { if (data != null) trace?.showFirst(data) }
+            LaunchedEffect(trace, data) { if (data != null) trace.showFirst(data) }
             if (sectionState is SectionState.Loading) {
                 SectionPlaceholder(section, sectionState)
             } else {
                 ReportTraceSection(
-                    data, selected, handle, traceTool, trace?.wait, perfetto,
-                    onPick = { trace?.show(it) },
+                    data, selected, handle, traceTool, trace.wait, perfetto, perfettoTrace,
+                    onPick = trace::show,
                     onOpenInPerfetto = { vm.openInPerfetto(it) },
-                    onOpenInNewWindow = { t -> trace?.let { traceWindows.open(it.key(t)) } },
+                    onOpenInNewWindow = { t -> traceWindows.open(trace.key(t)) },
                     onReveal = { reveal(it.entry) },
                     onShare = if (shareLauncher.supported) {
                         { t ->
@@ -543,9 +545,9 @@ private fun ReadySection(
                     } else {
                         null
                     },
-                    onCloseTrace = { trace?.closeTrace() },
-                    onRetry = { trace?.retry() },
-                    onReload = { trace?.reload(it) },
+                    onCloseTrace = trace::closeTrace,
+                    onRetry = trace::retry,
+                    onReload = trace::reload,
                     onOpenHealth = { vm.go(ReportSection.Health) },
                 )
             }

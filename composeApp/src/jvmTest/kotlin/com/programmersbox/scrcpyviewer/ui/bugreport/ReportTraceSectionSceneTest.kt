@@ -43,7 +43,12 @@ import com.programmersbox.scrcpyviewer.ui.bugreport.sections.AskTitle
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.NextTimeHeading
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.NextTimeSteps
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.OpenHereText
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.NoBrowserText
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PerfettoOpen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PortBusyText
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.cardStatusTag
+import com.programmersbox.scrcpyviewer.ui.traces.OpenPerfettoSiteText
+import kotlin.test.assertNotNull
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ReadFailedTitle
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ReportTraceSection
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceSub
@@ -86,6 +91,13 @@ internal class FakeReportHandle(trace: TraceFile, initial: TraceLoad) : TraceHan
     override fun release() = Unit
 }
 
+/** A view's own wait on [tool], for a section hosted without a `ReportTrace`. */
+@androidx.compose.runtime.Composable
+internal fun rememberTestWait(tool: com.programmersbox.scrcpyviewer.bugreport.trace.TraceTool): com.programmersbox.scrcpyviewer.ui.traces.ToolWait {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    return androidx.compose.runtime.remember(tool) { com.programmersbox.scrcpyviewer.ui.traces.ToolWait(tool, scope) }
+}
+
 /** A processor that knows the trace's length and nothing else: every tab but Overview has no data. */
 private class EmptyQueries : TraceQueries {
     override val version: String = "v59.1"
@@ -126,6 +138,7 @@ class ReportTraceSectionSceneTest {
     private class Host(val load: () -> TraceLoad) {
         val selected = mutableStateOf<TraceFile?>(null)
         val handle = mutableStateOf<TraceHandle?>(null)
+        val perfettoTrace = mutableStateOf<TraceFile?>(null)
         val log = mutableListOf<String>()
         var health = 0
 
@@ -162,9 +175,10 @@ class ReportTraceSectionSceneTest {
                                 onEnter = {}, menu = emptyList(),
                             ) {
                                 ReportTraceSection(
-                                    data, host.selected.value, host.handle.value, tool, perfetto.value,
+                                    data, host.selected.value, host.handle.value, tool, rememberTestWait(tool),
+                                    perfetto.value, host.perfettoTrace.value,
                                     onPick = { host.log += "pick:${it.name}"; host.hold(it) },
-                                    onOpenInPerfetto = { host.log += "perfetto:${it.name}" },
+                                    onOpenInPerfetto = { host.log += "perfetto:${it.name}"; host.perfettoTrace.value = it },
                                     onOpenInNewWindow = { host.log += "window:${it.name}" },
                                     onReveal = { host.log += "reveal:${it.name}" },
                                     onShare = { host.log += "share:${it.name}" },
@@ -425,6 +439,7 @@ class ReportTraceSectionSceneTest {
         // In one step, even with motion on: the second frame already shows it there.
         onEdt {
             val host = Host { TraceLoad.WaitingForTool }.also { it.hold(older) }
+            val tool = FakeTraceTool()
             val info = object : WindowInfo {
                 override val isWindowFocused = true
                 override val containerSize get() = IntSize(700, height)
@@ -440,7 +455,7 @@ class ReportTraceSectionSceneTest {
                                     onEnter = {}, menu = emptyList(),
                                 ) {
                                     ReportTraceSection(
-                                        traces, host.selected.value, host.handle.value, FakeTraceTool(), PerfettoOpen.Idle(),
+                                        traces, host.selected.value, host.handle.value, tool, rememberTestWait(tool), PerfettoOpen.Idle(), null,
                                         onPick = {}, onOpenInPerfetto = {}, onOpenInNewWindow = {}, onReveal = {}, onShare = null,
                                         onCloseTrace = {}, onRetry = {}, onReload = {}, onOpenHealth = {},
                                     )
@@ -544,7 +559,8 @@ class ReportTraceSectionSceneTest {
     @Test
     fun perfettoStatusShowsUnderHeader() {
         val perfetto = mutableStateOf<PerfettoOpen>(PerfettoOpen.Idle())
-        scene(1000, traces, held = systrace, perfetto = perfetto) {
+        val host = Host { TraceLoad.WaitingForTool }.also { it.perfettoTrace.value = systrace }
+        scene(1000, traces, held = systrace, perfetto = perfetto, host = host) {
             assertTrue(text(WaitingText).isEmpty())
             perfetto.value = PerfettoOpen.Waiting(url)
             frames(60)
@@ -553,6 +569,87 @@ class ReportTraceSectionSceneTest {
             assertTrue(status.top >= header.bottom, "under the header ($status, $header)")
             assertTrue(status.bottom <= text(AskTitle).single().bounds().top, "above the tool card")
             assertTrue(text(url).isNotEmpty(), "the link to open by hand")
+            assertTrue(cardStatus(systrace) == null, "not repeated under the card")
+        }
+    }
+
+    /** The status line under [trace]'s card, or null when it isn't there. */
+    private fun SceneDriver.cardStatus(trace: TraceFile): Rect? =
+        nodes().singleOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == cardStatusTag(trace) }?.bounds()
+            ?.takeIf { it.height > 0f }
+
+    @Test
+    fun noBrowserWithNoViewerOpenShowsTheLinkUnderTheCard() {
+        val perfetto = mutableStateOf<PerfettoOpen>(PerfettoOpen.Idle())
+        val host = Host { TraceLoad.WaitingForTool }
+        scene(1000, traces, perfetto = perfetto, host = host) {
+            assertTrue(viewerHeight(systrace) == 0f && viewerHeight(older) == 0f, "no viewer open")
+            click("Open in Perfetto UI", 1)
+            perfetto.value = PerfettoOpen.NoBrowser(url)
+            frames(60)
+            assertEquals("perfetto:${older.name}", host.log.single())
+            val status = assertNotNull(cardStatus(older), "a status line under the second card")
+            assertTrue(status.top > cardTop(older), "under that card's name")
+            assertTrue(status.bottom <= height + 0.5f, "in view ($status)")
+            val note = text(NoBrowserText).single().bounds()
+            val link = text(url).single().bounds()
+            assertTrue(status.contains(note.center) && status.contains(link.center), "the note and the link in it")
+            assertTrue(cardStatus(systrace) == null, "nothing under the first card")
+        }
+    }
+
+    @Test
+    fun statusForTheSecondCardShowsUnderItNotInTheOpenViewer() {
+        val perfetto = mutableStateOf<PerfettoOpen>(PerfettoOpen.Idle())
+        val host = Host { TraceLoad.WaitingForTool }
+        scene(1000, traces, held = systrace, perfetto = perfetto, host = host) {
+            host.perfettoTrace.value = older
+            perfetto.value = PerfettoOpen.Waiting(url)
+            frames(60)
+            val viewer = viewer(systrace)
+            val status = text(WaitingText).single().bounds()
+            assertTrue(status.top >= viewer.bottom, "below the open viewer, not in its header ($status, $viewer)")
+            assertTrue(status.top > cardTop(older), "under the second card's name")
+            val card = assertNotNull(cardStatus(older))
+            assertTrue(card.contains(status.center), "inside the second card's status line")
+        }
+    }
+
+    @Test
+    fun portBusyOffersTheSiteAndRevealWhereverItShows() {
+        val path = Path.of("/tmp/bugreport/systrace.pftrace")
+        // Under the open viewer's header, for its own trace.
+        val own = Host { TraceLoad.WaitingForTool }.also { it.perfettoTrace.value = systrace }
+        scene(1000, traces, held = systrace, perfetto = mutableStateOf(PerfettoOpen.PortBusy(path)), host = own) {
+            val busy = text(PortBusyText).single().bounds()
+            val site = text(OpenPerfettoSiteText).single().bounds()
+            assertTrue(site.top >= busy.bottom - 0.5f, "the site button under the note")
+            assertTrue(text(reveal).any { it.bounds().top >= busy.bottom - 0.5f && it.bounds().bottom <= viewer(systrace).bottom }, "a reveal button beside it")
+        }
+        // Under the card, with no viewer open.
+        val card = Host { TraceLoad.WaitingForTool }.also { it.perfettoTrace.value = older }
+        scene(1000, traces, perfetto = mutableStateOf(PerfettoOpen.PortBusy(path)), host = card) {
+            val status = assertNotNull(cardStatus(older))
+            assertTrue(status.contains(text(OpenPerfettoSiteText).single().bounds().center), "the site button in the card's status")
+            assertTrue(text(reveal).any { status.contains(it.bounds().center) }, "a reveal button in the card's status")
+        }
+    }
+
+    @Test
+    fun cardStatusSlidesInThenSettles() {
+        val perfetto = mutableStateOf<PerfettoOpen>(PerfettoOpen.Idle())
+        val host = Host { TraceLoad.WaitingForTool }.also { it.perfettoTrace.value = systrace }
+        scene(1000, traces, perfetto = perfetto, reduce = false, host = host) {
+            val before = cardTop(older)
+            perfetto.value = PerfettoOpen.NoBrowser(url)
+            frames(4)
+            val mid = cardTop(older)
+            frames(90)
+            val after = cardTop(older)
+            assertTrue(after > before + 20f, "the next card moved down for the status ($before, $after)")
+            assertTrue(mid > before && mid < after, "strictly between while it slides ($before, $mid, $after)")
+            frames(10)
+            assertEquals(after, cardTop(older), "settled")
         }
     }
 
@@ -602,7 +699,7 @@ class ReportTraceSectionSceneTest {
                                         onEnter = {}, menu = emptyList(),
                                     ) {
                                         ReportTraceSection(
-                                            traces, selected, handle, tool, report.wait, PerfettoOpen.Idle(),
+                                            traces, selected, handle, tool, report.wait, PerfettoOpen.Idle(), null,
                                             onPick = report::show, onOpenInPerfetto = {}, onOpenInNewWindow = {}, onReveal = {},
                                             onShare = null, onCloseTrace = report::closeTrace, onRetry = report::retry,
                                             onReload = report::reload, onOpenHealth = {},

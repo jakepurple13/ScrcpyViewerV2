@@ -1599,7 +1599,8 @@ class NarrowWidthsTest {
                                 search = "", onSearch = {}, onEnter = {}, menu = emptyList(),
                             ) {
                                 com.programmersbox.scrcpyviewer.ui.bugreport.sections.ReportTraceSection(
-                                    data, held, handle, tool, com.programmersbox.scrcpyviewer.ui.bugreport.sections.PerfettoOpen.Idle(),
+                                    data, held, handle, tool, com.programmersbox.scrcpyviewer.ui.bugreport.rememberTestWait(tool),
+                                    com.programmersbox.scrcpyviewer.ui.bugreport.sections.PerfettoOpen.Idle(), null,
                                     onPick = {}, onOpenInPerfetto = {}, onOpenInNewWindow = {}, onReveal = {}, onShare = null,
                                     onCloseTrace = {}, onRetry = {}, onReload = {}, onOpenHealth = {},
                                 )

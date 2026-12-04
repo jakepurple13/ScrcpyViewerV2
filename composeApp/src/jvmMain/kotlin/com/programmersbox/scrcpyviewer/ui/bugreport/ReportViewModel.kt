@@ -225,6 +225,14 @@ class ReportViewModel(
     /** Sections parsing for the first time (a spinner on their sidebar item). */
     val parsing: StateFlow<Set<ReportSection>> = _parsing.asStateFlow()
 
+    private val _perfettoTrace = MutableStateFlow<TraceFile?>(null)
+
+    /**
+     * The trace last asked to open in Perfetto UI, under whose viewer (or card) [perfetto]'s status shows; null before
+     * the first.
+     */
+    val perfettoTrace: StateFlow<TraceFile?> = _perfettoTrace.asStateFlow()
+
     private val _health = MutableStateFlow<ReportHealth?>(null)
 
     /**
@@ -387,7 +395,14 @@ class ReportViewModel(
     fun openInPerfetto(trace: TraceFile): Boolean {
         synchronized(lock) {
             if (closed) return false
-            return perfetto.open(trace.name) { extract(trace.entry) }
+            // Set first, so Starting never shows under the trace that was active before.
+            val before = _perfettoTrace.value
+            _perfettoTrace.value = trace
+            if (!perfetto.open(trace.name) { extract(trace.entry) }) {
+                _perfettoTrace.value = before
+                return false
+            }
+            return true
         }
     }
 

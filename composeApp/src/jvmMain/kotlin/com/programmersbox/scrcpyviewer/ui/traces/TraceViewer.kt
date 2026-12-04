@@ -62,6 +62,13 @@ import com.programmersbox.scrcpyviewer.traces.record.TraceSource
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.NoBrowserText
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.OpenedText
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PerfettoOpen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PerfettoSite
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.CardButtons
+import com.programmersbox.scrcpyviewer.ui.common.openWebUrl
+import com.programmersbox.scrcpyviewer.ui.common.revealInFolder
+import com.programmersbox.scrcpyviewer.ui.theme.TextButton
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PortBusyText
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.StartingText
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ToolCardActions
@@ -181,15 +188,19 @@ internal fun TraceViewer(
     onRetry: (() -> Unit)? = null,
     onRecordAgain: ((TraceSource) -> Unit)? = null,
     onReload: ((TraceQueries) -> Unit)? = null,
+    showPerfettoStatus: Boolean = true,
+    collectNotices: Boolean = true,
 ) {
     val load by handle.state.collectAsState()
     val reduce = LocalReduceMotion.current
     // The handoff ignores a click while a server runs; the buttons are off then too.
     val busy = perfetto is PerfettoOpen.Starting || perfetto is PerfettoOpen.Waiting || perfetto is PerfettoOpen.NoBrowser
     val scope = rememberCoroutineScope()
-    // "Download canceled…" from this view's Cancel, in the host's toast.
+    // "Download canceled…" from this view's Cancel, in the host's toast. A host showing two viewers on one wait (one
+    // closing) lets only one of them say it.
     val snackbar = LocalSnackbarHostState.current
-    LaunchedEffect(wait, snackbar) {
+    LaunchedEffect(wait, snackbar, collectNotices) {
+        if (!collectNotices) return@LaunchedEffect
         wait.notices.collect { message ->
             launch {
                 snackbar?.currentSnackbarData?.dismiss()
@@ -209,7 +220,7 @@ internal fun TraceViewer(
         val width = maxWidth
         Column(Modifier.fillMaxSize()) {
             ViewerHeader(header, width >= HeaderLabelsMinWidth, !busy, onOpenInPerfetto, onOpenInNewWindow, onBack, menu)
-            PerfettoStatus(perfetto)
+            PerfettoStatus(perfetto.takeIf { showPerfettoStatus } ?: PerfettoOpen.Idle())
             // Not ready ↔ ready cross-fades; the card's own states glide inside it.
             AnimatedContent(
                 targetState = load,
@@ -367,7 +378,8 @@ private fun TraceMenu(menu: TraceViewerMenu) {
     }
 }
 
-private val PerfettoOpen.statusText: String?
+/** The status [PerfettoStatus] shows for this; null when there is none (idle without a note). */
+internal val PerfettoOpen.statusText: String?
     get() = when (this) {
         is PerfettoOpen.Idle -> note
         PerfettoOpen.Starting -> StartingText
@@ -378,17 +390,25 @@ private val PerfettoOpen.statusText: String?
         is PerfettoOpen.Failed -> message
     }
 
-/** The Perfetto UI handoff's status under the header, sliding open and shut (a fade under reduce motion). */
+/**
+ * The Perfetto UI handoff's status (under a viewer's header, or a report trace card's buttons), sliding open and shut
+ * (a fade under reduce motion): its text, the link to open by hand while waiting or without a browser, and with the port
+ * busy, Show in Finder (the copied-out file) and Open ui.perfetto.dev to drag it in.
+ */
 @Composable
-private fun PerfettoStatus(perfetto: PerfettoOpen) {
+internal fun PerfettoStatus(perfetto: PerfettoOpen, modifier: Modifier = Modifier, padding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
     val reduce = LocalReduceMotion.current
     val text = perfetto.statusText
     // While it slides shut, the last status stays on it.
     var last by remember { mutableStateOf(perfetto) }
     SideEffect { if (text != null) last = perfetto }
     val shown = if (text != null) perfetto else last
+    val snackbar = LocalSnackbarHostState.current
+    val scope = rememberCoroutineScope()
+    val reveal = remember { revealLabel(OpenPlatform.current()) }
     AnimatedVisibility(
         text != null,
+        modifier,
         enter = if (reduce) fadeIn(tween(120)) else expandVertically(layoutSpring(), expandFrom = Alignment.Top) + fadeIn(tween(150)),
         exit = if (reduce) fadeOut(tween(120)) else shrinkVertically(layoutSpring(), shrinkTowards = Alignment.Top) + fadeOut(tween(120)),
     ) {
@@ -397,7 +417,7 @@ private fun PerfettoStatus(perfetto: PerfettoOpen) {
             is PerfettoOpen.Idle, is PerfettoOpen.PortBusy -> warnColor()
             else -> MaterialTheme.colorScheme.onSurfaceVariant
         }
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+        Column(Modifier.fillMaxWidth().padding(padding), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(shown.statusText.orEmpty(), style = MaterialTheme.typography.bodySmall, color = color)
             val url = (shown as? PerfettoOpen.Waiting)?.url ?: (shown as? PerfettoOpen.NoBrowser)?.url
             if (url != null) {
@@ -405,9 +425,22 @@ private fun PerfettoStatus(perfetto: PerfettoOpen) {
                     Text(url, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
                 }
             }
+            if (shown is PerfettoOpen.PortBusy) {
+                fun say(message: String) = scope.launch { snackbar?.showSnackbar(message) }
+                CardButtons(stacked = false) { m ->
+                    OutlinedButton(onClick = { if (!revealInFolder(shown.path)) say("Couldn't show ${shown.path.fileName}") }, modifier = m) {
+                        Text(reveal)
+                    }
+                    TextButton(onClick = { if (!openWebUrl(PerfettoSite)) say("Couldn't open a browser") }, modifier = m) {
+                        Text(OpenPerfettoSiteText)
+                    }
+                }
+            }
         }
     }
 }
+
+const val OpenPerfettoSiteText = "Open ui.perfetto.dev"
 
 /** The trace processor card until the trace is ready: the tool's download, the read's progress, or the failure. */
 @Composable

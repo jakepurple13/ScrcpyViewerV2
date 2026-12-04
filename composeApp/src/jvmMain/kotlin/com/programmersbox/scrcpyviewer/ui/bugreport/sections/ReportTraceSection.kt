@@ -60,6 +60,8 @@ import com.programmersbox.scrcpyviewer.ui.theme.Button
 import com.programmersbox.scrcpyviewer.ui.theme.OutlinedButton
 import com.programmersbox.scrcpyviewer.ui.theme.TextButton
 import com.programmersbox.scrcpyviewer.ui.traces.OpenInPerfettoText
+import com.programmersbox.scrcpyviewer.ui.traces.PerfettoStatus
+import androidx.compose.foundation.layout.PaddingValues
 import com.programmersbox.scrcpyviewer.ui.traces.ToolWait
 import com.programmersbox.scrcpyviewer.ui.traces.TraceHeader
 import com.programmersbox.scrcpyviewer.ui.traces.TraceViewer
@@ -69,6 +71,9 @@ import kotlin.math.roundToInt
 
 /** The open viewer's test tag under [trace]'s card (its height animates as it opens and closes). */
 fun reportTraceViewerTag(trace: TraceFile) = "reportTraceViewer:${trace.entry}"
+
+/** The test tag of the Perfetto UI status under [trace]'s card (it slides in and out). */
+fun cardStatusTag(trace: TraceFile) = "reportTraceStatus:${trace.entry}"
 
 /** The viewer is never shorter than this; in a shorter window the section scrolls. */
 private val ViewerMinHeight = 360.dp
@@ -83,36 +88,13 @@ private const val ScrollFrames = 120
  * section's scroll; its Open here hides. Open here on another card collapses the old viewer while the new one grows,
  * and the section scrolls the new viewer to its top, filling the section (in one step under reduce motion, and when
  * the section shows with a trace already open). The viewer's ⋮ has Show in Finder,
- * Share… (with [onShare]) and Close trace ([onCloseTrace]); it has no "Record again" (a report can't record).
- * [perfetto] is the window's Perfetto UI handoff: its status shows under the viewer's header, and every Open in
- * Perfetto UI is off while it is busy. [data] null: "Not in this report"; no traces: a card saying why
- * ([onOpenHealth] for a failed save) and how to record one.
- */
-@Composable
-fun ReportTraceSection(
-    data: TraceData?,
-    selected: TraceFile?,
-    handle: TraceHandle?,
-    tool: TraceTool,
-    perfetto: PerfettoOpen,
-    onPick: (TraceFile) -> Unit,
-    onOpenInPerfetto: (TraceFile) -> Unit,
-    onOpenInNewWindow: (TraceFile) -> Unit,
-    onReveal: (TraceFile) -> Unit,
-    onShare: ((TraceFile) -> Unit)?,
-    onCloseTrace: () -> Unit,
-    onRetry: () -> Unit,
-    onReload: (TraceQueries) -> Unit,
-    onOpenHealth: () -> Unit,
-    modifier: Modifier = Modifier,
-) = ReportTraceSection(
-    data, selected, handle, tool, wait = null, perfetto, onPick, onOpenInPerfetto, onOpenInNewWindow, onReveal, onShare,
-    onCloseTrace, onRetry, onReload, onOpenHealth, modifier,
-)
-
-/**
- * [ReportTraceSection] on the window's own [wait] for the tool (`ReportTrace.wait`), so Cancel in the viewer stops the
- * sidebar ring at once. Null: the viewer keeps its own.
+ * Share… (with [onShare]) and Close trace ([onCloseTrace]); it has no "Record again" (a report can't record). The
+ * viewer follows the [tool] on the window's own [wait] (`ReportTrace.wait`), so its Cancel stops the sidebar ring at
+ * once.
+ * [perfetto] is the window's Perfetto UI handoff, started for [perfettoTrace]: its status shows under that trace's
+ * viewer header when it is open, else under that trace's card; every Open in Perfetto UI is off while it is busy.
+ * [data] null: "Not in this report"; no traces: a card saying why ([onOpenHealth] for a failed save) and how to record
+ * one.
  */
 @Composable
 internal fun ReportTraceSection(
@@ -120,8 +102,9 @@ internal fun ReportTraceSection(
     selected: TraceFile?,
     handle: TraceHandle?,
     tool: TraceTool,
-    wait: ToolWait?,
+    wait: ToolWait,
     perfetto: PerfettoOpen,
+    perfettoTrace: TraceFile?,
     onPick: (TraceFile) -> Unit,
     onOpenInPerfetto: (TraceFile) -> Unit,
     onOpenInNewWindow: (TraceFile) -> Unit,
@@ -173,14 +156,17 @@ internal fun ReportTraceSection(
                 NoTraceCard(data.reason ?: NoTraceReason.NotCollected, onOpenHealth, Modifier.padding(top = CardGap))
             } else {
                 for (t in data.traces) key(t.entry) {
+                    // The status follows the trace that started it: in its open viewer, else under its card.
+                    val ownStatus = perfettoTrace == t
                     TraceCard(
                         t, isOpen = open == t, stacked, reveal, busy,
+                        status = perfetto.takeIf { ownStatus && open != t } ?: PerfettoOpen.Idle(),
                         onOpenHere = { onPick(t) },
                         onOpenInPerfetto = { onOpenInPerfetto(t) }, onReveal = { onReveal(t) },
                         modifier = Modifier.padding(top = CardGap),
                     ) {
                         CardViewer(
-                            t, handle.takeIf { open == t }, viewerHeight, tool, wait, perfetto,
+                            t, handle.takeIf { open == t }, viewerHeight, tool, wait, perfetto, showStatus = ownStatus,
                             onPlaced = { viewers[t.entry] = it },
                             onOpenInPerfetto = { onOpenInPerfetto(t) },
                             menu = TraceViewerMenu(
@@ -205,17 +191,22 @@ private val TraceKey.entry: String? get() = (this as? TraceKey.InReport)?.entry
 /**
  * Scrolls [scroll] to [target] (re-read each frame: the card moves while the viewer above it closes), gliding there on
  * the layout spring, or following it in one step a frame when [instant]. Ends once the target holds still after the
- * glide, when it is gone (null), or after [ScrollFrames].
+ * glide, when it is gone (null), after [ScrollFrames], or as soon as the user scrolls (it never pulls against them).
  */
 private suspend fun followIntoView(scroll: ScrollState, instant: Boolean, target: () -> Float?) {
     kotlinx.coroutines.coroutineScope {
         val start = scroll.value.toFloat()
         val progress = Animatable(if (instant) 1f else 0f)
-        if (!instant) launch { progress.animateTo(1f, layoutSpring()) }
+        val glide = if (!instant) launch { progress.animateTo(1f, layoutSpring()) } else null
         var last = Float.NaN
         var still = 0
         repeat(ScrollFrames) {
             withFrameNanos { }
+            // Between this loop's own one-step scrolls, a scroll in progress is the user's (a wheel, a drag).
+            if (scroll.isScrollInProgress) {
+                glide?.cancel()
+                return@coroutineScope
+            }
             val to = target() ?: return@coroutineScope
             val at = (start + (to - start) * progress.value).roundToInt().coerceIn(0, scroll.maxValue)
             if (at != scroll.value) scroll.scrollTo(at)
@@ -228,7 +219,8 @@ private suspend fun followIntoView(scroll: ScrollState, instant: Boolean, target
 
 /**
  * One trace's card: name, size and entry, then its buttons (Open here hidden while [isOpen], sliding out and back
- * in), then [viewer] across the card's full width.
+ * in), the Perfetto UI [status] this card started (sliding in under the buttons; nothing while it has none), then
+ * [viewer] across the card's full width.
  */
 @Composable
 private fun TraceCard(
@@ -237,6 +229,7 @@ private fun TraceCard(
     stacked: Boolean,
     reveal: String,
     busy: Boolean,
+    status: PerfettoOpen,
     onOpenHere: () -> Unit,
     onOpenInPerfetto: () -> Unit,
     onReveal: () -> Unit,
@@ -247,26 +240,30 @@ private fun TraceCard(
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Surface(modifier.fillMaxWidth(), shape = TraceCardShape, color = MaterialTheme.colorScheme.surfaceContainerLow) {
         Column {
-            Column(Modifier.padding(TraceCardPadding), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(trace.name, style = MaterialTheme.typography.titleSmall)
-                    Text(formatBytes(trace.bytes), style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        trace.entry, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        color = muted,
-                    )
-                }
-                CardButtons(stacked) { m ->
-                    AnimatedVisibility(
-                        !isOpen,
-                        enter = if (reduce) fadeIn(tween(120)) else expandIn(layoutSpring(), expandFrom = Alignment.TopStart) + fadeIn(tween(150)),
-                        exit = if (reduce) fadeOut(tween(120)) else shrinkOut(layoutSpring(), shrinkTowards = Alignment.TopStart) + fadeOut(tween(120)),
-                    ) {
-                        Button(onClick = onOpenHere, modifier = m) { Text(OpenHereText) }
+            Column(Modifier.padding(TraceCardPadding)) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(trace.name, style = MaterialTheme.typography.titleSmall)
+                        Text(formatBytes(trace.bytes), style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            trace.entry, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            color = muted,
+                        )
                     }
-                    OutlinedButton(onClick = onOpenInPerfetto, modifier = m, enabled = !busy) { Text(OpenInPerfettoText) }
-                    TextButton(onClick = onReveal, modifier = m) { Text(reveal) }
+                    CardButtons(stacked) { m ->
+                        AnimatedVisibility(
+                            !isOpen,
+                            enter = if (reduce) fadeIn(tween(120)) else expandIn(layoutSpring(), expandFrom = Alignment.TopStart) + fadeIn(tween(150)),
+                            exit = if (reduce) fadeOut(tween(120)) else shrinkOut(layoutSpring(), shrinkTowards = Alignment.TopStart) + fadeOut(tween(120)),
+                        ) {
+                            Button(onClick = onOpenHere, modifier = m) { Text(OpenHereText) }
+                        }
+                        OutlinedButton(onClick = onOpenInPerfetto, modifier = m, enabled = !busy) { Text(OpenInPerfettoText) }
+                        TextButton(onClick = onReveal, modifier = m) { Text(reveal) }
+                    }
                 }
+                // Its 12 dp gap is inside it, so the gap slides open and shut with it.
+                PerfettoStatus(status, Modifier.testTag(cardStatusTag(trace)), padding = PaddingValues(top = 12.dp))
             }
             viewer()
         }
@@ -285,8 +282,9 @@ private fun CardViewer(
     handle: TraceHandle?,
     height: Dp,
     tool: TraceTool,
-    wait: ToolWait?,
+    wait: ToolWait,
     perfetto: PerfettoOpen,
+    showStatus: Boolean,
     onPlaced: (LayoutCoordinates) -> Unit,
     onOpenInPerfetto: () -> Unit,
     menu: TraceViewerMenu,
@@ -310,17 +308,13 @@ private fun CardViewer(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             val header = TraceHeader(trace.name, "${formatBytes(trace.bytes)} · ${trace.entry}")
             val m = Modifier.fillMaxWidth().height(height)
-            if (wait != null) {
-                TraceViewer(
-                    shown, header, tool, wait, onOpenInPerfetto, perfetto, menu, m,
-                    onOpenInNewWindow = onOpenInNewWindow, onRetry = onRetry, onRecordAgain = null, onReload = onReload,
-                )
-            } else {
-                TraceViewer(
-                    shown, header, tool, onOpenInPerfetto, perfetto, menu, m,
-                    onOpenInNewWindow = onOpenInNewWindow, onRetry = onRetry, onRecordAgain = null, onReload = onReload,
-                )
-            }
+            TraceViewer(
+                shown, header, tool, wait, onOpenInPerfetto, perfetto, menu, m,
+                onOpenInNewWindow = onOpenInNewWindow, onRetry = onRetry, onRecordAgain = null, onReload = onReload,
+                showPerfettoStatus = showStatus,
+                // Only the open viewer says "Download canceled…", not one still closing beside it.
+                collectNotices = handle != null,
+            )
         }
     }
 }
