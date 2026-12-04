@@ -41,5 +41,10 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Lets a linked computer reach this device's adb over an encrypted link for remote debugging" />
         </service>
+
+        <!-- Receives the pairing code typed into a notification reply; only the companion itself sends to it. -->
+        <receiver
+            android:name="com.programmersbox.scrcpyviewer.capture.remote.PairCodeReceiver"
+            android:exported="false" />
     </application>
 </manifest>

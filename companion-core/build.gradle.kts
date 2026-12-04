@@ -44,6 +44,8 @@ dependencies {
         exclude(group = "net.java.dev.jna")
     }
     implementation(libs.iroh.android)
+    // An adb client for this device's own adbd (turning on network adb without a cable).
+    implementation(libs.kadb.android)
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.coroutines.android)
     // For SerializationException from readControl on a malformed line.

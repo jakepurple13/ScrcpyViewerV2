@@ -4,6 +4,7 @@ compose-multiplatform = "1.13.0"
 coroutines = "1.11.0"
 serialization = "1.11.0"
 iroh = "1.2.0"
+kadb = "2.1.5"
 ffmpeg = "8.1.2-1.5.14"
 javacpp = "1.5.14"
 navigation3 = "1.1.2"
@@ -38,6 +39,7 @@ wear-compose = "1.7.2"
 
 [libraries]
 iroh = { module = "computer.iroh:iroh", version.ref = "iroh" }
+kadb-android = { module = "com.flyfishxu:kadb-android", version.ref = "kadb" }
 iroh-android = { module = "computer.iroh:iroh-android", version.ref = "iroh" }
 bouncycastle-prov = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bouncycastle" }
 kotlinx-coroutines-swing = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-swing", version.ref = "coroutines" }
