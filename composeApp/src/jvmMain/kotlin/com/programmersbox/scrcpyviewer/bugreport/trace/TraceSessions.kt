@@ -1,7 +1,5 @@
 package com.programmersbox.scrcpyviewer.bugreport.trace
 
-import com.programmersbox.scrcpyviewer.ui.bugreport.TraceSessionStarter
-import com.programmersbox.scrcpyviewer.ui.bugreport.loadedBytes
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceSummary
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -24,6 +22,15 @@ import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.seconds
+
+/** Starts a processor for a trace: binary, the trace's real path, and a callback for its progress lines. */
+typealias TraceSessionStarter = suspend (binary: Path, trace: Path, onProgress: (String) -> Unit) -> TraceQueries
+
+private val LoadingLine = Regex("""(?:Loading trace|Trace loaded):?\s*([\d.]+)\s*MB""")
+
+/** Bytes loaded so far from a trace_processor_shell progress line ("Loading trace: 12.34 MB"), or null. */
+internal fun loadedBytes(line: String): Long? =
+    LoadingLine.find(line)?.groupValues?.get(1)?.toDoubleOrNull()?.let { (it * 1e6).toLong() }
 
 /** Which trace a session holds: a file on disk, or an entry of a report's zip. */
 sealed interface TraceKey {

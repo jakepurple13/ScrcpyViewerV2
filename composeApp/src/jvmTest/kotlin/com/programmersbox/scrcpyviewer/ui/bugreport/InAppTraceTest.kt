@@ -2,7 +2,6 @@ package com.programmersbox.scrcpyviewer.ui.bugreport
 
 import com.programmersbox.scrcpyviewer.Flaky
 import com.programmersbox.scrcpyviewer.bugreport.sections.TraceFile
-import com.programmersbox.scrcpyviewer.bugreport.trace.ToolFailure
 import com.programmersbox.scrcpyviewer.bugreport.trace.ToolState
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceProcessorManifest
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceProcessorStartException
@@ -10,11 +9,8 @@ import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ToolCardView
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceSummary
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -28,7 +24,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @Flaky(
@@ -65,19 +60,6 @@ class InAppTraceTest {
         } catch (e: Exception) {
             throw AssertionError("$what; card is ${card.value}", e)
         }
-
-    @Test
-    fun checksUntilTheToolHasScannedThenAsks() = runBlocking<Unit> {
-        val tool = FakeTraceTool(scanned = false)
-        val app = app(tool)
-        assertNull(app.card.value, "no card before Open here")
-        app.openHere(traceA)
-        app.awaitCard("checking") { it == ToolCardView.Checking }
-        tool.scanned.value = true
-        val ask = assertIs<ToolCardView.Ask>(app.awaitCard("ask") { it is ToolCardView.Ask })
-        assertEquals(build.bytes, ask.bytes)
-        assertEquals("macOS arm64", ask.platform)
-    }
 
     @Test
     fun aScanThatFindsTheToolOpensWithoutAsking() = runBlocking<Unit> {
@@ -117,129 +99,6 @@ class InAppTraceTest {
     }
 
     @Test
-    fun downloadAndOpenFollowsTheDownloadThenOpens() = runBlocking<Unit> {
-        val tool = FakeTraceTool()
-        val app = app(tool)
-        app.openHere(traceA)
-        app.awaitCard("ask") { it is ToolCardView.Ask }
-        app.download()
-        app.awaitCard("downloading") { it is ToolCardView.Downloading }
-        assertEquals(1, tool.downloads)
-        tool.state.value = ToolState.Downloading(build.bytes / 2, build.bytes, 4_000_000)
-        val dl = assertIs<ToolCardView.Downloading>(app.awaitCard("half") { (it as? ToolCardView.Downloading)?.bytes == build.bytes / 2 })
-        assertEquals(false, dl.joined)
-        assertEquals(0.5f, withTimeout(5_000) { app.downloadProgress.first { it != null && it > 0f } }!!, 0.01f)
-        tool.state.value = ToolState.Verifying
-        app.awaitCard("verifying") { it == ToolCardView.Verifying("v59.1") }
-        tool.state.value = ready
-        val done = assertIs<ToolCardView.Ready>(app.awaitCard("ready") { it is ToolCardView.Ready })
-        assertTrue(done.downloadedHere, "this window downloaded it")
-        assertNull(app.downloadProgress.value, "no ring once open")
-    }
-
-    @Test
-    fun anotherWindowsDownloadIsJoined() = runBlocking<Unit> {
-        val tool = FakeTraceTool(initial = ToolState.Downloading(1_000_000, build.bytes, 2_000_000))
-        val app = app(tool)
-        app.openHere(traceB)
-        val dl = assertIs<ToolCardView.Downloading>(app.awaitCard("joined") { it is ToolCardView.Downloading })
-        assertTrue(dl.joined, "started in another window")
-        assertEquals(0, tool.downloads, "no second download")
-        tool.state.value = ready
-        val done = assertIs<ToolCardView.Ready>(app.awaitCard("ready") { it is ToolCardView.Ready })
-        assertEquals(false, done.downloadedHere)
-    }
-
-    @Test
-    fun cancelStopsTheDownloadAndSaysNothingWasSaved() = runBlocking<Unit> {
-        val tool = FakeTraceTool()
-        val app = app(tool)
-        // Subscribed before Cancel: a notice with no collector yet is dropped, as the window collects from its start.
-        val notice = async(start = CoroutineStart.UNDISPATCHED) { withTimeout(10_000) { app.notices.first() } }
-        app.openHere(traceA)
-        app.download()
-        app.awaitCard("downloading") { it is ToolCardView.Downloading }
-        app.cancel()
-        assertEquals(1, tool.cancels)
-        assertEquals(DownloadCanceledText, notice.await())
-        app.awaitCard("ask again") { it is ToolCardView.Ask }
-    }
-
-    @Test
-    fun downloadDuringACancelCleanupNeverSaysStartedElsewhere() = runBlocking<Unit> {
-        val tool = FakeTraceTool().apply { cancelDone = CompletableDeferred() }
-        val app = app(tool)
-        app.openHere(traceA)
-        app.download()
-        tool.state.value = ToolState.Downloading(5_000_000, build.bytes, 1_000_000)
-        app.awaitCard("downloading") { (it as? ToolCardView.Downloading)?.bytes == 5_000_000L }
-        app.cancel()
-        app.awaitCard("ask") { it is ToolCardView.Ask }
-        val seen = java.util.Collections.synchronizedList(mutableListOf<ToolCardView?>())
-        val watcher = launch(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) { app.card.collect { seen += it } }
-        app.download()
-        tool.cancelDone!!.complete(Unit)
-        app.awaitCard("downloading again") { it is ToolCardView.Downloading }
-        kotlinx.coroutines.delay(100)
-        watcher.cancel()
-        val joined = seen.filterIsInstance<ToolCardView.Downloading>().filter { it.joined }
-        assertTrue(joined.isEmpty(), "never \"started in another window\": $seen")
-    }
-
-    @Test
-    fun cancelAsksAtOnceWhileTheToolStillStops() = runBlocking<Unit> {
-        val tool = FakeTraceTool().apply { cancelDone = CompletableDeferred() }
-        val app = app(tool)
-        app.openHere(traceA)
-        app.download()
-        tool.state.value = ToolState.Downloading(5_000_000, build.bytes, 1_000_000)
-        app.awaitCard("downloading") { (it as? ToolCardView.Downloading)?.bytes == 5_000_000L }
-        val seen = java.util.Collections.synchronizedList(mutableListOf<ToolCardView?>())
-        val watcher = launch(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) { app.card.collect { seen += it } }
-        app.cancel()
-        app.awaitCard("ask while the tool still downloads") { it is ToolCardView.Ask }
-        assertIs<ToolState.Downloading>(tool.state.value, "the tool hasn't stopped yet")
-        assertNull(withTimeout(5_000) { app.downloadProgress.first { it == null } }, "no ring")
-        // The tool keeps publishing progress until its cleanup runs; the card still asks.
-        tool.state.value = ToolState.Downloading(6_000_000, build.bytes, 1_000_000)
-        kotlinx.coroutines.delay(100)
-        assertIs<ToolCardView.Ask>(app.card.value)
-        tool.cancelDone!!.complete(Unit)
-        withTimeout(5_000) { tool.state.first { it == ToolState.NotDownloaded } }
-        kotlinx.coroutines.delay(100)
-        watcher.cancel()
-        assertIs<ToolCardView.Ask>(app.card.value)
-        assertNull(app.downloadProgress.value)
-        val after = seen.drop(1)
-        assertTrue(after.none { it is ToolCardView.Downloading }, "never the download (let alone \"started in another window\") after Cancel: $after")
-        // Asking again downloads afresh, started here.
-        app.download()
-        val again = assertIs<ToolCardView.Downloading>(app.awaitCard("downloading again") { it is ToolCardView.Downloading })
-        assertEquals(false, again.joined)
-    }
-
-    @Test
-    fun tryAgainShowsTheDownloadAtOnceNotTheOldError() = runBlocking<Unit> {
-        val tool = FakeTraceTool(initial = ToolState.Failed(ToolFailure.Offline))
-        val app = app(tool)
-        app.openHere(traceA)
-        app.download()
-        app.awaitCard("downloading") { it is ToolCardView.Downloading }
-        tool.state.value = ToolState.Failed(ToolFailure.Offline)
-        app.awaitCard("offline") { it is ToolCardView.DownloadFailed }
-        // Try again; the tool hasn't started the download yet (still Failed).
-        tool.downloadGate = CompletableDeferred()
-        app.download()
-        val pending = assertIs<ToolCardView.Downloading>(app.awaitCard("pending download") { it !is ToolCardView.DownloadFailed })
-        assertEquals(ToolCardView.Downloading(0, build.bytes, 0, joined = false), pending)
-        assertIs<ToolState.Failed>(tool.state.value)
-        tool.downloadGate!!.complete(Unit)
-        withTimeout(5_000) { while (tool.downloads < 2) kotlinx.coroutines.delay(5) }
-        tool.state.value = ToolState.Failed(ToolFailure.Offline)
-        app.awaitCard("offline again") { it is ToolCardView.DownloadFailed }
-    }
-
-    @Test
     fun theReadyCardNamesTheVersionThatRan() = runBlocking<Unit> {
         val old = dir.resolve("v58.0/trace_processor_shell")
         val tool = FakeTraceTool(initial = ToolState.UpdateAvailable(ToolState.Ready(old, "v58.0", 1), build))
@@ -259,37 +118,6 @@ class InAppTraceTest {
         assertEquals(true, app.scrollPending.value)
         app.scrolled()
         assertEquals(false, app.scrollPending.value)
-    }
-
-    @Test
-    fun offlineShowsItsErrorAndBackAsksAgain() = runBlocking<Unit> {
-        val tool = FakeTraceTool()
-        val app = app(tool)
-        app.openHere(traceA)
-        app.download()
-        app.awaitCard("downloading") { it is ToolCardView.Downloading }
-        tool.state.value = ToolState.Failed(ToolFailure.Offline)
-        app.awaitCard("offline") { it == ToolCardView.DownloadFailed(ToolFailure.Offline, build.bytes) }
-        app.back()
-        app.awaitCard("ask") { it is ToolCardView.Ask }
-        // Try again from the error downloads once more.
-        app.download()
-        app.awaitCard("downloading again") { it is ToolCardView.Downloading }
-        assertEquals(2, tool.downloads)
-    }
-
-    @Test
-    fun anEarlierFailureStillAsksFirst() = runBlocking<Unit> {
-        val app = app(FakeTraceTool(initial = ToolState.Failed(ToolFailure.ChecksumMismatch)))
-        app.openHere(traceA)
-        app.awaitCard("ask") { it is ToolCardView.Ask }
-    }
-
-    @Test
-    fun noBuildForThisComputerSaysSo() = runBlocking<Unit> {
-        val app = app(FakeTraceTool(build = null, initial = ToolState.Failed(ToolFailure.Unsupported)))
-        app.openHere(traceA)
-        app.awaitCard("unsupported") { it == ToolCardView.DownloadFailed(ToolFailure.Unsupported, 0) }
     }
 
     @Test
@@ -367,13 +195,6 @@ class InAppTraceTest {
         app.close()
         val thread = withTimeout(10_000) { starter.sessions.single().closed.await() }
         assertNotEquals(Thread.currentThread().name, thread)
-    }
-
-    @Test
-    fun readsTheProcessorsProgressLines() {
-        assertEquals(12_340_000L, loadedBytes("Loading trace: 12.34 MB"))
-        assertEquals(38_400_000L, loadedBytes("Trace loaded: 38.40 MB in 1.2s (32.0 MB/s)"))
-        assertNull(loadedBytes("[HTTP] Starting HTTP server on 127.0.0.1:41234"))
     }
 
     @Test

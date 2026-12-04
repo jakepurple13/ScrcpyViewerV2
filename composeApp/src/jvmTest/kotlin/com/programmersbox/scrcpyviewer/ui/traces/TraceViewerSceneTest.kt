@@ -3,6 +3,7 @@ package com.programmersbox.scrcpyviewer.ui.traces
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -40,6 +41,7 @@ import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TimelineShownWindow
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceSummary
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.UpdateTitle
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
+import com.programmersbox.scrcpyviewer.ui.common.LocalSnackbarHostState
 import com.programmersbox.scrcpyviewer.traces.record.TraceSource
 import com.programmersbox.scrcpyviewer.ui.onEdt
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.NoDataCard
@@ -133,6 +135,7 @@ class TraceViewerSceneTest {
         calls: Calls = Calls(),
         newWindow: Boolean = true,
         boxWidth: androidx.compose.runtime.MutableState<Int>? = null,
+        snackbar: SnackbarHostState? = null,
         block: SceneDriver.() -> Unit,
     ) = onEdt {
         val info = object : WindowInfo {
@@ -141,7 +144,9 @@ class TraceViewerSceneTest {
         }
         val d = SceneDriver(ImageComposeScene(width, height, Density(1f)) {
             ScrcpyViewerTheme(ThemeMode.Light) {
-                CompositionLocalProvider(LocalReduceMotion provides reduce, LocalWindowInfo provides info) {
+                CompositionLocalProvider(
+                    LocalReduceMotion provides reduce, LocalWindowInfo provides info, LocalSnackbarHostState provides snackbar,
+                ) {
                     Surface {
                         Box(Modifier.width((boxWidth?.value ?: width).dp).height(height.dp)) {
                             TraceViewer(
@@ -336,6 +341,74 @@ class TraceViewerSceneTest {
             click("Download and open")
             frames(10)
             assertEquals(1, tool.downloads, "the app-wide download")
+        }
+    }
+
+    @Test
+    fun cancelShowsCanceledSnackbar() {
+        val tool = FakeTraceTool(initial = ToolState.NotDownloaded)
+        val snackbar = SnackbarHostState()
+        scene(1000, handle = FakeHandle(TraceLoad.WaitingForTool), tool = tool, snackbar = snackbar) {
+            click("Download and open")
+            frames(10)
+            assertTrue(text("Cancel").isNotEmpty(), "the download card offers Cancel")
+            click("Cancel")
+            frames(10)
+            assertEquals(1, tool.cancels)
+            assertEquals(DownloadCanceledText, snackbar.currentSnackbarData?.visuals?.message)
+            assertTrue(text(AskTitle).isNotEmpty(), "asks again")
+        }
+    }
+
+    /** RF5: two views wait on one tool; Cancel in one toasts only there, and the other goes back to asking. */
+    @Test
+    fun cancelToastsOnlyInThatView() = onEdt {
+        val tool = FakeTraceTool(initial = ToolState.NotDownloaded)
+        val first = SnackbarHostState()
+        val second = SnackbarHostState()
+        val w = 1000
+        val info = object : WindowInfo {
+            override val isWindowFocused = true
+            override val containerSize get() = IntSize(w, height)
+        }
+        @androidx.compose.runtime.Composable
+        fun view(snackbar: SnackbarHostState) {
+            CompositionLocalProvider(LocalSnackbarHostState provides snackbar) {
+                Box(Modifier.width(w.dp).height((height / 2).dp)) {
+                    TraceViewer(
+                        handle = FakeHandle(TraceLoad.WaitingForTool), header = header, tool = tool,
+                        onOpenInPerfetto = {}, perfetto = PerfettoOpen.Idle(),
+                        menu = TraceViewerMenu(onReveal = null, onShare = null, onCopyPath = null, onClose = {}),
+                    )
+                }
+            }
+        }
+        val d = SceneDriver(ImageComposeScene(w, height, Density(1f)) {
+            ScrcpyViewerTheme(ThemeMode.Light) {
+                CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                    Surface {
+                        androidx.compose.foundation.layout.Column {
+                            view(first)
+                            view(second)
+                        }
+                    }
+                }
+            }
+        })
+        try {
+            d.frames(60)
+            // The top view starts the download; the bottom one follows it, started elsewhere (no Cancel there).
+            d.click("Download and open")
+            d.frames(10)
+            assertEquals(1, tool.downloads)
+            assertEquals(1, d.text("Cancel").size, "only the view that started it can cancel")
+            d.click("Cancel")
+            d.frames(10)
+            assertEquals(DownloadCanceledText, first.currentSnackbarData?.visuals?.message, "the toast in the view that canceled")
+            assertEquals(null, second.currentSnackbarData, "no toast in the other view")
+            assertEquals(2, d.text(AskTitle).size, "both views ask again")
+        } finally {
+            d.scene.close()
         }
     }
 

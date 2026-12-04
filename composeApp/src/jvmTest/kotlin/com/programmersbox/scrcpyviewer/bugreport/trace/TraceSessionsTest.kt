@@ -22,6 +22,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
@@ -307,5 +308,12 @@ class TraceSessionsTest {
         assertEquals(1, starter.starts.size)
         assertEquals(1, s.loaded.value.size)
         assertEquals(a.key, c.key)
+    }
+
+    @Test
+    fun readsTheProcessorsProgressLines() {
+        assertEquals(12_340_000L, loadedBytes("Loading trace: 12.34 MB"))
+        assertEquals(38_400_000L, loadedBytes("Trace loaded: 38.40 MB in 1.2s (32.0 MB/s)"))
+        assertNull(loadedBytes("[HTTP] Starting HTTP server on 127.0.0.1:41234"))
     }
 }

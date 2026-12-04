@@ -5,13 +5,16 @@ import com.programmersbox.scrcpyviewer.bugreport.trace.TraceProcessorSession
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceQueries
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceTimeline
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceTool
-import com.programmersbox.scrcpyviewer.bugreport.trace.ToolFailure
-import com.programmersbox.scrcpyviewer.bugreport.trace.ToolPlatform
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceSessionStarter
+import com.programmersbox.scrcpyviewer.bugreport.trace.loadedBytes
 import com.programmersbox.scrcpyviewer.bugreport.trace.summarizeTrace
 import com.programmersbox.scrcpyviewer.bugreport.trace.ToolState
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ToolCardView
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceSummary
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceTimelineModel
+import com.programmersbox.scrcpyviewer.ui.traces.DownloadCanceledText
+import com.programmersbox.scrcpyviewer.ui.traces.isRunning
+import com.programmersbox.scrcpyviewer.ui.traces.waitingCardView
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -70,12 +73,6 @@ sealed interface InAppPhase {
 
     data class ReadFailed(override val trace: TraceFile, val message: String) : InAppPhase
 }
-
-/** Starts a processor for a trace: binary, the trace's real path, and a callback for its progress lines. */
-typealias TraceSessionStarter = suspend (binary: Path, trace: Path, onProgress: (String) -> Unit) -> TraceQueries
-
-/** The toast after Cancel. */
-const val DownloadCanceledText = "Download canceled. Nothing was saved."
 
 /**
  * A report window's built-in trace: asks for, follows and joins the app-wide [tool] download, then runs one processor
@@ -300,8 +297,6 @@ class InAppTrace(
     }
 }
 
-internal val ToolState.isRunning get() = this is ToolState.Downloading || this is ToolState.Verifying
-
 /** The card for [phase] given the tool's [state]; null when there is none. */
 internal fun cardView(phase: InAppPhase, state: ToolState, scanned: Boolean, tool: TraceTool): ToolCardView? = when (phase) {
     InAppPhase.Idle -> null
@@ -310,54 +305,4 @@ internal fun cardView(phase: InAppPhase, state: ToolState, scanned: Boolean, too
     is InAppPhase.ReadFailed -> ToolCardView.ReadFailed(phase.message)
     is InAppPhase.Waiting ->
         waitingCardView(state, scanned, tool, phase.asked, phase.startedHere, phase.pending, phase.canceling, phase.trace.bytes)
-}
-
-/**
- * The card while a trace of [traceBytes] waits for the [tool] (in [state]; [scanned] once it has looked at the disk).
- * [asked]: the user asked for the download (or joined one), so a failure shows its error card; [startedHere]: this
- * view started it; [pending]: asked, the download call not yet returned; [canceling]: Cancel pressed, the tool still
- * leaving the download. Shared by the bug report's built-in trace and the trace viewer.
- */
-internal fun waitingCardView(
-    state: ToolState,
-    scanned: Boolean,
-    tool: TraceTool,
-    asked: Boolean,
-    startedHere: Boolean,
-    pending: Boolean,
-    canceling: Boolean,
-    traceBytes: Long,
-): ToolCardView {
-    val build = tool.build
-    return when {
-        build == null || (state as? ToolState.Failed)?.reason == ToolFailure.Unsupported ->
-            ToolCardView.DownloadFailed(ToolFailure.Unsupported, 0)
-        !scanned -> ToolCardView.Checking
-        // Cancel pressed: ask again, while the tool still finishes the download it is stopping.
-        canceling -> ToolCardView.Ask(build.bytes, platformLabel(build.platform))
-        state is ToolState.Downloading -> ToolCardView.Downloading(state.bytes, state.total, state.bytesPerSecond, joined = !startedHere)
-        state == ToolState.Verifying -> ToolCardView.Verifying(build.version)
-        // About to open: the collector starts the session in the same turn.
-        state is ToolState.Ready -> ToolCardView.Reading(null, traceBytes)
-        // Asked, the tool not yet downloading: the download, not the last error or the ask.
-        pending -> ToolCardView.Downloading(0, build.bytes, 0, joined = false)
-        state is ToolState.UpdateAvailable -> ToolCardView.Update(state.installed.version, build.version, build.bytes)
-        state is ToolState.Failed && asked -> ToolCardView.DownloadFailed(state.reason, build.bytes)
-        else -> ToolCardView.Ask(build.bytes, platformLabel(build.platform))
-    }
-}
-
-private val LoadingLine = Regex("""(?:Loading trace|Trace loaded):?\s*([\d.]+)\s*MB""")
-
-/** Bytes loaded so far from a trace_processor_shell progress line ("Loading trace: 12.34 MB"), or null. */
-internal fun loadedBytes(line: String): Long? =
-    LoadingLine.find(line)?.groupValues?.get(1)?.toDoubleOrNull()?.let { (it * 1e6).toLong() }
-
-/** How the card names this computer's platform. */
-internal fun platformLabel(platform: ToolPlatform): String = when (platform) {
-    ToolPlatform.MacArm64 -> "macOS arm64"
-    ToolPlatform.MacAmd64 -> "macOS x86-64"
-    ToolPlatform.WindowsAmd64 -> "Windows x86-64"
-    ToolPlatform.LinuxAmd64 -> "Linux x86-64"
-    ToolPlatform.LinuxArm64 -> "Linux arm64"
 }

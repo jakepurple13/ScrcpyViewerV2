@@ -70,6 +70,7 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.readReportEntries
 import com.programmersbox.scrcpyviewer.bugreport.sections.readReportHealth
 import com.programmersbox.scrcpyviewer.bugreport.sections.readStorage
 import com.programmersbox.scrcpyviewer.bugreport.sections.readUidNames
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceSessionStarter
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceTool
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.CrashGrouping
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PerfettoOpen
