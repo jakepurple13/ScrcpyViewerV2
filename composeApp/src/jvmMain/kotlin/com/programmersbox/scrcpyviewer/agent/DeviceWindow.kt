@@ -1,13 +1,23 @@
 package com.programmersbox.scrcpyviewer.agent
 
 import com.programmersbox.scrcpyviewer.ui.mirror.network.AgentAnswer
+import com.programmersbox.scrcpyviewer.ui.mirror.network.NetConfirm
 
 /** A window that shows one device to the user: where agent prompts and the agent chip live. */
 interface DeviceWindow {
     val serial: String
 
-    /** Asks the user: may [tool] [action] (on [app]) here? Allow covers every change until the window closes. */
-    suspend fun askAgentChange(tool: String, action: String, app: String?): AgentAnswer
+    /**
+     * Asks the user: may [tool] [action] (on [app]) here? [phrase] names the change in the title ("tap and type").
+     * Allow covers every change until the window closes; with [everyTime] it covers this change only.
+     */
+    suspend fun askAgentChange(
+        tool: String,
+        action: String,
+        app: String?,
+        phrase: String = NetConfirm.AgentControl.CAPTURE_PHRASE,
+        everyTime: Boolean = false,
+    ): AgentAnswer
 
     /** Asks the user: may [tool] watch every app on this phone? */
     suspend fun askAgentWholePhone(tool: String): AgentAnswer

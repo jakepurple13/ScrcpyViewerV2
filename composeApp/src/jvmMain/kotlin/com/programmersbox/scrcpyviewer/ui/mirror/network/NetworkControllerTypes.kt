@@ -112,20 +112,33 @@ sealed interface NetConfirm {
     }
 
     /**
-     * An AI agent ([tool], its friendly name) asks to control capture on [device] under "Ask me": to [action] ("start
-     * watching", "watch every app"), on [app] when it names one. Allow lets it control this mirror window until it
-     * closes.
+     * An AI agent ([tool], its friendly name) asks to change something on [device] under "Ask me": to [verb] ("start
+     * watching", "tap", "watch every app"), on [app] when it names one. [phrase] names the kind of change in the title
+     * ("tap and type": "Let Claude Code tap and type on Pixel 8?"); capture's keeps "Let <tool> control capture?".
+     * Allow lets it make every change switched on, in this mirror window until it closes; an [everyTime] question
+     * (a quick action marked confirm) allows this one change only.
      */
-    data class AgentControl(val tool: String, val verb: String, val app: String?, val device: String) : NetConfirm {
+    data class AgentControl(
+        val tool: String,
+        val verb: String,
+        val app: String?,
+        val device: String,
+        val phrase: String = CAPTURE_PHRASE,
+        val everyTime: Boolean = false,
+    ) : NetConfirm {
         /** Asking for All apps ([WHOLE_PHONE_VERB]): the prompt names the whole phone and carries its warnings. */
         val wholePhone: Boolean get() = verb == WHOLE_PHONE_VERB
 
         override val title: String
-            get() = if (wholePhone) "Let $tool watch the whole phone?" else "Let $tool control capture?"
+            get() = when {
+                wholePhone -> "Let $tool watch the whole phone?"
+                phrase == CAPTURE_PHRASE -> "Let $tool control capture?"
+                else -> "Let $tool ${phraseOn(phrase, device)}?"
+            }
         override val message: String
             get() = "$tool wants to $verb${app?.let { " $it" } ?: ""} on $device. " +
                 (if (wholePhone) WholePhone(device).message + " " else "") +
-                "Allow lets it make any change you've switched on in Settings › AI until this window closes."
+                if (everyTime) EVERY_TIME else "Allow lets it make any change you've switched on in Settings › AI until this window closes."
         override val bullets: List<String> get() = if (wholePhone) WholePhone(device).bullets else emptyList()
         override val action: String get() = "Allow"
         override val dismiss: String get() = "Don't allow"
@@ -133,6 +146,19 @@ sealed interface NetConfirm {
         companion object {
             /** The action of an agent asking for All apps: its one prompt covers control and the whole phone. */
             const val WHOLE_PHONE_VERB = "watch every app"
+
+            /** The title phrase of capture's changes: "Let <tool> control capture?". */
+            const val CAPTURE_PHRASE = "control capture"
+
+            /** The body's last sentence when the question is asked for each change. */
+            const val EVERY_TIME = "You're asked each time for this one, even after Allow."
+
+            /**
+             * [phrase] then [device]: "tap and type on Pixel 8". "copy files to" and "change settings on" carry their
+             * own word before the device.
+             */
+            fun phraseOn(phrase: String, device: String): String =
+                if (phrase.endsWith(" on") || phrase.endsWith(" to")) "$phrase $device" else "$phrase on $device"
         }
     }
 

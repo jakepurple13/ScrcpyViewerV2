@@ -251,7 +251,8 @@ class RecordingToolsTest {
 
     private class FakeWindow(override val serial: String) : DeviceWindow {
         val notes: MutableList<Pair<String, Long?>> = Collections.synchronizedList(mutableListOf())
-        override suspend fun askAgentChange(tool: String, action: String, app: String?) = AgentAnswer.Allowed
+        override suspend fun askAgentChange(tool: String, action: String, app: String?, phrase: String, everyTime: Boolean) =
+            AgentAnswer.Allowed
         override suspend fun askAgentWholePhone(tool: String) = AgentAnswer.Allowed
         override suspend fun noteAgentGranted(tool: String) = Unit
         override suspend fun noteAgentCall(tool: String, action: String) = Unit

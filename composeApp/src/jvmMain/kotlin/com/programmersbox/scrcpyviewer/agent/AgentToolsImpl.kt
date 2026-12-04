@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.agent
 
+import androidx.compose.ui.unit.IntSize
 import com.programmersbox.scrcpyviewer.agent.tools.AgentRecordings
 import com.programmersbox.scrcpyviewer.agent.tools.PhoneDeps
 import com.programmersbox.scrcpyviewer.agent.tools.actionTools
@@ -9,6 +10,7 @@ import com.programmersbox.scrcpyviewer.agent.tools.databaseTools
 import com.programmersbox.scrcpyviewer.agent.tools.deviceTools
 import com.programmersbox.scrcpyviewer.agent.tools.fileTools
 import com.programmersbox.scrcpyviewer.agent.tools.logTools
+import com.programmersbox.scrcpyviewer.agent.tools.parseWmSize
 import com.programmersbox.scrcpyviewer.agent.tools.recordingTools
 import com.programmersbox.scrcpyviewer.agent.tools.resolvePhoneSerial
 import com.programmersbox.scrcpyviewer.agent.tools.screenTools
@@ -56,6 +58,7 @@ import java.time.Instant
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
 
 /** What a control tool reports: what happened in words, and the capture's status after it. */
 @Serializable
@@ -113,6 +116,21 @@ class AgentToolsImpl(
     internal val recordings: AgentRecordings = recordings ?: AgentRecordings(
         phone.mirror, System::currentTimeMillis, CoroutineScope(SupervisorJob() + Dispatchers.IO), windows = registry,
     )
+
+    /** Each phone's screen size from `wm size`, read once while its mirror window stays open. */
+    private val deviceSizes = ConcurrentHashMap<String, IntSize>()
+
+    init {
+        registry.onClosed { deviceSizes.remove(it) }
+    }
+
+    /**
+     * [serial]'s screen size in device pixels, as `wm size` prints it (an override beats the physical size), the
+     * natural orientation. Read once and kept until the phone's mirror window closes.
+     */
+    internal suspend fun deviceSize(serial: String): IntSize = deviceSizes[serial] ?: withContext(Dispatchers.IO) {
+        parseWmSize(phone.adb.shell(serial, "wm size")) ?: throw IllegalStateException("Couldn't read the screen size of $serial.")
+    }.also { deviceSizes[serial] = it }
 
     /** `db_query`'s private copies go with the server, as the Data tab's go with its window. */
     override fun serverStopped() = sweepAgentDbCache(phone.dbCacheDir())
@@ -201,6 +219,18 @@ class AgentToolsImpl(
             val given = string(SERIAL)
             if (given != null) serial()
             return resolvePhoneSerial(given, registry.controllers.value.keys, phone.devices()).also { device = it }
+        }
+
+        /**
+         * The checks before a change on the phone, in spec 6.3's order: [switch] on, then the phone ([phoneSerial]),
+         * then the gate, which needs its mirror window open (even under Allow) and under Ask me asks "Let <tool>
+         * <[AgentSwitch.promptPhrase]> <device>?" for [action]. Null: go ahead; else the refusal to answer with.
+         */
+        suspend fun change(switch: AgentSwitch, action: String): Reply? {
+            if (!settings().isOn(switch)) return Reply.Refused(switchOff(switch))
+            val serial = phoneSerial()
+            val g = gate.allowChange(tool, serial, action, null, phrase = switch.promptPhrase ?: PermissionGate.CAPTURE_PHRASE)
+            return (g as? Gate.Refused)?.let { Reply.Refused(it.message) }
         }
 
         /** Package names to watch: Android package syntax only, at most [MAX_APPS] a call. */

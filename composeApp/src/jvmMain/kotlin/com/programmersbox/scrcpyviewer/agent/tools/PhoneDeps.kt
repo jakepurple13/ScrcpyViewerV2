@@ -1,6 +1,8 @@
 package com.programmersbox.scrcpyviewer.agent.tools
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.unit.IntSize
 import com.programmersbox.scrcpyviewer.actions.CustomAction
 import com.programmersbox.scrcpyviewer.adb.AdbClient
 import com.programmersbox.scrcpyviewer.adb.Device
@@ -13,6 +15,7 @@ import com.programmersbox.scrcpyviewer.database.SuStyle
 import com.programmersbox.scrcpyviewer.files.adbErrorLine
 import com.programmersbox.scrcpyviewer.files.pullArgs
 import com.programmersbox.scrcpyviewer.media.RecordResult
+import com.programmersbox.scrcpyviewer.scrcpy.ControlMessage
 import com.programmersbox.scrcpyviewer.scrcpy.RecordingInfo
 import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatItem
 import kotlinx.coroutines.flow.Flow
@@ -146,4 +149,10 @@ internal object NoMirror : AgentMirror {
     override fun results(serial: String): Flow<RecordResult> = emptyFlow()
 
     override fun model(serial: String): String? = null
+
+    override fun send(serial: String, msg: ControlMessage): Boolean = false
+
+    override fun frameSize(serial: String): IntSize? = null
+
+    override fun showTap(serial: String, devicePoint: Offset) = Unit
 }

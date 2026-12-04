@@ -69,7 +69,9 @@ class InputFollowing(
 
     private val _touches = MutableSharedFlow<FollowedTouch>(extraBufferCapacity = 64)
 
-    /** Touches sent to followers, so each follower window can show the click ring where the tap landed. */
+    /**
+     * Touches sent to followers (and an agent's taps), so each window can show the click ring where the tap landed.
+     */
     val touches: SharedFlow<FollowedTouch> = _touches.asSharedFlow()
 
     fun touched(touch: FollowedTouch) {

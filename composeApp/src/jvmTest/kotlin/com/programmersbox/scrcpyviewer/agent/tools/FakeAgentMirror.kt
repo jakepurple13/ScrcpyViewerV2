@@ -1,7 +1,10 @@
 package com.programmersbox.scrcpyviewer.agent.tools
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.unit.IntSize
 import com.programmersbox.scrcpyviewer.media.RecordResult
+import com.programmersbox.scrcpyviewer.scrcpy.ControlMessage
 import com.programmersbox.scrcpyviewer.scrcpy.RecordingInfo
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -55,4 +58,29 @@ class FakeAgentMirror(
     override fun results(serial: String): Flow<RecordResult> = resultFlow
 
     override fun model(serial: String): String? = modelName
+
+    /** Messages [send] took, by serial. */
+    val sent: MutableList<Pair<String, ControlMessage>> = Collections.synchronizedList(mutableListOf())
+
+    /** False: the session has no control (`no-control`), so [send] takes nothing. */
+    @Volatile
+    var control: Boolean = true
+
+    /** The frame size each open window reports. */
+    val frameSizes: MutableMap<String, IntSize> = ConcurrentHashMap()
+
+    /** Where [showTap] drew the click ring, by serial. */
+    val taps: MutableList<Pair<String, Offset>> = Collections.synchronizedList(mutableListOf())
+
+    override fun send(serial: String, msg: ControlMessage): Boolean {
+        if (!isOpen(serial) || !control) return false
+        sent += serial to msg
+        return true
+    }
+
+    override fun frameSize(serial: String): IntSize? = frameSizes[serial]?.takeIf { isOpen(serial) }
+
+    override fun showTap(serial: String, devicePoint: Offset) {
+        if (isOpen(serial)) taps += serial to devicePoint
+    }
 }

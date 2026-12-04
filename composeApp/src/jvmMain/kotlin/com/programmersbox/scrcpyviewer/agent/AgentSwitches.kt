@@ -22,7 +22,10 @@ enum class AgentGroup(val title: String, val tab: AgentTab) {
     QuickActions("Quick actions", AgentTab.Phone),
 }
 
-/** One on/off switch for something an agent may do. [id] is the key stored in settings. */
+/**
+ * One on/off switch for something an agent may do. [id] is the key stored in settings. [promptPhrase] names a Changes
+ * switch's change in the Ask me prompt's title ("Let <tool> <phrase> <device>?"); null for the others.
+ */
 enum class AgentSwitch(
     val id: String,
     val title: String,
@@ -30,10 +33,11 @@ enum class AgentSwitch(
     val kind: SwitchKind,
     val group: AgentGroup,
     val default: Boolean,
+    val promptPhrase: String? = null,
 ) {
     CaptureRead("capture_read", "Read captures", "List, search and open requests; wait for one", SwitchKind.Reads, AgentGroup.Capture, true),
-    CaptureControl("capture_control", "Start, stop and pick apps", "Agents watch their own list of apps; yours never changes", SwitchKind.Changes, AgentGroup.Capture, true),
-    AllApps("all_apps", "Watch every app", "Capture may switch to the whole phone", SwitchKind.Changes, AgentGroup.Capture, false),
+    CaptureControl("capture_control", "Start, stop and pick apps", "Agents watch their own list of apps; yours never changes", SwitchKind.Changes, AgentGroup.Capture, true, PermissionGate.CAPTURE_PHRASE),
+    AllApps("all_apps", "Watch every app", "Capture may switch to the whole phone", SwitchKind.Changes, AgentGroup.Capture, false, PermissionGate.CAPTURE_PHRASE),
     ClearSave("clear_save", "Clear and save captures", "Clear a window’s list or save it as a HAR file", SwitchKind.PrivateData, AgentGroup.Capture, true),
     Export("export", "Copy as curl or mosquitto_pub", "Turn a request into a command", SwitchKind.Reads, AgentGroup.Capture, true),
     LogcatRead("logcat_read", "Read logcat", "Search the phone's log and wait for a line. Logs can hold tokens.", SwitchKind.Reads, AgentGroup.Logs, true),

@@ -624,9 +624,9 @@ class NetworkController(
     /** [askAgent] with "Let [tool] watch every app?" for this phone. */
     override suspend fun askAgentWholePhone(tool: String): AgentAnswer = askAgent(NetConfirm.WholePhone(deviceName(), tool))
 
-    /** [askAgent] with "Let [tool] control capture?" for this phone. */
-    override suspend fun askAgentChange(tool: String, action: String, app: String?): AgentAnswer =
-        askAgent(NetConfirm.AgentControl(tool, action, app, deviceName()))
+    /** [askAgent] with "Let [tool] <phrase> …?" for this phone ("Let [tool] control capture?" for capture). */
+    override suspend fun askAgentChange(tool: String, action: String, app: String?, phrase: String, everyTime: Boolean): AgentAnswer =
+        askAgent(NetConfirm.AgentControl(tool, action, app, deviceName(), phrase, everyTime))
 
     /**
      * The user's Allow on the agent question [shown] (the instance the dialog composed). Ignored unless [shown] is

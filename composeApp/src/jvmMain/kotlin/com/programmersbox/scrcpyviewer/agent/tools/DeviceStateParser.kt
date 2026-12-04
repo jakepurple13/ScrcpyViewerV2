@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.agent.tools
 
+import androidx.compose.ui.unit.IntSize
 import com.programmersbox.scrcpyviewer.info.ChargeStatus
 import com.programmersbox.scrcpyviewer.info.DeviceInfoParsers
 import com.programmersbox.scrcpyviewer.info.PowerSource
@@ -44,6 +45,12 @@ private fun wmValue(text: String?, kind: String): String? {
     val lines = text.orEmpty().lines()
     return (lines.firstOrNull { it.startsWith("Override $kind:") } ?: lines.firstOrNull { it.startsWith("Physical $kind:") })
         ?.substringAfter(':')?.trim()
+}
+
+/** The screen size `wm size` prints, the override before the physical size; null when it shows neither. */
+fun parseWmSize(out: String): IntSize? {
+    val m = wmValue(out.replace("\r", ""), "size")?.let(SIZE::find) ?: return null
+    return IntSize(m.groupValues[1].toInt(), m.groupValues[2].toInt())
 }
 
 private fun networkKind(text: String?): String? {

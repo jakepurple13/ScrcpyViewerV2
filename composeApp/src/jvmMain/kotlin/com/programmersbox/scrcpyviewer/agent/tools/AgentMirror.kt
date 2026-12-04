@@ -1,15 +1,23 @@
 package com.programmersbox.scrcpyviewer.agent.tools
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.unit.IntSize
 import com.programmersbox.scrcpyviewer.media.RecordResult
 import com.programmersbox.scrcpyviewer.media.Screenshot
+import com.programmersbox.scrcpyviewer.scrcpy.ControlMessage
+import com.programmersbox.scrcpyviewer.scrcpy.Position
 import com.programmersbox.scrcpyviewer.scrcpy.RecordingInfo
 import com.programmersbox.scrcpyviewer.ui.devices.deviceTitle
+import com.programmersbox.scrcpyviewer.ui.mirror.InputMapper
 import com.programmersbox.scrcpyviewer.ui.mirror.MirrorController
+import com.programmersbox.scrcpyviewer.ui.mirror.follow.FollowedTouch
+import com.programmersbox.scrcpyviewer.ui.mirror.follow.InputFollowing
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import java.nio.file.Path
+import kotlin.math.roundToInt
 
 /** The open mirror windows as the phone tools use them: what a window shows and its screen recording. */
 interface AgentMirror {
@@ -30,13 +38,40 @@ interface AgentMirror {
 
     /** The name the window shows for the phone. */
     fun model(serial: String): String?
+
+    /**
+     * Sends [msg] through [serial]'s mirror session, as the window's own input does. False when no session is open,
+     * it has no control (`no-control`), or it ended.
+     */
+    fun send(serial: String, msg: ControlMessage): Boolean
+
+    /** The size of the video frame [serial]'s window shows (the coordinates touches are sent in); null before one. */
+    fun frameSize(serial: String): IntSize?
+
+    /** Shows the window's click ring at [devicePoint] (in [frameSize] coordinates), where an agent's tap landed. */
+    fun showTap(serial: String, devicePoint: Offset)
 }
 
-/** [AgentMirror] over [MirrorController.open]. */
-class MirrorControllerAgentMirror(controller: Lazy<MirrorController>) : AgentMirror {
+/**
+ * [AgentMirror] over [MirrorController.open]. Agent taps show the click ring through [following]'s touches, as a
+ * followed window shows its leader's.
+ */
+class MirrorControllerAgentMirror(controller: Lazy<MirrorController>, following: Lazy<InputFollowing>) : AgentMirror {
     private val mirrors by controller
+    private val follow by following
 
     private fun session(serial: String) = mirrors.open.value[serial]
+
+    override fun send(serial: String, msg: ControlMessage): Boolean = session(serial)?.offer(msg) == true
+
+    override fun frameSize(serial: String): IntSize? = session(serial)?.frameSize?.value
+
+    override fun showTap(serial: String, devicePoint: Offset) {
+        val size = frameSize(serial) ?: return
+        val at = Position(devicePoint.x.roundToInt(), devicePoint.y.roundToInt(), size.width, size.height)
+        follow.touched(FollowedTouch(serial, InputMapper.ACTION_DOWN, at))
+        follow.touched(FollowedTouch(serial, InputMapper.ACTION_UP, at))
+    }
 
     override fun isOpen(serial: String): Boolean = session(serial) != null
 

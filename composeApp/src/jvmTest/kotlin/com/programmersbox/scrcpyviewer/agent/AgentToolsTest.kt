@@ -1,5 +1,9 @@
 package com.programmersbox.scrcpyviewer.agent
 
+import androidx.compose.ui.unit.IntSize
+import com.programmersbox.scrcpyviewer.agent.tools.FakeAgentAdb
+import com.programmersbox.scrcpyviewer.agent.tools.LogcatBuffers
+import com.programmersbox.scrcpyviewer.agent.tools.PhoneDeps
 import com.programmersbox.scrcpyviewer.adb.Device
 import com.programmersbox.scrcpyviewer.adb.DeviceInfo
 import com.programmersbox.scrcpyviewer.adb.DeviceState
@@ -54,6 +58,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Instant
 import java.time.LocalDateTime
 import java.util.concurrent.Executors
 import kotlin.io.path.readText
@@ -692,5 +697,101 @@ class AgentToolsTest {
         assertTrue("Pass id" in client.call("get_request", "serial" to "serial").error())
         // With one mirror window open, serial may be left out.
         client.call("capture_status").ok()
+    }
+
+    /** A harness whose phone tools see [h]'s phone attached, answering adb with [adb]. */
+    private fun phoneHarness(adb: FakeAgentAdb = FakeAgentAdb()): AgentHarness = AgentHarness(
+        PhoneDeps(adb, { listOf(phone) }, null, { Path.of("") }, { Path.of("") }, { emptyList() }, LogcatBuffers { null }),
+        settings,
+    )
+
+    /** A call by Claude Code naming the phone, made directly on this harness's tools. */
+    private fun AgentHarness.call(): AgentToolsImpl.Call = tools.Call(
+        "claude-code", JsonObject(mapOf("serial" to JsonPrimitive("serial"))), AgentSessionContext(activity, Instant::now),
+    )
+
+    @Test
+    fun switchOffBeforeWindowCheck(): Unit = runBlocking {
+        val p = phoneHarness()
+        try {
+            p.settings = p.settings.copy(changeMode = ChangeMode.Allow).withSwitch(AgentSwitch.CaptureControl, false)
+            p.start()
+            // No window and the switch off: the switch is named first (spec 6.3).
+            assertEquals(
+                AgentToolsImpl.switchOff(AgentSwitch.CaptureControl),
+                assertIs<AgentToolsImpl.Reply.Refused>(p.call().change(AgentSwitch.CaptureControl, "start watching")).message,
+            )
+            p.settings = p.settings.withSwitch(AgentSwitch.CaptureControl, true)
+            assertEquals(
+                PermissionGate.noWindow("serial"),
+                assertIs<AgentToolsImpl.Reply.Refused>(p.call().change(AgentSwitch.CaptureControl, "start watching")).message,
+            )
+        } finally {
+            p.close()
+        }
+    }
+
+    @Test
+    fun allowStillNeedsTheWindow(): Unit = runBlocking {
+        val p = phoneHarness()
+        try {
+            p.settings = p.settings.copy(changeMode = ChangeMode.Allow)
+            p.start()
+            assertEquals(
+                PermissionGate.noWindow("serial"),
+                assertIs<AgentToolsImpl.Reply.Refused>(p.call().change(AgentSwitch.CaptureControl, "start watching")).message,
+            )
+            p.openWindow()
+            assertNull(p.call().change(AgentSwitch.CaptureControl, "start watching"))
+            assertNull(p.onUi { p.controller.confirm })
+        } finally {
+            p.close()
+        }
+    }
+
+    @Test
+    fun changeAsksWithTheSwitchsPhrase(): Unit = runBlocking {
+        val p = phoneHarness()
+        try {
+            p.start()
+            p.openWindow()
+            val ask = p.bg().async { p.call().change(AgentSwitch.CaptureControl, "start watching") }
+            p.until { p.controller.confirm is NetConfirm.AgentControl }
+            assertEquals("Let Claude Code control capture?", p.onUi { p.controller.confirm!!.title })
+            p.onUi { p.controller.allowAgentControl(p.controller.confirm!!) }
+            assertNull(withTimeout(10_000) { ask.await() })
+        } finally {
+            p.close()
+        }
+    }
+
+    @Test
+    fun changeSwitchesHaveAPromptPhrase() {
+        for (s in AgentSwitch.entries) {
+            if (s.kind == SwitchKind.Changes) assertFalse(s.promptPhrase.isNullOrBlank(), s.name) else assertNull(s.promptPhrase, s.name)
+        }
+        assertEquals(PermissionGate.CAPTURE_PHRASE, AgentSwitch.CaptureControl.promptPhrase)
+        assertEquals(PermissionGate.CAPTURE_PHRASE, AgentSwitch.AllApps.promptPhrase)
+    }
+
+    @Test
+    fun deviceSizePrefersTheOverrideAndIsCached(): Unit = runBlocking {
+        val adb = FakeAgentAdb("wm size" to "Physical size: 1080x2340\nOverride size: 720x1560\n")
+        val p = phoneHarness(adb)
+        try {
+            p.start()
+            assertEquals(IntSize(720, 1560), p.tools.deviceSize("serial"))
+            assertEquals(IntSize(720, 1560), p.tools.deviceSize("serial"))
+            assertEquals(listOf("wm size"), adb.commands)
+        } finally {
+            p.close()
+        }
+        val q = phoneHarness(FakeAgentAdb("wm size" to "Physical size: 1080x2340\n"))
+        try {
+            q.start()
+            assertEquals(IntSize(1080, 2340), q.tools.deviceSize("serial"))
+        } finally {
+            q.close()
+        }
     }
 }

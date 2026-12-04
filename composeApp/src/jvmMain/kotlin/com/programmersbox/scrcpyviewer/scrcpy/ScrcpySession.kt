@@ -223,10 +223,15 @@ class ScrcpySession(
 
     /** Queues [msg] for the control socket. Dropped when control is disabled, the queue is full, or after teardown. */
     fun send(msg: ControlMessage) {
-        if (!controlEnabled) return
-        if (controlQueue.trySend(msg).isFailure && !tornDown.get()) {
-            log.log(System.Logger.Level.WARNING, "Control queue full, dropping $msg")
-        }
+        offer(msg)
+    }
+
+    /** [send] that says whether [msg] was queued: false when control is disabled, the queue is full, or after teardown. */
+    fun offer(msg: ControlMessage): Boolean {
+        if (!controlEnabled) return false
+        val queued = controlQueue.trySend(msg).isSuccess
+        if (!queued && !tornDown.get()) log.log(System.Logger.Level.WARNING, "Control queue full, dropping $msg")
+        return queued && !tornDown.get()
     }
 
     /** For the video sink: publishes the latest decoded frame. */

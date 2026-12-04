@@ -53,11 +53,13 @@ object AgentLabels {
  * Whether an agent may change things on a device, per Ask me / Allow in Settings › AI. It never checks switches:
  * each tool checks its own.
  *
- * Allow lets every call through while the device's window is open. Ask me shows "Let <tool> control capture?" in
- * that window ([DeviceWindow.askAgentChange]) on a tool's first change: Allow grants that tool every change the user
- * switched on, in that window until it closes (or the user takes it back, [takeBack]); Don't allow refuses this call and the tool's further
+ * Allow lets every call through while the device's window is open. Ask me shows "Let <tool> <phrase> <device>?" ("Let
+ * <tool> control capture?" for capture) in that window ([DeviceWindow.askAgentChange]) on a tool's first change: Allow
+ * grants that tool every change the user switched on, in that window until it closes (or the user takes it back,
+ * [takeBack]); Don't allow refuses this call and the tool's further
  * calls on that device for [DENY_MS] without asking again; no answer in [answerTimeoutMs] refuses with "No answer from
- * the user". A tool's calls on one device ask one at a time, so parallel calls never stack prompts.
+ * the user". A tool's calls on one device ask one at a time, so parallel calls never stack prompts. [askEveryTime]
+ * asks even under Allow or a grant (a quick action marked confirm).
  *
  * For All apps, under Ask me the user's "Watch every app?" question shows too (under Allow it
  * doesn't), with the same no-answer and Don't allow rules. A tool without a grant asking for All apps sees one prompt
@@ -94,32 +96,57 @@ class PermissionGate(
         return grants[Key(serial, tool)]?.holds(w) == true
     }
 
-    /** May [tool] [action] (on [app]) on [serial]? Under Ask me this waits for the user's answer. */
-    suspend fun allowChange(tool: String, serial: String, action: String, app: String?): Gate {
+    /**
+     * May [tool] [action] (on [app]) on [serial]? Under Ask me this waits for the user's answer; [phrase] names the
+     * change in the prompt's title ("tap and type"). The window must be open, even under Allow.
+     */
+    suspend fun allowChange(tool: String, serial: String, action: String, app: String?, phrase: String = CAPTURE_PHRASE): Gate {
         val allow = settings().changeMode == ChangeMode.Allow
         val key = Key(serial, tool)
         return lock(key).withLock {
             val c = windows.window(serial) ?: return@withLock Gate.Refused(noWindow(serial))
             if (allow || grants[key]?.holds(c) == true) return@withLock Gate.Allowed
-            denied[key]?.let { until -> if (clock() < until) return@withLock Gate.Refused(deniedCopy(tool, serial)) }
-            askControl(key, c, tool, serial, action, app)
+            denied[key]?.let { until -> if (clock() < until) return@withLock Gate.Refused(deniedCopy(tool, serial, phrase)) }
+            askControl(key, c, tool, serial, action, app, phrase)
         }
     }
 
-    /** "Let <tool> control capture?" in [c]'s window; Allow grants, Don't allow refuses for [DENY_MS]. Under the lock. */
-    private suspend fun askControl(key: Key, c: DeviceWindow, tool: String, serial: String, action: String, app: String?): Gate {
-        val answer = withTimeoutOrNull(answerTimeoutMs) { c.askAgentChange(AgentLabels.label(tool), action, app) }
+    /**
+     * May [tool] [action] on [serial], asked for this change alone (a quick action marked confirm)? Always asks, even
+     * under Allow or with a grant, and its Allow grants nothing more. Still needs the window; the no-answer timeout
+     * and Don't allow's minute work as in [allowChange].
+     */
+    suspend fun askEveryTime(tool: String, serial: String, action: String, phrase: String): Gate {
+        val key = Key(serial, tool)
+        return lock(key).withLock {
+            val c = windows.window(serial) ?: return@withLock Gate.Refused(noWindow(serial))
+            denied[key]?.let { until -> if (clock() < until) return@withLock Gate.Refused(deniedCopy(tool, serial, phrase)) }
+            askControl(key, c, tool, serial, action, null, phrase, everyTime = true)
+        }
+    }
+
+    /**
+     * "Let <tool> <phrase> …?" in [c]'s window; Allow grants (unless [everyTime]), Don't allow refuses for [DENY_MS].
+     * Under the lock.
+     */
+    private suspend fun askControl(
+        key: Key, c: DeviceWindow, tool: String, serial: String, action: String, app: String?,
+        phrase: String = CAPTURE_PHRASE, everyTime: Boolean = false,
+    ): Gate {
+        val answer = withTimeoutOrNull(answerTimeoutMs) { c.askAgentChange(AgentLabels.label(tool), action, app, phrase, everyTime) }
         return when (answer) {
             null, AgentAnswer.Closed -> unanswered(c, serial)
             AgentAnswer.Dismissed -> Gate.Refused(DISMISSED)
             AgentAnswer.Denied -> {
                 denied[key] = clock() + DENY_MS
-                Gate.Refused(deniedCopy(tool, serial))
+                Gate.Refused(deniedCopy(tool, serial, phrase))
             }
             AgentAnswer.Allowed -> {
                 denied.remove(key)
-                grants[key] = Grant(WeakReference(c))
-                c.noteAgentGranted(tool)
+                if (!everyTime) {
+                    grants[key] = Grant(WeakReference(c))
+                    c.noteAgentGranted(tool)
+                }
                 Gate.Allowed
             }
         }
@@ -225,12 +252,21 @@ class PermissionGate(
 
         /** The control prompt's action when a tool asks for All apps: "<tool> wants to watch every app on <device>". */
         const val WHOLE_PHONE_VERB = NetConfirm.AgentControl.WHOLE_PHONE_VERB
+
+        /** Capture's title phrase: "Let <tool> control capture?". */
+        const val CAPTURE_PHRASE = NetConfirm.AgentControl.CAPTURE_PHRASE
         const val ALL_DENIED =
             "The user didn't allow watching every app. Don't ask again for a minute; watch named apps instead."
 
-        fun deniedCopy(tool: String, serial: String) =
-            "The user didn't allow ${AgentLabels.label(tool)} to control capture on $serial. Don't ask again for a " +
-                "minute; reading the capture still works."
+        /** The refusal after Don't allow, naming the change by its title [phrase] ("tap and type"). */
+        fun deniedCopy(tool: String, serial: String, phrase: String = CAPTURE_PHRASE): String =
+            if (phrase == CAPTURE_PHRASE) {
+                "The user didn't allow ${AgentLabels.label(tool)} to control capture on $serial. Don't ask again for a " +
+                    "minute; reading the capture still works."
+            } else {
+                "The user didn't allow ${AgentLabels.label(tool)} to ${NetConfirm.AgentControl.phraseOn(phrase, serial)}. " +
+                    "Don't ask again for a minute."
+            }
 
         fun noWindow(serial: String) = "No mirror window is open for $serial. Ask the user to open it."
 

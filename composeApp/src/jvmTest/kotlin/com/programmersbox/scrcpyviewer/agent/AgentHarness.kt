@@ -78,6 +78,9 @@ internal class AgentHarness(
     lateinit var controller: NetworkController
     lateinit var agentServer: AgentServer
 
+    /** The tools [start] built, for calling their helpers directly. */
+    lateinit var tools: AgentToolsImpl
+
     /** The port [start] listened on. */
     var port: Int = 0
         private set
@@ -111,7 +114,7 @@ internal class AgentHarness(
     suspend fun start(): Int {
         val captures = AgentCaptures(registry, { listOf(phone) }, { settings }, Dispatchers.IO)
         val gate = PermissionGate({ settings }, registry)
-        val tools = AgentToolsImpl(
+        tools = AgentToolsImpl(
             captures, gate, registry, { settings }, appVersion = "9.9.9", downloads = { downloads },
             now = { LocalDateTime.of(2026, 12, 1, 10, 30, 5) }, phone = phoneDeps, recordings = recordings,
         )

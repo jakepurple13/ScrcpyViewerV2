@@ -448,6 +448,7 @@ class AgentModule {
         logcat: LogcatBufferRegistry,
         databaseRoots: DatabaseRootRegistry,
         mirrors: Lazy<MirrorController>,
+        following: Lazy<InputFollowing>,
         scope: AppScope,
     ): AgentTools {
         val dbCache = dataDir.path.resolve(PhoneDeps.DB_CACHE)
@@ -463,7 +464,7 @@ class AgentModule {
                 cacheDir = { dataDir.path.resolve("agent-cache") },
                 actions = { actions.actions.value },
                 logcat = logcat,
-                mirror = MirrorControllerAgentMirror(mirrors),
+                mirror = MirrorControllerAgentMirror(mirrors, following),
                 captureDir = { Path.of(settings.settings.value.captureDir) },
                 agentDownloads = { Path.of(System.getProperty("user.home"), "Downloads", "Scrcpy Vwr", "agent") },
                 databases = { serial -> DeviceDatabases(adb, ShellRunner(adb, serial), serial) },
