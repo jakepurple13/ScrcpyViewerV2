@@ -17,7 +17,7 @@ import kotlinx.coroutines.launch
  * the trace has none of them; an empty set means the tab always has something to show and is never dimmed.
  */
 fun tabSources(tab: TraceTab): Set<DataSource> = when (tab) {
-    TraceTab.Overview, TraceTab.Timeline, TraceTab.Info -> emptySet()
+    TraceTab.Overview, TraceTab.Timeline, TraceTab.Sql, TraceTab.Info -> emptySet()
     TraceTab.Frames -> setOf(DataSource.FrameTimeline)
     TraceTab.Cpu -> setOf(DataSource.Scheduling, DataSource.CpuFrequency)
     TraceTab.Memory -> setOf(DataSource.MemoryCounters)

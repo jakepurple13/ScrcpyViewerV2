@@ -76,6 +76,8 @@ import com.programmersbox.scrcpyviewer.ui.traces.tabs.MemoryFacts
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.MemoryTab
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.PowerFacts
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.PowerTab
+import com.programmersbox.scrcpyviewer.ui.traces.tabs.SqlState
+import com.programmersbox.scrcpyviewer.ui.traces.tabs.SqlTab
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.TabLoads
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.cpuFacts
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.dimmedTabs
@@ -173,6 +175,9 @@ internal class ViewerFacts(private val query: suspend (String) -> QueryRows, pri
 
     /** The Logcat tab's filters, kept while the trace is loaded (across tab switches). */
     val logcatFilter = LogcatFilter()
+
+    /** The SQL tab's query text and last result, kept while the trace is loaded (across tab switches). */
+    val sql = SqlState(query, scope)
     val info: State<FactsLoad<InfoFacts>> get() = loads.state(TraceTab.Info)
 
     /** [tab] opened: runs its queries unless they have answered, and stops the other tabs' running ones. */
@@ -185,7 +190,7 @@ internal class ViewerFacts(private val query: suspend (String) -> QueryRows, pri
             TraceTab.Power -> loads.load(tab) { powerFacts(query) }
             TraceTab.Logcat -> loads.load(tab) { logLines(query) }
             TraceTab.Info -> loads.load(tab) { InfoFacts(facts.info(version), sources()) }
-            TraceTab.Timeline -> loads.cancelOthers(tab)
+            TraceTab.Timeline, TraceTab.Sql -> loads.cancelOthers(tab)
         }
     }
 }
@@ -251,6 +256,7 @@ internal fun ReadyViewer(
                 TraceTab.Memory -> MemoryTab(facts.memory.value, trace.bounds.start, onJump = jump, onRecordAgain, page)
                 TraceTab.Power -> PowerTab(facts.power.value, onJump = jump, onRecordAgain, page)
                 TraceTab.Logcat -> LogcatTab(facts.logcat.value, facts.logcatFilter, trace.bounds.start, onJump = jump, onRecordAgain, page)
+                TraceTab.Sql -> SqlTab(facts.sql, page)
                 TraceTab.Info -> TraceInfoTab(facts.info.value, key, header, page)
             }
         }
