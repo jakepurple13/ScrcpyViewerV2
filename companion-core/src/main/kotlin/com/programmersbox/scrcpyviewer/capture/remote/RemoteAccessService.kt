@@ -12,6 +12,7 @@ import android.os.PowerManager
 import android.util.Log
 import com.programmersbox.scrcpyviewer.remote.EXTRA_SETUP_NONCE
 import com.programmersbox.scrcpyviewer.remote.LocalSetup
+import com.programmersbox.scrcpyviewer.remote.PeerId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -21,6 +22,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 private const val TAG = "RemoteAccess"
 const val ACTION_START = "com.programmersbox.scrcpyviewer.capture.remote.START"
@@ -65,6 +67,7 @@ class RemoteAccessService : Service() {
     private val coreScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val dir by lazy { File(filesDir, "remote") }
     private val linked by lazy { sharedLinkedComputers(dir) }
+    private val recent by lazy { sharedRecentSessions(dir) }
     private val prefs by lazy { RemotePrefs(dir) }
     private var core: RemoteAccessCore? = null
     private var setup: LocalSetupServer? = null
@@ -95,6 +98,15 @@ class RemoteAccessService : Service() {
         intent?.getStringExtra(EXTRA_SETUP_NONCE)?.let { nonce = it }
         when {
             action == ACTION_END_SESSION -> core?.endSession()
+            action == ACTION_REMOVE -> {
+                val id = intent?.getStringExtra(EXTRA_REMOVE_ID)?.let(::PeerId)
+                val c = core
+                if (id != null) coreScope.launch(Dispatchers.IO) {
+                    c?.endSessionWith(id) // waits for the end to be sent (2 s cap), then unlinks
+                    linked.remove(id)
+                }
+                if (c == null) shutDown() // nothing runs: don't leave the service up just to unlink
+            }
             !restartDecision(action, prefs.enabled) -> {
                 if (action == ACTION_STOP) prefs.enabled = false
                 shutDown()
@@ -128,9 +140,10 @@ class RemoteAccessService : Service() {
 
     private fun ensureCore(): RemoteAccessCore = core ?: RemoteAccessCore(
         AndroidIroh.transport(this), IdentityStore(dir).loadOrCreate(), linked, { deviceHello(this) }, coreScope,
+        recent = recent,
     ).also { c ->
         core = c
-        scope.launch { c.state.collect(::onState) }
+        scope.launch { c.state.collect { RemoteStatus.publish(it); onState(it) } }
         scope.launch {
             c.events.collect { e ->
                 if (e == RemoteEvent.DisableRequested) {
@@ -194,8 +207,11 @@ class RemoteAccessService : Service() {
         core?.stop()
         setup?.close()
         releaseWakeLock()
+        RemoteStatus.publish(RemoteState.Off)
         scope.cancel()
-        coreScope.cancel()
+        // core.stop() sends EndSession on coreScope: give it its 2 s before cancelling.
+        val cs = coreScope
+        cs.launch { delay(3.seconds); cs.cancel() }
         super.onDestroy()
     }
 

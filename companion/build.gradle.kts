@@ -87,6 +87,9 @@ android {
 
     buildFeatures { compose = true }
 
+    // Robolectric Compose tests need the merged resources and manifest.
+    testOptions { unitTests.isIncludeAndroidResources = true }
+
     // Java 21: :remote-protocol is 21 bytecode with inline functions (iroh's jar needs 21); D8 accepts it.
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
@@ -121,4 +124,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.core)
     testImplementation(libs.kotlin.test)
     testImplementation(libs.kotlin.test.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.compose.ui.test.junit4)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
 }

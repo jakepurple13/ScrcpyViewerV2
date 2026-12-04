@@ -52,4 +52,5 @@ dependencies {
     testImplementation(libs.kotlin.test.junit)
     testImplementation(testFixtures(project(":remote-protocol")))
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.robolectric)
 }

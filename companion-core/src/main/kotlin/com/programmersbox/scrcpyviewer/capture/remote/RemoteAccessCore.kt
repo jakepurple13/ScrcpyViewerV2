@@ -57,8 +57,9 @@ class RemoteAccessCore(
     private val relay: RelayConfig = RelayConfig.Public,
     private val adbd: () -> Socket = { Socket("127.0.0.1", 5555) },
     private val clock: () -> Long = System::currentTimeMillis,
+    private val recent: RecentSessions? = null,
 ) {
-    private class Session(val computer: LinkedComputer, val link: RemoteLink, val control: ControlChannel) {
+    private class Session(val computer: LinkedComputer, val link: RemoteLink, val control: ControlChannel, val start: Long) {
         lateinit var job: Job
     }
 
@@ -100,7 +101,7 @@ class RemoteAccessCore(
                 current.computer.name
             } else {
                 current?.link?.close("replaced") // the same computer redialing, or a session already gone
-                begin(deviceId, Session(computer, link, control))
+                begin(deviceId, Session(computer, link, control, clock()))
                 null
             }
         }
@@ -115,7 +116,7 @@ class RemoteAccessCore(
     /** Called with [lock] held. */
     private fun begin(deviceId: PeerId, s: Session) {
         session = s
-        _state.value = RemoteState.InSession(deviceId, s.computer, clock())
+        _state.value = RemoteState.InSession(deviceId, s.computer, s.start)
         s.job = scope.launch {
             launch {
                 while (true) {
@@ -140,6 +141,7 @@ class RemoteAccessCore(
             coroutineContext.cancelChildren()
         }
         s.job.invokeOnCompletion {
+            runCatching { recent?.add(PastSession(s.computer.name, s.start, maxOf(clock(), s.start))) }
             scope.launch {
                 lock.withLock {
                     if (session === s) {
@@ -166,20 +168,40 @@ class RemoteAccessCore(
     /** Tells the computer the owner ended the session, then closes the link. The computer may dial again. */
     fun endSession() {
         val s = session ?: return
-        scope.launch {
-            runCatching { s.control.send(RemoteControl.EndSession("ended by owner")) }
-            withTimeoutOrNull(2.seconds) { s.link.awaitClosed() }
-            s.control.close()
-        }
+        scope.launch { endNow(s) }
     }
 
-    /** Ends any session and closes the endpoint. */
+    /**
+     * Sends EndSession, then gives the computer up to 2 s to close its side before closing ours. Closing at once can
+     * drop the message while it is still in flight.
+     */
+    private suspend fun endNow(s: Session, reason: String = "ended by owner") {
+        runCatching { s.control.send(RemoteControl.EndSession(reason)) }
+        withTimeoutOrNull(2.seconds) { s.link.awaitClosed() }
+        s.control.close()
+    }
+
+    /** Ends the session if it is with [id], waiting for it (2 s cap); another computer's session stays. */
+    suspend fun endSessionWith(id: PeerId) {
+        val s = session ?: return
+        if (s.computer.id == id) endNow(s) // returns once the computer is told (2 s cap on its close)
+    }
+
+    /**
+     * Ends any session and closes the endpoint. Tells the computer first (2 s cap) so it knows the owner turned
+     * remote access off; the state is Off at once.
+     */
     fun stop() {
-        session?.let { it.link.close("remote access off") }
+        val s = session
+        val ep = endpoint
         acceptJob?.cancel()
         acceptJob = null
-        endpoint?.close()
         endpoint = null
         _state.value = RemoteState.Off
+        scope.launch {
+            if (s != null) withTimeoutOrNull(4.seconds) { endNow(s, "remote access off") }
+            s?.link?.close("remote access off")
+            ep?.close()
+        }
     }
 }

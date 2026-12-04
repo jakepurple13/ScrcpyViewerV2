@@ -217,6 +217,14 @@ shows "Remote debugging is off on this device" until it is.
 - **End session now** closes all open links; the computer may reconnect. **Turn off** stops the service, forgets
   nothing, and asks adbd to leave network mode (`usb:` service over the companion's own adb connection where one
   exists; otherwise network mode stays until restart and the screen says so).
+- Until the companion has its own adb connection (sub-PR 6), **Turn off** on the device cannot end network adb.
+  While port 5555 still listens after Turn off, the card says "Remote debugging stays on until this phone
+  restarts."
+- **Recent sessions** are stored on the device: the last 20 sessions, each with the computer and when it started
+  and ended. The tablet shows them in their own pane; the phone shows them under the computers list, folded to
+  the last 3.
+- The watch app is built with Wear Compose Material 3. It has two pages, Remote and Capture, and it does not
+  depend on Google Play services.
 - A notification is always shown while a computer is connected.
 - **One computer at a time** (my call): while computer A has a session, a link from linked computer B is refused
   with `Busy(computerName)`. B's desktop shows "In use by *A*". The owner can **End session now** to free it.

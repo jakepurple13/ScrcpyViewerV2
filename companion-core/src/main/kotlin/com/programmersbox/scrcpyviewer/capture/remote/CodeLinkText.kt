@@ -10,18 +10,17 @@ data class CodeLinkLines(val title: String, val big: String?, val body: List<Str
 fun codeLinkLines(state: CodeLinkState, now: Long, remoteOn: Boolean): CodeLinkLines = when (state) {
     CodeLinkState.Idle -> CodeLinkLines("Remote access", null, listOf(if (remoteOn) "On" else "Off"))
     is CodeLinkState.Showing -> {
-        val left = ((state.expiresAt - now).coerceAtLeast(0) + 999) / 1000
         CodeLinkLines(
             "Link a computer",
             state.code.toString(),
             listOfNotNull(
                 state.note,
-                "Type this code in Scrcpy Vwr on your computer: Devices › Pair over Wi-Fi › Remote. " +
-                    "It changes in ${left / 60}:${"%02d".format(left % 60)}.",
-                "After you allow the computer, Android asks \"Allow debugging?\". Tap Allow there too.",
+                "On the computer, open Scrcpy Vwr › Devices › Pair over Wi-Fi › Remote and type:",
+                "New code in ${countdown(state, now)} · you'll be asked to allow the computer",
                 if (state.adbReady) null
                 else "Remote debugging is off on this device. The computer can link now, but it can't connect " +
                     "until this device has been plugged into a computer and set up once.",
+                "After you allow the computer, Android asks \"Allow debugging?\". Tap Allow there too.",
             ),
         )
     }
@@ -29,10 +28,21 @@ fun codeLinkLines(state: CodeLinkState, now: Long, remoteOn: Boolean): CodeLinkL
         "Allow ${state.computer} to connect?", null, listOf("Check that ${state.computer} shows ${state.matchCode}."),
     )
     is CodeLinkState.Linked -> CodeLinkLines(
-        "Linked to ${state.computer}", null, listOf("${state.computer} can now reach this device from anywhere."),
+        "Linked to ${state.computer}", null, listOf(
+            "${state.computer} can now reach this device from anywhere.",
+            "Android will ask \"Allow debugging?\": tap Allow.",
+        ),
     )
     is CodeLinkState.Unavailable -> CodeLinkLines("Remote access", null, listOf(state.message))
 }
+
+private fun countdown(state: CodeLinkState.Showing, now: Long): String {
+    val left = ((state.expiresAt - now).coerceAtLeast(0) + 999) / 1000
+    return "${left / 60}:${"%02d".format(left % 60)}"
+}
+
+/** The watch's one line under the code: "Type it in Scrcpy Vwr · 1:42". */
+fun watchCodeLine(state: CodeLinkState.Showing, now: Long): String = "Type it in Scrcpy Vwr · ${countdown(state, now)}"
 
 /**
  * Whether the screen must stay on in [state]: a screen that times out stops the activity, which ends the code while

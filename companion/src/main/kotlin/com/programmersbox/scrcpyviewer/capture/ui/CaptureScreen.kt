@@ -96,8 +96,9 @@ private fun shape(s: CaptureState): CaptureState = when (s) {
 }
 
 /**
- * The home screen. [state] drives the status card; [onStop] stops watching and tells the desktop (also used by OK on
- * the disconnected card, which resets the phone to Idle).
+ * The home screen, in the phone mockup's order: [remote] (Remote access, computers, Link a computer), Network capture,
+ * HTTPS certificate, About, then [footer]. [state] drives the capture status card; [onStop] stops watching and tells
+ * the desktop (also used by OK on the disconnected card, which resets the phone to Idle).
  */
 @Composable
 fun CaptureHome(
@@ -107,15 +108,53 @@ fun CaptureHome(
     onStop: () -> Unit,
     onOpenCertHelp: () -> Unit,
     onUninstall: () -> Unit,
-    version: String,
+    footer: String,
     modifier: Modifier = Modifier,
     remote: @Composable () -> Unit = {},
 ) {
-    val latest by rememberUpdatedState(state)
     Column(
         modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        remote()
+        CapturePane(state, certState, appLabel, onStop, onOpenCertHelp)
+        Section("About")
+        Card {
+            InfoRow(
+                InfoIcon, "What this app is",
+                "Scrcpy Vwr on your computer uses it to show an app’s network requests. It routes only the apps you watch there.",
+            )
+            Divider()
+            LicensesRow()
+            Divider()
+            UninstallRow(onUninstall)
+        }
+        Text(
+            footer,
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+    }
+}
+
+/**
+ * Network capture: the status card, the apps being watched, then the HTTPS certificate row. [header] adds the
+ * "Network capture" section title; the tablet's pane has its own title instead.
+ */
+@Composable
+fun CapturePane(
+    state: CaptureState,
+    certState: CertState,
+    appLabel: (String) -> String,
+    onStop: () -> Unit,
+    onOpenCertHelp: () -> Unit,
+    header: Boolean = true,
+) {
+    val latest by rememberUpdatedState(state)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (header) Section("Network capture")
         AnimatedContent(
             targetState = shape(state),
             transitionSpec = { stateTransition() },
@@ -137,32 +176,36 @@ fun CaptureHome(
                 }
             }
         }
-        remote()
         Section("HTTPS")
         Card { CertRow(certState, onOpenCertHelp) }
-        Section("About")
-        Card {
-            InfoRow(
-                InfoIcon, "What this app is",
-                "Scrcpy Vwr on your computer uses it to show an app’s network requests. It routes only the apps you watch there.",
-            )
-            Divider()
-            InfoRow(
-                InfoIcon, "Open-source software",
-                "hev-socks5-tunnel, hev-task-system and LibYAML (MIT), lwIP (BSD 3-Clause). " +
-                    "Full texts: Scrcpy Vwr › Settings › Help › Open-source licenses",
-            )
-            Divider()
-            InfoRow(DeleteIcon, "Uninstall", "Or use Uninstall in Scrcpy Vwr’s Network tab", accent = true, onClick = onUninstall)
-        }
-        Text(
-            "Version $version · nothing leaves this phone except to the computer it’s plugged into",
-            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-        )
     }
+}
+
+/** The tablet's About pane: what the app is ([text]), the open-source notice and Uninstall. */
+@Composable
+fun AboutPane(text: String, onUninstall: () -> Unit) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text(text, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Card {
+            LicensesRow()
+            Divider()
+            UninstallRow(onUninstall)
+        }
+    }
+}
+
+@Composable
+private fun LicensesRow() {
+    InfoRow(
+        InfoIcon, "Open-source software",
+        "hev-socks5-tunnel, hev-task-system and LibYAML (MIT), lwIP (BSD 3-Clause). " +
+            "Full texts: Scrcpy Vwr › Settings › Help › Open-source licenses",
+    )
+}
+
+@Composable
+private fun UninstallRow(onUninstall: () -> Unit) {
+    InfoRow(DeleteIcon, "Uninstall", "Or use Uninstall in Scrcpy Vwr’s Network tab", accent = true, onClick = onUninstall)
 }
 
 private fun stateTransition(): ContentTransform =
@@ -207,7 +250,7 @@ private fun StatusCard(state: CaptureState, cert: CertState, label: (String) -> 
 }
 
 @Composable
-private fun Orb(icon: ImageVector, bg: Color, fg: Color, pulse: Boolean, ringColor: Color) {
+internal fun Orb(icon: ImageVector, bg: Color, fg: Color, pulse: Boolean, ringColor: Color) {
     Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
         if (pulse) PulseRing(ringColor)
         Box(Modifier.size(44.dp).clip(CircleShape).background(bg), contentAlignment = Alignment.Center) {
