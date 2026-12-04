@@ -42,8 +42,8 @@ data class RemoteSectionActions(
 private const val PHONE_RECENT = 3
 
 /**
- * The phone's Remote access sections, as the mockup: the status card, the computers that can connect, **Link a
- * computer** with its code, and the last few sessions. [linker] is null where remote access isn't available.
+ * The phone's Remote access sections, as the mockup: the status card, the computers that can connect with the last few
+ * sessions under them, then **Link a computer** with its code. [linker] is null where remote access isn't available.
  */
 @Composable
 fun RemoteSection(view: RemoteView, linker: CodeLinker?, actions: RemoteSectionActions) {
@@ -64,13 +64,13 @@ fun RemoteSection(view: RemoteView, linker: CodeLinker?, actions: RemoteSectionA
             Section("Computers that can connect")
             ComputersCard(computers, now, actions.onRemove)
         }
-        if (linker != null) {
-            Section("Link a computer")
-            LinkCodeCard(linker)
-        }
         Folding(view.recent) { recent: List<PastSession> ->
             Section("Recent sessions")
             RecentSessionsCard(recent, now, PHONE_RECENT)
+        }
+        if (linker != null) {
+            Section("Link a computer")
+            LinkCodeCard(linker)
         }
     }
 }

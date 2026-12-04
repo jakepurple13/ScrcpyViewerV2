@@ -20,9 +20,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -84,22 +86,34 @@ object RemoteStatus {
         _state.value = state
     }
 
-    /** Combines state, prefs, linked computers and recent sessions; probes adbd and the network on IO every 5 s. */
+    /**
+     * Combines state, prefs, linked computers and recent sessions; probes adbd and the network on IO every 5 s. Safe to
+     * call on the main thread: the stores are opened (and their files read) on IO, and until then the view is
+     * [initialView].
+     */
     fun view(context: Context, scope: CoroutineScope): StateFlow<RemoteView> {
         val app = context.applicationContext
-        val dir = File(app.filesDir, "remote")
-        val linked = sharedLinkedComputers(dir)
-        val recent = sharedRecentSessions(dir)
-        val prefs = RemotePrefs(dir)
-        val probes: Flow<Triple<Boolean, Boolean, String?>> =
-            probes(refresh, 5.seconds) { Triple(prefs.enabled, adbListening(), activeNetworkLabel(app)) }
-                .flowOn(Dispatchers.IO)
-        val initial = RemoteView(RemoteState.Off, false, false, null, linked.all.value, recent.all.value, AndroidIroh.available)
-        return combine(state, probes, linked.all, recent.all) { st, (enabled, adb, net), computers, past ->
-            RemoteView(st, enabled, adb, net, computers, past, AndroidIroh.available)
-        }.stateIn(scope, SharingStarted.WhileSubscribed(5_000), initial)
+        val live: Flow<RemoteView> = flow {
+            val (linked, recent, prefs) = withContext(Dispatchers.IO) {
+                val dir = File(app.filesDir, "remote")
+                Triple(sharedLinkedComputers(dir), sharedRecentSessions(dir), RemotePrefs(dir))
+            }
+            val probes: Flow<Triple<Boolean, Boolean, String?>> =
+                probes(refresh, 5.seconds) { Triple(prefs.enabled, adbListening(), activeNetworkLabel(app)) }
+                    .flowOn(Dispatchers.IO)
+            emitAll(
+                combine(state, probes, linked.all, recent.all) { st, (enabled, adb, net), computers, past ->
+                    RemoteView(st, enabled, adb, net, computers, past, AndroidIroh.available)
+                },
+            )
+        }
+        return live.stateIn(scope, SharingStarted.WhileSubscribed(5_000), initialView(state.value, AndroidIroh.available))
     }
 }
+
+/** What the screens show before the stores are read: [state] as it is, nothing linked or probed yet. */
+internal fun initialView(state: RemoteState, available: Boolean): RemoteView =
+    RemoteView(state, enabled = false, adbReady = false, network = null, computers = emptyList(), recent = emptyList(), available = available)
 
 /** What the screens ask of the service; the service is the app's own, so no DUMP is needed. */
 object RemoteActions {

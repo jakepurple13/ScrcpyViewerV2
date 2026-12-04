@@ -23,6 +23,14 @@ class RemoteStatusTest {
         assertEquals(RemoteState.Off, RemoteStatus.state.value)
     }
 
+    @Test fun initialViewNeedsNoDisk() {
+        val id = PeerId("a".repeat(64))
+        assertEquals(
+            RemoteView(RemoteState.Online(id), false, false, null, emptyList(), emptyList(), true),
+            initialView(RemoteState.Online(id), available = true),
+        )
+    }
+
     @Test fun networkLabels() {
         assertEquals("Wi-Fi", networkLabel(setOf(NetworkCapabilities.TRANSPORT_WIFI)))
         assertEquals("Mobile data", networkLabel(setOf(NetworkCapabilities.TRANSPORT_CELLULAR)))
