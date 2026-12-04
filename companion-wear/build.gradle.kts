@@ -7,6 +7,7 @@ import java.util.Base64
 
 plugins {
     alias(libs.plugins.androidApplication)
+    alias(libs.plugins.composeCompiler)
 }
 
 // Same appVersion as composeApp (gradle.properties, -PappVersion= overrides). Keep the formula in step with
@@ -89,6 +90,11 @@ android {
         }
     }
 
+    buildFeatures { compose = true }
+
+    // Robolectric Compose tests need the merged resources and manifest.
+    testOptions { unitTests.isIncludeAndroidResources = true }
+
     // Java 21: :remote-protocol is 21 bytecode with inline functions (iroh's jar needs 21); D8 accepts it.
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
@@ -119,4 +125,13 @@ dependencies {
     implementation(project(":companion-core"))
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.wear.compose.material3)
+    implementation(libs.androidx.wear.compose.foundation)
+    testImplementation(libs.kotlin.test)
+    testImplementation(libs.kotlin.test.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
 }
