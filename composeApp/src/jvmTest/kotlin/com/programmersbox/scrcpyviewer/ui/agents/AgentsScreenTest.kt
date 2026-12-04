@@ -15,6 +15,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -62,6 +65,8 @@ class AgentsScreenTest {
     private lateinit var panes: ListDetailPanes
     private lateinit var selection: AgentsSelection
     private val calls = mutableListOf<String>()
+    /** Keys the screen left unhandled: they reached the Box around it. */
+    private val passedOn = mutableListOf<Key>()
     private val actions = AgentsActions(
         showWindow = { calls += "show $it" },
         takeBack = { serial, tool -> calls += "take $serial $tool" },
@@ -80,11 +85,17 @@ class AgentsScreenTest {
     private fun scene(screenWidth: Int, windowWidth: Int, start: BoardState, block: SceneDriver.() -> Unit) = onEdt {
         state = start
         calls.clear()
+        passedOn.clear()
         val driver = SceneDriver(ImageComposeScene(windowWidth, 800, Density(1f)) {
             ScrcpyViewerTheme(ThemeMode.Light) {
                 CompositionLocalProvider(LocalReduceMotion provides false) {
                     Surface {
-                        Box(Modifier.width(screenWidth.dp).fillMaxHeight()) {
+                        Box(
+                            Modifier.width(screenWidth.dp).fillMaxHeight().onKeyEvent {
+                                if (it.type == KeyEventType.KeyDown) passedOn += it.key
+                                false
+                            },
+                        ) {
                             panes = rememberListDetailPanes()
                             selection = rememberAgentsSelection()
                             AgentsScreen(state, frames = { null }, actions = actions, panes = panes, selection = selection)
@@ -121,6 +132,13 @@ class AgentsScreenTest {
         val node = assertNotNull(nodes().lastOrNull { SemanticsActions.OnClick in it.config && it.has() }, "no $label to click in ${texts()}")
         node.config[SemanticsActions.OnClick].action?.invoke()
         frames(120)
+    }
+
+    private fun SceneDriver.focus(label: String) {
+        fun SemanticsNode.has(): Boolean = label in texts() || children.any { it.has() }
+        val node = assertNotNull(nodes().lastOrNull { SemanticsActions.RequestFocus in it.config && it.has() }, "no $label to focus in ${texts()}")
+        node.config[SemanticsActions.RequestFocus].action?.invoke()
+        frame()
     }
 
     private fun SceneDriver.key(key: Key) {
@@ -174,6 +192,19 @@ class AgentsScreenTest {
         frames(120)
         assertTrue(!panes.pushed, "Esc went back")
         assertTrue(described("Back to list").isEmpty(), "back on the list")
+    }
+
+    @Test
+    fun escInTwoPanesKeepsTheShownPhoneAndLeavesTheKeyAlone() = scene(1000, 1100, BoardState(listOf(background, window))) {
+        click("Pixel 8")
+        focus("Take back")
+        key(Key.Escape)
+        frames(60)
+        // As Devices, Presets and Actions: two panes always show a phone, so Esc has nothing to close there.
+        assertEquals(window.key, selection.selected, "the picked phone stays")
+        assertTrue("Pixel 8" in texts() && "Take back" in texts(), "its detail stays: ${texts()}")
+        assertTrue(described("Back to list").isEmpty(), "still two panes")
+        assertEquals(listOf(Key.Escape), passedOn, "Esc is not swallowed")
     }
 
     @Test

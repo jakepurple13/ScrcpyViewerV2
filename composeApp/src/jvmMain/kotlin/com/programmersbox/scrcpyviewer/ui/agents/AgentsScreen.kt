@@ -249,7 +249,10 @@ fun AgentsScreen(
         listMinWidth = AgentListMinWidth,
         listPreferredWidth = AgentListPreferredWidth,
         hasSelection = current != null,
+        // The list fills the width only with no rows; otherwise two panes always show a phone (the first row when
+        // none is picked), so Esc and ⌘[ have nothing to close there, as on Devices.
         twoPaneOnlyWithSelection = true,
+        backClosesTwoPanes = false,
         list = {
             AgentList(state, current?.key, actions) { row ->
                 selection.select(row.key)
