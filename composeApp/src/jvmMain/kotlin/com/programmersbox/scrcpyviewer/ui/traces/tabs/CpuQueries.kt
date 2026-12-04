@@ -1,9 +1,11 @@
 package com.programmersbox.scrcpyviewer.ui.traces.tabs
 
-import com.programmersbox.scrcpyviewer.bugreport.trace.QueryException
 import com.programmersbox.scrcpyviewer.bugreport.trace.QueryRows
+import com.programmersbox.scrcpyviewer.bugreport.trace.firstRows
 import com.programmersbox.scrcpyviewer.bugreport.trace.long
+import com.programmersbox.scrcpyviewer.bugreport.trace.rowsOrEmpty
 import com.programmersbox.scrcpyviewer.bugreport.trace.string
+import com.programmersbox.scrcpyviewer.bugreport.trace.traceRange
 import java.util.Locale
 
 /**
@@ -70,15 +72,18 @@ fun formatFreq(khz: Long): String = "${khz / 1000} MHz"
 /** A process or thread with no name: "<unknown> (pid N)". */
 internal fun unnamed(kind: String, id: Long?): String = if (id == null) "<unknown>" else "<unknown> ($kind $id)"
 
+/** [name], or [unnamed] for a blank or missing one. */
+internal fun named(name: String?, kind: String, id: Long?): String = name?.takeIf { it.isNotBlank() } ?: unnamed(kind, id)
+
 /**
  * The CPU tab's facts, or null when the trace has neither scheduling (`sched`) nor cpufreq counters. Times are
  * clipped to the trace's bounds, and a slice still running at the end (dur -1) runs to the end. Only numbers are
  * formatted into the SQL.
  */
 suspend fun cpuFacts(q: suspend (String) -> QueryRows): CpuFacts? {
-    val bounds = rows(q, "SELECT start_ts, end_ts FROM trace_bounds").firstOrNull()
-    val start = bounds?.long(0) ?: 0L
-    val end = bounds?.long(1) ?: 0L
+    val range = traceRange(q)
+    val start = range.first
+    val end = range.last
     val span = (end - start).coerceAtLeast(0L)
 
     // The part of [ts, ts + dur) inside the trace.
@@ -86,12 +91,12 @@ suspend fun cpuFacts(q: suspend (String) -> QueryRows): CpuFacts? {
         "max(0, min(CASE WHEN $dur < 0 THEN $end ELSE $ts + $dur END, $end) - max($ts, $start))"
     val schedTime = clipped("s.ts", "s.dur")
 
-    val perCore = rows(
+    val perCore = rowsOrEmpty(
         q,
         "SELECT s.cpu, sum(CASE WHEN s.utid != 0 THEN $schedTime ELSE 0 END) FROM sched s GROUP BY s.cpu ORDER BY s.cpu",
     ).mapNotNull { r -> r.long(0)?.let { CoreUse(it.toInt(), r.long(1) ?: 0L, span) } }
 
-    val processRows = if (perCore.isEmpty()) emptyList() else rows(
+    val processRows = if (perCore.isEmpty()) emptyList() else rowsOrEmpty(
         q,
         "SELECT p.upid, p.pid, p.name, sum($schedTime) AS cpu_ns FROM sched s " +
             "JOIN thread t ON s.utid = t.utid JOIN process p ON t.upid = p.upid " +
@@ -100,10 +105,10 @@ suspend fun cpuFacts(q: suspend (String) -> QueryRows): CpuFacts? {
     val byProcess = processRows.take(ProcessesLimit).mapNotNull { r ->
         val upid = r.long(0) ?: return@mapNotNull null
         val pid = r.long(1)
-        ProcessCpu(upid, pid, r.string(2)?.takeIf { it.isNotBlank() } ?: unnamed("pid", pid), r.long(3) ?: 0L)
+        ProcessCpu(upid, pid, named(r.string(2), "pid", pid), r.long(3) ?: 0L)
     }
 
-    val threadRows = if (perCore.isEmpty()) emptyList() else rows(
+    val threadRows = if (perCore.isEmpty()) emptyList() else rowsOrEmpty(
         q,
         "SELECT t.utid, t.tid, t.name, p.upid, p.pid, p.name, sum($schedTime) AS running FROM sched s " +
             "JOIN thread t ON s.utid = t.utid LEFT JOIN process p ON t.upid = p.upid " +
@@ -114,9 +119,9 @@ suspend fun cpuFacts(q: suspend (String) -> QueryRows): CpuFacts? {
     val topThreads = shownThreads.map { r ->
         val utid = r.long(0)!!
         val tid = r.long(1)
-        val process = if (r.long(3) == null) null else r.string(5)?.takeIf { it.isNotBlank() } ?: unnamed("pid", r.long(4))
+        val process = if (r.long(3) == null) null else named(r.string(5), "pid", r.long(4))
         ThreadCpu(
-            utid, tid, r.string(2)?.takeIf { it.isNotBlank() } ?: unnamed("tid", tid), process, r.long(6) ?: 0L,
+            utid, tid, named(r.string(2), "tid", tid), process, r.long(6) ?: 0L,
             runnable?.let { it[utid] ?: 0L },
         )
     }
@@ -139,13 +144,9 @@ private suspend fun runnableTimes(
     clipped: (String, String) -> String,
 ): Map<Long, Long>? {
     if (utids.isEmpty()) return emptyMap()
-    val any = try {
-        q("SELECT 1 FROM thread_state LIMIT 1").rows.isNotEmpty()
-    } catch (_: QueryException) {
-        false
-    }
+    val any = rowsOrEmpty(q, "SELECT 1 FROM thread_state LIMIT 1").isNotEmpty()
     if (!any) return null
-    return rows(
+    return rowsOrEmpty(
         q,
         "SELECT st.utid, sum(${clipped("st.ts", "st.dur")}) FROM thread_state st " +
             "WHERE st.state IN ('R', 'R+') AND st.utid IN (${utids.joinToString(",")}) GROUP BY st.utid",
@@ -167,11 +168,7 @@ private suspend fun freqResidency(q: suspend (String) -> QueryRows, clipped: (St
         "coalesce(LEAD(c.ts) OVER (PARTITION BY c.track_id ORDER BY c.ts) - c.ts, -1) AS dur " +
         "FROM counter c JOIN cpu_counter_track t ON c.track_id = t.id WHERE t.name = 'cpufreq') f " +
         "GROUP BY f.cpu, f.freq"
-    val found = try {
-        q(module).rows
-    } catch (_: QueryException) {
-        rows(q, raw)
-    }
+    val found = firstRows(q, listOf(module, raw), skipEmpty = false)
     val byCpu = mutableMapOf<Int, MutableMap<Long, Long>>()
     for (r in found) {
         val cpu = r.long(0)?.toInt() ?: continue
@@ -187,8 +184,3 @@ private suspend fun freqResidency(q: suspend (String) -> QueryRows, clipped: (St
         .sortedBy { it.cpus.first() }
 }
 
-private suspend fun rows(q: suspend (String) -> QueryRows, sql: String): List<List<Any?>> = try {
-    q(sql).rows
-} catch (_: QueryException) {
-    emptyList()
-}

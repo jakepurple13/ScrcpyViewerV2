@@ -22,7 +22,9 @@ import com.programmersbox.scrcpyviewer.ui.bugreport.sections.rememberBarGrowth
 import com.programmersbox.scrcpyviewer.ui.traces.FactsLoad
 import com.programmersbox.scrcpyviewer.ui.traces.FactsSwitch
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.common.DataTable
+import com.programmersbox.scrcpyviewer.ui.traces.tabs.common.NoValue
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.common.TableColumn
+import com.programmersbox.scrcpyviewer.ui.traces.tabs.common.Title
 
 /** What the no-data card names when the trace has no scheduling data. */
 const val CpuSchedMissing = "CPU scheduling"
@@ -37,8 +39,7 @@ fun processesCapNote(shown: Int): String = "Showing the top $shown processes"
 /** "Showing the top N threads", over a capped table. */
 fun threadsCapNote(shown: Int): String = "Showing the top $shown threads"
 
-/** A cell with no value (no process, or no thread states to tell the runnable time). */
-private const val NoValue = "—"
+// A cell with no value (NoValue): no process, or no thread states to tell the runnable time.
 
 /** The by-process table's columns; [busyNs] is all the CPUs' busy time, which the Share column divides by. */
 private fun processColumns(busyNs: Long): List<TableColumn<ProcessCpu>> = listOf(
@@ -142,11 +143,6 @@ private fun CpuPage(facts: CpuFacts, stacked: Boolean, pageHeight: Dp, noSched: 
             )
         }
     }
-}
-
-@Composable
-private fun Title(text: String, modifier: Modifier) {
-    Text(text, modifier, style = MaterialTheme.typography.titleMedium)
 }
 
 /** A titled run of bars, inset from the page's edges. */

@@ -20,7 +20,10 @@ import com.programmersbox.scrcpyviewer.ui.traces.FactsLoad
 import com.programmersbox.scrcpyviewer.ui.traces.FactsSwitch
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.common.DataTable
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.common.LineChart
+import com.programmersbox.scrcpyviewer.ui.traces.tabs.common.NoValue
+import com.programmersbox.scrcpyviewer.ui.traces.tabs.common.Note
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.common.TableColumn
+import com.programmersbox.scrcpyviewer.ui.traces.tabs.common.Title
 
 /** What the no-data card names when the trace has no memory data at all. */
 const val MemoryMissing = "Memory data"
@@ -45,8 +48,7 @@ fun lmksCapNote(shown: Int): String = "Showing the first $shown kills"
 /** "Showing the first N GC events", over a capped table. */
 fun gcsCapNote(shown: Int): String = "Showing the first $shown GC events"
 
-/** A cell with no value (not recorded). */
-private const val NoValue = "—"
+// A cell with no value (NoValue): not recorded.
 
 private fun lmkColumns(startNs: Long): List<TableColumn<IndexedValue<Lmk>>> = listOf(
     TableColumn("Time", { formatSeconds(it.value.tsNs - startNs) }, { it.value.tsNs }, numeric = true, minWidth = 88.dp),
@@ -170,14 +172,4 @@ private fun MemoryPage(facts: MemoryFacts, startNs: Long, pageHeight: Dp, onJump
             )
         }
     }
-}
-
-@Composable
-private fun Title(text: String, modifier: Modifier) {
-    Text(text, modifier, style = MaterialTheme.typography.titleMedium)
-}
-
-@Composable
-private fun Note(text: String, modifier: Modifier) {
-    Text(text, modifier, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }

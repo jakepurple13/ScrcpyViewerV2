@@ -1,8 +1,8 @@
 package com.programmersbox.scrcpyviewer.ui.traces.tabs
 
-import com.programmersbox.scrcpyviewer.bugreport.trace.QueryException
 import com.programmersbox.scrcpyviewer.bugreport.trace.QueryRows
 import com.programmersbox.scrcpyviewer.bugreport.trace.long
+import com.programmersbox.scrcpyviewer.bugreport.trace.rowsOrEmpty
 import com.programmersbox.scrcpyviewer.bugreport.trace.string
 
 /**
@@ -29,15 +29,12 @@ fun levelLetter(prio: Long?): Char = if (prio != null && prio in 2..7) LogLevelL
  * at most [limit]; null when the trace has none. Only numbers are formatted into the SQL.
  */
 suspend fun logLines(q: suspend (String) -> QueryRows, limit: Int = LogLinesLimit): LogPage? {
-    val rows = try {
-        q(
-            "SELECT l.ts, l.prio, l.tag, coalesce(p.pid, t.tid, 0), p.name, l.msg FROM android_logs l " +
-                "LEFT JOIN thread t ON l.utid = t.utid LEFT JOIN process p ON t.upid = p.upid " +
-                "ORDER BY l.ts, l.id LIMIT ${limit + 1}",
-        ).rows
-    } catch (_: QueryException) {
-        return null
-    }
+    val rows = rowsOrEmpty(
+        q,
+        "SELECT l.ts, l.prio, l.tag, coalesce(p.pid, t.tid, 0), p.name, l.msg FROM android_logs l " +
+            "LEFT JOIN thread t ON l.utid = t.utid LEFT JOIN process p ON t.upid = p.upid " +
+            "ORDER BY l.ts, l.id LIMIT ${limit + 1}",
+    )
     if (rows.isEmpty()) return null
     val lines = rows.take(limit).map { r ->
         TraceLogLine(

@@ -150,11 +150,7 @@ class TraceFacts(private val query: suspend (String) -> QueryRows) {
         return StartupPhases(row.string(1) ?: "", row.long(2) ?: 0L, phases, row.string(3) ?: "cold")
     }
 
-    private suspend fun rowsOrEmpty(sql: String): List<List<Any?>> = try {
-        query(sql).rows
-    } catch (e: QueryException) {
-        emptyList()
-    }
+    private suspend fun rowsOrEmpty(sql: String): List<List<Any?>> = rowsOrEmpty(query, sql)
 
     private companion object {
         val SOURCE_CHECKS = listOf(

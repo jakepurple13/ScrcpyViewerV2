@@ -3,9 +3,9 @@ package com.programmersbox.scrcpyviewer.ui.traces.tabs
 import com.programmersbox.scrcpyviewer.bugreport.trace.FinishedFrames
 import com.programmersbox.scrcpyviewer.bugreport.trace.FrameCountSql
 import com.programmersbox.scrcpyviewer.bugreport.trace.JankyFrameWhere
-import com.programmersbox.scrcpyviewer.bugreport.trace.QueryException
 import com.programmersbox.scrcpyviewer.bugreport.trace.QueryRows
 import com.programmersbox.scrcpyviewer.bugreport.trace.long
+import com.programmersbox.scrcpyviewer.bugreport.trace.rowsOrEmpty
 import com.programmersbox.scrcpyviewer.bugreport.trace.string
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.common.HistogramBucket
 
@@ -43,7 +43,7 @@ private const val Frames = FinishedFrames
 
 /** Finished frames and how many of them are janky; null when the trace has none (or no frame timeline). */
 private suspend fun frameCounts(q: suspend (String) -> QueryRows): Pair<Int, Int>? {
-    val row = rows(q, FrameCountSql).firstOrNull() ?: return null
+    val row = rowsOrEmpty(q, FrameCountSql).firstOrNull() ?: return null
     val count = (row.long(0) ?: 0L).toInt()
     return if (count == 0) null else count to (row.long(1) ?: 0L).toInt()
 }
@@ -64,25 +64,25 @@ suspend fun framesFacts(q: suspend (String) -> QueryRows): FramesFacts? {
 
     // [from] is a table and its filter, as in [Frames].
     suspend fun durAt(from: String, index: Int): Long =
-        rows(q, "SELECT dur FROM $from ORDER BY dur LIMIT 1 OFFSET $index").firstOrNull()?.long(0) ?: 0L
+        rowsOrEmpty(q, "SELECT dur FROM $from ORDER BY dur LIMIT 1 OFFSET $index").firstOrNull()?.long(0) ?: 0L
 
     val p50 = durAt(Frames, percentileIndex(count, 50))
     val p90 = durAt(Frames, percentileIndex(count, 90))
     val p99 = durAt(Frames, percentileIndex(count, 99))
 
     val expectedFrames = "expected_frame_timeline_slice WHERE dur >= 0"
-    val expected = rows(q, "SELECT count(*) FROM $expectedFrames").firstOrNull()?.long(0)?.toInt() ?: 0
+    val expected = rowsOrEmpty(q, "SELECT count(*) FROM $expectedFrames").firstOrNull()?.long(0)?.toInt() ?: 0
     val budget = if (expected > 0) durAt(expectedFrames, expected / 2).takeIf { it > 0 } else null
 
     val width = histogramWidth(p99, budget ?: DefaultFrameBudgetNs)
     val last = FrameHistogramBars - 1
-    val counted = rows(
+    val counted = rowsOrEmpty(
         q,
         "SELECT min(dur / $width, $last) AS bar, count(*) FROM $Frames GROUP BY bar",
     ).associate { (it.long(0) ?: 0L).toInt() to (it.long(1) ?: 0L).toInt() }
     val histogram = (0..last).map { i -> HistogramBucket(i * width, (i + 1) * width, counted[i] ?: 0) }
 
-    val jankyRows = if (janky == 0) emptyList() else rows(
+    val jankyRows = if (janky == 0) emptyList() else rowsOrEmpty(
         q,
         "SELECT ts, dur, jank_type, layer_name, name FROM $Frames AND $JankyFrameWhere " +
             "ORDER BY ts LIMIT $JankyFramesLimit",
@@ -107,10 +107,4 @@ internal fun percentileIndex(count: Int, percent: Int): Int =
 internal fun histogramWidth(p99Ns: Long, budgetNs: Long): Long {
     val span = maxOf(p99Ns + p99Ns / 4, budgetNs * 2)
     return ((span + FrameHistogramBars - 1) / FrameHistogramBars).coerceAtLeast(1L)
-}
-
-private suspend fun rows(q: suspend (String) -> QueryRows, sql: String): List<List<Any?>> = try {
-    q(sql).rows
-} catch (_: QueryException) {
-    emptyList()
 }

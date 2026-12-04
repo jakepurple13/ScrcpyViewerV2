@@ -1,10 +1,12 @@
 package com.programmersbox.scrcpyviewer.ui.traces.tabs
 
-import com.programmersbox.scrcpyviewer.bugreport.trace.QueryException
 import com.programmersbox.scrcpyviewer.bugreport.trace.QueryRows
 import com.programmersbox.scrcpyviewer.bugreport.trace.double
+import com.programmersbox.scrcpyviewer.bugreport.trace.firstRows
 import com.programmersbox.scrcpyviewer.bugreport.trace.long
+import com.programmersbox.scrcpyviewer.bugreport.trace.rowsOrEmpty
 import com.programmersbox.scrcpyviewer.bugreport.trace.string
+import com.programmersbox.scrcpyviewer.bugreport.trace.traceRange
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.common.ChartSeries
 import java.util.Locale
 import kotlin.math.roundToLong
@@ -87,28 +89,27 @@ fun formatMb(bytes: Double): String {
  * formatted into the SQL.
  */
 suspend fun memoryFacts(q: suspend (String) -> QueryRows): MemoryFacts? {
-    val bounds = rows(q, "SELECT start_ts, end_ts FROM trace_bounds").firstOrNull()
-    val range = (bounds?.long(0) ?: 0L)..(bounds?.long(1) ?: 0L)
+    val range = traceRange(q)
 
     val rss = rssSeries(q)
     val system = systemFree(q)
-    val lmkRows = firstOf(q, lmkQueries)
+    val lmkRows = firstRows(q, lmkQueries, skipEmpty = false)
     val lmks = lmkRows.take(LmksLimit).mapNotNull { r ->
         val ts = r.long(0) ?: return@mapNotNull null
         val pid = r.long(2)
-        Lmk(ts, r.long(1), pid, named(r.string(3), pid), r.long(4), r.string(5)?.takeIf { it.isNotBlank() })
+        Lmk(ts, r.long(1), pid, named(r.string(3), "pid", pid), r.long(4), r.string(5)?.takeIf { it.isNotBlank() })
     }
-    val gcRows = firstOf(q, gcQueries)
+    val gcRows = firstRows(q, gcQueries, skipEmpty = false)
     val gcs = gcRows.take(GcsLimit).mapNotNull { r ->
         val ts = r.long(0) ?: return@mapNotNull null
         val pid = r.long(3)
-        GcEvent(ts, r.long(1) ?: 0L, r.long(2), pid, named(r.string(4), pid), r.string(5), r.double(6), r.long(7))
+        GcEvent(ts, r.long(1) ?: 0L, r.long(2), pid, named(r.string(4), "pid", pid), r.string(5), r.double(6), r.long(7))
     }
-    val endRows = rows(q, atEndSql)
+    val endRows = rowsOrEmpty(q, atEndSql)
     val atEnd = endRows.take(AtEndLimit).mapNotNull { r ->
         val upid = r.long(0) ?: return@mapNotNull null
         val pid = r.long(1)
-        ProcessMemory(upid, pid, named(r.string(2), pid), r.long(3) ?: 0L, r.long(4), r.long(5), r.long(6), r.long(7))
+        ProcessMemory(upid, pid, named(r.string(2), "pid", pid), r.long(3) ?: 0L, r.long(4), r.long(5), r.long(6), r.long(7))
     }
     if (rss.isEmpty() && system == null && lmks.isEmpty() && gcs.isEmpty() && atEnd.isEmpty()) return null
     return MemoryFacts(
@@ -125,21 +126,20 @@ private const val GcSliceWhere = "s.depth = 0 AND s.name GLOB '*GC'"
  * at the first match.
  */
 suspend fun hasGcSlices(q: suspend (String) -> QueryRows): Boolean =
-    rows(q, "SELECT 1 FROM slice s JOIN thread_track tt ON s.track_id = tt.id WHERE $GcSliceWhere LIMIT 1").isNotEmpty()
+    rowsOrEmpty(q, "SELECT 1 FROM slice s JOIN thread_track tt ON s.track_id = tt.id WHERE $GcSliceWhere LIMIT 1").isNotEmpty()
 
 /** A process's shown name: as is, or "<unknown> (pid N)" when it has none. */
-private fun named(name: String?, pid: Long?): String = name?.takeIf { it.isNotBlank() } ?: unnamed("pid", pid)
 
 /** The [RssSeriesLimit] processes with the highest peak RSS, each its RSS samples oldest first. */
 private suspend fun rssSeries(q: suspend (String) -> QueryRows): List<ChartSeries> {
-    val top = rows(
+    val top = rowsOrEmpty(
         q,
         "SELECT t.upid, p.pid, p.name, max(c.value) AS peak FROM counter c " +
             "JOIN process_counter_track t ON c.track_id = t.id LEFT JOIN process p ON p.upid = t.upid " +
             "WHERE t.name = 'mem.rss' GROUP BY t.upid ORDER BY peak DESC, t.upid LIMIT $RssSeriesLimit",
-    ).mapNotNull { r -> r.long(0)?.let { it to named(r.string(2), r.long(1)) } }
+    ).mapNotNull { r -> r.long(0)?.let { it to named(r.string(2), "pid", r.long(1)) } }
     if (top.isEmpty()) return emptyList()
-    val points = rows(
+    val points = rowsOrEmpty(
         q,
         "SELECT t.upid, c.ts, c.value FROM counter c JOIN process_counter_track t ON c.track_id = t.id " +
             "WHERE t.name = 'mem.rss' AND t.upid IN (${top.joinToString(",") { it.first.toString() }}) ORDER BY t.upid, c.ts",
@@ -149,7 +149,7 @@ private suspend fun rssSeries(q: suspend (String) -> QueryRows): List<ChartSerie
 
 /** meminfo's MemAvailable over time, else MemFree, else null. */
 private suspend fun systemFree(q: suspend (String) -> QueryRows): ChartSeries? {
-    val byName = rows(
+    val byName = rowsOrEmpty(
         q,
         "SELECT t.name, c.ts, c.value FROM counter c JOIN counter_track t ON c.track_id = t.id " +
             "WHERE t.name IN ('MemAvailable', 'MemFree') ORDER BY c.ts",
@@ -216,19 +216,4 @@ private val atEndSql =
         "WHERE rn = 1) l JOIN process_counter_track t ON l.track_id = t.id LEFT JOIN process p ON p.upid = t.upid " +
         "GROUP BY t.upid HAVING rss IS NOT NULL ORDER BY rss DESC, t.upid LIMIT ${AtEndLimit + 1}"
 
-/** The rows of the first of [sqls] that runs (a missing module or table is a [QueryException]); none, empty. */
-private suspend fun firstOf(q: suspend (String) -> QueryRows, sqls: List<String>): List<List<Any?>> {
-    for (sql in sqls) {
-        try {
-            return q(sql).rows
-        } catch (_: QueryException) {
-        }
-    }
-    return emptyList()
-}
 
-private suspend fun rows(q: suspend (String) -> QueryRows, sql: String): List<List<Any?>> = try {
-    q(sql).rows
-} catch (_: QueryException) {
-    emptyList()
-}

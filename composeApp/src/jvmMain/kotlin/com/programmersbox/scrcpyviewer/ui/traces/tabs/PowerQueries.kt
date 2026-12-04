@@ -1,10 +1,12 @@
 package com.programmersbox.scrcpyviewer.ui.traces.tabs
 
-import com.programmersbox.scrcpyviewer.bugreport.trace.QueryException
 import com.programmersbox.scrcpyviewer.bugreport.trace.QueryRows
 import com.programmersbox.scrcpyviewer.bugreport.trace.double
+import com.programmersbox.scrcpyviewer.bugreport.trace.firstRows
 import com.programmersbox.scrcpyviewer.bugreport.trace.long
+import com.programmersbox.scrcpyviewer.bugreport.trace.rowsOrEmpty
 import com.programmersbox.scrcpyviewer.bugreport.trace.string
+import com.programmersbox.scrcpyviewer.bugreport.trace.traceRange
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.common.ChartSeries
 import java.util.Locale
 import kotlin.math.abs
@@ -79,10 +81,9 @@ fun formatPercent(pct: Double): String = "${pct.roundToLong()}%"
  * SQL.
  */
 suspend fun powerFacts(q: suspend (String) -> QueryRows): PowerFacts? {
-    val bounds = rows(q, "SELECT start_ts, end_ts FROM trace_bounds").firstOrNull()
-    val range = (bounds?.long(0) ?: 0L)..(bounds?.long(1) ?: 0L)
+    val range = traceRange(q)
 
-    val battery = rows(
+    val battery = rowsOrEmpty(
         q,
         "SELECT t.name, c.ts, c.value FROM counter c JOIN counter_track t ON c.track_id = t.id " +
             "WHERE t.name IN ('batt.capacity_pct', 'batt.current_ua') ORDER BY c.ts",
@@ -90,13 +91,13 @@ suspend fun powerFacts(q: suspend (String) -> QueryRows): PowerFacts? {
     val level = battery["batt.capacity_pct"]?.let { ChartSeries(BatteryLevelLabel, thin(it)) }
     val current = battery["batt.current_ua"]?.let { pts -> ChartSeries(BatteryCurrentLabel, thin(pts.map { (t, ua) -> t to ua / 1_000.0 })) }
 
-    val rails = firstNonEmpty(q, railQueries).mapNotNull { r ->
+    val rails = firstRows(q, railQueries, skipEmpty = true).mapNotNull { r ->
         val id = r.long(0) ?: return@mapNotNull null
         RailEnergy(id, r.string(1)?.takeIf { it.isNotBlank() } ?: "rail $id", r.string(2)?.takeIf { it.isNotBlank() },
             (r.double(3) ?: 0.0).coerceAtLeast(0.0), r.long(4) ?: 0L)
     }.sortedWith(compareByDescending<RailEnergy> { it.energyUj }.thenBy { it.name })
 
-    val lockRows = firstNonEmpty(q, wakelockQueries)
+    val lockRows = firstRows(q, wakelockQueries, skipEmpty = true)
     val wakelocks = lockRows.take(WakelocksLimit).mapNotNull { r ->
         val tag = r.string(0) ?: return@mapNotNull null
         val uid = r.long(1)
@@ -118,7 +119,7 @@ suspend fun hasPowerData(q: suspend (String) -> QueryRows): Boolean = listOf(
     "SELECT 1 FROM counter_track WHERE type = 'power_rails' OR name GLOB 'power.rails.*' LIMIT 1",
     "INCLUDE PERFETTO MODULE android.app_wakelocks;\nSELECT 1 FROM android_app_wakelocks LIMIT 1",
     "SELECT 1 FROM slice s WHERE $WakelockSliceWhere LIMIT 1",
-).any { rows(q, it).isNotEmpty() }
+).any { rowsOrEmpty(q, it).isNotEmpty() }
 
 /** A rail's energy over the trace (its last counter value minus its first) and span, for the track id in [track]. */
 private fun railEnergySql(track: String) =
@@ -160,18 +161,3 @@ private val wakelockQueries = listOf(
 
 /** A kernel wakelock's owner in the table. */
 const val KernelOwner = "kernel"
-
-/** The rows of the first of [sqls] that runs and has rows (a missing module or table is a [QueryException]); none, empty. */
-private suspend fun firstNonEmpty(q: suspend (String) -> QueryRows, sqls: List<String>): List<List<Any?>> {
-    for (sql in sqls) {
-        val found = rows(q, sql)
-        if (found.isNotEmpty()) return found
-    }
-    return emptyList()
-}
-
-private suspend fun rows(q: suspend (String) -> QueryRows, sql: String): List<List<Any?>> = try {
-    q(sql).rows
-} catch (_: QueryException) {
-    emptyList()
-}

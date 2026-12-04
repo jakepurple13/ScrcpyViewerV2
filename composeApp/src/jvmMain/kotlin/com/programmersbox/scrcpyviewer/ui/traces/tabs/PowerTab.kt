@@ -20,7 +20,9 @@ import com.programmersbox.scrcpyviewer.ui.traces.FactsLoad
 import com.programmersbox.scrcpyviewer.ui.traces.FactsSwitch
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.common.DataTable
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.common.LineChart
+import com.programmersbox.scrcpyviewer.ui.traces.tabs.common.Note
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.common.TableColumn
+import com.programmersbox.scrcpyviewer.ui.traces.tabs.common.Title
 
 /** What the no-data card names when the trace has no power data at all. */
 const val PowerMissing = "Power data"
@@ -135,14 +137,4 @@ private fun PowerPage(facts: PowerFacts, pageHeight: Dp, onJump: (Long) -> Unit)
             )
         }
     }
-}
-
-@Composable
-private fun Title(text: String, modifier: Modifier) {
-    Text(text, modifier, style = MaterialTheme.typography.titleMedium)
-}
-
-@Composable
-private fun Note(text: String, modifier: Modifier) {
-    Text(text, modifier, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
