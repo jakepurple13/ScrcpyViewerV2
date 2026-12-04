@@ -1,5 +1,7 @@
 package com.programmersbox.scrcpyviewer.ui.devices
 
+import com.programmersbox.scrcpyviewer.ui.theme.TextButton
+import androidx.compose.material.icons.filled.SystemUpdateAlt
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -230,6 +232,16 @@ private fun Installed(
                     "Needs the phone & tablet edition. Install it from the mirror window's Network tab."
                 else "Ready. Start it from the mirror window's Network tab.",
             )
+        }
+        // Same version: a new Scrcpy Vwr build can still carry a changed companion, so it can be pushed again.
+        Unfolding(info.status == CompanionStatus.Current, motion) {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                TextButton(onClick = { onInstall(info.edition ?: info.detected) }) {
+                    Icon(Icons.Filled.SystemUpdateAlt, contentDescription = null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Reinstall companion app")
+                }
+            }
         }
     }
 }

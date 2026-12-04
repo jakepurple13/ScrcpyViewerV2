@@ -416,6 +416,7 @@ internal fun DevicesContent(
                         },
                         // Info is read per adb link: compare it with the selected serial, not the phone key.
                         infoSerialOf = { it.state.selectedSerial },
+                        infoHeader = { CompanionStrip(companion, companionActions.onInstall, motion) },
                     ) { page, tabModifier ->
                         val shown = page.state
                         ViewSwitch(shown.advanced, tabModifier) { advanced, motion ->

@@ -262,6 +262,8 @@ fun <T> DetailPane(
     empty: @Composable (Modifier) -> Unit,
     /** The adb serial [info] describes for a page; differs from [serialOf] when that keys a phone rather than a link. */
     infoSerialOf: (T) -> String? = serialOf,
+    /** Shown on the Info tab under the device's name (the companion line). */
+    infoHeader: @Composable () -> Unit = {},
     options: @Composable (page: T, modifier: Modifier) -> Unit,
 ) {
     val density = LocalDensity.current
@@ -305,6 +307,7 @@ fun <T> DetailPane(
                         deviceInfo, onInfoRetry,
                         Modifier.padding(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 14.dp),
                         reduceMotion = reduceMotion,
+                        header = infoHeader,
                     )
                 }
             }
