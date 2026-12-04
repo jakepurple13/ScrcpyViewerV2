@@ -20,6 +20,7 @@ fun codeLinkLines(state: CodeLinkState, now: Long, remoteOn: Boolean): CodeLinkL
                 if (state.adbReady) null
                 else "Remote debugging is off on this device. The computer can link now, but it can't connect " +
                     "until this device has been plugged into a computer and set up once.",
+                "After you allow the computer, Android asks \"Allow debugging?\". Tap Allow there too.",
             ),
         )
     }
@@ -27,7 +28,10 @@ fun codeLinkLines(state: CodeLinkState, now: Long, remoteOn: Boolean): CodeLinkL
         "Allow ${state.computer} to connect?", null, listOf("Check that ${state.computer} shows ${state.matchCode}."),
     )
     is CodeLinkState.Linked -> CodeLinkLines(
-        "Linked to ${state.computer}", null, listOf("${state.computer} can now reach this device from anywhere."),
+        "Linked to ${state.computer}", null, listOf(
+            "${state.computer} can now reach this device from anywhere.",
+            "Android will ask \"Allow debugging?\": tap Allow.",
+        ),
     )
     is CodeLinkState.Unavailable -> CodeLinkLines("Remote access", null, listOf(state.message))
 }
