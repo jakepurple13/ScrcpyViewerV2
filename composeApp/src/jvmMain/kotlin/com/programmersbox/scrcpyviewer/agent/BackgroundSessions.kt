@@ -101,18 +101,18 @@ class BackgroundSession(
     }
 
     /**
-     * Back from its window: [granted] (the tools holding a grant there) and the window's last actions and recording
-     * carry on here.
+     * Back from its window: [granted] (the tools holding a grant there) are this session's agents, and the window's
+     * last actions and recording replace what was here, so an agent taken back in the window stays gone.
      */
     internal fun resume(granted: List<String>) {
         val there = handedTo?.agentActivity?.value
         handedTo = null
         _activity.update { act ->
-            act.copy(
-                agents = act.agents + granted.filterNot { it in act.agents },
-                lastAction = act.lastAction + (there?.lastAction ?: emptyMap()),
-                recording = if (there != null) there.recording else act.recording,
-            )
+            if (there == null) {
+                act.copy(agents = granted)
+            } else {
+                act.copy(agents = granted, lastAction = there.lastAction, recording = there.recording)
+            }
         }
     }
 

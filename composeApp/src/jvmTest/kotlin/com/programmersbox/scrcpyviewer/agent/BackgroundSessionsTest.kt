@@ -411,4 +411,37 @@ class BackgroundSessionsTest {
         eventually { "end s claude-code WindowClosed" in events.log }
         assertTrue("s" !in mirrors.open.value)
     }
+
+    @Test
+    fun aQuestionInAShownWindowThatClosesBackIsNoAnswer() = runBlocking<Unit> {
+        openInBackground()
+        grant("claude-code")
+        mirrors.showWindow("s")
+        eventually { "s" !in sessions.sessions.value }
+        val window = openWindow()
+        val codex = scope.async { gate.allowChange("codex", "s", "tap", null, phrase = "tap and type") }
+        eventually { window.confirm != null } // asked in the window
+        closeWindow(window)
+        assertEquals(Gate.Refused(PermissionGate.NO_ANSWER), codex.await())
+        assertTrue(gate.granted("s", "claude-code"))
+    }
+
+    @Test
+    fun anAgentTakenBackInAShownWindowStaysGoneInTheBackground() = runBlocking<Unit> {
+        val session = openInBackground()
+        grant("claude-code")
+        grant("codex")
+        session.noteAgentCall("claude-code", "tap")
+        session.noteAgentCall("codex", "swipe")
+        mirrors.showWindow("s")
+        eventually { "s" !in sessions.sessions.value }
+        val window = openWindow()
+        eventually { "codex" in window.agentLast }
+        gate.takeBack("s", "codex")
+        window.takeBackAgent("codex") // the chip's Take back
+        closeWindow(window)
+        eventually { "s" in sessions.sessions.value }
+        assertEquals(listOf("claude-code"), session.activity.value.agents)
+        assertEquals(mapOf("claude-code" to "tap"), session.activity.value.lastAction)
+    }
 }

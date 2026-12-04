@@ -245,9 +245,12 @@ class PermissionGate(
         }
     }
 
-    /** No answer came: the question timed out, or its window closed (a session moved to a window still runs). */
+    /**
+     * No answer came: the question timed out, or its window closed. While the phone's session still runs (in a window
+     * it moved to, or back in the background) that is no answer, not a session ending.
+     */
     private fun unanswered(c: DeviceWindow, serial: String): Gate.Refused =
-        if (windows.window(serial) === c || c.handedOff) Gate.Refused(NO_ANSWER) else Gate.Refused(closed(serial))
+        if (windows.window(serial) != null || c.handedOff) Gate.Refused(NO_ANSWER) else Gate.Refused(closed(serial))
 
     /**
      * The refusal while [tool] is in its Don't allow minute on [serial], else null. Never asks: clear and save follow

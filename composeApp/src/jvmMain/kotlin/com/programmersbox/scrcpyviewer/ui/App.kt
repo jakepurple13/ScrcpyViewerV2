@@ -421,10 +421,11 @@ fun App(
             if (result == SnackbarResult.ActionPerformed && log != null) openExternally(log.toString())
         }
     }
-    // Recordings that end with no mirror window open for their device (closed window, app-wide view).
+    // Recordings that end with no mirror window open for their device (closed window, app-wide view), and the user's
+    // recording stopped by a window that closed back to a background session.
     LaunchedEffect(mirrorController) {
         mirrorController.recordingResults
-            .filter { it.serial !in mirrorController.open.value }
+            .filter { it.serial !in mirrorController.open.value || it.windowClosed }
             .collect { snackbar.showSnackbar(recordResultMessage(it.result)) }
     }
     // Collected here rather than by their screens: only the shown tab is composed, so a Wi-Fi connect or adb

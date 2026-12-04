@@ -312,6 +312,43 @@ class MirrorControllerTest {
     }
 
     @Test
+    fun `closing a shown window saves the user's recording and keeps the session in the background`() = runBlocking<Unit> {
+        val file = Files.createTempFile("controller-user", ".mp4")
+        controller.open("A", window = false)
+        val session = controller.open.value.getValue("A")
+        withTimeout(RECORDER_START_MILLIS) { session.status.first { it == SessionStatus.Running } }
+        controller.showWindow("A")
+        session.startRecording(file) // the window's record button
+        val event = scope.async { withTimeout(RECORDER_START_MILLIS + 10_000) { controller.recordingResults.first() } }
+        delay(50) // let the collector subscribe
+        controller.closeWindow("A")
+        val e = event.await()
+        assertEquals("A", e.serial)
+        assertEquals(file, e.result.file)
+        assertTrue(e.windowClosed) // the main window shows its save notice
+        assertNull(session.recording.value)
+        assertEquals(setOf("A"), controller.background.value)
+        assertSame(session, controller.open.value.getValue("A"))
+        Files.deleteIfExists(file)
+    }
+
+    @Test
+    fun `closing a shown window leaves an agent's recording running`() = runBlocking<Unit> {
+        val file = Files.createTempFile("controller-agent", ".mp4")
+        controller.open("A", window = false)
+        val session = controller.open.value.getValue("A")
+        withTimeout(RECORDER_START_MILLIS) { session.status.first { it == SessionStatus.Running } }
+        controller.startAgentRecording("A", file)
+        controller.showWindow("A")
+        controller.closeWindow("A")
+        delay(100)
+        assertEquals(file, session.recording.value?.file)
+        assertEquals(setOf("A"), controller.background.value)
+        session.stopRecording()
+        Files.deleteIfExists(file)
+    }
+
+    @Test
     fun `closing a window opened as a window ends its session`() = runBlocking<Unit> {
         controller.open("A")
         controller.closeWindow("A")

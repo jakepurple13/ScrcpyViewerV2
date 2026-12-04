@@ -83,8 +83,8 @@ class MirrorControllerAgentMirror(controller: Lazy<MirrorController>, following:
     override fun recording(serial: String): RecordingInfo? = session(serial)?.recording?.value
 
     override fun startRecording(serial: String, file: Path) {
-        val session = checkNotNull(session(serial)) { "No mirror window is open for $serial" }
-        session.startRecording(file, file.fileName.toString().substringAfterLast('.'))
+        checkNotNull(session(serial)) { "No mirror window is open for $serial" }
+        mirrors.startAgentRecording(serial, file)
     }
 
     override fun stopRecording(serial: String) {

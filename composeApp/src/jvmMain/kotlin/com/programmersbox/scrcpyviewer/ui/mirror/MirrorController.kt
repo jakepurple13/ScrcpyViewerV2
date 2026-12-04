@@ -33,10 +33,15 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import java.nio.file.Path
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** How a recording of [serial]'s session ended. */
-data class RecordingEvent(val serial: String, val result: RecordResult)
+/**
+ * How a recording of [serial]'s session ended. [windowClosed]: the user's recording stopped because the mirror window
+ * showing it closed while its session went back to the background, so no window shows the result.
+ */
+data class RecordingEvent(val serial: String, val result: RecordResult, val windowClosed: Boolean = false)
 
 /** The snackbar text for [result]. */
 fun recordResultMessage(result: RecordResult): String = when (result) {
@@ -92,6 +97,12 @@ class MirrorController(
      * session back there. Cleared when the session ends.
      */
     private val shownFromBackground = HashSet<String>()
+
+    /** The recordings agents started ([startAgentRecording]), until they end: a window closing leaves them running. */
+    private val agentRecordings = ConcurrentHashMap.newKeySet<Path>()
+
+    /** The user's recordings [closeWindow] stopped, until their result is relayed ([RecordingEvent.windowClosed]). */
+    private val stoppedWithWindow = ConcurrentHashMap.newKeySet<Path>()
 
     /** Each background session's [endInBackground] watcher, while it runs. */
     private val backgroundWatchers = HashMap<ScrcpySession, Job>()
@@ -192,7 +203,7 @@ class MirrorController(
      * any other window [close]s with its session.
      */
     fun closeWindow(serial: String) {
-        synchronized(lock) {
+        val backgrounded = synchronized(lock) {
             val session = _open.value[serial]
             if (session != null && serial in shownFromBackground && serial !in _background.value) {
                 shownFromBackground -= serial
@@ -200,10 +211,31 @@ class MirrorController(
                 _background.update { it + serial }
                 // Its watcher may have ended while the window showed (a disconnect shows the scrim there).
                 endInBackground(serial, session)
-                return
+                session
+            } else {
+                null
             }
+        } ?: return close(serial)
+        // The user's own recording was the window's: it stops and saves as a window closing would. An agent's runs on.
+        val file = backgrounded.recording.value?.file ?: return
+        if (file in agentRecordings) return
+        stoppedWithWindow.add(file)
+        backgrounded.stopRecording()
+    }
+
+    /**
+     * Starts an agent's screen recording of [serial]'s session into [file] (format by its extension). A window shown
+     * from the background that closes leaves it running ([closeWindow]). Throws as [ScrcpySession.startRecording].
+     */
+    fun startAgentRecording(serial: String, file: Path) {
+        val session = checkNotNull(_open.value[serial]) { "No session is open for $serial" }
+        agentRecordings.add(file)
+        try {
+            session.startRecording(file, file.fileName.toString().substringAfterLast('.'))
+        } catch (e: Exception) {
+            agentRecordings.remove(file)
+            throw e
         }
-        close(serial)
     }
 
     /** Closes [serial]'s window and session. */
@@ -281,7 +313,12 @@ class MirrorController(
         }
         // Ends when the session's teardown completes its result channel.
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            session.recordingResults.collect { _recordingResults.tryEmit(RecordingEvent(serial, it)) }
+            session.recordingResults.collect { result ->
+                val file = result.file
+                if (file != null) agentRecordings.remove(file)
+                val withWindow = file != null && stoppedWithWindow.remove(file)
+                _recordingResults.tryEmit(RecordingEvent(serial, result, windowClosed = withWindow))
+            }
         }
         if ("no-clipboard-autosync" !in values.entries) {
             // UNDISPATCHED: subscribed before this returns, so no early clipboard message is missed.
