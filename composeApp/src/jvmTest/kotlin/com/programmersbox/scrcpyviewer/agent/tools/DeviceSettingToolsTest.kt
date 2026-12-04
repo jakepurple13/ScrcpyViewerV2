@@ -50,7 +50,7 @@ class DeviceSettingToolsTest {
         val r = client(adb).call("set_device_setting", "name" to "dark_mode", "value" to true).ok().obj
         assertEquals(listOf("cmd uimode night", "cmd uimode night yes$withExit"), adb.commands)
         assertEquals("dark_mode", r["name"]!!.jsonPrimitive.content)
-        assertEquals("no", r["previous"]!!.jsonPrimitive.content)
+        assertEquals("false", r["previous"]!!.jsonPrimitive.content)
         assertEquals("true", r["now"]!!.jsonPrimitive.content)
     }
 
@@ -60,6 +60,51 @@ class DeviceSettingToolsTest {
         val r = client(adb).call("set_device_setting", "name" to "dark_mode", "value" to "false").ok().obj
         assertEquals("cmd uimode night no$withExit", adb.commands.last())
         assertEquals("auto", r["previous"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun darkModeAutoIsAccepted(): Unit = runBlocking {
+        val adb = FakeAgentAdb("cmd uimode night auto" to done, "cmd uimode night" to "Night mode: yes\n")
+        val r = client(adb).call("set_device_setting", "name" to "dark_mode", "value" to "auto").ok().obj
+        assertEquals("cmd uimode night auto$withExit", adb.commands.last())
+        assertEquals("true", r["previous"]!!.jsonPrimitive.content)
+        assertEquals("auto", r["now"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun darkModePreviousCanBePassedBack(): Unit = runBlocking {
+        for ((phone, word) in listOf("yes" to "true", "no" to "false", "auto" to "auto")) {
+            val adb = FakeAgentAdb("cmd uimode night " to done, "cmd uimode night" to "Night mode: $phone\n")
+            val c = client(adb)
+            val prev = c.call("set_device_setting", "name" to "dark_mode", "value" to "auto").ok().obj["previous"]!!.jsonPrimitive.content
+            assertEquals(word, prev)
+            c.call("set_device_setting", "name" to "dark_mode", "value" to prev).ok()
+            assertEquals("cmd uimode night $phone$withExit", adb.commands.last())
+            harness?.close()
+        }
+    }
+
+    @Test
+    fun errorTextIsNotAPreviousValue(): Unit = runBlocking {
+        val adb = FakeAgentAdb(
+            "settings get system font_scale" to "Error: no such key\n", "settings put system" to done,
+            "settings get global" to "Exception occurred\n", "(settings put global" to done,
+        )
+        val c = client(adb)
+        assertTrue("previous" !in c.call("set_device_setting", "name" to "font_scale", "value" to 1.3).ok().obj)
+        assertTrue("previous" !in c.call("set_device_setting", "name" to "animation_scale", "value" to 1).ok().obj)
+    }
+
+    @Test
+    fun aFailingFirstAnimationPutSurfaces(): Unit = runBlocking {
+        val adb = FakeAgentAdb("settings get global" to "1.0\n", "(settings put global" to "Error: denied\n__svwr_exit=1\n")
+        val e = client(adb).call("set_device_setting", "name" to "animation_scale", "value" to 0).error()
+        assertTrue("Error: denied" in e, e)
+        assertEquals(
+            "(settings put global window_animation_scale 0 && settings put global transition_animation_scale 0 && " +
+                "settings put global animator_duration_scale 0)$withExit",
+            adb.commands.last(),
+        )
     }
 
     @Test
@@ -85,12 +130,12 @@ class DeviceSettingToolsTest {
             "settings get global window_animation_scale" to "1.0\n",
             "settings get global transition_animation_scale" to "1.0\n",
             "settings get global animator_duration_scale" to "1.0\n",
-            "settings put global" to done,
+            "(settings put global" to done,
         )
         val r = client(adb).call("set_device_setting", "name" to "animation_scale", "value" to 0).ok().obj
         assertEquals(
-            "settings put global window_animation_scale 0; settings put global transition_animation_scale 0; " +
-                "settings put global animator_duration_scale 0$withExit",
+            "(settings put global window_animation_scale 0 && settings put global transition_animation_scale 0 && " +
+                "settings put global animator_duration_scale 0)$withExit",
             adb.commands.last(),
         )
         assertEquals(3, adb.commands.count { it.startsWith("settings get global") })
@@ -100,11 +145,11 @@ class DeviceSettingToolsTest {
 
     @Test
     fun animationScaleAcceptsTheListedValuesOnly(): Unit = runBlocking {
-        val adb = FakeAgentAdb("settings get" to "1.0\n", "settings put global" to done)
+        val adb = FakeAgentAdb("settings get" to "1.0\n", "(settings put global" to done)
         val c = client(adb)
         for (v in listOf("0.5", "1.5", "5", "10", "1.0")) c.call("set_device_setting", "name" to "animation_scale", "value" to v).ok()
         c.call("set_device_setting", "name" to "animation_scale", "value" to "3").error()
-        assertTrue(adb.commands.last().startsWith("settings put global window_animation_scale 1;"), adb.commands.last())
+        assertTrue(adb.commands.last().startsWith("(settings put global window_animation_scale 1 &&"), adb.commands.last())
     }
 
     @Test
@@ -150,7 +195,7 @@ class DeviceSettingToolsTest {
             "font_scale" to "50", "font_scale" to "0.5", "font_scale" to "2.1", "font_scale" to "abc", "font_scale" to "NaN",
             "animation_scale" to "-1", "animation_scale" to "2.5", "animation_scale" to "1; reboot",
             "locale" to "en; reboot", "locale" to "e", "locale" to "en-", "locale" to "",
-            "dark_mode" to "maybe", "stay_awake" to "1", "show_taps" to "yes",
+            "dark_mode" to "maybe", "dark_mode" to "yes", "stay_awake" to "1", "show_taps" to "yes",
         )
         for ((name, value) in bad) {
             val e = c.call("set_device_setting", "name" to name, "value" to value).error()

@@ -30,9 +30,12 @@ internal fun AgentToolsImpl.deviceSettingTools(reg: AgentToolsImpl.Registrar) {
     reg.tool(
         "set_device_setting",
         "Changes one phone setting and answers its previous and new value. Names: ${SETTING_NAMES.joinToString()}. " +
-            "dark_mode, stay_awake and show_taps take true or false; font_scale takes $FONT_MIN to $FONT_MAX; " +
-            "animation_scale takes ${ANIMATION_SCALES.joinToString()}; locale (a language tag like fr-CA) can't be " +
-            "changed from here and is refused.",
+            "dark_mode takes true, false or auto; stay_awake and show_taps take true or false; font_scale takes " +
+            "$FONT_MIN to $FONT_MAX; animation_scale takes ${ANIMATION_SCALES.joinToString()}; locale (a language tag " +
+            "like fr-CA) can't be changed from here and is refused. previous is the old value in the same words, to " +
+            "pass back to undo, with limits: stay_awake's previous is true or false (the phone keeps a setting per power " +
+            "source, which isn't restored exactly); animation_scale's previous may name three differing values; a " +
+            "value outside the lists above can't be passed back.",
         schema(
             AgentToolsImpl.SERIAL to serialProp,
             "name" to str("The setting to change.", SETTING_NAMES),
@@ -54,20 +57,24 @@ internal fun AgentToolsImpl.deviceSettingTools(reg: AgentToolsImpl.Registrar) {
                 ?: throw BadArgs("value for animation_scale is one of ${ANIMATION_SCALES.joinToString()}.")
             "locale" -> raw.takeIf { LOCALE.matches(it) }
                 ?: throw BadArgs("value for locale is a language tag like en or fr-CA.")
-            else -> when (raw.lowercase()) {
-                "true" -> "true"
-                "false" -> "false"
-                else -> throw BadArgs("value for $name is true or false.")
-            }
+            "dark_mode" -> raw.lowercase().takeIf { it in listOf("true", "false", "auto") }
+                ?: throw BadArgs("value for dark_mode is true, false or auto.")
+            else -> raw.lowercase().takeIf { it == "true" || it == "false" }
+                ?: throw BadArgs("value for $name is true or false.")
         }
         if (name == "locale") return@tool Reply.Error(LOCALE_NEEDS_SETTINGS, "language needs Settings")
         change(AgentSwitch.DeviceSettings, "change $name to $value")?.let { return@tool it }
         val serial = phoneSerial()
         val previous = when (name) {
-            "dark_mode" -> phone.adb.shell(serial, "cmd uimode night").substringAfter(':', "").trim().takeIf { it.isNotEmpty() }
-            "font_scale" -> unset(phone.adb.shell(serial, "settings get system font_scale"))
+            "dark_mode" -> when (phone.adb.shell(serial, "cmd uimode night").substringAfter(':', "").trim()) {
+                "yes" -> "true"
+                "no" -> "false"
+                "auto" -> "auto"
+                else -> null
+            }
+            "font_scale" -> number(phone.adb.shell(serial, "settings get system font_scale"))
             "animation_scale" -> {
-                val values = ANIMATION_KEYS.map { unset(phone.adb.shell(serial, "settings get global $it")) }
+                val values = ANIMATION_KEYS.map { number(phone.adb.shell(serial, "settings get global $it")) }
                 if (values.distinct().size == 1) values.first() else ANIMATION_KEYS.zip(values).joinToString { (k, v) -> "${k.substringBefore('_')} $v" }
             }
             "stay_awake" -> unset(phone.adb.shell(serial, "settings get global stay_on_while_plugged_in"))
@@ -75,9 +82,9 @@ internal fun AgentToolsImpl.deviceSettingTools(reg: AgentToolsImpl.Registrar) {
             else -> unset(phone.adb.shell(serial, "settings get system show_touches"))?.let { (it == "1").toString() }
         }
         val command = when (name) {
-            "dark_mode" -> "cmd uimode night ${if (value == "true") "yes" else "no"}"
+            "dark_mode" -> "cmd uimode night ${mapOf("true" to "yes", "false" to "no", "auto" to "auto").getValue(value)}"
             "font_scale" -> "settings put system font_scale $value"
-            "animation_scale" -> ANIMATION_KEYS.joinToString("; ") { "settings put global $it $value" }
+            "animation_scale" -> ANIMATION_KEYS.joinToString(" && ", "(", ")") { "settings put global $it $value" }
             "stay_awake" -> "svc power stayon $value"
             else -> "settings put system show_touches ${if (value == "true") 1 else 0}"
         }
@@ -106,3 +113,6 @@ private suspend fun AgentToolsImpl.runWithExit(serial: String, cmd: String): Pai
     if (at < 0) return raw to null
     return raw.substring(0, at) to raw.substring(at + EXIT.length).trim().toIntOrNull()
 }
+
+/** A `settings get` answer that is a number; error text and "null" count as not set. */
+private fun number(out: String): String? = unset(out)?.takeIf { it.toDoubleOrNull() != null }
