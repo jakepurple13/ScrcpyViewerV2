@@ -51,6 +51,7 @@ import com.programmersbox.scrcpyviewer.traces.TraceLibrary
 import com.programmersbox.scrcpyviewer.traces.TraceWindows
 import com.programmersbox.scrcpyviewer.traces.TracesDir
 import com.programmersbox.scrcpyviewer.traces.record.TraceRecordJobs
+import com.programmersbox.scrcpyviewer.apps.AppIconCacheDir
 import com.programmersbox.scrcpyviewer.apps.DeviceApps
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceTool
 import com.programmersbox.scrcpyviewer.capture.CertAuthority
@@ -142,36 +143,36 @@ class StorageModule {
     fun appScope(): AppScope = AppScope()
 
     @Singleton
-    fun appSettings(dataDir: DataDir): AppSettings = AppSettings(dataDir.path.resolve("settings.json"))
+    fun appSettings(@Provided dataDir: DataDir): AppSettings = AppSettings(dataDir.path.resolve("settings.json"))
 
     /** One wrap switch for the whole app, so every window's logcat views share and save it. */
     @Singleton
     fun logcatWrap(settings: AppSettings): LogcatWrap = SettingsLogcatWrap(settings)
 
     @Singleton
-    fun presetStore(dataDir: DataDir, scope: AppScope, telemetry: Telemetry): PresetStore =
+    fun presetStore(@Provided dataDir: DataDir, scope: AppScope, telemetry: Telemetry): PresetStore =
         PresetStore(dataDir.path.resolve("presets.json"), scope, telemetry)
 
     @Singleton
-    fun actionStore(dataDir: DataDir): ActionStore = ActionStore(dataDir.path.resolve("actions.json"))
+    fun actionStore(@Provided dataDir: DataDir): ActionStore = ActionStore(dataDir.path.resolve("actions.json"))
 
     @Singleton
-    fun linkStore(dataDir: DataDir): LinkStore = LinkStore(dataDir.path.resolve("links.json"))
+    fun linkStore(@Provided dataDir: DataDir): LinkStore = LinkStore(dataDir.path.resolve("links.json"))
 
     /** Watches `actions-inbox` for action files AI tools drop in; `main()` starts it. */
     @Singleton
-    fun actionInbox(dataDir: DataDir, store: ActionStore): ActionInbox =
+    fun actionInbox(@Provided dataDir: DataDir, store: ActionStore): ActionInbox =
         ActionInbox(dataDir.path.resolve("actions-inbox"), store)
 
     @Singleton
-    fun aiSkillInstaller(dataDir: DataDir): AiSkillInstaller = AiSkillInstaller(
+    fun aiSkillInstaller(@Provided dataDir: DataDir): AiSkillInstaller = AiSkillInstaller(
         Path.of(System.getProperty("user.home")),
         dataDir.path.resolve("actions-inbox"),
         dataDir.path.resolve("actions.json"),
     )
 
     @Singleton
-    fun deviceOptions(dataDir: DataDir, presets: PresetStore, scope: AppScope): DeviceOptionsStore =
+    fun deviceOptions(@Provided dataDir: DataDir, presets: PresetStore, scope: AppScope): DeviceOptionsStore =
         DeviceOptionsStore(dataDir.path.resolve("devices.json"), presets, scope)
 
     /** Where taken bug reports are saved. */
@@ -197,16 +198,20 @@ class StorageModule {
         openReports = { windows.open.value.map { it.zip } },
     )
 
+    /** Where the Apps tab caches app icons. */
+    @Singleton
+    fun appIconCacheDir(@Provided dataDir: DataDir): AppIconCacheDir = AppIconCacheDir(dataDir.path.resolve("app-icons"))
+
     /** Where opened reports keep their extracted main text. */
     @Singleton
-    fun bugReportCacheDir(dataDir: DataDir): BugReportCacheDir = BugReportCacheDir(dataDir.path.resolve("bugreports-cache"))
+    fun bugReportCacheDir(@Provided dataDir: DataDir): BugReportCacheDir = BugReportCacheDir(dataDir.path.resolve("bugreports-cache"))
 
     /** The capture CA (network capture); its key never leaves `capture/` in the data dir. */
     @Singleton
-    fun certAuthority(dataDir: DataDir): CertAuthority = CertAuthority(dataDir.path.resolve(CertAuthority.DIR_NAME))
+    fun certAuthority(@Provided dataDir: DataDir): CertAuthority = CertAuthority(dataDir.path.resolve(CertAuthority.DIR_NAME))
 
     @Singleton
-    fun bundledTools(dataDir: DataDir): BundledTools = BundledTools(dataDir = dataDir.path)
+    fun bundledTools(@Provided dataDir: DataDir): BundledTools = BundledTools(dataDir = dataDir.path)
 
     /**
      * Perfetto's trace processor, downloaded (after asking) on first use. App-wide: one download at a time, and every
@@ -214,7 +219,7 @@ class StorageModule {
      * Also bound as [TraceTool], which Settings and the report windows ask for.
      */
     @Singleton(binds = [TraceTool::class])
-    fun traceProcessorTool(dataDir: DataDir): TraceProcessorTool = TraceProcessorTool(
+    fun traceProcessorTool(@Provided dataDir: DataDir): TraceProcessorTool = TraceProcessorTool(
         client = HttpClient(CIO) {
             install(HttpTimeout) {
                 connectTimeoutMillis = 15_000
@@ -234,7 +239,7 @@ class StorageModule {
 
     /** [Telemetry.Noop] in a build without a key: no files under `telemetry/` and no HTTP client. `main()` starts it. */
     @Singleton
-    fun telemetry(config: TelemetryConfig, dataDir: DataDir, settings: AppSettings, scope: AppScope): Telemetry =
+    fun telemetry(@Provided config: TelemetryConfig, @Provided dataDir: DataDir, settings: AppSettings, scope: AppScope): Telemetry =
         if (config.enabled) PostHogTelemetry(config, dataDir.path, settings, scope) else Telemetry.Noop
 }
 
@@ -270,7 +275,7 @@ class AdbModule {
         tracker: DeviceTracker,
         settings: AppSettings,
         mirrors: MirrorRequests,
-        dataDir: DataDir,
+        @Provided dataDir: DataDir,
         scope: AppScope,
         telemetry: Telemetry,
     ): EmulatorLauncher = EmulatorLauncher(
@@ -427,7 +432,7 @@ class UpdateModule {
     @Singleton
     fun updateManager(
         backend: UpdateBackend,
-        dataDir: DataDir,
+        @Provided dataDir: DataDir,
         scope: AppScope,
         settings: AppSettings,
         tools: BundledTools,
@@ -568,7 +573,7 @@ class AgentModule {
         bugReports: BugReportJobs,
         saveDir: BugReportSaveDir,
         actions: ActionStore,
-        dataDir: DataDir,
+        @Provided dataDir: DataDir,
         logcat: LogcatBufferRegistry,
         databaseRoots: DatabaseRootRegistry,
         mirrors: Lazy<MirrorController>,

@@ -85,6 +85,9 @@ object IconRender {
     }
 }
 
+/** Where [AppIconLoader]s cache icons: `app-icons` under the data dir. */
+class AppIconCacheDir(val path: Path)
+
 /**
  * Loads app icons from [serial]: finds the APK with `pm path`, reads the icon out of it with the device's `unzip`
  * (Android 9+) and caches the PNG in [cacheDir] by package and version code. An app without a bitmap icon is

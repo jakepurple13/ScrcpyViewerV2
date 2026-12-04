@@ -159,3 +159,5 @@ core:agent-api file:com/programmersbox/scrcpyviewer/actions/AiTool.kt
 core:agent-api file:com/programmersbox/scrcpyviewer/ui/mirror/network/AgentAnswer.kt
 feature:database file:com/programmersbox/scrcpyviewer/agent/tools/DatabaseRootRegistry.kt
 feature:logcat file:com/programmersbox/scrcpyviewer/agent/tools/LogcatBufferRegistry.kt
+core:testing file:com/programmersbox/scrcpyviewer/telemetry/FakeTelemetry.kt
+core:testing file:com/programmersbox/scrcpyviewer/telemetry/TestOwnException.kt

@@ -3,7 +3,6 @@ import dev.nucleusframework.desktop.application.dsl.ReleaseType
 import dev.nucleusframework.desktop.application.dsl.TargetFormat
 import java.net.URI
 import java.security.MessageDigest
-import java.util.Properties
 import java.util.zip.ZipFile
 
 plugins {
@@ -17,72 +16,12 @@ plugins {
     alias(libs.plugins.wire)
 }
 
-// Single source of truth: feeds packageVersion and the generated APP_VERSION constant shown in the window title.
-// Lives in the root gradle.properties, shared with :companion. Local update tests only: -PappVersion=1.6.1 builds a
-// "newer" package.
+// Feeds packageVersion. Lives in the root gradle.properties, shared with :core:common (APP_VERSION) and :companion.
+// Local update tests only: -PappVersion=1.6.1 builds a "newer" package.
 val appVersion = findProperty("appVersion") as String? ?: error("appVersion missing from gradle.properties")
 
-// The capture companion's identity. The versionCode formula repeats companionVersionCode() in :capture-protocol
-// (and companion/build.gradle.kts); CompanionInstallerTest asserts they agree.
-val companionPackage = "com.programmersbox.scrcpyviewer.capture"
-val companionVersionCode = appVersion.split('.').map { it.toInt() }.let { (major, minor, patch) ->
-    major * 1_000_000 + minor * 1_000 + patch
-}
-
-// The scrcpy-server release the app bundles (downloadBundledTools); Settings › Help › About shows it.
-val scrcpyServerVersion = "5.0"
-
-// The versions Settings › Help › About shows, from this build. org.bytedeco:ffmpeg is "<FFmpeg>-<JavaCPP>".
-val buildInfo = mapOf(
-    "SCRCPY_SERVER_VERSION" to scrcpyServerVersion,
-    "FFMPEG_VERSION" to libs.versions.ffmpeg.get().substringBefore('-'),
-    "JAVACPP_VERSION" to libs.versions.javacpp.get(),
-    "COMPOSE_VERSION" to libs.versions.compose.multiplatform.get(),
-    "COMPANION_VERSION_CODE" to companionVersionCode.toString(),
-    "COMPANION_PACKAGE" to companionPackage,
-)
-
-// PostHog telemetry config: Gradle properties first (CI passes -Pposthog.*), then the VCS-ignored local.properties.
-// A build without a key has telemetry off. The key is a write-only project key, still never logged.
-val localProps = Properties().apply {
-    rootProject.file("local.properties").takeIf { it.isFile }?.inputStream()?.use { load(it) }
-}
-fun telemetryProp(name: String): String =
-    (providers.gradleProperty(name).orNull ?: localProps.getProperty(name))?.trim().orEmpty()
-val posthogKey = telemetryProp("posthog.key")
-val posthogHost = telemetryProp("posthog.host").ifEmpty { if (posthogKey.isNotEmpty()) "https://us.i.posthog.com" else "" }
-val telemetryChannel = if (telemetryProp("posthog.channel") == "release") "release" else "dev"
-
-val generateAppVersion = tasks.register("generateAppVersion") {
-    val version = appVersion
-    val info = buildInfo + mapOf(
-        "POSTHOG_KEY" to posthogKey,
-        "POSTHOG_HOST" to posthogHost,
-        "TELEMETRY_CHANNEL" to telemetryChannel,
-    )
-    val outDir = layout.buildDirectory.dir("generated/appVersion/kotlin")
-    inputs.property("version", version)
-    inputs.property("buildInfo", info)
-    outputs.dir(outDir)
-    doLast {
-        val dir = outDir.get().dir("com/programmersbox/scrcpyviewer").asFile
-        dir.mkdirs()
-        dir.resolve("AppVersion.kt").writeText(
-            """
-            package com.programmersbox.scrcpyviewer
-
-            internal const val APP_VERSION = "$version"
-
-            """.trimIndent()
-        )
-        val constants = info.entries.joinToString("\n") { (name, value) -> "    const val $name = \"$value\"" }
-        dir.resolve("BuildInfo.kt").writeText(
-            "package com.programmersbox.scrcpyviewer\n\n" +
-                "/** Versions of what this build bundles, from composeApp/build.gradle.kts and libs.versions.toml. */\n" +
-                "internal object BuildInfo {\n$constants\n}\n"
-        )
-    }
-}
+// The scrcpy-server release the app bundles (downloadBundledTools); :core:common's BuildInfo shows it in About.
+val scrcpyServerVersion = findProperty("scrcpyServerVersion") as String? ?: error("scrcpyServerVersion missing from gradle.properties")
 
 // Settings › Help › Open-source licenses reads aboutlibraries.json from the classpath. It is generated on every build
 // (never committed) from the jvm runtime dependencies plus composeApp/config/libraries (the bundled tools), into a
@@ -137,7 +76,6 @@ kotlin {
             implementation(libs.wire.runtime)
         }
         jvmMain {
-            kotlin.srcDir(generateAppVersion)
             resources.srcDir(files(licensesResourceDir).builtBy(exportLicenses))
         }
         jvmMain.dependencies {
@@ -151,6 +89,7 @@ kotlin {
             implementation(libs.qrose)
             implementation(libs.bouncycastle.bcpkix)
             implementation(project(":capture-protocol"))
+            implementation(project(":core:common"))
             implementation(libs.nucleus.updater)
             implementation(libs.nucleus.application)
             implementation(libs.nucleus.share)

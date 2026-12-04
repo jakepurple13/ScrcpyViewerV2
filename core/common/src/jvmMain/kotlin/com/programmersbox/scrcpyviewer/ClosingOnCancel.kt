@@ -13,7 +13,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * never returns from them; closing the socket does. A launched coroutine that closes it may not get a thread before
  * the cancel (it is then never run), so the close is registered up front and needs no thread of its own.
  */
-internal suspend fun <T> closingOnCancel(onCancel: () -> Unit, block: suspend () -> T): T = coroutineScope {
+suspend fun <T> closingOnCancel(onCancel: () -> Unit, block: suspend () -> T): T = coroutineScope {
     val finished = AtomicBoolean(false)
     val guard = launch(start = CoroutineStart.UNDISPATCHED) {
         suspendCancellableCoroutine<Nothing> { cont -> cont.invokeOnCancellation { if (!finished.get()) onCancel() } }

@@ -20,13 +20,13 @@ import com.programmersbox.scrcpyviewer.actions.RunOnceAction
 import com.programmersbox.scrcpyviewer.actions.ToggleAction
 import com.programmersbox.scrcpyviewer.adb.AdbClient
 import com.programmersbox.scrcpyviewer.apps.AppFilter
+import com.programmersbox.scrcpyviewer.apps.AppIconCacheDir
 import com.programmersbox.scrcpyviewer.apps.AppIconLoader
 import com.programmersbox.scrcpyviewer.apps.DeviceApp
 import com.programmersbox.scrcpyviewer.apps.DeviceApps
 import com.programmersbox.scrcpyviewer.database.DeviceDatabases
 import com.programmersbox.scrcpyviewer.database.RootProbe
 import com.programmersbox.scrcpyviewer.database.RootState
-import com.programmersbox.scrcpyviewer.di.DataDir
 import com.programmersbox.scrcpyviewer.tools.BundledTools
 import com.programmersbox.scrcpyviewer.adb.ShellRunner
 import com.programmersbox.scrcpyviewer.adb.ShellTimeoutException
@@ -820,7 +820,7 @@ fun rememberQuickActions(
     history: ShellHistory = koinInject(),
     settings: AppSettings = koinInject(),
     tools: BundledTools = koinInject(),
-    dataDir: DataDir = koinInject(),
+    iconCacheDir: AppIconCacheDir = koinInject(),
     linkStore: LinkStore = koinInject(),
     telemetry: Telemetry = koinInject(),
     // Not the CA itself: building it (an RSA key, or reading ca.p12) waits until a capture starts, off the UI thread.
@@ -844,7 +844,7 @@ fun rememberQuickActions(
         val runner = adb?.let { ShellRunner(it, serial) }
         val apps = AppExplorer(
             device = adb?.let { DeviceApps(it, serial, { tools.serverJarOrNull }, tools.serverVersion) },
-            iconLoader = adb?.let { AppIconLoader(it, serial, dataDir.path.resolve("app-icons")) },
+            iconLoader = adb?.let { AppIconLoader(it, serial, iconCacheDir.path) },
             scope = scope,
             notify = { currentNotify(it) },
             chooseFolder = { currentChooseFolder(it) },

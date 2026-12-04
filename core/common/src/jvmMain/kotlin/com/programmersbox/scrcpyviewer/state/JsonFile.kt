@@ -21,7 +21,7 @@ import java.nio.file.attribute.PosixFilePermissions
  * caller); the next successful write clears it. With [ownerOnly], the file (and its temp file) is `rw-------` on
  * POSIX: written that way, and tightened on [load] when it is looser. Windows keeps its default (user-only) ACL.
  */
-internal class JsonFile<T>(
+class JsonFile<T>(
     private val file: Path,
     private val serializer: KSerializer<T>,
     private val ownerOnly: Boolean = false,

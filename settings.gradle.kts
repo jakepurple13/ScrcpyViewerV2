@@ -22,4 +22,5 @@ dependencyResolutionManagement {
 rootProject.name = "ScrcpyViewer"
 include(":composeApp")
 include(":core:testing")
+include(":core:common")
 include(":companion", ":capture-protocol")
