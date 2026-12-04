@@ -1431,6 +1431,40 @@ class NarrowWidthsTest {
         }
     }
 
+    // Settings › Remote access: a custom relay saved, so the URL field and Use this relay show.
+
+    @Test
+    fun `Settings - Remote access relay at every window width`() {
+        val state = SettingsUiState(
+            settings = Settings(remoteRelay = com.programmersbox.scrcpyviewer.remote.RelayConfig.Custom(listOf("https://relay.example.com"))),
+        )
+        for (window in windows) onEdt {
+            val content = window - RAIL
+            val info = object : WindowInfo {
+                override val isWindowFocused = true
+                override val containerSize get() = IntSize(window, 1200)
+            }
+            val d = SceneDriver(ImageComposeScene(1280, 1200, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                        Surface {
+                            Box(Modifier.width(content.dp).height(1200.dp)) {
+                                SettingsContent(state, UpdateUiState(), SettingsNav(selected = SettingsCategoryId.RemoteAccess), SettingsActions())
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                check(d, RELAY_USE, content, "Remote access at $window")
+                d.assertPrimary(RELAY_CUSTOM, content, "Remote access at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
     // The nav rail.
 
     private fun railTexts(window: Int): List<String> {

@@ -376,6 +376,21 @@ class SettingsNarrowTest {
     }
 
     @Test
+    fun `the relay's URL field and Use this relay fit at every width, stacked at 360`() {
+        val custom = Settings(remoteRelay = com.programmersbox.scrcpyviewer.remote.RelayConfig.Custom(listOf("https://relay.example.com")))
+        for (w in listOf(360, 520, 700, 1000)) {
+            scene(w, selected = SettingsCategoryId.RemoteAccess, settings = custom, reduceMotion = true) {
+                assertTrue(text("Relay").isNotEmpty(), "Relay shown at $w")
+                val button = assertNotNull(nodes().lastOrNull { SemanticsActions.OnClick in it.config && it.has(RELAY_USE) && it.shown() }, "Use this relay inside $w")
+                assertTrue(button.size.width >= 40, "no squeezed button at $w")
+                val field = assertNotNull(fields().firstOrNull { it.rect().top > text("Relay").first().rect().top }, "the URL field at $w")
+                assertTrue(field.shown(), "the field inside $w")
+                if (w == 360) assertTrue(button.rect().top > field.rect().top + 20f, "stacked at 360")
+            }
+        }
+    }
+
+    @Test
     fun `launch and quit tiles share one row at 1000`() = scene(1000) {
         val tiles = tiles()
         assertEquals(1, tiles.map { it.top }.distinct().size, "one top: $tiles")

@@ -81,6 +81,11 @@ class SettingsScreenshotTest {
     @Test fun `settings mirroring dark`() = category(SettingsCategoryId.Mirroring, ThemeMode.Dark)
     @Test fun `settings adb light`() = category(SettingsCategoryId.Adb, ThemeMode.Light)
     @Test fun `settings adb dark`() = category(SettingsCategoryId.Adb, ThemeMode.Dark)
+    @Test fun `settings remote access light`() = category(SettingsCategoryId.RemoteAccess, ThemeMode.Light)
+    @Test fun `settings remote access custom dark`() = render(
+        "settings-remoteaccess-custom-dark.png", SettingsNav(selected = SettingsCategoryId.RemoteAccess), ThemeMode.Dark,
+        state.copy(settings = state.settings.copy(remoteRelay = com.programmersbox.scrcpyviewer.remote.RelayConfig.Custom(listOf("https://relay.example.com")))),
+    )
     @Test fun `settings updates light`() = category(SettingsCategoryId.Updates, ThemeMode.Light)
     @Test fun `settings updates dark`() = category(SettingsCategoryId.Updates, ThemeMode.Dark)
     @Test fun `settings help light`() = category(SettingsCategoryId.Help, ThemeMode.Light)

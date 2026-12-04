@@ -7,6 +7,7 @@ import com.programmersbox.scrcpyviewer.ui.settings.SettingsCategoryId.Help
 import com.programmersbox.scrcpyviewer.ui.settings.SettingsCategoryId.Mirroring
 import com.programmersbox.scrcpyviewer.ui.settings.SettingsCategoryId.Network
 import com.programmersbox.scrcpyviewer.ui.settings.SettingsCategoryId.Privacy
+import com.programmersbox.scrcpyviewer.ui.settings.SettingsCategoryId.RemoteAccess
 import com.programmersbox.scrcpyviewer.ui.settings.SettingsCategoryId.Tools
 import com.programmersbox.scrcpyviewer.ui.settings.SettingsCategoryId.Updates
 import kotlin.test.Test
@@ -15,7 +16,7 @@ import kotlin.test.assertEquals
 class SettingsRegistryTest {
     @Test
     fun `categories in spec order`() =
-        assertEquals(listOf(Appearance, Mirroring, Adb, Network, Ai, Tools, Updates, Privacy, Help), settingsCategories.map { it.id })
+        assertEquals(listOf(Appearance, Mirroring, Adb, RemoteAccess, Network, Ai, Tools, Updates, Privacy, Help), settingsCategories.map { it.id })
 
     @Test
     fun `entry ids are unique`() {

@@ -11,6 +11,7 @@ import androidx.compose.material.icons.outlined.CastConnected
 import androidx.compose.material.icons.outlined.NetworkCheck
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PrivacyTip
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.SystemUpdateAlt
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.ui.Modifier
@@ -30,7 +31,7 @@ import com.programmersbox.scrcpyviewer.ui.update.AutoDownloadSwitch
 import com.programmersbox.scrcpyviewer.ui.update.UpdatesContent
 import com.programmersbox.scrcpyviewer.ui.update.autoDownloadToggle
 
-enum class SettingsCategoryId { Appearance, Mirroring, Adb, Network, Ai, Tools, Updates, Privacy, Help }
+enum class SettingsCategoryId { Appearance, Mirroring, Adb, RemoteAccess, Network, Ai, Tools, Updates, Privacy, Help }
 
 /** [Inline] puts the control right of the text; [Block] puts it full-width below. */
 enum class EntryLayout { Inline, Block }
@@ -102,6 +103,12 @@ class SettingsActions(
     val onToolsCancel: () -> Unit = {},
     val onToolsRemove: () -> Unit = {},
     /** Shows the installed trace processor in the file manager. */
+    /** Saves the relay; the bridge rebinds and linked devices get it. Called only after a custom relay's check passed. */
+    val onRemoteRelay: (com.programmersbox.scrcpyviewer.remote.RelayConfig) -> Unit = {},
+    /** Probes a custom relay before it is saved. */
+    val onCheckRelay: suspend (String) -> com.programmersbox.scrcpyviewer.remote.RelayCheckResult = {
+        com.programmersbox.scrcpyviewer.remote.RelayCheckResult.Unreachable("No relay check")
+    },
     val onCompanionDownload: (com.programmersbox.scrcpyviewer.capture.CompanionEdition) -> Unit = {},
     val onToolsReveal: (java.nio.file.Path) -> Unit = {},
     val onSelectCategory: (SettingsCategoryId) -> Unit = {},
@@ -229,6 +236,18 @@ val settingsCategories: List<SettingsCategory> = listOf(
                 content = { b, _ -> AdbPicker(b) },
             ),
         ),
+    ),
+    SettingsCategory(
+        SettingsCategoryId.RemoteAccess, "Remote access", Icons.Outlined.Public,
+        listOf(
+            SettingEntry(
+                RELAY_ENTRY_ID, RELAY_TITLE, RELAY_DESCRIPTION,
+                keywords = listOf("relay", "iroh", "remote", "custom", "public", "server", "https", "reach", "anywhere"),
+                layout = EntryLayout.Block,
+                content = { b, _ -> RelayControl(b) },
+            ),
+        ),
+        header = { RemoteAccessHeader() },
     ),
     SettingsCategory(
         SettingsCategoryId.Network, "Network capture", Icons.Outlined.NetworkCheck,

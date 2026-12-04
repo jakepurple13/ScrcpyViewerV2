@@ -88,7 +88,7 @@ class PrivacySettingsTest {
 
     @Test
     fun privacyCategorySitsBetweenUpdatesAndHelp() =
-        assertEquals(listOf(Appearance, Mirroring, Adb, SettingsCategoryId.Network, Ai, SettingsCategoryId.Tools, Updates, Privacy, Help), settingsCategories.map { it.id })
+        assertEquals(listOf(Appearance, Mirroring, Adb, SettingsCategoryId.RemoteAccess, SettingsCategoryId.Network, Ai, SettingsCategoryId.Tools, Updates, Privacy, Help), settingsCategories.map { it.id })
 
     @Test
     fun usageSwitchPersists() {

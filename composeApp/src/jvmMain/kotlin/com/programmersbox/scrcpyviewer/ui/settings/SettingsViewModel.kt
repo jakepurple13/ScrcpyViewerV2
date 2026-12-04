@@ -26,6 +26,10 @@ import com.programmersbox.scrcpyviewer.actions.SkillTarget
 import com.programmersbox.scrcpyviewer.adb.DeviceTracker
 import com.programmersbox.scrcpyviewer.di.AdbClientFactory
 import com.programmersbox.scrcpyviewer.presets.Preset
+import com.programmersbox.scrcpyviewer.BuildInfo
+import com.programmersbox.scrcpyviewer.remote.RelayCheck
+import com.programmersbox.scrcpyviewer.remote.RelayCheckResult
+import com.programmersbox.scrcpyviewer.remote.RelayConfig
 import com.programmersbox.scrcpyviewer.presets.PresetStore
 import com.programmersbox.scrcpyviewer.state.AppSettings
 import com.programmersbox.scrcpyviewer.state.Settings
@@ -98,6 +102,8 @@ data class SettingsUiState(
     val tools: ToolsUiState = ToolsUiState(),
     /** The companion APK download cards of Settings › Tools. */
     val companion: CompanionUiState = CompanionUiState(),
+    /** Settings › Remote access. */
+    val remote: RemoteSettingsUiState = RemoteSettingsUiState(),
 )
 
 /** Each companion edition's save, and whether this build includes its APK. */
@@ -223,7 +229,12 @@ class SettingsViewModel(
     private val traceTool: TraceTool,
     private val companionSaver: CompanionApkSaver,
     scope: CoroutineScope = defaultViewModelScope(),
+    // Defaults, not injected (see above): the real check and this build's flag.
+    private val relayCheck: RelayCheck = RelayCheck(),
+    debugBuild: Boolean = BuildInfo.DEBUG_BUILD.toBoolean(),
 ) : ViewModel(scope) {
+    private val remote = RemoteSettingsUiState(debugBuild = debugBuild)
+
     private val agentTools = MutableStateFlow(AiTool.entries.map { AgentToolRow(it, AgentConfigStatus.NotAdded) })
     private val agentSnippet = MutableStateFlow("")
     private val agentAddResult = MutableStateFlow<List<AgentAddLine>?>(null)
@@ -251,7 +262,7 @@ class SettingsViewModel(
     val state: StateFlow<SettingsUiState> = combine(
         appSettings.settings, presets.presets, presets.defaultPresetId, bundledVersion, customVersion,
     ) { settings, list, defaultId, bundled, custom ->
-        SettingsUiState(settings, list, defaultId, bundled, if (settings.adbPathOverride != null) custom else null)
+        SettingsUiState(settings, list, defaultId, bundled, if (settings.adbPathOverride != null) custom else null, remote = remote)
     }.combine(adbError) { s, e -> s.copy(adbPathError = e) }
         .combine(appSettings.persistenceError) { s, e -> s.copy(persistenceError = e) }
         .combine(aiRows) { s, rows -> s.copy(aiSkill = rows) }
@@ -261,7 +272,7 @@ class SettingsViewModel(
         .combine(agentState) { s, a -> s.copy(agent = a) }
         .combine(combine(traceTool.state, traceTool.scanned) { t, scanned -> ToolsUiState(t, scanned, traceTool.build) }) { s, t -> s.copy(tools = t) }
         .combine(companionSaves) { s, c -> s.copy(companion = c) }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, SettingsUiState(telemetryEnabled = telemetry.enabled))
+        .stateIn(viewModelScope, SharingStarted.Eagerly, SettingsUiState(telemetryEnabled = telemetry.enabled, remote = remote))
 
     init {
         viewModelScope.launch { bundledVersion.value = versionOf { adb.bundledAdb() } }
@@ -314,6 +325,12 @@ class SettingsViewModel(
             companionSaves.update { it.with(edition, result) }
         }
     }
+
+    /** Saves the relay; the bridge follows the setting, rebinds and passes it to linked devices. */
+    fun setRemoteRelay(relay: RelayConfig) = appSettings.update { it.copy(remoteRelay = relay) }
+
+    /** Probes a custom relay off the UI thread before Settings saves it. */
+    suspend fun checkRelay(url: String): RelayCheckResult = withContext(Dispatchers.IO) { relayCheck.check(url) }
 
     fun removeTraceTool() {
         viewModelScope.launch { traceTool.remove() }
