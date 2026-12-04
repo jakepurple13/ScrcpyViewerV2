@@ -65,7 +65,8 @@ val DEVICE_ASK_TIMEOUT: Duration = 110.seconds
  */
 class CodeLinker(
     private val deps: () -> CodeLinkDeps,
-    private val relay: RelayConfig,
+    /** Read off the caller's thread for each code (it may read a file). */
+    private val relay: () -> RelayConfig,
     private val hello: () -> RemoteControl.Hello,
     private val onLinked: () -> Unit,
     private val codes: () -> PairingCode = PairingCode::random,
@@ -152,7 +153,7 @@ class CodeLinker(
             }
             val result = try {
                 if (offer != null) offer(code, show, approve)
-                else offerCode(d.transport, relay, keys!!, deviceHello!!, d.deviceId, approve, lifetime, onBound = show)
+                else offerCode(d.transport, withContext(Dispatchers.IO) { relay() }, keys!!, deviceHello!!, d.deviceId, approve, lifetime, onBound = show)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: IOException) {

@@ -41,6 +41,8 @@ data class RemoteView(
     val computers: List<LinkedComputer>,
     val recent: List<PastSession>,
     val available: Boolean,
+    /** The About line, from [relayLine]. */
+    val relay: String = relayLine(emptyList(), null),
 )
 
 /** "Wi-Fi", "Mobile data" or "Ethernet" for the transports of the active network; Wi-Fi wins over cellular. */
@@ -98,18 +100,22 @@ object RemoteStatus {
                 val dir = File(app.filesDir, "remote")
                 Triple(sharedLinkedComputers(dir), sharedRecentSessions(dir), RemotePrefs(dir))
             }
-            val probes: Flow<Triple<Boolean, Boolean, String?>> =
-                probes(refresh, 5.seconds) { Triple(prefs.enabled, adbListening(), activeNetworkLabel(app)) }
-                    .flowOn(Dispatchers.IO)
+            val probes: Flow<Probe> =
+                probes(refresh, 5.seconds) {
+                    Probe(prefs.enabled, adbListening(), activeNetworkLabel(app), relayLine(prefs.relayUrls, prefs.relaySetBy))
+                }.flowOn(Dispatchers.IO)
             emitAll(
-                combine(state, probes, linked.all, recent.all) { st, (enabled, adb, net), computers, past ->
-                    RemoteView(st, enabled, adb, net, computers, past, AndroidIroh.available)
+                combine(state, probes, linked.all, recent.all) { st, p, computers, past ->
+                    RemoteView(st, p.enabled, p.adbReady, p.network, computers, past, AndroidIroh.available, p.relay)
                 },
             )
         }
         return live.stateIn(scope, SharingStarted.WhileSubscribed(5_000), initialView(state.value, AndroidIroh.available))
     }
 }
+
+/** What [RemoteStatus.view] re-reads every few seconds. */
+private data class Probe(val enabled: Boolean, val adbReady: Boolean, val network: String?, val relay: String)
 
 /** What the screens show before the stores are read: [state] as it is, nothing linked or probed yet. */
 internal fun initialView(state: RemoteState, available: Boolean): RemoteView =

@@ -98,10 +98,14 @@ fun navRows(remote: RemoteView, capture: CaptureState, version: String): List<Na
     NavRow("About", "Version $version"),
 )
 
-/** The tablet's About pane; [kind] is "phone" or "tablet" (from deviceKind). */
-fun aboutText(kind: String): String =
+/** The tablet's About pane; [kind] is "phone" or "tablet" (from deviceKind); [relayLine] from [relayLine]. */
+fun aboutText(kind: String, relayLine: String): String =
     "Scrcpy Vwr on your computer uses this app to reach this $kind from anywhere and to show an app’s network " +
-        "requests. Only computers you linked can connect."
+        "requests. Only computers you linked can connect.\n\n$relayLine"
+
+/** "Relay: Public", or "Relay: Custom (set by Studio MacBook)" when a computer set its own relay. */
+fun relayLine(urls: List<String>, setBy: String?): String =
+    if (urls.isEmpty()) "Relay: Public" else "Relay: Custom (set by ${setBy ?: "your computer"})"
 
 /** "0:42", "12:48" or "1:05:10". */
 fun duration(millis: Long): String {

@@ -2,11 +2,18 @@ package com.programmersbox.scrcpyviewer.capture.remote
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import com.programmersbox.scrcpyviewer.remote.RelayConfig
+import com.programmersbox.scrcpyviewer.remote.effective
+import com.programmersbox.scrcpyviewer.remote.relayOf
 import java.io.File
 
 /** Where the remote-access stores live, for the service and the Link screens alike. */
 fun remoteDir(context: Context): File = File(context.filesDir, "remote")
+
+/** The relay this device binds with: the one a computer set, but always the public one in debug builds. Reads a file. */
+fun deviceRelay(context: Context, prefs: RemotePrefs): RelayConfig =
+    relayOf(prefs.relayUrls).effective(context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0)
 
 /** Starts (or wakes) [RemoteAccessService]; it turns remote access on when [RemotePrefs.enabled]. */
 fun startRemoteAccess(context: Context) {
@@ -27,7 +34,7 @@ fun codeLinker(context: Context): CodeLinker? {
             val transport = AndroidIroh.transport(app)
             CodeLinkDeps(transport, transport.peerIdOf(IdentityStore(dir).loadOrCreate()), sharedLinkedComputers(dir), RemotePrefs(dir))
         },
-        relay = RelayConfig.Public, hello = { deviceHello(app) },
+        relay = { deviceRelay(app, RemotePrefs(remoteDir(app))) }, hello = { deviceHello(app) },
         onLinked = { startRemoteAccess(app) },
     )
 }

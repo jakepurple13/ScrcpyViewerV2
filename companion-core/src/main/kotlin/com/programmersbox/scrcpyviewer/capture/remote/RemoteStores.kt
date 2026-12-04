@@ -106,14 +106,40 @@ fun sharedLinkedComputers(dir: File): LinkedComputers = synchronized(sharedLinke
     sharedLinked.getOrPut(dir.canonicalPath) { LinkedComputers(dir) }
 }
 
+/**
+ * Remote-access settings in `remote.json`: whether it is on, and the relay the last computer set ([relayUrls] empty
+ * means the public relay; [relaySetBy] names that computer). Each write keeps the other fields.
+ */
 class RemotePrefs(dir: File) {
     @Serializable
-    private data class Prefs(val enabled: Boolean = false)
+    private data class Prefs(
+        val enabled: Boolean = false,
+        val relayUrls: List<String> = emptyList(),
+        val relaySetBy: String? = null,
+    )
 
     private val file = File(dir, "remote.json")
 
+    private fun read(): Prefs = runCatching { storeJson.decodeFromString(Prefs.serializer(), file.readText()) }
+        .getOrDefault(Prefs())
+
+    private fun write(p: Prefs) = writeAtomically(file, storeJson.encodeToString(Prefs.serializer(), p))
+
     var enabled: Boolean
-        @Synchronized get() = runCatching { storeJson.decodeFromString(Prefs.serializer(), file.readText()).enabled }
-            .getOrDefault(false)
-        @Synchronized set(value) = writeAtomically(file, storeJson.encodeToString(Prefs.serializer(), Prefs(value)))
+        @Synchronized get() = read().enabled
+        @Synchronized set(value) = write(read().copy(enabled = value))
+
+    val relayUrls: List<String>
+        @Synchronized get() = read().relayUrls
+
+    val relaySetBy: String?
+        @Synchronized get() = read().relaySetBy
+
+    /** Saves the relay [setBy] (a computer's name) chose; returns whether the URLs changed. */
+    @Synchronized
+    fun setRelay(urls: List<String>, setBy: String?): Boolean {
+        val current = read()
+        write(current.copy(relayUrls = urls, relaySetBy = setBy))
+        return current.relayUrls != urls
+    }
 }

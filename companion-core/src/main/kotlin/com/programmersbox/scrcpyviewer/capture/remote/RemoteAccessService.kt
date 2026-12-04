@@ -135,20 +135,25 @@ class RemoteAccessService : Service() {
             id, linked, prefs, { deviceHello(this) }, nonce = { nonce },
             onEnable = { main.post(::turnOn) },
             onDisable = { main.post(::shutDown) },
+            onRelayChanged = { main.post(::restartCore) },
         ).handle(m)
     }
 
     private fun ensureCore(): RemoteAccessCore = core ?: RemoteAccessCore(
         AndroidIroh.transport(this), IdentityStore(dir).loadOrCreate(), linked, { deviceHello(this) }, coreScope,
-        recent = recent,
+        recent = recent, relay = { deviceRelay(this, prefs) }, prefs = prefs,
     ).also { c ->
         core = c
         scope.launch { c.state.collect { RemoteStatus.publish(it); onState(it) } }
         scope.launch {
             c.events.collect { e ->
-                if (e == RemoteEvent.DisableRequested) {
-                    prefs.enabled = false
-                    shutDown()
+                when (e) {
+                    RemoteEvent.DisableRequested -> {
+                        prefs.enabled = false
+                        shutDown()
+                    }
+                    RemoteEvent.RelayChanged -> restartCore()
+                    is RemoteEvent.Forgotten -> Unit
                 }
             }
         }
@@ -161,6 +166,18 @@ class RemoteAccessService : Service() {
         val c = ensureCore()
         coreScope.launch {
             runCatching { c.start() }.onFailure { Log.w(TAG, "remote access failed to start", it) }
+        }
+    }
+
+    /**
+     * Rebinds with the relay now saved, if remote access is running. A live session's link drops (no EndSession), so
+     * the computer dials again on the new relay rather than parking this device.
+     */
+    private fun restartCore() {
+        if (stopping) return
+        val c = core ?: return
+        coreScope.launch {
+            runCatching { c.restart() }.onFailure { Log.w(TAG, "remote access failed to restart", it) }
         }
     }
 

@@ -166,8 +166,14 @@ class RemoteTextTest {
     @Test fun aboutPaneText() {
         assertEquals(
             "Scrcpy Vwr on your computer uses this app to reach this tablet from anywhere and to show an app’s " +
-                "network requests. Only computers you linked can connect.",
-            aboutText("tablet"),
+                "network requests. Only computers you linked can connect.\n\nRelay: Public",
+            aboutText("tablet", "Relay: Public"),
         )
+    }
+
+    @Test fun relayLineTexts() {
+        assertEquals("Relay: Public", relayLine(emptyList(), null))
+        assertEquals("Relay: Public", relayLine(emptyList(), "Studio MacBook"))
+        assertEquals("Relay: Custom (set by Studio MacBook)", relayLine(listOf("https://r.example"), "Studio MacBook"))
     }
 }

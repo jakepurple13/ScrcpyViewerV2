@@ -42,6 +42,9 @@ sealed interface RemoteState {
 sealed interface RemoteEvent {
     data object DisableRequested : RemoteEvent
     data class Forgotten(val id: PeerId) : RemoteEvent
+
+    /** A computer set a different relay (now in prefs): the service calls [RemoteAccessCore.restart]. */
+    data object RelayChanged : RemoteEvent
 }
 
 /**
@@ -54,10 +57,13 @@ class RemoteAccessCore(
     private val linked: LinkedComputers,
     private val hello: () -> RemoteControl.Hello,
     private val scope: CoroutineScope,
-    private val relay: RelayConfig = RelayConfig.Public,
+    /** The relay to bind with, read at every start; the service gives it the saved relay, made [effective]. */
+    private val relay: () -> RelayConfig = { RelayConfig.Public },
     private val adbd: () -> Socket = { Socket("127.0.0.1", 5555) },
     private val clock: () -> Long = System::currentTimeMillis,
     private val recent: RecentSessions? = null,
+    /** Where a computer's [RemoteControl.SetRelay] is saved; null ignores it. */
+    private val prefs: RemotePrefs? = null,
 ) {
     private class Session(val computer: LinkedComputer, val link: RemoteLink, val control: ControlChannel, val start: Long) {
         lateinit var job: Job
@@ -74,13 +80,18 @@ class RemoteAccessCore(
     @Volatile private var endpoint: RemoteEndpoint? = null
     @Volatile private var acceptJob: Job? = null
     @Volatile private var session: Session? = null
+    /** Counts [stop] calls, so a [restart] that overlaps one doesn't bring the endpoint back. */
+    @Volatile private var stops = 0
 
     /** Binds the endpoint and starts taking links; does nothing if already started. */
-    suspend fun start() = startLock.withLock {
-        if (endpoint != null) return@withLock
+    suspend fun start() = startLock.withLock { startLocked() }
+
+    /** Called with [startLock] held. */
+    private suspend fun startLocked() {
+        if (endpoint != null) return
         _state.value = RemoteState.Starting
         val ep = try {
-            transport.bind(identity, relay, ALPN_REMOTE)
+            transport.bind(identity, relay(), ALPN_REMOTE)
         } catch (e: IOException) {
             _state.value = RemoteState.Off
             throw e
@@ -132,6 +143,14 @@ class RemoteAccessCore(
                             linked.remove(s.computer.id)
                             _events.emit(RemoteEvent.Forgotten(s.computer.id))
                             s.control.close()
+                        }
+                        is RemoteControl.SetRelay -> if (prefs != null) {
+                            val changed = withContext(Dispatchers.IO) {
+                                val before = relay()
+                                prefs.setRelay(m.urls, s.computer.name)
+                                relay() != before
+                            }
+                            if (changed) _events.emit(RemoteEvent.RelayChanged)
                         }
                         else -> Unit
                     }
@@ -188,10 +207,29 @@ class RemoteAccessCore(
     }
 
     /**
+     * Rebinds the endpoint (with the relay [relay] now gives) when started; does nothing when off. A live session's
+     * link just closes, without EndSession, so the computer sees a dropped link and dials again rather than parking
+     * this device. Linked computers stay.
+     */
+    suspend fun restart() = startLock.withLock {
+        val ep = endpoint ?: return@withLock
+        val stopsBefore = stops
+        val s = lock.withLock { session.also { session = null } } // so its end doesn't overwrite the new state
+        acceptJob?.cancel()
+        acceptJob = null
+        endpoint = null
+        s?.link?.close("relay changed")
+        if (s != null) withTimeoutOrNull(2.seconds) { s.job.join() }
+        withContext(Dispatchers.IO) { ep.close() }
+        if (stops == stopsBefore) startLocked()
+    }
+
+    /**
      * Ends any session and closes the endpoint. Tells the computer first (2 s cap) so it knows the owner turned
      * remote access off; the state is Off at once.
      */
     fun stop() {
+        stops++
         val s = session
         val ep = endpoint
         acceptJob?.cancel()
