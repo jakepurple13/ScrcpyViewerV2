@@ -234,13 +234,13 @@ class SqlTabSceneTest {
 
     private val source = FakeTimelineSource()
 
-    private fun viewer(width: Int, block: SceneDriver.() -> Unit) {
+    private fun viewer(width: Int, height: Int = 800, reduce: Boolean = true, block: SceneDriver.() -> Unit) {
         val db = db()
         val trace = LoadedTrace(
             db, TraceTimeline(db::query), source.bounds, source.cpuList, source.trackList, hasJank = false,
             TraceSummary(1_000 * MS, 2, 3, 2), "v59.1",
         )
-        tabScene(width, height = 800, content = {
+        tabScene(width, height = height, reduce = reduce, content = {
             ReadyViewer(trace, TraceKey.File(Path.of("/tmp/a15.perfetto-trace")), TraceHeader("a15", "meta"), {}, true)
         }, block = block)
     }
@@ -277,6 +277,29 @@ class SqlTabSceneTest {
                 val results = tagged(SqlResultsTag).single().bounds()
                 assertTrue(box.bottom <= results.top, "$w: box above the results")
                 assertTextsFit(w, 800, inside = false)
+            }
+        }
+    }
+
+    /**
+     * In short windows (the trace window's 360 x 400 minimum, the main window's 360 x 480, and 400 less a title bar),
+     * a run scrolls the page to the results: the header and rows are inside the window and the table keeps a readable
+     * height. With and without reduce motion.
+     */
+    @Test
+    fun shortWindowsShowResults() {
+        for (h in listOf(360, 400, 480)) for (reduce in listOf(true, false)) {
+            viewer(360, height = h, reduce = reduce) {
+                open(TraceTab.Sql, 360)
+                run("SELECT tag, msg FROM android_logs ORDER BY ts")
+                frames(60)
+                val results = tagged(SqlResultsTag).single().bounds()
+                assertTrue(results.height >= SqlResultsMinHeight.value - 0.5f, "$h/$reduce: results keep their height ($results)")
+                for (t in listOf("tag", "msg", "Start proc com.example.sync", "Sync failed: timeout", "retrying in 5 s")) {
+                    val b = text(t).first().bounds()
+                    assertTrue(b.top >= 0f && b.bottom <= h + 0.5f && b.left >= 0f, "$h/$reduce: \"$t\" inside the window ($b)")
+                }
+                assertTextsFit(360, h, inside = false)
             }
         }
     }

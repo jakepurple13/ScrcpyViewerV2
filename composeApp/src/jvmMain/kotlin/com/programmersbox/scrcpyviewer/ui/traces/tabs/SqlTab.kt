@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -46,6 +45,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -60,6 +60,7 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.testTag
@@ -67,6 +68,8 @@ import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.Os
 import com.programmersbox.scrcpyviewer.bugreport.trace.QueryRows
@@ -238,7 +241,8 @@ private fun sqlColumns(rows: QueryRows, shown: List<SqlRow>): List<TableColumn<S
  * as CSV, then the row count and time above the results table, which fades in (at once under reduce motion). The text
  * and the last result live in [state]. [copy] puts text on the clipboard (the app's clipboard when null).
  *
- * The results fill the tab under the controls (the page doesn't scroll as a whole); the table scrolls sideways.
+ * The results fill the tab under the controls but keep at least [SqlResultsMinHeight]: a short page scrolls, and a new
+ * result scrolls it down to the results. The table scrolls sideways.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -256,8 +260,22 @@ internal fun SqlTab(state: SqlState, modifier: Modifier, copy: ((String) -> Unit
     val atOpen = remember { state.result.value }
     BoxWithConstraints(modifier) {
         val pageHeight = maxHeight
-        // Exactly the page's height: the results scroll, not the page around them.
-        Column(Modifier.fillMaxWidth().height(pageHeight)) {
+        val page = rememberScrollState()
+        val r = result
+        val rows = (r as? SqlResult.Rows)?.rows
+        val shown = remember(rows) { rows?.rows?.asSequence()?.take(SqlRowCap)?.mapIndexed { i, c -> SqlRow(i, c) }?.toList().orEmpty() }
+        // A new result in a short page: scroll down so the results' header and first rows come into view.
+        LaunchedEffect(r) {
+            if (r !is SqlResult.Rows || r === atOpen) return@LaunchedEffect
+            withFrameNanos { }
+            val target = page.maxValue
+            if (target <= page.value) return@LaunchedEffect
+            if (reduce) page.scrollTo(target) else page.animateScrollTo(target, layoutSpring())
+        }
+        // The controls, then the results in what is left of the page but never less than SqlResultsMinHeight: a
+        // short page scrolls; a tall one never needs to.
+        SqlPage(pageHeight, Modifier.fillMaxWidth().verticalScroll(page), controls = {
+        Column(Modifier.fillMaxWidth()) {
             OutlinedTextField(
                 text, state::setText,
                 Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp)
@@ -281,9 +299,6 @@ internal fun SqlTab(state: SqlState, modifier: Modifier, copy: ((String) -> Unit
                     )
                 }
             }
-            val r = result
-            val rows = (r as? SqlResult.Rows)?.rows
-            val shown = remember(rows) { rows?.rows?.asSequence()?.take(SqlRowCap)?.mapIndexed { i, c -> SqlRow(i, c) }?.toList().orEmpty() }
             // What Copy as CSV copied, in place of the row count for a few seconds.
             var copied by remember(r) { mutableStateOf<String?>(null) }
             LaunchedEffect(copied) {
@@ -371,9 +386,35 @@ internal fun SqlTab(state: SqlState, modifier: Modifier, copy: ((String) -> Unit
                     )
                 }
             }
+        }
+        }, results = {
             if (r is SqlResult.Rows) {
-                SqlResults(r, shown, fade = !reduce && r !== atOpen, Modifier.weight(1f).fillMaxWidth())
+                SqlResults(r, shown, fade = !reduce && r !== atOpen, Modifier.fillMaxSize())
             }
+        })
+    }
+}
+
+/** The least height the results get; a page shorter than the controls plus this scrolls. */
+internal val SqlResultsMinHeight = 200.dp
+
+/**
+ * [controls] at their own height, then [results] in what is left of [pageHeight], but at least [SqlResultsMinHeight]
+ * (at most the page). One measure pass, so it follows a window drag in the same frame.
+ */
+@Composable
+private fun SqlPage(pageHeight: Dp, modifier: Modifier, controls: @Composable () -> Unit, results: @Composable () -> Unit) {
+    Layout(listOf(controls, results), modifier) { (top, bottom), constraints ->
+        val loose = constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity)
+        val tops = top.map { it.measure(loose) }
+        val topH = tops.maxOfOrNull { it.height } ?: 0
+        val page = pageHeight.roundToPx()
+        val resH = maxOf(page - topH, minOf(SqlResultsMinHeight.roundToPx(), page)).coerceAtLeast(0)
+        val bottoms = bottom.map { it.measure(loose.copy(minHeight = resH, maxHeight = resH)) }
+        val h = topH + if (bottoms.isEmpty()) 0 else resH
+        layout(constraints.maxWidth, h) {
+            tops.forEach { it.place(0, 0) }
+            bottoms.forEach { it.place(0, topH) }
         }
     }
 }
