@@ -957,6 +957,8 @@ fun rememberQuickActions(
     onTakeBugReport: () -> Unit = {},
     /** The Bug report tile's state, read with the sheet's state. */
     bugReportTile: () -> BugReportTileState = { BugReportTileState() },
+    /** Asks for a folder on the computer (the Apps tab's Save APK to…); null when cancelled. */
+    chooseFolder: suspend (title: String) -> java.nio.file.Path? = { null },
     store: ActionStore = koinInject(),
     memory: QuickActionsMemory = koinInject(),
     history: ShellHistory = koinInject(),
@@ -972,6 +974,7 @@ fun rememberQuickActions(
     databaseRoots: DatabaseRootRegistry = koinInject(),
 ): QuickActions {
     val currentNotify by rememberUpdatedState(notify)
+    val currentChooseFolder by rememberUpdatedState(chooseFolder)
     val currentOnManage by rememberUpdatedState(onManage)
     val currentOnNewAction by rememberUpdatedState(onNewAction)
     val currentTitle by rememberUpdatedState(title)
@@ -985,7 +988,9 @@ fun rememberQuickActions(
             device = adb?.let { DeviceApps(it, serial, { tools.serverJarOrNull }, tools.serverVersion) },
             iconLoader = adb?.let { AppIconLoader(it, serial, dataDir.path.resolve("app-icons")) },
             scope = scope,
-        ) { currentNotify(it) }
+            notify = { currentNotify(it) },
+            chooseFolder = { currentChooseFolder(it) },
+        )
         val setup = runner?.let { PhoneSetup(it, serial) }
         // One read of the installed packages per window, shared by the Network and Data tabs' app pickers.
         val installed = setup?.let { InstalledApps(it::installedPackages, scope) }

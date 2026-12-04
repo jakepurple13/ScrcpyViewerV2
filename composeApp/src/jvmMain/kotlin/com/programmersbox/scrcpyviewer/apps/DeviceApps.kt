@@ -2,8 +2,13 @@ package com.programmersbox.scrcpyviewer.apps
 
 import com.programmersbox.scrcpyviewer.adb.AdbClient
 import java.io.IOException
+import java.nio.file.Files
 import java.nio.file.Path
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
 /** An app on the device: its label and system flag from scrcpy's app list, its version from `dumpsys package`. */
@@ -88,7 +93,8 @@ object AppListParser {
 
 /**
  * The Apps tab's device side for [serial]: the launchable apps (labels come from the scrcpy server's `list_apps`, run
- * from its own copy of the jar so it never touches a mirror's), launching, force stopping and uninstalling.
+ * from its own copy of the jar so it never touches a mirror's), launching, force stopping, uninstalling and pulling
+ * their APKs.
  */
 open class DeviceApps(
     private val adb: AdbClient,
@@ -146,6 +152,67 @@ open class DeviceApps(
         }
     }
 
+    /** [packageName]'s APK files on the device (`pm path`) and their sizes (`stat`; 0 where it fails). */
+    open suspend fun apkInfo(packageName: String): ApkInfo {
+        val paths = ApkPaths.parse(runChecked("pm path ${quote(packageName)}"))
+        if (paths.isEmpty()) throw IOException("The device reported no APK for $packageName")
+        val sizes = runCatching { ApkPaths.sizes(runChecked("stat -c %s ${paths.joinToString(" ") { quote(it) }}"), paths.size) }
+            .getOrElse { List(paths.size) { 0L } }
+        return ApkInfo(paths, sizes)
+    }
+
+    /**
+     * Copies [info]'s files to [target]: the one APK as that file, or a split app's files into that folder under their
+     * device names. They land in a `.part` file or folder beside [target] first, moved to [target] once all are
+     * copied; a failure or cancel deletes it. [onProgress] gets the bytes copied so far, about every 150 ms.
+     */
+    open suspend fun pullApk(info: ApkInfo, target: Path, onProgress: (Long) -> Unit) {
+        val part = target.resolveSibling(target.fileName.toString() + ".part")
+        try {
+            withContext(Dispatchers.IO) {
+                Files.createDirectories(target.parent)
+                if (info.split) Files.createDirectories(part)
+            }
+            var before = 0L
+            info.paths.forEachIndexed { i, path ->
+                val dest = if (info.split) part.resolve(info.names[i]) else part
+                pullOne(path, dest) { onProgress(before + it) }
+                before += info.sizes[i]
+                onProgress(before)
+            }
+            withContext(Dispatchers.IO) { Files.move(part, target) }
+        } catch (e: Throwable) {
+            withContext(NonCancellable + Dispatchers.IO) { runCatching { deleteTree(part) } }
+            throw e
+        }
+    }
+
+    /** `adb pull` of one file, reporting [dest]'s size as it grows; the adb process dies with a cancel. */
+    private suspend fun pullOne(path: String, dest: Path, onBytes: (Long) -> Unit) {
+        val output = withContext(Dispatchers.IO) { Files.createTempFile("adb-pull-apk", ".txt") }
+        var process: Process? = null
+        try {
+            process = withContext(Dispatchers.IO) { adb.startProcess(output, "-s", serial, "pull", path, dest.toString()) }
+            while (process.isAlive) {
+                delay(PULL_POLL_MS)
+                withContext(Dispatchers.IO) { runCatching { Files.size(dest) }.getOrNull() }?.let(onBytes)
+            }
+            if (process.exitValue() != 0) {
+                val reason = withContext(Dispatchers.IO) { runCatching { Files.readString(output) }.getOrDefault("") }
+                    .lines().lastOrNull { it.isNotBlank() }?.trim()
+                throw IOException(reason ?: "adb pull exited with code ${process.exitValue()}")
+            }
+        } finally {
+            process?.takeIf { it.isAlive }?.destroyForcibly()
+            withContext(NonCancellable + Dispatchers.IO) { runCatching { Files.deleteIfExists(output) } }
+        }
+    }
+
+    private fun deleteTree(path: Path) {
+        if (!Files.exists(path)) return
+        Files.walk(path).use { s -> s.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) } }
+    }
+
     /** Runs [cmd] and returns its output; the legacy shell service drops the exit code, so it is echoed after it. */
     private suspend fun runChecked(cmd: String): String {
         val out = adb.shell(serial, "$cmd; echo $EXIT_MARKER$?")
@@ -161,6 +228,7 @@ open class DeviceApps(
         private const val SERVER_CLASS = "com.genymobile.scrcpy.Server"
         private const val LIST_TIMEOUT_MS = 60_000L
         private const val PUSH_TIMEOUT_MS = 30_000L
+        private const val PULL_POLL_MS = 150L
         private const val EXIT_MARKER = "__scrcpyviewer_exit="
         private const val VERSIONS_COMMAND =
             "dumpsys package packages | grep -E '^  Package \\[|versionName=|versionCode=|pkgFlags='"
