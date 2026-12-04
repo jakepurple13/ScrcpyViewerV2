@@ -175,20 +175,30 @@ class TraceSessionsTest {
         assertEquals(TraceLoad.Reading(12_500_000), r)
     }
 
+    /**
+     * The start is held at the gate while Reading is checked: the state is a StateFlow, so without the gate the load
+     * could pass Reading on to Ready before the await looked, and the await would wait for a state already gone.
+     */
     @Test
     fun updateAvailableWaitsUntilKeepInstalled() = runBlocking<Unit> {
         val installed = ToolState.Ready(dir.resolve("v50.0/trace_processor_shell"), "v50.0", 1)
         val tool = FakeTraceTool(initial = ToolState.UpdateAvailable(installed, build))
         val starter = FakeStarter(progress = listOf("Loading trace: 1.00 MB"), version = null)
+        val gate = CompletableDeferred<Unit>()
+        starter.gate = gate
         val s = sessions(tool, starter)
         val h = s.acquire(key, resolve)
         val other = s.acquire(key, resolve)
+        // Nothing can leave WaitingForTool before keepInstalled: the tool never turns Ready.
         assertEquals(TraceLoad.WaitingForTool, h.state.value)
         assertTrue(starter.starts.isEmpty())
         h.keepInstalled()
-        h.state.await("reading") { it is TraceLoad.Reading }
-        val r = assertIs<TraceLoad.Ready>(other.state.await("ready for every holder") { it is TraceLoad.Ready })
+        withTimeout(10_000) { starter.started.await() }
+        assertEquals(TraceLoad.Reading(1_000_000), h.state.await("reading") { it == TraceLoad.Reading(1_000_000) })
         assertEquals(installed.path, starter.starts.single().first)
+        gate.complete(Unit)
+        val r = assertIs<TraceLoad.Ready>(other.state.await("ready for every holder") { it is TraceLoad.Ready })
+        assertEquals(1, starter.starts.size)
         assertEquals("v50.0", r.trace.version)
     }
 
