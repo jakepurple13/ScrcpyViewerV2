@@ -517,7 +517,9 @@ class RemoteModule {
 
     @Singleton(createdAtStart = true)
     fun remoteBridge(transport: RemoteTransport, identity: DesktopIdentityStore, store: RemoteDeviceStore, scope: AppScope): RemoteBridge =
-        RemoteBridge(transport, identity.loadOrCreate(), scope).also { it.follow(store.devices) }
+        RemoteBridge(transport, identity.loadOrCreate(), scope).also { b ->
+            b.follow(store.devices) { id, parked -> store.setParked(id, parked) }
+        }
 
     @Singleton
     fun remoteDirectory(store: RemoteDeviceStore, bridge: RemoteBridge, scope: AppScope): RemoteDirectory =
