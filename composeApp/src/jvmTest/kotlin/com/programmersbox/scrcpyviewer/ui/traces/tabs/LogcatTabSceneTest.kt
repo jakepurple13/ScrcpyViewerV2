@@ -133,21 +133,52 @@ class LogcatTabSceneTest {
         }
     }
 
-    /** A level chip turns its lines off and on again. */
+    /** The chips pick a minimum level: W shows W, E and F; V shows everything again. Selected reads as a range. */
     @Test
     fun levelChipFilters() {
         for (w in TabWidths) {
             viewer(w) {
                 open(TraceTab.Logcat, w)
                 for (l in LogLevelLetters) assertTrue(tagged(logLevelChipTag(l)).isNotEmpty(), "$w: chip $l")
+                assertEquals(LogLevelLetters, selectedChips(), "$w: V and up by default")
+                clickTag(logLevelChipTag('W'))
+                awaitShown(listOf("Sync failed: timeout", "underrun on track 7"), "$w: warnings and up")
+                assertEquals("WEF", selectedChips(), "$w: W and every chip above it")
                 clickTag(logLevelChipTag('E'))
-                awaitShown(allMessages - "Sync failed: timeout", "$w: errors off")
+                awaitShown(listOf("Sync failed: timeout"), "$w: errors and up")
+                assertEquals("EF", selectedChips(), "$w: E and F")
+                clickTag(logLevelChipTag('D'))
+                awaitShown(allMessages - "frame skipped", "$w: debug and up")
                 clickTag(logLevelChipTag('V'))
-                awaitShown(allMessages - "Sync failed: timeout" - "frame skipped", "$w: verbose off too")
-                clickTag(logLevelChipTag('E'))
-                awaitShown(allMessages - "frame skipped", "$w: errors back")
+                awaitShown(allMessages, "$w: everything again")
                 assertTextsFit(w, 800, inside = false)
             }
+        }
+    }
+
+    /** The chips whose Selected state is on, as level letters. */
+    private fun SceneDriver.selectedChips(): String =
+        LogLevelLetters.filter { tagged(logLevelChipTag(it)).first().config.getOrNull(SemanticsProperties.Selected) == true }
+
+    /** A line of an unknown level ("?") shows only at V. */
+    @Test
+    fun unknownLevelOnlyAtVerbose() {
+        val db = LogDb(
+            listOf(
+                FakeLog(100 * MS, 0, "Odd", "no level", 1, "p"),
+                FakeLog(200 * MS, 7, "Fatal", "fatal line", 1, "p"),
+            ),
+        )
+        viewer(700, db) {
+            open(TraceTab.Logcat, 700)
+            awaitUntil { text("no level").isNotEmpty() && text("fatal line").isNotEmpty() }
+            assertTrue(text("no level").isNotEmpty(), "V shows the unknown level")
+            clickTag(logLevelChipTag('D'))
+            awaitUntil { text("no level").isEmpty() }
+            assertTrue(text("no level").isEmpty() && text("fatal line").isNotEmpty(), "D hides it, keeps F")
+            clickTag(logLevelChipTag('V'))
+            awaitUntil { text("no level").isNotEmpty() }
+            assertTrue(text("no level").isNotEmpty(), "back at V")
         }
     }
 
@@ -271,7 +302,7 @@ class LogcatTabSceneTest {
             frames(120)
             clickTag(logLevelChipTag('W'))
             frames(120)
-            awaitShown(allMessages - "underrun on track 7", "warnings off")
+            awaitShown(listOf("Sync failed: timeout", "underrun on track 7"), "warnings and up")
         }
     }
 }

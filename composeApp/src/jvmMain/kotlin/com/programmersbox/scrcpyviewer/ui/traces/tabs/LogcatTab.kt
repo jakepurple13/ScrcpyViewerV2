@@ -91,29 +91,31 @@ fun logCountText(shown: Int, total: Int): String =
     if (shown == total) String.format(Locale.ROOT, "%,d lines", total) else String.format(Locale.ROOT, "%,d of %,d lines", shown, total)
 
 /**
- * The Logcat tab's filters: the [levels] shown (letters of [LogLevelLetters]; a line of an unknown level is always
- * shown), the [process] whose lines are shown (null: every app), and [search] text matched in memory against the
- * message, tag and process, ignoring case. Kept by the viewer while the trace is loaded, so they survive tab switches.
+ * The Logcat tab's filters: the [minLevel] shown with every level above it (a letter of [LogLevelLetters], like the
+ * app's `level:warn`; a line of an unknown level shows only at V), the [process] whose lines are shown (null: every
+ * app), and [search] text matched in memory against the message, tag and process, ignoring case. Kept by the viewer
+ * while the trace is loaded, so they survive tab switches.
  */
 @Stable
 internal class LogcatFilter {
-    var levels by mutableStateOf(LogLevelLetters.toSet())
+    var minLevel by mutableStateOf(LogLevelLetters.first())
     var process by mutableStateOf<String?>(null)
     var search by mutableStateOf("")
+}
 
-    fun toggle(level: Char) {
-        levels = if (level in levels) levels - level else levels + level
-    }
-
+/** Whether a line of [level] shows at the minimum [minLevel]: that level and up; an unknown level only at V. */
+internal fun levelShown(level: Char, minLevel: Char): Boolean {
+    val at = LogLevelLetters.indexOf(level)
+    return if (at < 0) minLevel == LogLevelLetters.first() else at >= LogLevelLetters.indexOf(minLevel)
 }
 
 /**
- * The [lines] kept by [levels], [process] and [words] (as [LogcatFilter] says), with their places in the query's
+ * The [lines] kept by [minLevel], [process] and [words] (as [LogcatFilter] says), with their places in the query's
  * order. [check] runs every few thousand lines, so a pass whose inputs are stale can stop early.
  */
 internal inline fun filterLogLines(
     lines: List<TraceLogLine>,
-    levels: Set<Char>,
+    minLevel: Char,
     process: String?,
     words: String,
     check: () -> Unit = {},
@@ -121,7 +123,7 @@ internal inline fun filterLogLines(
     val out = ArrayList<IndexedValue<TraceLogLine>>()
     for ((i, line) in lines.withIndex()) {
         if (i % 4096 == 0) check()
-        val keep = (line.level !in LogLevelLetters || line.level in levels) &&
+        val keep = levelShown(line.level, minLevel) &&
             (process == null || line.process == process) &&
             (words.isEmpty() || line.msg.contains(words, true) || line.tag.contains(words, true) || line.process?.contains(words, true) == true)
         if (keep) out += IndexedValue(i, line)
@@ -133,7 +135,7 @@ internal inline fun filterLogLines(
 private fun logLevel(letter: Char): LogLevel = LogLevel.fromLetter(letter) ?: LogLevel.Verbose
 
 /**
- * Logcat: the lines recorded in the trace, oldest first, with the search field, a chip per level and the package menu
+ * Logcat: the lines recorded in the trace, oldest first, with the search field, a chip per level (the chosen level and up) and the package menu
  * above them. Each line has a "Timeline" link that jumps there ([onJump]). A trace without logcat ([load] answered
  * null) shows the no-data card, whose button calls [onRecordAgain]. [startNs] is the trace's start, which the times
  * count from. The filters live in [filter].
@@ -161,16 +163,16 @@ internal fun LogcatTab(
             val muted = MaterialTheme.colorScheme.onSurfaceVariant
             val processes = remember(page) { page.lines.mapNotNull { it.process }.distinct().sorted() }
             val words = filter.search.trim()
-            val levels = filter.levels
+            val minLevel = filter.minLevel
             val process = filter.process
             // The filters as the tab opened: filtered here once, so kept filters show at once after a tab switch.
-            val opened = remember(page) { listOf(words, levels, process) }
-            val first = remember(page) { filterLogLines(page.lines, levels, process, words) }
+            val opened = remember(page) { listOf(words, minLevel, process) }
+            val first = remember(page) { filterLogLines(page.lines, minLevel, process, words) }
             // Each change filters off the UI thread (up to LogLinesLimit lines per keystroke). A newer change cancels
             // the pass in flight, so only the newest inputs' lines are published; the old list stays until then.
-            val shown by produceState(first, page, words, levels, process) {
-                if (value === first && listOf(words, levels, process) == opened) return@produceState
-                value = withContext(Dispatchers.Default) { filterLogLines(page.lines, levels, process, words) { ensureActive() } }
+            val shown by produceState(first, page, words, minLevel, process) {
+                if (value === first && listOf(words, minLevel, process) == opened) return@produceState
+                value = withContext(Dispatchers.Default) { filterLogLines(page.lines, minLevel, process, words) { ensureActive() } }
             }
             // Exactly the page's height: the list scrolls, not the page around it.
             Column(Modifier.fillMaxWidth().height(pageHeight)) {
@@ -187,10 +189,11 @@ internal fun LogcatTab(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    // A minimum level: the chosen chip and every chip above it are selected, so the choice reads as a range.
                     for (l in LogLevelLetters) {
                         FilterChip(
-                            selected = l in levels,
-                            onClick = { filter.toggle(l) },
+                            selected = levelShown(l, minLevel),
+                            onClick = { filter.minLevel = l },
                             label = { Text(l.toString(), maxLines = 1) },
                             modifier = Modifier.testTag(logLevelChipTag(l)),
                         )
