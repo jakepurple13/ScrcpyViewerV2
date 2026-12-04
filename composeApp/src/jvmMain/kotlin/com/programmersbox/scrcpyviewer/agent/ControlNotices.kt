@@ -119,7 +119,7 @@ interface Notifier {
  * Take back would (banner, watch list, the agent's recording).
  *
  * A background session ([inBackground]) has no window: its "controlling" notice says to take it back in Agents, and
- * clicking its body opens Agents on that phone ([showAgents]).
+ * clicking its body opens Agents on that phone ([showAgents]), as does the body of its "stopped" notice.
  */
 class ControlNotices(
     private val enabled: () -> Boolean,
@@ -159,6 +159,8 @@ class ControlNotices(
 
     override fun ended(serial: String, tool: String, end: ControlEnd) {
         shown.remove(serial to tool)?.invoke()
+        // Read before Take back, which ends a background session with its last agent.
+        val background = inBackground(serial)
         if (end == ControlEnd.AgentLeft || end == ControlEnd.AccessOff) takeBack(serial, tool)
         if (!enabled()) return
         val agent = AgentLabels.label(tool)
@@ -167,7 +169,9 @@ class ControlNotices(
             ControlEnd.AgentLeft -> agentLeftMessage(agent)
             ControlEnd.AccessOff -> ACCESS_OFF_MESSAGE
         }
-        notifier.show(Notice(stoppedTitle(agent, deviceName(serial)), message, onClick = { showWindow(serial) }))
+        // A phone that was in the background gets no window from the body either: it opens Agents on that phone.
+        val onClick = if (background) ({ showAgents(serial) }) else ({ showWindow(serial) })
+        notifier.show(Notice(stoppedTitle(agent, deviceName(serial)), message, onClick = onClick))
     }
 
     companion object {

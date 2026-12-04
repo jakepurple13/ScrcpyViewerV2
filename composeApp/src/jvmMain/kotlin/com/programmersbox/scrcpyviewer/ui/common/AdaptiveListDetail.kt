@@ -222,6 +222,10 @@ private class PushMotion(var mode: PaneMode, var target: Float, var fullWidth: B
  * open (the list narrowing as the detail slides in beside it) only once [hasSelection]. Esc and ⌘[ (Ctrl+[) then also
  * go back from two panes, calling [ListDetailPanes.back]: the screen drops its selection when [ListDetailPanes.pushed]
  * clears, and the list widens back. Off (the default), two panes show whenever the window is wide enough.
+ *
+ * [backClosesTwoPanes]: whether Esc and ⌘[ (Ctrl+[) go back from two panes, as above. Off for a screen whose two panes
+ * always show an item (it falls back to its first row with nothing picked): there Back has nothing to close, so the
+ * keys pass on, as on the screens that always show two panes.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -235,6 +239,7 @@ fun AdaptiveListDetail(
     modifier: Modifier = Modifier,
     resizable: Boolean = true,
     twoPaneOnlyWithSelection: Boolean = false,
+    backClosesTwoPanes: Boolean = twoPaneOnlyWithSelection,
 ) {
     BoxWithConstraints(modifier.fillMaxSize()) {
         val contentWidth = maxWidth
@@ -470,7 +475,7 @@ fun AdaptiveListDetail(
                         .then(if (detailLeaving) Modifier.blockInput() else Modifier)
                         .onKeyEvent { event ->
                             // A detail that only shows while open also closes from two panes.
-                            val closable = itemView || (twoPaneOnlyWithSelection && mode == PaneMode.TwoPane)
+                            val closable = itemView || (backClosesTwoPanes && mode == PaneMode.TwoPane)
                             val back = closable && event.type == KeyEventType.KeyDown &&
                                 isBackShortcut(event.key, meta = event.isMetaPressed, ctrl = event.isCtrlPressed) &&
                                 // A text field keeps Esc; ⌘[ (Ctrl+[) still goes back from it.

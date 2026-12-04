@@ -349,6 +349,20 @@ class MirrorControllerTest {
     }
 
     @Test
+    fun `a window shown from the background is listed until it closes or its session ends`() = runBlocking<Unit> {
+        controller.open("A", window = false)
+        controller.open("B")
+        assertEquals(emptySet(), controller.shownFromBackground.value, "nothing shown yet; B opened as a window")
+        controller.showWindow("A")
+        assertEquals(setOf("A"), controller.shownFromBackground.value)
+        controller.closeWindow("A")
+        assertEquals(emptySet(), controller.shownFromBackground.value, "back in the background")
+        controller.showWindow("A")
+        controller.close("A")
+        assertEquals(emptySet(), controller.shownFromBackground.value, "its session ended")
+    }
+
+    @Test
     fun `closing a window opened as a window ends its session`() = runBlocking<Unit> {
         controller.open("A")
         controller.closeWindow("A")
