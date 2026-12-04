@@ -25,9 +25,13 @@ const val EXTRA_SETUP_NONCE = "com.programmersbox.scrcpyviewer.capture.remote.NO
  */
 @Serializable
 sealed interface LocalSetup {
-    /** Desktop to device: link this computer and turn remote access on. */
+    /** Desktop to device: link this computer and turn remote access on. [relayUrls] empty means the public relay. */
     @Serializable @SerialName("UsbLink")
-    data class UsbLink(val desktop: RemoteControl.Hello, val desktopId: PeerId) : LocalSetup
+    data class UsbLink(
+        val desktop: RemoteControl.Hello,
+        val desktopId: PeerId,
+        val relayUrls: List<String> = emptyList(),
+    ) : LocalSetup
 
     /** Device to desktop: linked; [deviceId] is the id to dial from now on. */
     @Serializable @SerialName("UsbLinked")

@@ -21,3 +21,12 @@ fun RelayConfig.effective(debugBuild: Boolean): RelayConfig = when {
         RelayConfig.Public
     else -> this
 }
+
+/** The URLs to send a device; [RelayConfig.Public] is the empty list. */
+fun RelayConfig.toUrls(): List<String> = when (this) {
+    RelayConfig.Public -> emptyList()
+    is RelayConfig.Custom -> urls
+}
+
+/** Inverse of [toUrls]: no URLs means [RelayConfig.Public]. */
+fun relayOf(urls: List<String>): RelayConfig = if (urls.isEmpty()) RelayConfig.Public else RelayConfig.Custom(urls)
