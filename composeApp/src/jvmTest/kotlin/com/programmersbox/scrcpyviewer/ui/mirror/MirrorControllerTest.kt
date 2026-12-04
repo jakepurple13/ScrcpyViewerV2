@@ -30,6 +30,7 @@ import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotSame
 import kotlin.test.assertNull
@@ -252,6 +253,46 @@ class MirrorControllerTest {
         assertEquals(emptySet(), controller.background.value)
         assertSame(session, controller.open.value.getValue("A"))
         assertEquals(1, launchers.getValue("A").size) // no new session started
+    }
+
+    @Test
+    fun `show window asks the new window to the front once`() = runBlocking<Unit> {
+        controller.open("A", window = false)
+        assertFalse(controller.takeFrontRequest("A"))
+        controller.showWindow("A")
+        assertTrue(controller.takeFrontRequest("A"))
+        assertFalse(controller.takeFrontRequest("A")) // read and cleared
+    }
+
+    @Test
+    fun `open with a window while background asks the new window to the front`() = runBlocking<Unit> {
+        controller.open("A", window = false)
+        controller.open("A")
+        assertTrue(controller.takeFrontRequest("A"))
+    }
+
+    @Test
+    fun `a window opened as a window has no pending front request`() = runBlocking<Unit> {
+        controller.open("A")
+        assertFalse(controller.takeFrontRequest("A"))
+    }
+
+    @Test
+    fun `show window on a session with a window focuses it`() = runBlocking<Unit> {
+        controller.open("A")
+        val focus = scope.async { withTimeout(5_000) { controller.focusRequests.first() } }
+        delay(50) // let the focus collector subscribe
+        controller.showWindow("A")
+        assertEquals("A", focus.await())
+        assertFalse(controller.takeFrontRequest("A"))
+    }
+
+    @Test
+    fun `closing a background session drops its front request`() = runBlocking<Unit> {
+        controller.open("A", window = false)
+        controller.showWindow("A")
+        controller.close("A")
+        assertFalse(controller.takeFrontRequest("A"))
     }
 
     @Test

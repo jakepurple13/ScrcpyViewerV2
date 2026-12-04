@@ -61,8 +61,30 @@ interface Notifier {
     /** Shows [notice]; returns what takes it away again (screen and Notification Center), or null when not shown. */
     fun show(notice: Notice): (() -> Unit)?
 
+    /**
+     * Shows [notice] as a question with the buttons [DONT_ALLOW] (false) and [ALLOW] (true), in place of its own. The
+     * first answer goes to [onAnswer] and takes the notice away. Returns what takes it away unanswered, or null when
+     * not shown.
+     */
+    fun ask(notice: Notice, onAnswer: (Boolean) -> Unit): (() -> Unit)? {
+        val answered = java.util.concurrent.atomic.AtomicBoolean()
+        var dismiss: (() -> Unit)? = null
+        fun answer(allowed: Boolean) {
+            if (!answered.compareAndSet(false, true)) return
+            dismiss?.invoke()
+            onAnswer(allowed)
+        }
+        dismiss = show(notice.copy(buttons = listOf(NoticeButton(DONT_ALLOW) { answer(false) }, NoticeButton(ALLOW) { answer(true) })))
+        return dismiss
+    }
+
     object None : Notifier {
         override fun show(notice: Notice): (() -> Unit)? = null
+    }
+
+    companion object {
+        const val DONT_ALLOW = "Don't allow"
+        const val ALLOW = "Allow"
     }
 }
 

@@ -42,3 +42,16 @@ interface DeviceWindows {
     /** Calls [listener] with the serial each time a device's window closes. */
     fun onClosed(listener: (serial: String) -> Unit)
 }
+
+/** These windows and [other]'s: a serial's window is this one's when it has one, else [other]'s. */
+operator fun DeviceWindows.plus(other: DeviceWindows): DeviceWindows {
+    val first = this
+    return object : DeviceWindows {
+        override fun window(serial: String): DeviceWindow? = first.window(serial) ?: other.window(serial)
+
+        override fun onClosed(listener: (serial: String) -> Unit) {
+            first.onClosed(listener)
+            other.onClosed(listener)
+        }
+    }
+}

@@ -122,11 +122,13 @@ class AgentToolsImpl(
     private val settleMs: Long = SETTLE_MS,
     /** What the phone tools (logcat, bug reports, screen, apps, device) read. */
     internal val phone: PhoneDeps = PhoneDeps.None,
-    /** The screen recordings agents started; null: one set for this server, shown in [registry]'s windows. */
+    /** Where the user oversees each phone (mirror windows, background sessions): what a call did shows there. */
+    private val windows: DeviceWindows = registry,
+    /** The screen recordings agents started; null: one set for this server, shown in [windows]. */
     recordings: AgentRecordings? = null,
 ) : AgentTools {
     internal val recordings: AgentRecordings = recordings ?: AgentRecordings(
-        phone.mirror, System::currentTimeMillis, CoroutineScope(SupervisorJob() + Dispatchers.IO), windows = registry,
+        phone.mirror, System::currentTimeMillis, CoroutineScope(SupervisorJob() + Dispatchers.IO), windows = windows,
     )
 
     /** Each phone's screen size from `wm size`, read once while its mirror window stays open. */
@@ -367,8 +369,9 @@ class AgentToolsImpl(
                     Reply.Error("Something went wrong in Scrcpy Vwr: ${e.message ?: e::class.simpleName}", "Failed")
                 }
                 session.record(name, reply.summary, refused = reply is Reply.Refused)
-                // The mirror window's banner: this tool read or controlled the device just now.
-                if (reply is Reply.Ok || reply is Reply.Image) call.device?.let { registry.controller(it)?.noteAgentCall(call.tool, call.actionWords ?: ACTION_WORDS[name] ?: name) }
+                // The mirror window's banner (or the background session's activity): this tool read or controlled the
+                // device just now.
+                if (reply is Reply.Ok || reply is Reply.Image) call.device?.let { windows.window(it)?.noteAgentCall(call.tool, call.actionWords ?: ACTION_WORDS[name] ?: name) }
                 reply.toCallToolResult()
             }
         }

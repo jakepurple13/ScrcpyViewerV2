@@ -651,6 +651,8 @@ fun MirrorWindow(
         // Every move, resize, focus and native call on the window goes through this.
         val handle = remember(nucleusWindow) { TaoMirrorWindowHandle(nucleusWindow, screenGeometry) }
         LaunchedEffect(serial) {
+            // A background session given this window (Show window) asked for it before the window existed.
+            if (controller.takeFrontRequest(serial)) handle.toFront()
             controller.focusRequests.filter { it == serial }.collect { handle.toFront() }
         }
         if ("print-fps" in e) {

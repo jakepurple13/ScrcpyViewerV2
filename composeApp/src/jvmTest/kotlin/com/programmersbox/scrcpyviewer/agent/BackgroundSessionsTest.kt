@@ -1,0 +1,188 @@
+package com.programmersbox.scrcpyviewer.agent
+
+import com.programmersbox.scrcpyviewer.adb.Device
+import com.programmersbox.scrcpyviewer.adb.DeviceState
+import com.programmersbox.scrcpyviewer.options.OptionValues
+import com.programmersbox.scrcpyviewer.scrcpy.LocalPairLauncher
+import com.programmersbox.scrcpyviewer.scrcpy.ScrcpySession
+import com.programmersbox.scrcpyviewer.ui.mirror.MirrorController
+import com.programmersbox.scrcpyviewer.ui.mirror.network.AgentAnswer
+import com.programmersbox.scrcpyviewer.ui.mirror.network.CaptureRegistry
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/** Background sessions (a scrcpy session with no mirror window) as the gate's [DeviceWindow]: a notification asks. */
+class BackgroundSessionsTest {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val devices = MutableStateFlow(listOf(device("s")))
+
+    private fun device(serial: String) = Device(serial, DeviceState.Device, "device", null, null, 1, false)
+
+    private val mirrors = MirrorController(
+        scope, devices,
+        optionsFor = { OptionValues(emptyMap()) },
+        newSession = { serial, values -> ScrcpySession(serial, values, LocalPairLauncher(), { _, _ -> null }, { _, _ -> null }, scope) },
+    )
+
+    /** Records every notice; [press] runs a button of the last one. */
+    private class FakeNotifier : Notifier {
+        val notices = CopyOnWriteArrayList<Notice>()
+        val dismissed = CopyOnWriteArrayList<Notice>()
+
+        override fun show(notice: Notice): (() -> Unit) {
+            notices += notice
+            return { dismissed += notice }
+        }
+
+        fun press(label: String) = notices.last().buttons.single { it.label == label }.onClick()
+    }
+
+    private class Recorder : ControlEvents {
+        val log = CopyOnWriteArrayList<String>()
+        override fun started(serial: String, tool: String, askedUser: Boolean) {
+            log += "start $serial $tool"
+        }
+        override fun ended(serial: String, tool: String, end: ControlEnd) {
+            log += "end $serial $tool $end"
+        }
+    }
+
+    private val notifier = FakeNotifier()
+    private val agentsShown = CopyOnWriteArrayList<String>()
+    private var now = 1_000L
+    private val sessions = BackgroundSessions(mirrors, { "Galaxy A15" }, notifier, { agentsShown += it }, scope, clock = { now })
+    private val events = Recorder()
+    private val gate = PermissionGate({ AgentSettings(enabled = true) }, CaptureRegistry(scope) + sessions, events = events)
+
+    @AfterTest
+    fun tearDown() {
+        runBlocking { mirrors.closeAll() }
+        scope.cancel()
+    }
+
+    private suspend fun eventually(check: () -> Boolean) = withTimeout(5_000) { while (!check()) delay(10) }
+
+    private suspend fun openInBackground(serial: String = "s"): BackgroundSession {
+        mirrors.open(serial, window = false)
+        eventually { serial in sessions.sessions.value }
+        return sessions.sessions.value.getValue(serial)
+    }
+
+    /** [tool] asks to tap on "s" through the gate and the user presses Allow on the notice. */
+    private suspend fun grant(tool: String) {
+        val asked = notifier.notices.size
+        val gated = scope.async { gate.allowChange(tool, "s", "tap", null, phrase = "tap and type") }
+        eventually { notifier.notices.size > asked }
+        notifier.press("Allow")
+        assertEquals(Gate.Allowed, gated.await())
+    }
+
+    @Test
+    fun askShowsTheBackgroundNotice() = runBlocking<Unit> {
+        val session = openInBackground()
+        val allowed = scope.async { session.askAgentChange("Claude Code", "tap", null) }
+        eventually { notifier.notices.size == 1 }
+        val notice = notifier.notices.single()
+        assertEquals("Let Claude Code control Galaxy A15 in the background?", notice.title)
+        assertEquals("No window opens. You can watch it and take it back in Agents.", notice.message)
+        assertEquals(listOf("Don't allow", "Allow"), notice.buttons.map { it.label })
+        eventually { session.activity.value.asking }
+        notifier.press("Allow")
+        assertEquals(AgentAnswer.Allowed, allowed.await())
+        assertFalse(session.activity.value.asking)
+        assertEquals(listOf(notice), notifier.dismissed)
+
+        val denied = scope.async { session.askAgentChange("Claude Code", "tap", null) }
+        eventually { notifier.notices.size == 2 }
+        notifier.press("Don't allow")
+        assertEquals(AgentAnswer.Denied, denied.await())
+    }
+
+    @Test
+    fun anAllowOnTheNoticeCountsAsTheUsersOwnActionForFiveSeconds() = runBlocking<Unit> {
+        openInBackground()
+        assertFalse(sessions.allowedRecently("s"))
+        grant("claude-code")
+        assertTrue(sessions.allowedRecently("s"))
+        now += 5_001
+        assertFalse(sessions.allowedRecently("s"))
+    }
+
+    @Test
+    fun clickingTheNoticeOpensAgents() = runBlocking<Unit> {
+        val session = openInBackground()
+        val answer = scope.async { session.askAgentChange("Claude Code", "tap", null) }
+        eventually { notifier.notices.size == 1 }
+        notifier.notices.single().onClick()
+        assertEquals(listOf("s"), agentsShown)
+        delay(50)
+        assertFalse(answer.isCompleted)
+        assertTrue(session.activity.value.asking)
+        notifier.press("Allow")
+        assertEquals(AgentAnswer.Allowed, answer.await())
+    }
+
+    @Test
+    fun gateSeesBackgroundSessions() = runBlocking<Unit> {
+        openInBackground()
+        grant("claude-code")
+        assertTrue(gate.granted("s", "claude-code"))
+        assertEquals(listOf("start s claude-code"), events.log)
+        assertEquals(listOf("claude-code"), sessions.sessions.value.getValue("s").activity.value.agents)
+    }
+
+    @Test
+    fun unpluggingEndsTheBackgroundSession() = runBlocking<Unit> {
+        openInBackground()
+        grant("claude-code")
+        devices.value = emptyList()
+        eventually { "s" !in sessions.sessions.value }
+        eventually { "end s claude-code WindowClosed" in events.log }
+        assertFalse(gate.granted("s", "claude-code"))
+    }
+
+    @Test
+    fun showWindowWhileAskingKeepsTheQuestion() = runBlocking<Unit> {
+        openInBackground()
+        val gated = scope.async { gate.allowChange("claude-code", "s", "tap", null, phrase = "tap and type") }
+        eventually { notifier.notices.size == 1 }
+        mirrors.showWindow("s")
+        eventually { "s" !in sessions.sessions.value }
+        notifier.press("Allow")
+        assertEquals(Gate.Allowed, gated.await())
+        assertEquals(1, notifier.notices.size) // the new window was not asked
+        assertEquals(listOf("start s claude-code"), events.log) // showing the window ended nothing
+        assertTrue("s" in mirrors.open.value)
+    }
+
+    @Test
+    fun takeBackOneOfTwoAgentsKeepsTheSession() = runBlocking<Unit> {
+        openInBackground()
+        grant("claude-code")
+        grant("codex")
+        gate.takeBack("s", "claude-code")
+        assertTrue("s" in sessions.sessions.value)
+        assertTrue(gate.granted("s", "codex"))
+        sessions.end("s")
+        eventually { "s" !in sessions.sessions.value }
+        eventually { "end s codex WindowClosed" in events.log }
+        assertEquals(
+            listOf("start s claude-code", "start s codex", "end s claude-code TakenBack", "end s codex WindowClosed"),
+            events.log,
+        )
+        assertTrue("s" !in mirrors.open.value)
+    }
+}

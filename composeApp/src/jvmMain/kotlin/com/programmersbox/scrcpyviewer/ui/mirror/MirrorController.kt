@@ -84,6 +84,9 @@ class MirrorController(
     /** The serials in [open] whose session runs with no mirror window. */
     val background: StateFlow<Set<String>> = _background.asStateFlow()
 
+    /** Serials whose window, about to compose for a session that ran in the background, should come to the front. */
+    private val frontPending = HashSet<String>()
+
     private val clipboardJobs = HashMap<ScrcpySession, Job>()
     private val closing = ArrayList<Job>()
 
@@ -126,16 +129,34 @@ class MirrorController(
         synchronized(lock) {
             if (serial in _open.value) {
                 if (!window) return
-                if (serial in _background.value) _background.update { it - serial } else _focusRequests.tryEmit(serial)
+                if (serial in _background.value) giveWindow(serial) else _focusRequests.tryEmit(serial)
                 return
             }
             start(serial, background = !window)
         }
     }
 
-    /** Gives [serial]'s background session a mirror window, keeping the session. Does nothing when it has one. */
+    /**
+     * Gives [serial]'s background session a mirror window, keeping the session, and brings that window to the front.
+     * A session with a window has it focused instead. Opens nothing when no session runs.
+     */
     fun showWindow(serial: String) {
-        synchronized(lock) { _background.update { it - serial } }
+        synchronized(lock) {
+            if (serial in _background.value) giveWindow(serial) else focus(serial)
+        }
+    }
+
+    /**
+     * True once after [showWindow] (or [open] with a window) gave [serial]'s background session its window: the new
+     * window reads it as it composes and comes to the front. A [focusRequests] emit would be lost, since nothing
+     * collects it before the window exists.
+     */
+    fun takeFrontRequest(serial: String): Boolean = synchronized(lock) { frontPending.remove(serial) }
+
+    /** Caller holds [lock]. The front request is set before the window can compose. */
+    private fun giveWindow(serial: String) {
+        frontPending += serial
+        _background.update { it - serial }
     }
 
     /** Asks [serial]'s mirror window to come to the front. Does nothing (opens nothing) when it is not open. */
@@ -159,6 +180,7 @@ class MirrorController(
             val s = _open.value[serial] ?: return
             _open.update { it - serial }
             _background.update { it - serial }
+            frontPending -= serial
             s
         }
         shutDown(session)
@@ -184,6 +206,7 @@ class MirrorController(
             val all = _open.value.values.toList()
             _open.value = emptyMap()
             _background.value = emptySet()
+            frontPending.clear()
             all
         }
         sessions.forEach(::shutDown)

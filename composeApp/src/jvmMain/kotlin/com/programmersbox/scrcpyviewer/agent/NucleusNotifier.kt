@@ -28,7 +28,8 @@ class NucleusNotifier : Notifier {
 
     // Keep every notice's buttons one set and pass no onDismissed: on macOS, Nucleus re-registers earlier button
     // categories without their actions when a new set (or a dismiss-only category) is added, which would strip the
-    // Show window / Take back buttons from notices already shown.
+    // Show window / Take back buttons from notices already shown. [Notifier.ask]'s Don't allow / Allow (a background
+    // session's question) is such a second set, so on macOS it still strips them.
     override fun show(notice: Notice): (() -> Unit)? = runCatching {
         if (!NotificationManager.isAvailable()) return null
         val n = notification(notice.title, notice.message, onActivated = notice.onClick) {

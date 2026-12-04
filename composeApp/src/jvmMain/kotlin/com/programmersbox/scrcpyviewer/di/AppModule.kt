@@ -24,6 +24,9 @@ import com.programmersbox.scrcpyviewer.agent.tools.PhoneDeps
 import com.programmersbox.scrcpyviewer.agent.tools.sweepAgentDbCache
 import com.programmersbox.scrcpyviewer.agent.tools.sweepAgentPushCache
 import com.programmersbox.scrcpyviewer.agent.PermissionGate
+import com.programmersbox.scrcpyviewer.agent.BackgroundSessions
+import com.programmersbox.scrcpyviewer.agent.DeviceWindows
+import com.programmersbox.scrcpyviewer.agent.plus
 import com.programmersbox.scrcpyviewer.agent.ControlNotices
 import com.programmersbox.scrcpyviewer.agent.Notifier
 import com.programmersbox.scrcpyviewer.agent.NucleusNotifier
@@ -436,8 +439,28 @@ class AgentModule {
 
     /** Off / Ask me / Allow for agent control; the mirror window's banner takes grants back through it. */
     @Singleton
-    fun permissionGate(registry: CaptureRegistry, settings: AppSettings, notices: ControlNotices): PermissionGate =
-        PermissionGate({ settings.settings.value.agent }, registry, events = notices)
+    fun permissionGate(windows: DeviceWindows, settings: AppSettings, notices: ControlNotices): PermissionGate =
+        PermissionGate({ settings.settings.value.agent }, windows, events = notices)
+
+    /** Sessions agents run with no mirror window; their permission question is a system notification. */
+    @Singleton
+    fun backgroundSessions(
+        mirrors: MirrorController,
+        tracker: DeviceTracker,
+        notifier: Notifier,
+        mainWindow: MainWindowRequests,
+        scope: AppScope,
+    ): BackgroundSessions = BackgroundSessions(
+        mirrors,
+        deviceName = { serial -> deviceName(tracker, serial) },
+        notifier = notifier,
+        onShowAgents = { mainWindow.show() },
+        scope = scope,
+    )
+
+    /** Where the user oversees each phone an agent works on: its mirror window, else its background session. */
+    @Singleton
+    fun deviceWindows(registry: CaptureRegistry, background: BackgroundSessions): DeviceWindows = registry + background
 
     /** System notifications (agent control). */
     @Singleton
@@ -452,14 +475,22 @@ class AgentModule {
         windows: MirrorWindows,
         mirrors: Lazy<MirrorController>,
         registry: CaptureRegistry,
+        background: BackgroundSessions,
     ): ControlNotices = ControlNotices(
         enabled = { settings.settings.value.agent.notifyControl },
         notifier = notifier,
-        deviceName = { serial -> tracker.devices.value.firstOrNull { it.serial == serial }?.let(::deviceTitle) ?: serial },
-        windowInFront = windows::isFocused,
-        showWindow = { serial -> mirrors.value.focus(serial) },
-        takeBack = { serial, tool -> registry.controller(serial)?.requestTakeBack(tool) },
+        deviceName = { serial -> deviceName(tracker, serial) },
+        // An Allow on a background session's notification is the user's own action too.
+        windowInFront = { serial -> windows.isFocused(serial) || background.allowedRecently(serial) },
+        showWindow = { serial -> mirrors.value.showWindow(serial) },
+        // A background session ends; closing it saves the agent's recording.
+        takeBack = { serial, tool ->
+            if (background.window(serial) != null) background.end(serial) else registry.controller(serial)?.requestTakeBack(tool)
+        },
     )
+
+    private fun deviceName(tracker: DeviceTracker, serial: String): String =
+        tracker.devices.value.firstOrNull { it.serial == serial }?.let(::deviceTitle) ?: serial
 
     @Singleton
     fun agentTools(
@@ -478,6 +509,7 @@ class AgentModule {
         mirrors: Lazy<MirrorController>,
         following: Lazy<InputFollowing>,
         scope: AppScope,
+        windows: DeviceWindows,
     ): AgentTools {
         val dbCache = dataDir.path.resolve(PhoneDeps.DB_CACHE)
         // db_query's private copies from the last run go at start, off the UI thread, as the Data tab's do.
@@ -506,6 +538,7 @@ class AgentModule {
                 dbCacheDir = { dbCache },
                 pushCacheDir = { pushCache },
             ),
+            windows = windows,
         )
     }
 
