@@ -18,22 +18,6 @@ import androidx.compose.ui.text.platform.SystemFont
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-/**
- * How surfaces and controls are drawn, on top of the palette's colors. [Material] is the app's original look.
- * Persisted by [name], so renaming an entry resets users to Material.
- */
-enum class ThemeStyle(val label: String, val description: String) {
-    Material("Material", "Flat Material 3 surfaces."),
-    Glass("Glass", "Frosted, see-through panes with light edges."),
-    Soft("Soft", "One surface color; controls raised from it or pressed into it."),
-    Retro("Retro 95", "Beveled gray chrome, sharp corners and checkboxes.");
-
-    companion object {
-        /** The style saved as [name], or [Material] for a missing or unknown name. */
-        fun fromName(name: String?): ThemeStyle = entries.firstOrNull { it.name == name } ?: Material
-    }
-}
-
 /** The four bevel tones of a Retro 95 edge, lightest first. */
 @Immutable
 data class Bevel(val highlight: Color, val light: Color, val shadow: Color, val dark: Color)

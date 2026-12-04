@@ -112,3 +112,22 @@ internal suspend fun growForSheet(
     // In step with AppKit's last frame, should a resize event be still on its way.
     if (native) handle.bounds = final
 }
+
+/**
+ * One frame of the sheet's open, close or tab switch: [grownBounds] at [growth], with the window's [height] now (a
+ * height the user drags meanwhile is kept). The top always comes from [base], never from the window as it is now:
+ * mid-resize, macOS can report a window at y = 0 for an instant, and writing that back moves the window to the top
+ * of the screen.
+ */
+internal fun sheetFrameBounds(base: Rectangle, growth: Int, screenRight: Int, height: Int): Rectangle =
+    grownBounds(base, growth, screenRight).apply { this.height = height }
+
+/**
+ * [base] grown to the right by [growth], moved left only as far as needed to end by [screenRight]. The shift applied
+ * is `base.x - result.x`; it goes back to 0 as the growth shrinks.
+ */
+internal fun grownBounds(base: Rectangle, growth: Int, screenRight: Int): Rectangle {
+    val width = base.width + growth
+    val overflow = (base.x + width - screenRight).coerceAtLeast(0)
+    return Rectangle(base.x - overflow, base.y, width, base.height)
+}

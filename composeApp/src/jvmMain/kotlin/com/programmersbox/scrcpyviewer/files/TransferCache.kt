@@ -97,3 +97,16 @@ fun ensurePrivateDir(
     }
     return root
 }
+
+/**
+ * [serial] as one file name: anything but letters, digits, `.`, `_` and `-` becomes `_`, so a Wi-Fi serial
+ * (`192.168.1.5:5555`) is a valid path segment on Windows too.
+ */
+fun serialPathSegment(serial: String): String =
+    serial.replace(Regex("[^A-Za-z0-9._-]"), "_").takeUnless { it.isEmpty() || it == "." || it == ".." } ?: "_"
+
+/**
+ * [Install] and [Push] take a host file; [Pull] copies a device file or folder to the host; [InstallFromDevice]
+ * pulls a device APK to a temp folder and installs it.
+ */
+enum class TransferKind { Install, Push, Pull, InstallFromDevice }

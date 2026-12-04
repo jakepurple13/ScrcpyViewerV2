@@ -275,14 +275,6 @@ private fun BackToListWhenGone(state: PresetsUiState, backToList: () -> Unit) {
 val PRESET_LIST_MIN_WIDTH = 280.dp
 private val PresetListPreferredWidth = 390.dp
 
-/** A full-width error strip above a screen's content, e.g. when its store can't be saved. */
-@Composable
-internal fun ErrorBanner(text: String) {
-    Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
-        Text(text, color = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp))
-    }
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PresetList(

@@ -428,12 +428,6 @@ fun deviceSummary(all: List<Device>): String {
 fun DeviceOptionsStore.canMirror(device: Device): Boolean =
     device.state == DeviceState.Device && workingSet(device.optionsKey()).value.values.validate().isEmpty()
 
-/** Model from the device's properties, else the model from the adb line (`_` as space), else the serial. */
-fun deviceTitle(device: Device): String =
-    device.info?.model?.takeIf { it.isNotBlank() }
-        ?: device.model?.takeIf { it.isNotBlank() }?.replace('_', ' ')
-        ?: device.serial
-
 /** The value a freshly checked option starts with: null for flags and optional values, the first choice, else empty text. */
 fun initialValue(spec: OptionSpec): String? = when (val type = spec.type) {
     OptionType.Flag -> null

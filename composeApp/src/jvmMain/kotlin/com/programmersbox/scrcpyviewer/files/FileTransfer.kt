@@ -50,12 +50,6 @@ private const val FOLDER_PULL_POLL_MS = 2_000L
 internal fun pullPollMillis(isDirectory: Boolean): Long = if (isDirectory) FOLDER_PULL_POLL_MS else PULL_POLL_MS
 
 /**
- * [Install] and [Push] take a host file; [Pull] copies a device file or folder to the host; [InstallFromDevice]
- * pulls a device APK to a temp folder and installs it.
- */
-enum class TransferKind { Install, Push, Pull, InstallFromDevice }
-
-/**
  * One transfer. [path] is the host file (the source of a Push or Install) or, for a Pull, the host destination
  * folder. [deviceDir] is the push target folder (null: the session's push target) or the folder a Pull /
  * InstallFromDevice reads [deviceName] from; a Push names the device file [deviceName], else after the host file.
@@ -143,18 +137,10 @@ fun hostFileName(name: String, windows: Boolean = Os.isWindows): String {
 }
 
 /**
- * [serial] as one file name: anything but letters, digits, `.`, `_` and `-` becomes `_`, so a Wi-Fi serial
- * (`192.168.1.5:5555`) is a valid path segment on Windows too.
- */
-fun serialPathSegment(serial: String): String =
-    serial.replace(Regex("[^A-Za-z0-9._-]"), "_").takeUnless { it.isEmpty() || it == "." || it == ".." } ?: "_"
-
-/**
  * The per-user [transferCacheRoot]: per serial ([serialPathSegment]), `install/` holds device APKs being installed,
  * `open/` opened files, `share/` files handed to the share sheet, `drag/` files dragged out ([DragCache]).
  */
 fun defaultTransferTempRoot(): Path = transferCacheRoot()
-
 
 /**
  * `.apk` files are installed, everything else is pushed (`is_apk()` in v5.0 `input_manager.c`, which compares the
@@ -193,7 +179,6 @@ fun adbErrorLine(result: ProcessResult): String {
         ?: result.stdout.lines().lastOrNull { it.isNotBlank() }?.trim()
         ?: "adb exited with code ${result.exitCode}"
 }
-
 
 fun pullArgs(serial: String, source: String, target: Path): List<String> = listOf("-s", serial, "pull", source, target.toString())
 

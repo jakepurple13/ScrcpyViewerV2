@@ -84,5 +84,3 @@ internal fun defaultDevice(shown: List<Device>, previous: String?): Device? {
     return shown.firstOrNull { it.serial == previous && it.state == DeviceState.Device } ?: first
 }
 
-/** An emulator's adb serial: `emulator-<port>`. */
-internal fun isEmulatorSerial(serial: String): Boolean = serial.startsWith("emulator-")

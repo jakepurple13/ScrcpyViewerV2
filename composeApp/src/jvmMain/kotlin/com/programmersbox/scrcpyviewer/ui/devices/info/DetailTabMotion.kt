@@ -48,11 +48,6 @@ import com.programmersbox.scrcpyviewer.ui.common.SegmentOption
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import kotlin.math.roundToInt
 
-/** Options ↔ Info (motion A): the old tab slides [TAB_SLIDE] and fades out, then the new one slides in from the other side. */
-internal const val TAB_OUT_MILLIS = 160
-internal const val TAB_IN_MILLIS = 320
-internal val TAB_SLIDE = 36.dp
-
 /** Another device while Info shows: a vertical shared axis on the pane, matching the rail. */
 internal const val DEVICE_OUT_MILLIS = 160
 internal const val DEVICE_IN_MILLIS = 340
@@ -66,22 +61,6 @@ internal const val SELECT_FADE_MILLIS = 200
 
 /** The tab row's height. It is kept with no device selected too, so the content below never moves. */
 internal val DETAIL_TAB_ROW_HEIGHT = 56.dp
-
-/**
- * One shared-axis switch along [axis]: the outgoing content moves to [exitOffset] and fades out over [exitMillis];
- * the incoming content waits [enterDelayMillis], then moves in from [enterOffset] and fades in over [enterMillis].
- * Offsets are signed (positive is right or down); zero offsets make it a plain fade.
- */
-internal data class AxisSwitch(
-    val axis: Axis,
-    val exitOffset: Dp,
-    val exitMillis: Int,
-    val enterOffset: Dp,
-    val enterMillis: Int,
-    val enterDelayMillis: Int,
-) {
-    enum class Axis { Horizontal, Vertical }
-}
 
 private fun plainFade(axis: AxisSwitch.Axis) =
     AxisSwitch(axis, 0.dp, REDUCED_FADE_MILLIS, 0.dp, REDUCED_FADE_MILLIS, enterDelayMillis = 0)
@@ -109,31 +88,6 @@ internal fun deviceSwitch(fromIndex: Int, toIndex: Int, reduced: Boolean): AxisS
         exitOffset = DEVICE_OUT_SLIDE * -d, exitMillis = DEVICE_OUT_MILLIS,
         enterOffset = DEVICE_IN_SLIDE * d, enterMillis = DEVICE_IN_MILLIS, enterDelayMillis = DEVICE_OUT_MILLIS,
     )
-}
-
-/** The [AnimatedContent] transform for this switch. Only offset and alpha animate; the size does not. */
-internal fun AxisSwitch.transform(density: Density, reduced: Boolean = false): ContentTransform {
-    val enterPx = with(density) { enterOffset.toPx() }.roundToInt()
-    val exitPx = with(density) { exitOffset.toPx() }.roundToInt()
-    val enterSlide = tween<IntOffset>(enterMillis, enterDelayMillis, EmphasizedDecelerate)
-    val exitSlide = tween<IntOffset>(exitMillis, easing = EmphasizedAccelerate)
-    var enter: EnterTransition = fadeIn(tween(enterMillis, enterDelayMillis, EmphasizedDecelerate))
-    var exit: ExitTransition = fadeOut(tween(exitMillis, easing = EmphasizedAccelerate))
-    if (enterPx != 0) {
-        enter += when (axis) {
-            AxisSwitch.Axis.Horizontal -> slideInHorizontally(enterSlide) { enterPx }
-            AxisSwitch.Axis.Vertical -> slideInVertically(enterSlide) { enterPx }
-        }
-    }
-    if (exitPx != 0) {
-        exit += when (axis) {
-            AxisSwitch.Axis.Horizontal -> slideOutHorizontally(exitSlide) { exitPx }
-            AxisSwitch.Axis.Vertical -> slideOutVertically(exitSlide) { exitPx }
-        }
-    }
-    // Both sides fill the pane, so the size seldom changes (it rides the layout spring when it does); clipping keeps
-    // the 36 dp slide inside the pane.
-    return ContentTransform(enter, exit, sizeTransform = SizeTransform(clip = true) { _, _ -> if (reduced) snap() else layoutSpring() })
 }
 
 fun detailTabTransform(from: DetailTab, to: DetailTab, reduced: Boolean, density: Density): ContentTransform =

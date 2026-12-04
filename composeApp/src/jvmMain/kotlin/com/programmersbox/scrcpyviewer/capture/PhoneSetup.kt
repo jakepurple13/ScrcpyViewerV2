@@ -8,12 +8,6 @@ import com.programmersbox.scrcpyviewer.files.shellQuote
 import java.io.IOException
 
 /**
- * One installed package: its uids (one per user it is installed for), whether it came with the system image, and
- * whether it is a debug build (`DEBUGGABLE` in `dumpsys package`'s pkgFlags; `run-as` reaches its data).
- */
-data class InstalledPackage(val name: String, val uids: List<Int>, val system: Boolean, val debuggable: Boolean = false)
-
-/**
  * The phone-side setup steps of capture (design 5.2, 5.3), as shell commands on one device: VPN consent, other-VPN
  * detection, launching the companion, and the root-only system CA install and removal.
  */

@@ -116,15 +116,6 @@ internal fun shortJobStep(state: JobState, collecting: String): String = when (s
 }
 
 /**
- * [event] is the Open bug report shortcut (⌘⇧O on macOS, Ctrl+Shift+O elsewhere), down or up: a window that opens the
- * picker on the press also keeps the release from its content (a mirror window would send it to the phone).
- */
-fun isOpenReportKey(event: KeyEvent, isMac: Boolean = Os.isMac): Boolean {
-    if (event.key != Key.O || !event.isShiftPressed || event.isAltPressed) return false
-    return if (isMac) event.isMetaPressed && !event.isCtrlPressed else event.isCtrlPressed && !event.isMetaPressed
-}
-
-/**
  * Opens a report the user picks, from any window: the native picker off the UI thread (one at a time), then
  * [BugReportWindows.open]. A picker that can't show and a file that isn't a report go to [onError] (the window's
  * toast).

@@ -123,21 +123,11 @@ import java.nio.file.Paths
 @KoinApplication
 object ScrcpyKoinApp
 
-/** Where settings, presets and device options are stored. Given to Koin at start (tests use a temp dir). */
-@Provided
-class DataDir(val path: Path)
-
 /** Builds the adb client for the adb path. Given to Koin at start (tests give one that never runs adb). */
 @Provided
 fun interface AdbClientFactory {
     fun create(adbPath: () -> Path): AdbClient
 }
-
-/**
- * The scope stores, the device tracker and mirror sessions run on; it lives as long as the app. A coroutine that
- * fails in it is reported as a crash ([CrashCapture.coroutineExceptionHandler]).
- */
-class AppScope : CoroutineScope by CoroutineScope(SupervisorJob() + Dispatchers.Default + CrashCapture.coroutineExceptionHandler)
 
 /** Discovery root: the modules below, plus the `@KoinViewModel`s and `@Singleton`s under `ui`. */
 @Module(includes = [StorageModule::class, AdbModule::class, MirrorModule::class, UpdateModule::class, AgentModule::class])

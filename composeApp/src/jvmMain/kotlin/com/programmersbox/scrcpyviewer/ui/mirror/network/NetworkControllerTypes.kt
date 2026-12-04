@@ -1,6 +1,7 @@
 package com.programmersbox.scrcpyviewer.ui.mirror.network
 
 import androidx.compose.runtime.getValue
+import com.programmersbox.scrcpyviewer.agent.AGENT_CAPTURE_PHRASE
 import androidx.compose.runtime.setValue
 import com.programmersbox.scrcpyviewer.capture.CompanionStatus
 import com.programmersbox.scrcpyviewer.capture.CompanionMismatch
@@ -148,7 +149,7 @@ sealed interface NetConfirm {
             const val WHOLE_PHONE_VERB = "watch every app"
 
             /** The title phrase of capture's changes: "Let <tool> control capture?". */
-            const val CAPTURE_PHRASE = "control capture"
+            const val CAPTURE_PHRASE = AGENT_CAPTURE_PHRASE
 
             /** The body's last sentence when the question is asked for each change. */
             const val EVERY_TIME = "You're asked each time for this one, even after Allow."

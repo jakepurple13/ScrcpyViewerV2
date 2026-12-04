@@ -7,9 +7,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 import java.nio.file.Path
 
-/** The capture companion's package on the phone. */
-const val COMPANION_PACKAGE = BuildInfo.COMPANION_PACKAGE
-
 /** How the phone's companion compares with the one this app bundles. */
 enum class CompanionStatus { Missing, Outdated, Newer, Current }
 

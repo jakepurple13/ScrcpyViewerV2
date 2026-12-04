@@ -1,5 +1,8 @@
 package com.programmersbox.scrcpyviewer.agent
 
+/** The title phrase of capture's changes: "Let <tool> control capture?" ([NetConfirm.AgentControl.CAPTURE_PHRASE]). */
+const val AGENT_CAPTURE_PHRASE = "control capture"
+
 /** What a switch lets an agent do. */
 enum class SwitchKind { Reads, PrivateData, Changes }
 
@@ -36,8 +39,8 @@ enum class AgentSwitch(
     val promptPhrase: String? = null,
 ) {
     CaptureRead("capture_read", "Read captures", "List, search and open requests; wait for one", SwitchKind.Reads, AgentGroup.Capture, true),
-    CaptureControl("capture_control", "Start, stop and pick apps", "Agents watch their own list of apps; yours never changes", SwitchKind.Changes, AgentGroup.Capture, true, PermissionGate.CAPTURE_PHRASE),
-    AllApps("all_apps", "Watch every app", "Capture may switch to the whole phone", SwitchKind.Changes, AgentGroup.Capture, false, PermissionGate.CAPTURE_PHRASE),
+    CaptureControl("capture_control", "Start, stop and pick apps", "Agents watch their own list of apps; yours never changes", SwitchKind.Changes, AgentGroup.Capture, true, AGENT_CAPTURE_PHRASE),
+    AllApps("all_apps", "Watch every app", "Capture may switch to the whole phone", SwitchKind.Changes, AgentGroup.Capture, false, AGENT_CAPTURE_PHRASE),
     ClearSave("clear_save", "Clear and save captures", "Clear a window’s list or save it as a HAR file", SwitchKind.PrivateData, AgentGroup.Capture, true),
     Export("export", "Copy as curl or mosquitto_pub", "Turn a request into a command", SwitchKind.Reads, AgentGroup.Capture, true),
     LogcatRead("logcat_read", "Read logcat", "Search the phone's log and wait for a line. Logs can hold tokens.", SwitchKind.Reads, AgentGroup.Logs, true),

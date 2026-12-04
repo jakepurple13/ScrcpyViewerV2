@@ -9,8 +9,6 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import dev.nucleusframework.darkmodedetector.getPlatformDarkModeDetector
 import dev.nucleusframework.darkmodedetector.isSystemInDarkMode
 
-enum class ThemeMode { System, Light, Dark }
-
 /** Whether this mode resolves to the dark scheme right now ([ThemeMode.System] follows the OS). */
 @Composable
 fun ThemeMode.isDark(): Boolean = when (this) {

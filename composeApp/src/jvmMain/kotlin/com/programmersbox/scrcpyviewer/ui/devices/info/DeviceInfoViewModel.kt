@@ -28,15 +28,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.koin.core.annotation.KoinViewModel
 
-/** The Devices screen's detail tabs; the choice is saved in `Settings.deviceDetailTab`. */
-enum class DetailTab {
-    Options, Info;
-
-    companion object {
-        fun fromName(name: String?): DetailTab = entries.firstOrNull { it.name == name } ?: Options
-    }
-}
-
 sealed interface Load<out T> {
     data object Loading : Load<Nothing>
     data class Ready<T>(val value: T) : Load<T>
