@@ -186,7 +186,23 @@ class TrayPopupContentTest {
     }
 
     @Test
-    fun `header counts devices`() = scene(state(pixel, tablet, locked)) {
+    fun `a window shown from the background hides instead of stopping`() {
+        val events = mutableListOf<PopupEvent>()
+        scene(state(pixel, tablet) { copy(hidesToBackground = setOf("PIX1")) }, events) {
+            assertTrue(has("Hide window") && !has("Stop mirroring"), "texts ${allTexts()}")
+            click("Hide window")
+        }
+        assertEquals(listOf<PopupEvent>(PopupEvent.Stop("PIX1")), events, "it closes the window the same way")
+    }
+
+    @Test
+    fun `the stop label follows the window`() {
+        assertEquals("Hide window", stopLabel(hidesToBackground = true))
+        assertEquals("Stop mirroring", stopLabel(hidesToBackground = false))
+    }
+
+    @Test
+    fun `header counts devices`()= scene(state(pixel, tablet, locked)) {
         assertTrue(has("3 connected"), "texts ${allTexts()}")
     }
 

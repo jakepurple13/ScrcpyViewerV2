@@ -92,11 +92,13 @@ class MirrorController(
     /** Serials whose window, about to compose for a session that ran in the background, should come to the front. */
     private val frontPending = HashSet<String>()
 
+    private val _shownFromBackground = MutableStateFlow<Set<String>>(emptySet())
+
     /**
      * Serials whose window came from the background ([showWindow]): closing that window ([closeWindow]) puts the
-     * session back there. Cleared when the session ends.
+     * session back there (the tray popup says Hide window for it). Cleared when the session ends.
      */
-    private val shownFromBackground = HashSet<String>()
+    val shownFromBackground: StateFlow<Set<String>> = _shownFromBackground.asStateFlow()
 
     /** The recordings agents started ([startAgentRecording]), until they end: a window closing leaves them running. */
     private val agentRecordings = ConcurrentHashMap.newKeySet<Path>()
@@ -178,7 +180,7 @@ class MirrorController(
     /** Caller holds [lock]. The front request is set before the window can compose. */
     private fun giveWindow(serial: String) {
         frontPending += serial
-        shownFromBackground += serial
+        _shownFromBackground.update { it + serial }
         _background.update { it - serial }
     }
 
@@ -205,8 +207,8 @@ class MirrorController(
     fun closeWindow(serial: String) {
         val backgrounded = synchronized(lock) {
             val session = _open.value[serial]
-            if (session != null && serial in shownFromBackground && serial !in _background.value) {
-                shownFromBackground -= serial
+            if (session != null && serial in _shownFromBackground.value && serial !in _background.value) {
+                _shownFromBackground.update { it - serial }
                 frontPending -= serial
                 _background.update { it + serial }
                 // Its watcher may have ended while the window showed (a disconnect shows the scrim there).
@@ -245,7 +247,7 @@ class MirrorController(
             _open.update { it - serial }
             _background.update { it - serial }
             frontPending -= serial
-            shownFromBackground -= serial
+            _shownFromBackground.update { it - serial }
             s
         }
         shutDown(session)
@@ -272,7 +274,7 @@ class MirrorController(
             _open.value = emptyMap()
             _background.value = emptySet()
             frontPending.clear()
-            shownFromBackground.clear()
+            _shownFromBackground.value = emptySet()
             all
         }
         sessions.forEach(::shutDown)
@@ -351,7 +353,7 @@ class MirrorController(
                     if (it) {
                         _open.update { m -> m - serial }
                         _background.update { b -> b - serial }
-                        shownFromBackground -= serial
+                        _shownFromBackground.update { it - serial }
                     }
                 }
             }

@@ -115,6 +115,7 @@ private fun TrayPopupBody(
     val failures by reportFailures.collectAsState()
     val adbDevices by mirrorController.devices.collectAsState()
     val mirrors by mirrorController.open.collectAsState()
+    val shownFromBackground by mirrorController.shownFromBackground.collectAsState()
     val follow by inputFollowing.state.collectAsState()
     val arrange by arranger.state.collectAsState()
 
@@ -159,6 +160,7 @@ private fun TrayPopupBody(
         screenshotNote = note,
         follow = follow,
         bugReports = popupBugReports(jobs, failures),
+        hidesToBackground = shownFromBackground,
     )
 
     fun onEvent(event: PopupEvent) {

@@ -119,7 +119,12 @@ data class TrayPopupUiState(
     val follow: FollowState = FollowState(),
     /** Each device's bug report: running (the bug button's ring), or a tray report's failure. */
     val bugReports: Map<String, PopupBugReport> = emptyMap(),
+    /** Mirrors whose window was shown from a background session: closing it puts the session back ([stopLabel]). */
+    val hidesToBackground: Set<String> = emptySet(),
 )
+
+/** The stage's close action: Hide window for a window that goes back to the background, else Stop mirroring. */
+internal fun stopLabel(hidesToBackground: Boolean): String = if (hidesToBackground) "Hide window" else "Stop mirroring"
 
 /** The line under the stage actions after a screenshot. Each screenshot gets a new [id], so a repeat flashes again. */
 data class ScreenshotNote(val text: String, val id: Long)
@@ -347,7 +352,7 @@ private fun Details(device: PopupDevice, state: TrayPopupUiState, sendOpen: Bool
             if (panel !is SendPanel.Hidden) {
                 SendToggle(sendOpen, (panel as? SendPanel.Choose)?.selected?.size ?: 0) { onEvent(PopupEvent.ToggleSend) }
             }
-            StageAction("Stop mirroring", Icons.Filled.Close) { onEvent(PopupEvent.Stop(serial)) }
+            StageAction(stopLabel(serial in state.hidesToBackground), Icons.Filled.Close) { onEvent(PopupEvent.Stop(serial)) }
         } else {
             StageAction("Mirror", Icons.Filled.PlayArrow) { onEvent(PopupEvent.Act(TrayAction.Mirror, serial)) }
         }
