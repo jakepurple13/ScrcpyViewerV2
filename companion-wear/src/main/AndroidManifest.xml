@@ -9,13 +9,13 @@
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:label="Scrcpy Vwr Companion"
-        android:theme="@android:style/Theme.DeviceDefault">
+        android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
         <meta-data android:name="com.google.android.wearable.standalone" android:value="true" />
         <!-- Which edition this is: the desktop and linked computers see it in Hello. -->
         <meta-data android:name="com.programmersbox.scrcpyviewer.EDITION" android:value="Wear" />
 
         <activity
-            android:name=".wear.StatusActivity"
+            android:name=".wear.WearActivity"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

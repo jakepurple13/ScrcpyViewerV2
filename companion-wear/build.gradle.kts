@@ -1,7 +1,7 @@
 import java.util.Base64
 
-// The Wear OS edition of the companion (spec 3, 5.10): companion-core's services behind a status screen, until
-// sub-PR 7 gives it a round-screen UI. Same package, signing key and versionCode as :companion; its versionName ends
+// The Wear OS edition of the companion (spec 3, 5.10): companion-core's services behind round-screen Remote and
+// Capture pages (Wear Compose Material 3). Same package, signing key and versionCode as :companion; its versionName ends
 // in "-wear", which is how the desktop tells the editions apart. Keep the signing setup in step with
 // companion/build.gradle.kts.
 
@@ -128,6 +128,7 @@ dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.wear.compose.material3)
     implementation(libs.androidx.wear.compose.foundation)
+    implementation(libs.androidx.activity.compose)
     testImplementation(libs.kotlin.test)
     testImplementation(libs.kotlin.test.junit)
     testImplementation(libs.robolectric)
