@@ -6,6 +6,7 @@ import com.programmersbox.scrcpyviewer.ui.theme.CustomPalette
 import com.programmersbox.scrcpyviewer.ui.theme.ThemeMode
 import com.programmersbox.scrcpyviewer.ui.theme.ThemePalette
 import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
+import com.programmersbox.scrcpyviewer.remote.RelayConfig
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -281,5 +282,26 @@ class AppSettingsTest {
         val s = AppSettings(file).settings.value
         assertEquals(mapOf("Pixel" to EmulatorPrefs(mirrorWhenReady = true)), s.emulatorPrefs)
         assertFalse(Files.exists(dir.resolve("settings.json.bak")))
+    }
+
+    @Test
+    fun `oldSettingsFileLoadsPublic`() {
+        Files.writeString(file, """{"themeMode":"Light"}""")
+        assertEquals(RelayConfig.Public, AppSettings(file).settings.value.remoteRelay)
+    }
+
+    @Test
+    fun `custom relay persists`() {
+        val custom = RelayConfig.Custom(listOf("https://relay.example.com"))
+        AppSettings(file).update { it.copy(remoteRelay = custom) }
+        assertEquals(custom, AppSettings(file).settings.value.remoteRelay)
+    }
+
+    @Test
+    fun `debugBuildIgnoresCustomRelay`() {
+        val custom = Settings(remoteRelay = RelayConfig.Custom(listOf("https://relay.example.com")))
+        assertEquals(RelayConfig.Public, desktopRelay(custom, debugBuild = true))
+        assertEquals(custom.remoteRelay, desktopRelay(custom, debugBuild = false))
+        assertEquals(RelayConfig.Public, desktopRelay(Settings(), debugBuild = false))
     }
 }

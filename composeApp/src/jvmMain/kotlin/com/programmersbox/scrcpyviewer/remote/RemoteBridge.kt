@@ -9,6 +9,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,6 +20,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.net.InetAddress
@@ -57,7 +60,8 @@ class RemoteBridge(
     private val transport: RemoteTransport,
     private val identity: SecretIdentity,
     parent: CoroutineScope,
-    private val relay: RelayConfig = RelayConfig.Public,
+    /** The relay the first bind uses; [setRelay] rebinds with a new one. */
+    private val relay: () -> RelayConfig = { RelayConfig.Public },
     private val backoff: List<Duration> = listOf(1.seconds, 2.seconds, 5.seconds, 10.seconds, 30.seconds, 60.seconds),
     private val helloTimeout: Duration = 10.seconds,
     private val pingEvery: Duration = 5.seconds,
@@ -67,14 +71,42 @@ class RemoteBridge(
     private val _status = MutableStateFlow<Map<PeerId, BridgeStatus>>(emptyMap())
     val status: StateFlow<Map<PeerId, BridgeStatus>> = _status.asStateFlow()
 
-    /** Bound on the first dial, so a computer with no linked device never starts iroh. */
-    private val endpoint: Deferred<RemoteEndpoint> =
-        scope.async(Dispatchers.IO, start = CoroutineStart.LAZY) { transport.bind(identity, relay, ALPN_REMOTE) }
+    /**
+     * Bound on the first dial, so a computer with no linked device never starts iroh. [setRelay] replaces it (under
+     * [lock]) with a new lazy one that first waits for the old one to close: one identity is bound at a time.
+     */
+    @Volatile private var endpoint: Deferred<RemoteEndpoint> = lazyEndpoint(relay, after = null)
     private val lock = Any()
     private val workers = HashMap<PeerId, Worker>()
 
+    /** One relay change at a time. */
+    private val rebind = Mutex()
+
     /** This computer's lasting endpoint (bound on first use): code linking runs on it, so the device trusts its id. */
     suspend fun endpoint(): RemoteEndpoint = endpoint.await()
+
+    private fun lazyEndpoint(relay: () -> RelayConfig, after: Job?): Deferred<RemoteEndpoint> =
+        scope.async(Dispatchers.IO, start = CoroutineStart.LAZY) {
+            after?.join()
+            val ep = transport.bind(identity, relay(), ALPN_REMOTE)
+            // Replaced while binding: close it here, since its result is thrown away.
+            if (!isActive) {
+                runCatching { ep.close() }
+                throw CancellationException("endpoint replaced")
+            }
+            ep
+        }
+
+    /** Closes [old] if it was bound (or is binding); a bind that never started is only cancelled. */
+    private suspend fun closeEndpoint(old: Deferred<RemoteEndpoint>) {
+        @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+        if (!old.isActive && !old.isCompleted) {
+            old.cancel()
+            old.join()
+            return
+        }
+        runCatching { old.await() }.getOrNull()?.let { runCatching { it.close() } }
+    }
 
     /** Set by [follow]: told when a device should stop being dialed (it ended the session, or a Connect failed). */
     @Volatile private var onPark: (PeerId, Parked) -> Unit = { _, _ -> }
@@ -102,9 +134,48 @@ class RemoteBridge(
     }
 
     /** Asks [peer] to turn remote access off, over its live control channel; false when it isn't linked now. */
-    suspend fun sendDisable(peer: PeerId): Boolean {
+    suspend fun sendDisable(peer: PeerId): Boolean = send(peer, RemoteControl.Disable)
+
+    /** Asks [peer] to forget this computer, over its live control channel; false when it isn't linked now. */
+    suspend fun sendForget(peer: PeerId): Boolean = send(peer, RemoteControl.Forget)
+
+    private suspend fun send(peer: PeerId, m: RemoteControl): Boolean {
         val control = synchronized(lock) { workers[peer] }?.control ?: return false
-        return runCatching { control.send(RemoteControl.Disable) }.isSuccess
+        return runCatching { control.send(m) }.isSuccess
+    }
+
+    /**
+     * Moves this computer and its linked devices to [relay]. Every live device is sent SetRelay first (best effort,
+     * at most 2 s each, all at once); a device saves it and restarts its own endpoint, so its link drops without
+     * EndSession. Then, under [lock] so [reconcile] sees either the old workers or the new ones, the endpoint is
+     * swapped for a lazy one bound with [relay] (it binds only after the old one closes) and every worker is stopped
+     * and started again. Stopped workers never park ([Worker.park] checks its job), so devices redial, not park.
+     */
+    suspend fun setRelay(relay: RelayConfig): Unit = rebind.withLock {
+        val urls = relay.toUrls()
+        val live = synchronized(lock) { workers.values.mapNotNull { w -> w.control?.let { it to w.link } } }
+        coroutineScope {
+            live.forEach { (control, link) ->
+                launch {
+                    withTimeoutOrNull(2.seconds) {
+                        runCatching { control.send(RemoteControl.SetRelay(urls)) }.onFailure { if (it is CancellationException) throw it }
+                        // Closing at once could drop the message unread; give the device time to drop the link itself.
+                        link?.awaitClosed()
+                    }
+                }
+            }
+        }
+        synchronized(lock) {
+            val old = endpoint
+            val restart = workers.values.map { w -> w.stop("relay changed"); w.restartRecord() }
+            workers.clear()
+            val closed = scope.launch(Dispatchers.IO) { closeEndpoint(old) }
+            endpoint = lazyEndpoint({ relay }, after = closed)
+            restart.forEach { (r, once) ->
+                once?.let { dialOnce[r.id] = it }
+                workers[r.id] = Worker(r).also { it.start() }
+            }
+        }
     }
 
     fun close() {
@@ -112,8 +183,9 @@ class RemoteBridge(
             workers.values.forEach { it.stop() }
             workers.clear()
         }
+        val ep = endpoint
         @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-        if (endpoint.isCompleted) runCatching { endpoint.getCompleted().close() }
+        if (ep.isCompleted) runCatching { ep.getCompleted().close() }
         scope.cancel()
     }
 
@@ -156,16 +228,21 @@ class RemoteBridge(
         @Volatile private var server: ServerSocket? = null
         private var step = 0
         /** Whether the current session's Hello came: a session that came up is a Connect that worked. */
-        private var cameUp = false
+        @Volatile private var cameUp = false
+        /** The [dialOnce] park this worker's first session still answers for; null once that session ended. */
+        @Volatile private var once: Parked? = null
+
+        /** This worker's record, and its dial-once park when its first session hasn't come up yet. */
+        fun restartRecord(): Pair<RemoteDeviceRecord, Parked?> = record to once?.takeUnless { cameUp }
 
         fun start() {
             wscope.launch { run() }
         }
 
-        fun stop() {
+        fun stop(reason: String = "remote access off") {
             runCatching { server?.close() }
             runCatching { control?.close() }
-            runCatching { link?.close("remote access off") }
+            runCatching { link?.close(reason) }
             closeSockets()
             job.cancel()
         }
@@ -181,7 +258,7 @@ class RemoteBridge(
 
         private suspend fun run() {
             // Taken now: a Connect on a parked device starts this worker right after dialOnce.
-            var once = dialOnce.remove(record.id)
+            once = dialOnce.remove(record.id)
             while (wscope.isActive) {
                 val bound = runCatching {
                     runInterruptible(Dispatchers.IO) { ServerSocket(record.port, 50, InetAddress.getLoopbackAddress()) }
@@ -237,7 +314,7 @@ class RemoteBridge(
 
         /** One link from dial to close, and how it ended. */
         private suspend fun session(): Ending {
-            val ep = endpoint.await()
+            val ep = this@RemoteBridge.endpoint.await()
             val l = ep.connect(record.id, alpn = ALPN_REMOTE)
             val c = l.openControl(wscope, pingEvery)
             try {

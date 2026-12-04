@@ -1,7 +1,10 @@
 package com.programmersbox.scrcpyviewer.state
 
+import com.programmersbox.scrcpyviewer.BuildInfo
 import com.programmersbox.scrcpyviewer.Os
 import com.programmersbox.scrcpyviewer.agent.AgentSettings
+import com.programmersbox.scrcpyviewer.remote.RelayConfig
+import com.programmersbox.scrcpyviewer.remote.effective
 import com.programmersbox.scrcpyviewer.ui.devices.info.DetailTab
 import com.programmersbox.scrcpyviewer.ui.theme.AppTheme
 import com.programmersbox.scrcpyviewer.ui.theme.CustomNeon
@@ -111,7 +114,13 @@ data class Settings(
     val agent: AgentSettings = AgentSettings(),
     /** Soft wrap for log lines: shared by the live Logcat tab, a bug report's Logcat and its Kernel log. */
     val logcatWrap: Boolean = false,
+    /** The relays remote access uses when no direct path exists; pushed to linked devices. Public when absent. */
+    val remoteRelay: RelayConfig = RelayConfig.Public,
 )
+
+/** The relay this computer binds with and sends devices: debug builds always use the public relay. */
+fun desktopRelay(settings: Settings, debugBuild: Boolean = BuildInfo.DEBUG_BUILD.toBoolean()): RelayConfig =
+    settings.remoteRelay.effective(debugBuild)
 
 /** One AVD's launcher options. [lastBootMillis] is how long its last successful boot took (the progress estimate). */
 @Serializable
