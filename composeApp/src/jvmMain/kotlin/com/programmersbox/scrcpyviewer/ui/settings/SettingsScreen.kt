@@ -109,6 +109,7 @@ fun SettingsScreen(
         onResetInstallId = viewModel::resetInstallId,
         onAgentEnabled = viewModel::setAgentEnabled,
         onAgentChangeMode = viewModel::setAgentChangeMode,
+        onAgentSessionMode = viewModel::setAgentSessionMode,
         onAgentSwitch = viewModel::setAgentSwitch,
         onAgentGroup = viewModel::setAgentGroup,
         onAgentNotifyControl = viewModel::setAgentNotifyControl,

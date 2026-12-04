@@ -8,6 +8,7 @@ import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.serialProp
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Reply
 import com.programmersbox.scrcpyviewer.agent.BackgroundSessions
 import com.programmersbox.scrcpyviewer.agent.BadArgs
+import com.programmersbox.scrcpyviewer.agent.SessionMode
 import com.programmersbox.scrcpyviewer.agent.serialOr
 import com.programmersbox.scrcpyviewer.ui.mirror.MirrorController
 import kotlinx.coroutines.NonCancellable
@@ -81,17 +82,32 @@ internal fun AgentToolsImpl.sessionTools(reg: AgentToolsImpl.Registrar) {
     reg.tool(
         "start_session",
         "Starts a scrcpy session on a phone, which tap, swipe, type_text, press_key, recording_start and the other " +
-            "changes need. Ask the user first, in the chat: \"background or a window?\". window false runs it in the " +
-            "background with no window (under Ask me the user answers a system notification first); window true opens " +
-            "its mirror window. A phone with a mirror window open already has a session: nothing changes.",
+            "changes need. list_devices gives the user's sessionMode. Under ask, ask the user first, in the chat: " +
+            "\"background or a window?\", and pass window. Under window or background, don't ask and leave window out: " +
+            "the user's setting decides. A background session has no window (under Ask me the user answers a system " +
+            "notification first); a window session opens the phone's mirror window. A phone with a mirror window open " +
+            "already has a session: nothing changes.",
         schema(
             AgentToolsImpl.SERIAL to serialProp,
-            "window" to bool("true: open the phone's mirror window. false: run in the background, with no window."),
-            required = listOf("window"),
+            "window" to bool(
+                "Under sessionMode ask: true opens the phone's mirror window, false runs it in the background. " +
+                    "Ignored under window or background.",
+            ),
         ),
         readOnly = false, switch = AgentSwitch.Sessions,
     ) {
-        val window = bool("window") ?: throw BadArgs("Pass window: true for a mirror window, false for the background.")
+        val mode = settings().sessionMode
+        val window = when (mode) {
+            SessionMode.Window -> true
+            SessionMode.Background -> false
+            SessionMode.Ask -> bool("window") ?: throw BadArgs("Pass window: true for a mirror window, false for the background.")
+        }
+        // When the user's setting picked, the reply says so: the agent may have asked for the other.
+        val why = when (mode) {
+            SessionMode.Ask -> ""
+            SessionMode.Window -> " (your Settings › AI picks Mirror window)"
+            SessionMode.Background -> " (your Settings › AI picks Background)"
+        }
         val serial = phoneSerial()
         val name = sessions.name(serial)
         val kind = sessions.kind(serial)
@@ -99,7 +115,7 @@ internal fun AgentToolsImpl.sessionTools(reg: AgentToolsImpl.Registrar) {
         if (window) {
             sessions.open(serial, window = true)
             sessionOwners.remove(serial)
-            return@tool Reply.Ok("Opened a mirror window on $name.", "$serial · window")
+            return@tool Reply.Ok("Opened a mirror window on $name$why.", "$serial · window")
         }
         // In the Don't allow minute the gate would refuse: say so before starting scrcpy only to stop it again.
         denied(AgentSwitch.Sessions, serial)?.let { return@tool it }
@@ -125,7 +141,7 @@ internal fun AgentToolsImpl.sessionTools(reg: AgentToolsImpl.Registrar) {
             sessionOwners.remove(serial)
             return@tool Reply.Ok("Opened a mirror window on $name.", "$serial · window")
         }
-        Reply.Ok("Running in the background on $name.", "$serial · background")
+        Reply.Ok("Running in the background on $name$why.", "$serial · background")
     }
 
     reg.tool(

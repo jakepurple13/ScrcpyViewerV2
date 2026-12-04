@@ -378,6 +378,7 @@ fun MirrorWindow(
         bugReportTile = { bugReportTile(reportJobs[serial], device?.info?.sdk, reportTile.failure, reportTile.opened) },
         onRecordTrace = { traceDialog.open(serial) },
         traceTile = { traceTile(traceJobs.value[serial], device?.info?.sdk) },
+        chooseFolder = { transferDialogs.chooseFolder(it) },
     )
     // ⌘⇧O (Ctrl+Shift+O) opens a report file from this window too; a bad file is said here.
     val openReport = rememberOpenReportPicker(bugReportWindows, onError = ::notify)

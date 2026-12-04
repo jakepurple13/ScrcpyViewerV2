@@ -12,6 +12,7 @@ import com.programmersbox.scrcpyviewer.agent.ChangeMode
 import com.programmersbox.scrcpyviewer.agent.Notice
 import com.programmersbox.scrcpyviewer.agent.Notifier
 import com.programmersbox.scrcpyviewer.agent.PermissionGate
+import com.programmersbox.scrcpyviewer.agent.SessionMode
 import com.programmersbox.scrcpyviewer.agent.call
 import com.programmersbox.scrcpyviewer.agent.error
 import com.programmersbox.scrcpyviewer.agent.ok
@@ -221,6 +222,43 @@ class SessionToolsTest {
         assertTrue(mirrors.background.value.isEmpty())
         assertTrue(notifier.notices.isEmpty(), "a window needs no question")
         assertTrue(mirrors.takeFrontRequest("serial"), "the new window comes to the front")
+    }
+
+    @Test
+    fun underAskAMissingWindowIsRefused(): Unit = runBlocking {
+        val c = client()
+        assertEquals("Pass window: true for a mirror window, false for the background.", c.call("start_session", "serial" to "serial").error())
+        assertTrue(opens.isEmpty(), "nothing started")
+    }
+
+    @Test
+    fun theWindowSettingOverridesTheAgent(): Unit = runBlocking {
+        val c = client { it.copy(sessionMode = SessionMode.Window) }
+        assertEquals(
+            "Opened a mirror window on Galaxy A15 (your Settings › AI picks Mirror window).",
+            c.call("start_session", "serial" to "serial", "window" to false).ok().text,
+        )
+        assertEquals(listOf("serial" to true), opens.toList())
+        assertTrue(mirrors.background.value.isEmpty())
+        assertTrue(notifier.notices.isEmpty(), "a window needs no question")
+    }
+
+    @Test
+    fun theBackgroundSettingOverridesTheAgentAndStillAsks(): Unit = runBlocking {
+        val c = client { it.copy(sessionMode = SessionMode.Background) }
+        val started = scope.async { c.call("start_session", "serial" to "serial", "window" to true) }
+        eventually { notifier.notices.size == 1 }
+        notifier.press("Allow")
+        assertEquals("Running in the background on Galaxy A15 (your Settings › AI picks Background).", started.await().ok().text)
+        assertEquals(setOf("serial"), mirrors.background.value)
+    }
+
+    @Test
+    fun aSetSessionModeNeedsNoWindowArgument(): Unit = runBlocking {
+        val c = client(ChangeMode.Allow) { it.copy(sessionMode = SessionMode.Background) }
+        assertEquals("Running in the background on Galaxy A15 (your Settings › AI picks Background).", c.call("start_session", "serial" to "serial").ok().text)
+        assertTrue(notifier.notices.isEmpty(), "Allow needs no prompt")
+        assertEquals(setOf("serial"), mirrors.background.value)
     }
 
     @Test
