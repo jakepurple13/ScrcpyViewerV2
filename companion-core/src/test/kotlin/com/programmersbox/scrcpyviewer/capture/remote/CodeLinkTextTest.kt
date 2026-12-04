@@ -9,7 +9,7 @@ import kotlin.test.assertNull
 class CodeLinkTextTest {
     private val code = PairingCode.parse("123456")!!
     private val now = 1_000_000L
-    private val type = "Type this code in Scrcpy Vwr on your computer: Devices › Connect with a code. It changes in 1:42."
+    private val type = "Type this code in Scrcpy Vwr on your computer: Devices › Pair over Wi-Fi › Remote. It changes in 1:42."
     private val expect = "After you allow the computer, Android asks \"Allow debugging?\". Tap Allow there too."
     private val adbOff = "Remote debugging is off on this device. The computer can link now, but it can't connect " +
         "until this device has been plugged into a computer and set up once."
@@ -19,7 +19,7 @@ class CodeLinkTextTest {
         val lines = codeLinkLines(CodeLinkState.Showing(code, now + 102_000, adbReady = true), now, remoteOn = false)
         assertEquals(CodeLinkLines("Link a computer", "123 456", listOf(type, expect)), lines)
         val late = codeLinkLines(CodeLinkState.Showing(code, now + 5_000, adbReady = true), now, remoteOn = false)
-        assertEquals("Type this code in Scrcpy Vwr on your computer: Devices › Connect with a code. It changes in 0:05.", late.body.first())
+        assertEquals("Type this code in Scrcpy Vwr on your computer: Devices › Pair over Wi-Fi › Remote. It changes in 0:05.", late.body.first())
     }
 
     @Test

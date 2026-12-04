@@ -188,16 +188,12 @@ internal fun DevicesScreen(
     val pickerScope = rememberCoroutineScope()
     val picker = rememberPickerGuard()
     var pairing by remember { mutableStateOf(false) }
-    // Connect with a code opens the same dialog on its Remote tab.
-    var pairingFromCode by remember { mutableStateOf(false) }
     val pairAnchor = remember { PairDialogAnchor() }
     pairAnchor.visibility.targetState = pairing
     // Kept while the dialog shrinks back into its button after closing.
     if (pairAnchor.showing) {
         // Owned by the dialog: closing it clears the ViewModel, which stops polling.
         val pairingVm = koinViewModel<WifiPairingViewModel>(viewModelStoreOwner = rememberComposedViewModelStoreOwner())
-        // Before the state is first read, so the dialog opens on that tab instead of sliding to it.
-        remember(pairingVm) { if (pairingFromCode) pairingVm.openOn(PairingTab.Remote) }
         LaunchedEffect(pairingVm) { viewModel.state.collect { pairingVm.devicesChanged(it.devices) } }
         LaunchedEffect(pairingVm) {
             // A device linked on the Remote tab is ready: select it and close.
@@ -215,7 +211,7 @@ internal fun DevicesScreen(
         val pairingState by pairingVm.state.collectAsStateWithLifecycle()
         WifiPairingDialog(
             pairingState, remember(pairingVm) { pairingVm.actions() }, onDismiss = { pairing = false },
-            visibleState = pairAnchor.visibility, anchor = pairAnchor, fromCode = pairingFromCode,
+            visibleState = pairAnchor.visibility, anchor = pairAnchor,
         )
     }
     DevicesContent(
@@ -232,14 +228,7 @@ internal fun DevicesScreen(
         modifier = modifier,
         onPreset = viewModel::applyPreset,
         panes = panes,
-        onPairWifi = {
-            pairingFromCode = false
-            pairing = true
-        },
-        onConnectCode = {
-            pairingFromCode = true
-            pairing = true
-        },
+        onPairWifi = { pairing = true },
         onConnectWifi = viewModel::connectOverWifi,
         onDisconnect = viewModel::disconnect,
         remoteLinks = viewModel.remoteLinks.collectAsStateWithLifecycle().value,
@@ -316,8 +305,6 @@ internal fun DevicesContent(
     presetMenuOpen: Boolean = false,
     panes: ListDetailPanes = rememberListDetailPanes(),
     onPairWifi: () -> Unit = {},
-    /** Connect with a code: the pairing dialog on its Remote tab. */
-    onConnectCode: () -> Unit = {},
     onConnectWifi: (String) -> Unit = {},
     onDisconnect: (String) -> Unit = {},
     /** Mirrors one link of a phone on USB and Wi-Fi, by serial (the split Mirror button's menu). */
@@ -389,7 +376,7 @@ internal fun DevicesContent(
                         onSelect(it)
                         panes.push()
                     },
-                    onSelect, rowActions, onPairWifi, onConnectCode,
+                    onSelect, rowActions, onPairWifi,
                     contextMenuSerial, onRestartAdb, restartSucceeded, pairAnchor,
                     emulators, onEmulator, onChooseSdk, motion, emulatorNow,
                 )
@@ -504,7 +491,6 @@ private fun DeviceColumn(
     onHighlight: (String) -> Unit,
     actions: RowActions,
     onPairWifi: () -> Unit,
-    onConnectCode: () -> Unit,
     contextMenuSerial: String?,
     onRestartAdb: () -> Unit,
     restartSucceeded: Boolean?,
@@ -607,18 +593,6 @@ private fun DeviceColumn(
             Icon(Icons.Filled.Wifi, contentDescription = null, Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Text("Pair over Wi-Fi")
-        }
-        val codeOrigin = rememberPairOrigin(pairAnchor)
-        FilledTonalButton(
-            onClick = {
-                codeOrigin?.claim()
-                onConnectCode()
-            },
-            modifier = Modifier.fillMaxWidth().pairDialogOrigin(codeOrigin),
-        ) {
-            Icon(Icons.Filled.Public, contentDescription = null, Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text("Connect with a code")
         }
     }
 }

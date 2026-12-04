@@ -16,7 +16,7 @@ fun codeLinkLines(state: CodeLinkState, now: Long, remoteOn: Boolean): CodeLinkL
             state.code.toString(),
             listOfNotNull(
                 state.note,
-                "Type this code in Scrcpy Vwr on your computer: Devices › Connect with a code. " +
+                "Type this code in Scrcpy Vwr on your computer: Devices › Pair over Wi-Fi › Remote. " +
                     "It changes in ${left / 60}:${"%02d".format(left % 60)}.",
                 "After you allow the computer, Android asks \"Allow debugging?\". Tap Allow there too.",
                 if (state.adbReady) null

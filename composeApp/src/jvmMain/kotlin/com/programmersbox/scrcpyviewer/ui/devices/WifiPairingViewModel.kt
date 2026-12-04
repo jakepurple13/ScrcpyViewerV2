@@ -167,9 +167,6 @@ class WifiPairingViewModel(
 
     fun selectTab(tab: PairingTab) = _state.update { it.copy(tab = tab, error = null) }
 
-    /** Starts the dialog on [tab], before it first shows (Connect with a code opens it on the Remote tab). */
-    fun openOn(tab: PairingTab) = selectTab(tab)
-
     /** Typed or pasted text in the code boxes: digits only, up to 6; the sixth starts the link. */
     fun typeCode(text: String) {
         val now = _state.value.remote as? RemoteLinkUi.Entering ?: return

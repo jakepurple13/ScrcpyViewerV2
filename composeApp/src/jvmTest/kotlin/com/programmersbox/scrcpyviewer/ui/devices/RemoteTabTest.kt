@@ -252,35 +252,4 @@ class RemoteTabTest {
             scene.close()
         }
     }
-
-    @Test
-    fun connectWithCodeOpensRemoteTab() = onEdt {
-        var clicked = 0
-        val scene = ImageComposeScene(1000, 800, Density(1f)) {
-            MaterialTheme(colorScheme = lightColorScheme()) {
-                CompositionLocalProvider(LocalReduceMotion provides true) {
-                    Box {
-                        DevicesContent(
-                            DevicesUiState(), onSelect = {}, onOpen = {}, onQuery = {}, onGroup = {}, onToggle = { _, _ -> },
-                            onValue = { _, _ -> }, onSave = {}, onSaveAsNew = {}, onMirror = {}, motion = false,
-                            onConnectCode = { clicked++ },
-                        )
-                    }
-                }
-            }
-        }
-        try {
-            repeat(60) { scene.render(it * 16_000_000L) }
-            fun SemanticsNode.has(): Boolean = "Connect with a code" in texts() || children.any { it.has() }
-            val button = assertNotNull(scene.nodes().lastOrNull { SemanticsActions.OnClick in it.config && it.has() }, "no Connect with a code")
-            button.config[SemanticsActions.OnClick].action?.invoke()
-            assertEquals(1, clicked)
-        } finally {
-            scene.close()
-        }
-        // Opening from that button starts the dialog on the Remote tab.
-        val vm = vm(FakeLinking())
-        vm.openOn(PairingTab.Remote)
-        assertEquals(PairingTab.Remote, vm.state.value.tab)
-    }
 }
