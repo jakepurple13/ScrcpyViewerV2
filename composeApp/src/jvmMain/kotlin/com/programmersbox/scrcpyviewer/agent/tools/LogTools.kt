@@ -8,6 +8,7 @@ import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.serialProp
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.str
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Reply
 import com.programmersbox.scrcpyviewer.agent.BadArgs
+import com.programmersbox.scrcpyviewer.agent.serialOr
 import com.programmersbox.scrcpyviewer.logcat.EntryInfo
 import com.programmersbox.scrcpyviewer.logcat.LineSplitter
 import com.programmersbox.scrcpyviewer.logcat.LogcatEntry
@@ -170,8 +171,7 @@ internal fun AgentToolsImpl.logTools(reg: AgentToolsImpl.Registrar) {
         schema(AgentToolsImpl.SERIAL to serialProp),
         readOnly = false, switch = AgentSwitch.LogcatClear,
     ) {
-        change(AgentSwitch.LogcatClear, "clear the log")?.let { return@tool it }
-        val serial = phoneSerial()
+        val serial = change(AgentSwitch.LogcatClear, "clear the log").serialOr { return@tool it }
         val (out, exit) = runWithExit(serial, "logcat -c")
         if (exit != 0) return@tool failed("Couldn't clear the log", out, exit, serial)
         if (phone.logcat.clear(serial)) {

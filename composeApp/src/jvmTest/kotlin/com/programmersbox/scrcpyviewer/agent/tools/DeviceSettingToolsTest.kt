@@ -178,6 +178,13 @@ class DeviceSettingToolsTest {
         assertEquals("Changing the language needs the phone's Settings app.", e)
         assertTrue(adb.commands.isEmpty())
         assertEquals(null, h.controller.confirm)
+        assertEquals("serial · language needs Settings", h.activity.events.value.last().summary)
+    }
+
+    @Test
+    fun theSwitchNamesWhatCanChange() {
+        // Language can't be changed from here, so the switch doesn't name it.
+        assertEquals("Dark mode, font size, animations, stay awake, show taps", AgentSwitch.DeviceSettings.description)
     }
 
     @Test

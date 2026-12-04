@@ -10,6 +10,8 @@ import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.serialProp
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.str
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Reply
 import com.programmersbox.scrcpyviewer.agent.BadArgs
+import com.programmersbox.scrcpyviewer.agent.PermissionGate
+import com.programmersbox.scrcpyviewer.agent.serialOr
 import com.programmersbox.scrcpyviewer.scrcpy.ControlMessage
 import com.programmersbox.scrcpyviewer.scrcpy.ControlMessage.Companion.POINTER_ID_VIRTUAL_FINGER
 import com.programmersbox.scrcpyviewer.scrcpy.Position
@@ -89,7 +91,7 @@ internal fun AgentToolsImpl.inputTools(reg: AgentToolsImpl.Registrar) {
         val serial = phoneSerial()
         val before = screen(serial)
         if (x != null && y != null) before?.check("The point", x, y)
-        change(AgentSwitch.Input, action)?.let { return@tool it }
+        change(AgentSwitch.Input, action, serial).serialOr { return@tool it }
         val screen = before ?: screen(serial) ?: return@tool Reply.Error(NO_FRAME, "$serial · no picture")
         val (px, py) = if (x != null && y != null) {
             screen.check("The point", x, y)
@@ -105,11 +107,9 @@ internal fun AgentToolsImpl.inputTools(reg: AgentToolsImpl.Registrar) {
             center
         }
         val at = screen.position(px.toFloat(), py.toFloat())
-        if (!touch(serial, InputMapper.ACTION_DOWN, at, 1f)) return@tool Reply.Error(VIEW_ONLY, "$serial · view-only")
+        if (!touch(serial, InputMapper.ACTION_DOWN, at, 1f)) return@tool notTaken(serial)
         // Down went in: the finger always comes up.
-        if (!withContext(NonCancellable) { touch(serial, InputMapper.ACTION_UP, at, 0f) }) {
-            return@tool Reply.Error(VIEW_ONLY, "$serial · view-only")
-        }
+        if (!withContext(NonCancellable) { touch(serial, InputMapper.ACTION_UP, at, 0f) }) return@tool notTaken(serial)
         phone.mirror.showTap(serial, Offset(at.x.toFloat(), at.y.toFloat()))
         actionWords = text?.let { "tapped “${it.take(CHIP_TEXT)}”" }
         Reply.Ok("Tapped at $px, $py.", "$serial · tapped $px, $py")
@@ -139,15 +139,21 @@ internal fun AgentToolsImpl.inputTools(reg: AgentToolsImpl.Registrar) {
         val before = screen(serial)
         before?.check("The start", x1, y1)
         before?.check("The end", x2, y2)
-        change(AgentSwitch.Input, "swipe")?.let { return@tool it }
+        change(AgentSwitch.Input, "swipe", serial).serialOr { return@tool it }
         val screen = before ?: screen(serial) ?: return@tool Reply.Error(NO_FRAME, "$serial · no picture")
         screen.check("The start", x1, y1)
         screen.check("The end", x2, y2)
         val steps = maxOf(1, duration / MOVE_EVERY_MS)
         val points = (0..steps).map { i -> screen.position(x1 + (x2 - x1) * i / steps.toFloat(), y1 + (y2 - y1) * i / steps.toFloat()) }
-        if (!liftedSwipe(points) { action, p -> touch(serial, action, p, if (action == InputMapper.ACTION_UP) 0f else 1f) }) {
-            return@tool Reply.Error(VIEW_ONLY, "$serial · view-only")
+        // Between moves: stop (the finger still lifts) if the window closed or the user took control back.
+        var stopped: String? = null
+        val swiped = liftedSwipe(points) { action, p ->
+            if (action == InputMapper.ACTION_MOVE && stopped == null) stopped = interrupted(serial)
+            if (stopped != null && action != InputMapper.ACTION_UP) false
+            else touch(serial, action, p, if (action == InputMapper.ACTION_UP) 0f else 1f)
         }
+        stopped?.let { return@tool Reply.Error("Stopped the swipe: $it", "$serial · swipe stopped") }
+        if (!swiped) return@tool notTaken(serial)
         Reply.Ok("Swiped from $x1, $y1 to $x2, $y2.", "$serial · swiped")
     }
 
@@ -159,18 +165,26 @@ internal fun AgentToolsImpl.inputTools(reg: AgentToolsImpl.Registrar) {
         schema(AgentToolsImpl.SERIAL to serialProp, "text" to str("The text to type.")),
         readOnly = false, switch = AgentSwitch.Input,
     ) {
-        val text = string("text") ?: throw BadArgs("Pass text: what to type.")
+        // Spaces are content here: kept as sent.
+        val text = rawString("text")?.takeIf { it.isNotEmpty() } ?: throw BadArgs("Pass text: what to type.")
         if (text.length > MAX_TEXT) throw BadArgs("At most $MAX_TEXT characters a call; send the rest in another call.")
-        change(AgentSwitch.Input, "type text")?.let { return@tool it }
-        val serial = phoneSerial()
+        val serial = change(AgentSwitch.Input, "type text").serialOr { return@tool it }
         var typed = 0
+        val partly = { why: String ->
+            Reply.Error("Typed $typed of ${text.length} characters, then stopped: $why", "$serial · $typed of ${text.length} chars")
+        }
         for (chunk in chunks(text)) {
+            // Between pieces: stop if the window closed or the user took control back.
+            interrupted(serial)?.let { why -> return@tool if (typed == 0) Reply.Error(why, "$serial · stopped") else partly(why) }
             if (!phone.mirror.send(serial, ControlMessage.InjectText(chunk))) {
-                if (typed == 0) return@tool Reply.Error(VIEW_ONLY, "$serial · view-only")
-                return@tool Reply.Error(
-                    "Typed $typed of ${text.length} characters before the mirror window stopped accepting input.",
-                    "$serial · $typed of ${text.length} chars",
-                )
+                return@tool when {
+                    typed == 0 -> notTaken(serial)
+                    !phone.mirror.isOpen(serial) -> partly(PermissionGate.closed(serial))
+                    else -> Reply.Error(
+                        "Typed $typed of ${text.length} characters before the mirror window stopped accepting input.",
+                        "$serial · $typed of ${text.length} chars",
+                    )
+                }
             }
             typed += chunk.length
         }
@@ -186,11 +200,10 @@ internal fun AgentToolsImpl.inputTools(reg: AgentToolsImpl.Registrar) {
         val name = string("key")?.lowercase() ?: throw BadArgs("Pass key: one of ${KEY_NAMES.keys.joinToString()}.")
         val code = KEY_NAMES[name]
             ?: throw BadArgs("Unknown key \"${name.take(CHIP_TEXT)}\": use one of ${KEY_NAMES.keys.joinToString()}.")
-        change(AgentSwitch.Input, "press $name")?.let { return@tool it }
-        val serial = phoneSerial()
+        val serial = change(AgentSwitch.Input, "press $name").serialOr { return@tool it }
         val sent = phone.mirror.send(serial, ControlMessage.InjectKeycode(InputMapper.KEY_ACTION_DOWN, code, 0, 0)) &&
             phone.mirror.send(serial, ControlMessage.InjectKeycode(InputMapper.KEY_ACTION_UP, code, 0, 0))
-        if (!sent) return@tool Reply.Error(VIEW_ONLY, "$serial · view-only")
+        if (!sent) return@tool notTaken(serial)
         actionWords = "pressed $name"
         Reply.Ok("Pressed $name.", "$serial · $name")
     }
@@ -199,6 +212,13 @@ internal fun AgentToolsImpl.inputTools(reg: AgentToolsImpl.Registrar) {
 private suspend fun AgentToolsImpl.screen(serial: String): Screen? {
     val frame = phone.mirror.frameSize(serial)?.takeIf { it.width > 0 && it.height > 0 } ?: return null
     return Screen(deviceSize(serial), frame)
+}
+
+/** A message the window didn't take: it closed, or it isn't accepting input (view-only). */
+private fun AgentToolsImpl.notTaken(serial: String): Reply.Error = if (!phone.mirror.isOpen(serial)) {
+    Reply.Error(PermissionGate.closed(serial), "$serial · window closed")
+} else {
+    Reply.Error(VIEW_ONLY, "$serial · view-only")
 }
 
 private fun AgentToolsImpl.touch(serial: String, action: Int, at: Position, pressure: Float): Boolean =

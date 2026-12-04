@@ -44,7 +44,7 @@ class AiSkillTest {
             "export_curl", "export_mosquitto_pub", "start_capture", "stop_capture", "set_apps", "set_mode",
             "clear_capture", "save_har",
         ).forEach { assertTrue("`$it`" in section, it) }
-        listOf("Off", "Ask me", "Allow", "mirror window", "Never install", "masked").forEach { assertTrue(it in section, it) }
+        listOf("a switch turned off refuses them", "Ask me", "Allow", "mirror window", "Never install", "masked").forEach { assertTrue(it in section, it) }
     }
 
     @Test

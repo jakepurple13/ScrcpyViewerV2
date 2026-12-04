@@ -132,6 +132,39 @@ class CommandTemplateTest {
     }
 
     @Test
+    fun `more ways to evaluate text take no values`() {
+        val rows = listOf(
+            "sh -ec '{x}'", // combined flags ending in c
+            "bash -lc \"{x}\"",
+            "su 0 -xc {x}",
+            "source {x}",
+            "xargs sh < {x}",
+            "echo {x} | xargs",
+            "typeset -i n={x}",
+            "integer n={x}",
+            "test {x} -eq 0", // arithmetic -eq evaluates on mksh
+            "[ {x} -eq 0 ]",
+            "if [ -n {x} ]; then echo y; fi",
+            ". {x}",
+            "cd /sdcard && . {x}",
+            "true; . {x}",
+            "echo {x} | sh",
+            "echo {x}|bash",
+            "echo {x} | su",
+            "echo {x} | mksh -s",
+            "echo {x} | /system/bin/sh",
+        )
+        for (template in rows) assertNull(shell(template, "1"), "refused: $template")
+        // Plain words that only look alike still fill.
+        assertEquals("ls . 'v'", shell("ls . {x}", "v"))
+        assertEquals("echo testing 'v' | grep sh", shell("echo testing {x} | grep sh", "v"))
+        assertEquals(
+            "logcat --pid=\$(pidof -s 'com.a')",
+            CommandTemplate.substituteForShell("logcat --pid=\$(pidof -s {package})", mapOf("package" to "com.a")),
+        )
+    }
+
+    @Test
     fun `a variable right after a dollar is refused`() {
         assertNull(CommandTemplate.substituteForShell("echo {d}{x}", mapOf("x" to "(echo PWNED)"), raw = mapOf("d" to "$")))
         assertNull(CommandTemplate.substituteForShell("echo \"{d}{x}\"", mapOf("x" to "(echo PWNED)"), raw = mapOf("d" to "$")))

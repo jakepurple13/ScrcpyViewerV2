@@ -24,8 +24,9 @@ object CommandTemplate {
      *
      * With [quoted] values it refuses (null) what this can't model: a value holding NUL, CR or LF; a variable in a
      * comment, after a backslash or after `$`; a heredoc (`<<`), `$'…'`, backticks, `${…}`, `$((…))`, `((`, `[[`,
-     * the words `eval`, `let` or `-c`, or `$(…)` inside double quotes anywhere in the command as built; and quotes left
-     * open at the end. With no [quoted] values it is [substitute].
+     * words that evaluate text ([EVALUATES]: `eval`, `sh -c`, `source`, `test`, a pipe into a shell, …), or `$(…)` inside
+     * double quotes anywhere in the command as built; and quotes left open at the end. With no [quoted] values it is
+     * [substitute].
      */
     fun substituteForShell(command: String, quoted: Map<String, String>, raw: Map<String, String> = emptyMap()): String? {
         if (quoted.isEmpty()) return substitute(command, raw)
@@ -67,8 +68,18 @@ object CommandTemplate {
     /** Shell syntax whose quoting [ShellScan] doesn't follow. */
     private val UNMODELLED = listOf("<<", "$'", "`", "\${", "$((", "[[", "((")
 
-    /** Words that run a correctly quoted value as code: `eval`, `let`, and `-c` (`sh -c`, `su -c`). */
-    private val EVALUATES = Regex("""(^|[\s;&|()])(eval|let|-c)($|[\s;&|()])""")
+    /**
+     * Words that may run a correctly quoted value as code, matched conservatively: `eval`, `let`, `source`, `xargs`,
+     * `typeset`, `integer`, `test` and `[` (mksh evaluates `-eq`'s sides as arithmetic); flags ending in c (`sh -c`,
+     * `sh -ec`, `bash -lc`, `su -c`); `.` as a command; and a pipe into a shell (`| sh`, `| bash`, `| su`, `| mksh`).
+     */
+    private val EVALUATES = Regex(
+        listOf(
+            """(^|[\s;&|()])(eval|let|source|xargs|typeset|integer|test|\[|-[A-Za-z]*c)($|[\s;&|()])""",
+            """(^|[;&|()]|\b(then|do|else)\s)\s*\.($|\s)""",
+            """\|\s*(\S*/)?(sh|bash|su|mksh)($|[\s;&|()])""",
+        ).joinToString("|"),
+    )
 
     private enum class ShellQuote { None, Single, Double }
 

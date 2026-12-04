@@ -195,8 +195,8 @@ Rules:
 - Never install, update or uninstall the companion app (Scrcpy Vwr Capture) yourself, and never ask the user to
   install it from you: when a tool says it is missing or old, tell the user to press **Install** or **Update** in
   the mirror window's **Network** tab.
-- Control tools follow the user's choice in **Settings › AI**: **Off** refuses them (tell the user; don't
-  retry); **Ask me** shows the user a prompt in the mirror window and waits up to 60 s (if they say no, don't
+- Control tools follow the user's choice in **Settings › AI**: a switch turned off refuses them (tell the user;
+  don't retry); **Ask me** shows the user a prompt in the mirror window and waits up to 60 s (if they say no, don't
   retry for a minute); **Allow** needs no prompt. Watching every app also needs **Watch every app**, and
   `clear_capture` and `save_har` need **Clear and save captures**.
 - Your apps go into your own watch list. The user's views never change, and `stop_capture` only lets go of yours.
@@ -228,10 +228,10 @@ These tools change the phone, each behind its own switch in **Settings › AI �
 | `launch_app`, `stop_app`, `clear_app_data`, `set_permission`, `open_link` | Open, force-stop and reset apps, grant or revoke a runtime permission, open a link. `clear_app_data` erases the app's data. |
 | `push_file` | Copy a file to the phone. Local files only from the user's home folder, outside hidden folders. |
 | `set_device_setting` | Dark mode, font size, animations, stay awake, show taps. It returns `previous`: pass it back to undo. Locale is refused. |
-| `run_action` | Run one of the user's quick actions (see `list_actions`). Ones that confirm ask the user every time. |
+| `run_action` | Run one of the user's quick actions (see `list_actions`). Ones that confirm, and ones an agent made or changed, ask the user every time. |
 | `logcat_clear` | Empty the phone's log. |
 
-Under **Off** these are refused (tell the user; don't retry). Under **Ask me** the user gets a prompt on the first
+A switch turned off refuses its tools (tell the user; don't retry). Under **Ask me** the user gets a prompt on the first
 change in a mirror window; if they say no, don't retry for a minute. Under **Allow** there is no prompt, and every
 change switched on is covered until that window closes. Prefer the least destructive tool, and undo your
 `set_device_setting` changes when the test is done.

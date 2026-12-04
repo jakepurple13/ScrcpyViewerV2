@@ -79,7 +79,8 @@ class PushToolsTest {
         val push = adb.pushes.single()
         assertEquals("/sdcard/Download/notes.txt", push.target)
         assertEquals("  hello\n", String(push.bytes), "whitespace is kept")
-        assertEquals(listOf("stat -c %F '/sdcard/Download/notes.txt'$withExit"), adb.commands)
+        // Checked before the gate, and again after it.
+        assertEquals(List(2) { "stat -c %F '/sdcard/Download/notes.txt'$withExit" }, adb.commands)
         assertTrue("/sdcard/Download/notes.txt" in r.text && "8 B" in r.text, r.text)
         assertTrue(!r.text.startsWith("Replaced"), r.text)
         assertEquals(emptyList(), leftovers(), "the temp file is deleted")
@@ -128,11 +129,14 @@ class PushToolsTest {
         val ssh = Files.createDirectories(local.resolve(".ssh")).resolve("id_rsa").also { it.writeText("key") }
         val hidden = Files.createDirectories(local.resolve("a").resolve(".hidden")).resolve("x").also { it.writeText("x") }
         val outside = tmp.resolve("outside.txt").also { it.writeText("x") }
+        // Library (macOS) and AppData (Windows) hold app secrets: refused in any case.
+        val library = Files.createDirectories(local.resolve("library").resolve("Keychains")).resolve("login.db").also { it.writeText("x") }
+        val appData = Files.createDirectories(local.resolve("AppData").resolve("Roaming")).resolve("token").also { it.writeText("x") }
         val adb = FakeAgentAdb()
         val c = client(adb, mode = ChangeMode.Ask)
         val msg = "push_file only copies files from your home folder, outside hidden folders. Ask the user to copy that " +
             "file somewhere in their home folder first."
-        for (p in listOf(ssh, hidden, outside, Path.of("/etc/hosts"))) {
+        for (p in listOf(ssh, hidden, outside, Path.of("/etc/hosts"), library, appData)) {
             assertEquals(msg, c.call("push_file", "name" to "x.txt", "path" to p.toString()).error(), p.toString())
         }
         assertTrue(adb.pushes.isEmpty() && adb.commands.isEmpty(), "nothing reaches the phone")
@@ -198,6 +202,9 @@ class PushToolsTest {
         assertTrue(Regex("""/data/local/tmp/svwr_[0-9a-f]{16}""").matches(hop), hop)
         assertEquals(
             listOf(
+                // Checked before the gate, and again after it.
+                "dumpsys package com.example.notes",
+                "run-as com.example.notes stat -c %F './files/seed.json'$withExit",
                 "dumpsys package com.example.notes",
                 "run-as com.example.notes stat -c %F './files/seed.json'$withExit",
                 "chmod 644 '$hop'$withExit",
@@ -255,6 +262,20 @@ class PushToolsTest {
         val adb = FakeAgentAdb("dumpsys package com.example.shop" to dump("com.example.shop", debuggable = false))
         val r = client(adb).call("push_file", "name" to "seed.json", "content" to "{}", "package" to "com.example.shop")
         assertTrue("debuggable" in r.text, r.text)
+        assertTrue(adb.pushes.isEmpty())
+    }
+
+    @Test
+    fun phoneChecksComeBeforeAsking(): Unit = runBlocking {
+        // Not debuggable, or a folder with that name: refused without a prompt.
+        val adb = FakeAgentAdb(
+            "dumpsys package com.example.shop" to dump("com.example.shop", debuggable = false),
+            "stat " to "directory\n__svwr_exit=0\n",
+        )
+        val c = client(adb, mode = ChangeMode.Ask)
+        assertTrue("debuggable" in c.call("push_file", "name" to "seed.json", "content" to "{}", "package" to "com.example.shop").error())
+        assertTrue("folder" in c.call("push_file", "name" to "Camera", "content" to "hi").error())
+        assertNull(h.controller.confirm, "refused before asking")
         assertTrue(adb.pushes.isEmpty())
     }
 

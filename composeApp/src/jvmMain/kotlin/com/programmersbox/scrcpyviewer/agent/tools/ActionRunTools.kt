@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.agent.tools
 
+import com.programmersbox.scrcpyviewer.actions.ActionSource
 import com.programmersbox.scrcpyviewer.actions.CommandTemplate
 import com.programmersbox.scrcpyviewer.actions.CustomAction
 import com.programmersbox.scrcpyviewer.actions.RunOnceAction
@@ -11,6 +12,7 @@ import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.schema
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.serialProp
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.str
 import com.programmersbox.scrcpyviewer.agent.BadArgs
+import com.programmersbox.scrcpyviewer.agent.serialOr
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -28,10 +30,10 @@ internal fun AgentToolsImpl.actionRunTools(reg: AgentToolsImpl.Registrar) {
         "run_action",
         "Runs one of the user's quick actions (see list_actions) on the phone by id or exact name, and answers its " +
             "output (at most $MAX_OUTPUT characters). A toggle needs on: true runs its on command, false its off " +
-            "command. A run-once action's {variables} take values, else the action's defaults; values are inserted " +
-            "quoted for the shell, so each stays one literal word. Values are filled only into plain command words; " +
+            "command, and takes no values. A run-once action's {variables} take values, else the action's defaults; " +
+            "values are inserted quoted for the shell, so each stays one literal word. Values are filled only into plain command words; " +
             "actions whose command evaluates text (eval, sh -c, arithmetic) take no values from agents. An action " +
-            "marked confirm asks the user every time.",
+            "marked confirm, or one an agent made or changed, asks the user every time.",
         schema(
             AgentToolsImpl.SERIAL to serialProp,
             "id" to str("The action's id from list_actions. Used before name when both are given."),
@@ -52,19 +54,17 @@ internal fun AgentToolsImpl.actionRunTools(reg: AgentToolsImpl.Registrar) {
         val action = findAction(phone.actions())
         val (command, verb) = when (action) {
             is ToggleAction -> {
+                if (stringMap("values") != null) throw BadArgs("Toggles take no values.")
                 val on = bool("on") ?: throw BadArgs("Pass on: true runs ${action.name}'s on command, false its off command.")
                 (if (on) action.on else action.off) to "run ${action.name.take(CHIP_NAME)} (${if (on) "on" else "off"})"
             }
             is RunOnceAction -> substitute(action, stringMap("values").orEmpty()) to "run ${action.name.take(CHIP_NAME)}"
         }
-        // A confirm action gets one prompt, for this run alone; the others go through the usual gate.
-        val refused = if (action is RunOnceAction && action.confirm) {
-            confirmEveryTime(AgentSwitch.RunActions, verb)
-        } else {
-            change(AgentSwitch.RunActions, verb)
-        }
-        refused?.let { return@tool it }
-        val serial = phoneSerial()
+        // A confirm action, or one an agent wrote or changed, gets one prompt for this run alone; the others go
+        // through the usual gate.
+        val askEveryTime = action is RunOnceAction && action.confirm || action.source == ActionSource.Ai
+        val gated = if (askEveryTime) confirmEveryTime(AgentSwitch.RunActions, verb) else change(AgentSwitch.RunActions, verb)
+        val serial = gated.serialOr { return@tool it }
         // In a subshell on its own line: the whole command's errors are kept, and neither an `exit` nor a trailing
         // #comment can hide the exit code.
         val (out, exit) = runWithExit(serial, "( $command\n)")

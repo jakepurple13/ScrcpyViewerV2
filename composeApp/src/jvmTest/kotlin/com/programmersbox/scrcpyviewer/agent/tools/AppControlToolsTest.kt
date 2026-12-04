@@ -11,6 +11,7 @@ import com.programmersbox.scrcpyviewer.agent.error
 import com.programmersbox.scrcpyviewer.agent.ok
 import com.programmersbox.scrcpyviewer.agent.text
 import com.programmersbox.scrcpyviewer.agent.withSwitch
+import com.programmersbox.scrcpyviewer.capture.COMPANION_PACKAGE
 import com.programmersbox.scrcpyviewer.ui.mirror.network.NetConfirm
 import io.modelcontextprotocol.kotlin.sdk.client.Client
 import kotlinx.coroutines.async
@@ -171,6 +172,58 @@ class AppControlToolsTest {
         }
         assertTrue(adb.commands.isEmpty())
         assertEquals(null, h.controller.confirm)
+    }
+
+    @Test
+    fun openLinkRefusesUnsafeSchemes(): Unit = runBlocking {
+        val adb = FakeAgentAdb()
+        val c = client(adb, mode = ChangeMode.Ask)
+        for (u in listOf("javascript:alert(1)", "JavaScript:x", " intent:#Intent;end", "INTENT://x#Intent;end", "file:///sdcard/a", "File:/x", "content://media/x", "\tcontent:x")) {
+            val e = c.call("open_link", "url" to u).error()
+            assertTrue("javascript:, intent:, file: and content:" in e, "$u: $e")
+        }
+        assertTrue(adb.commands.isEmpty())
+        assertEquals(null, h.controller.confirm, "refused before the gate")
+    }
+
+    @Test
+    fun oddUrlsStayOneQuotedWord(): Unit = runBlocking {
+        val adb = FakeAgentAdb("am start" to "Starting: Intent { act=android.intent.action.VIEW }\n__svwr_exit=0\n")
+        val c = client(adb)
+        for (u in listOf("-n com.evil/.Main", "\$(reboot)", "`reboot`", "https://x.com/\$(id)`id`").map { it.replace(" ", "%20") }) {
+            c.call("open_link", "url" to u).ok()
+        }
+        assertEquals(
+            listOf("'-n%20com.evil/.Main'", "'\$(reboot)'", "'`reboot`'", "'https://x.com/\$(id)`id`'")
+                .map { "am start -a android.intent.action.VIEW -d $it 2>&1; echo __svwr_exit=\$?" },
+            adb.commands,
+        )
+    }
+
+    @Test
+    fun theCompanionAppIsProtected(): Unit = runBlocking {
+        val adb = FakeAgentAdb()
+        val c = client(adb, mode = ChangeMode.Ask)
+        val msg = "Scrcpy Vwr Capture is part of Scrcpy Vwr; change it from the app instead."
+        assertEquals(msg, c.call("clear_app_data", "package" to COMPANION_PACKAGE).error())
+        assertEquals(msg, c.call("stop_app", "package" to COMPANION_PACKAGE).error())
+        assertEquals(msg, c.call("set_permission", "package" to COMPANION_PACKAGE, "permission" to "android.permission.CAMERA", "granted" to false).error())
+        assertTrue(adb.commands.isEmpty())
+        assertEquals(null, h.controller.confirm, "refused before the gate")
+    }
+
+    @Test
+    fun developmentPermissionsAreRefused(): Unit = runBlocking {
+        val adb = FakeAgentAdb()
+        val c = client(adb, mode = ChangeMode.Ask)
+        for (p in listOf("WRITE_SECURE_SETTINGS", "READ_LOGS", "DUMP", "PACKAGE_USAGE_STATS", "INTERACT_ACROSS_USERS")) {
+            for (granted in listOf(true, false)) {
+                val e = c.call("set_permission", "package" to "com.example.shop", "permission" to "android.permission.$p", "granted" to granted).error()
+                assertEquals("android.permission.$p is a development permission; grant it from a computer shell yourself if you mean to.", e)
+            }
+        }
+        assertTrue(adb.commands.isEmpty())
+        assertEquals(null, h.controller.confirm, "refused before the gate")
     }
 
     @Test

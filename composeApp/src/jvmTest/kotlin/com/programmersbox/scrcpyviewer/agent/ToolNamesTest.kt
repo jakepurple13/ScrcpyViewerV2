@@ -58,7 +58,7 @@ class ToolNamesTest {
         )) {
             assertTrue(Regex("\\b$tool\\b").containsMatchIn(text), "instructions name change tool $tool")
         }
-        assertTrue("mirror window open" in text && "Ask me" in text && "Allow" in text && "Off" in text)
+        assertTrue("mirror window open" in text && "Ask me" in text && "Allow" in text && "a switch turned off refuses it" in text)
         assertTrue("don't retry for a minute" in text.substringAfter("Phone tools"), "the phone part repeats the no-retry rule")
         assertTrue("Data tab" in text && "Database tab" !in text)
         assertTrue("never asks first" in text, "recording is not gated")

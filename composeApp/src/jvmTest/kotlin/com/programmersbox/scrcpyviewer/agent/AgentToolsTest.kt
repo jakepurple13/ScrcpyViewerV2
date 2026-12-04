@@ -65,6 +65,7 @@ import kotlin.io.path.readText
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
@@ -705,6 +706,9 @@ class AgentToolsTest {
         settings,
     )
 
+    private fun AgentToolsImpl.Gated.refusal(): String =
+        assertIs<AgentToolsImpl.Reply.Refused>(assertIs<AgentToolsImpl.Gated.Stop>(this).reply).message
+
     /** A call by Claude Code naming the phone, made directly on this harness's tools. */
     private fun AgentHarness.call(): AgentToolsImpl.Call = tools.Call(
         "claude-code", JsonObject(mapOf("serial" to JsonPrimitive("serial"))), AgentSessionContext(activity, Instant::now),
@@ -719,12 +723,12 @@ class AgentToolsTest {
             // No window and the switch off: the switch is named first (spec 6.3).
             assertEquals(
                 AgentToolsImpl.switchOff(AgentSwitch.CaptureControl),
-                assertIs<AgentToolsImpl.Reply.Refused>(p.call().change(AgentSwitch.CaptureControl, "start watching")).message,
+                p.call().change(AgentSwitch.CaptureControl, "start watching").refusal(),
             )
             p.settings = p.settings.withSwitch(AgentSwitch.CaptureControl, true)
             assertEquals(
                 PermissionGate.noWindow("serial"),
-                assertIs<AgentToolsImpl.Reply.Refused>(p.call().change(AgentSwitch.CaptureControl, "start watching")).message,
+                p.call().change(AgentSwitch.CaptureControl, "start watching").refusal(),
             )
         } finally {
             p.close()
@@ -739,10 +743,10 @@ class AgentToolsTest {
             p.start()
             assertEquals(
                 PermissionGate.noWindow("serial"),
-                assertIs<AgentToolsImpl.Reply.Refused>(p.call().change(AgentSwitch.CaptureControl, "start watching")).message,
+                p.call().change(AgentSwitch.CaptureControl, "start watching").refusal(),
             )
             p.openWindow()
-            assertNull(p.call().change(AgentSwitch.CaptureControl, "start watching"))
+            assertEquals("serial", assertIs<AgentToolsImpl.Gated.Go>(p.call().change(AgentSwitch.CaptureControl, "start watching")).serial)
             assertNull(p.onUi { p.controller.confirm })
         } finally {
             p.close()
@@ -759,7 +763,21 @@ class AgentToolsTest {
             p.until { p.controller.confirm is NetConfirm.AgentControl }
             assertEquals("Let Claude Code control capture?", p.onUi { p.controller.confirm!!.title })
             p.onUi { p.controller.allowAgentControl(p.controller.confirm!!) }
-            assertNull(withTimeout(10_000) { ask.await() })
+            assertIs<AgentToolsImpl.Gated.Go>(withTimeout(10_000) { ask.await() })
+        } finally {
+            p.close()
+        }
+    }
+
+    @Test
+    fun onlyChangesSwitchesGoThroughTheGate(): Unit = runBlocking {
+        val p = phoneHarness()
+        try {
+            p.start()
+            p.openWindow()
+            assertFailsWith<IllegalArgumentException> { p.call().change(AgentSwitch.LogcatRead, "read") }
+            assertFailsWith<IllegalArgumentException> { p.call().confirmEveryTime(AgentSwitch.Screenshots, "look") }
+            assertNull(p.onUi { p.controller.confirm })
         } finally {
             p.close()
         }

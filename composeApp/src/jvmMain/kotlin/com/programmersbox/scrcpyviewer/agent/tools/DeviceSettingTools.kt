@@ -7,6 +7,7 @@ import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.serialProp
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.str
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Reply
 import com.programmersbox.scrcpyviewer.agent.BadArgs
+import com.programmersbox.scrcpyviewer.agent.serialOr
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
@@ -62,9 +63,8 @@ internal fun AgentToolsImpl.deviceSettingTools(reg: AgentToolsImpl.Registrar) {
             else -> raw.lowercase().takeIf { it == "true" || it == "false" }
                 ?: throw BadArgs("value for $name is true or false.")
         }
-        if (name == "locale") return@tool Reply.Error(LOCALE_NEEDS_SETTINGS, "language needs Settings")
-        change(AgentSwitch.DeviceSettings, "change $name to $value")?.let { return@tool it }
-        val serial = phoneSerial()
+        if (name == "locale") return@tool Reply.Error(LOCALE_NEEDS_SETTINGS, "${phoneSerial()} · language needs Settings")
+        val serial = change(AgentSwitch.DeviceSettings, "change $name to $value").serialOr { return@tool it }
         val previous = when (name) {
             "dark_mode" -> when (phone.adb.shell(serial, "cmd uimode night").substringAfter(':', "").trim()) {
                 "yes" -> "true"

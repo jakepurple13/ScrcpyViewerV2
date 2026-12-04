@@ -247,6 +247,9 @@ class PermissionGate(
         /** A call in flight when the user pressed Take back: its change is dropped. */
         fun takenBack(serial: String) = "The user took back control of capture on $serial."
 
+        /** A change under way (typing, a swipe) when the user pressed Take back: the rest is dropped. */
+        fun takenBackChange(serial: String) = "The user took back control of $serial, so the rest wasn't sent."
+
         /** A call in flight when the user pressed Stop: its change is dropped. */
         fun stopped(serial: String) = "The user stopped capture on $serial while this call was waiting."
 

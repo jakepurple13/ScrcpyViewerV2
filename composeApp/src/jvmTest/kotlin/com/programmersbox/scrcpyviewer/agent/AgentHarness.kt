@@ -81,6 +81,9 @@ internal class AgentHarness(
     /** The tools [start] built, for calling their helpers directly. */
     lateinit var tools: AgentToolsImpl
 
+    /** The gate [start] built, for the user's Take back. */
+    lateinit var gate: PermissionGate
+
     /** The port [start] listened on. */
     var port: Int = 0
         private set
@@ -98,10 +101,15 @@ internal class AgentHarness(
         downloads.toFile().deleteRecursively()
     }
 
-    fun openWindow() = runBlocking {
+    fun openWindow() {
+        controller = openWindowFor("serial")
+    }
+
+    /** Opens a mirror window (its capture side) for [serial]; [openWindow] opens the one for "serial". */
+    fun openWindowFor(serial: String): NetworkController = runBlocking {
         withContext(ui) {
-            controller = NetworkController(
-                serial = "serial", installer = installer, setup = setup,
+            NetworkController(
+                serial = serial, installer = installer, setup = setup,
                 sessionFactory = { sink -> FakeCapture(sink).also { capture = it } }, probe = FakeProbe(),
                 apps = { listOf(app("com.a"), app("com.b")) }, parentScope = scope, registry = registry, notify = {},
                 telemetry = FakeTelemetry(), autoStart = false, saveAutoStart = {}, computerName = { "Studio" },
@@ -113,7 +121,7 @@ internal class AgentHarness(
     /** Starts the server with the real tools; returns its port. */
     suspend fun start(): Int {
         val captures = AgentCaptures(registry, { listOf(phone) }, { settings }, Dispatchers.IO)
-        val gate = PermissionGate({ settings }, registry)
+        val gate = PermissionGate({ settings }, registry).also { this.gate = it }
         tools = AgentToolsImpl(
             captures, gate, registry, { settings }, appVersion = "9.9.9", downloads = { downloads },
             now = { LocalDateTime.of(2026, 12, 1, 10, 30, 5) }, phone = phoneDeps, recordings = recordings,

@@ -5,12 +5,12 @@ import com.programmersbox.scrcpyviewer.agent.tools.AgentRecordings
 import com.programmersbox.scrcpyviewer.agent.tools.PhoneDeps
 import com.programmersbox.scrcpyviewer.agent.tools.actionRunTools
 import com.programmersbox.scrcpyviewer.agent.tools.actionTools
+import com.programmersbox.scrcpyviewer.agent.tools.appControlTools
 import com.programmersbox.scrcpyviewer.agent.tools.appTools
 import com.programmersbox.scrcpyviewer.agent.tools.bugReportTools
 import com.programmersbox.scrcpyviewer.agent.tools.databaseTools
-import com.programmersbox.scrcpyviewer.agent.tools.deviceTools
-import com.programmersbox.scrcpyviewer.agent.tools.appControlTools
 import com.programmersbox.scrcpyviewer.agent.tools.deviceSettingTools
+import com.programmersbox.scrcpyviewer.agent.tools.deviceTools
 import com.programmersbox.scrcpyviewer.agent.tools.fileTools
 import com.programmersbox.scrcpyviewer.agent.tools.inputTools
 import com.programmersbox.scrcpyviewer.agent.tools.logTools
@@ -84,6 +84,12 @@ data class SavedDto(val path: String, val entries: Int)
 
 /** A wrong argument: answered as an error naming it. */
 internal class BadArgs(message: String) : Exception(message)
+
+/** The phone the gate approved, or [stop] with the refusal (`change(…).serialOr { return@tool it }`). */
+internal inline fun AgentToolsImpl.Gated.serialOr(stop: (AgentToolsImpl.Reply) -> Nothing): String = when (this) {
+    is AgentToolsImpl.Gated.Go -> serial
+    is AgentToolsImpl.Gated.Stop -> stop(reply)
+}
 
 /** What the agent receives for [this] reply. */
 internal fun AgentToolsImpl.Reply.toCallToolResult(): CallToolResult = when (this) {
@@ -182,6 +188,13 @@ class AgentToolsImpl(
         }
     }
 
+    /** What the gate decided for a change: go ahead on [Go.serial] (the phone it approved), or answer [Stop.reply]. */
+    internal sealed interface Gated {
+        class Go(val serial: String) : Gated
+
+        class Stop(val reply: Reply) : Gated
+    }
+
     /** A call's arguments and the calling tool. */
     internal inner class Call(val tool: String, private val args: JsonObject, internal val session: AgentSessionContext) {
         /** The device this call named ([serial]), for the mirror window's agent banner. */
@@ -242,26 +255,49 @@ class AgentToolsImpl(
         }
 
         /**
-         * The checks before a change on the phone, in spec 6.3's order: [switch] on, then the phone ([phoneSerial]),
-         * then the gate, which needs its mirror window open (even under Allow) and under Ask me asks "Let <tool>
-         * <[AgentSwitch.promptPhrase]> <device>?" for [action]. Null: go ahead; else the refusal to answer with.
+         * The checks before a change on the phone, in spec 6.3's order: [switch] on, then the phone ([serial] when
+         * the tool resolved it already, else [phoneSerial]), then the gate, which needs its mirror window open (even
+         * under Allow) and under Ask me asks "Let <tool> <[AgentSwitch.promptPhrase]> <device>?" for [action].
+         * [Gated.Go] carries the phone the gate approved: act on that one, never resolve the phone again.
          */
-        suspend fun change(switch: AgentSwitch, action: String): Reply? {
-            if (!settings().isOn(switch)) return Reply.Refused(switchOff(switch))
-            val serial = phoneSerial()
-            val g = gate.allowChange(tool, serial, action, null, phrase = switch.promptPhrase ?: PermissionGate.CAPTURE_PHRASE)
-            return (g as? Gate.Refused)?.let { Reply.Refused(it.message) }
+        suspend fun change(switch: AgentSwitch, action: String, serial: String? = null): Gated {
+            val phrase = changePhrase(switch)
+            if (!settings().isOn(switch)) return Gated.Stop(Reply.Refused(switchOff(switch)))
+            val phone = serial ?: phoneSerial()
+            return when (val g = gate.allowChange(tool, phone, action, null, phrase = phrase)) {
+                Gate.Allowed -> Gated.Go(phone)
+                is Gate.Refused -> Gated.Stop(Reply.Refused(g.message))
+            }
         }
 
         /**
-         * [change] for a change the user wants asked about every time (a quick action marked confirm): [switch] on,
-         * then the phone, then one prompt for this [action] alone, even under Allow or a grant. The ask checks the
-         * window and the Don't allow minute itself. Null: go ahead; else the refusal to answer with.
+         * [change] for a change the user wants asked about every time (a quick action marked confirm, or one an
+         * agent wrote): [switch] on, then the phone, then one prompt for this [action] alone, even under Allow or a
+         * grant. The ask checks the window and the Don't allow minute itself.
          */
-        suspend fun confirmEveryTime(switch: AgentSwitch, action: String): Reply? {
-            if (!settings().isOn(switch)) return Reply.Refused(switchOff(switch))
-            val g = gate.askEveryTime(tool, phoneSerial(), action, switch.promptPhrase ?: PermissionGate.CAPTURE_PHRASE)
-            return (g as? Gate.Refused)?.let { Reply.Refused(it.message) }
+        suspend fun confirmEveryTime(switch: AgentSwitch, action: String, serial: String? = null): Gated {
+            val phrase = changePhrase(switch)
+            if (!settings().isOn(switch)) return Gated.Stop(Reply.Refused(switchOff(switch)))
+            val phone = serial ?: phoneSerial()
+            return when (val g = gate.askEveryTime(tool, phone, action, phrase)) {
+                Gate.Allowed -> Gated.Go(phone)
+                is Gate.Refused -> Gated.Stop(Reply.Refused(g.message))
+            }
+        }
+
+        private fun changePhrase(switch: AgentSwitch): String {
+            require(switch.kind == SwitchKind.Changes) { "${switch.id} isn't a Changes switch" }
+            return requireNotNull(switch.promptPhrase) { "${switch.id} has no prompt phrase" }
+        }
+
+        /**
+         * Why a change already under way on [serial] must stop, or null to go on: its mirror window closed, or (under
+         * Ask me) the user took back this tool's grant. Checked between the pieces of a long input.
+         */
+        fun interrupted(serial: String): String? = when {
+            !phone.mirror.isOpen(serial) || registry.window(serial) == null -> PermissionGate.closed(serial)
+            settings().changeMode == ChangeMode.Ask && !gate.granted(serial, tool) -> PermissionGate.takenBackChange(serial)
+            else -> null
         }
 
         /** [name] as an object of names to text (numbers and booleans as written); null when left out. */

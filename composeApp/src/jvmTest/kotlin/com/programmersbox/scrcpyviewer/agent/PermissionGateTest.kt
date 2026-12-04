@@ -509,6 +509,27 @@ class PermissionGateTest {
     }
 
     @Test
+    fun askEveryTimeAllowWithoutAGrantGrantsNothing() = runTest {
+        val r = rig()
+        val once = async { r.gate.askEveryTime("claude-code", "serial", "run Wipe cache", "run quick actions on") }
+        runCurrent()
+        r.controller.allowAgentControl(assertIs<NetConfirm.AgentControl>(r.controller.confirm))
+        runCurrent()
+        assertEquals(Gate.Allowed, once.await())
+        assertFalse(r.gate.granted("serial", "claude-code"), "the every-time Allow is for that change alone")
+
+        // The next ordinary change still asks.
+        val next = async { r.gate.allowChange("claude-code", "serial", "tap", null, phrase = "tap and type") }
+        runCurrent()
+        val prompt = assertIs<NetConfirm.AgentControl>(r.controller.confirm)
+        assertFalse(prompt.everyTime)
+        r.controller.allowAgentControl(prompt)
+        runCurrent()
+        assertEquals(Gate.Allowed, next.await())
+        assertTrue(r.gate.granted("serial", "claude-code"))
+    }
+
+    @Test
     fun askEveryTimeAsksUnderAllowAndNeedsTheWindow() = runTest {
         val window = FakeDeviceWindow("serial")
         val windows = FakeDeviceWindows(window)

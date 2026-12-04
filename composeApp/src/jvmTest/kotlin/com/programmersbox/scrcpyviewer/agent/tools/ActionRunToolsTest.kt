@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.agent.tools
 
+import com.programmersbox.scrcpyviewer.actions.ActionSource
 import com.programmersbox.scrcpyviewer.actions.CustomAction
 import com.programmersbox.scrcpyviewer.actions.OutputTarget
 import com.programmersbox.scrcpyviewer.actions.RunOnceAction
@@ -128,6 +129,32 @@ class ActionRunToolsTest {
         h.onUi { h.controller.denyAgentControl(h.controller.confirm!!) }
         withTimeout(10_000) { call.await() }
         assertEquals(2, adb.commands.size)
+    }
+
+    @Test
+    fun agentWrittenActionsAlwaysAsk(): Unit = runBlocking {
+        // An action an agent wrote (or changed through the inbox) is asked about every time, even under Allow.
+        val aiToggle = wifi.copy(source = ActionSource.Ai)
+        val aiOnce = dump.copy(source = ActionSource.Ai)
+        val adb = FakeAgentAdb("( svc wifi" to "__svwr_exit=0\n", "( dumpsys" to "ok\n__svwr_exit=0\n")
+        val c = client(adb, actions = listOf(aiToggle, aiOnce), mode = ChangeMode.Allow)
+        for ((i, args) in listOf(arrayOf<Pair<String, Any?>>("id" to "wifi", "on" to true), arrayOf<Pair<String, Any?>>("id" to "dump")).withIndex()) {
+            val call = h.bg().async { c.call("run_action", *args) }
+            h.until { (h.controller.confirm as? NetConfirm.AgentControl)?.everyTime == true }
+            assertEquals(i, adb.commands.size, "nothing runs before the user answers")
+            h.onUi { h.controller.allowAgentControl(h.controller.confirm!!) }
+            withTimeout(10_000) { call.await() }.ok()
+            assertEquals(i + 1, adb.commands.size)
+        }
+    }
+
+    @Test
+    fun togglesTakeNoValues(): Unit = runBlocking {
+        val adb = FakeAgentAdb()
+        val c = client(adb, mode = ChangeMode.Ask)
+        assertEquals("Toggles take no values.", c.call("run_action", "id" to "wifi", "on" to true, "values" to mapOf("x" to "1")).error())
+        assertTrue(adb.commands.isEmpty())
+        assertEquals(null, h.controller.confirm, "refused before the gate")
     }
 
     @Test

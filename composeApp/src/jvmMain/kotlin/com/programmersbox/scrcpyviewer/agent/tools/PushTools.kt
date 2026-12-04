@@ -8,6 +8,7 @@ import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.serialProp
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.str
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Reply
 import com.programmersbox.scrcpyviewer.agent.BadArgs
+import com.programmersbox.scrcpyviewer.agent.serialOr
 import com.programmersbox.scrcpyviewer.files.formatSize
 import com.programmersbox.scrcpyviewer.files.shellQuote
 import kotlinx.coroutines.Dispatchers
@@ -59,20 +60,17 @@ internal fun AgentToolsImpl.pushTools(reg: AgentToolsImpl.Registrar) {
         if (source is Source.Local) tooBig(source)?.let { return@tool it }
         val where = if (pkg == null) "Download" else "$pkg's files"
         val from = if (source is Source.Local) "${source.shown.take(CHIP_PATH)} as " else ""
-        change(AgentSwitch.FilesPush, "copy $from${name.take(CHIP_NAME)} to $where")?.let { return@tool it }
-        val serial = phoneSerial()
-        if (pkg != null) notDebuggable(serial, pkg)?.let { return@tool it }
-
         // Where the file lands, and the command (inside the app for a package) that says what is there now.
         val target = if (pkg == null) "$DOWNLOAD/$name" else "./files/$name"
         val shown = if (pkg == null) target else "files/$name in $pkg's data folder"
-        val probe = (if (pkg == null) "" else "run-as $pkg ") + "stat -c %F ${shellQuote(target)}"
-        val (probeOut, probeExit) = runWithExit(serial, probe)
-        val existing = if (probeExit == 0) probeOut.lineSequence().map { it.trim() }.lastOrNull { it.isNotEmpty() } else null
-        if (existing != null && !existing.startsWith("regular")) {
-            val kind = if (existing == "directory") "folder" else existing
-            throw BadArgs("${if (pkg == null) target else "files/$name"} is a $kind on the phone; pick another name.")
-        }
+        // The phone checks are reads: once before asking, so the user is never asked about a push that can't
+        // happen, and again after, since the phone may have changed while the user was asked.
+        val asked = phoneSerial()
+        if (pkg != null) notDebuggable(asked, pkg)?.let { return@tool it }
+        existingKind(asked, pkg, name, target)
+        val serial = change(AgentSwitch.FilesPush, "copy $from${name.take(CHIP_NAME)} to $where", asked).serialOr { return@tool it }
+        if (pkg != null) notDebuggable(serial, pkg)?.let { return@tool it }
+        val existing = existingKind(serial, pkg, name, target)
 
         // The file may have changed while the user was asked: check it again, and push its real path.
         val checked = when (source) {
@@ -99,6 +97,21 @@ internal fun AgentToolsImpl.pushTools(reg: AgentToolsImpl.Registrar) {
         val what = if (checked is Source.Local) "${checked.shown} → $name" else name
         Reply.Ok(text, "$serial · $what · $sized${if (existing != null) " · replaced" else ""}")
     }
+}
+
+/**
+ * What is at [target] on the phone now ("regular file", …), inside [pkg] when given; null when nothing is. Refuses
+ * a folder or anything else that isn't a plain file, since the push can't replace it.
+ */
+private suspend fun AgentToolsImpl.existingKind(serial: String, pkg: String?, name: String, target: String): String? {
+    val probe = (if (pkg == null) "" else "run-as $pkg ") + "stat -c %F ${shellQuote(target)}"
+    val (probeOut, probeExit) = runWithExit(serial, probe)
+    val existing = if (probeExit == 0) probeOut.lineSequence().map { it.trim() }.lastOrNull { it.isNotEmpty() } else null
+    if (existing != null && !existing.startsWith("regular")) {
+        val kind = if (existing == "directory") "folder" else existing
+        throw BadArgs("${if (pkg == null) target else "files/$name"} is a $kind on the phone; pick another name.")
+    }
+    return existing
 }
 
 /**
@@ -135,6 +148,9 @@ private sealed interface Source {
     /** [path] as given; [real] with every link resolved; [shown] as `~/Documents/a.txt`. */
     class Local(val path: Path, val real: Path, val shown: String, override val size: Long) : Source
 }
+
+/** Folders right below home that hold other apps' data: never pushed from. */
+private val SECRET_FOLDERS = listOf("Library", "AppData")
 
 private const val OUTSIDE_HOME = "push_file only copies files from your home folder, outside hidden folders. Ask the user " +
     "to copy that file somewhere in their home folder first."
@@ -183,6 +199,8 @@ private suspend fun localFile(file: Path, home: Path): Source.Local = withContex
     if (!real.startsWith(realHome) || real == realHome) throw BadArgs(OUTSIDE_HOME)
     val below = realHome.relativize(real)
     if (below.any { it.toString().startsWith(".") }) throw BadArgs(OUTSIDE_HOME)
+    // Library (macOS) and AppData (Windows) hold other apps' data and secrets.
+    if (SECRET_FOLDERS.any { it.equals(below.first().toString(), ignoreCase = true) }) throw BadArgs(OUTSIDE_HOME)
     when {
         Files.isDirectory(real, LinkOption.NOFOLLOW_LINKS) -> throw BadArgs("path is a folder; push_file copies one file.")
         !Files.isRegularFile(real, LinkOption.NOFOLLOW_LINKS) -> throw BadArgs("path isn't a file on this computer.")

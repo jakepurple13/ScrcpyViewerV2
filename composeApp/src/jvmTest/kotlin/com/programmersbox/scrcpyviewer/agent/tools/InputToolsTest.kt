@@ -54,10 +54,11 @@ class InputToolsTest {
     private suspend fun client(
         adb: FakeAgentAdb = adb(),
         mode: ChangeMode = ChangeMode.Allow,
+        devices: () -> List<Device> = { listOf(device) },
         configure: (AgentSettings) -> AgentSettings = { it },
     ): Client {
         val h = AgentHarness(
-            PhoneDeps(adb, { listOf(device) }, null, { Path.of("") }, { Path.of("") }, { emptyList() }, LogcatBuffers { null }, mirror = mirror),
+            PhoneDeps(adb, devices, null, { Path.of("") }, { Path.of("") }, { emptyList() }, LogcatBuffers { null }, mirror = mirror),
         ).also { harness = it }
         h.settings = configure(h.settings.copy(changeMode = mode))
         val port = h.start()
@@ -309,5 +310,111 @@ class InputToolsTest {
             "Typed 200 of 250 characters before the mirror window stopped accepting input.",
             c.call("type_text", "text" to "a".repeat(250)).error(),
         )
+    }
+
+    @Test
+    fun typeTextKeepsSpaces(): Unit = runBlocking {
+        val c = client()
+        c.call("type_text", "text" to "  two words  ").ok()
+        c.call("type_text", "text" to "   ").ok()
+        assertEquals(listOf("  two words  ", "   "), sent().map { (it as ControlMessage.InjectText).text })
+        assertTrue("text" in c.call("type_text", "text" to "").error())
+    }
+
+    @Test
+    fun actsOnThePhoneTheUserApproved(): Unit = runBlocking {
+        // serial left out: the gate asks about "serial", the only phone with a window.
+        val other = Device("other", DeviceState.Device, "device", "Pixel", "p", 1, false)
+        var attached = listOf(device, other)
+        mirror.open += "other"
+        mirror.frameSizes["other"] = IntSize(540, 1170)
+        val c = client(mode = ChangeMode.Ask, devices = { attached })
+        val call = h.bg().async { c.call("type_text", "text" to "hi") }
+        h.until { h.controller.confirm is NetConfirm.AgentControl }
+        // While the user decides, a second window opens and "serial" is unplugged: resolving again would pick "other".
+        h.openWindowFor("other")
+        attached = listOf(other)
+        h.onUi { h.controller.allowAgentControl(h.controller.confirm!!) }
+        withTimeout(10_000) { call.await() }
+        assertTrue(mirror.sent.none { it.first == "other" }, "never the phone the user wasn't asked about")
+        assertEquals(listOf("serial"), mirror.sent.map { it.first }.distinct())
+    }
+
+    @Test
+    fun typingStopsWhenTheWindowCloses(): Unit = runBlocking {
+        val c = client()
+        var chunks = 0
+        mirror.accept = { m ->
+            if (m is ControlMessage.InjectText && ++chunks == 2) mirror.open.remove("serial")
+            true
+        }
+        val e = c.call("type_text", "text" to "a".repeat(250)).error()
+        assertEquals("Typed 200 of 250 characters, then stopped: The mirror window for serial closed.", e)
+        assertEquals(2, sent().size)
+    }
+
+    @Test
+    fun aClosedWindowIsNotViewOnly(): Unit = runBlocking {
+        val c = client()
+        mirror.accept = {
+            mirror.open.remove("serial")
+            false
+        }
+        val closed = "The mirror window for serial closed."
+        assertEquals(closed, c.call("press_key", "key" to "back").error())
+        mirror.open += "serial"
+        assertEquals(closed, c.call("type_text", "text" to "hi").error())
+        mirror.open += "serial"
+        assertEquals(closed, c.call("tap", "x" to 10, "y" to 10).error())
+    }
+
+    @Test
+    fun typingStopsWhenTheUserTakesBack(): Unit = runBlocking {
+        val c = client(mode = ChangeMode.Ask)
+        var chunks = 0
+        mirror.accept = { m ->
+            if (m is ControlMessage.InjectText && ++chunks == 1) h.gate.takeBack("serial", "claude-code")
+            true
+        }
+        val call = h.bg().async { c.call("type_text", "text" to "a".repeat(250)) }
+        h.until { h.controller.confirm is NetConfirm.AgentControl }
+        h.onUi { h.controller.allowAgentControl(h.controller.confirm!!) }
+        val e = withTimeout(10_000) { call.await() }.error()
+        assertEquals("Typed 100 of 250 characters, then stopped: The user took back control of serial, so the rest wasn't sent.", e)
+        assertEquals(1, sent().size)
+    }
+
+    @Test
+    fun swipeStopsWhenTheWindowCloses(): Unit = runBlocking {
+        val c = client()
+        var moves = 0
+        mirror.accept = { m ->
+            if (m is ControlMessage.InjectTouch && m.action == InputMapper.ACTION_MOVE && ++moves == 2) mirror.open.remove("serial")
+            true
+        }
+        val e = c.call("swipe", "x1" to 100, "y1" to 2000, "x2" to 100, "y2" to 400, "duration_ms" to 160).error()
+        assertEquals("Stopped the swipe: The mirror window for serial closed.", e)
+        // The lift can't reach a closed window; nothing more was sent.
+        val actions = sent().map { (it as ControlMessage.InjectTouch).action }
+        assertEquals(listOf(InputMapper.ACTION_DOWN, InputMapper.ACTION_MOVE, InputMapper.ACTION_MOVE), actions)
+    }
+
+    @Test
+    fun swipeStopsWhenTheUserTakesBackAndLifts(): Unit = runBlocking {
+        val c = client(mode = ChangeMode.Ask)
+        var moves = 0
+        mirror.accept = { m ->
+            if (m is ControlMessage.InjectTouch && m.action == InputMapper.ACTION_MOVE && ++moves == 2) h.gate.takeBack("serial", "claude-code")
+            true
+        }
+        val call = h.bg().async { c.call("swipe", "x1" to 100, "y1" to 2000, "x2" to 100, "y2" to 400, "duration_ms" to 160) }
+        h.until { h.controller.confirm is NetConfirm.AgentControl }
+        h.onUi { h.controller.allowAgentControl(h.controller.confirm!!) }
+        val e = withTimeout(10_000) { call.await() }.error()
+        assertEquals("Stopped the swipe: The user took back control of serial, so the rest wasn't sent.", e)
+        val m = sent().map { it as ControlMessage.InjectTouch }
+        val actions = listOf(InputMapper.ACTION_DOWN, InputMapper.ACTION_MOVE, InputMapper.ACTION_MOVE, InputMapper.ACTION_UP)
+        assertEquals(actions, m.map { it.action })
+        assertEquals(m[2].position, m.last().position, "lifted where the last move landed")
     }
 }

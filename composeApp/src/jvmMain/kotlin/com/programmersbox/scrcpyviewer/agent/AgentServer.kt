@@ -602,11 +602,11 @@ class AgentServer(
               push_file copies a file to the phone (local files only from the user's home folder, outside hidden
               folders); set_device_setting changes dark mode, font size, animations, stay awake or show taps (it
               answers the previous value to pass back to undo; locale is refused); run_action runs a quick action
-              (one that asks to confirm asks the user every time; values are filled quoted and refused for commands
-              that evaluate text); logcat_clear empties the log.
-            Changing the phone follows the user's setting in Settings › AI: Off refuses it; Ask me prompts the user on
-            the first change on a mirror window and waits up to 60 s (if they say no, don't retry for a minute); Allow
-            covers every change switched on until that window closes. Other Phone tools never change the phone
+              (one that asks to confirm, or one an agent made or changed, asks the user every time; values are
+              filled quoted and refused for commands that evaluate text); logcat_clear empties the log.
+            Changing the phone follows the user's settings in Settings › AI: a switch turned off refuses it; Ask me
+            prompts the user on the first change on a mirror window and waits up to 60 s (if they say no,
+            don't retry for a minute); Allow covers every change switched on until that window closes. Other Phone tools never change the phone
             (bugreport_start does start a bug report).
             Use these tools rather than adb while Scrcpy Vwr is connected.
         """.trimIndent()
