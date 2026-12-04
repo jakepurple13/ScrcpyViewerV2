@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -114,4 +115,18 @@ class AgentBoard(
     val state: StateFlow<BoardState> = combine(rows, sessions, asking) { controlling, connected, asking ->
         BoardState(controlling, connected.sortedByDescending { it.connectedAt }, asking)
     }.stateIn(scope, SharingStarted.Eagerly, BoardState())
+}
+
+/**
+ * Activity source for phones in mirror windows: follows [controllers] (a window registers after a Show window and
+ * leaves when it closes), so a row picks up its window's [activity] whenever one is open for its serial.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+fun <C> windowActivityFrom(
+    controllers: Flow<Map<String, C>>,
+    activity: (C) -> Flow<SessionActivity>,
+): (serial: String) -> Flow<SessionActivity> = { serial ->
+    controllers.map { it[serial] }.distinctUntilChanged().flatMapLatest { c ->
+        if (c == null) flowOf(SessionActivity()) else activity(c)
+    }
 }

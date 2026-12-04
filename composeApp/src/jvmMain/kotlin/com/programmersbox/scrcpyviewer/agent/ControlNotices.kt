@@ -43,18 +43,22 @@ interface ControlEvents {
     }
 }
 
-/** These listeners and [other]: each event goes to both, this one first. */
+private fun logListenerFailure(e: Throwable) {
+    System.getLogger("scrcpyviewer.ControlEvents").log(System.Logger.Level.WARNING, "A control listener failed", e)
+}
+
+/** These listeners and [other]: each event goes to both, this one first; one throwing never starves the other. */
 operator fun ControlEvents.plus(other: ControlEvents): ControlEvents {
     val first = this
     return object : ControlEvents {
         override fun started(serial: String, tool: String, askedUser: Boolean) {
-            first.started(serial, tool, askedUser)
-            other.started(serial, tool, askedUser)
+            runCatching { first.started(serial, tool, askedUser) }.onFailure(::logListenerFailure)
+            runCatching { other.started(serial, tool, askedUser) }.onFailure(::logListenerFailure)
         }
 
         override fun ended(serial: String, tool: String, end: ControlEnd) {
-            first.ended(serial, tool, end)
-            other.ended(serial, tool, end)
+            runCatching { first.ended(serial, tool, end) }.onFailure(::logListenerFailure)
+            runCatching { other.ended(serial, tool, end) }.onFailure(::logListenerFailure)
         }
     }
 }

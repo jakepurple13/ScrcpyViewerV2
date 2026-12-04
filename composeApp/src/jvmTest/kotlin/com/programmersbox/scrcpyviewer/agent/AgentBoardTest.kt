@@ -2,7 +2,9 @@ package com.programmersbox.scrcpyviewer.agent
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
@@ -104,5 +106,48 @@ class AgentBoardTest {
         a.ended()
         question.join()
         assertEquals(emptySet(), board.state.value.asking)
+    }
+
+    @Test
+    fun aWindowThatRegistersAfterTheStartFillsTheRow() = runTest(UnconfinedTestDispatcher()) {
+        val controllers = MutableStateFlow<Map<String, MutableStateFlow<SessionActivity>>>(emptyMap())
+        val board = board(backgroundScope, windowActivityFrom(controllers) { it })
+        board.started("w", "codex", false)
+        assertNull(board.state.value.controlling.single().lastAction)
+        val activity = MutableStateFlow(SessionActivity(lastAction = mapOf("codex" to "tap")))
+        controllers.value = mapOf("w" to activity)
+        assertEquals("tap", board.state.value.controlling.single().lastAction)
+        controllers.value = emptyMap()
+        assertNull(board.state.value.controlling.single().lastAction)
+    }
+
+    @Test
+    fun anActivityWrittenFromAnotherThreadReachesTheRow() = kotlinx.coroutines.runBlocking {
+        val activity = MutableStateFlow(SessionActivity())
+        val scope = CoroutineScope(kotlinx.coroutines.Dispatchers.Default)
+        val board = board(scope, windowActivityFrom(MutableStateFlow(mapOf("w" to activity))) { it })
+        board.started("w", "codex", false)
+        Thread { activity.value = SessionActivity(lastAction = mapOf("codex" to "swipe")) }.start()
+        val row = kotlinx.coroutines.withTimeout(5_000) {
+            board.state.first { it.controlling.singleOrNull()?.lastAction != null }
+        }
+        assertEquals("swipe", row.controlling.single().lastAction)
+        scope.cancel()
+    }
+
+    @Test
+    fun aThrowingListenerDoesNotStarveTheOther() {
+        val seen = mutableListOf<String>()
+        val bad = object : ControlEvents {
+            override fun started(serial: String, tool: String, askedUser: Boolean) = error("boom")
+            override fun ended(serial: String, tool: String, end: ControlEnd) = error("boom")
+        }
+        val good = object : ControlEvents {
+            override fun started(serial: String, tool: String, askedUser: Boolean) { seen += "start" }
+            override fun ended(serial: String, tool: String, end: ControlEnd) { seen += "end" }
+        }
+        (bad + good).started("a", "t", false)
+        (bad + good).ended("a", "t", ControlEnd.TakenBack)
+        assertEquals(listOf("start", "end"), seen)
     }
 }
