@@ -6,9 +6,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
@@ -109,6 +111,21 @@ class WearHomeTest {
         rule.onNode(scrollable and hasAnyDescendantText("NETWORK CAPTURE")).performScrollToNode(hasText("Stop watching"))
         rule.onNodeWithText("Stop watching").performClick()
         assertEquals(listOf<Any>("stop"), done)
+    }
+
+    @Test fun appsSharingALabelBothShow() {
+        // A cloned or work-profile app has the same label as the original: two rows, not a crash.
+        val capture = CaptureState.Watching(
+            listOf("com.example.messages", "com.example.messages.work"),
+            "Studio MacBook",
+            mapOf("com.example.messages" to 3, "com.example.messages.work" to 5),
+        )
+        rule.setContent {
+            WearHome(view(), CodeLinkState.Idle, capture, actions, appLabel = { "Messages" }, clock = { now }, initialPage = 1)
+        }
+        rule.onAllNodesWithText("Messages").assertCountEquals(2)
+        rule.onNodeWithText("3").assertExists()
+        rule.onNodeWithText("5").assertExists()
     }
 
     @Test @Config(qualifiers = "w192dp-h192dp-round-watch")

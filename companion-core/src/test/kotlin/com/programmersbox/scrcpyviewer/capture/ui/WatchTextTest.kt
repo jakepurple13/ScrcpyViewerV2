@@ -20,7 +20,7 @@ class WatchTextTest {
         assertEquals(
             WatchCaptureLines(
                 "NETWORK CAPTURE", "Watching 2 apps", null,
-                listOf(WatchAppRow("Messages", "23"), WatchAppRow("Weather", "7")), "Stop watching",
+                listOf(WatchAppRow("com.example.messages", "Messages", "23"), WatchAppRow("com.example.weather", "Weather", "7")), "Stop watching",
             ),
             watchCapture(s) { names[it] ?: it },
         )
@@ -36,7 +36,12 @@ class WatchTextTest {
 
     @Test fun allModeListsEverySeenApp() {
         val s = CaptureState.Watching(emptyList(), "Mac", mapOf("b" to 1, "a" to 4), CaptureMode.All)
-        assertEquals(listOf(WatchAppRow("a", "4"), WatchAppRow("b", "1")), watchCapture(s).apps)
+        assertEquals(listOf(WatchAppRow("a", "a", "4"), WatchAppRow("b", "b", "1")), watchCapture(s).apps)
+    }
+
+    @Test fun appsSharingALabelKeepTheirPackages() {
+        val s = CaptureState.Watching(listOf("m", "m.work"), "Mac", mapOf("m" to 1, "m.work" to 2))
+        assertEquals(listOf("m", "m.work"), watchCapture(s) { "Messages" }.apps.map { it.pkg })
     }
 
     @Test fun idleHasNoStop() {

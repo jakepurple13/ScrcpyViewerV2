@@ -80,7 +80,7 @@ internal fun CapturePage(capture: CaptureState, onStop: () -> Unit, appLabel: (S
                     )
                 }
             }
-            items(lines.apps, key = { "app:" + it.name }) { app ->
+            items(lines.apps, key = { "app:" + it.pkg }) { app ->
                 Row(
                     Modifier.fillMaxWidth().transformedHeight(this, spec).animateItem()
                         .clip(RoundedCornerShape(18.dp)).background(colors.surfaceContainer)

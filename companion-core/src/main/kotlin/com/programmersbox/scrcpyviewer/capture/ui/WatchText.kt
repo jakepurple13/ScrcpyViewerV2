@@ -15,8 +15,11 @@ object WatchWords {
     const val STOP_WATCHING = "Stop watching"
 }
 
-/** One app on the watch's Capture page: its name and how many requests it made. */
-data class WatchAppRow(val name: String, val count: String)
+/**
+ * One app on the watch's Capture page: its [pkg] (unique, unlike labels: a cloned or work-profile app shares its
+ * label), its name and how many requests it made.
+ */
+data class WatchAppRow(val pkg: String, val name: String, val count: String)
 
 /** The watch's Capture page. [body] is null when the title says enough; [stop] null means no Stop button. */
 data class WatchCaptureLines(
@@ -44,7 +47,7 @@ fun watchCapture(
                 WatchWords.CAPTURE_HEADER,
                 text.title,
                 text.body.takeIf { s.packages.isEmpty() && s.counts.isEmpty() },
-                (s.packages + extra).map { WatchAppRow(label(it), (s.counts[it] ?: 0).toString()) },
+                (s.packages + extra).map { WatchAppRow(it, label(it), (s.counts[it] ?: 0).toString()) },
                 WatchWords.STOP_WATCHING,
             )
         }
