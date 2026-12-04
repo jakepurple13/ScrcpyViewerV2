@@ -58,8 +58,9 @@ class RemoteAccessCoreTest {
         }
     }
 
+    private val recent = RecentSessions(File(dir, "recent"))
     private val core = RemoteAccessCore(
-        transport, SecretIdentity.generate(), linked, { hello }, scope,
+        transport, SecretIdentity.generate(), linked, { hello }, scope, recent = recent,
         adbd = { if (adbdUp) Socket(InetAddress.getLoopbackAddress(), adbd.localPort) else throw ConnectException("refused") },
     )
 
@@ -186,5 +187,40 @@ class RemoteAccessCoreTest {
         until("in session") { core.state.value is RemoteState.InSession }
         d.link.close()
         until("back online") { core.state.value is RemoteState.Online }
+    }
+
+    @Test fun sessionEndIsRecorded(): Unit = runBlocking {
+        val d = desktop("Studio MacBook")
+        until("in session") { core.state.value is RemoteState.InSession }
+        d.link.close()
+        until("recorded") { recent.all.value.isNotEmpty() }
+        val past = recent.all.value.single()
+        assertEquals("Studio MacBook", past.computer)
+        assertTrue(past.end >= past.start)
+    }
+
+    @Test fun turnOffEndsTheSessionFirst(): Unit = runBlocking {
+        val d = desktop("Studio MacBook")
+        until("in session") { core.state.value is RemoteState.InSession }
+        val end = scope.async(start = CoroutineStart.UNDISPATCHED) {
+            d.control!!.messages.first { it is RemoteControl.EndSession }
+        }
+        core.stop()
+        assertEquals(RemoteState.Off, core.state.value)
+        assertEquals(RemoteControl.EndSession("remote access off"), withTimeout(5.seconds) { end.await() })
+        withTimeout(5.seconds) { d.link.awaitClosed() }
+    }
+
+    @Test fun removingTheConnectedComputerEndsItsSession(): Unit = runBlocking {
+        val d = desktop("Studio MacBook")
+        until("in session") { core.state.value is RemoteState.InSession }
+        core.endSessionWith(PeerId("c".repeat(64)))
+        delay(300)
+        assertIs<RemoteState.InSession>(core.state.value)
+        val end = scope.async(start = CoroutineStart.UNDISPATCHED) {
+            d.control!!.messages.first { it is RemoteControl.EndSession }
+        }
+        core.endSessionWith(d.endpoint.id)
+        assertEquals(RemoteControl.EndSession("ended by owner"), withTimeout(5.seconds) { end.await() })
     }
 }
