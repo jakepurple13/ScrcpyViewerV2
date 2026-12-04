@@ -11,8 +11,8 @@ import com.programmersbox.scrcpyviewer.traces.record.sidecarPath
 import com.programmersbox.scrcpyviewer.traces.record.writeSidecar
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,8 +26,8 @@ import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.ThreadPoolExecutor
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.createDirectories
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.deleteExisting
@@ -303,6 +303,33 @@ class TraceLibraryTest {
         val names = extractRoot.toFile().list()!!.toSet()
         assertEquals(setOf(com.programmersbox.scrcpyviewer.bugreport.BugReportFile.cacheKey(keep.toRealPath())), names, "only the current zip's folder stays")
         assertTrue(paths.first { it.toString().contains("a.pftrace") }.exists(), "current zip's copy stays")
+    }
+
+    @Test
+    fun openReportKeepsItsTraceCacheOutOfTheRecents() {
+        // A report opened from elsewhere: listed through the recents, not the Bug reports folder.
+        val zip = writeFixtureZip(
+            elsewhere.resolve("open.zip"),
+            "main_entry.txt" to "main.txt",
+            "main.txt" to "text",
+            "FS/data/misc/perfetto-traces/o.pftrace" to "O",
+        )
+        val open = mutableListOf(zip)
+        val lib = TraceLibrary(
+            TracesDir(tracesDir), BugReportSaveDir(reportsDir), BugReportCacheDir(cacheDir), recent, settings, scope, trash, io,
+            openReports = { open.toList() },
+        ) { scanReportZip(it) }
+        recent.value = listOf(zip)
+        val entry = lib.reload().single { it.reportName == "open.zip" }
+        val path = await { lib.resolve(entry.key) }
+        // It drops out of the recents while its window stays open: the extracted trace stays.
+        recent.value = emptyList()
+        lib.reload()
+        assertTrue(path.exists(), "the open report's extracted trace stays")
+        // Once the window closes, the next refresh prunes it.
+        open.clear()
+        lib.reload()
+        assertFalse(path.exists(), "pruned after the report closes")
     }
 
     @Test

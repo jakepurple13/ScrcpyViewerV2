@@ -316,13 +316,16 @@ private fun CardViewer(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             val header = TraceHeader(trace.name, "${formatBytes(trace.bytes)} · ${trace.entry}")
             val m = Modifier.fillMaxWidth().height(height)
-            TraceViewer(
-                shown, header, tool, wait, onOpenInPerfetto, perfetto, menu, m,
-                onOpenInNewWindow = onOpenInNewWindow, onRetry = onRetry, onRecordAgain = null, onReload = onReload,
-                showPerfettoStatus = showStatus,
-                // Only the open viewer says "Download canceled…", not one still closing beside it.
-                collectNotices = handle != null,
-            )
+            // Per handle: Try again, or Close then Open here, starts the viewer's own state (tab, prompt) fresh.
+            key(shown) {
+                TraceViewer(
+                    shown, header, tool, wait, onOpenInPerfetto, perfetto, menu, m,
+                    onOpenInNewWindow = onOpenInNewWindow, onRetry = onRetry, onRecordAgain = null, onReload = onReload,
+                    showPerfettoStatus = showStatus,
+                    // Only the open viewer says "Download canceled…", not one still closing beside it.
+                    collectNotices = handle != null,
+                )
+            }
         }
     }
 }

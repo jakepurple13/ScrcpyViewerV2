@@ -1576,6 +1576,9 @@ class NarrowWidthsTest {
         data: com.programmersbox.scrcpyviewer.bugreport.sections.TraceData,
         held: com.programmersbox.scrcpyviewer.bugreport.sections.TraceFile?,
         load: com.programmersbox.scrcpyviewer.bugreport.trace.TraceLoad,
+        perfetto: com.programmersbox.scrcpyviewer.ui.bugreport.sections.PerfettoOpen =
+            com.programmersbox.scrcpyviewer.ui.bugreport.sections.PerfettoOpen.Idle(),
+        perfettoTrace: com.programmersbox.scrcpyviewer.bugreport.sections.TraceFile? = null,
         block: SceneDriver.() -> Unit,
     ) = onEdt {
         val info = object : WindowInfo {
@@ -1600,7 +1603,7 @@ class NarrowWidthsTest {
                             ) {
                                 com.programmersbox.scrcpyviewer.ui.bugreport.sections.ReportTraceSection(
                                     data, held, handle, tool, com.programmersbox.scrcpyviewer.ui.bugreport.rememberTestWait(tool),
-                                    com.programmersbox.scrcpyviewer.ui.bugreport.sections.PerfettoOpen.Idle(), null,
+                                    perfetto, perfettoTrace,
                                     onPick = {}, onOpenInPerfetto = {}, onOpenInNewWindow = {}, onReveal = {}, onShare = null,
                                     onCloseTrace = {}, onRetry = {}, onReload = {}, onOpenHealth = {},
                                 )
@@ -1663,6 +1666,53 @@ class NarrowWidthsTest {
             }
             reportTraceScene(window, data, held = null, load = waiting) {
                 check(this, com.programmersbox.scrcpyviewer.ui.bugreport.sections.OpenHereText, window, "Several traces, none open, at $window")
+            }
+        }
+    }
+
+    /**
+     * A [reveal] button inside [window] in the PortBusy status's buttons (between its note and the bottom of Open
+     * ui.perfetto.dev, which wraps under it when narrow), not a card's.
+     */
+    private fun SceneDriver.assertRevealInStatus(reveal: String, window: Int, where: String) {
+        val note = text(com.programmersbox.scrcpyviewer.ui.bugreport.sections.PortBusyText).single().boundsInRoot
+        val site = text(com.programmersbox.scrcpyviewer.ui.traces.OpenPerfettoSiteText).single().boundsInRoot
+        val own = (text(reveal) + described(reveal)).filter {
+            val b = it.boundsInRoot
+            it.displayed(window) && b.top >= note.bottom - 0.5f && b.bottom <= site.bottom + 0.5f
+        }
+        assertTrue(own.isNotEmpty(), "$where: the status's own \"$reveal\" is shown under its note")
+    }
+
+    @Test
+    fun `Report window - Trace PortBusy status at narrow widths`() {
+        val traces = listOf("systrace.pftrace", "old.perfetto-trace").mapIndexed { i, name ->
+            com.programmersbox.scrcpyviewer.bugreport.sections.TraceFile("FS/data/misc/perfetto-traces/$name", name, 3_100_000L * (i + 1))
+        }
+        val data = com.programmersbox.scrcpyviewer.bugreport.sections.TraceData(traces, null)
+        val waiting = com.programmersbox.scrcpyviewer.bugreport.trace.TraceLoad.WaitingForTool
+        val busy = com.programmersbox.scrcpyviewer.ui.bugreport.sections.PerfettoOpen.PortBusy(
+            java.nio.file.Path.of("/tmp/bugreport/systrace.pftrace"),
+        )
+        val reveal = com.programmersbox.scrcpyviewer.ui.common.revealLabel(com.programmersbox.scrcpyviewer.ui.common.OpenPlatform.current())
+        val site = com.programmersbox.scrcpyviewer.ui.traces.OpenPerfettoSiteText
+        // Each width is its own scene: the window info is read once.
+        for (window in listOf(360, 520)) {
+            // Under the open viewer's header, for its own trace.
+            reportTraceScene(window, data, held = traces[0], load = waiting, perfetto = busy, perfettoTrace = traces[0]) {
+                val where = "PortBusy under the header at $window"
+                assertPrimary(site, window, where)
+                assertPrimary(reveal, window, where)
+                assertRevealInStatus(reveal, window, where)
+                assertNoShortTexts(where)
+            }
+            // Under its card, with no viewer open.
+            reportTraceScene(window, data, held = null, load = waiting, perfetto = busy, perfettoTrace = traces[0]) {
+                val where = "PortBusy under the card at $window"
+                assertPrimary(site, window, where)
+                assertPrimary(reveal, window, where)
+                assertRevealInStatus(reveal, window, where)
+                assertNoShortTexts(where)
             }
         }
     }

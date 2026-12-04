@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -82,71 +83,66 @@ import com.programmersbox.scrcpyviewer.bugreport.ReportSection
 import com.programmersbox.scrcpyviewer.bugreport.ReportSource
 import com.programmersbox.scrcpyviewer.bugreport.sections.AppInfo
 import com.programmersbox.scrcpyviewer.bugreport.sections.BatteryData
+import com.programmersbox.scrcpyviewer.bugreport.sections.CpuData
+import com.programmersbox.scrcpyviewer.bugreport.sections.CrashEvent
 import com.programmersbox.scrcpyviewer.bugreport.sections.CrashSource
+import com.programmersbox.scrcpyviewer.bugreport.sections.GraphicsData
 import com.programmersbox.scrcpyviewer.bugreport.sections.HeatData
 import com.programmersbox.scrcpyviewer.bugreport.sections.KeptAwakeData
 import com.programmersbox.scrcpyviewer.bugreport.sections.KernelLog
 import com.programmersbox.scrcpyviewer.bugreport.sections.MemoryData
 import com.programmersbox.scrcpyviewer.bugreport.sections.NetworkData
 import com.programmersbox.scrcpyviewer.bugreport.sections.Overview
-import com.programmersbox.scrcpyviewer.bugreport.sections.ReportEntry
-import com.programmersbox.scrcpyviewer.bugreport.sections.ReportHealth
-import com.programmersbox.scrcpyviewer.bugreport.sections.StorageData
-import com.programmersbox.scrcpyviewer.bugreport.sections.RunningData
-import com.programmersbox.scrcpyviewer.bugreport.sections.CpuData
-import com.programmersbox.scrcpyviewer.bugreport.sections.GraphicsData
 import com.programmersbox.scrcpyviewer.bugreport.sections.PowerData
 import com.programmersbox.scrcpyviewer.bugreport.sections.RadiosData
+import com.programmersbox.scrcpyviewer.bugreport.sections.ReportEntry
+import com.programmersbox.scrcpyviewer.bugreport.sections.ReportHealth
+import com.programmersbox.scrcpyviewer.bugreport.sections.RunningData
 import com.programmersbox.scrcpyviewer.bugreport.sections.SetupData
-import com.programmersbox.scrcpyviewer.bugreport.sections.TraceData
+import com.programmersbox.scrcpyviewer.bugreport.sections.StorageData
 import com.programmersbox.scrcpyviewer.bugreport.sections.TimelineData
+import com.programmersbox.scrcpyviewer.bugreport.sections.TraceData
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceProcessorTool
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceSessions
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceTool
+import com.programmersbox.scrcpyviewer.traces.TraceLibrary
+import com.programmersbox.scrcpyviewer.traces.TraceWindows
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.AllServicesScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.AppsScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.BatteryScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.CpuScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.CrashesScreen
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.isProtoSource
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.FilesScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.GraphicsScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.HeatScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.KeptAwakeScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.KernelLogScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.MemoryScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.NetworkScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.OverviewScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PowerScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PropertiesScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.RadiosScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ReportHealthScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ReportInfo
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.StorageScreen
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.RunningScreen
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.CpuScreen
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.GraphicsScreen
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PowerScreen
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.RadiosScreen
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.SetupScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ReportTraceSection
-import com.programmersbox.scrcpyviewer.bugreport.trace.TraceProcessorTool
-import com.programmersbox.scrcpyviewer.bugreport.trace.TraceTool
-import com.programmersbox.scrcpyviewer.traces.TraceWindows
-import com.programmersbox.scrcpyviewer.ui.common.mimeFor
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import com.programmersbox.scrcpyviewer.bugreport.trace.TraceSessions
-import com.programmersbox.scrcpyviewer.traces.TraceLibrary
-import kotlinx.coroutines.flow.MutableStateFlow
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.RunningScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.SetupScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.StorageScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TimelineScreen
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.badge
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.crashCopyText
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.isProtoSource
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedAccelerate
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.common.LocalSnackbarHostState
 import com.programmersbox.scrcpyviewer.ui.common.OpenPlatform
 import com.programmersbox.scrcpyviewer.ui.common.ShareLauncher
-import com.programmersbox.scrcpyviewer.ui.common.rememberShareLauncher
-import com.programmersbox.scrcpyviewer.bugreport.sections.CrashEvent
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.badge
-import androidx.compose.material.icons.outlined.Share
-import java.nio.file.Path
+import com.programmersbox.scrcpyviewer.ui.common.mimeFor
 import com.programmersbox.scrcpyviewer.ui.common.rememberCopyAction
 import com.programmersbox.scrcpyviewer.ui.common.rememberCopyActionWithMessage
+import com.programmersbox.scrcpyviewer.ui.common.rememberShareLauncher
 import com.programmersbox.scrcpyviewer.ui.common.revealInFolder
 import com.programmersbox.scrcpyviewer.ui.common.revealLabel
 import com.programmersbox.scrcpyviewer.ui.common.systemReducesMotion
@@ -161,11 +157,13 @@ import com.programmersbox.scrcpyviewer.ui.window.launch.fadeWindow
 import com.programmersbox.scrcpyviewer.ui.window.launch.setWindowAlpha
 import dev.nucleusframework.application.LocalNucleusApplicationScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 import java.awt.Rectangle
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.Path
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -313,7 +311,7 @@ fun ReportWindow(
         CompositionLocalProvider(LocalSnackbarHostState provides snackbar) {
             Box(Modifier.fillMaxSize().reportZipDrop(drop)) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-                    ReportWindowBody(report, vm, state, windows, traceTool, traceWindows)
+                    ReportWindowBody(report, vm, state, windows, traceTool, traceWindows, traceLibrary)
                 }
                 ReportDropOverlay(drop)
                 FlashOutline(flash.value)
@@ -347,6 +345,7 @@ private fun ReportWindowBody(
     windows: BugReportWindows,
     traceTool: TraceTool,
     traceWindows: TraceWindows,
+    traceLibrary: TraceLibrary,
 ) {
     val ready = state as? ReportState.Ready
     val counts by vm.searchCounts.collectAsState()
@@ -389,7 +388,7 @@ private fun ReportWindowBody(
         when (state) {
             ReportState.Loading -> Loading("Opening report…")
             is ReportState.Failed -> Message(state.message)
-            is ReportState.Ready -> ReadySection(report, vm, state, section, windows, platform, traceTool, traceWindows)
+            is ReportState.Ready -> ReadySection(report, vm, state, section, windows, platform, traceTool, traceWindows, traceLibrary)
         }
     }
 }
@@ -405,6 +404,7 @@ private fun ReadySection(
     platform: OpenPlatform,
     traceTool: TraceTool,
     traceWindows: TraceWindows,
+    traceLibrary: TraceLibrary,
 ) {
     val copy = rememberCopyAction()
     val copyWithMessage = rememberCopyActionWithMessage()
@@ -538,7 +538,8 @@ private fun ReadySection(
                     onShare = if (shareLauncher.supported) {
                         { t ->
                             shareLauncher.share {
-                                val path = withContext(Dispatchers.IO) { vm.extract(t.entry) }
+                                // The library's cached copy, as the Traces panel shares: it outlives this window.
+                                val path = traceLibrary.resolve(trace.key(t))
                                 file(path.toString(), mimeFor(path))
                             }
                         }

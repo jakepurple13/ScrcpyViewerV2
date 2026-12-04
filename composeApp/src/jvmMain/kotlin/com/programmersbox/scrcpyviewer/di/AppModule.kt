@@ -177,7 +177,10 @@ class StorageModule {
         windows: BugReportWindows,
         settings: AppSettings,
         scope: AppScope,
-    ): TraceLibrary = TraceLibrary(dir, reportsDir, cacheDir, windows.recent, settings, scope)
+    ): TraceLibrary = TraceLibrary(
+        dir, reportsDir, cacheDir, windows.recent, settings, scope,
+        openReports = { windows.open.value.map { it.zip } },
+    )
 
     /** Where opened reports keep their extracted main text. */
     @Singleton

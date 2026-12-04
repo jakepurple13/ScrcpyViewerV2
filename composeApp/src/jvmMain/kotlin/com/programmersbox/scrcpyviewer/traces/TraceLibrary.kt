@@ -87,6 +87,8 @@ class TraceLibrary internal constructor(
     private val scope: CoroutineScope,
     private val trash: TraceTrash,
     private val io: CoroutineDispatcher,
+    /** The zips of the reports open now: their extracted traces stay even when they've left the recents. */
+    private val openReports: () -> Collection<Path> = { emptyList() },
     /** Test hook: runs in the local scan after the opened list is read and before it is pruned and published. */
     private val afterLocalRead: () -> Unit = {},
     private val scanZip: (Path) -> List<TraceFile>,
@@ -99,7 +101,11 @@ class TraceLibrary internal constructor(
         settings: AppSettings,
         scope: CoroutineScope,
         trash: TraceTrash = TraceTrash.System,
-    ) : this(dir, reportsDir, cacheDir, recentReports, settings, scope, trash, Dispatchers.IO, scanZip = ::scanReportZip)
+        openReports: () -> Collection<Path> = { emptyList() },
+    ) : this(
+        dir, reportsDir, cacheDir, recentReports, settings, scope, trash, Dispatchers.IO,
+        openReports = openReports, scanZip = ::scanReportZip,
+    )
 
     private val dir = dir.path.norm()
 
@@ -294,7 +300,9 @@ class TraceLibrary internal constructor(
                 Files.list(reportsDir.path).use { s -> s.filter { it.name.endsWith(".zip") }.forEach { zips.add(reportZipPath(it)) } }
             }
         }
-        pruneExtracted(zips)
+        // An open report keeps its extracted traces (a viewer or a share may be reading one) even out of the recents.
+        val open = runCatching { openReports().map(::reportZipPath) }.getOrDefault(emptyList())
+        pruneExtracted(zips + open)
         val out = ArrayList<TraceEntry>()
         for (zip in zips) {
             ensureActive()

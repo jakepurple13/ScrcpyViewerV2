@@ -233,6 +233,9 @@ class ReportTraceTest {
         val t = reportTrace(tool, sessions)
         t.show(traceA)
         t.wait.download()
+        // The fake's download starts on the scope's thread and writes its own 0 progress: wait for it, or that write
+        // can land after the quarter below and the ring stays at 0.
+        tool.state.await("download started") { it is ToolState.Downloading }
         tool.state.value = ToolState.Downloading(build.bytes / 4, build.bytes, 1_000_000)
         assertEquals(0.25f, t.downloadRing.await("quarter") { it != null && it > 0f }!!, 0.01f)
         tool.state.value = ToolState.Verifying
