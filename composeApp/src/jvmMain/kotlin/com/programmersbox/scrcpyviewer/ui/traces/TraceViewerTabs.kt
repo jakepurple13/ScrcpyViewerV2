@@ -71,13 +71,17 @@ import com.programmersbox.scrcpyviewer.ui.traces.tabs.FramesFacts
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.FramesTab
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.MemoryFacts
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.MemoryTab
+import com.programmersbox.scrcpyviewer.ui.traces.tabs.PowerFacts
+import com.programmersbox.scrcpyviewer.ui.traces.tabs.PowerTab
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.TabLoads
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.cpuFacts
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.dimmedTabs
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.framesFacts
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.hasGcSlices
+import com.programmersbox.scrcpyviewer.ui.traces.tabs.hasPowerData
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.jankyFrameCount
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.memoryFacts
+import com.programmersbox.scrcpyviewer.ui.traces.tabs.powerFacts
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -123,18 +127,25 @@ internal class ViewerFacts(private val query: suspend (String) -> QueryRows, pri
     /** The trace's data sources once [sources] has answered; null before. */
     var present by mutableStateOf<Set<DataSource>?>(null)
         private set
-    /** Tabs with data that their sources don't show (Memory with only ART GC slices); set with [present]. */
+    /**
+     * Tabs with data that their sources don't show (Memory with only ART GC slices, Power with only wakelocks); set
+     * with [present].
+     */
     var lit by mutableStateOf<Set<TraceTab>>(emptySet())
         private set
     private val sourcesLock = Mutex()
 
     /**
      * The data sources the trace has: asked once (a few one-row queries), then kept. Without memory counters, one more
-     * asks for GC slices, which light the Memory tab.
+     * asks for GC slices, which light the Memory tab; without battery counters or rails, a few more ask for wakelocks,
+     * which light the Power tab.
      */
     suspend fun sources(): Set<DataSource> = sourcesLock.withLock {
         present ?: facts.sources().also { found ->
-            if (DataSource.MemoryCounters !in found && hasGcSlices(query)) lit = setOf(TraceTab.Memory)
+            lit = buildSet {
+                if (DataSource.MemoryCounters !in found && hasGcSlices(query)) add(TraceTab.Memory)
+                if (DataSource.BatteryCounters !in found && DataSource.PowerRails !in found && hasPowerData(query)) add(TraceTab.Power)
+            }
             present = found
         }
     }
@@ -148,6 +159,7 @@ internal class ViewerFacts(private val query: suspend (String) -> QueryRows, pri
     val frames: State<FactsLoad<FramesFacts?>> get() = loads.state(TraceTab.Frames)
     val cpu: State<FactsLoad<CpuFacts?>> get() = loads.state(TraceTab.Cpu)
     val memory: State<FactsLoad<MemoryFacts?>> get() = loads.state(TraceTab.Memory)
+    val power: State<FactsLoad<PowerFacts?>> get() = loads.state(TraceTab.Power)
     val info: State<FactsLoad<InfoFacts>> get() = loads.state(TraceTab.Info)
 
     /** [tab] opened: runs its queries unless they have answered, and stops the other tabs' running ones. */
@@ -157,6 +169,7 @@ internal class ViewerFacts(private val query: suspend (String) -> QueryRows, pri
             TraceTab.Frames -> loads.load(tab) { framesFacts(query) }
             TraceTab.Cpu -> loads.load(tab) { cpuFacts(query) }
             TraceTab.Memory -> loads.load(tab) { memoryFacts(query) }
+            TraceTab.Power -> loads.load(tab) { powerFacts(query) }
             TraceTab.Info -> loads.load(tab) { InfoFacts(facts.info(version), sources()) }
             TraceTab.Timeline -> loads.cancelOthers(tab)
         }
@@ -222,6 +235,7 @@ internal fun ReadyViewer(
                 TraceTab.Frames -> FramesTab(facts.frames.value, trace.bounds.start, onJump = jump, onRecordAgain, page)
                 TraceTab.Cpu -> CpuTab(facts.cpu.value, onRecordAgain, page)
                 TraceTab.Memory -> MemoryTab(facts.memory.value, trace.bounds.start, onJump = jump, onRecordAgain, page)
+                TraceTab.Power -> PowerTab(facts.power.value, onJump = jump, onRecordAgain, page)
                 TraceTab.Info -> TraceInfoTab(facts.info.value, key, header, page)
             }
         }

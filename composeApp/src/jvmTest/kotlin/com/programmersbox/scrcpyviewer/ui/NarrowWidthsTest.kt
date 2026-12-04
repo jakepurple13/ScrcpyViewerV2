@@ -783,6 +783,68 @@ class NarrowWidthsTest {
         }
     }
 
+    // Trace viewer's Power tab (in the trace window, no rail): the battery level chart's title and its legend inside
+    // the window at every width.
+
+    @Test
+    fun `Trace viewer - Power tab at every window width`() {
+        val ms = 1_000_000L
+        val source = com.programmersbox.scrcpyviewer.ui.bugreport.FakeTimelineSource()
+        for (window in windows) {
+            val db = com.programmersbox.scrcpyviewer.ui.traces.tabs.fakePowerDb()
+            try {
+                onEdt {
+                    val info = object : WindowInfo {
+                        override val isWindowFocused = true
+                        override val containerSize get() = IntSize(window, 700)
+                    }
+                    val trace = com.programmersbox.scrcpyviewer.bugreport.trace.LoadedTrace(
+                        db, com.programmersbox.scrcpyviewer.bugreport.trace.TraceTimeline(db::query), source.bounds, source.cpuList,
+                        source.trackList, hasJank = false, com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceSummary(1_000 * ms, 2, 3, 2), "v59.1",
+                    )
+                    val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                        ScrcpyViewerTheme(ThemeMode.Light) {
+                            CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                                Surface {
+                                    Box(Modifier.width(window.dp).height(700.dp)) {
+                                        com.programmersbox.scrcpyviewer.ui.traces.ReadyViewer(
+                                            trace, com.programmersbox.scrcpyviewer.bugreport.trace.TraceKey.File(java.nio.file.Path.of("/tmp/a15.perfetto-trace")),
+                                            com.programmersbox.scrcpyviewer.ui.traces.TraceHeader("a15", "meta"), {}, true,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    })
+                    try {
+                        d.frames(150)
+                        // The tab row scrolls sideways when narrow: bring Power into view first.
+                        val power = com.programmersbox.scrcpyviewer.ui.traces.TraceTab.Power.label
+                        repeat(40) {
+                            val tab = d.text(power).firstOrNull() ?: return@repeat
+                            if (tab.displayed(window)) return@repeat
+                            d.scene.sendPointerEvent(
+                                androidx.compose.ui.input.pointer.PointerEventType.Scroll,
+                                androidx.compose.ui.geometry.Offset(window / 2f, tab.boundsInRoot.center.y),
+                                scrollDelta = androidx.compose.ui.geometry.Offset(5f, 0f),
+                                type = androidx.compose.ui.input.pointer.PointerType.Mouse,
+                            )
+                            d.frames(5)
+                        }
+                        d.clickText(power, window)
+                        val where = "Power tab at $window"
+                        check(d, com.programmersbox.scrcpyviewer.ui.traces.tabs.LevelTitle, window, where)
+                        d.assertPrimary(com.programmersbox.scrcpyviewer.ui.traces.tabs.BatteryLevelLabel, window, where)
+                    } finally {
+                        d.scene.close()
+                    }
+                }
+            } finally {
+                db.close()
+            }
+        }
+    }
+
     // Record trace dialog: the card over the window (no rail), Record in its sticky footer at every width.
 
     @Test

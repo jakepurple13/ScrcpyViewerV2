@@ -581,6 +581,10 @@ tasks.matching { it.name == "jvmTest" }.configureEach {
         project.findProperty("traceProcessorMemoryTrace")?.let {
             systemProperty("scrcpyviewer.traceProcessorMemoryTrace", it.toString())
         }
+        // PowerRealTest reads a Battery-preset trace (battery counters, power rails when the phone has them) when given.
+        project.findProperty("traceProcessorPowerTrace")?.let {
+            systemProperty("scrcpyviewer.traceProcessorPowerTrace", it.toString())
+        }
         // TraceFactsRealTest also checks a sched + freq only trace (a bug report's) when given.
         project.findProperty("traceProcessorSchedTrace")?.let { systemProperty("scrcpyviewer.traceProcessorSchedTrace", it.toString()) }
         // TraceTimelineRealTest saves its rendering here (else to the temp folder).

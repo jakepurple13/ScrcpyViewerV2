@@ -160,7 +160,7 @@ private suspend fun systemFree(q: suspend (String) -> QueryRows): ChartSeries? {
 }
 
 /** At most [ChartPointsLimit] of [points]: every nth, and always the last. */
-private fun thin(points: List<Pair<Long, Double>>): List<Pair<Long, Double>> {
+internal fun thin(points: List<Pair<Long, Double>>): List<Pair<Long, Double>> {
     if (points.size <= ChartPointsLimit) return points
     val step = (points.size + ChartPointsLimit - 2) / (ChartPointsLimit - 1)
     return points.filterIndexed { i, _ -> i % step == 0 || i == points.lastIndex }

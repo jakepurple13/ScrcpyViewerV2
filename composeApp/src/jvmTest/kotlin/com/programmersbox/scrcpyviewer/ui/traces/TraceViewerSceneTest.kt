@@ -57,7 +57,10 @@ import kotlin.test.assertTrue
 
 private const val MS = 1_000_000L
 
-/** A processor answering the Overview and Trace info queries for a 1 s trace (see [FakeTimelineSource]). */
+/**
+ * A processor answering the Overview and Trace info queries for a 1 s trace (see [FakeTimelineSource]). Its sources
+ * light every tab: scheduling, frames, logcat, memory and battery counters.
+ */
 private class FakeFactsQueries : TraceQueries {
     override val version: String = "v59.1"
     private fun rows(vararg body: List<Any?>) = QueryRows(listOf("a", "b", "c", "d"), body.toList())
@@ -73,6 +76,7 @@ private class FakeFactsQueries : TraceQueries {
         "SELECT 1 FROM actual_frame_timeline_slice" in sql -> rows(listOf(1L))
         "SELECT 1 FROM android_logs" in sql -> rows(listOf(1L))
         "SELECT 1 FROM process_counter_track" in sql -> rows(listOf(1L))
+        "SELECT 1 FROM counter_track WHERE name LIKE 'batt.%'" in sql -> rows(listOf(1L))
         "FROM metadata" in sql -> rows(
             listOf("android_device_manufacturer", "Samsung", null),
             listOf("android_build_fingerprint", "samsung/a15/a15:16", null),
