@@ -49,4 +49,14 @@ class CodeLinkTextTest {
         )
         assertNull(codeLinkLines(CodeLinkState.Unavailable("x"), now, remoteOn = false).big)
     }
+
+    @Test fun screenStaysOnWhileACodeOrPromptIsUp() {
+        // A screen that times out stops the activity, which ends the code mid-typing or mid-prompt.
+        val code = PairingCode.parse("482913")!!
+        assertEquals(true, keepsScreenOn(CodeLinkState.Showing(code, 0, true)))
+        assertEquals(true, keepsScreenOn(CodeLinkState.Asking("Studio", "4821")))
+        assertEquals(false, keepsScreenOn(CodeLinkState.Idle))
+        assertEquals(false, keepsScreenOn(CodeLinkState.Linked("Studio")))
+        assertEquals(false, keepsScreenOn(CodeLinkState.Unavailable("x")))
+    }
 }

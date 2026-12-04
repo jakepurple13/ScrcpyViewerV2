@@ -1,5 +1,9 @@
 package com.programmersbox.scrcpyviewer.capture
 
+import com.programmersbox.scrcpyviewer.capture.remote.keepsScreenOn
+import kotlinx.coroutines.launch
+import androidx.lifecycle.lifecycleScope
+import android.view.WindowManager
 import android.content.ContentValues
 import android.content.Intent
 import android.net.Uri
@@ -65,6 +69,14 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        linker?.let { l ->
+            lifecycleScope.launch {
+                l.state.collect { state ->
+                    if (keepsScreenOn(state)) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+            }
+        }
         setContent {
             CaptureTheme {
                 val state by CaptureStateHolder.state.collectAsState()

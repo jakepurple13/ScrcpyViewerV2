@@ -33,3 +33,9 @@ fun codeLinkLines(state: CodeLinkState, now: Long, remoteOn: Boolean): CodeLinkL
     )
     is CodeLinkState.Unavailable -> CodeLinkLines("Remote access", null, listOf(state.message))
 }
+
+/**
+ * Whether the screen must stay on in [state]: a screen that times out stops the activity, which ends the code while
+ * someone types it on the computer, or the prompt while the owner reads it.
+ */
+fun keepsScreenOn(state: CodeLinkState): Boolean = state is CodeLinkState.Showing || state is CodeLinkState.Asking

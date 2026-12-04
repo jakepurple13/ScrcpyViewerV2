@@ -6,6 +6,7 @@ import android.graphics.Typeface
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
+import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -16,6 +17,7 @@ import com.programmersbox.scrcpyviewer.capture.remote.REMOTE_UNAVAILABLE
 import com.programmersbox.scrcpyviewer.capture.remote.RemotePrefs
 import com.programmersbox.scrcpyviewer.capture.remote.codeLinkLines
 import com.programmersbox.scrcpyviewer.capture.remote.codeLinker
+import com.programmersbox.scrcpyviewer.capture.remote.keepsScreenOn
 import com.programmersbox.scrcpyviewer.capture.remote.remoteDir
 import com.programmersbox.scrcpyviewer.capture.remote.sharedLinkedComputers
 import kotlinx.coroutines.CoroutineScope
@@ -77,6 +79,8 @@ class StatusActivity : Activity() {
     }
 
     private fun show(state: CodeLinkState) {
+        if (keepsScreenOn(state)) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val on = RemotePrefs(remoteDir(this)).enabled
         val lines = codeLinkLines(state, System.currentTimeMillis(), on)
         if (state !is CodeLinkState.Asking) {

@@ -37,6 +37,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /** The device side of linking with a code (spec 5.4): codes one after another, the owner's answer, storing. */
@@ -58,19 +59,24 @@ class CodeLinkerTest {
     fun tearDown() = scope.cancel()
 
     /** One script per code: each takes the owner's approve callback and returns what [offerCode] would. */
+    private val deps = { CodeLinkDeps(transport, deviceId, linked, prefs) }
+
+    /** [bound] false: the script fails before its code would work (as when the endpoint can't bind). */
     private fun linker(
         adbReady: Boolean = true,
         askTimeout: kotlin.time.Duration = 5.seconds,
+        bound: Boolean = true,
+        onLinked: () -> Unit = { turnedOn.incrementAndGet() },
         offer: (suspend (PairingCode, suspend (RemoteControl.Hello, String) -> Boolean) -> OfferResult)? = null,
     ) = CodeLinker(
-        transport, RelayConfig.Public, deviceId, linked, prefs, { deviceHello },
-        onLinked = { turnedOn.incrementAndGet() },
+        deps, RelayConfig.Public, { deviceHello },
+        onLinked = onLinked,
         codes = { PairingCode.parse(codeList[next++ % codeList.size])!! },
         clock = { 1_000L },
         adbReady = { adbReady },
         lifetime = 10.seconds,
         askTimeout = askTimeout,
-        offer = offer,
+        offer = offer?.let { script -> { code, onBound, approve -> if (bound) onBound(); script(code, approve) } },
     )
 
     private suspend fun CodeLinker.awaitState(test: (CodeLinkState) -> Boolean) = withTimeout(20.seconds) { state.first(test) }
@@ -81,8 +87,10 @@ class CodeLinkerTest {
         val main = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "fake-main") }
         val mainDispatcher = main.asCoroutineDispatcher()
         val helloThread = AtomicReference<String>()
+        val depsThread = AtomicReference<String>()
         val l = CodeLinker(
-            transport, RelayConfig.Public, deviceId, linked, prefs, { helloThread.set(Thread.currentThread().name); deviceHello },
+            { depsThread.set(Thread.currentThread().name); deps() }, RelayConfig.Public,
+            { helloThread.set(Thread.currentThread().name); deviceHello },
             onLinked = {}, codes = { PairingCode.parse("482913")!! }, clock = { 1_000L }, adbReady = { true },
             lifetime = 10.seconds,
         )
@@ -91,6 +99,8 @@ class CodeLinkerTest {
             l.start(mainScope)
             l.awaitState { it is CodeLinkState.Showing }
             assertTrue(helloThread.get()?.startsWith("fake-main") == false, "hello() ran on ${helloThread.get()}")
+            // Loading the identity, the native transport and the stores reads disk: not on the main thread either.
+            assertTrue(depsThread.get()?.startsWith("fake-main") == false, "deps ran on ${depsThread.get()}")
         } finally {
             mainScope.cancel()
             main.shutdownNow()
@@ -195,10 +205,68 @@ class CodeLinkerTest {
 
     @Test
     fun noInternetIsUnavailable(): Unit = runBlocking {
-        val l = linker { _, _ -> throw IOException("no network") }
+        val l = linker(bound = false) { _, _ -> throw IOException("no network") }
         l.start(scope)
         val u = assertIs<CodeLinkState.Unavailable>(l.awaitState { it is CodeLinkState.Unavailable })
         assertEquals("Couldn't start linking: no network. Check the connection, then try again.", u.message)
+    }
+
+    @Test
+    fun lostLinkAfterTheCodeShowsGivesNewCode(): Unit = runBlocking {
+        val l = linker { _, _ -> if (next == 1) throw IOException("connection reset") else awaitCancellation() }
+        l.start(scope)
+        val again = assertIs<CodeLinkState.Showing>(l.awaitState { it is CodeLinkState.Showing && it.note != null })
+        assertEquals("Lost the connection to the computer. Here is a new code.", again.note)
+    }
+
+    @Test
+    fun computerLeavingMidAskShowsNewCode(): Unit = runBlocking {
+        val l = linker { _, approve ->
+            if (next > 1) awaitCancellation()
+            kotlinx.coroutines.withTimeoutOrNull(300.milliseconds) { approve(studio, "4821") }
+            OfferResult.Abandoned
+        }
+        l.start(scope)
+        l.awaitState { it is CodeLinkState.Asking }
+        val again = assertIs<CodeLinkState.Showing>(l.awaitState { it is CodeLinkState.Showing && it.note != null })
+        assertEquals("Studio stopped waiting. Here is a new code.", again.note)
+        assertTrue(linked.all.value.isEmpty())
+    }
+
+    @Test
+    fun askEndsBeforeTheComputerGivesUp() {
+        // The computer waits 2 minutes from the match code; the device must answer first, or a late Allow would be
+        // stored here while the computer has already given up.
+        assertTrue(DEVICE_ASK_TIMEOUT < 2.minutes - 5.seconds, "device ask $DEVICE_ASK_TIMEOUT")
+    }
+
+    @Test
+    fun cancelledScopeGoesBackToIdle(): Unit = runBlocking {
+        // The screen that started the codes went away (its scope ended) without calling stop().
+        val screen = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val l = linker { _, approve -> approve(studio, "4821"); awaitCancellation() }
+        l.start(screen)
+        l.awaitState { it is CodeLinkState.Asking }
+        screen.cancel()
+        l.awaitState { it == CodeLinkState.Idle }
+        l.start(scope)
+        l.awaitState { it is CodeLinkState.Showing || it is CodeLinkState.Asking }
+    }
+
+    @Test
+    fun linkedIsStoredOffTheCallersThread(): Unit = runBlocking {
+        val main = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "fake-main") }
+        val linkedThread = AtomicReference<String>()
+        val l = linker(onLinked = { linkedThread.set(Thread.currentThread().name) }) { _, _ -> OfferResult.Linked(studio, studioId) }
+        val mainScope = CoroutineScope(SupervisorJob() + main.asCoroutineDispatcher())
+        try {
+            l.start(mainScope)
+            l.awaitState { it is CodeLinkState.Linked }
+            assertTrue(linkedThread.get()?.startsWith("fake-main") == false, "stored on ${linkedThread.get()}")
+        } finally {
+            mainScope.cancel()
+            main.shutdownNow()
+        }
     }
 
     @Test

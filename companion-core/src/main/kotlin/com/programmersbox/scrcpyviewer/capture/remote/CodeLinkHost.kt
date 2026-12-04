@@ -20,11 +20,14 @@ fun startRemoteAccess(context: Context) {
 fun codeLinker(context: Context): CodeLinker? {
     if (!AndroidIroh.available) return null
     val app = context.applicationContext
-    val dir = remoteDir(app)
-    val transport = AndroidIroh.transport(app)
-    val id = transport.peerIdOf(IdentityStore(dir).loadOrCreate())
+    // Built cheaply here (often on the main thread); the identity, native transport and stores load when the codes start.
     return CodeLinker(
-        transport, RelayConfig.Public, id, sharedLinkedComputers(dir), RemotePrefs(dir), { deviceHello(app) },
+        deps = {
+            val dir = remoteDir(app)
+            val transport = AndroidIroh.transport(app)
+            CodeLinkDeps(transport, transport.peerIdOf(IdentityStore(dir).loadOrCreate()), sharedLinkedComputers(dir), RemotePrefs(dir))
+        },
+        relay = RelayConfig.Public, hello = { deviceHello(app) },
         onLinked = { startRemoteAccess(app) },
     )
 }

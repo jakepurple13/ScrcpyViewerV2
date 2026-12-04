@@ -1,5 +1,7 @@
 package com.programmersbox.scrcpyviewer.remote
 
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -57,6 +59,24 @@ class CodeLinkingTest {
         assertEquals(onDesktop.get(), onDevice.get())
         assertTrue(onDevice.get().matches(Regex("\\d{4}")))
         assertIs<OfferResult.Linked>(withTimeout(30.seconds) { offer.await() })
+    }
+
+    @Test fun desktopGivingUpEndsTheAskWithoutLinking(): Unit = runBlocking {
+        // The desktop stops waiting (its dialog closed, or its timer ran out) while the owner is still asked.
+        val code = PairingCode.parse("482913")!!
+        val keys = code.deriveKeys()
+        val desktop = desktopEndpoint()
+        val askCancelled = CompletableDeferred<Unit>()
+        val offer = async(Dispatchers.Default) {
+            offerCode(transport, RelayConfig.Public, keys, deviceHello, deviceId, approve = { _, _ ->
+                try { awaitCancellation() } finally { askCancelled.complete(Unit) }
+            })
+        }
+        delay(100)
+        val result = withTimeout(30.seconds) { linkByCode(transport, desktop, code, desktopHello, approvalTimeout = 300.milliseconds) }
+        assertIs<LinkResult.Failed>(result)
+        assertEquals(OfferResult.Abandoned, withTimeout(10.seconds) { offer.await() })
+        withTimeout(1.seconds) { askCancelled.await() }
     }
 
     @Test fun wrongCodeFindsNothing(): Unit = runBlocking {

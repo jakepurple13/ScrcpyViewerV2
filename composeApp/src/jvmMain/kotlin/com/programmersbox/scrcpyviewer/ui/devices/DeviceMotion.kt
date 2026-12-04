@@ -270,15 +270,16 @@ internal fun chipStatus(device: Device, switching: Boolean, now: Long = System.c
     }
     return when {
         switching -> ChipStatus("Connecting over Wi-Fi…", wifi = false, tone = ChipTone.Pending)
-        device.remote != null -> remoteChip(device.remote, tone, now)
+        device.remote != null -> remoteChip(device.remote, tone, now, adbListed = device.state == DeviceState.Device)
         device.isTcp -> ChipStatus(wifiHost(device.serial)?.let { "Wi-Fi · $it" } ?: "Wi-Fi", wifi = true, tone = tone)
         else -> ChipStatus("USB", wifi = false, tone = tone)
     }
 }
 
 /** A remote link's chip: "Remote" while it is up, else why it isn't (off, in use elsewhere, or when it was last seen). */
-private fun remoteChip(info: RemoteInfo, tone: ChipTone, now: Long): ChipStatus = when {
-    info.reachable && !info.adbReady -> ChipStatus(ADB_OFF, wifi = false, tone = ChipTone.Pending)
+/** [adbListed]: adb lists the device ready, which outranks a link hello that said adbd was off when it came up. */
+private fun remoteChip(info: RemoteInfo, tone: ChipTone, now: Long, adbListed: Boolean): ChipStatus = when {
+    info.reachable && !info.adbReady && !adbListed -> ChipStatus(ADB_OFF, wifi = false, tone = ChipTone.Pending)
     info.reachable -> ChipStatus("Remote", wifi = false, tone = tone)
     !info.enabled -> ChipStatus("Remote access off", wifi = false, tone = ChipTone.Problem)
     info.busyWith != null -> ChipStatus("In use by ${info.busyWith}", wifi = false, tone = ChipTone.Pending)

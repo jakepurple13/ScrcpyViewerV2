@@ -161,4 +161,14 @@ class RemoteRowTest {
         assertEquals("Remote debugging is off on this device", chipStatus(off, false, now).label)
         assertFalse(linkDevices(listOf(off)).single().unreachable, "not greyed as not reachable")
     }
+
+    @Test
+    fun adbOffClearsOnceAdbListsTheDeviceReady() {
+        // The hello said adbd was off when the link came up; the owner has since turned network mode on.
+        val ready = Device(
+            "127.0.0.1:41000", DeviceState.Device, "device", null, null, 9, true, null,
+            remote = remoteInfo(hardwareSerial = "R5CX12GDWPZ", adbReady = false),
+        )
+        assertEquals("Remote", chipStatus(ready, false, now).label)
+    }
 }

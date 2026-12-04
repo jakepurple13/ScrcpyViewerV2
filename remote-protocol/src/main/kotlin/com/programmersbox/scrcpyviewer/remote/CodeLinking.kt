@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.remote
 
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -47,6 +48,9 @@ sealed interface OfferResult {
     data object WrongCode : OfferResult
     data object Declined : OfferResult
     data object Expired : OfferResult
+
+    /** The computer went away (closed its side, or the answer couldn't reach it) while the owner was asked. */
+    data object Abandoned : OfferResult
 }
 
 sealed interface LinkResult {
@@ -133,12 +137,26 @@ private suspend fun answer(
     val nonce = ByteArray(16).also { SecureRandom().nextBytes(it) }
     withContext(Dispatchers.IO) { writePairMessage(stream.output, PairMessage.Challenge(b64(nonce))) }
     val match = matchCode(keys.confirmKey, codeEndpoint, provenBy.desktopId, nonce)
-    if (!approve(provenBy.desktopHello, match)) {
+    // The owner's answer, unless the computer goes first: then the prompt ends and nothing is linked.
+    val allowed = coroutineScope {
+        val gone = async { link.awaitClosed() }
+        val asked = async { approve(provenBy.desktopHello, match) }
+        select<Boolean?> {
+            asked.onAwait { it }
+            gone.onAwait { null }
+        }.also { gone.cancel(); asked.cancel() }
+    } ?: return OfferResult.Abandoned
+    if (!allowed) {
         runCatching { reply(stream, PairMessage.Rejected(DECLINED)) }
         return OfferResult.Declined
     }
     val deviceProof = proof(keys.confirmKey, "device", codeEndpoint, provenBy.desktopId)
-    reply(stream, PairMessage.Accepted(device, deviceId, b64(deviceProof)))
+    // An answer that can't reach the computer links nothing: it would only be stored on this side.
+    try {
+        reply(stream, PairMessage.Accepted(device, deviceId, b64(deviceProof)))
+    } catch (e: IOException) {
+        return OfferResult.Abandoned
+    }
     return OfferResult.Linked(provenBy.desktopHello, provenBy.desktopId)
 }
 

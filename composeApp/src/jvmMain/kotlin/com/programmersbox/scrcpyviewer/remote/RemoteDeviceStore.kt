@@ -52,12 +52,15 @@ class RemoteDeviceStore(
     /**
      * Stores the device [id] answered with [hello]. A known [id] is renamed. A known [hardwareSerial] (the phone was
      * linked again and has a new id) takes the new id, name and kind, and keeps its port, so its adb serial and
-     * options stay; linking turns remote access back on. Otherwise a new record gets the lowest free port in [REMOTE_PORTS].
+     * options stay; linking turns remote access back on. A
+     * placeholder serial keeps the real one already stored. Otherwise a new record gets the lowest free port in [REMOTE_PORTS].
      */
     fun add(id: PeerId, hello: RemoteControl.Hello, hardwareSerial: String): RemoteDeviceRecord = synchronized(lock) {
         val list = _devices.value
         val known = list.firstOrNull { it.id == id } ?: list.firstOrNull { it.hardwareSerial == hardwareSerial }
-        val record = known?.copy(id = id, name = hello.name, hardwareSerial = hardwareSerial, kind = hello.kind, edition = hello.edition, enabled = true)
+        // A placeholder ([codeSerial]) never replaces a serial adb already reported for this device.
+        val serial = if (known != null && hardwareSerial == codeSerial(id)) known.hardwareSerial else hardwareSerial
+        val record = known?.copy(id = id, name = hello.name, hardwareSerial = serial, kind = hello.kind, edition = hello.edition, enabled = true)
             ?: RemoteDeviceRecord(id, hello.name, hardwareSerial, hello.kind, hello.edition, freePort(list), linkedAt = clock())
         save(if (known == null) list + record else list.map { if (it === known) record else it })
         record

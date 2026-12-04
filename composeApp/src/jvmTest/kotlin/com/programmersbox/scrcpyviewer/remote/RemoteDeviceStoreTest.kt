@@ -128,6 +128,15 @@ class RemoteDeviceStoreTest {
     }
 
     @Test
+    fun linkingAgainByCodeKeepsTheLearnedSerial() {
+        // Set up over USB (real serial), then linked by code with the same id: the placeholder must not replace it.
+        val s = store()
+        s.add(peer('a'), hello(), "3A28HW")
+        s.add(peer('a'), hello(), codeSerial(peer('a')))
+        assertEquals("3A28HW", s.devices.value.single().hardwareSerial)
+    }
+
+    @Test
     fun learnedSerialMergesOlderRecord() {
         // Linked over USB once (b), then by code (a): the same phone, one row.
         val s = store()
