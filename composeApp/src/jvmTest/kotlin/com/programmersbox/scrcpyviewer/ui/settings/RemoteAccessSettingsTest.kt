@@ -101,7 +101,7 @@ class RemoteAccessSettingsTest {
         val actions = SettingsActions(
             onRemoteRelay = { calls.saved += it; saved = saved.copy(remoteRelay = it) },
             onCheckRelay = { calls.checked += it; check(it) },
-            onRemoteConnect = { linked.connected += it },
+            onRemoteConnect = { linked.connected += it; linked.dials },
             onRemoteDisconnect = { linked.disconnected += it; "Disconnected from $it. It won't reconnect until you press Connect." },
             onRemoteRename = { serial, name -> linked.renamed += serial to name },
             onRemoteRemove = { serial -> linked.removed += serial; "${linked.list.first { it.hardwareSerial == serial }.name} removed." },
@@ -369,6 +369,8 @@ class RemoteAccessSettingsTest {
         val disconnected = mutableListOf<String>()
         val renamed = mutableListOf<Pair<String, String>>()
         val removed = mutableListOf<String>()
+        /** What Connect answers: false when it didn't dial (the device is no longer linked). */
+        var dials = true
     }
 
     @Test
@@ -596,6 +598,32 @@ class RemoteAccessSettingsTest {
                 assertEquals(2, menus.size, "two ⋮ at $w")
                 menus.forEach { m -> assertTrue(m.boundsInRoot.right <= w + 0.5f && m.boundsInRoot.left >= 0f, "⋮ inside $w: ${m.boundsInRoot}") }
             }
+        }
+    }
+
+    @Test
+    fun connectingResetsWhenParkReappears() {
+        val failedBefore = Parked(ParkReason.EndedOnPhone, now - 12 * minute, failed = true)
+        val linked = Linked(listOf(info(parked = failedBefore)))
+        page(linked = linked) {
+            click(LINKED_CONNECT)
+            assertTrue(shows(LINKED_CONNECTING))
+            // The clear and the failed dial's new park arrive as one update: the row never sees the park cleared.
+            linked.list = listOf(info(parked = Parked(ParkReason.EndedOnPhone, now, failed = true)))
+            frames(120)
+            assertFalse(shows(LINKED_CONNECTING), "Connecting… doesn't stick")
+            assertTrue(shows(LINKED_CONNECT), "Connect again")
+        }
+    }
+
+    @Test
+    fun connectingResetsWhenConnectDoesNotDial() {
+        val linked = Linked(listOf(parked)).apply { dials = false }
+        page(linked = linked) {
+            click(LINKED_CONNECT)
+            assertEquals(listOf("R5CX"), linked.connected)
+            assertFalse(shows(LINKED_CONNECTING), "no Connecting… when nothing dials")
+            assertTrue(shows(LINKED_CONNECT))
         }
     }
 }

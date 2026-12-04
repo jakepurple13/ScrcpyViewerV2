@@ -44,13 +44,15 @@ class RemoteAccessDisconnectTest {
     /** Whether the bridge has the phone's link up now. */
     @Volatile private var up = false
     private val forgets: MutableList<PeerId> = Collections.synchronizedList(ArrayList())
+    /** What sending Forget over the link does. */
+    @Volatile private var forget: suspend (PeerId) -> Boolean = { true }
     private val access = RemoteAccess(
         store, setup, bridge, flow, scope,
         closeMirror = { closed += it },
         dialOnce = { id, ifItFails -> dialed += id to ifItFails },
         clock = { now },
         sendDisable = { disable(it) },
-        sendForget = { forgets += it; true },
+        sendForget = { forgets += it; forget(it) },
         linkUp = { up },
     )
     private val events: MutableList<String> = Collections.synchronizedList(ArrayList())
@@ -175,7 +177,7 @@ class RemoteAccessDisconnectTest {
         val said = access.remove(record.hardwareSerial)
         assertEquals(emptyList(), forgets.toList(), "nothing is sent to a phone that isn't reachable")
         assertTrue(store.devices.value.isEmpty())
-        assertEquals("Galaxy A15 removed.", said)
+        assertEquals("Galaxy A15 removed. It may still list this computer.", said)
     }
 
     @Test
@@ -197,5 +199,33 @@ class RemoteAccessDisconnectTest {
         until("renamed") { access.linkedDevices.value.singleOrNull()?.name == "Desk phone" }
         access.forget(record.hardwareSerial)
         until("gone") { access.linkedDevices.value.isEmpty() }
+    }
+
+    @Test
+    fun removeWhenForgetFailsSaysSo(): Unit = runBlocking {
+        up = true
+        forget = { false }
+        val said = access.remove(record.hardwareSerial)
+        assertEquals(listOf(peer), forgets.toList())
+        assertTrue(store.devices.value.isEmpty(), "removed here anyway")
+        assertEquals("Galaxy A15 removed. It may still list this computer.", said)
+    }
+
+    @Test
+    fun removeWhenForgetTimesOutSaysSo(): Unit = runBlocking {
+        up = true
+        forget = { delay(60_000); true }
+        val started = System.nanoTime()
+        val said = access.remove(record.hardwareSerial)
+        val took = (System.nanoTime() - started) / 1_000_000
+        assertTrue(took in 1_500..5_000, "gives up after about 2 s: $took ms")
+        assertTrue(store.devices.value.isEmpty(), "removed here anyway")
+        assertEquals("Galaxy A15 removed. It may still list this computer.", said)
+    }
+
+    @Test
+    fun connectSaysWhetherItDialed(): Unit = runBlocking {
+        assertTrue(access.connect(record.hardwareSerial))
+        assertEquals(false, access.connect("nope"))
     }
 }

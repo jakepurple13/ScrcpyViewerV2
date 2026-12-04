@@ -332,8 +332,8 @@ class SettingsViewModel(
     /** Saves the relay; the bridge follows the setting, rebinds and passes it to linked devices. */
     fun setRemoteRelay(relay: RelayConfig) = appSettings.update { it.copy(remoteRelay = relay) }
 
-    /** Dials a parked or turned-off linked device once. */
-    fun connectRemote(hardwareSerial: String) = remoteDevices.connect(hardwareSerial)
+    /** Dials a parked or turned-off linked device once; false when nothing dialed. */
+    fun connectRemote(hardwareSerial: String): Boolean = remoteDevices.connect(hardwareSerial)
 
     /** Parks a linked device until Connect; the snackbar text. */
     suspend fun disconnectRemote(hardwareSerial: String): String = remoteDevices.disconnect(hardwareSerial)

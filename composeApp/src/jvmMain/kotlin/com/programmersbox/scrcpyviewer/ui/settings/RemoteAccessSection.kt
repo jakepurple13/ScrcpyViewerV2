@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.adb.RemoteInfo
 import com.programmersbox.scrcpyviewer.remote.DeviceKind
 import com.programmersbox.scrcpyviewer.remote.LinkPath
+import com.programmersbox.scrcpyviewer.remote.Parked
 import com.programmersbox.scrcpyviewer.remote.RelayCheckResult
 import com.programmersbox.scrcpyviewer.remote.RelayConfig
 import com.programmersbox.scrcpyviewer.remote.isHttpsRelayUrl
@@ -315,6 +316,7 @@ private enum class LinkedAction { None, Disconnect, Connect }
 private const val LINKED_FADE_IN_MILLIS = 220
 private const val LINKED_FADE_OUT_MILLIS = 90
 private const val SEEN_TICK_MILLIS = 30_000L
+private const val CONNECTING_LIMIT_MILLIS = 60_000L
 
 /**
  * Settings › Remote access › Linked devices: one row per linked phone or watch, with its status line, its one main
@@ -360,17 +362,20 @@ private fun LinkedDeviceRow(info: RemoteInfo, now: Long, actions: SettingsAction
         snackbar?.let { s -> scope.launch { s.showSnackbar(message) } }
     }
 
-    // Connecting from the click until the link is up, or the dial fails: Connect clears the park, then a failed dial
-    // parks the device again.
+    // Connecting from the click until the link is up or in use, or until the device is parked with a park other than
+    // the one it had at the click (a failed dial parks it again with a new time, even when the clear in between was
+    // never seen). It never sticks: a minute without either ends it too.
     var connecting by remember(serial) { mutableStateOf(false) }
-    var cleared by remember(serial) { mutableStateOf(false) }
-    LaunchedEffect(connecting, info.reachable, info.busyWith, info.parked, info.enabled) {
+    var parkAtClick by remember(serial) { mutableStateOf<Parked?>(null) }
+    LaunchedEffect(connecting, info) {
         if (!connecting) return@LaunchedEffect
-        when {
-            info.reachable || info.busyWith != null -> connecting = false
-            info.parked == null && info.enabled -> cleared = true
-            cleared -> connecting = false
+        val parkedAgain = info.parked != null && info.parked != parkAtClick
+        if (info.reachable || info.busyWith != null || parkedAgain) {
+            connecting = false
+            return@LaunchedEffect
         }
+        delay(CONNECTING_LIMIT_MILLIS)
+        connecting = false
     }
     val action = when {
         connecting -> LinkedAction.Connect
@@ -423,9 +428,8 @@ private fun LinkedDeviceRow(info: RemoteInfo, now: Long, actions: SettingsAction
                     action, connecting, reduceMotion,
                     onDisconnect = { scope.launch { say(actions.onRemoteDisconnect(serial)) } },
                     onConnect = {
-                        connecting = true
-                        cleared = false
-                        actions.onRemoteConnect(serial)
+                        parkAtClick = info.parked
+                        connecting = actions.onRemoteConnect(serial)
                     },
                 )
             },

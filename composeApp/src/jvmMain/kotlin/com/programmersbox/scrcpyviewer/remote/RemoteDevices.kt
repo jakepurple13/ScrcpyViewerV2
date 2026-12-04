@@ -16,7 +16,12 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Collections
+import kotlin.time.Duration.Companion.seconds
+
+/** How long Remove waits for a reachable device to take the Forget. */
+private val FORGET_TIMEOUT = 2.seconds
 
 /** What the Devices screen asks of remote access: which phones are linked, setting one up, turning it off. */
 interface RemoteDevices {
@@ -41,8 +46,11 @@ interface RemoteDevices {
      */
     suspend fun disconnect(hardwareSerial: String): String
 
-    /** Dials the phone with [hardwareSerial] once and turns remote access back on for it, clearing its park. */
-    fun connect(hardwareSerial: String)
+    /**
+     * Dials the phone with [hardwareSerial] once and turns remote access back on for it, clearing its park. False when
+     * it isn't linked, so nothing dials.
+     */
+    fun connect(hardwareSerial: String): Boolean
 
     /** Removes the phone with [hardwareSerial] from this computer's linked devices. */
     fun forget(hardwareSerial: String)
@@ -55,7 +63,8 @@ interface RemoteDevices {
 
     /**
      * Removes the device with [hardwareSerial] from Settings: when its link is up it is first told to forget this
-     * computer, then this computer forgets it and closes its mirror. The snackbar text.
+     * computer (for at most 2 s), then this computer forgets it and closes its mirror, whether or not the device
+     * heard. The snackbar text says when the device may still list this computer.
      */
     suspend fun remove(hardwareSerial: String): String
 
@@ -69,7 +78,7 @@ interface RemoteDevices {
         override fun start(device: Device) = Unit
         override suspend fun turnOff(hardwareSerial: String, usb: Device?): String = "Remote access isn't available."
         override suspend fun disconnect(hardwareSerial: String): String = "Remote access isn't available."
-        override fun connect(hardwareSerial: String) = Unit
+        override fun connect(hardwareSerial: String): Boolean = false
         override fun forget(hardwareSerial: String) = Unit
         override val linkedDevices: StateFlow<List<RemoteInfo>> = MutableStateFlow(emptyList())
         override fun rename(hardwareSerial: String, name: String) = Unit
@@ -189,11 +198,12 @@ class RemoteAccess(
         return "Disconnected from ${record.name}. It won't reconnect until you press Connect."
     }
 
-    override fun connect(hardwareSerial: String) {
-        val record = record(hardwareSerial) ?: return
+    override fun connect(hardwareSerial: String): Boolean {
+        val record = record(hardwareSerial) ?: return false
         // Before connectAgain: the bridge must know this dial is a one-off when it sees the device enabled.
         dialOnce(record.id, record.parked ?: Parked(ParkReason.Disconnected, clock()))
         store.connectAgain(record.id)
+        return true
     }
 
     override fun forget(hardwareSerial: String) {
@@ -210,13 +220,15 @@ class RemoteAccess(
         val record = record(hardwareSerial) ?: return "This device isn't linked for remote access."
         // The phone answers Forget by ending the session: a park this computer caused, so it says nothing.
         turningOff += record.id
-        try {
-            if (linkUp(record.id)) sendForget(record.id)
+        val told = try {
+            // A half-dead link mustn't hold Remove up; cancellation still ends it (withTimeoutOrNull rethrows it).
+            val told = linkUp(record.id) && withTimeoutOrNull(FORGET_TIMEOUT) { sendForget(record.id) } == true
             store.remove(record.id)
+            told
         } finally {
             turningOff -= record.id
         }
         closeMirror(record.adbSerial)
-        return "${record.name} removed."
+        return if (told) "${record.name} removed." else "${record.name} removed. It may still list this computer."
     }
 }

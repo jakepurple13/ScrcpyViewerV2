@@ -108,8 +108,8 @@ class SettingsActions(
     val onCheckRelay: suspend (String) -> com.programmersbox.scrcpyviewer.remote.RelayCheckResult = {
         com.programmersbox.scrcpyviewer.remote.RelayCheckResult.Unreachable("No relay check")
     },
-    /** Dials a parked or turned-off linked device once (by hardware serial). */
-    val onRemoteConnect: (String) -> Unit = {},
+    /** Dials a parked or turned-off linked device once (by hardware serial); false when nothing dialed. */
+    val onRemoteConnect: (String) -> Boolean = { false },
     /** Parks a linked device until Connect; the snackbar text. */
     val onRemoteDisconnect: suspend (String) -> String = { "" },
     /** Renames a linked device; the name is trimmed and never blank. */
