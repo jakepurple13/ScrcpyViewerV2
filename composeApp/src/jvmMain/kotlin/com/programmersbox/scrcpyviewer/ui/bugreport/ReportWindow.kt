@@ -128,6 +128,8 @@ import com.programmersbox.scrcpyviewer.ui.bugreport.sections.InAppTraceUi
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ToolCardActions
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ToolCardView
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceProcessorTool
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceSessions
+import com.programmersbox.scrcpyviewer.traces.TraceLibrary
 import kotlinx.coroutines.flow.MutableStateFlow
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TimelineScreen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.crashCopyText
@@ -207,13 +209,18 @@ fun ReportWindow(
     cacheDir: BugReportCacheDir = koinInject(),
     screenGeometry: ScreenGeometry = koinInject(),
     traceTool: TraceProcessorTool = koinInject(),
+    traceSessions: TraceSessions = koinInject(),
+    traceLibrary: TraceLibrary = koinInject(),
     opener: () -> Rectangle? = { null },
     onClose: () -> Unit,
 ) {
     val motion = remember { !systemReducesMotion() }
     val scope = rememberCoroutineScope()
     val vm = remember(report.zip) {
-        ReportViewModel(report.zip, cacheDir.path, scope, report.start, report.logcatQuery, traceTool = traceTool)
+        ReportViewModel(
+            report.zip, cacheDir.path, scope, report.start, report.logcatQuery,
+            traceSessions = traceSessions, traceTool = traceTool, resolveTrace = traceLibrary::resolve,
+        )
     }
     DisposableEffect(vm) { onDispose { vm.close() } }
     val state by vm.state.collectAsState()
@@ -501,7 +508,7 @@ private fun ReadySection(
         }
         ReportSection.Trace -> {
             val sectionState by remember(section) { vm.section(section) }.collectAsState()
-            val perfetto by vm.perfettoState.collectAsState()
+            val perfetto by vm.perfetto.state.collectAsState()
             val active by vm.perfettoTrace.collectAsState()
             val inApp = vm.inApp
             val phase by (inApp?.phase ?: remember { MutableStateFlow<InAppPhase>(InAppPhase.Idle) }).collectAsState()
@@ -513,7 +520,10 @@ private fun ReadySection(
                     trace = t, card = card, onOpenHere = app::openHere,
                     actions = ToolCardActions(
                         onDownload = app::download, onCancel = app::cancel, onBack = app::back,
-                        onOpenInPerfetto = { t?.let(vm::openInPerfettoFromCard) },
+                        // The card closes as Perfetto UI opens, unless the trace is open here (until Task 4's viewer).
+                        onOpenInPerfetto = {
+                            if (t != null && vm.openInPerfetto(t) && app.phase.value !is InAppPhase.Ready) app.dismiss()
+                        },
                         onKeepInstalled = app::keepInstalled, onRetryRead = app::retryRead,
                     ),
                     scrollPending = scrollPending, onScrolled = app::scrolled,

@@ -3,6 +3,7 @@ package com.programmersbox.scrcpyviewer.ui.bugreport
 import com.programmersbox.scrcpyviewer.bugreport.PerfettoUiServer
 import com.programmersbox.scrcpyviewer.bugreport.ReportSection
 import com.programmersbox.scrcpyviewer.bugreport.sections.TraceData
+import com.programmersbox.scrcpyviewer.bugreport.sections.TraceFile
 import com.programmersbox.scrcpyviewer.bugreport.writeFixtureZip
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PerfettoOpen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TimedOutNote
@@ -69,39 +70,27 @@ class ReportPerfettoTest {
     )
 
     @Test
-    fun theCardsOpenInPerfettoKeepsTheCardWhenAServerIsBusy() = runBlocking<Unit> {
-        val vm = ReportViewModel(
-            zip, dir.resolve("cache-card"), scope,
-            perfettoServer = { PerfettoUiServer(freePort(), 60_000) }, openBrowser = { true },
-            traceTool = FakeTraceTool(),
-        )
-        val trace = vm.trace()
-        val app = vm.inApp!!
-        app.openHere(trace)
-        assertTrue(vm.openInPerfetto(trace), "the first open is taken")
-        vm.awaitState { it is PerfettoOpen.Waiting }
-        // Ignored while the server waits: the card stays open.
-        vm.openInPerfettoFromCard(trace)
-        assertIs<InAppPhase.Waiting>(app.phase.value)
-        vm.close()
-        // Not busy: the card closes as Perfetto UI opens.
-        val idle = ReportViewModel(
-            zip, dir.resolve("cache-card2"), scope,
-            perfettoServer = { PerfettoUiServer(freePort(), 60_000) }, openBrowser = { true },
-            traceTool = FakeTraceTool(),
-        )
-        val t2 = idle.trace()
-        idle.inApp!!.openHere(t2)
-        idle.openInPerfettoFromCard(t2)
-        assertEquals(InAppPhase.Idle, idle.inApp!!.phase.value)
-        idle.close()
+    fun copyFailureSaysWhy() = runBlocking<Unit> {
+        val servers = AtomicInteger()
+        val vm = vm(freePort(), servers = servers)
+        try {
+            vm.trace()
+            val gone = TraceFile("FS/data/misc/perfetto-traces/bugreport/gone.pftrace", "gone.pftrace", 1)
+            assertTrue(vm.openInPerfetto(gone))
+            assertEquals(gone, vm.perfettoTrace.value)
+            val failed = vm.awaitState { it is PerfettoOpen.Failed } as PerfettoOpen.Failed
+            assertTrue(failed.message.startsWith("Couldn't copy gone.pftrace out of the report: "), failed.message)
+            assertEquals(0, servers.get(), "no server without the file")
+        } finally {
+            vm.close()
+        }
     }
 
     private suspend fun ReportViewModel.trace() =
         (section(ReportSection.Trace).first { it !is SectionState.Loading } as SectionState.Ready<*>).data.let { it as TraceData }.traces.single()
 
     private suspend fun ReportViewModel.awaitState(test: (PerfettoOpen) -> Boolean) =
-        withTimeout(30_000) { perfettoState.first(test) }
+        withTimeout(30_000) { perfetto.state.first(test) }
 
     /** Perfetto UI's fetch of [waiting]'s trace, as the browser makes it (with its Origin). */
     private fun fetch(waiting: PerfettoOpen.Waiting): String {
@@ -158,7 +147,7 @@ class ReportPerfettoTest {
             servedOnce(1)
             // The job ends just after it sets Opened; a click inside that sliver is ignored, so retry until one lands.
             withTimeout(5_000) {
-                while (vm.perfettoState.value == PerfettoOpen.Opened) {
+                while (vm.perfetto.state.value == PerfettoOpen.Opened) {
                     vm.openInPerfetto(trace)
                     delay(20)
                 }
@@ -223,7 +212,7 @@ class ReportPerfettoTest {
             vm.openInPerfetto(trace)
             delay(200)
             assertEquals(1, servers.get(), "one server")
-            assertIs<PerfettoOpen.Waiting>(vm.perfettoState.value)
+            assertIs<PerfettoOpen.Waiting>(vm.perfetto.state.value)
         } finally {
             vm.close()
         }
