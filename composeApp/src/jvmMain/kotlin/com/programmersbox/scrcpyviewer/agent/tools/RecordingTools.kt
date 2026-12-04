@@ -6,14 +6,13 @@ import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.schema
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.serialProp
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.str
 import com.programmersbox.scrcpyviewer.agent.BadArgs
+import com.programmersbox.scrcpyviewer.agent.PermissionGate
 import com.programmersbox.scrcpyviewer.media.RecordResult
 import com.programmersbox.scrcpyviewer.media.Screenshot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 private val FORMATS = listOf("mp4", "mkv")
-private const val NEEDS_WINDOW =
-    "Screen recording needs the phone's mirror window open in Scrcpy Vwr. Ask the user to open it."
 private const val USER_STARTED = "The user started this recording; only they can stop it."
 private const val OTHER_AGENT = "Another agent started this recording; only it or the user can stop it."
 
@@ -26,8 +25,9 @@ internal fun AgentToolsImpl.recordingTools(reg: AgentToolsImpl.Registrar) {
     reg.session.onClose { reg.session.sessionId?.let(recordings::stopAllFor) }
     reg.tool(
         "recording_start",
-        "Starts recording the phone's screen from its mirror window into the user's Recordings folder, and returns " +
-            "the file's path. Needs the mirror window open. One recording at a time per phone. It stops by itself " +
+        "Starts recording the phone's screen from its session (mirror window or background) into the user's " +
+            "Recordings folder, and returns the file's path. Needs a session (start_session). One recording at a " +
+            "time per phone. It stops by itself " +
             "after $minutes minutes or when this session ends; the file is kept.",
         schema(
             AgentToolsImpl.SERIAL to serialProp,
@@ -38,14 +38,14 @@ internal fun AgentToolsImpl.recordingTools(reg: AgentToolsImpl.Registrar) {
         val serial = phoneSerial()
         val format = string("format")?.lowercase() ?: FORMATS.first()
         if (format !in FORMATS) throw BadArgs("format must be \"mp4\" or \"mkv\".")
-        if (!phone.mirror.isOpen(serial)) return@tool AgentToolsImpl.Reply.Refused(NEEDS_WINDOW)
+        if (!phone.mirror.isOpen(serial)) return@tool AgentToolsImpl.Reply.Refused(PermissionGate.noSession(serial))
         phone.mirror.recording(serial)?.let { return@tool alreadyRecording(serial, it.file.fileName.toString()) }
         val sessionId = checkNotNull(session.sessionId) { "The session has no id" }
         val file = withContext(Dispatchers.IO) {
             Screenshot.captureFile(phone.captureDir(), phone.mirror.model(serial) ?: serial, format)
         }
         when (val r = recordings.start(serial, tool, sessionId, file)) {
-            AgentRecordings.Result.NoWindow -> AgentToolsImpl.Reply.Refused(NEEDS_WINDOW)
+            AgentRecordings.Result.NoWindow -> AgentToolsImpl.Reply.Refused(PermissionGate.noSession(serial))
             is AgentRecordings.Result.AlreadyRecording -> alreadyRecording(serial, r.file.fileName.toString())
             is AgentRecordings.Result.Started -> AgentToolsImpl.Reply.Ok(
                 "Recording to ${r.owner.file}. Call recording_stop when you're done; it stops by itself after $minutes minutes.",

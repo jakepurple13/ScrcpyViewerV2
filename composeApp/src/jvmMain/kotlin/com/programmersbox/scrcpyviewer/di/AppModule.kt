@@ -19,7 +19,9 @@ import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl
 import com.programmersbox.scrcpyviewer.agent.tools.AdbAgentAdb
 import com.programmersbox.scrcpyviewer.agent.tools.DatabaseRootRegistry
 import com.programmersbox.scrcpyviewer.agent.tools.LogcatBufferRegistry
+import com.programmersbox.scrcpyviewer.agent.tools.MirrorAgentSessions
 import com.programmersbox.scrcpyviewer.agent.tools.MirrorControllerAgentMirror
+import com.programmersbox.scrcpyviewer.agent.tools.sessionKind
 import com.programmersbox.scrcpyviewer.agent.tools.PhoneDeps
 import com.programmersbox.scrcpyviewer.agent.tools.sweepAgentDbCache
 import com.programmersbox.scrcpyviewer.agent.tools.sweepAgentPushCache
@@ -434,8 +436,15 @@ class AgentModule {
 
     /** What agents read of the captures. */
     @Singleton
-    fun agentCaptures(registry: CaptureRegistry, tracker: DeviceTracker, settings: AppSettings): AgentCaptures =
-        AgentCaptures(registry, { tracker.devices.value }, { settings.settings.value.agent }, Dispatchers.IO)
+    fun agentCaptures(
+        registry: CaptureRegistry,
+        tracker: DeviceTracker,
+        settings: AppSettings,
+        mirrors: Lazy<MirrorController>,
+    ): AgentCaptures = AgentCaptures(
+        registry, { tracker.devices.value }, { settings.settings.value.agent }, Dispatchers.IO,
+        sessionOf = { serial -> mirrors.value.sessionKind(serial)?.wire },
+    )
 
     /** Off / Ask me / Allow for agent control; the mirror window's banner takes grants back through it. */
     @Singleton
@@ -510,6 +519,7 @@ class AgentModule {
         following: Lazy<InputFollowing>,
         scope: AppScope,
         windows: DeviceWindows,
+        background: BackgroundSessions,
     ): AgentTools {
         val dbCache = dataDir.path.resolve(PhoneDeps.DB_CACHE)
         // db_query's private copies from the last run go at start, off the UI thread, as the Data tab's do.
@@ -539,6 +549,7 @@ class AgentModule {
                 pushCacheDir = { pushCache },
             ),
             windows = windows,
+            sessions = MirrorAgentSessions(mirrors, background) { serial -> deviceName(tracker, serial) },
         )
     }
 

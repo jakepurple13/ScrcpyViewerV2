@@ -142,6 +142,9 @@ class BackgroundSessions(
 
     private val listeners = CopyOnWriteArrayList<(String) -> Unit>()
 
+    /** Guards [_sessions] and [shown] between [follow] and a [window] call that makes a session first. */
+    private val lock = Any()
+
     /**
      * Sessions that got a window (Show window) and still run, kept until they end: the gate carries their grants to
      * the window, and a question they asked still answers.
@@ -150,36 +153,62 @@ class BackgroundSessions(
 
     init {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            combine(mirrors.background, mirrors.open) { background, open -> background to open.keys }
-                .collect { (background, open) -> follow(background, open) }
+            combine(mirrors.background, mirrors.open) { _, _ -> }.collect { follow() }
         }
     }
 
-    private fun follow(background: Set<String>, open: Set<String>) {
-        val before = _sessions.value
-        _sessions.value = background.associateWith { serial ->
-            before[serial] ?: BackgroundSession(serial, { deviceName(serial) }, notifier, onShowAgents, clock)
-        }
-        for ((serial, session) in before) {
-            if (serial in background) continue
-            if (serial in open) {
-                // It got a window, and the session goes on there.
-                session.handOff()
-                shown[serial] = session
-                continue
+    private fun newSession(serial: String) = BackgroundSession(serial, { deviceName(serial) }, notifier, onShowAgents, clock)
+
+    /**
+     * Brings [sessions] in line with [mirrors]. Reads the controller's current sets, never the emitted ones: an older
+     * emission must not drop a session [window] made for a serial that went to the background since.
+     */
+    private fun follow() {
+        val ended = mutableListOf<String>()
+        val endedSessions = mutableListOf<BackgroundSession>()
+        synchronized(lock) {
+            // Background first: a session starting joins it before it is open, and one closing leaves it last.
+            val background = mirrors.background.value
+            val open = mirrors.open.value.keys
+            val before = _sessions.value
+            _sessions.value = background.associateWith { serial -> before[serial] ?: newSession(serial) }
+            for ((serial, session) in before) {
+                if (serial in background) continue
+                if (serial in open) {
+                    // It got a window, and the session goes on there.
+                    session.handOff()
+                    shown[serial] = session
+                    continue
+                }
+                endedSessions += session
+                ended += serial
             }
-            session.ended()
-            listeners.forEach { it(serial) }
+            // A shown session's end is its window's to report.
+            for ((serial, session) in shown) {
+                if (serial in open) continue
+                shown.remove(serial)
+                endedSessions += session
+            }
         }
-        // A shown session's end is its window's to report.
-        for ((serial, session) in shown) {
-            if (serial in open) continue
-            shown.remove(serial)
-            session.ended()
-        }
+        endedSessions.forEach { it.ended() }
+        ended.forEach { serial -> listeners.forEach { it(serial) } }
     }
 
-    override fun window(serial: String): DeviceWindow? = _sessions.value[serial]
+    /**
+     * [serial]'s background session. Right after [MirrorController.open] runs one, before [sessions] catches up, it is
+     * made here, so the gate asking at once finds it.
+     */
+    override fun window(serial: String): DeviceWindow? {
+        _sessions.value[serial]?.let { return it }
+        if (serial !in mirrors.background.value) return null
+        return synchronized(lock) {
+            _sessions.value[serial] ?: if (serial in mirrors.background.value) {
+                newSession(serial).also { _sessions.value += (serial to it) }
+            } else {
+                null
+            }
+        }
+    }
 
     override fun onClosed(listener: (serial: String) -> Unit) {
         listeners += listener
@@ -187,7 +216,7 @@ class BackgroundSessions(
 
     /** Ends [serial]'s background session; closing it finishes and saves its recording first. */
     fun end(serial: String) {
-        if (serial in _sessions.value) mirrors.close(serial)
+        if (serial in mirrors.background.value) mirrors.close(serial)
     }
 
     /**

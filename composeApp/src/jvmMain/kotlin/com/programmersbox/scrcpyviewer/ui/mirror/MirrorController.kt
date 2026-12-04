@@ -123,9 +123,10 @@ class MirrorController(
     /**
      * Opens a session for [serial] with its current working options, or focuses its window if it is open. With
      * [window] false the session runs in the [background]; an open session is left as it is. With [window] true a
-     * background session gets its window.
+     * background session gets its window. With [front] a new window comes to the front as it composes, even when the
+     * app isn't the active one (an agent opened it).
      */
-    fun open(serial: String, window: Boolean = true) {
+    fun open(serial: String, window: Boolean = true, front: Boolean = false) {
         synchronized(lock) {
             if (serial in _open.value) {
                 if (!window) return
@@ -133,6 +134,7 @@ class MirrorController(
                 return
             }
             start(serial, background = !window)
+            if (window && front) frontPending += serial
         }
     }
 

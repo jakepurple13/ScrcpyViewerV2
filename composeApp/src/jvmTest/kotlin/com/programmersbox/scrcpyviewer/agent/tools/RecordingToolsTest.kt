@@ -7,6 +7,7 @@ import com.programmersbox.scrcpyviewer.agent.AgentSettings
 import com.programmersbox.scrcpyviewer.agent.AgentSwitch
 import com.programmersbox.scrcpyviewer.agent.DeviceWindow
 import com.programmersbox.scrcpyviewer.agent.DeviceWindows
+import com.programmersbox.scrcpyviewer.agent.PermissionGate
 import com.programmersbox.scrcpyviewer.agent.call
 import com.programmersbox.scrcpyviewer.agent.error
 import com.programmersbox.scrcpyviewer.agent.ok
@@ -91,7 +92,7 @@ class RecordingToolsTest {
         val h = harness(mirror)
         val client = h.connect(h.start(), "claude-code")
         assertEquals(
-            "Screen recording needs the phone's mirror window open in Scrcpy Vwr. Ask the user to open it.",
+            PermissionGate.noSession("serial"),
             client.call("recording_start", "serial" to "serial").error(),
         )
         assertTrue(mirror.started.isEmpty())

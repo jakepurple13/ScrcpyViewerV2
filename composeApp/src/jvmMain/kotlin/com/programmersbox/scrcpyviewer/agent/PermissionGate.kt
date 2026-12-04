@@ -340,6 +340,10 @@ class PermissionGate(
 
         fun noWindow(serial: String) = "No mirror window is open for $serial. Ask the user to open it."
 
+        /** A change that needs a session (a mirror window or a background session) on a phone with neither. */
+        fun noSession(serial: String) =
+            "No session on $serial. Ask the user whether to run it in the background or open a window, then call start_session."
+
         fun closed(serial: String) = "The mirror window for $serial closed."
     }
 }

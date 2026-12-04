@@ -2,6 +2,7 @@ package com.programmersbox.scrcpyviewer.agent
 
 import androidx.compose.ui.unit.IntSize
 import com.programmersbox.scrcpyviewer.agent.tools.AgentRecordings
+import com.programmersbox.scrcpyviewer.agent.tools.AgentSessions
 import com.programmersbox.scrcpyviewer.agent.tools.PhoneDeps
 import com.programmersbox.scrcpyviewer.agent.tools.actionRunTools
 import com.programmersbox.scrcpyviewer.agent.tools.actionTools
@@ -20,6 +21,7 @@ import com.programmersbox.scrcpyviewer.agent.tools.recordingTools
 import com.programmersbox.scrcpyviewer.agent.tools.resolvePhoneSerial
 import com.programmersbox.scrcpyviewer.agent.tools.screenTools
 import com.programmersbox.scrcpyviewer.agent.tools.screenshotTools
+import com.programmersbox.scrcpyviewer.agent.tools.sessionTools
 import com.programmersbox.scrcpyviewer.agent.tools.sweepAgentDbCache
 import com.programmersbox.scrcpyviewer.agent.tools.sweepAgentPushCache
 import com.programmersbox.scrcpyviewer.capture.Kind
@@ -126,16 +128,25 @@ class AgentToolsImpl(
     private val windows: DeviceWindows = registry,
     /** The screen recordings agents started; null: one set for this server, shown in [windows]. */
     recordings: AgentRecordings? = null,
+    /** The phones' scrcpy sessions `start_session` opens and `stop_session` ends. */
+    internal val sessions: AgentSessions = AgentSessions.None,
 ) : AgentTools {
     internal val recordings: AgentRecordings = recordings ?: AgentRecordings(
         phone.mirror, System::currentTimeMillis, CoroutineScope(SupervisorJob() + Dispatchers.IO), windows = windows,
     )
 
+    /** The tool that started each phone's background session: only it may end it with `stop_session`. */
+    internal val sessionOwners = ConcurrentHashMap<String, String>()
+
     /** Each phone's screen size from `wm size`, read once while its mirror window stays open. */
     private val deviceSizes = ConcurrentHashMap<String, IntSize>()
 
     init {
-        registry.onClosed { deviceSizes.remove(it) }
+        // A session ends (its window closed, or its background session ended): what was read of it goes too.
+        windows.onClosed {
+            deviceSizes.remove(it)
+            sessionOwners.remove(it)
+        }
     }
 
     /**
@@ -161,6 +172,7 @@ class AgentToolsImpl(
         screenshotTools(reg)
         recordingTools(reg)
         inputTools(reg)
+        sessionTools(reg)
         appTools(reg)
         appControlTools(reg)
         databaseTools(reg)
@@ -268,7 +280,7 @@ class AgentToolsImpl(
             val phone = serial ?: phoneSerial()
             return when (val g = gate.allowChange(tool, phone, action, null, phrase = phrase)) {
                 Gate.Allowed -> Gated.Go(phone)
-                is Gate.Refused -> Gated.Stop(Reply.Refused(g.message))
+                is Gate.Refused -> Gated.Stop(Reply.Refused(sessionRefusal(switch, phone, g.message)))
             }
         }
 
@@ -283,9 +295,16 @@ class AgentToolsImpl(
             val phone = serial ?: phoneSerial()
             return when (val g = gate.askEveryTime(tool, phone, action, phrase)) {
                 Gate.Allowed -> Gated.Go(phone)
-                is Gate.Refused -> Gated.Stop(Reply.Refused(g.message))
+                is Gate.Refused -> Gated.Stop(Reply.Refused(sessionRefusal(switch, phone, g.message)))
             }
         }
+
+        /**
+         * The gate's refusal [message], with "no mirror window" said as "no session" for a phone change: those work in
+         * a window or a background session, and the agent asks the user which. Capture needs a window and keeps its own.
+         */
+        private fun sessionRefusal(switch: AgentSwitch, phone: String, message: String): String =
+            if (switch.group != AgentGroup.Capture && message == PermissionGate.noWindow(phone)) PermissionGate.noSession(phone) else message
 
         private fun changePhrase(switch: AgentSwitch): String {
             require(switch.kind == SwitchKind.Changes) { "${switch.id} isn't a Changes switch" }
@@ -293,11 +312,12 @@ class AgentToolsImpl(
         }
 
         /**
-         * Why a change already under way on [serial] must stop, or null to go on: its mirror window closed, or (under
-         * Ask me) the user took back this tool's grant. Checked between the pieces of a long input.
+         * Why a change already under way on [serial] must stop, or null to go on: its session ended (its mirror window
+         * closed, or its background session ended), or (under Ask me) the user took back this tool's grant. Checked
+         * between the pieces of a long input.
          */
         fun interrupted(serial: String): String? = when {
-            !phone.mirror.isOpen(serial) || registry.window(serial) == null -> PermissionGate.closed(serial)
+            !phone.mirror.isOpen(serial) || windows.window(serial) == null -> PermissionGate.closed(serial)
             settings().changeMode == ChangeMode.Ask && !gate.granted(serial, tool) -> PermissionGate.takenBackChange(serial)
             else -> null
         }
@@ -380,7 +400,8 @@ class AgentToolsImpl(
             tool(
                 "list_devices",
                 "Lists the connected Android phones: serial, name, model, Android version, whether a mirror window is " +
-                    "open (capture needs one), capture state, mode, watched apps and companion status.",
+                    "open (capture needs one), its session (window, background, or left out with none), capture " +
+                    "state, mode, watched apps and companion status.",
                 schema(), readOnly = true, switch = null,
             ) {
                 val list = captures.listDevices()
@@ -808,6 +829,8 @@ class AgentToolsImpl(
             "set_device_setting" to "changed a setting",
             "run_action" to "ran a quick action",
             "logcat_clear" to "cleared logcat",
+            "start_session" to "started a session",
+            "stop_session" to "ended its session",
         )
 
         /** The last line of a tool's description: the switch that governs it. */
@@ -830,6 +853,7 @@ class AgentToolsImpl(
             "tap", "swipe", "type_text", "press_key",
             "launch_app", "stop_app", "clear_app_data", "set_permission", "open_link",
             "push_file", "set_device_setting", "run_action", "logcat_clear",
+            "start_session", "stop_session",
         )
 
         const val SETTLE_MS = 5_000L

@@ -65,4 +65,12 @@ class ToolNamesTest {
         assertTrue("recording_stop after" in text)
         assertTrue("Downloads/Scrcpy Vwr/agent" in text)
     }
+
+    @Test
+    fun `the server instructions say to ask background or a window before start_session`() {
+        val text = AgentServer.INSTRUCTIONS
+        assertTrue(Regex("\\bstart_session\\b").containsMatchIn(text) && Regex("\\bstop_session\\b").containsMatchIn(text))
+        assertTrue("\"background or a window?\"" in text)
+        assertTrue(text.indexOf("\"background or a window?\"") < text.indexOf("start_session", text.indexOf("\"background or a window?\"")))
+    }
 }

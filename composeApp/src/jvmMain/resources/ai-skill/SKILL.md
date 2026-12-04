@@ -168,7 +168,7 @@ Tools:
 
 | Tool | What it does |
 |------|--------------|
-| `list_devices` | Phones, their serials, whether a mirror window is open, capture state. Start here. |
+| `list_devices` | Phones, their serials, whether a mirror window is open, their session (window, background or none), capture state. Start here. |
 | `capture_status` | One phone's capture: state, mode, watched apps, counts, notices. |
 | `apps_seen` | Apps with captured requests, most first. |
 | `list_requests` | Requests newest first, paged (`cursor`); filters: `apps`, `kinds`, `text`, `method`, `status_min`, `status_max`, `errors_only`, `since`, `since_id`. |
@@ -217,10 +217,21 @@ switch to ask the user for.
 Database tools read debuggable apps, or any app once the user grants root in the mirror window's **Data** tab.
 The read tools above change nothing on the phone (`bugreport_start` starts a bug report).
 
+### Sessions
+
+Changing the phone and `recording_start` need a session on it: its mirror window, or a background session with no
+window. `list_devices` shows each phone's `session` (`window`, `background`, or left out when it has none).
+
+Before one of those tools on a phone with no session, ask the user in the chat: "background or a window?". Then call
+`start_session` with `window: false` (background; under **Ask me** the user answers a system notification first) or
+`window: true` (opens the mirror window). A phone with a mirror window already has a session. `stop_session` ends a
+background session you started; it never closes a mirror window (the user does that). A tool that finds no session
+says so: ask the user, then call `start_session`.
+
 ### Change the phone
 
 These tools change the phone, each behind its own switch in **Settings › AI › Phone** (the ones tagged
-"Asks first" or "Changes the phone"). All need the phone's mirror window open.
+"Asks first" or "Changes the phone"). All need a session (see Sessions).
 
 | Tool | What it does |
 |------|--------------|
@@ -232,8 +243,9 @@ These tools change the phone, each behind its own switch in **Settings › AI �
 | `logcat_clear` | Empty the phone's log. |
 
 A switch turned off refuses its tools (tell the user; don't retry). Under **Ask me** the user gets a prompt on the first
-change in a mirror window; if they say no, don't retry for a minute. Its yes, like **Allow** mode (no prompt), covers
-every change switched on until that window closes or you stay disconnected for 30 s. The user may get a system
+change, in the mirror window or on a notification for a background session; if they say no, don't retry for a
+minute. Its yes, like **Allow** mode (no prompt), covers every change switched on until that window closes (or the
+background session ends) or you stay disconnected for 30 s. The user may get a system
 notification when you take control of a phone and when it ends. Prefer the least destructive tool, and undo your
 `set_device_setting` changes when the test is done.
 
@@ -247,6 +259,6 @@ Example, open an app and press a button:
 
 ### Record a test
 
-To record the phone while you test it: call `recording_start` first (the mirror window must be open; it never
+To record the phone while you test it: call `recording_start` first (it needs a session; it never
 asks the user first), run the test steps, then call `recording_stop` and tell the user where the video was saved.
 A recording also stops on its own after a time limit, so stop it as soon as the steps are done.

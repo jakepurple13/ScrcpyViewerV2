@@ -47,6 +47,7 @@ enum class AgentSwitch(
     Screenshots("screenshot", "Screenshots", "See what's on the phone's screen", SwitchKind.PrivateData, AgentGroup.Screen, true),
     ScreenRecording("recording", "Screen recording", "Record the mirror window to your Recordings folder", SwitchKind.PrivateData, AgentGroup.Screen, true),
     Input("input", "Tap, swipe and type", "Tap, swipe, type text and press keys on the phone", SwitchKind.Changes, AgentGroup.Screen, true, "tap and type"),
+    Sessions("sessions", "Start and end sessions", "Run a phone in the background or open its mirror window", SwitchKind.Changes, AgentGroup.Screen, true, "start a session on"),
     AppsList("apps_list", "List apps", "See installed apps, versions and permissions", SwitchKind.Reads, AgentGroup.Apps, true),
     AppDatabases("db", "App databases", "Read databases of debuggable apps, or any app on a rooted phone", SwitchKind.PrivateData, AgentGroup.Apps, true),
     AppControl("app_control", "Open, stop and reset apps", "Open and force-stop apps, clear their data, change permissions, open links", SwitchKind.Changes, AgentGroup.Apps, true, "open and stop apps"),
