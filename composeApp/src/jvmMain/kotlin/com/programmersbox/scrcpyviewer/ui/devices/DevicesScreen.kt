@@ -227,6 +227,11 @@ internal fun DevicesScreen(
         onSetUpRemote = viewModel::setUpRemote,
         onTurnOffRemote = viewModel::turnOffRemote,
         linkPreset = viewModel::linkPreset,
+        companion = viewModel.companionCard.collectAsStateWithLifecycle().value,
+        companionActions = CompanionActions(
+            onInstall = viewModel::installCompanion, onSetUp = viewModel::setUpSelected, onTurnOff = viewModel::turnOffSelected,
+            onRecheck = viewModel::recheckCompanion,
+        ),
         onMirrorOver = viewModel::openDevice,
         canMirror = viewModel::canMirror,
         onRestartAdb = viewModel::requestRestartAdb,
@@ -332,6 +337,9 @@ internal fun DevicesContent(
     onTurnOffRemote: (LinkedDevice) -> Unit = {},
     /** A link's preset label, by serial: menus name a remote link's (its options are its own). */
     linkPreset: (String) -> String? = { null },
+    /** The selected device's companion card; null shows none. */
+    companion: CompanionCardState? = null,
+    companionActions: CompanionActions = CompanionActions(),
 ) {
     val rowActions = RowActions(
         onOpen = onOpen, onConnectWifi = onConnectWifi, onDisconnect = onDisconnect, canMirror = canMirror,
@@ -422,6 +430,8 @@ internal fun DevicesContent(
                                     onDisconnect = onDisconnect,
                                     canMirror = canMirror,
                                     linkPreset = linkPreset,
+                                    companion = companion,
+                                    companionActions = companionActions,
                                 )
                             }
                         }

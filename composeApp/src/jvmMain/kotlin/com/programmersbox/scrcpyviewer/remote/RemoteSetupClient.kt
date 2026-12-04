@@ -79,8 +79,10 @@ class RemoteSetupClient(
         return store.devices.value.firstOrNull { it.hardwareSerial == serial }
     }
 
+    /** Asks [m]; true only when the companion said done and echoed this request's nonce (an old one echoes none). */
     private suspend fun done(device: Device, m: LocalSetup): Boolean = try {
-        (request(device, nonce(), m) as? LocalSetup.Done)?.ok == true
+        val expected = nonce()
+        (request(device, expected, m) as? LocalSetup.Done)?.let { it.ok && it.nonce == expected } == true
     } catch (e: CancellationException) {
         throw e
     } catch (_: IOException) {

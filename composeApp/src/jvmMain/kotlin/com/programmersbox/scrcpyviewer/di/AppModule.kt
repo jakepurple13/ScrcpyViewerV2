@@ -1,9 +1,16 @@
 package com.programmersbox.scrcpyviewer.di
 
+import com.programmersbox.scrcpyviewer.BuildInfo
+import com.programmersbox.scrcpyviewer.adb.ShellRunner
+import com.programmersbox.scrcpyviewer.capture.PhoneSetup
+import com.programmersbox.scrcpyviewer.capture.CompanionInstaller
+import com.programmersbox.scrcpyviewer.ui.devices.AppCompanionCards
+import com.programmersbox.scrcpyviewer.ui.devices.CompanionCards
 import com.programmersbox.scrcpyviewer.ui.mirror.network.localComputerName
 import com.programmersbox.scrcpyviewer.remote.RemoteAccess
 import com.programmersbox.scrcpyviewer.remote.RemoteDevices
 import com.programmersbox.scrcpyviewer.remote.RemoteSetupClient
+import com.programmersbox.scrcpyviewer.remote.RemoteSetupFlow
 import com.programmersbox.scrcpyviewer.remote.IrohTransport
 import com.programmersbox.scrcpyviewer.remote.RemoteBridge
 import com.programmersbox.scrcpyviewer.remote.RemoteConnector
@@ -517,9 +524,26 @@ class RemoteModule {
     fun remoteSetupClient(client: AdbClient, store: RemoteDeviceStore, transport: RemoteTransport, identity: DesktopIdentityStore): RemoteSetupClient =
         RemoteSetupClient(client, store, transport.peerIdOf(identity.loadOrCreate()), computerName = ::localComputerName)
 
+    @Singleton
+    fun remoteSetupFlow(client: AdbClient, wireless: WirelessAdb, setup: RemoteSetupClient, bridge: RemoteBridge, tracker: DeviceTracker): RemoteSetupFlow =
+        RemoteSetupFlow(client, wireless, setup, bridge.status, tracker.devices)
+
     @Singleton(binds = [RemoteDevices::class])
-    fun remoteAccess(client: AdbClient, store: RemoteDeviceStore, setup: RemoteSetupClient, bridge: RemoteBridge, tracker: DeviceTracker, scope: AppScope): RemoteAccess =
-        RemoteAccess(client, store, setup, bridge, tracker.devices, scope)
+    fun remoteAccess(store: RemoteDeviceStore, setup: RemoteSetupClient, bridge: RemoteBridge, flow: RemoteSetupFlow, scope: AppScope): RemoteAccess =
+        RemoteAccess(store, setup, bridge, flow, scope)
+
+    @Singleton(binds = [CompanionCards::class])
+    fun companionCards(client: AdbClient, tools: BundledTools, scope: AppScope): AppCompanionCards = AppCompanionCards(
+        installerFor = { d ->
+            val runner = ShellRunner(client, d.serial)
+            CompanionInstaller(
+                client, runner, d.serial, tools.companionApkOrNull ?: java.nio.file.Path.of("scrcpy-vwr-capture.apk"),
+                BuildInfo.COMPANION_VERSION_CODE.toInt(), PhoneSetup(runner, d.serial), wearApk = tools.companionWearApkOrNull,
+            )
+        },
+        runnerFor = { d -> ShellRunner(client, d.serial) },
+        scope = scope,
+    )
 
     @Singleton(createdAtStart = true)
     fun remoteConnector(wireless: WirelessAdb, bridge: RemoteBridge, store: RemoteDeviceStore, tracker: DeviceTracker, scope: AppScope): RemoteConnector =

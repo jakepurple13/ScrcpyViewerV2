@@ -135,7 +135,7 @@ class RemoteSetupClientTest {
         val requests = Collections.synchronizedList(ArrayList<LocalSetup>())
         serve { m ->
             requests += m
-            if (m is LocalSetup.UsbLink) LocalSetup.UsbLinked(deviceHello, deviceId, nonce = "N1") else LocalSetup.Done(true)
+            if (m is LocalSetup.UsbLink) LocalSetup.UsbLinked(deviceHello, deviceId, nonce = "N1") else LocalSetup.Done(true, nonce = "N1")
         }
         val c = client(ScriptedAdb())
         c.link(usb)
@@ -144,5 +144,14 @@ class RemoteSetupClientTest {
         assertTrue(c.forget(usb))
         assertTrue(store.devices.value.isEmpty())
         assertEquals(listOf(LocalSetup.Disable, LocalSetup.Forget(desktopId)), requests.drop(1))
+    }
+
+    @Test
+    fun disableRefusesWrongNonce(): Unit = runBlocking {
+        serve { m -> if (m is LocalSetup.UsbLink) LocalSetup.UsbLinked(deviceHello, deviceId, nonce = "N1") else LocalSetup.Done(true, nonce = "x") }
+        val c = client(ScriptedAdb())
+        c.link(usb)
+        assertEquals(false, c.disable(usb))
+        assertEquals(true, store.devices.value.single().enabled)
     }
 }

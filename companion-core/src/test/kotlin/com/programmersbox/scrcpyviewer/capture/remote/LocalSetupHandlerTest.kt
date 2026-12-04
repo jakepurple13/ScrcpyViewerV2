@@ -41,7 +41,7 @@ class LocalSetupHandlerTest {
 
     @Test fun disableKeepsLink() {
         handler.handle(LocalSetup.UsbLink(deskHello, desk))
-        assertEquals(LocalSetup.Done(true), handler.handle(LocalSetup.Disable))
+        assertEquals(LocalSetup.Done(true, nonce = "n1"), handler.handle(LocalSetup.Disable))
         assertFalse(prefs.enabled)
         assertEquals(1, disabled)
         assertEquals(desk, linked.find(desk)?.id)
@@ -49,7 +49,7 @@ class LocalSetupHandlerTest {
 
     @Test fun forgetRemoves() {
         handler.handle(LocalSetup.UsbLink(deskHello, desk))
-        assertEquals(LocalSetup.Done(true), handler.handle(LocalSetup.Forget(desk)))
+        assertEquals(LocalSetup.Done(true, nonce = "n1"), handler.handle(LocalSetup.Forget(desk)))
         assertNull(linked.find(desk))
     }
 
@@ -62,5 +62,10 @@ class LocalSetupHandlerTest {
         assertFalse(isTrustedControlPeer(10123))
         assertTrue(isTrustedControlPeer(2000))
         assertTrue(isTrustedControlPeer(0))
+    }
+
+    @Test fun doneEchoesNonce() {
+        assertEquals(LocalSetup.Done(true, nonce = "n1"), handler.handle(LocalSetup.Disable))
+        assertEquals(LocalSetup.Done(true, nonce = "n1"), handler.handle(LocalSetup.Forget(desk)))
     }
 }

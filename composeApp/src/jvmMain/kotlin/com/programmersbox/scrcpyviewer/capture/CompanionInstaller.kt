@@ -47,6 +47,8 @@ open class CompanionInstaller(
     private val apk: Path,
     private val bundledCode: Int,
     private val setup: PhoneSetup = PhoneSetup(runner, serial),
+    /** The Wear OS edition's APK ([apk] is the phone & tablet one); null when this build doesn't bundle it. */
+    private val wearApk: Path? = null,
 ) {
     /**
      * Compares the installed versionCode with [bundledCode]. It reads `cmd package list packages --show-versioncode`,
@@ -73,9 +75,30 @@ open class CompanionInstaller(
         else -> CompanionStatus.Current
     }
 
-    /** `adb install -r`: installs, or updates in place keeping the companion's data. */
-    open suspend fun install(): InstallResult {
-        val r = adb.exec("-s", serial, "install", "-r", apk.toString())
+    /** The edition on the phone, from its versionName; null when the companion is missing. */
+    open suspend fun installedEdition(): CompanionEdition? {
+        val out = runner.run("dumpsys package $COMPANION_PACKAGE").output
+        if ("Unable to find package" in out) return null
+        val name = VERSION_NAME.find(out)?.groupValues?.get(1) ?: return null
+        return if (name.endsWith(WEAR_VERSION_SUFFIX)) CompanionEdition.Wear else CompanionEdition.PhoneTablet
+    }
+
+    /** The edition this phone should get: Wear OS when it reports itself as a watch ([detectEdition]). */
+    open suspend fun detectedEdition(): CompanionEdition = detectEdition(runner)
+
+    /** Installs the edition the phone should get ([detectedEdition]). */
+    open suspend fun install(): InstallResult = install(detectedEdition())
+
+    /**
+     * `adb install -r` of [edition]: installs, or updates in place keeping the companion's data. Both editions share
+     * the package and key, so one replaces the other.
+     */
+    open suspend fun install(edition: CompanionEdition): InstallResult {
+        val file = when (edition) {
+            CompanionEdition.PhoneTablet -> apk
+            CompanionEdition.Wear -> wearApk ?: return InstallResult.Failed("The Wear OS companion isn't bundled with this build.")
+        }
+        val r = adb.exec("-s", serial, "install", "-r", file.toString())
         val text = (r.stdout + "\n" + r.stderr).trim()
         return when {
             "INSTALL_FAILED_UPDATE_INCOMPATIBLE" in text -> InstallResult.SignatureMismatch
@@ -84,10 +107,14 @@ open class CompanionInstaller(
         }
     }
 
-    /** Removes the installed companion (and the system CA, see [uninstall]), then installs the bundled one. */
+    /**
+     * Removes the installed companion (and the system CA, see [uninstall]), then installs the bundled one of the same
+     * edition (the detected one when it can't be read), so a watch running the Wear edition keeps it.
+     */
     open suspend fun reinstall(root: RootAccess): ReinstallResult {
+        val edition = installedEdition() ?: detectedEdition()
         val rootCa = uninstall(root)
-        return ReinstallResult(install(), rootCa)
+        return ReinstallResult(install(edition), rootCa)
     }
 
     /**
@@ -125,6 +152,7 @@ open class CompanionInstaller(
 
     private companion object {
         val VERSION_CODE = Regex("""versionCode=(\d+)""")
+        val VERSION_NAME = Regex("""versionName=(\S+)""")
         val LISTED_VERSION_CODE = Regex("""versionCode:(\d+)""")
         const val ROOT_CLEANUP_MS = 30_000L
         val FAILURE = Regex("""Failure \[([^\]]+)]""")

@@ -116,7 +116,8 @@ class CompanionInstallerTest {
         val log = CommandLog()
         val result = installer(1, log) { ProcessResult(0, "Performing Streamed Install\nSuccess\n", "") }.install()
         assertEquals(InstallResult.Ok, result)
-        assertEquals(listOf("adb -s R5CX install -r $apk"), log.lines)
+        // It asks for the device's features first, to pick the edition (a phone here).
+        assertEquals(listOf("shell: pm list features", "adb -s R5CX install -r $apk"), log.lines)
     }
 
     @Test
@@ -197,5 +198,19 @@ class CompanionInstallerTest {
         val runner = FakeShell { ShellResult("", 0, 0) }
         val result = CompanionInstaller(FakeAdb(), runner, "R5CX", apk, 1).status()
         assertEquals(CompanionStatus.Missing, result)
+    }
+
+    @Test
+    fun reinstallKeepsTheInstalledEdition(): Unit = runBlocking {
+        // A watch that reports itself as a phone, running the Wear edition: Reinstall must not swap in the phone APK.
+        val log = CommandLog()
+        val wear = Path.of("/tools/scrcpy-vwr-companion-wear.apk")
+        val installer = CompanionInstaller(
+            adb = FakeAdb(log) { if ("install" in it) ProcessResult(0, "Success\n", "") else null },
+            runner = FakeShell(log) { if (it.startsWith("dumpsys package")) ok(installed.replace("versionName=1.28.0", "versionName=1.28.0-wear")) else null },
+            serial = "R5CX", apk = apk, bundledCode = 1, wearApk = wear,
+        )
+        assertEquals(InstallResult.Ok, installer.reinstall(RootAccess.None).install)
+        assertTrue("adb -s R5CX install -r $wear" in log.lines, log.toString())
     }
 }

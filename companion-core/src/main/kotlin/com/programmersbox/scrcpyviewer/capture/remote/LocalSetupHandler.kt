@@ -25,11 +25,11 @@ class LocalSetupHandler(
         LocalSetup.Disable -> {
             prefs.enabled = false
             onDisable()
-            LocalSetup.Done(true)
+            LocalSetup.Done(true, nonce = nonce())
         }
         is LocalSetup.Forget -> {
             linked.remove(m.desktopId)
-            LocalSetup.Done(true)
+            LocalSetup.Done(true, nonce = nonce())
         }
         LocalSetup.Status -> LocalSetup.StatusReply(prefs.enabled, deviceId, linked.all.value.map { it.id }, nonce())
         is LocalSetup.UsbLinked, is LocalSetup.StatusReply, is LocalSetup.Done -> LocalSetup.Done(false, "not a request")
