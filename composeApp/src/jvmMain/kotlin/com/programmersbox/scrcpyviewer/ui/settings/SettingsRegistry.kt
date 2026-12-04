@@ -108,6 +108,14 @@ class SettingsActions(
     val onCheckRelay: suspend (String) -> com.programmersbox.scrcpyviewer.remote.RelayCheckResult = {
         com.programmersbox.scrcpyviewer.remote.RelayCheckResult.Unreachable("No relay check")
     },
+    /** Dials a parked or turned-off linked device once (by hardware serial). */
+    val onRemoteConnect: (String) -> Unit = {},
+    /** Parks a linked device until Connect; the snackbar text. */
+    val onRemoteDisconnect: suspend (String) -> String = { "" },
+    /** Renames a linked device; the name is trimmed and never blank. */
+    val onRemoteRename: (String, String) -> Unit = { _, _ -> },
+    /** Removes a linked device, telling it to forget this computer when it is reachable; the snackbar text. */
+    val onRemoteRemove: suspend (String) -> String = { "" },
     val onCompanionDownload: (com.programmersbox.scrcpyviewer.capture.CompanionEdition) -> Unit = {},
     /** Shows the installed trace processor in the file manager. */
     val onToolsReveal: (java.nio.file.Path) -> Unit = {},
@@ -240,6 +248,12 @@ val settingsCategories: List<SettingsCategory> = listOf(
     SettingsCategory(
         SettingsCategoryId.RemoteAccess, "Remote access", Icons.Outlined.Public,
         listOf(
+            SettingEntry(
+                LINKED_ENTRY_ID, LINKED_TITLE,
+                keywords = listOf("linked", "devices", "phone", "watch", "tablet", "rename", "remove", "forget", "unlink", "connect", "disconnect"),
+                layout = EntryLayout.Block,
+                content = { b, _ -> LinkedDevicesControl(b) },
+            ),
             SettingEntry(
                 RELAY_ENTRY_ID, RELAY_TITLE, RELAY_DESCRIPTION,
                 keywords = listOf("relay", "iroh", "remote", "custom", "public", "server", "https", "reach", "anywhere"),

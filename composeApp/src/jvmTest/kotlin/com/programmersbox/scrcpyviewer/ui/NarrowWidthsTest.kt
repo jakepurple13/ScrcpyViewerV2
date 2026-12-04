@@ -1465,6 +1465,50 @@ class NarrowWidthsTest {
         }
     }
 
+    // Settings › Remote access with linked devices: each row keeps its main action and ⋮ inside the window.
+
+    @Test
+    fun `Settings - Remote access linked devices at every window width`() {
+        val up = com.programmersbox.scrcpyviewer.adb.RemoteInfo(
+            peer = com.programmersbox.scrcpyviewer.remote.PeerId("a".repeat(64)), name = "Galaxy A15",
+            hardwareSerial = "R5CX", kind = com.programmersbox.scrcpyviewer.remote.DeviceKind.Phone, enabled = true,
+            reachable = true, lastSeen = null, path = com.programmersbox.scrcpyviewer.remote.LinkPath.Direct,
+        )
+        val parked = up.copy(
+            peer = com.programmersbox.scrcpyviewer.remote.PeerId("b".repeat(64)), name = "Galaxy Watch6", hardwareSerial = "W6",
+            kind = com.programmersbox.scrcpyviewer.remote.DeviceKind.Watch, reachable = false, path = null,
+            parked = Parked(ParkReason.TurnedOffOnPhone, 0L),
+        )
+        val state = SettingsUiState(remote = com.programmersbox.scrcpyviewer.ui.settings.RemoteSettingsUiState(linked = listOf(up, parked)))
+        for (window in windows) onEdt {
+            val content = window - RAIL
+            val info = object : WindowInfo {
+                override val isWindowFocused = true
+                override val containerSize get() = IntSize(window, 1200)
+            }
+            val d = SceneDriver(ImageComposeScene(1280, 1200, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                        Surface {
+                            Box(Modifier.width(content.dp).height(1200.dp)) {
+                                SettingsContent(state, UpdateUiState(), SettingsNav(selected = SettingsCategoryId.RemoteAccess), SettingsActions())
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                check(d, com.programmersbox.scrcpyviewer.ui.settings.LINKED_DISCONNECT, content, "Linked devices at $window")
+                d.assertPrimary(com.programmersbox.scrcpyviewer.ui.settings.LINKED_CONNECT, content, "Linked devices at $window")
+                d.assertPrimary("${com.programmersbox.scrcpyviewer.ui.settings.LINKED_MORE} Galaxy A15", content, "Linked devices at $window")
+                d.assertPrimary("${com.programmersbox.scrcpyviewer.ui.settings.LINKED_MORE} Galaxy Watch6", content, "Linked devices at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
     // The nav rail.
 
     private fun railTexts(window: Int): List<String> {

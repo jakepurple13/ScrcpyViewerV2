@@ -69,7 +69,7 @@ class FeatureEventsTest {
             override suspend fun version(path: Path): String? = null
             override fun restartTracker() = Unit
         },
-        AiSkillInstaller(dir.resolve("home"), dir.resolve("inbox"), dir.resolve("actions.json")), telemetry, AgentAccess.None, FakeTraceTool(), noCompanionSaver(), scope,
+        AiSkillInstaller(dir.resolve("home"), dir.resolve("inbox"), dir.resolve("actions.json")), telemetry, AgentAccess.None, FakeTraceTool(), noCompanionSaver(), com.programmersbox.scrcpyviewer.remote.RemoteDevices.None, scope,
     )
 
     @Test

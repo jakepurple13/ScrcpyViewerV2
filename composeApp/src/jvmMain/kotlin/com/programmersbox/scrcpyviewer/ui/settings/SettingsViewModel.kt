@@ -30,6 +30,7 @@ import com.programmersbox.scrcpyviewer.BuildInfo
 import com.programmersbox.scrcpyviewer.remote.RelayCheck
 import com.programmersbox.scrcpyviewer.remote.RelayCheckResult
 import com.programmersbox.scrcpyviewer.remote.RelayConfig
+import com.programmersbox.scrcpyviewer.remote.RemoteDevices
 import com.programmersbox.scrcpyviewer.presets.PresetStore
 import com.programmersbox.scrcpyviewer.state.AppSettings
 import com.programmersbox.scrcpyviewer.state.Settings
@@ -228,6 +229,7 @@ class SettingsViewModel(
     private val agent: AgentAccess,
     private val traceTool: TraceTool,
     private val companionSaver: CompanionApkSaver,
+    private val remoteDevices: RemoteDevices,
     scope: CoroutineScope = defaultViewModelScope(),
     // Defaults, not injected (see above): the real check and this build's flag.
     private val relayCheck: RelayCheck = RelayCheck(),
@@ -272,6 +274,7 @@ class SettingsViewModel(
         .combine(agentState) { s, a -> s.copy(agent = a) }
         .combine(combine(traceTool.state, traceTool.scanned) { t, scanned -> ToolsUiState(t, scanned, traceTool.build) }) { s, t -> s.copy(tools = t) }
         .combine(companionSaves) { s, c -> s.copy(companion = c) }
+        .combine(remoteDevices.linkedDevices) { s, l -> s.copy(remote = s.remote.copy(linked = l)) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, SettingsUiState(telemetryEnabled = telemetry.enabled, remote = remote))
 
     init {
@@ -328,6 +331,18 @@ class SettingsViewModel(
 
     /** Saves the relay; the bridge follows the setting, rebinds and passes it to linked devices. */
     fun setRemoteRelay(relay: RelayConfig) = appSettings.update { it.copy(remoteRelay = relay) }
+
+    /** Dials a parked or turned-off linked device once. */
+    fun connectRemote(hardwareSerial: String) = remoteDevices.connect(hardwareSerial)
+
+    /** Parks a linked device until Connect; the snackbar text. */
+    suspend fun disconnectRemote(hardwareSerial: String): String = remoteDevices.disconnect(hardwareSerial)
+
+    /** Renames a linked device; blank keeps the old name. */
+    fun renameRemote(hardwareSerial: String, name: String) = remoteDevices.rename(hardwareSerial, name)
+
+    /** Removes a linked device (telling it to forget this computer when reachable); the snackbar text. */
+    suspend fun removeRemote(hardwareSerial: String): String = remoteDevices.remove(hardwareSerial)
 
     /** Probes a custom relay off the UI thread before Settings saves it. */
     suspend fun checkRelay(url: String): RelayCheckResult = withContext(Dispatchers.IO) { relayCheck.check(url) }

@@ -1,6 +1,7 @@
 package com.programmersbox.scrcpyviewer.remote
 
 import com.programmersbox.scrcpyviewer.adb.Device
+import com.programmersbox.scrcpyviewer.adb.RemoteInfo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -9,6 +10,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -45,6 +47,18 @@ interface RemoteDevices {
     /** Removes the phone with [hardwareSerial] from this computer's linked devices. */
     fun forget(hardwareSerial: String)
 
+    /** Every linked device, in the order it was linked, with its link's live status (Settings › Remote access). */
+    val linkedDevices: StateFlow<List<RemoteInfo>>
+
+    /** Names the device with [hardwareSerial] [name], trimmed; a blank name keeps the old one. */
+    fun rename(hardwareSerial: String, name: String)
+
+    /**
+     * Removes the device with [hardwareSerial] from Settings: when its link is up it is first told to forget this
+     * computer, then this computer forgets it and closes its mirror. The snackbar text.
+     */
+    suspend fun remove(hardwareSerial: String): String
+
     /** Snackbar text for disconnects the phone caused: remote access turned off on it, or the session ended there. */
     val events: Flow<String>
 
@@ -57,6 +71,9 @@ interface RemoteDevices {
         override suspend fun disconnect(hardwareSerial: String): String = "Remote access isn't available."
         override fun connect(hardwareSerial: String) = Unit
         override fun forget(hardwareSerial: String) = Unit
+        override val linkedDevices: StateFlow<List<RemoteInfo>> = MutableStateFlow(emptyList())
+        override fun rename(hardwareSerial: String, name: String) = Unit
+        override suspend fun remove(hardwareSerial: String): String = "Remote access isn't available."
         override val events: Flow<String> = emptyFlow()
     }
 }
@@ -67,7 +84,8 @@ fun Device.setupKey(): String = info?.serialNo ?: serial
 /**
  * [RemoteDevices] for the app: setup runs [RemoteSetupFlow] in [scope], so it outlives the screen that started it.
  * [closeMirror] closes the mirror window of an adb serial when its device is parked or turned off; [dialOnce] is
- * [RemoteBridge.dialOnce], the one dial Connect makes.
+ * [RemoteBridge.dialOnce], the one dial Connect makes. [linkUp] says whether a device's link is up now, and
+ * [sendForget] asks it to forget this computer over that link.
  */
 class RemoteAccess(
     private val store: RemoteDeviceStore,
@@ -79,10 +97,16 @@ class RemoteAccess(
     private val dialOnce: (PeerId, Parked) -> Unit,
     private val clock: () -> Long = System::currentTimeMillis,
     private val sendDisable: suspend (PeerId) -> Boolean = bridge::sendDisable,
+    private val sendForget: suspend (PeerId) -> Boolean = bridge::sendForget,
+    private val linkUp: (PeerId) -> Boolean = { bridge.status.value[it] is BridgeStatus.Up },
 ) : RemoteDevices {
     override val linked: StateFlow<Map<String, Boolean>> = store.devices
         .map { list -> list.associate { it.hardwareSerial to it.enabled } }
         .stateIn(scope, SharingStarted.Eagerly, store.devices.value.associate { it.hardwareSerial to it.enabled })
+
+    override val linkedDevices: StateFlow<List<RemoteInfo>> = combine(store.devices, bridge.status) { list, status ->
+        list.map { remoteInfoOf(it, status[it.id]) }
+    }.stateIn(scope, SharingStarted.Eagerly, store.devices.value.map { remoteInfoOf(it, bridge.status.value[it.id]) })
 
     private val _progress = MutableStateFlow<Map<String, SetupProgress>>(emptyMap())
     override val progress: StateFlow<Map<String, SetupProgress>> = _progress.asStateFlow()
@@ -91,7 +115,7 @@ class RemoteAccess(
     override val events: Flow<String> = _events.asSharedFlow()
 
     /**
-     * Devices [turnOff] is turning off: the phone answers the Disable by ending the session, which the bridge parks as
+     * Devices [turnOff] is turning off, or [remove] is removing: the phone answers the Disable by ending the session, which the bridge parks as
      * turned off on the phone. That park is the desktop's own doing, so it says nothing.
      */
     private val turningOff: MutableSet<PeerId> = Collections.synchronizedSet(HashSet())
@@ -175,5 +199,24 @@ class RemoteAccess(
     override fun forget(hardwareSerial: String) {
         val record = record(hardwareSerial) ?: return
         store.remove(record.id)
+    }
+
+    override fun rename(hardwareSerial: String, name: String) {
+        val record = record(hardwareSerial) ?: return
+        store.rename(record.id, name)
+    }
+
+    override suspend fun remove(hardwareSerial: String): String {
+        val record = record(hardwareSerial) ?: return "This device isn't linked for remote access."
+        // The phone answers Forget by ending the session: a park this computer caused, so it says nothing.
+        turningOff += record.id
+        try {
+            if (linkUp(record.id)) sendForget(record.id)
+            store.remove(record.id)
+        } finally {
+            turningOff -= record.id
+        }
+        closeMirror(record.adbSerial)
+        return "${record.name} removed."
     }
 }

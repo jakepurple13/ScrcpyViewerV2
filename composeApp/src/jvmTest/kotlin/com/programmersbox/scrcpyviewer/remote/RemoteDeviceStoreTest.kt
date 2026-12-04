@@ -61,6 +61,25 @@ class RemoteDeviceStoreTest {
     }
 
     @Test
+    fun renamePersists() {
+        val s = store()
+        s.add(peer('a'), hello("Pixel 8"), "AAA")
+        s.rename(peer('a'), "  Desk phone ")
+        assertEquals("Desk phone", s.devices.value.single().name)
+        assertEquals("Desk phone", store().devices.value.single().name, "saved to the file")
+    }
+
+    @Test
+    fun blankRenameKeepsName() {
+        val s = store()
+        s.add(peer('a'), hello("Pixel 8"), "AAA")
+        s.rename(peer('a'), "   ")
+        s.rename(peer('a'), "")
+        assertEquals("Pixel 8", s.devices.value.single().name)
+        assertEquals("Pixel 8", store().devices.value.single().name)
+    }
+
+    @Test
     fun removeFreesPort() {
         val s = store()
         s.add(peer('a'), hello(), "AAA")

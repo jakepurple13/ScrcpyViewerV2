@@ -80,7 +80,7 @@ class AgentAccessSettingsTest {
             override suspend fun version(path: Path): String? = null
             override fun restartTracker() = Unit
         },
-        AiSkillInstaller(dir.resolve("home"), dir.resolve("inbox"), dir.resolve("actions.json")), Telemetry.Noop, access, FakeTraceTool(), noCompanionSaver(), scope,
+        AiSkillInstaller(dir.resolve("home"), dir.resolve("inbox"), dir.resolve("actions.json")), Telemetry.Noop, access, FakeTraceTool(), noCompanionSaver(), com.programmersbox.scrcpyviewer.remote.RemoteDevices.None, scope,
     )
 
     private fun <T> StateFlow<T>.await(until: (T) -> Boolean): T = runBlocking { withTimeout(5_000) { first(until) } }

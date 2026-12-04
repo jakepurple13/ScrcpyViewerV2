@@ -89,6 +89,13 @@ class RemoteDeviceStore(
 
     fun remove(id: PeerId) = synchronized(lock) { save(_devices.value.filterNot { it.id == id }) }
 
+    /** Names [id] [name], trimmed; a blank name keeps the old one. Linking it again takes the name the device sends. */
+    fun rename(id: PeerId, name: String) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        update(id) { it.copy(name = trimmed) }
+    }
+
     fun setEnabled(id: PeerId, on: Boolean) = update(id) { it.copy(enabled = on) }
 
     fun setParked(id: PeerId, parked: Parked?) = update(id) { it.copy(parked = parked) }

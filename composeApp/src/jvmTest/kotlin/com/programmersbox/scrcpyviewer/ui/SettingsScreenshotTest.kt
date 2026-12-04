@@ -86,6 +86,27 @@ class SettingsScreenshotTest {
         "settings-remoteaccess-custom-dark.png", SettingsNav(selected = SettingsCategoryId.RemoteAccess), ThemeMode.Dark,
         state.copy(settings = state.settings.copy(remoteRelay = com.programmersbox.scrcpyviewer.remote.RelayConfig.Custom(listOf("https://relay.example.com")))),
     )
+    @Test fun `settings remote access linked light`() {
+        val up = com.programmersbox.scrcpyviewer.adb.RemoteInfo(
+            peer = com.programmersbox.scrcpyviewer.remote.PeerId("a".repeat(64)), name = "Galaxy A15", hardwareSerial = "R5CX",
+            kind = com.programmersbox.scrcpyviewer.remote.DeviceKind.Phone, enabled = true, reachable = true, lastSeen = null,
+            path = com.programmersbox.scrcpyviewer.remote.LinkPath.Direct,
+        )
+        val watch = up.copy(
+            peer = com.programmersbox.scrcpyviewer.remote.PeerId("b".repeat(64)), name = "Galaxy Watch6", hardwareSerial = "W6",
+            kind = com.programmersbox.scrcpyviewer.remote.DeviceKind.Watch, reachable = false, path = null,
+            parked = com.programmersbox.scrcpyviewer.remote.Parked(com.programmersbox.scrcpyviewer.remote.ParkReason.TurnedOffOnPhone, System.currentTimeMillis() - 12 * 60_000),
+        )
+        val tablet = up.copy(
+            peer = com.programmersbox.scrcpyviewer.remote.PeerId("c".repeat(64)), name = "Pixel Tablet", hardwareSerial = "PT",
+            kind = com.programmersbox.scrcpyviewer.remote.DeviceKind.Tablet, reachable = false, path = null,
+            lastSeen = System.currentTimeMillis() - 2 * 3_600_000,
+        )
+        render(
+            "settings-remoteaccess-linked-light.png", SettingsNav(selected = SettingsCategoryId.RemoteAccess), ThemeMode.Light,
+            state.copy(remote = com.programmersbox.scrcpyviewer.ui.settings.RemoteSettingsUiState(linked = listOf(up, watch, tablet))),
+        )
+    }
     @Test fun `settings updates light`() = category(SettingsCategoryId.Updates, ThemeMode.Light)
     @Test fun `settings updates dark`() = category(SettingsCategoryId.Updates, ThemeMode.Dark)
     @Test fun `settings help light`() = category(SettingsCategoryId.Help, ThemeMode.Light)

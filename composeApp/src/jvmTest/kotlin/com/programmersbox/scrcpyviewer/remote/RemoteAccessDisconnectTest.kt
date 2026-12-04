@@ -41,12 +41,17 @@ class RemoteAccessDisconnectTest {
     private val dialed: MutableList<Pair<PeerId, Parked>> = Collections.synchronizedList(ArrayList())
     /** What sending Disable over the link does; the phone's answer can be played here. */
     @Volatile private var disable: suspend (PeerId) -> Boolean = { true }
+    /** Whether the bridge has the phone's link up now. */
+    @Volatile private var up = false
+    private val forgets: MutableList<PeerId> = Collections.synchronizedList(ArrayList())
     private val access = RemoteAccess(
         store, setup, bridge, flow, scope,
         closeMirror = { closed += it },
         dialOnce = { id, ifItFails -> dialed += id to ifItFails },
         clock = { now },
         sendDisable = { disable(it) },
+        sendForget = { forgets += it; true },
+        linkUp = { up },
     )
     private val events: MutableList<String> = Collections.synchronizedList(ArrayList())
 
@@ -150,5 +155,47 @@ class RemoteAccessDisconnectTest {
     fun forgetRemovesRecord(): Unit = runBlocking {
         access.forget(record.hardwareSerial)
         assertTrue(store.devices.value.isEmpty())
+    }
+
+    @Test
+    fun removeReachableSendsForget(): Unit = runBlocking {
+        up = true
+        val said = access.remove(record.hardwareSerial)
+        assertEquals(listOf(peer), forgets.toList(), "the phone is told to forget this computer")
+        assertTrue(store.devices.value.isEmpty())
+        assertEquals("Galaxy A15 removed.", said)
+        assertTrue(record.adbSerial in closed, "its mirror closes")
+        delay(200)
+        assertTrue(events.isEmpty(), "no phone event: $events")
+    }
+
+    @Test
+    fun removeUnreachableOnlyLocal(): Unit = runBlocking {
+        up = false
+        val said = access.remove(record.hardwareSerial)
+        assertEquals(emptyList(), forgets.toList(), "nothing is sent to a phone that isn't reachable")
+        assertTrue(store.devices.value.isEmpty())
+        assertEquals("Galaxy A15 removed.", said)
+    }
+
+    @Test
+    fun renameTrimsAndBlankKeepsName(): Unit = runBlocking {
+        access.rename(record.hardwareSerial, "  Desk phone ")
+        assertEquals("Desk phone", current().name)
+        access.rename(record.hardwareSerial, "  ")
+        assertEquals("Desk phone", current().name)
+    }
+
+    @Test
+    fun linkedDevicesFollowTheStore(): Unit = runBlocking {
+        until("one linked") { access.linkedDevices.value.size == 1 }
+        val info = access.linkedDevices.value.single()
+        assertEquals("Galaxy A15", info.name)
+        assertEquals("R5CX", info.hardwareSerial)
+        assertEquals(false, info.reachable)
+        access.rename(record.hardwareSerial, "Desk phone")
+        until("renamed") { access.linkedDevices.value.singleOrNull()?.name == "Desk phone" }
+        access.forget(record.hardwareSerial)
+        until("gone") { access.linkedDevices.value.isEmpty() }
     }
 }
