@@ -26,6 +26,26 @@ internal fun macCategories(order: List<List<String>>): Set<NotificationCategory>
 }.toCollection(LinkedHashSet())
 
 /**
+ * The button sets (by titles) in the order the dispatcher first saw them, which is its category numbering. [send] holds
+ * one lock across the send and the restore, so two threads can't be recorded in a different order than the dispatcher
+ * numbered them. A set counts only once its send returned: a send that throws may never have reached the dispatcher's
+ * cache. The dispatcher's cache key is the titles joined with `|` and truncated to 30 chars, so two sets with the same
+ * first 30 chars would collide there.
+ */
+internal class ButtonSetLedger(private val restore: (List<List<String>>) -> Unit) {
+    private val sets = mutableListOf<List<String>>()
+
+    fun <T> send(titles: List<String>, send: () -> T): T = synchronized(sets) {
+        val result = send()
+        if (titles.isNotEmpty() && titles !in sets) {
+            sets.add(titles)
+            restore(sets.toList())
+        }
+        result
+    }
+}
+
+/**
  * [Notifier] through Nucleus notifications. On macOS they reach only a packaged app (a `.app` bundle) the user allowed,
  * so a Gradle `run` shows none: test with `runDistributable`. A notice that can't show is logged and dropped.
  */
@@ -44,8 +64,12 @@ class NucleusNotifier : Notifier {
         }.onFailure { log.log(System.Logger.Level.WARNING, "Couldn't ask to notify", it) }
     }
 
-    /** Button sets (by titles) in the order this run first sent them: the dispatcher's category numbering. */
-    private val buttonSets = mutableListOf<List<String>>()
+    private val ledger = ButtonSetLedger { order ->
+        if (Os.isMac) {
+            runCatching { NotificationCenter.setNotificationCategories(macCategories(order)) }
+                .onFailure { log.log(System.Logger.Level.WARNING, "Couldn't restore notification buttons", it) }
+        }
+    }
 
     // Pass no onDismissed: that adds a dismiss-only category. On macOS, Nucleus re-registers earlier button categories
     // without their actions whenever a new set is added, so after a send with a new set we put every set's actions
@@ -55,16 +79,7 @@ class NucleusNotifier : Notifier {
         val n = notification(notice.title, notice.message, onActivated = notice.onClick) {
             notice.buttons.forEach { b -> button(b.label, b.onClick) }
         }
-        val titles = notice.buttons.map { it.label }
-        val restore = titles.isNotEmpty() && Os.isMac && synchronized(buttonSets) {
-            if (titles in buttonSets) false else buttonSets.add(titles)
-        }
-        val result = n.send()
-        if (restore) {
-            val order = synchronized(buttonSets) { buttonSets.toList() }
-            runCatching { NotificationCenter.setNotificationCategories(macCategories(order)) }
-                .onFailure { log.log(System.Logger.Level.WARNING, "Couldn't restore notification buttons", it) }
-        }
+        val result = ledger.send(notice.buttons.map { it.label }) { n.send() }
         when (result) {
             is NotificationResult.Success -> result.handle::dismiss
             is NotificationResult.Failure -> {
