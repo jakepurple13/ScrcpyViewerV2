@@ -118,4 +118,5 @@ android {
 dependencies {
     implementation(project(":companion-core"))
     implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.kotlinx.coroutines.android)
 }

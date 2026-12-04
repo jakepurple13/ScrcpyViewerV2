@@ -8,6 +8,10 @@ import android.provider.MediaStore
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import com.programmersbox.scrcpyviewer.capture.remote.RemotePrefs
+import com.programmersbox.scrcpyviewer.capture.remote.codeLinker
+import com.programmersbox.scrcpyviewer.capture.remote.remoteDir
+import com.programmersbox.scrcpyviewer.capture.ui.RemoteSection
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -55,6 +59,8 @@ private const val CA_FILE = "scrcpy-vwr-ca.crt"
 /** The companion's one screen: status, HTTPS certificate row, About; plus certificate help. */
 class MainActivity : ComponentActivity() {
     private var certState by mutableStateOf(CertState.Missing)
+    private var remoteOn by mutableStateOf(false)
+    private val linker by lazy { codeLinker(this) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -91,6 +97,7 @@ class MainActivity : ComponentActivity() {
                                         startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:$packageName")))
                                     },
                                     version = versionName(),
+                                    remote = { RemoteSection(linker, remoteOn) },
                                 )
                             }
                         }
@@ -100,8 +107,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStop() {
+        super.onStop()
+        // A code lives only while its screen shows.
+        linker?.stop()
+    }
+
     override fun onResume() {
         super.onResume()
+        remoteOn = RemotePrefs(remoteDir(this)).enabled
         // The user may have just installed the certificate in Settings.
         certState = readCertState(File(getExternalFilesDir(null), CA_FILE))
     }

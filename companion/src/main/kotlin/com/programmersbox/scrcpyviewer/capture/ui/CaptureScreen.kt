@@ -109,6 +109,7 @@ fun CaptureHome(
     onUninstall: () -> Unit,
     version: String,
     modifier: Modifier = Modifier,
+    remote: @Composable () -> Unit = {},
 ) {
     val latest by rememberUpdatedState(state)
     Column(
@@ -136,6 +137,7 @@ fun CaptureHome(
                 }
             }
         }
+        remote()
         Section("HTTPS")
         Card { CertRow(certState, onOpenCertHelp) }
         Section("About")

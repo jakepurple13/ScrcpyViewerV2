@@ -68,4 +68,17 @@ class RemoteStoresTest {
         RemotePrefs(dir).enabled = true
         assertTrue(RemotePrefs(dir).enabled)
     }
+
+    @Test
+    fun sharedLinkedComputersIsOnePerDirectory() {
+        // The service and the app's Link screen run in one process: a computer linked on screen must reach the
+        // service's list at once, or its first dial is refused as not linked.
+        val dir = java.nio.file.Files.createTempDirectory("shared").toFile()
+        val a = sharedLinkedComputers(dir)
+        val b = sharedLinkedComputers(java.io.File(dir.path + "/."))
+        kotlin.test.assertSame(a, b)
+        a.add(com.programmersbox.scrcpyviewer.remote.PeerId("b".repeat(64)), "Studio", LinkVia.Code)
+        kotlin.test.assertEquals(1, b.all.value.size)
+    }
 }
+
