@@ -34,13 +34,13 @@ class CheckTest(unittest.TestCase):
         with open(os.path.join(self.root, "scripts/modules/deps.txt"), "w") as f:
             f.write(textwrap.dedent(deps))
 
-    def kt(self, rel, package, *imports, source_set="jvmMain", module_dir="composeApp"):
+    def kt(self, rel, package, *imports, source_set="jvmMain", module_dir="composeApp", extra=""):
         path = os.path.join(self.root, module_dir, "src", source_set, "kotlin", PKG, rel)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         full = "com.programmersbox.scrcpyviewer" + ("." + package if package else "")
         body = f"package {full}\n\n" + "".join(
             f"import com.programmersbox.scrcpyviewer.{i}\n" for i in imports
-        ) + f"\nclass {os.path.basename(rel)[:-3]}\n"
+        ) + f"\nclass {os.path.basename(rel)[:-3]}\n" + extra
         with open(path, "w") as f:
             f.write(body)
 
@@ -109,6 +109,36 @@ class CheckTest(unittest.TestCase):
         r = self.run_check()
         self.assertEqual(r.returncode, 1)
         self.assertIn("core/common/src/jvmMain", r.stdout)
+
+    def same_package_rules(self):
+        self.write_rules("""
+            feature:logcat logcat
+            core:common file:com/programmersbox/scrcpyviewer/logcat/Low.kt
+        """, """
+            core:common:
+            feature:logcat: core:common
+        """)
+
+    def test_same_package_reference_to_higher_file_reported(self):
+        self.same_package_rules()
+        self.kt("logcat/Low.kt", "logcat", extra="val x = High()\n")
+        self.kt("logcat/High.kt", "logcat")
+        r = self.run_check()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("logcat/Low.kt (core:common) -> logcat.High (feature:logcat) [same package]", r.stdout)
+
+    def test_same_package_function_call_reported(self):
+        self.same_package_rules()
+        self.kt("logcat/Low.kt", "logcat", extra="val x = parse(1)\n")
+        self.kt("logcat/High.kt", "logcat", extra="fun parse(i: Int) = i\n")
+        self.assertIn("-> logcat.parse (feature:logcat) [same package]", self.run_check().stdout)
+
+    def test_same_package_names_in_comments_and_member_calls_ignored(self):
+        self.same_package_rules()
+        self.kt("logcat/Low.kt", "logcat", extra="/** See [High]. */\n// High()\nval y = \"High\"\nval x = y.parse(1)\n")
+        self.kt("logcat/High.kt", "logcat", extra="fun parse(i: Int) = i\n")
+        r = self.run_check()
+        self.assertEqual(r.returncode, 0, r.stdout)
 
     def test_name_rule_maps_generated_declaration(self):
         self.write_rules("""

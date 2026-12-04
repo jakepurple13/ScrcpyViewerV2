@@ -111,6 +111,14 @@ def imported_package(imp):
     return ".".join(segs)
 
 
+def strip_comments_and_strings(src):
+    src = re.sub(r"/\*.*?\*/", " ", src, flags=re.S)
+    src = re.sub(r'"""(?:.|\n)*?"""', '""', src)
+    src = re.sub(r'"(?:\\.|[^"\\\n])*"', '""', src)
+    src = re.sub(r"'(?:\\.|[^'\\\n])'", "''", src)
+    return re.sub(r"//[^\n]*", "", src)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default=os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
@@ -125,27 +133,36 @@ def main():
     # Same-package files may move to different modules, so an import's module is decided by the file that declares
     # the imported name when one is found; otherwise by its package.
     entries, declared = [], {}
+    # Non-private top-level declarations by (package, name): {source set: {modules}}, for same-package references.
+    visible = {}
     for full, rel, s in kotlin_files(a.root):
         src = open(full, encoding="utf8").read()
         pkg = package_of(src)
         if pkg is None:
             continue
         mod = module_of(rel, pkg)
-        entries.append((full, rel, s, pkg, mod, src))
-        for name in re.findall(
-                r"^(?:@\S+\s+)*(?:(?:public|internal|private|expect|actual|data|sealed|enum|value|inline|abstract|open|annotation|fun|const|operator|infix|suspend|tailrec)\s+)*"
+        own = set()
+        for mods, name in re.findall(
+                r"^(?:@\S+\s+)*((?:(?:public|internal|private|expect|actual|data|sealed|enum|value|inline|abstract|open|annotation|fun|const|operator|infix|suspend|tailrec)\s+)*)"
                 r"(?:class|object|interface|fun|val|var|typealias)\s+(?:<[^>]*>\s*)?(?:[\w.<>?, ]+\.)?(\w+)",
                 src, re.M):
             declared.setdefault((pkg, name), mod)
+            own.add(name)
+            if "private" not in mods.split():
+                visible.setdefault((pkg, name), {}).setdefault(s, set()).add(mod)
+        entries.append((full, rel, s, pkg, mod, src, own))
 
     if a.module:
-        for full, rel, s, pkg, mod, src in entries:
+        for full, rel, s, pkg, mod, src, own in entries:
             if mod == a.module:
                 print(os.path.relpath(full, a.root).replace(os.sep, "/"))
         return 0
 
+    def ok(mod, target, s):
+        return target == mod or target in allowed.get(mod, ()) or (s == "jvmTest" and target == TESTING)
+
     bad, unmapped = [], []
-    for full, rel, s, pkg, mod, src in entries:
+    for full, rel, s, pkg, mod, src, own in entries:
         shown = os.path.relpath(full, a.root).replace(os.sep, "/")
         if mod is None:
             unmapped.append(shown)
@@ -155,11 +172,23 @@ def main():
             name = imp.split(".")[-1] if imp.split(".")[-1] != "*" else None
             target = (declared.get((ipkg, name)) or (names.get(name) if ipkg == "" else None)
                       or module_of_package(ipkg, packages))
-            if target is None or target == mod or target in allowed.get(mod, ()):
-                continue
-            if s == "jvmTest" and target == TESTING:
+            if target is None or ok(mod, target, s):
                 continue
             bad.append(f"{shown} ({mod}) -> {imp} ({target})")
+        # Names used without an import from the file's own package: a capitalized name, or a call not on a receiver.
+        body = strip_comments_and_strings(src)
+        body = "\n".join(l for l in body.split("\n") if not l.startswith(("package ", "import ")))
+        used = set(re.findall(r"\b([A-Z]\w*)\b", body)) | set(re.findall(r"(?<![.\w])([a-z]\w*)\s*[({]", body))
+        for name in sorted(used - own):
+            by_set = visible.get((pkg, name))
+            if not by_set:
+                continue
+            mods = set(by_set.get("jvmMain", ()))
+            if s == "jvmTest":
+                mods |= by_set.get("jvmTest", set())
+            if mods and not any(ok(mod, m, s) for m in mods):
+                target = sorted(mods)[0]
+                bad.append(f"{shown} ({mod}) -> {pkg + '.' if pkg else ''}{name} ({target}) [same package]")
     for u in unmapped:
         print("UNMAPPED " + u)
     for b in bad:

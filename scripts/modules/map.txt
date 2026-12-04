@@ -72,3 +72,8 @@ feature:devices ui.presets
 feature:mirror ui.mirror
 feature:agent agent
 feature:agent ui.agents
+core:testing file:com/programmersbox/scrcpyviewer/RecorderStartTimeout.kt
+core:testing file:com/programmersbox/scrcpyviewer/ui/SceneTestSupport.kt
+core:testing file:com/programmersbox/scrcpyviewer/ui/PanesSupport.kt
+core:testing file:com/programmersbox/scrcpyviewer/ui/ScreenshotSupport.kt
+core:testing file:com/programmersbox/scrcpyviewer/ui/settings/HelpDialogTestSupport.kt
