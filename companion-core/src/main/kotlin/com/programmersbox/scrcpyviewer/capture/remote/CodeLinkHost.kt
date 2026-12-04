@@ -4,16 +4,16 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import com.programmersbox.scrcpyviewer.remote.RelayConfig
-import com.programmersbox.scrcpyviewer.remote.effective
-import com.programmersbox.scrcpyviewer.remote.relayOf
 import java.io.File
 
 /** Where the remote-access stores live, for the service and the Link screens alike. */
 fun remoteDir(context: Context): File = File(context.filesDir, "remote")
 
 /** The relay this device binds with: the one a computer set, but always the public one in debug builds. Reads a file. */
-fun deviceRelay(context: Context, prefs: RemotePrefs): RelayConfig =
-    relayOf(prefs.relayUrls).effective(context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0)
+fun deviceRelay(context: Context, prefs: RemotePrefs): RelayConfig = relayInUse(prefs, debuggable(context))
+
+/** Whether this is a debug build of the app, as CaptureVpnService checks it. */
+fun debuggable(context: Context): Boolean = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
 
 /** Starts (or wakes) [RemoteAccessService]; it turns remote access on when [RemotePrefs.enabled]. */
 fun startRemoteAccess(context: Context) {

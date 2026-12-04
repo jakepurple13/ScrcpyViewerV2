@@ -3,6 +3,10 @@ package com.programmersbox.scrcpyviewer.capture.remote
 import com.programmersbox.scrcpyviewer.capture.CaptureState
 import com.programmersbox.scrcpyviewer.capture.ui.CertState
 import com.programmersbox.scrcpyviewer.capture.ui.statusText
+import com.programmersbox.scrcpyviewer.remote.RelayConfig
+import com.programmersbox.scrcpyviewer.remote.effective
+import com.programmersbox.scrcpyviewer.remote.relayOf
+import com.programmersbox.scrcpyviewer.remote.toUrls
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.TextStyle
@@ -102,6 +106,13 @@ fun navRows(remote: RemoteView, capture: CaptureState, version: String): List<Na
 fun aboutText(kind: String, relayLine: String): String =
     "Scrcpy Vwr on your computer uses this app to reach this $kind from anywhere and to show an app’s network " +
         "requests. Only computers you linked can connect.\n\n$relayLine"
+
+/** The relay this device binds with: the one a computer set, but always the public one when [debuggable]. Reads a file. */
+fun relayInUse(prefs: RemotePrefs, debuggable: Boolean): RelayConfig = relayOf(prefs.relayUrls).effective(debuggable)
+
+/** The About line for the relay in use ([relayInUse]), not merely the saved one. Reads a file. */
+fun relayInUseLine(prefs: RemotePrefs, debuggable: Boolean): String =
+    relayLine(relayInUse(prefs, debuggable).toUrls(), prefs.relaySetBy)
 
 /** "Relay: Public", or "Relay: Custom (set by Studio MacBook)" when a computer set its own relay. */
 fun relayLine(urls: List<String>, setBy: String?): String =

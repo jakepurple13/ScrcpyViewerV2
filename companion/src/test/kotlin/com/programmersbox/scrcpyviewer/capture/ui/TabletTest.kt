@@ -32,7 +32,7 @@ class TabletTest {
         capture: CaptureState = CaptureState.Watching(listOf("com.example.mail"), "Studio MacBook", emptyMap()),
         recent: List<PastSession> = emptyList(),
     ) {
-        val view = RemoteView(RemoteState.Off, false, true, null, listOf(studio), recent, true)
+        val view = RemoteView(RemoteState.Off, false, true, null, listOf(studio), recent, true, relay = "Relay: Public")
         rule.setContent {
             CaptureTheme(dark = false) {
                 CompanionHome(
@@ -64,6 +64,19 @@ class TabletTest {
         home()
         rule.onNodeWithTag(NAV_TAG + CompanionPane.Remote.name).assertDoesNotExist()
         rule.onNodeWithText("REMOTE ACCESS").assertIsDisplayed()
+    }
+
+    @Test @Config(qualifiers = "w400dp-h800dp")
+    fun phoneAboutShowsRelay() {
+        home()
+        rule.onNodeWithText("Relay: Public", substring = true).assertExists()
+    }
+
+    @Test @Config(qualifiers = "w900dp-h700dp")
+    fun tabletAboutShowsRelay() {
+        home()
+        rule.onNodeWithTag(NAV_TAG + CompanionPane.About.name).performClick()
+        rule.onNodeWithText("Relay: Public", substring = true).assertIsDisplayed()
     }
 
     @Test @Config(qualifiers = "w900dp-h700dp")

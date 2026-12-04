@@ -171,9 +171,24 @@ class RemoteTextTest {
         )
     }
 
+    @Test fun aboutShowsTheRelayInUse() {
+        val dir = kotlin.io.path.createTempDirectory("relay-line").toFile()
+        try {
+            val prefs = RemotePrefs(dir)
+            assertEquals("Relay: Public", relayInUseLine(prefs, debuggable = false))
+            prefs.setRelay(listOf("https://r.example"), "Studio MacBook")
+            assertEquals("Relay: Custom (set by Studio MacBook)", relayInUseLine(prefs, debuggable = false))
+            // Debug builds always use the public relay, so About says so even with a custom one saved.
+            assertEquals("Relay: Public", relayInUseLine(prefs, debuggable = true))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun relayLineTexts() {
         assertEquals("Relay: Public", relayLine(emptyList(), null))
         assertEquals("Relay: Public", relayLine(emptyList(), "Studio MacBook"))
         assertEquals("Relay: Custom (set by Studio MacBook)", relayLine(listOf("https://r.example"), "Studio MacBook"))
+        assertEquals("Relay: Custom (set by your computer)", relayLine(listOf("https://r.example"), null))
     }
 }

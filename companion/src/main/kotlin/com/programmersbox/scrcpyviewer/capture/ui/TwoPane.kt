@@ -164,6 +164,7 @@ fun CompanionHome(
                                     onOpenCertHelp = { showHelp = true },
                                     onUninstall = actions.onUninstall,
                                     footer = remoteFooter(version),
+                                    relay = remoteView.relay,
                                     remote = { RemoteSection(remoteView, linker, remoteActions) },
                                 )
                             }

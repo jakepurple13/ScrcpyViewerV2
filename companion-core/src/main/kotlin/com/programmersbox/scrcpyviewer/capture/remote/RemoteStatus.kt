@@ -102,7 +102,7 @@ object RemoteStatus {
             }
             val probes: Flow<Probe> =
                 probes(refresh, 5.seconds) {
-                    Probe(prefs.enabled, adbListening(), activeNetworkLabel(app), relayLine(prefs.relayUrls, prefs.relaySetBy))
+                    Probe(prefs.enabled, adbListening(), activeNetworkLabel(app), relayInUseLine(prefs, debuggable(app)))
                 }.flowOn(Dispatchers.IO)
             emitAll(
                 combine(state, probes, linked.all, recent.all) { st, p, computers, past ->

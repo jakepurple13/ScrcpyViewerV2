@@ -16,6 +16,7 @@ import com.programmersbox.scrcpyviewer.remote.relayOf
 import com.programmersbox.scrcpyviewer.remote.SecretIdentity
 import com.programmersbox.scrcpyviewer.remote.openControl
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -67,14 +68,20 @@ class RemoteAccessCoreTest {
 
     /** Every relay the device's endpoint was bound with, in order. */
     private val binds = java.util.Collections.synchronizedList(mutableListOf<RelayConfig>())
+
+    /** When set, bind completes [bindEntered] and then waits here before binding (a slow relay). */
+    @Volatile private var bindGate: CompletableDeferred<Unit>? = null
+    private var bindEntered = CompletableDeferred<Unit>()
     private val recording = object : RemoteTransport by transport {
         override suspend fun bind(identity: SecretIdentity, relay: RelayConfig, alpn: String): RemoteEndpoint {
             binds += relay
+            bindGate?.let { gate -> bindEntered.complete(Unit); gate.await() }
             return transport.bind(identity, relay, alpn)
         }
     }
+    private val deviceIdentity = SecretIdentity.generate()
     private val core = RemoteAccessCore(
-        recording, SecretIdentity.generate(), linked, { hello }, scope, recent = recent,
+        recording, deviceIdentity, linked, { hello }, scope, recent = recent,
         relay = { relayOf(prefs.relayUrls) }, prefs = prefs,
         adbd = { if (adbdUp) Socket(InetAddress.getLoopbackAddress(), adbd.localPort) else throw ConnectException("refused") },
     )
@@ -261,6 +268,8 @@ class RemoteAccessCoreTest {
         val d = desktop("Studio MacBook")
         until("in session") { core.state.value is RemoteState.InSession }
         assertEquals(listOf<RelayConfig>(RelayConfig.Public), binds.toList())
+        val seen = java.util.Collections.synchronizedList(mutableListOf<RemoteControl>())
+        val watcher = scope.launch(start = CoroutineStart.UNDISPATCHED) { d.control!!.messages.collect { seen += it } }
         d.control!!.send(RemoteControl.SetRelay(listOf("https://r.example")))
         until("bound again") { binds.size == 2 }
         assertEquals(RelayConfig.Custom(listOf("https://r.example")), binds[1])
@@ -269,6 +278,9 @@ class RemoteAccessCoreTest {
         // A plain link drop, not EndSession: the computer redials instead of parking the device.
         assertEquals("closed by peer: relay changed", withTimeout(5.seconds) { d.link.awaitClosed() })
         until("online again") { core.state.value is RemoteState.Online }
+        delay(200)
+        assertTrue(seen.none { it is RemoteControl.EndSession }, "no EndSession on a relay change: $seen")
+        watcher.cancel()
         service.cancel()
     }
 
@@ -300,5 +312,40 @@ class RemoteAccessCoreTest {
         core.restart()
         assertEquals(RemoteState.Off, core.state.value)
         assertEquals(emptyList(), binds.toList())
+    }
+
+    /** True once nothing answers on the device's id: its endpoint is closed. */
+    private suspend fun deviceEndpointClosed(): Boolean {
+        val probe = transport.bind(SecretIdentity.generate(), RelayConfig.Public, ALPN_REMOTE)
+        return try {
+            runCatching { probe.connect(transport.peerIdOf(deviceIdentity)).close() }.isFailure
+        } finally {
+            probe.close()
+        }
+    }
+
+    @Test fun stopDuringStartBindStaysOff(): Unit = runBlocking {
+        val gate = CompletableDeferred<Unit>().also { bindGate = it }
+        val starting = scope.async { runCatching { core.start() } }
+        withTimeout(5.seconds) { bindEntered.await() }
+        core.stop()
+        gate.complete(Unit)
+        starting.await()
+        withTimeout(5.seconds) { while (!deviceEndpointClosed()) delay(10) }
+        delay(200)
+        assertEquals(RemoteState.Off, core.state.value)
+    }
+
+    @Test fun stopDuringRestartBindStaysOff(): Unit = runBlocking {
+        deviceId()
+        val gate = CompletableDeferred<Unit>().also { bindGate = it }
+        val restarting = scope.async { runCatching { core.restart() } }
+        withTimeout(5.seconds) { bindEntered.await() }
+        core.stop()
+        gate.complete(Unit)
+        restarting.await()
+        withTimeout(5.seconds) { while (!deviceEndpointClosed()) delay(10) }
+        delay(200)
+        assertEquals(RemoteState.Off, core.state.value)
     }
 }

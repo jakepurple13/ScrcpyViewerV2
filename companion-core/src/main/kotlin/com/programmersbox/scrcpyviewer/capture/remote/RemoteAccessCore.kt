@@ -89,12 +89,19 @@ class RemoteAccessCore(
     /** Called with [startLock] held. */
     private suspend fun startLocked() {
         if (endpoint != null) return
+        val stopsBefore = stops
         _state.value = RemoteState.Starting
         val ep = try {
             transport.bind(identity, relay(), ALPN_REMOTE)
         } catch (e: IOException) {
             _state.value = RemoteState.Off
             throw e
+        }
+        if (stops != stopsBefore) {
+            // stop() ran while bind waited (it had no endpoint to close): close this one and stay Off.
+            withContext(Dispatchers.IO) { runCatching { ep.close() } }
+            _state.value = RemoteState.Off
+            return
         }
         endpoint = ep
         _state.value = RemoteState.Online(ep.id)
