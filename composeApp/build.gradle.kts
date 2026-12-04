@@ -172,6 +172,7 @@ kotlin {
             implementation(libs.nucleus.window.material3)
             implementation(libs.nucleus.taskbar.progress.tao)
             implementation(libs.nucleus.tray)
+            implementation(libs.nucleus.notification)
             implementation(libs.jna)
             implementation(libs.aboutlibraries.core)
             implementation(libs.aboutlibraries.compose.core)
