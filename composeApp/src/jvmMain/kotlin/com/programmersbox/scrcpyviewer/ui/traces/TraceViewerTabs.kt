@@ -197,7 +197,8 @@ internal class ViewerFacts(private val query: suspend (String) -> QueryRows, pri
 
 /**
  * A ready trace: the tab row, then the open tab, which slides along the sideways axis in the direction of tab order
- * (a fade under reduce motion). The timeline's state is this view's own, closed when it leaves.
+ * (a fade under reduce motion). The timeline's state is this view's own, closed when it leaves. [sql] is the SQL tab's
+ * state when the host keeps it across reloads; else the view keeps its own.
  */
 @Composable
 internal fun ReadyViewer(
@@ -207,6 +208,7 @@ internal fun ReadyViewer(
     onOpenInPerfetto: () -> Unit,
     perfettoEnabled: Boolean,
     onRecordAgain: ((TraceSource) -> Unit)? = null,
+    sql: SqlState? = null,
 ) {
     val scope = rememberCoroutineScope()
     val reduce = LocalReduceMotion.current
@@ -256,7 +258,7 @@ internal fun ReadyViewer(
                 TraceTab.Memory -> MemoryTab(facts.memory.value, trace.bounds.start, onJump = jump, onRecordAgain, page)
                 TraceTab.Power -> PowerTab(facts.power.value, onJump = jump, onRecordAgain, page)
                 TraceTab.Logcat -> LogcatTab(facts.logcat.value, facts.logcatFilter, trace.bounds.start, onJump = jump, onRecordAgain, page)
-                TraceTab.Sql -> SqlTab(facts.sql, page)
+                TraceTab.Sql -> SqlTab(sql ?: facts.sql, page)
                 TraceTab.Info -> TraceInfoTab(facts.info.value, key, header, page)
             }
         }

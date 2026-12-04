@@ -4,6 +4,8 @@ import com.programmersbox.scrcpyviewer.bugreport.trace.QueryException
 import com.programmersbox.scrcpyviewer.bugreport.trace.QueryRows
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -11,7 +13,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class SqlStateTest {
     private val asked = mutableListOf<String>()
     private val rows = QueryRows(listOf("a"), listOf(listOf(1L)))
@@ -90,6 +94,47 @@ class SqlStateTest {
         s.cancel()
         runCurrent()
         assertEquals(first, s.result.value)
+    }
+
+    /** A processor that never answers after a cancel: its restart is asked for once, and the note says so. */
+    @Test
+    fun stuckAfterCancelReloads() = runTest {
+        var asks = 0
+        var restarts = 0
+        val s = SqlState({ awaitCancellation() }, backgroundScope, reloader = { asks++; { restarts++ } })
+        s.setText("WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c) SELECT max(x) FROM c")
+        s.run()
+        runCurrent()
+        s.cancel()
+        runCurrent()
+        assertNull(s.note.value, "not before the probe times out")
+        advanceTimeBy(StuckProbeTimeout + 1.seconds)
+        runCurrent()
+        assertEquals(1, asks)
+        assertEquals(1, restarts, "restarted once")
+        assertEquals(StuckReloadedText, s.note.value)
+        s.cancel()
+        advanceTimeBy(StuckProbeTimeout + 1.seconds)
+        assertEquals(1, restarts, "a cancel with nothing running does nothing")
+        s.setText("SELECT 1")
+        s.run()
+        assertNull(s.note.value, "the next run clears the note")
+    }
+
+    /** The cancelled statement ends and the probe answers: no restart. */
+    @Test
+    fun finishedAfterCancelDoesNotReload() = runTest {
+        val gate = CompletableDeferred<QueryRows>()
+        var restarts = 0
+        val s = SqlState({ sql -> if (sql == "SELECT 1") rows else gate.await() }, backgroundScope, reloader = { { restarts++ } })
+        s.setText("SELECT slow()")
+        s.run()
+        runCurrent()
+        s.cancel()
+        advanceTimeBy(StuckProbeTimeout + 1.seconds)
+        runCurrent()
+        assertEquals(0, restarts)
+        assertNull(s.note.value)
     }
 
     @Test

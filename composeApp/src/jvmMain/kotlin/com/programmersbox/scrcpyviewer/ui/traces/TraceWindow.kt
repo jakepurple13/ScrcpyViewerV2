@@ -39,6 +39,7 @@ import androidx.compose.ui.window.rememberWindowState
 import com.programmersbox.scrcpyviewer.Os
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceHandle
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceKey
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceQueries
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceSessions
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceTool
 import com.programmersbox.scrcpyviewer.traces.OpenTrace
@@ -135,6 +136,9 @@ private class WindowTrace(
         sessions.retry(key)
     }
 
+    /** Reads the trace again for every holder when [stuck] is still its session (a SQL query that wouldn't stop). */
+    fun reload(stuck: TraceQueries) = sessions.reload(key, stuck)
+
     private fun release() {
         synchronized(lock) {
             released = true
@@ -214,6 +218,7 @@ fun TraceWindowContent(
             ),
             modifier = modifier,
             onRetry = trace::retry,
+            onReload = trace::reload,
             onRecordAgain = onRecordAgain,
         )
     }

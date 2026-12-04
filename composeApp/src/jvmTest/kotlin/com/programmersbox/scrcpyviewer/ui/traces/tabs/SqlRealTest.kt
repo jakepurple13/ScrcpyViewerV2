@@ -1,7 +1,11 @@
 package com.programmersbox.scrcpyviewer.ui.traces.tabs
 
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceProcessorSession
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assume.assumeTrue
@@ -11,6 +15,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The SQL tab on a real trace. Local only: skipped unless `-PtraceProcessor=PATH` and `-PtraceProcessorTrace=PATH`
@@ -50,25 +55,66 @@ class SqlRealTest {
     }
 
     /**
-     * A cancelled long query leaves the shared session usable: the next query (another tab's) answers once the
-     * processor has finished the cancelled statement.
+     * A cancelled query that ends on its own leaves the shared session usable and asks for no reload: the next query
+     * (another tab's) answers once the processor has finished the cancelled statement.
      */
     @Test
     fun cancelLeavesSessionUsable() = withSession { session ->
-        coroutineScopeTest(session)
+        coroutineScope {
+            var reloads = 0
+            val state = SqlState(session::query, this, reloader = { { reloads++ } })
+            state.setText("WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 30000000) SELECT COUNT(*) FROM c")
+            state.run()
+            delay(200)
+            assertEquals(SqlResult.Running, state.result.value)
+            state.cancel()
+            assertEquals(null, state.result.value)
+            val after = withTimeout(60_000) { session.query("SELECT 1 AS one") }
+            assertEquals(listOf(listOf<Any?>(1L)), after.rows)
+            delay(StuckProbeTimeout + 1.seconds)
+            assertEquals(0, reloads, "the probe answered: no reload")
+            assertEquals(null, state.result.value, "nothing published after cancel")
+        }
     }
 
-    private suspend fun coroutineScopeTest(session: TraceProcessorSession) = kotlinx.coroutines.coroutineScope {
-        val state = SqlState(session::query, this)
-        state.setText("WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 30000000) SELECT COUNT(*) FROM c")
-        state.run()
-        delay(200)
-        assertEquals(SqlResult.Running, state.result.value)
-        state.cancel()
-        assertEquals(null, state.result.value)
-        val after = withTimeout(60_000) { session.query("SELECT 1 AS one") }
-        assertEquals(listOf(listOf<Any?>(1L)), after.rows)
-        delay(100)
-        assertEquals(null, state.result.value, "nothing published after cancel")
+    /**
+     * A runaway query (no end) keeps the processor busy after its cancel: the probe gets no answer, the trace is read
+     * again in a new processor, and the next query answers there.
+     */
+    @Test
+    fun runawayCancelReloads() {
+        assumeTrue("no -PtraceProcessor and -PtraceProcessorTrace", binary != null && trace != null)
+        var current = runBlocking { TraceProcessorSession.start(binary!!, trace!!) }
+        val started = mutableListOf(current)
+        try {
+            runBlocking {
+                coroutineScope {
+                    val fresh = CompletableDeferred<TraceProcessorSession>()
+                    var reloads = 0
+                    val state = SqlState({ q -> current.query(q) }, this, reloader = {
+                        val stuck = current
+                        {
+                            reloads++
+                            launch(Dispatchers.IO) {
+                                stuck.close()
+                                current = TraceProcessorSession.start(binary!!, trace!!).also { started += it }
+                                fresh.complete(current)
+                            }
+                        }
+                    })
+                    state.setText("WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c) SELECT max(x) FROM c")
+                    state.run()
+                    delay(300)
+                    state.cancel()
+                    val next = withTimeout(60_000) { fresh.await() }
+                    assertEquals(1, reloads)
+                    assertEquals(StuckReloadedText, state.note.value)
+                    val after = withTimeout(30_000) { next.query("SELECT 1 AS one") }
+                    assertEquals(listOf(listOf<Any?>(1L)), after.rows)
+                }
+            }
+        } finally {
+            started.forEach { it.close() }
+        }
     }
 }

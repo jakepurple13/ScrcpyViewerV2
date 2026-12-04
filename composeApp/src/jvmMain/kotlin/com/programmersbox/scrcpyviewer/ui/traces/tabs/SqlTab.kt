@@ -1,5 +1,16 @@
 package com.programmersbox.scrcpyviewer.ui.traces.tabs
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.horizontalScroll
@@ -60,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.Os
 import com.programmersbox.scrcpyviewer.bugreport.trace.QueryRows
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
+import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import com.programmersbox.scrcpyviewer.ui.theme.AssistChip
 import com.programmersbox.scrcpyviewer.ui.theme.Button
 import com.programmersbox.scrcpyviewer.ui.theme.OutlinedButton
@@ -85,6 +97,8 @@ const val SqlFieldTag = "sqlQuery"
 const val SqlRunTag = "sqlRun"
 const val SqlCopyTag = "sqlCopy"
 const val SqlResultsTag = "sqlResults"
+const val SqlNoteTag = "sqlNote"
+const val SqlRunningTag = "sqlRunning"
 fun sqlExampleTag(index: Int) = "sqlExample:$index"
 
 /** The results' alpha while they fade in (1 once settled). */
@@ -234,6 +248,7 @@ internal fun SqlTab(state: SqlState, modifier: Modifier, copy: ((String) -> Unit
     val put: (String) -> Unit = copy ?: { t -> scope.launch { runCatching { clipboard.setClipEntry(ClipEntry(StringSelection(t))) } } }
     val text by state.text.collectAsState()
     val result by state.result.collectAsState()
+    val note by state.note.collectAsState()
     val reduce = LocalReduceMotion.current
     val scheme = MaterialTheme.colorScheme
     val muted = scheme.onSurfaceVariant
@@ -311,29 +326,53 @@ internal fun SqlTab(state: SqlState, modifier: Modifier, copy: ((String) -> Unit
                     Text(CopyCsvText, maxLines = 1)
                 }
             }
-            when (r) {
-                null -> Unit
-                SqlResult.Running -> Row(
-                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                    Text(RunningText, style = MaterialTheme.typography.labelMedium, color = muted, maxLines = 1)
-                }
-                is SqlResult.Error -> SelectionContainer(
-                    Modifier.fillMaxWidth().heightIn(max = 200.dp).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
-                ) {
-                    Text(r.message, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = scheme.error)
-                }
-                is SqlResult.Rows -> {
-                    Text(
-                        copied ?: sqlCountText(r.rows.rows.size, r.ms),
-                        Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            // The reload note opens out on the layout spring (a fade under reduce motion).
+            AnimatedVisibility(
+                note != null,
+                enter = if (reduce) fadeIn(tween(120)) else expandVertically(layoutSpring()) + fadeIn(tween(150)),
+                exit = if (reduce) fadeOut(tween(120)) else shrinkVertically(layoutSpring()) + fadeOut(tween(120)),
+            ) {
+                Text(
+                    note ?: StuckReloadedText, Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp).testTag(SqlNoteTag),
+                    style = MaterialTheme.typography.bodySmall, color = scheme.tertiary,
+                )
+            }
+            // Running, an error or the row count: each fades in and out (at once under reduce motion), and what is
+            // below glides on the layout spring as the line's height changes. A window drag resizes it at once.
+            AnimatedContent(
+                targetState = r,
+                modifier = Modifier.fillMaxWidth(),
+                contentKey = { it?.let { x -> x::class } },
+                transitionSpec = {
+                    val change = if (reduce) EnterTransition.None togetherWith ExitTransition.None else fadeIn(tween(150)) togetherWith fadeOut(tween(120))
+                    change.using(SizeTransform(clip = true) { from, to -> if (reduce || from.width != to.width) snap() else layoutSpring() })
+                },
+                label = "sqlStatus",
+            ) { status ->
+                when (status) {
+                    null -> Box(Modifier.fillMaxWidth())
+                    SqlResult.Running -> Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).testTag(SqlRunningTag),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Text(RunningText, style = MaterialTheme.typography.labelMedium, color = muted, maxLines = 1)
+                    }
+                    is SqlResult.Error -> SelectionContainer(
+                        Modifier.fillMaxWidth().heightIn(max = 200.dp).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+                    ) {
+                        Text(status.message, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = scheme.error)
+                    }
+                    is SqlResult.Rows -> Text(
+                        (if (status === r) copied else null) ?: sqlCountText(status.rows.rows.size, status.ms),
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
                         style = MaterialTheme.typography.labelMedium, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
-                    SqlResults(r, shown, fade = !reduce && r !== atOpen, Modifier.weight(1f).fillMaxWidth())
                 }
+            }
+            if (r is SqlResult.Rows) {
+                SqlResults(r, shown, fade = !reduce && r !== atOpen, Modifier.weight(1f).fillMaxWidth())
             }
         }
     }

@@ -166,6 +166,25 @@ class TraceSessionsTest {
         assertEquals(2, starter.starts.size, "a retry of a load that didn't fail does nothing")
     }
 
+    /** A stuck session is replaced once for every holder; a request naming a replaced session does nothing. */
+    @Test
+    fun reloadRestartsAStuckSessionOnce() = runBlocking<Unit> {
+        val starter = FakeStarter()
+        val s = sessions(FakeTraceTool(initial = ready), starter)
+        val a = s.acquire(key, resolve)
+        val b = s.acquire(key, resolve)
+        val stuck = assertIs<TraceLoad.Ready>(a.state.await("ready") { it is TraceLoad.Ready }).trace.queries
+        s.reload(key, stuck)
+        s.reload(key, stuck)
+        val fresh = assertIs<TraceLoad.Ready>(a.state.await("a ready again") { it is TraceLoad.Ready && it.trace.queries !== stuck })
+        b.state.await("b on the new session") { it is TraceLoad.Ready && it.trace.queries === fresh.trace.queries }
+        assertEquals(2, starter.starts.size, "restarted once")
+        firstClosed.await()
+        assertSame(stuck, closed.first(), "the stuck processor closed")
+        s.reload(key, stuck)
+        assertEquals(2, starter.starts.size, "a stale request does nothing")
+    }
+
     @Test
     fun readingReportsBytes() = runBlocking<Unit> {
         val starter = FakeStarter(progress = listOf("Loading trace: 12.50 MB"), hold = true)

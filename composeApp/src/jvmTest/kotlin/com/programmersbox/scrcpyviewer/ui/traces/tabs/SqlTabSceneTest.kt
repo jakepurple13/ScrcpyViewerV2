@@ -192,6 +192,34 @@ class SqlTabSceneTest {
         }
     }
 
+    /**
+     * A query that never answers: Running fades in, Cancel stops it, and when the probe gets no answer the trace is
+     * reloaded once and the note shows. With and without reduce motion.
+     */
+    @Test
+    fun stuckCancelReloadsAndSaysSo() {
+        for (reduce in listOf(false, true)) {
+            var restarts = 0
+            tabScene(700, height = 800, reduce = reduce, content = {
+                val scope = rememberCoroutineScope()
+                val state = remember {
+                    SqlState({ kotlinx.coroutines.awaitCancellation() }, scope, reloader = { { restarts++ } }, probeTimeout = kotlin.time.Duration.ZERO)
+                }
+                SqlTab(state, Modifier.fillMaxSize(), copy = {})
+            }) {
+                type("WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c) SELECT max(x) FROM c")
+                clickTag(SqlRunTag)
+                frames(30)
+                assertTrue(tagged(SqlRunningTag).isNotEmpty() && text(CancelText).isNotEmpty(), "$reduce: running")
+                clickTag(SqlRunTag) // Cancel
+                frames(60)
+                assertTrue(tagged(SqlRunningTag).isEmpty(), "$reduce: running gone")
+                assertEquals(1, restarts, "$reduce: one reload")
+                assertTrue(text(StuckReloadedText).isNotEmpty(), "$reduce: the note")
+            }
+        }
+    }
+
     /** An example chip fills the box. */
     @Test
     fun exampleFillsBox() {

@@ -280,6 +280,7 @@ fun TracesScreen(
                             onOpenInNewWindow = { onOpenWindow(shown.key) },
                             onBack = onBack,
                             onRetry = state::retry,
+                            onReload = state::reload,
                             onRecordAgain = onRecordAgain,
                         )
                     }

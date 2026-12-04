@@ -9,14 +9,23 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
 /** The inline error for a statement that could change the session the other tabs and windows share. */
 const val ReadOnlyQueriesText = "Only read queries run here (SELECT, WITH, INCLUDE PERFETTO MODULE)."
 
 /** The inline error for a `;` followed by more SQL. */
-const val OneStatementText = "Run one statement at a time: remove the SQL after the ;."
+const val OneStatementText = "Run one statement at a time. Remove the SQL after the first semicolon (;)."
+
+/** The inline note after a cancelled query kept the processor busy and the trace was read again. */
+const val StuckReloadedText = "The query didn't stop, so the trace was reloaded."
+
+/** How long the processor has to answer a probe after a cancel before it counts as stuck. */
+val StuckProbeTimeout = 5.seconds
 
 /** The SQL tab's last run: [Running], the [Rows] with how long they took, or the processor's (or our) [Error]. */
 sealed interface SqlResult {
@@ -35,13 +44,28 @@ fun sqlCountText(rows: Int, ms: Long): String =
  *
  * The trace processor session is shared by every tab and window on the trace, so only one read statement runs
  * ([checkReadOnlySql]); anything else is refused with an inline [SqlResult.Error] and never sent.
+ *
+ * The processor can't interrupt a statement, so a cancelled one keeps it busy until it ends, and every other tab and
+ * window waits behind it. With [reloader], a cancel probes the processor (`SELECT 1`, [probeTimeout]); without an
+ * answer, the trace is read again: [reloader] is asked at the cancel for the restart of the session that ran the query,
+ * which runs when the probe times out, and [note] says so.
  */
-class SqlState(private val query: suspend (String) -> QueryRows, private val scope: CoroutineScope) {
+class SqlState(
+    private val query: suspend (String) -> QueryRows,
+    private val scope: CoroutineScope,
+    private val reloader: (() -> () -> Unit)? = null,
+    private val probeTimeout: Duration = StuckProbeTimeout,
+) {
     private val _text = MutableStateFlow("")
     val text: StateFlow<String> = _text.asStateFlow()
 
     private val _result = MutableStateFlow<SqlResult?>(null)
     val result: StateFlow<SqlResult?> = _result.asStateFlow()
+
+    private val _note = MutableStateFlow<String?>(null)
+
+    /** [StuckReloadedText] after a cancelled query made the trace reload; cleared by the next run. */
+    val note: StateFlow<String?> = _note.asStateFlow()
 
     private var job: Job? = null
 
@@ -68,6 +92,7 @@ class SqlState(private val query: suspend (String) -> QueryRows, private val sco
         }
         // A run that replaces a running one keeps what was shown before that one.
         if (!stop()) before = _result.value
+        _note.value = null
         _result.value = SqlResult.Running
         job = scope.launch {
             val start = TimeSource.Monotonic.markNow()
@@ -89,7 +114,25 @@ class SqlState(private val query: suspend (String) -> QueryRows, private val sco
      * statement: the processor finishes it, and its answer is dropped.
      */
     fun cancel() {
-        if (stop()) _result.value = before
+        if (!stop()) return
+        _result.value = before
+        val restart = reloader?.invoke() ?: return
+        scope.launch {
+            val answered = withTimeoutOrNull(probeTimeout) {
+                try {
+                    query("SELECT 1")
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // An error is an answer: the processor isn't stuck on the cancelled statement.
+                }
+                true
+            }
+            if (answered == null) {
+                restart()
+                _note.value = StuckReloadedText
+            }
+        }
     }
 
     /** Cancels the running query; true when one was running. */
