@@ -148,5 +148,34 @@ class RemoteDeviceStoreTest {
         assertEquals("3A28HW", only.hardwareSerial)
         assertEquals(code.port, only.port, "the live link's port stays")
     }
-}
 
+    @Test
+    fun setParkedPersists() {
+        val s = store()
+        s.add(peer('a'), hello(), "AAA")
+        s.setParked(peer('a'), Parked(ParkReason.EndedOnPhone, 5))
+        assertEquals(Parked(ParkReason.EndedOnPhone, 5), store().devices.value.single().parked)
+        s.setParked(peer('a'), null)
+        assertNull(store().devices.value.single().parked)
+    }
+
+    @Test
+    fun connectAgainClearsParkAndEnables() {
+        val s = store()
+        s.add(peer('a'), hello(), "AAA")
+        s.setEnabled(peer('a'), false)
+        s.setParked(peer('a'), Parked(ParkReason.Disconnected, 7, failed = true))
+        s.connectAgain(peer('a'))
+        val r = store().devices.value.single()
+        assertEquals(true, r.enabled)
+        assertNull(r.parked)
+    }
+
+    @Test
+    fun oldFileWithoutParkedLoads() {
+        store().add(peer('a'), hello(), "AAA")
+        // An older app wrote no "parked" key at all.
+        file.toFile().writeText(file.toFile().readText().replace(Regex(""","parked":\{[^}]*\}"""), ""))
+        assertNull(store().devices.value.single().parked)
+    }
+}
