@@ -12,7 +12,7 @@ qrose = "1.3.1"
 koin = "4.2.2"
 koin-compiler = "1.2.3"
 # Packaging plugin, updater runtime and CI composite actions (.github/workflows/build.yml) move together.
-nucleus = "3.0.1"
+nucleus = "3.0.2"
 jna = "5.17.0"
 # Reads app icons out of APKs for the mirror window's Apps tab.
 apk-parser = "2.6.10"
@@ -58,6 +58,7 @@ nucleus-window-material3 = { module = "dev.nucleusframework:nucleus.window-mater
 nucleus-taskbar-progress-tao = { module = "dev.nucleusframework:nucleus.taskbar-progress-tao", version.ref = "nucleus" }
 jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
 nucleus-tray = { module = "dev.nucleusframework:nucleus.tray", version.ref = "nucleus" }
+nucleus-notification = { module = "dev.nucleusframework:nucleus.notification-common", version.ref = "nucleus" }
 aboutlibraries-core = { module = "com.mikepenz:aboutlibraries-core", version.ref = "aboutlibraries" }
 aboutlibraries-compose-core = { module = "com.mikepenz:aboutlibraries-compose-core", version.ref = "aboutlibraries" }
 ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }

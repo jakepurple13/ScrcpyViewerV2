@@ -154,4 +154,14 @@ class CrashesTest {
         assertFalse(isOwnLine("\tat com.example.shopper.X.y(X.kt:1)", "com.example.shop"))
         assertFalse(isOwnLine("\tat android.app.Activity.performResume(Activity.java:1)", "com.example.shop"))
     }
+
+    @Test
+    fun aTombstoneWithoutATimestampIsMarkedUntimed() = runTest {
+        val untimed = tomb.lines().filterNot { it.startsWith("Timestamp:") }.joinToString("\n")
+        val entries = arrayOf("FS/data/tombstones/tombstone_03" to tomb, "FS/data/tombstones/tombstone_04" to untimed)
+        BugReportFile.open(zip(main, *entries), cache).use { f ->
+            val natives = readCrashes(f, 2026).filter { it.type == CrashType.Native }
+            assertEquals(listOf(true, false), natives.sortedBy { (it.source as CrashSource.ZipEntry).name }.map { it.timed })
+        }
+    }
 }

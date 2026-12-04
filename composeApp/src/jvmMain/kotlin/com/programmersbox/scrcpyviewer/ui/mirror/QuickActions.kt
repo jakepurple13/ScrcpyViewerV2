@@ -40,6 +40,8 @@ import com.programmersbox.scrcpyviewer.links.LinkStore
 import com.programmersbox.scrcpyviewer.ui.mirror.links.LinksEvent
 import com.programmersbox.scrcpyviewer.ui.mirror.links.LinksState
 import com.programmersbox.scrcpyviewer.ui.mirror.database.DatabaseController
+import com.programmersbox.scrcpyviewer.agent.tools.DatabaseRootRegistry
+import com.programmersbox.scrcpyviewer.agent.tools.LogcatBufferRegistry
 import com.programmersbox.scrcpyviewer.ui.mirror.network.CaptureRegistry
 import com.programmersbox.scrcpyviewer.ui.mirror.network.NetworkController
 import com.programmersbox.scrcpyviewer.BuildInfo
@@ -966,6 +968,8 @@ fun rememberQuickActions(
     // Not the CA itself: building it (an RSA key, or reading ca.p12) waits until a capture starts, off the UI thread.
     koin: Koin = getKoin(),
     captures: CaptureRegistry = koinInject(),
+    logcatBuffers: LogcatBufferRegistry = koinInject(),
+    databaseRoots: DatabaseRootRegistry = koinInject(),
 ): QuickActions {
     val currentNotify by rememberUpdatedState(notify)
     val currentOnManage by rememberUpdatedState(onManage)
@@ -1072,7 +1076,11 @@ fun rememberQuickActions(
         ) { currentNotify(it) }
     }
     DisposableEffect(actions) {
+        actions.logcat?.let { logcatBuffers.register(serial, it) }
+        actions.database?.let { databaseRoots.register(serial, it) }
         onDispose {
+            actions.logcat?.let { logcatBuffers.unregister(serial, it) }
+            actions.database?.let { databaseRoots.unregister(serial, it) }
             actions.database?.close()
             actions.network?.close()
         }

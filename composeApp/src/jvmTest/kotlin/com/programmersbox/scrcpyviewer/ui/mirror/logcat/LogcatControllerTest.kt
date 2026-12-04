@@ -324,6 +324,20 @@ class LogcatControllerTest {
     }
 
     @Test
+    fun `clear after the phone's log was cleared says so`() = runTest {
+        val source = FakeSource()
+        val toasts = mutableListOf<String>()
+        val c = controller(source, toasts)
+        c.play()
+        runCurrent()
+        source.stream.trySend(line(message = "a"))
+        runCurrent()
+        c.clear(deviceCleared = true)
+        assertTrue(c.items.isEmpty())
+        assertEquals(listOf("Log cleared on the phone."), toasts)
+    }
+
+    @Test
     fun `stream failure pauses and notifies`() = runTest {
         val source = FakeSource()
         val toasts = mutableListOf<String>()

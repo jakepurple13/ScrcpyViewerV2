@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import com.programmersbox.scrcpyviewer.ui.mirror.agent.rememberAgentStrip
 import com.programmersbox.scrcpyviewer.ui.mirror.arrange.ArrangeWindow
 import com.programmersbox.scrcpyviewer.ui.mirror.arrange.MirrorWindows
 import com.programmersbox.scrcpyviewer.ui.mirror.arrange.WindowArranger
@@ -492,6 +493,9 @@ fun MirrorWindow(
         control = control,
     )
     val arrangeStrip = rememberArrangeStrip(serial, arranger, controller.open, reduceMotion)
+    // The chip's Stop is the window's own stop: AgentRecordings sees the recording end and clears the chip.
+    val stopAgentRecording = remember(session) { { if (session.recording.value != null) session.stopRecording() } }
+    val agentStrip = rememberAgentStrip(quickActions.network, reduceMotion, stopAgentRecording)
     val followRings = remember(session) { ClickIndicator(mapper::displayedRect) }
     FollowedTouchRings(serial, following, followRings, mapper::toView)
 
@@ -641,7 +645,7 @@ fun MirrorWindow(
         },
         titleBar = {
             // The overflow menu's Copy command shows its "Copied" message in the window's snackbar.
-            CompositionLocalProvider(LocalSnackbarHostState provides snackbar) { TopStrip(state, followStrip, arrangeStrip, applyZoom) }
+            CompositionLocalProvider(LocalSnackbarHostState provides snackbar) { TopStrip(state, followStrip, arrangeStrip, agentStrip, applyZoom) }
         },
     ) {
         // Every move, resize, focus and native call on the window goes through this.
@@ -653,11 +657,17 @@ fun MirrorWindow(
             LaunchedEffect(session) { session.fps.collect { if (it > 0) println("[$serial] %.1f fps".format(it)) } }
         }
         // A window that gained focus but closed before registering must not stay the "last focused".
-        DisposableEffect(serial) { onDispose { mirrorWindows.clearFocused(serial) } }
+        DisposableEffect(serial) {
+            onDispose {
+                mirrorWindows.clearFocused(serial)
+                mirrorWindows.focusChanged(serial, false)
+            }
+        }
         LaunchedEffect(session, handle) {
             windowHandle = handle
             handle.focused.collect {
                 windowFocused = it
+                mirrorWindows.focusChanged(serial, it)
                 // The menu bar's "Focus the front window" arranges around the window focused last.
                 if (it) mirrorWindows.focused(serial)
             }

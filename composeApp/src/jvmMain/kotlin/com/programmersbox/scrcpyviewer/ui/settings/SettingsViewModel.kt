@@ -13,7 +13,11 @@ import com.programmersbox.scrcpyviewer.bugreport.trace.TraceTool
 import com.programmersbox.scrcpyviewer.agent.ActivityEvent
 import com.programmersbox.scrcpyviewer.agent.AgentAccess
 import com.programmersbox.scrcpyviewer.agent.AgentConfigStatus
-import com.programmersbox.scrcpyviewer.agent.AgentControl
+import com.programmersbox.scrcpyviewer.agent.AgentGroup
+import com.programmersbox.scrcpyviewer.agent.AgentSwitch
+import com.programmersbox.scrcpyviewer.agent.ChangeMode
+import com.programmersbox.scrcpyviewer.agent.withGroup
+import com.programmersbox.scrcpyviewer.agent.withSwitch
 import com.programmersbox.scrcpyviewer.agent.AgentSession
 import com.programmersbox.scrcpyviewer.agent.AgentSettings
 import com.programmersbox.scrcpyviewer.agent.BODY_LIMITS_KB
@@ -282,11 +286,13 @@ class SettingsViewModel(
     /** Turning agent access on makes the access key the first time. The server follows the settings. */
     fun setAgentEnabled(value: Boolean) = agentChange { a -> a.copy(enabled = value, key = a.key ?: if (value) AccessKey.generate() else null) }
 
-    fun setAgentControl(value: AgentControl) = agentChange { it.copy(control = value) }
+    fun setAgentSwitch(s: AgentSwitch, on: Boolean) = agentChange { it.withSwitch(s, on) }
 
-    fun setAgentAllApps(value: Boolean) = agentChange { it.copy(allApps = value) }
+    fun setAgentGroup(g: AgentGroup, on: Boolean) = agentChange { it.withGroup(g, on) }
 
-    fun setAgentClearAndSave(value: Boolean) = agentChange { it.copy(clearAndSave = value) }
+    fun setAgentChangeMode(m: ChangeMode) = agentChange { it.copy(changeMode = m) }
+
+    fun setAgentNotifyControl(value: Boolean) = agentChange { it.copy(notifyControl = value) }
 
     fun setAgentHideSecrets(value: Boolean) = agentChange { it.copy(hideSecrets = value) }
 

@@ -1254,9 +1254,57 @@ class NarrowWidthsTest {
             try {
                 d.frames(150)
                 check(d, AGENT_ACCESS_TITLE, content, "AI at $window")
-                for (label in listOf("Add to an AI tool…", "Apply", "New key", "Disconnect all", "Tools set up for 47321 need Update.")) {
+                for (label in listOf("Add to an AI tool…", "Disconnect all", "Tools set up for 47321 need Update.")) {
                     d.assertPrimary(label, content, "AI at $window")
                 }
+                d.openAgentTab("Phone", content)
+                check(d, "All Logs and bug reports tools", content, "AI › Phone at $window")
+                d.openAgentTab("Network", content)
+                check(d, "Hide secrets from agents", content, "AI › Network at $window")
+                d.openAgentTab("Connection", content)
+                check(d, "Apply", content, "AI › Connection at $window")
+                d.assertPrimary("New key", content, "AI › Connection at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
+    /** Opens a Settings › AI tab, found by its description (narrow tabs show only an icon). */
+    private fun SceneDriver.openAgentTab(label: String, width: Int) {
+        val tab = assertNotNull(
+            nodes().firstOrNull { it.config.getOrNull(SemanticsProperties.Role) == Role.Tab && it.described(label) && it.displayed(width) },
+            "no $label tab inside $width",
+        )
+        tab.config[SemanticsActions.OnClick].action?.invoke()
+        frames(150)
+    }
+
+    // Settings › AI with agent access off: the master switch is the page's primary action.
+
+    @Test
+    fun `Settings - AI master switch at every window width`() {
+        for (window in windows) onEdt {
+            val content = window - RAIL
+            val info = object : WindowInfo {
+                override val isWindowFocused = true
+                override val containerSize get() = IntSize(window, 800)
+            }
+            val d = SceneDriver(ImageComposeScene(1280, 800, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                        Surface {
+                            Box(Modifier.width(content.dp).height(800.dp)) {
+                                SettingsContent(SettingsUiState(settings = Settings()), UpdateUiState(), SettingsNav(selected = SettingsCategoryId.Ai), SettingsActions())
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                check(d, "Agent access", content, "AI master switch at $window")
+                d.assertPrimary(AGENT_ACCESS_TITLE, content, "AI master switch at $window")
             } finally {
                 d.scene.close()
             }

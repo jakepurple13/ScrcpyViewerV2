@@ -649,7 +649,7 @@ internal fun wholePhoneLabel(holders: List<String>): String =
 internal data class AgentBannerText(val tool: String, val label: String, val rest: String)
 
 /**
- * The agent banner's words. [recent]: the tools that called in the last 30 s, latest last; [granted]: the tools holding
+ * The agent banner's words. [recent]: the tools that called in the last minute, latest last; [granted]: the tools holding
  * an Ask me grant on this window. The tool named is the latest recent one that watches something, else any watching
  * tool, else the latest reader, else a granted tool: "<tool> started watching <app>" (its newest app, or every app while
  * it holds All apps), "<tool> is reading captures" or "<tool> can control capture"; then "· N agents reading" (the
@@ -684,7 +684,7 @@ internal fun agentBannerText(
 /**
  * The mirror window's agent strip, over its status line, whatever sheet tab shows and with the sheet closed: "<tool>
  * started watching <app> · N agents reading" with Take back. It stays while an AI agent controls this phone (holds an
- * Ask me grant, watches apps or holds All apps) or read or controlled its capture in the last 30 s
+ * Ask me grant, watches apps or holds All apps) or read or controlled its capture in the last minute
  * ([NetworkController.agentRecent]). Take back ends that tool's grant and its watch list
  * ([NetworkController.takeBackAgent]). Folds in and out with [layoutSpring]; under reduce motion it fades in place.
  */

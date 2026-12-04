@@ -27,6 +27,7 @@ import com.programmersbox.scrcpyviewer.ui.mirror.arrange.ArrangeLayout
 import com.programmersbox.scrcpyviewer.ui.mirror.arrange.ArrangeState
 import com.programmersbox.scrcpyviewer.ui.mirror.follow.FollowState
 import com.programmersbox.scrcpyviewer.ui.onEdt
+import com.programmersbox.scrcpyviewer.ui.testImageBitmap
 import com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme
 import com.programmersbox.scrcpyviewer.ui.theme.ThemeMode
 import com.programmersbox.scrcpyviewer.ui.tray.TrayAction
@@ -200,7 +201,7 @@ class TrayPopupContentTest {
 
     @Test
     fun `thumbnails render in portrait and landscape`() {
-        for (bitmap in listOf(ImageBitmap(60, 120), ImageBitmap(120, 60))) {
+        for (bitmap in listOf(testImageBitmap(60, 120), testImageBitmap(120, 60))) {
             scene(state(pixel, tablet) { copy(thumbnails = mapOf("PIX1" to bitmap)) }) {
                 assertTrue(has("Bring to front"), "texts ${allTexts()}")
             }

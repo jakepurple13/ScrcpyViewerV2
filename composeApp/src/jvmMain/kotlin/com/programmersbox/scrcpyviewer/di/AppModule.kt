@@ -16,7 +16,19 @@ import com.programmersbox.scrcpyviewer.agent.AppAgentAccess
 import com.programmersbox.scrcpyviewer.agent.AgentCaptures
 import com.programmersbox.scrcpyviewer.agent.AgentTools
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl
+import com.programmersbox.scrcpyviewer.agent.tools.AdbAgentAdb
+import com.programmersbox.scrcpyviewer.agent.tools.DatabaseRootRegistry
+import com.programmersbox.scrcpyviewer.agent.tools.LogcatBufferRegistry
+import com.programmersbox.scrcpyviewer.agent.tools.MirrorControllerAgentMirror
+import com.programmersbox.scrcpyviewer.agent.tools.PhoneDeps
+import com.programmersbox.scrcpyviewer.agent.tools.sweepAgentDbCache
+import com.programmersbox.scrcpyviewer.agent.tools.sweepAgentPushCache
 import com.programmersbox.scrcpyviewer.agent.PermissionGate
+import com.programmersbox.scrcpyviewer.agent.ControlNotices
+import com.programmersbox.scrcpyviewer.agent.Notifier
+import com.programmersbox.scrcpyviewer.agent.NucleusNotifier
+import com.programmersbox.scrcpyviewer.agent.followAgentPresence
+import com.programmersbox.scrcpyviewer.ui.devices.deviceTitle
 import com.programmersbox.scrcpyviewer.adb.DeviceTracker
 import com.programmersbox.scrcpyviewer.adb.DnsSdDiscovery
 import com.programmersbox.scrcpyviewer.adb.WirelessAdb
@@ -86,6 +98,9 @@ import org.koin.plugin.module.dsl.startKoin
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.HttpTimeout
+import com.programmersbox.scrcpyviewer.adb.ShellRunner
+import com.programmersbox.scrcpyviewer.database.DeviceDatabases
+import com.programmersbox.scrcpyviewer.database.RootProbe
 import java.nio.file.Path
 import java.nio.file.Paths
 
@@ -406,6 +421,14 @@ class AgentModule {
     @Singleton
     fun agentActivity(): AgentActivity = AgentActivity()
 
+    /** The mirror windows' Logcat tabs; agents read them before asking the phone. */
+    @Singleton
+    fun logcatBuffers(): LogcatBufferRegistry = LogcatBufferRegistry()
+
+    /** The mirror windows' Data tabs; agents use `su` only where the user granted root there. */
+    @Singleton
+    fun databaseRoots(): DatabaseRootRegistry = DatabaseRootRegistry()
+
     /** What agents read of the captures. */
     @Singleton
     fun agentCaptures(registry: CaptureRegistry, tracker: DeviceTracker, settings: AppSettings): AgentCaptures =
@@ -413,12 +436,78 @@ class AgentModule {
 
     /** Off / Ask me / Allow for agent control; the mirror window's banner takes grants back through it. */
     @Singleton
-    fun permissionGate(registry: CaptureRegistry, settings: AppSettings): PermissionGate =
-        PermissionGate({ settings.settings.value.agent }, registry)
+    fun permissionGate(registry: CaptureRegistry, settings: AppSettings, notices: ControlNotices): PermissionGate =
+        PermissionGate({ settings.settings.value.agent }, registry, events = notices)
+
+    /** System notifications (agent control). */
+    @Singleton
+    fun notifier(): Notifier = NucleusNotifier()
+
+    /** A system notification when an agent takes or loses control of a phone (Settings › AI › Overview). */
+    @Singleton
+    fun controlNotices(
+        settings: AppSettings,
+        notifier: Notifier,
+        tracker: DeviceTracker,
+        windows: MirrorWindows,
+        mirrors: Lazy<MirrorController>,
+        registry: CaptureRegistry,
+    ): ControlNotices = ControlNotices(
+        enabled = { settings.settings.value.agent.notifyControl },
+        notifier = notifier,
+        deviceName = { serial -> tracker.devices.value.firstOrNull { it.serial == serial }?.let(::deviceTitle) ?: serial },
+        windowInFront = windows::isFocused,
+        showWindow = { serial -> mirrors.value.focus(serial) },
+        takeBack = { serial, tool -> registry.controller(serial)?.requestTakeBack(tool) },
+    )
 
     @Singleton
-    fun agentTools(captures: AgentCaptures, gate: PermissionGate, registry: CaptureRegistry, settings: AppSettings): AgentTools =
-        AgentToolsImpl(captures, gate, registry, { settings.settings.value.agent }, APP_VERSION)
+    fun agentTools(
+        captures: AgentCaptures,
+        gate: PermissionGate,
+        registry: CaptureRegistry,
+        settings: AppSettings,
+        adb: AdbClient,
+        tracker: DeviceTracker,
+        bugReports: BugReportJobs,
+        saveDir: BugReportSaveDir,
+        actions: ActionStore,
+        dataDir: DataDir,
+        logcat: LogcatBufferRegistry,
+        databaseRoots: DatabaseRootRegistry,
+        mirrors: Lazy<MirrorController>,
+        following: Lazy<InputFollowing>,
+        scope: AppScope,
+    ): AgentTools {
+        val dbCache = dataDir.path.resolve(PhoneDeps.DB_CACHE)
+        // db_query's private copies from the last run go at start, off the UI thread, as the Data tab's do.
+        val pushCache = dataDir.path.resolve(PhoneDeps.PUSH_CACHE)
+        // push_file's temp copies left by a crash mid-push go too.
+        scope.launch(Dispatchers.IO) {
+            sweepAgentDbCache(dbCache)
+            sweepAgentPushCache(pushCache)
+        }
+        return AgentToolsImpl(
+            captures, gate, registry, { settings.settings.value.agent }, APP_VERSION,
+            phone = PhoneDeps(
+                adb = AdbAgentAdb(adb),
+                devices = { tracker.devices.value },
+                bugReports = bugReports,
+                bugReportDir = { saveDir.path },
+                cacheDir = { dataDir.path.resolve("agent-cache") },
+                actions = { actions.actions.value },
+                logcat = logcat,
+                mirror = MirrorControllerAgentMirror(mirrors, following),
+                captureDir = { Path.of(settings.settings.value.captureDir) },
+                agentDownloads = { Path.of(System.getProperty("user.home"), "Downloads", "Scrcpy Vwr", "agent") },
+                databases = { serial -> DeviceDatabases(adb, ShellRunner(adb, serial), serial) },
+                rootProbe = { serial -> RootProbe(ShellRunner(adb, serial)) },
+                grantedRoot = databaseRoots::granted,
+                dbCacheDir = { dbCache },
+                pushCacheDir = { pushCache },
+            ),
+        )
+    }
 
     /** Connect a tool: writes the server into each AI tool's user settings under the home folder. */
     @Singleton
@@ -440,6 +529,8 @@ class AgentModule {
         activity: AgentActivity,
         scope: AppScope,
         registry: CaptureRegistry,
+        gate: PermissionGate,
+        notifier: Notifier,
     ): AgentServer =
         AgentServer(
             settings = settings.settings.map { it.agent }.stateIn(scope, SharingStarted.Eagerly, settings.settings.value.agent),
@@ -447,7 +538,13 @@ class AgentModule {
             activity = activity,
             appVersion = APP_VERSION,
             toolsInUse = registry::agentToolsInUse,
-        )
+        ).also { server ->
+            // An agent's control ends when it leaves or access turns off; the first agent asks to notify (macOS).
+            scope.followAgentPresence(
+                server.sessions, settings.settings.map { it.agent.enabled }, gate,
+                onAgents = { if (settings.settings.value.agent.notifyControl) notifier.prepare() },
+            )
+        }
 }
 
 /** Where Nucleus keeps the last downloaded installer, the base for the next differential download. */

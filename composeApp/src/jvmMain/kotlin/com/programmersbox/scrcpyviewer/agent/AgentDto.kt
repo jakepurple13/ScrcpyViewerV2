@@ -35,6 +35,8 @@ data class DeviceDto(
     /** missing, outdated, newer, current or unknown; null without a mirror window. */
     val companion: String?,
     val tunnelAvailable: Boolean?,
+    /** Ids of the switches that are on (Settings › AI): what an agent may do. */
+    val capabilities: List<String>,
 )
 
 @Serializable

@@ -195,10 +195,58 @@ Rules:
 - Never install, update or uninstall the companion app (Scrcpy Vwr Capture) yourself, and never ask the user to
   install it from you: when a tool says it is missing or old, tell the user to press **Install** or **Update** in
   the mirror window's **Network** tab.
-- Control tools follow the user's choice in **Settings › AI**: **Off** refuses them (tell the user; don't
-  retry); **Ask me** shows the user a prompt in the mirror window and waits up to 60 s (if they say no, don't
+- Control tools follow the user's choice in **Settings › AI**: a switch turned off refuses them (tell the user;
+  don't retry); **Ask me** shows the user a prompt in the mirror window and waits up to 60 s (if they say no, don't
   retry for a minute); **Allow** needs no prompt. Watching every app also needs **Watch every app**, and
   `clear_capture` and `save_har` need **Clear and save captures**.
 - Your apps go into your own watch list. The user's views never change, and `stop_capture` only lets go of yours.
 - Secrets (Authorization, cookies, tokens in query strings) are masked as `•••`. Don't ask the user to turn
   masking off unless they offer; never repeat a secret they show you.
+
+## Phone tools
+
+The `scrcpy-vwr` server also reads the phone itself: `logcat_query` and `logcat_wait_for` (the log),
+`bugreport_start`, `bugreport_status` and `bugreport_summary` (bug reports), `ui_tree` (what is on screen),
+`list_apps` and `app_info` (installed apps and their permissions), `device_state` (battery, network, language,
+display), `list_actions` (the user's quick actions), `screenshot` (a picture of the screen), `recording_start` and
+`recording_stop` (a screen recording), `list_databases` and `db_query` (read-only SELECT on an app's SQLite
+database), and `list_dir` and `pull_file` (browse folders and copy a file to Downloads/Scrcpy Vwr/agent). Use these instead of `adb` while Scrcpy Vwr is connected:
+they need no mirror window, and each follows its switch in **Settings › AI › Phone**. A refused call names the
+switch to ask the user for.
+
+Database tools read debuggable apps, or any app once the user grants root in the mirror window's **Data** tab.
+The read tools above change nothing on the phone (`bugreport_start` starts a bug report).
+
+### Change the phone
+
+These tools change the phone, each behind its own switch in **Settings › AI › Phone** (the ones tagged
+"Asks first" or "Changes the phone"). All need the phone's mirror window open.
+
+| Tool | What it does |
+|------|--------------|
+| `tap`, `swipe`, `type_text`, `press_key` | Drive the screen. `tap` takes `x` and `y`, or the `text` or `resource_id` of an element. |
+| `launch_app`, `stop_app`, `clear_app_data`, `set_permission`, `open_link` | Open, force-stop and reset apps, grant or revoke a runtime permission, open a link. `clear_app_data` erases the app's data. |
+| `push_file` | Copy a file to the phone. Local files only from the user's home folder, outside hidden folders. |
+| `set_device_setting` | Dark mode, font size, animations, stay awake, show taps. It returns `previous`: pass it back to undo. Locale is refused. |
+| `run_action` | Run one of the user's quick actions (see `list_actions`). Ones that confirm, and ones an agent made or changed, ask the user every time. |
+| `logcat_clear` | Empty the phone's log. |
+
+A switch turned off refuses its tools (tell the user; don't retry). Under **Ask me** the user gets a prompt on the first
+change in a mirror window; if they say no, don't retry for a minute. Its yes, like **Allow** mode (no prompt), covers
+every change switched on until that window closes or you stay disconnected for 30 s. The user may get a system
+notification when you take control of a phone and when it ends. Prefer the least destructive tool, and undo your
+`set_device_setting` changes when the test is done.
+
+Example, open an app and press a button:
+
+1. `launch_app` with `package: "com.example.shop"`.
+2. `ui_tree` to read the buttons on screen.
+3. `tap` with `text: "Sign in"`. If several elements match, nothing is tapped and they are listed with their
+   bounds: tap by `x` and `y` instead.
+4. `ui_tree` again (or `screenshot`) to check the result.
+
+### Record a test
+
+To record the phone while you test it: call `recording_start` first (the mirror window must be open; it never
+asks the user first), run the test steps, then call `recording_stop` and tell the user where the video was saved.
+A recording also stops on its own after a time limit, so stop it as soon as the steps are done.

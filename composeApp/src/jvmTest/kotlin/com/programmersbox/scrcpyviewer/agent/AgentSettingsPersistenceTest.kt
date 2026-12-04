@@ -7,6 +7,8 @@ import java.nio.file.attribute.PosixFilePermissions
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class AgentSettingsPersistenceTest {
     private val file = Files.createTempDirectory("settings").resolve("settings.json")
@@ -20,8 +22,8 @@ class AgentSettingsPersistenceTest {
     @Test
     fun `agent settings round-trip`() {
         val a = AgentSettings(
-            enabled = true, control = AgentControl.Allow, allApps = true,
-            clearAndSave = false, hideSecrets = false, extraSecretNames = listOf("X-Foo"), bodyLimitKb = 256,
+            enabled = true, switches = mapOf("all_apps" to true, "clear_save" to false), changeMode = ChangeMode.Allow,
+            hideSecrets = false, extraSecretNames = listOf("X-Foo"), bodyLimitKb = 256,
             port = 50000, portFallback = false, key = "sv_abc",
         )
         AppSettings(file).update { it.copy(agent = a) }
@@ -65,5 +67,73 @@ class AgentSettingsPersistenceTest {
         Files.writeString(file, "{\"agent\":{\"port\":50000,\"bodyLimitKb\":256}}")
         assertEquals(50000, AppSettings(file).settings.value.agent.port)
         assertEquals(256, AppSettings(file).settings.value.agent.bodyLimitKb)
+    }
+
+    @Test
+    fun `old Off turns every change switch off`() {
+        Files.writeString(file, """{"agent":{"control":"Off","key":"sv_k"}}""")
+        val a = AppSettings(file).settings.value.agent
+        AgentSwitch.entries.filter { it.kind == SwitchKind.Changes }.forEach { assertFalse(a.isOn(it), it.id) }
+        assertTrue(a.isOn(AgentSwitch.CaptureRead))
+        assertEquals(ChangeMode.Ask, a.changeMode)
+        assertNull(a.control)
+    }
+
+    @Test
+    fun `old Off beats old allApps true`() {
+        Files.writeString(file, """{"agent":{"control":"Off","allApps":true,"key":"sv_k"}}""")
+        assertFalse(AppSettings(file).settings.value.agent.isOn(AgentSwitch.AllApps))
+    }
+
+    @Test
+    fun `explicit switch entry beats old Off`() {
+        Files.writeString(file, """{"agent":{"control":"Off","switches":{"capture_control":true},"key":"sv_k"}}""")
+        val a = AppSettings(file).settings.value.agent
+        assertTrue(a.isOn(AgentSwitch.CaptureControl))
+        assertFalse(a.isOn(AgentSwitch.AllApps))
+    }
+
+    @Test
+    fun `old Allow becomes change mode Allow`() {
+        Files.writeString(file, """{"agent":{"control":"Allow","key":"sv_k"}}""")
+        val a = AppSettings(file).settings.value.agent
+        assertEquals(ChangeMode.Allow, a.changeMode)
+        assertTrue(a.isOn(AgentSwitch.CaptureControl))
+        assertNull(a.control)
+    }
+
+    @Test
+    fun `old allApps and clearAndSave become switches`() {
+        Files.writeString(file, """{"agent":{"allApps":true,"clearAndSave":false,"key":"sv_k"}}""")
+        val a = AppSettings(file).settings.value.agent
+        assertTrue(a.isOn(AgentSwitch.AllApps))
+        assertFalse(a.isOn(AgentSwitch.ClearSave))
+        assertNull(a.allApps)
+        assertNull(a.clearAndSave)
+    }
+
+    @Test
+    fun `a saved file has no legacy keys an older build would reject`() {
+        Files.writeString(file, """{"agent":{"control":"Allow","allApps":true,"clearAndSave":false,"key":"sv_k"}}""")
+        AppSettings(file).update { it.copy(agent = it.agent.copy(enabled = true)) }
+        val saved = Files.readString(file)
+        for (legacy in listOf("control", "allApps", "clearAndSave")) assertFalse("\"$legacy\"" in saved, "$legacy in $saved")
+        val a = AppSettings(file).settings.value.agent
+        assertEquals(ChangeMode.Allow, a.changeMode)
+        assertTrue(a.isOn(AgentSwitch.AllApps))
+        assertFalse(a.isOn(AgentSwitch.ClearSave))
+    }
+
+    @Test
+    fun `defaults have every switch on but Watch every app`() {
+        val a = AgentSettings()
+        assertFalse(a.isOn(AgentSwitch.AllApps))
+        AgentSwitch.entries.filter { it != AgentSwitch.AllApps }.forEach { assertTrue(a.isOn(it)) }
+    }
+
+    @Test
+    fun `group switch sets every switch in it`() {
+        val a = AgentSettings().withGroup(AgentGroup.Capture, false)
+        AgentSwitch.entries.filter { it.group == AgentGroup.Capture }.forEach { assertFalse(a.isOn(it)) }
     }
 }

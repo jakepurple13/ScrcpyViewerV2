@@ -105,7 +105,12 @@ class DatabaseController(
 
     var root by mutableStateOf(RootState.Unknown)
         private set
+
+    @Volatile
     private var su: SuStyle? = null
+
+    /** How `su` takes a command once the user granted root here; null before that. Read by agents' database tools. */
+    val grantedSu: SuStyle? get() = su.takeIf { root == RootState.Rooted }
 
     var app by mutableStateOf<DeviceApp?>(null)
         private set
