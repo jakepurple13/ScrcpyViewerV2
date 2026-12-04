@@ -160,6 +160,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.test.fail
 import kotlin.test.Test
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
@@ -289,6 +290,34 @@ class NarrowWidthsTest {
         val node = assertNotNull(nodes().lastOrNull { SemanticsActions.OnClick in it.config && it.displayed(width) && it.has() }, "no $label to click")
         node.config[SemanticsActions.OnClick].action?.invoke()
         frames(150)
+    }
+
+    /**
+     * Clicks the trace viewer's [label] tab. The tab row scrolls sideways when narrow, so it first scrolls until the
+     * whole tab (its label and 16 dp padding, the click target) is inside [width]. Checking the label alone passes
+     * while the tab's padding still sticks out past the edge, as wider glyphs (DejaVu on Linux CI) bring about.
+     */
+    private fun SceneDriver.clickTraceTab(label: String, width: Int) {
+        fun SemanticsNode.has(): Boolean = label in texts() || children.any { it.has() }
+        repeat(80) {
+            val tab = assertNotNull(
+                nodes().firstOrNull { it.config.getOrNull(SemanticsProperties.Role) == Role.Tab && it.has() },
+                "no $label tab",
+            )
+            if (tab.displayed(width)) {
+                tab.config[SemanticsActions.OnClick].action?.invoke()
+                frames(150)
+                return
+            }
+            scene.sendPointerEvent(
+                PointerEventType.Scroll,
+                Offset(width / 2f, tab.boundsInRoot.center.y),
+                scrollDelta = Offset(5f, 0f),
+                type = androidx.compose.ui.input.pointer.PointerType.Mouse,
+            )
+            frames(5)
+        }
+        fail("the $label tab never came inside $width")
     }
 
     private fun check(scene: SceneDriver, label: String, width: Int, where: String) {
@@ -658,7 +687,7 @@ class NarrowWidthsTest {
                     })
                     try {
                         d.frames(150)
-                        d.clickText(com.programmersbox.scrcpyviewer.ui.traces.TraceTab.Frames.label, window)
+                        d.clickTraceTab(com.programmersbox.scrcpyviewer.ui.traces.TraceTab.Frames.label, window)
                         val where = "Frames tab at $window"
                         check(d, "p99", window, where)
                         d.assertPrimary(com.programmersbox.scrcpyviewer.bugreport.trace.formatSeconds(500 * ms), window, where)
@@ -707,7 +736,7 @@ class NarrowWidthsTest {
                     })
                     try {
                         d.frames(150)
-                        d.clickText(com.programmersbox.scrcpyviewer.ui.traces.TraceTab.Cpu.label, window)
+                        d.clickTraceTab(com.programmersbox.scrcpyviewer.ui.traces.TraceTab.Cpu.label, window)
                         val where = "CPU tab at $window"
                         check(d, "CPU 3", window, where)
                         d.assertPrimary("com.example.app", window, where)
@@ -756,20 +785,8 @@ class NarrowWidthsTest {
                     })
                     try {
                         d.frames(150)
-                        // The tab row scrolls sideways when narrow: bring Memory into view first.
                         val memory = com.programmersbox.scrcpyviewer.ui.traces.TraceTab.Memory.label
-                        repeat(40) {
-                            val tab = d.text(memory).firstOrNull() ?: return@repeat
-                            if (tab.displayed(window)) return@repeat
-                            d.scene.sendPointerEvent(
-                                androidx.compose.ui.input.pointer.PointerEventType.Scroll,
-                                androidx.compose.ui.geometry.Offset(window / 2f, tab.boundsInRoot.center.y),
-                                scrollDelta = androidx.compose.ui.geometry.Offset(5f, 0f),
-                                type = androidx.compose.ui.input.pointer.PointerType.Mouse,
-                            )
-                            d.frames(5)
-                        }
-                        d.clickText(memory, window)
+                        d.clickTraceTab(memory, window)
                         val where = "Memory tab at $window"
                         check(d, com.programmersbox.scrcpyviewer.ui.traces.tabs.RssTitle, window, where)
                         d.assertPrimary("com.example.app", window, where)
@@ -818,20 +835,8 @@ class NarrowWidthsTest {
                     })
                     try {
                         d.frames(150)
-                        // The tab row scrolls sideways when narrow: bring Power into view first.
                         val power = com.programmersbox.scrcpyviewer.ui.traces.TraceTab.Power.label
-                        repeat(40) {
-                            val tab = d.text(power).firstOrNull() ?: return@repeat
-                            if (tab.displayed(window)) return@repeat
-                            d.scene.sendPointerEvent(
-                                androidx.compose.ui.input.pointer.PointerEventType.Scroll,
-                                androidx.compose.ui.geometry.Offset(window / 2f, tab.boundsInRoot.center.y),
-                                scrollDelta = androidx.compose.ui.geometry.Offset(5f, 0f),
-                                type = androidx.compose.ui.input.pointer.PointerType.Mouse,
-                            )
-                            d.frames(5)
-                        }
-                        d.clickText(power, window)
+                        d.clickTraceTab(power, window)
                         val where = "Power tab at $window"
                         check(d, com.programmersbox.scrcpyviewer.ui.traces.tabs.LevelTitle, window, where)
                         d.assertPrimary(com.programmersbox.scrcpyviewer.ui.traces.tabs.BatteryLevelLabel, window, where)
@@ -880,22 +885,8 @@ class NarrowWidthsTest {
                     })
                     try {
                         d.frames(150)
-                        // The tab row scrolls sideways when narrow: bring Logcat into view first (the Overview's source
-                        // chips say "Logcat" too, further down: the tab's label is the first).
                         val logcat = com.programmersbox.scrcpyviewer.ui.traces.TraceTab.Logcat.label
-                        repeat(80) {
-                            val tab = d.text(logcat).firstOrNull() ?: return@repeat
-                            // The whole tab (its label and 16 dp padding) inside, so the click lands on it.
-                            if (tab.displayed(window) && tab.unclipped().right + 16 <= window) return@repeat
-                            d.scene.sendPointerEvent(
-                                androidx.compose.ui.input.pointer.PointerEventType.Scroll,
-                                androidx.compose.ui.geometry.Offset(window / 2f, tab.boundsInRoot.center.y),
-                                scrollDelta = androidx.compose.ui.geometry.Offset(5f, 0f),
-                                type = androidx.compose.ui.input.pointer.PointerType.Mouse,
-                            )
-                            d.frames(5)
-                        }
-                        d.clickText(logcat, window)
+                        d.clickTraceTab(logcat, window)
                         val where = "Logcat tab at $window"
                         check(d, com.programmersbox.scrcpyviewer.ui.traces.tabs.LogSearchHint, window, where)
                         d.assertPrimary("Sync failed: timeout", window, where)
@@ -944,20 +935,8 @@ class NarrowWidthsTest {
                     })
                     try {
                         d.frames(150)
-                        // The tab row scrolls sideways when narrow: bring SQL into view first.
                         val sql = com.programmersbox.scrcpyviewer.ui.traces.TraceTab.Sql.label
-                        repeat(80) {
-                            val tab = d.text(sql).firstOrNull() ?: return@repeat
-                            if (tab.displayed(window) && tab.unclipped().right + 16 <= window) return@repeat
-                            d.scene.sendPointerEvent(
-                                androidx.compose.ui.input.pointer.PointerEventType.Scroll,
-                                androidx.compose.ui.geometry.Offset(window / 2f, tab.boundsInRoot.center.y),
-                                scrollDelta = androidx.compose.ui.geometry.Offset(5f, 0f),
-                                type = androidx.compose.ui.input.pointer.PointerType.Mouse,
-                            )
-                            d.frames(5)
-                        }
-                        d.clickText(sql, window)
+                        d.clickTraceTab(sql, window)
                         val where = "SQL tab at $window"
                         check(d, com.programmersbox.scrcpyviewer.ui.traces.tabs.RunText, window, where)
                         d.nodes().single { it.config.getOrNull(SemanticsProperties.TestTag) == com.programmersbox.scrcpyviewer.ui.traces.tabs.SqlFieldTag }
