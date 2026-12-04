@@ -36,6 +36,14 @@ class TraceFactsTest {
         assertEquals(10, fake.sql.size)
     }
 
+    /** System meminfo without process stats is still memory counters: asked only when mem.rss isn't there. */
+    @Test
+    fun meminfoAloneIsMemoryCounters() = runBlocking {
+        val fake = Fake { q -> if ("MemAvailable" in q) rows(listOf(1L)) else none }
+        assertEquals(setOf(DataSource.MemoryCounters), TraceFacts(fake::query).sources())
+        assertEquals(11, fake.sql.size, "the meminfo check runs after the mem.rss one finds nothing")
+    }
+
     @Test
     fun missingTableIsAbsent() = runBlocking {
         val fake = Fake { throw QueryException("no such table: heap_graph_object") }

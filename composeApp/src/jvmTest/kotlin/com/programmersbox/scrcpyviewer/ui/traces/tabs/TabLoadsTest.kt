@@ -98,5 +98,7 @@ class TabLoadsTest {
         assertTrue(listOf(TraceTab.Overview, TraceTab.Timeline, TraceTab.Info).none { it in bare }, "Overview, Timeline and Trace info are always lit")
         assertTrue(TraceTab.Frames in bare, "Frames without a frame timeline is dimmed")
         assertTrue(TraceTab.Frames !in dimmedTabs(setOf(DataSource.FrameTimeline)), "and lit with one")
+        assertTrue(TraceTab.Memory in bare, "Memory without memory counters is dimmed")
+        assertTrue(TraceTab.Memory !in dimmedTabs(emptySet(), lit = setOf(TraceTab.Memory)), "unless lit another way (GC slices)")
     }
 }

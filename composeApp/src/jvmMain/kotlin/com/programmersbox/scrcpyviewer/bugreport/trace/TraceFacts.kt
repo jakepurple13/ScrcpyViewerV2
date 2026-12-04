@@ -71,7 +71,8 @@ class TraceFacts(private val query: suspend (String) -> QueryRows) {
     }
 
     suspend fun sources(): Set<DataSource> = buildSet {
-        for ((source, sql) in SOURCE_CHECKS) if (rowsOrEmpty("$sql LIMIT 1").isNotEmpty()) add(source)
+        // A source with several checks is asked until one finds it.
+        for ((source, sql) in SOURCE_CHECKS) if (source !in this && rowsOrEmpty("$sql LIMIT 1").isNotEmpty()) add(source)
     }
 
     /** The facts worth a headline, only for kinds the trace has data for. */
@@ -164,6 +165,8 @@ class TraceFacts(private val query: suspend (String) -> QueryRows) {
             DataSource.FrameTimeline to "SELECT 1 FROM actual_frame_timeline_slice",
             DataSource.Logcat to "SELECT 1 FROM android_logs",
             DataSource.MemoryCounters to "SELECT 1 FROM process_counter_track WHERE name LIKE 'mem.rss%'",
+            // A trace with system meminfo but no process stats still has memory counters (asked only without mem.rss).
+            DataSource.MemoryCounters to "SELECT 1 FROM counter_track WHERE name IN ('MemAvailable', 'MemFree')",
             DataSource.BatteryCounters to "SELECT 1 FROM counter_track WHERE name LIKE 'batt.%'",
             DataSource.PowerRails to "SELECT 1 FROM counter_track WHERE name LIKE 'power.rails.%' OR name LIKE 'power.%'",
             DataSource.JavaHeap to "SELECT 1 FROM heap_graph_object",

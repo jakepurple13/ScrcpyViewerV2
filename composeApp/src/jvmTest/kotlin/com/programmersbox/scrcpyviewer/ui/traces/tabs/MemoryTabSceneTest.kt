@@ -165,6 +165,44 @@ class MemoryTabSceneTest {
         }
     }
 
+    private fun SceneDriver.memoryDimmed(): Boolean? = nodes().single { n ->
+        n.config.getOrNull(SemanticsProperties.Role) == Role.Tab &&
+            TraceTab.Memory.label in n.texts() + n.children.flatMap { it.texts() }
+    }.config.getOrNull(TraceTabDimmed)
+
+    /** System meminfo without process stats: the tab is lit and shows the system line. */
+    @Test
+    fun meminfoOnlyIsLit() {
+        val db = MemoryDb(meminfo = listOf(FakeMeminfo("MemAvailable", 0, 800.0 * MB), FakeMeminfo("MemAvailable", 500 * MS, 790.0 * MB)), bounds = 0L..1_000 * MS)
+        viewer(700, db) {
+            assertEquals(false, memoryDimmed(), "Memory lit")
+            openMemory()
+            scrollTo(SystemTitle)
+            assertTrue(text(SystemAvailableLabel).isNotEmpty(), "the system line")
+        }
+    }
+
+    /** ART GC slices without memory counters: the tab is lit and lists the GC. */
+    @Test
+    fun gcOnlyIsLit() {
+        val db = MemoryDb(
+            processes = listOf(FakeProcess(4, 4444, "com.example")),
+            slices = listOf(FakeSlice(1, 300 * MS, 30 * MS, 21, "Background concurrent copying GC")),
+            threads = listOf(FakeThread(21, 4450, "HeapTaskDaemon", 4)),
+            bounds = 0L..1_000 * MS,
+        )
+        viewer(700, db) {
+            assertEquals(false, memoryDimmed(), "Memory lit")
+            openMemory()
+            scrollTo(GcTitle)
+            assertTrue(text("Background concurrent copying GC").isNotEmpty(), "the GC row")
+        }
+        // Neither: still dimmed (the no-data case is covered by noDataShowsCard).
+        viewer(700, MemoryDb(slices = listOf(FakeSlice(1, 0, 1, 21, "not a gc")))) {
+            assertEquals(true, memoryDimmed(), "Memory dimmed")
+        }
+    }
+
     /** Only RSS: the other sections say so inline, and the page still shows. */
     @Test
     fun partialDataShowsNotes() {

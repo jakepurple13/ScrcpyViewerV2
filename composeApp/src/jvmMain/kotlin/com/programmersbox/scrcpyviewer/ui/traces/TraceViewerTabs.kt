@@ -75,6 +75,7 @@ import com.programmersbox.scrcpyviewer.ui.traces.tabs.TabLoads
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.cpuFacts
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.dimmedTabs
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.framesFacts
+import com.programmersbox.scrcpyviewer.ui.traces.tabs.hasGcSlices
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.jankyFrameCount
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.memoryFacts
 import kotlinx.coroutines.CancellationException
@@ -122,11 +123,20 @@ internal class ViewerFacts(private val query: suspend (String) -> QueryRows, pri
     /** The trace's data sources once [sources] has answered; null before. */
     var present by mutableStateOf<Set<DataSource>?>(null)
         private set
+    /** Tabs with data that their sources don't show (Memory with only ART GC slices); set with [present]. */
+    var lit by mutableStateOf<Set<TraceTab>>(emptySet())
+        private set
     private val sourcesLock = Mutex()
 
-    /** The data sources the trace has: asked once (a few one-row queries), then kept. */
+    /**
+     * The data sources the trace has: asked once (a few one-row queries), then kept. Without memory counters, one more
+     * asks for GC slices, which light the Memory tab.
+     */
     suspend fun sources(): Set<DataSource> = sourcesLock.withLock {
-        present ?: facts.sources().also { present = it }
+        present ?: facts.sources().also { found ->
+            if (DataSource.MemoryCounters !in found && hasGcSlices(query)) lit = setOf(TraceTab.Memory)
+            present = found
+        }
     }
 
     /** Counts the janky frames (one count query) when the trace has a frame timeline. */
@@ -194,7 +204,7 @@ internal fun ReadyViewer(
     }
     Column(Modifier.fillMaxSize()) {
         TraceTabRow(
-            tab, onSelect = { tab = it }, dimmed = dimmedTabs(facts.present),
+            tab, onSelect = { tab = it }, dimmed = dimmedTabs(facts.present, lit = facts.lit),
             counts = facts.jankyFrames?.takeIf { it > 0 }?.let { mapOf(TraceTab.Frames to it) }.orEmpty(),
         )
         AnimatedContent(

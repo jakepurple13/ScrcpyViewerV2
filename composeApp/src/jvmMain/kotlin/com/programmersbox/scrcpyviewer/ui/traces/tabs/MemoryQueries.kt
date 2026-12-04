@@ -117,6 +117,16 @@ suspend fun memoryFacts(q: suspend (String) -> QueryRows): MemoryFacts? {
     )
 }
 
+/** ART's top-level GC slices on a thread ("Background concurrent mark compact GC", …), as the GC fallback reads them. */
+private const val GcSliceWhere = "s.depth = 0 AND s.name GLOB '*GC'"
+
+/**
+ * Whether the trace has ART GC slices, which the Memory tab shows even without memory counters. One query that stops
+ * at the first match.
+ */
+suspend fun hasGcSlices(q: suspend (String) -> QueryRows): Boolean =
+    rows(q, "SELECT 1 FROM slice s JOIN thread_track tt ON s.track_id = tt.id WHERE $GcSliceWhere LIMIT 1").isNotEmpty()
+
 /** A process's shown name: as is, or "<unknown> (pid N)" when it has none. */
 private fun named(name: String?, pid: Long?): String = name?.takeIf { it.isNotBlank() } ?: unnamed("pid", pid)
 
@@ -184,7 +194,7 @@ private val gcQueries: List<String> = run {
     val slices = { paused: String ->
         "SELECT s.ts, s.dur, t.upid, p.pid, p.name, s.name, NULL, $paused FROM slice s " +
             "JOIN thread_track tt ON s.track_id = tt.id LEFT JOIN thread t ON t.utid = tt.utid " +
-            "LEFT JOIN process p ON p.upid = t.upid WHERE s.name GLOB '*GC' AND s.depth = 0 ORDER BY s.ts LIMIT ${GcsLimit + 1}"
+            "LEFT JOIN process p ON p.upid = t.upid WHERE $GcSliceWhere ORDER BY s.ts LIMIT ${GcsLimit + 1}"
     }
     listOf(
         module(pausedSql("g.utid", "g.gc_ts", "g.gc_dur")), module("NULL"),
