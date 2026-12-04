@@ -14,6 +14,7 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -61,12 +62,12 @@ import com.programmersbox.scrcpyviewer.ui.theme.OutlinedButton
 import com.programmersbox.scrcpyviewer.ui.theme.TextButton
 import com.programmersbox.scrcpyviewer.ui.traces.OpenInPerfettoText
 import com.programmersbox.scrcpyviewer.ui.traces.PerfettoStatus
-import androidx.compose.foundation.layout.PaddingValues
 import com.programmersbox.scrcpyviewer.ui.traces.ToolWait
 import com.programmersbox.scrcpyviewer.ui.traces.TraceHeader
 import com.programmersbox.scrcpyviewer.ui.traces.TraceViewer
 import com.programmersbox.scrcpyviewer.ui.traces.TraceViewerMenu
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** The open viewer's test tag under [trace]'s card (its height animates as it opens and closes). */
@@ -193,23 +194,30 @@ private val TraceKey.entry: String? get() = (this as? TraceKey.InReport)?.entry
  * the layout spring, or following it in one step a frame when [instant]. Ends once the target holds still after the
  * glide, when it is gone (null), after [ScrollFrames], or as soon as the user scrolls (it never pulls against them).
  */
-private suspend fun followIntoView(scroll: ScrollState, instant: Boolean, target: () -> Float?) {
+internal suspend fun followIntoView(scroll: ScrollState, instant: Boolean, target: () -> Float?) {
     kotlinx.coroutines.coroutineScope {
         val start = scroll.value.toFloat()
         val progress = Animatable(if (instant) 1f else 0f)
         val glide = if (!instant) launch { progress.animateTo(1f, layoutSpring()) } else null
         var last = Float.NaN
         var still = 0
+        // Where this loop left the scroll. A wheel tick is a one-step scrollBy, never in progress at a frame,
+        // so a position this loop didn't write is the user's too.
+        var wrote = scroll.value
         repeat(ScrollFrames) {
             withFrameNanos { }
+            // Content shrinking under the scroll clamps it to the new end: that move is layout's, not the user's.
+            val clamped = wrote > scroll.maxValue && scroll.value == scroll.maxValue
+            val moved = abs(scroll.value - wrote) > 1 && !clamped
             // Between this loop's own one-step scrolls, a scroll in progress is the user's (a wheel, a drag).
-            if (scroll.isScrollInProgress) {
+            if (scroll.isScrollInProgress || moved) {
                 glide?.cancel()
                 return@coroutineScope
             }
             val to = target() ?: return@coroutineScope
             val at = (start + (to - start) * progress.value).roundToInt().coerceIn(0, scroll.maxValue)
             if (at != scroll.value) scroll.scrollTo(at)
+            wrote = scroll.value
             still = if (to == last && !progress.isRunning) still + 1 else 0
             last = to
             if (still >= 3) return@coroutineScope

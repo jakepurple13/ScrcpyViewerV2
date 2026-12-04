@@ -3,6 +3,7 @@ package com.programmersbox.scrcpyviewer.ui.bugreport
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
@@ -42,18 +43,16 @@ import com.programmersbox.scrcpyviewer.ui.SceneDriver
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.AskTitle
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.NextTimeHeading
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.NextTimeSteps
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.OpenHereText
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.NoBrowserText
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.OpenHereText
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PerfettoOpen
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.PortBusyText
-import com.programmersbox.scrcpyviewer.ui.bugreport.sections.cardStatusTag
-import com.programmersbox.scrcpyviewer.ui.traces.OpenPerfettoSiteText
-import kotlin.test.assertNotNull
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ReadFailedTitle
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ReportTraceSection
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceSub
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceSummary
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.WaitingText
+import com.programmersbox.scrcpyviewer.ui.bugreport.sections.cardStatusTag
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.noTraceBody
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.noTraceTitle
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.reportTraceViewerTag
@@ -65,6 +64,7 @@ import com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme
 import com.programmersbox.scrcpyviewer.ui.theme.ThemeMode
 import com.programmersbox.scrcpyviewer.ui.traces.CloseTraceText
 import com.programmersbox.scrcpyviewer.ui.traces.OpenInNewWindowText
+import com.programmersbox.scrcpyviewer.ui.traces.OpenPerfettoSiteText
 import com.programmersbox.scrcpyviewer.ui.traces.TraceMenuText
 import com.programmersbox.scrcpyviewer.ui.traces.TraceTab
 import kotlinx.coroutines.CompletableDeferred
@@ -79,6 +79,7 @@ import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 private const val MS = 1_000_000L
@@ -632,6 +633,31 @@ class ReportTraceSectionSceneTest {
             val status = assertNotNull(cardStatus(older))
             assertTrue(status.contains(text(OpenPerfettoSiteText).single().bounds().center), "the site button in the card's status")
             assertTrue(text(reveal).any { status.contains(it.bounds().center) }, "a reveal button in the card's status")
+        }
+    }
+
+    @Test
+    fun aWheelTickStopsTheGlide() = onEdt {
+        val scroll = androidx.compose.foundation.ScrollState(0)
+        val d = SceneDriver(ImageComposeScene(400, 400, Density(1f)) {
+            Box(Modifier.width(400.dp).height(400.dp).verticalScroll(scroll)) {
+                Box(Modifier.width(400.dp).height(5000.dp))
+            }
+            androidx.compose.runtime.LaunchedEffect(Unit) {
+                com.programmersbox.scrcpyviewer.ui.bugreport.sections.followIntoView(scroll, instant = false) { 3000f }
+            }
+        })
+        try {
+            d.frames(4)
+            val gliding = scroll.value
+            assertTrue(gliding in 1 until 3000, "mid-glide ($gliding)")
+            // One wheel tick back up: a one-step scroll, never in progress at a frame.
+            scroll.dispatchRawDelta(-200f)
+            val nudged = scroll.value
+            d.frames(90)
+            assertEquals(nudged, scroll.value, "left where the user put it, not pulled back toward the card")
+        } finally {
+            d.scene.close()
         }
     }
 
