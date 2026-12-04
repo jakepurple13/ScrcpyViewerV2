@@ -87,6 +87,37 @@ class TraceRecordConfigTest {
         assertFalse("dalvik" in buildTraceConfig(TraceRecordOptions(preset = TracePreset.Battery), 34))
     }
 
+    /**
+     * Battery counters add wakelocks: kernel wakeup sources (ftrace), batterystats' (atrace "power", every app) and the
+     * app wakelocks data source. With app tracing for one app and memory counters too, every category, event and
+     * atrace_apps appears once.
+     */
+    @Test
+    fun batteryCountersRecordWakelocks() {
+        val battery = buildTraceConfig(TraceRecordOptions(preset = TracePreset.Battery), 34)
+        for (s in listOf(
+            "ftrace_events: \"power/wakeup_source_activate\"", "ftrace_events: \"power/wakeup_source_deactivate\"",
+            "atrace_categories: \"power\"", "atrace_apps: \"*\"", "name: \"android.app_wakelocks\"",
+        )) {
+            assertTrue(s in battery, s)
+        }
+        assertFalse("atrace_categories: \"gfx\"" in battery, "not all of app tracing")
+        val alone = buildTraceConfig(TraceRecordOptions(preset = TracePreset.Custom, sources = setOf(TraceSource.BatteryCounters)), 34)
+        assertTrue("name: \"linux.ftrace\"" in alone && "power/wakeup_source_activate" in alone, "the ftrace block for it alone")
+        assertFalse("sched/sched_switch" in alone)
+        val rails = buildTraceConfig(TraceRecordOptions(preset = TracePreset.Custom, sources = setOf(TraceSource.PowerRails)), 34)
+        assertFalse("wakeup_source" in rails || "android.app_wakelocks" in rails || "linux.ftrace" in rails, "rails alone record no wakelocks")
+        val all = buildTraceConfig(
+            TraceRecordOptions(preset = TracePreset.Custom, sources = TraceSource.entries.toSet(), app = "com.x"), 34,
+        )
+        for (s in listOf("atrace_categories: \"dalvik\"", "atrace_categories: \"power\"", "power/wakeup_source_activate", "atrace_apps: ",
+            "name: \"android.app_wakelocks\"", "name: \"linux.ftrace\"")) {
+            assertEquals(1, Regex(Regex.escape(s)).findAll(all).count(), "$s once")
+        }
+        assertTrue("atrace_apps: \"com.x\"" in all, "app tracing keeps its app")
+        assertFalse("android.app_wakelocks" in buildTraceConfig(TraceRecordOptions(), 34), "Scrolling records none")
+    }
+
     @Test
     fun frameTimelineDroppedUnderSdk31() {
         val o = TraceRecordOptions()
