@@ -223,7 +223,11 @@ class CompanionCardTest {
     private fun heights(
         motion: Boolean,
         from: CompanionCardState = CompanionCardState.Installed(phone, RemoteRow.Available),
-        to: CompanionCardState = CompanionCardState.Installed(phone, RemoteRow.SettingUp(SetupProgress.Running(SetupStep.RemoteDebugging, false))),
+        // A failed step (its reason and Try again) is clearly taller than the offer, whatever fonts the runner has;
+        // a running step can come out the same height as the offer on CI.
+        to: CompanionCardState = CompanionCardState.Installed(
+            phone, RemoteRow.SettingUp(SetupProgress.Failed(SetupStep.Testing, "The companion app didn't answer.")),
+        ),
     ): List<Float> {
         var state by mutableStateOf(from)
         return scene({ state }, motion = motion).use {
