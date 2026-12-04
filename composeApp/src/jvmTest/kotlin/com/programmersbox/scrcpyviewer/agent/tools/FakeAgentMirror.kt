@@ -72,8 +72,12 @@ class FakeAgentMirror(
     /** Where [showTap] drew the click ring, by serial. */
     val taps: MutableList<Pair<String, Offset>> = Collections.synchronizedList(mutableListOf())
 
+    /** False for a message: [send] refuses it (the session stopped taking input then). */
+    @Volatile
+    var accept: (ControlMessage) -> Boolean = { true }
+
     override fun send(serial: String, msg: ControlMessage): Boolean {
-        if (!isOpen(serial) || !control) return false
+        if (!isOpen(serial) || !control || !accept(msg)) return false
         sent += serial to msg
         return true
     }

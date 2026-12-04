@@ -19,13 +19,18 @@ import com.programmersbox.scrcpyviewer.scrcpy.Position
 import com.programmersbox.scrcpyviewer.ui.mirror.InputMapper
 import com.programmersbox.scrcpyviewer.ui.mirror.network.NetConfirm
 import io.modelcontextprotocol.kotlin.sdk.client.Client
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.nio.file.Path
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class InputToolsTest {
@@ -214,5 +219,95 @@ class InputToolsTest {
         val e = c.call("tap", "x" to 10, "y" to 10).text
         assertEquals("\"Tap, swipe and type\" is off in Scrcpy Vwr Settings › AI › Phone. Ask the user to turn it on.", e)
         assertTrue(mirror.sent.isEmpty())
+    }
+
+    /** A dump of [nodes] (each `text|desc|bounds|clickable`), nested as given by [inner] for the first. */
+    private fun screen(vararg nodes: String): String = "<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>" +
+        "<hierarchy rotation=\"0\">" + nodes.joinToString("") + "</hierarchy>"
+
+    private fun node(text: String = "", desc: String = "", bounds: String, inner: String = ""): String =
+        "<node text=\"$text\" resource-id=\"\" class=\"android.widget.TextView\" package=\"com.example.app\" " +
+            "content-desc=\"$desc\" checkable=\"false\" clickable=\"true\" enabled=\"true\" scrollable=\"false\" " +
+            "bounds=\"$bounds\">$inner</node>"
+
+    @Test
+    fun failedMoveStillLiftsTheFinger(): Unit = runBlocking {
+        val c = client()
+        var moves = 0
+        mirror.accept = { m -> !(m is ControlMessage.InjectTouch && m.action == InputMapper.ACTION_MOVE && ++moves == 3) }
+        c.call("swipe", "x1" to 100, "y1" to 2000, "x2" to 100, "y2" to 400, "duration_ms" to 160).error()
+        val m = sent().map { it as ControlMessage.InjectTouch }
+        assertEquals(InputMapper.ACTION_UP, m.last().action, "the finger is lifted")
+        assertEquals(m[m.size - 2].position, m.last().position, "where the last move landed")
+        assertEquals(listOf(InputMapper.ACTION_DOWN, InputMapper.ACTION_MOVE, InputMapper.ACTION_MOVE, InputMapper.ACTION_UP), m.map { it.action })
+    }
+
+    @Test
+    fun cancelledSwipeStillLiftsTheFinger(): Unit = runBlocking {
+        val sent = java.util.Collections.synchronizedList(mutableListOf<Pair<Int, Position>>())
+        val points = (0..100).map { Position(10, 1000 - it, 540, 1170) }
+        val job = launch(Dispatchers.Default) { liftedSwipe(points) { action, p -> sent += action to p; true } }
+        withTimeout(10_000) { while (sent.size < 3) delay(5) }
+        job.cancelAndJoin()
+        val (action, at) = sent.last()
+        assertEquals(InputMapper.ACTION_UP, action)
+        assertEquals(sent[sent.size - 2].second, at)
+        assertTrue(sent.size < 50, "stopped early")
+    }
+
+    @Test
+    fun landscapeFrameTurnsTheDeviceSize(): Unit = runBlocking {
+        mirror.frameSizes["serial"] = IntSize(1170, 540)
+        val c = client()
+        c.call("tap", "x" to 2000, "y" to 500).ok()
+        assertEquals(Position(1000, 250, 1170, 540), (sent().first() as ControlMessage.InjectTouch).position)
+        c.call("tap", "x" to 2339, "y" to 1079).ok()
+        assertTrue("outside the screen" in c.call("tap", "x" to 2340, "y" to 0).error())
+    }
+
+    @Test
+    fun matchesOffScreenOrEmptyAreLeftOut(): Unit = runBlocking {
+        val c = client(adb(screen(node("Save", bounds = "[0,0][0,0]"), node("Save", bounds = "[40,300][500,420]"), node("Away", bounds = "[2000,3000][2100,3100]"))))
+        c.call("tap", "text" to "Save").ok()
+        assertEquals(touch(InputMapper.ACTION_DOWN, 135, 180, 1f), sent().first())
+        mirror.sent.clear()
+        assertTrue("outside the screen" in c.call("tap", "text" to "Away").error())
+        assertTrue(mirror.sent.isEmpty())
+    }
+
+    @Test
+    fun offScreenTapNeverAsks(): Unit = runBlocking {
+        val c = client(mode = ChangeMode.Ask)
+        assertTrue("outside the screen" in c.call("tap", "x" to 5000, "y" to 10).error())
+        assertTrue("outside the screen" in c.call("swipe", "x1" to 1, "y1" to 1, "x2" to 1, "y2" to 9999).error())
+        assertNull(h.onUi { h.controller.confirm })
+        assertTrue(mirror.sent.isEmpty())
+    }
+
+    @Test
+    fun exactBeatsContains(): Unit = runBlocking {
+        val c = client(adb(screen(node("Save as", bounds = "[40,600][500,700]"), node("Save", bounds = "[40,300][500,420]"))))
+        c.call("tap", "text" to "save").ok()
+        assertEquals(touch(InputMapper.ACTION_DOWN, 135, 180, 1f), sent().first())
+    }
+
+    @Test
+    fun aMatchInsideAnotherCountsOnce(): Unit = runBlocking {
+        val nested = node(desc = "Save", bounds = "[0,300][540,420]", inner = node("Save", bounds = "[40,320][500,400]"))
+        val c = client(adb(screen(nested)))
+        c.call("tap", "text" to "Save").ok()
+        // The outer element's center (270, 360).
+        assertEquals(touch(InputMapper.ACTION_DOWN, 135, 180, 1f), sent().first())
+    }
+
+    @Test
+    fun typingThatStopsSaysHowFarItGot(): Unit = runBlocking {
+        val c = client()
+        var chunks = 0
+        mirror.accept = { m -> !(m is ControlMessage.InjectText && ++chunks == 3) }
+        assertEquals(
+            "Typed 200 of 250 characters before the mirror window stopped accepting input.",
+            c.call("type_text", "text" to "a".repeat(250)).error(),
+        )
     }
 }

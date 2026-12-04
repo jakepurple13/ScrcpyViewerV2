@@ -14,7 +14,9 @@ import com.programmersbox.scrcpyviewer.scrcpy.ControlMessage
 import com.programmersbox.scrcpyviewer.scrcpy.ControlMessage.Companion.POINTER_ID_VIRTUAL_FINGER
 import com.programmersbox.scrcpyviewer.scrcpy.Position
 import com.programmersbox.scrcpyviewer.ui.mirror.InputMapper
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 private const val VIEW_ONLY = "The mirror window isn't accepting input (it may be view-only)."
 private const val NO_FRAME = "The mirror window shows no picture yet. Try again in a moment."
@@ -83,9 +85,12 @@ internal fun AgentToolsImpl.inputTools(reg: AgentToolsImpl.Registrar) {
             id != null -> "tap the element $id"
             else -> "tap at $x, $y"
         }
-        change(AgentSwitch.Input, action)?.let { return@tool it }
+        // An off-screen point is refused before the gate, so the user is never asked about it.
         val serial = phoneSerial()
-        val screen = screen(serial) ?: return@tool Reply.Error(NO_FRAME, "$serial · no picture")
+        val before = screen(serial)
+        if (x != null && y != null) before?.check("The point", x, y)
+        change(AgentSwitch.Input, action)?.let { return@tool it }
+        val screen = before ?: screen(serial) ?: return@tool Reply.Error(NO_FRAME, "$serial · no picture")
         val (px, py) = if (x != null && y != null) {
             screen.check("The point", x, y)
             x to y
@@ -95,10 +100,14 @@ internal fun AgentToolsImpl.inputTools(reg: AgentToolsImpl.Registrar) {
             } catch (e: IllegalStateException) {
                 return@tool Reply.Error(e.message.orEmpty(), "$serial · no layout")
             }
-            ((node.bounds[0] + node.bounds[2]) / 2) to ((node.bounds[1] + node.bounds[3]) / 2)
+            val center = ((node.bounds[0] + node.bounds[2]) / 2) to ((node.bounds[1] + node.bounds[3]) / 2)
+            screen.check("That element's center", center.first, center.second)
+            center
         }
         val at = screen.position(px.toFloat(), py.toFloat())
-        if (!touch(serial, InputMapper.ACTION_DOWN, at, 1f) || !touch(serial, InputMapper.ACTION_UP, at, 0f)) {
+        if (!touch(serial, InputMapper.ACTION_DOWN, at, 1f)) return@tool Reply.Error(VIEW_ONLY, "$serial · view-only")
+        // Down went in: the finger always comes up.
+        if (!withContext(NonCancellable) { touch(serial, InputMapper.ACTION_UP, at, 0f) }) {
             return@tool Reply.Error(VIEW_ONLY, "$serial · view-only")
         }
         phone.mirror.showTap(serial, Offset(at.x.toFloat(), at.y.toFloat()))
@@ -126,19 +135,19 @@ internal fun AgentToolsImpl.inputTools(reg: AgentToolsImpl.Registrar) {
         val y2 = int("y2") ?: throw BadArgs("Pass x1, y1, x2 and y2.")
         val duration = int("duration_ms") ?: SWIPE_DEFAULT_MS
         if (duration !in SWIPE_MIN_MS..SWIPE_MAX_MS) throw BadArgs("duration_ms must be $SWIPE_MIN_MS to $SWIPE_MAX_MS.")
-        change(AgentSwitch.Input, "swipe")?.let { return@tool it }
         val serial = phoneSerial()
-        val screen = screen(serial) ?: return@tool Reply.Error(NO_FRAME, "$serial · no picture")
+        val before = screen(serial)
+        before?.check("The start", x1, y1)
+        before?.check("The end", x2, y2)
+        change(AgentSwitch.Input, "swipe")?.let { return@tool it }
+        val screen = before ?: screen(serial) ?: return@tool Reply.Error(NO_FRAME, "$serial · no picture")
         screen.check("The start", x1, y1)
         screen.check("The end", x2, y2)
         val steps = maxOf(1, duration / MOVE_EVERY_MS)
-        fun at(i: Int) = screen.position(x1 + (x2 - x1) * i / steps.toFloat(), y1 + (y2 - y1) * i / steps.toFloat())
-        if (!touch(serial, InputMapper.ACTION_DOWN, at(0), 1f)) return@tool Reply.Error(VIEW_ONLY, "$serial · view-only")
-        for (i in 1..steps) {
-            delay(MOVE_EVERY_MS.toLong())
-            if (!touch(serial, InputMapper.ACTION_MOVE, at(i), 1f)) return@tool Reply.Error(VIEW_ONLY, "$serial · view-only")
+        val points = (0..steps).map { i -> screen.position(x1 + (x2 - x1) * i / steps.toFloat(), y1 + (y2 - y1) * i / steps.toFloat()) }
+        if (!liftedSwipe(points) { action, p -> touch(serial, action, p, if (action == InputMapper.ACTION_UP) 0f else 1f) }) {
+            return@tool Reply.Error(VIEW_ONLY, "$serial · view-only")
         }
-        if (!touch(serial, InputMapper.ACTION_UP, at(steps), 0f)) return@tool Reply.Error(VIEW_ONLY, "$serial · view-only")
         Reply.Ok("Swiped from $x1, $y1 to $x2, $y2.", "$serial · swiped")
     }
 
@@ -154,8 +163,16 @@ internal fun AgentToolsImpl.inputTools(reg: AgentToolsImpl.Registrar) {
         if (text.length > MAX_TEXT) throw BadArgs("At most $MAX_TEXT characters a call; send the rest in another call.")
         change(AgentSwitch.Input, "type text")?.let { return@tool it }
         val serial = phoneSerial()
+        var typed = 0
         for (chunk in chunks(text)) {
-            if (!phone.mirror.send(serial, ControlMessage.InjectText(chunk))) return@tool Reply.Error(VIEW_ONLY, "$serial · view-only")
+            if (!phone.mirror.send(serial, ControlMessage.InjectText(chunk))) {
+                if (typed == 0) return@tool Reply.Error(VIEW_ONLY, "$serial · view-only")
+                return@tool Reply.Error(
+                    "Typed $typed of ${text.length} characters before the mirror window stopped accepting input.",
+                    "$serial · $typed of ${text.length} chars",
+                )
+            }
+            typed += chunk.length
         }
         Reply.Ok("Typed ${text.length} characters.", "$serial · ${text.length} chars")
     }
@@ -192,16 +209,18 @@ private fun AgentToolsImpl.touch(serial: String, action: Int, at: Position, pres
  * (after ":id/"). Throws [BadArgs] when none or several match, [IllegalStateException] when the screen can't be read.
  */
 private suspend fun AgentToolsImpl.findNode(serial: String, text: String?, id: String?): UiNodeDto {
-    val nodes = readScreen(serial, maxNodes = Int.MAX_VALUE).nodes.flatMap { it.flatten() }
+    // Zero-area elements can't be tapped, so they never match.
+    val shown = readScreen(serial, maxNodes = Int.MAX_VALUE).nodes.flatMap { it.flatten() }
+        .filter { n -> n.bounds.let { (l, t, r, b) -> r > l && b > t } }
     val matches = if (text != null) {
-        val exact = nodes.filter { it.text.equals(text, ignoreCase = true) || it.desc.equals(text, ignoreCase = true) }
+        val exact = shown.filter { it.text.equals(text, ignoreCase = true) || it.desc.equals(text, ignoreCase = true) }
         exact.ifEmpty {
-            nodes.filter { it.text.orEmpty().contains(text, ignoreCase = true) || it.desc.orEmpty().contains(text, ignoreCase = true) }
+            shown.filter { it.text.orEmpty().contains(text, ignoreCase = true) || it.desc.orEmpty().contains(text, ignoreCase = true) }
         }
     } else {
         val want = id!!.substringAfter(":id/")
-        nodes.filter { it.id.equals(want, ignoreCase = true) }
-    }
+        shown.filter { it.id.equals(want, ignoreCase = true) }
+    }.outermost()
     val what = if (text != null) "text \"${text.take(CHIP_TEXT)}\"" else "resource_id \"${id?.take(CHIP_TEXT)}\""
     return when (matches.size) {
         0 -> throw BadArgs("Nothing on screen matches $what. Call ui_tree to see what is there.")
@@ -215,12 +234,45 @@ private suspend fun AgentToolsImpl.findNode(serial: String, text: String?, id: S
     }
 }
 
+/**
+ * [this] without a match whose bounds lie inside another match's (a container and its own label count once: the
+ * outer one is kept). Of matches with the same bounds the first (the parent, in tree order) is kept.
+ */
+private fun List<UiNodeDto>.outermost(): List<UiNodeDto> = filterIndexed { i, a ->
+    withIndex().none { (j, b) -> j != i && b.bounds.encloses(a.bounds) && (b.bounds != a.bounds || j < i) }
+}
+
+private fun List<Int>.encloses(inner: List<Int>): Boolean =
+    this[0] <= inner[0] && this[1] <= inner[1] && inner[2] <= this[2] && inner[3] <= this[3]
+
 private fun UiNodeDto.flatten(): List<UiNodeDto> = listOf(this) + children.orEmpty().flatMap { it.flatten() }
 
 private fun UiNodeDto.label(): String {
     val name = listOfNotNull(text?.let { "\"$it\"" }, desc?.let { "desc \"$it\"" }, id?.let { "id $it" }).joinToString(" ")
     val (l, t, r, b) = bounds
     return "$cls $name at [$l,$t][$r,$b]"
+}
+
+/**
+ * Sends a finger down at the first of [points], a move to each of the rest every [MOVE_EVERY_MS], then up. Once down
+ * went in, the finger is always lifted where the last message landed, even when a move fails or the call is
+ * cancelled. False when a message wasn't taken.
+ */
+internal suspend fun liftedSwipe(points: List<Position>, send: (action: Int, at: Position) -> Boolean): Boolean {
+    var last = points.first()
+    if (!send(InputMapper.ACTION_DOWN, last)) return false
+    var lifted = false
+    try {
+        for (p in points.drop(1)) {
+            delay(MOVE_EVERY_MS.toLong())
+            if (!send(InputMapper.ACTION_MOVE, p)) return false
+            last = p
+        }
+        lifted = true
+        return send(InputMapper.ACTION_UP, last)
+    } finally {
+        if (!lifted) withContext(NonCancellable) { send(InputMapper.ACTION_UP, last) }
+    }
 }
 
 /** [text] in pieces of at most [TEXT_CHUNK] chars, never splitting a surrogate pair. */
