@@ -1,5 +1,8 @@
 package com.programmersbox.scrcpyviewer.capture.remote
 
+import java.io.IOException
+import java.net.InetSocketAddress
+import java.net.Socket
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
@@ -40,5 +43,17 @@ fun deviceHello(context: Context, edition: Edition = appEdition(context)): Remot
     )
     val name = runCatching { Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME) }
         .getOrNull()?.takeIf { it.isNotBlank() } ?: Build.MODEL
-    return RemoteControl.Hello(REMOTE_PROTOCOL_VERSION, kind, edition, name)
+    return RemoteControl.Hello(REMOTE_PROTOCOL_VERSION, kind, edition, name, adbReady = adbListening())
 }
+
+/**
+ * Whether adbd listens on 5555 (legacy network mode, `adb tcpip 5555`): without it a linked computer can't reach adb.
+ * Opens and closes one loopback connection; call it off the main thread.
+ */
+fun adbListening(connect: () -> Socket = { Socket().apply { connect(InetSocketAddress("127.0.0.1", 5555), 500) } }): Boolean =
+    try {
+        connect().close()
+        true
+    } catch (_: IOException) {
+        false
+    }

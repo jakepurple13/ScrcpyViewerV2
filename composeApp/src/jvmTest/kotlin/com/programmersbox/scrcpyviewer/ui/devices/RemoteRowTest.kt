@@ -150,4 +150,15 @@ class RemoteRowTest {
             d.scene.close()
         }
     }
+
+    @Test
+    fun adbOffShowsOnTheRow() {
+        // The link is up, but adbd isn't in network mode, so adb can't list the device.
+        val off = Device(
+            "127.0.0.1:41000", DeviceState.Offline, "not reachable", null, null, null, true, null,
+            remote = remoteInfo(hardwareSerial = "R5CX12GDWPZ", adbReady = false),
+        )
+        assertEquals("Remote debugging is off on this device", chipStatus(off, false, now).label)
+        assertFalse(linkDevices(listOf(off)).single().unreachable, "not greyed as not reachable")
+    }
 }

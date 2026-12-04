@@ -56,6 +56,7 @@ class RemoteDirectory(
                 lastSeen = r.lastSeen,
                 path = (s as? BridgeStatus.Up)?.path,
                 busyWith = (s as? BridgeStatus.Busy)?.computer,
+                adbReady = (s as? BridgeStatus.Up)?.adbReady ?: true,
             )
         }
 }

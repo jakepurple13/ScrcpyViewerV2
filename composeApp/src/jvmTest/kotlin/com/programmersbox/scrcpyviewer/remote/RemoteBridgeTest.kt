@@ -43,6 +43,7 @@ class RemoteBridgeTest {
     /** A device that answers Hello, then runs [after] on its control channel, and echoes every stream. */
     private inner class FakeDevice(
         val sendHello: Boolean = true,
+        val adbReady: Boolean = true,
         val after: suspend (RemoteLink, ControlChannel) -> Unit = { _, _ -> },
     ) {
         val identity = SecretIdentity.generate()
@@ -59,7 +60,7 @@ class RemoteBridgeTest {
                     links.trySend(link)
                     launch {
                         val control = link.acceptControl(this, pingEvery = 1.seconds) ?: return@launch
-                        if (sendHello) control.send(RemoteControl.Hello(REMOTE_PROTOCOL_VERSION, DeviceKind.Phone, Edition.Phone, "Pixel"))
+                        if (sendHello) control.send(RemoteControl.Hello(REMOTE_PROTOCOL_VERSION, DeviceKind.Phone, Edition.Phone, "Pixel", adbReady = adbReady))
                         launch { control.messages.collect { received.send(it) } }
                         launch {
                             while (true) {
@@ -185,5 +186,15 @@ class RemoteBridgeTest {
         b.awaitStatus(device.id) { it is BridgeStatus.Up }
         assertTrue(b.sendDisable(device.id))
         assertEquals(RemoteControl.Disable, withTimeout(5.seconds) { device.received.receive() })
+    }
+
+    @Test
+    fun bridgeKeepsAdbReadyFromHello(): Unit = runBlocking {
+        val off = FakeDevice(adbReady = false).start()
+        val on = FakeDevice().start()
+        val b = bridge()
+        b.follow(MutableStateFlow(listOf(off.record(), on.record())))
+        assertEquals(false, assertIs<BridgeStatus.Up>(b.awaitStatus(off.id) { it is BridgeStatus.Up }).adbReady)
+        assertEquals(true, assertIs<BridgeStatus.Up>(b.awaitStatus(on.id) { it is BridgeStatus.Up }).adbReady)
     }
 }

@@ -40,6 +40,8 @@ data class RemoteInfo(
     val lastSeen: Long?,
     val path: LinkPath?,
     val busyWith: String? = null,
+    /** False when the link is up but the device said remote debugging (adb network mode) is off on it. */
+    val adbReady: Boolean = true,
 )
 
 /** True for an adb-over-TCP entry on the local network; a remote link is TCP too, but not Wi-Fi. */

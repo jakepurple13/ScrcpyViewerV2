@@ -34,7 +34,8 @@ sealed interface BridgeStatus {
     data object Connecting : BridgeStatus
 
     /** Linked since [since] (wall clock), over [path]: adb can reach the device on its local port. */
-    data class Up(val path: LinkPath, val since: Long) : BridgeStatus
+    /** Linked since [since] over [path]; [adbReady] as the device's Hello said (false: remote debugging is off on it). */
+    data class Up(val path: LinkPath, val since: Long, val adbReady: Boolean = true) : BridgeStatus
 
     /** Not linked since [since]; the bridge tries again after a backoff. */
     data class Down(val reason: String, val since: Long) : BridgeStatus
@@ -188,7 +189,7 @@ class RemoteBridge(
                 link = l
                 control = c
                 step = 0
-                status(BridgeStatus.Up(l.path.value, clock()))
+                status(BridgeStatus.Up(l.path.value, clock(), hello.adbReady))
                 var busy: String? = null
                 c.messages.collect { m ->
                     when (m) {
