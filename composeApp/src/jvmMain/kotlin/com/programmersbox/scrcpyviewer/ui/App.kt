@@ -36,7 +36,21 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.ui.semantics.contentDescription
+import com.programmersbox.scrcpyviewer.agent.AgentBoard
+import com.programmersbox.scrcpyviewer.agent.BackgroundSessions
+import com.programmersbox.scrcpyviewer.agent.BoardState
+import com.programmersbox.scrcpyviewer.agent.PermissionGate
+import com.programmersbox.scrcpyviewer.agent.takeBackControl
+import com.programmersbox.scrcpyviewer.ui.agents.AgentsActions
+import com.programmersbox.scrcpyviewer.ui.agents.AgentsScreen
+import com.programmersbox.scrcpyviewer.ui.agents.AgentsSelection
+import com.programmersbox.scrcpyviewer.ui.agents.agentsBadgeDescription
+import com.programmersbox.scrcpyviewer.ui.mirror.network.CaptureRegistry
+import com.programmersbox.scrcpyviewer.ui.navigation.railRoutes
+import kotlinx.coroutines.flow.StateFlow
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Settings
@@ -151,6 +165,7 @@ private val TopLevelRoute.label: String
         TopLevelRoute.Devices -> "Devices"
         TopLevelRoute.Presets -> "Presets"
         TopLevelRoute.Actions -> "Actions"
+        TopLevelRoute.Agents -> "Agents"
         TopLevelRoute.Reports -> "Reports"
         TopLevelRoute.Settings -> "Settings"
     }
@@ -160,6 +175,7 @@ private val TopLevelRoute.icon: ImageVector
         TopLevelRoute.Devices -> Icons.Filled.PhoneAndroid
         TopLevelRoute.Presets -> Icons.Filled.Tune
         TopLevelRoute.Actions -> Icons.Filled.Bolt
+        TopLevelRoute.Agents -> Icons.Filled.AutoAwesome
         TopLevelRoute.Reports -> Icons.Filled.BugReport
         TopLevelRoute.Settings -> Icons.Filled.Settings
     }
@@ -168,9 +184,27 @@ private val TopLevelRoute.icon: ImageVector
  * The navigation rail. Its selection pill is one shape drawn behind all items ([RailIndicator]) rather than each
  * item's own indicator, so it travels between destinations: the edge facing the move leads, the other follows.
  */
+/**
+ * The Agents badge: the number of background sessions waiting on a notification's answer ([waiting]). It pops in and
+ * out, and breathes while it shows (steady under reduce motion).
+ */
+@Composable
+private fun AgentsBadge(waiting: Int) {
+    // The count it had, kept for its exit.
+    val last = remember { intArrayOf(waiting) }
+    if (waiting > 0) last[0] = waiting
+    SettingsBadge(waiting > 0, pulse = waiting > 0 && !LocalReduceMotion.current) { modifier ->
+        Badge(modifier.semantics { contentDescription = agentsBadgeDescription(last[0]) }) { Text("${last[0]}") }
+    }
+}
+
 /** The Settings badge: pops in and out with [visible], and breathes while [pulse] (a background download). */
 @Composable
-private fun SettingsBadge(visible: Boolean, pulse: Boolean) {
+private fun SettingsBadge(
+    visible: Boolean,
+    pulse: Boolean,
+    badge: @Composable (Modifier) -> Unit = { Badge(it) },
+) {
     // The infinite transition runs only while pulsing.
     val pulseScale: State<Float>? = if (pulse) {
         rememberInfiniteTransition(label = "badgePulse").animateFloat(
@@ -186,7 +220,7 @@ private fun SettingsBadge(visible: Boolean, pulse: Boolean) {
         exit = scaleOut(tween(CLOSE_MILLIS, easing = EmphasizedAccelerate)) + fadeOut(),
     ) {
         // Read in the layer only, so the pulse redraws without recomposing.
-        Badge(Modifier.graphicsLayer {
+        badge(Modifier.graphicsLayer {
             val s = pulseScale?.value ?: 1f
             scaleX = s
             scaleY = s
@@ -209,6 +243,8 @@ internal fun Rail(
     reportsRunning: Boolean = false,
     reportsProgress: Float? = null,
     onReportsBounds: (Rect) -> Unit = {},
+    agentsShown: Boolean = false,
+    agentsWaiting: Int = 0,
 ) {
     val showLabels = railShowsLabels(windowWidth)
     val reduceMotion = LocalReduceMotion.current
@@ -256,7 +292,7 @@ internal fun Rail(
     ) {
         // The rail's own minimum width is 80 dp; a tight outer width wins over it.
         NavigationRail(Modifier.width(railWidth), containerColor = Color.Transparent, contentColor = contentColorFor(container)) {
-            TopLevelRoute.all.forEach { route ->
+            val railItem: @Composable (TopLevelRoute) -> Unit = { route ->
                 val icon = Modifier.onGloballyPositioned { coordinates ->
                     val rail = railCoordinates[0] ?: return@onGloballyPositioned
                     if (!rail.isAttached || !coordinates.isAttached) return@onGloballyPositioned
@@ -287,6 +323,10 @@ internal fun Rail(
                                     modifier = icon.onGloballyPositioned { onReportsBounds(it.boundsInWindow()) },
                                 )
                             }
+                        } else if (route == TopLevelRoute.Agents) {
+                            BadgedBox(badge = { AgentsBadge(agentsWaiting) }) {
+                                Icon(route.icon, contentDescription = route.label, modifier = icon)
+                            }
                         } else {
                             Icon(route.icon, contentDescription = route.label, modifier = icon)
                         }
@@ -303,6 +343,18 @@ internal fun Rail(
                         indicatorColor = Color.Transparent, selectedIconColor = onPill,
                     ),
                 )
+            }
+            TopLevelRoute.all.forEach { route ->
+                // Agents comes and goes with agent access: it opens its place in the rail, or folds it away.
+                if (route == TopLevelRoute.Agents) {
+                    AnimatedVisibility(
+                        agentsShown,
+                        enter = if (reduceMotion) fadeIn(tween(120)) else fadeIn() + expandVertically(layoutSpring()),
+                        exit = if (reduceMotion) fadeOut(tween(120)) else fadeOut() + shrinkVertically(layoutSpring()),
+                    ) { railItem(route) }
+                } else {
+                    railItem(route)
+                }
             }
         }
     }
@@ -322,6 +374,9 @@ fun App(
     devicesPanes: ListDetailPanes = rememberListDetailPanes(),
     presetsPanes: ListDetailPanes = rememberListDetailPanes(),
     actionsPanes: ListDetailPanes = rememberListDetailPanes(),
+    agentsPanes: ListDetailPanes = rememberListDetailPanes(),
+    agentsSelection: AgentsSelection = remember { AgentsSelection() },
+    agentBoardState: StateFlow<BoardState> = koinInject<AgentBoard>().state,
     devicesViewModel: DevicesViewModel = koinViewModel(),
     deviceInfoViewModel: DeviceInfoViewModel = koinViewModel(),
     presetsViewModel: PresetsViewModel = koinViewModel(),
@@ -336,6 +391,9 @@ fun App(
     bugReportJobs: BugReportJobs = koinInject(),
     bugReportWindows: BugReportWindows = koinInject(),
     snackbar: SnackbarHostState = remember { SnackbarHostState() },
+    permissionGate: PermissionGate = koinInject(),
+    backgroundSessions: BackgroundSessions = koinInject(),
+    captureRegistry: CaptureRegistry = koinInject(),
 ) {
     val update by updateViewModel.state.collectAsStateWithLifecycle()
     val deviceInfo by deviceInfoViewModel.state.collectAsStateWithLifecycle()
@@ -363,10 +421,11 @@ fun App(
             if (result == SnackbarResult.ActionPerformed && log != null) openExternally(log.toString())
         }
     }
-    // Recordings that end with no mirror window open for their device (closed window, app-wide view).
+    // Recordings that end with no mirror window open for their device (closed window, app-wide view), and the user's
+    // recording stopped by a window that closed back to a background session.
     LaunchedEffect(mirrorController) {
         mirrorController.recordingResults
-            .filter { it.serial !in mirrorController.open.value }
+            .filter { it.serial !in mirrorController.open.value || it.windowClosed }
             .collect { snackbar.showSnackbar(recordResultMessage(it.result)) }
     }
     // Collected here rather than by their screens: only the shown tab is composed, so a Wi-Fi connect or adb
@@ -386,7 +445,32 @@ fun App(
     }
     // The tray menu's Settings… (or a device it can't mirror): show that destination. Main.kt raises the window.
     LaunchedEffect(mainWindowRequests, navigator) {
-        mainWindowRequests.requests.collect { request -> request.route?.let(navigator::select) }
+        mainWindowRequests.requests.collect { request ->
+            // Agents is on the rail only while agent access is on.
+            request.route?.takeIf { it in railRoutes(appSettings.settings.value.agent.enabled) }?.let(navigator::select)
+            // A background session's notice: that phone on Agents, now or once an agent controls it.
+            request.agentSerial?.let(agentsSelection::show)
+        }
+    }
+    val agentsOn = settings.agent.enabled
+    val agentBoard by agentBoardState.collectAsStateWithLifecycle()
+    // Access turned off while Agents is up: back to Devices, as the item leaves the rail.
+    LaunchedEffect(agentsOn, navigator) {
+        if (!agentsOn && navigator.current == TopLevelRoute.Agents) navigator.select(TopLevelRoute.Devices)
+    }
+    val agentsActions = remember(mirrorController, permissionGate, backgroundSessions, captureRegistry) {
+        AgentsActions(
+            showWindow = mirrorController::showWindow,
+            // A background session ends with its last agent (saving its recording); a mirror window runs its chip's
+            // Take back (it also stops that agent's recording). A "controlling" notice's Take back does the same.
+            takeBack = { serial, tool ->
+                takeBackControl(serial, tool, permissionGate, backgroundSessions) { s, t ->
+                    captureRegistry.controller(s)?.let { it.requestTakeBack(t); true } ?: false
+                }
+            },
+            endSession = backgroundSessions::end,
+            answer = { serial, agent, allowed -> backgroundSessions.answer(serial, allowed, agent) },
+        )
     }
     // Bug reports: jobs from any entry point, the open windows and Recent, and the dialog for one started here.
     val reportJobs by bugReportJobs.jobs.collectAsStateWithLifecycle()
@@ -463,6 +547,8 @@ fun App(
                         reportsRunning = railReportJobs.isNotEmpty(),
                         reportsProgress = railProgress(railReportJobs),
                         onReportsBounds = { reportDialog.railBounds = it },
+                        agentsShown = agentsOn,
+                        agentsWaiting = agentBoard.asking.size,
                     )
                     Box(Modifier.fillMaxSize()) {
                         TopLevelNavDisplay(navigator) { route ->
@@ -495,6 +581,17 @@ fun App(
                                     onIntroSeen = settingsViewModel::finishActionsIntro,
                                     panes = actionsPanes
                                 )
+
+                                TopLevelRoute.Agents -> {
+                                    val sessions by mirrorController.open.collectAsStateWithLifecycle()
+                                    AgentsScreen(
+                                        agentBoard,
+                                        frames = { serial -> sessions[serial]?.frames },
+                                        actions = agentsActions,
+                                        panes = agentsPanes,
+                                        selection = agentsSelection,
+                                    )
+                                }
 
                                 TopLevelRoute.Reports -> ReportsScreen(
                                     jobs = reportJobs,

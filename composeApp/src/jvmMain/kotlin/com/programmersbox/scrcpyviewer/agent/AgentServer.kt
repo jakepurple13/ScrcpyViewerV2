@@ -586,7 +586,7 @@ class AgentServer(
             - Logs and bug reports: logcat_query searches the log, logcat_wait_for waits for a new line;
               bugreport_start takes a bug report, bugreport_status follows it, bugreport_summary reads it.
             - Screen: ui_tree reads the text, buttons and layout on screen; screenshot returns a picture of it;
-              recording_start records the phone's mirror window (it needs that window open and never asks first),
+              recording_start records the phone's session (a window or background session; it never asks first),
               recording_stop saves the video. To record the phone while you test it, call recording_start before and
               recording_stop after. Recordings stop on their own after a time limit.
             - Apps: list_apps lists installed packages, app_info reads one app's version and permissions;
@@ -596,7 +596,13 @@ class AgentServer(
               on this computer.
             - Device: device_state reads battery, network, language, display and animation settings.
             - Quick actions: list_actions lists the quick actions the user made.
-            - Change the phone (each has its own switch; all need the phone's mirror window open): tap, swipe, type_text
+            - Sessions: the changes below and recording_start need a session on the phone, its mirror window or a
+              background session with no window; list_devices shows each phone's session (window, background, or
+              none). Before one of them on a phone with no session, ask the user in the chat:
+              "background or a window?", then call start_session with window false or true. A background session
+              waits for the user's answer on a system notification under Ask me. stop_session ends a background
+              session you started; never a mirror window, the user closes those.
+            - Change the phone (each has its own switch; all need a session, see Sessions): tap, swipe, type_text
               and press_key drive the screen (tap can find a button by its text; read ui_tree first); launch_app,
               stop_app, clear_app_data (erases the app's data), set_permission and open_link control apps;
               push_file copies a file to the phone (local files only from the user's home folder, outside hidden
@@ -605,8 +611,9 @@ class AgentServer(
               (one that asks to confirm, or one an agent made or changed, asks the user every time; values are
               filled quoted and refused for commands that evaluate text); logcat_clear empties the log.
             Changing the phone follows the user's settings in Settings › AI: a switch turned off refuses it; Ask me
-            prompts the user on the first change on a mirror window and waits up to 60 s (if they say no,
-            don't retry for a minute); Allow covers every change switched on until that window closes or you stay
+            prompts the user on the first change, in the mirror window or on a notification for a background session,
+            and waits up to 60 s (if they say no, don't retry for a minute); Allow covers every change switched on
+            until that window closes (or the background session ends) or you stay
             disconnected for 30 s. Other Phone tools never change the phone
             (bugreport_start does start a bug report).
             Use these tools rather than adb while Scrcpy Vwr is connected.

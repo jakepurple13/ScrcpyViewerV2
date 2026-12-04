@@ -43,6 +43,26 @@ interface ControlEvents {
     }
 }
 
+private fun logListenerFailure(e: Throwable) {
+    System.getLogger("scrcpyviewer.ControlEvents").log(System.Logger.Level.WARNING, "A control listener failed", e)
+}
+
+/** These listeners and [other]: each event goes to both, this one first; one throwing never starves the other. */
+operator fun ControlEvents.plus(other: ControlEvents): ControlEvents {
+    val first = this
+    return object : ControlEvents {
+        override fun started(serial: String, tool: String, askedUser: Boolean) {
+            runCatching { first.started(serial, tool, askedUser) }.onFailure(::logListenerFailure)
+            runCatching { other.started(serial, tool, askedUser) }.onFailure(::logListenerFailure)
+        }
+
+        override fun ended(serial: String, tool: String, end: ControlEnd) {
+            runCatching { first.ended(serial, tool, end) }.onFailure(::logListenerFailure)
+            runCatching { other.ended(serial, tool, end) }.onFailure(::logListenerFailure)
+        }
+    }
+}
+
 /** A system notification: a title, a line, up to two buttons, and what clicking its body does. */
 data class Notice(
     val title: String,
@@ -61,8 +81,30 @@ interface Notifier {
     /** Shows [notice]; returns what takes it away again (screen and Notification Center), or null when not shown. */
     fun show(notice: Notice): (() -> Unit)?
 
+    /**
+     * Shows [notice] as a question with the buttons [DONT_ALLOW] (false) and [ALLOW] (true), in place of its own. The
+     * first answer goes to [onAnswer] and takes the notice away. Returns what takes it away unanswered, or null when
+     * not shown.
+     */
+    fun ask(notice: Notice, onAnswer: (Boolean) -> Unit): (() -> Unit)? {
+        val answered = java.util.concurrent.atomic.AtomicBoolean()
+        var dismiss: (() -> Unit)? = null
+        fun answer(allowed: Boolean) {
+            if (!answered.compareAndSet(false, true)) return
+            dismiss?.invoke()
+            onAnswer(allowed)
+        }
+        dismiss = show(notice.copy(buttons = listOf(NoticeButton(DONT_ALLOW) { answer(false) }, NoticeButton(ALLOW) { answer(true) })))
+        return dismiss
+    }
+
     object None : Notifier {
         override fun show(notice: Notice): (() -> Unit)? = null
+    }
+
+    companion object {
+        const val DONT_ALLOW = "Don't allow"
+        const val ALLOW = "Allow"
     }
 }
 
@@ -75,6 +117,9 @@ interface Notifier {
  * When control ends the "controlling" notice goes away, so its buttons never act on a later grant. When it ends
  * because the agent left or access turned off, [takeBack] also runs, so the window drops the agent as its chip's
  * Take back would (banner, watch list, the agent's recording).
+ *
+ * A background session ([inBackground]) has no window: its "controlling" notice says to take it back in Agents, and
+ * clicking its body opens Agents on that phone ([showAgents]).
  */
 class ControlNotices(
     private val enabled: () -> Boolean,
@@ -83,6 +128,10 @@ class ControlNotices(
     private val windowInFront: (serial: String) -> Boolean,
     private val showWindow: (serial: String) -> Unit,
     private val takeBack: (serial: String, tool: String) -> Unit,
+    /** True while [serial] runs as a background session (no mirror window). */
+    private val inBackground: (serial: String) -> Boolean = { false },
+    /** Opens Agents on [serial]'s phone: a background session's notice body does that, as it has no window. */
+    private val showAgents: (serial: String) -> Unit = {},
 ) : ControlEvents {
     /** The "controlling" notices still shown, by serial and tool. */
     private val shown = java.util.concurrent.ConcurrentHashMap<Pair<String, String>, () -> Unit>()
@@ -92,15 +141,17 @@ class ControlNotices(
         notifier.prepare()
         if (askedUser && windowInFront(serial)) return
         val agent = AgentLabels.label(tool)
+        val background = inBackground(serial)
         val dismiss = notifier.show(
             Notice(
                 title = controllingTitle(agent, deviceName(serial)),
-                message = CONTROLLING_MESSAGE,
+                message = if (background) BACKGROUND_CONTROLLING_MESSAGE else CONTROLLING_MESSAGE,
                 buttons = listOf(
                     NoticeButton(SHOW_WINDOW) { showWindow(serial) },
                     NoticeButton(TAKE_BACK) { takeBack(serial, tool) },
                 ),
-                onClick = { showWindow(serial) },
+                // A background session has no window to bring forward: its body opens Agents on that phone.
+                onClick = if (background) ({ showAgents(serial) }) else ({ showWindow(serial) }),
             ),
         )
         if (dismiss != null) shown.put(serial to tool, dismiss)?.invoke()
@@ -123,6 +174,7 @@ class ControlNotices(
         const val SHOW_WINDOW = "Show window"
         const val TAKE_BACK = "Take back"
         const val CONTROLLING_MESSAGE = "It can act on this phone until you take it back or close its window."
+        const val BACKGROUND_CONTROLLING_MESSAGE = "It can act on this phone until you take it back in Agents."
         const val ACCESS_OFF_MESSAGE = "Agent access was turned off in Settings › AI."
 
         fun controllingTitle(agent: String, device: String) = "$agent is controlling $device"

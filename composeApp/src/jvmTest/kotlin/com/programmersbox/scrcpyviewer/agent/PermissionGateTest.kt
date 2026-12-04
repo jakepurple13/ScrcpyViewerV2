@@ -301,6 +301,31 @@ class PermissionGateTest {
     }
 
     @Test
+    fun deniedChangeIsTheGatesOwnRefusalAndAKeptOneOutlivesTheWindow() = runTest {
+        val r = rig()
+        assertNull(r.gate.deniedChange("claude-code", "serial", "tap and type"))
+        val tap = async { r.gate.allowChange("claude-code", "serial", "tap", null, phrase = "tap and type") }
+        runCurrent()
+        r.controller.denyAgentControl(r.controller.confirm!!)
+        runCurrent()
+        val refused = assertIs<Gate.Refused>(tap.await())
+        assertEquals(refused, r.gate.deniedChange("claude-code", "serial", "tap and type"))
+        assertNull(r.gate.deniedChange("codex", "serial", "tap and type"), "another tool isn't refused")
+
+        // Kept, the refusal survives the window closing (a background session ended after Don't allow).
+        r.gate.keepDenial("claude-code", "serial")
+        r.controller.close()
+        runCurrent()
+        assertEquals(refused, r.gate.deniedChange("claude-code", "serial", "tap and type"))
+        // Under Allow nothing is refused; after the minute neither is it.
+        r.settings = r.settings.copy(changeMode = ChangeMode.Allow)
+        assertNull(r.gate.deniedChange("claude-code", "serial", "tap and type"))
+        r.settings = r.settings.copy(changeMode = ChangeMode.Ask)
+        advanceTimeBy(PermissionGate.DENY_MS + 1)
+        assertNull(r.gate.deniedChange("claude-code", "serial", "tap and type"))
+    }
+
+    @Test
     fun askPlusAllAppsDontAllowRefusesControlForAMinute() = runTest {
         val r = rig(AgentSettings(enabled = true, changeMode = ChangeMode.Ask, switches = mapOf("all_apps" to true)))
         val call = async { r.gate.allowAllAppsControl("claude-code", "serial") }

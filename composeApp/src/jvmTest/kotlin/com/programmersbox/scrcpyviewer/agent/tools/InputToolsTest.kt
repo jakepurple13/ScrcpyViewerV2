@@ -31,6 +31,7 @@ import java.nio.file.Path
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -189,10 +190,20 @@ class InputToolsTest {
     }
 
     @Test
+    fun inputToolsSayTheyWorkOnAnySession(): Unit = runBlocking {
+        val tools = client().listTools().tools.associateBy { it.name }
+        for (name in listOf("tap", "swipe", "type_text", "press_key")) {
+            val d = tools.getValue(name).description.orEmpty()
+            assertTrue("through its session (mirror window or background)" in d, "$name: $d")
+            assertFalse("through its mirror window" in d, "$name: $d")
+        }
+    }
+
+    @Test
     fun viewOnlyWindowIsAnError(): Unit = runBlocking {
         val c = client()
         mirror.control = false
-        val msg = "The mirror window isn't accepting input (it may be view-only)."
+        val msg = "The phone's session isn't accepting input (it may be view-only)."
         assertEquals(msg, c.call("tap", "x" to 10, "y" to 10).error())
         assertEquals(msg, c.call("press_key", "key" to "back").error())
         assertEquals(msg, c.call("type_text", "text" to "hi").error())
@@ -308,7 +319,7 @@ class InputToolsTest {
         var chunks = 0
         mirror.accept = { m -> !(m is ControlMessage.InjectText && ++chunks == 3) }
         assertEquals(
-            "Typed 200 of 250 characters before the mirror window stopped accepting input.",
+            "Typed 200 of 250 characters before the phone's session stopped accepting input.",
             c.call("type_text", "text" to "a".repeat(250)).error(),
         )
     }
@@ -420,7 +431,7 @@ class InputToolsTest {
             true
         }
         val e = c.call("type_text", "text" to "a".repeat(250)).error()
-        assertEquals("Typed 200 of 250 characters, then stopped: The mirror window for serial closed.", e)
+        assertEquals("Typed 200 of 250 characters, then stopped: The session on serial ended (its mirror window closed or its background session ended).", e)
         assertEquals(2, sent().size)
     }
 
@@ -431,7 +442,7 @@ class InputToolsTest {
             mirror.open.remove("serial")
             false
         }
-        val closed = "The mirror window for serial closed."
+        val closed = "The session on serial ended (its mirror window closed or its background session ended)."
         assertEquals(closed, c.call("press_key", "key" to "back").error())
         mirror.open += "serial"
         assertEquals(closed, c.call("type_text", "text" to "hi").error())
@@ -464,7 +475,7 @@ class InputToolsTest {
             true
         }
         val e = c.call("swipe", "x1" to 100, "y1" to 2000, "x2" to 100, "y2" to 400, "duration_ms" to 160).error()
-        assertEquals("Stopped the swipe: The mirror window for serial closed.", e)
+        assertEquals("Stopped the swipe: The session on serial ended (its mirror window closed or its background session ended).", e)
         // The lift can't reach a closed window; nothing more was sent.
         val actions = sent().map { (it as ControlMessage.InjectTouch).action }
         assertEquals(listOf(InputMapper.ACTION_DOWN, InputMapper.ACTION_MOVE, InputMapper.ACTION_MOVE), actions)

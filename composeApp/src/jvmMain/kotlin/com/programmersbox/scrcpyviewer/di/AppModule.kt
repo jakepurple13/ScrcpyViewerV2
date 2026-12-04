@@ -8,26 +8,34 @@ import com.programmersbox.scrcpyviewer.actions.ActionStore
 import com.programmersbox.scrcpyviewer.actions.AgentConfigInstaller
 import com.programmersbox.scrcpyviewer.actions.AiSkillInstaller
 import com.programmersbox.scrcpyviewer.adb.AdbClient
-import com.programmersbox.scrcpyviewer.agent.AgentActivity
-import com.programmersbox.scrcpyviewer.agent.AgentServer
 import com.programmersbox.scrcpyviewer.agent.AgentAccess
-import com.programmersbox.scrcpyviewer.agent.AgentToolConfigs
-import com.programmersbox.scrcpyviewer.agent.AppAgentAccess
+import com.programmersbox.scrcpyviewer.agent.AgentActivity
+import com.programmersbox.scrcpyviewer.agent.AgentBoard
 import com.programmersbox.scrcpyviewer.agent.AgentCaptures
+import com.programmersbox.scrcpyviewer.agent.AgentServer
+import com.programmersbox.scrcpyviewer.agent.AgentToolConfigs
 import com.programmersbox.scrcpyviewer.agent.AgentTools
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl
+import com.programmersbox.scrcpyviewer.agent.AppAgentAccess
+import com.programmersbox.scrcpyviewer.agent.BackgroundSessions
+import com.programmersbox.scrcpyviewer.agent.ControlNotices
+import com.programmersbox.scrcpyviewer.agent.DeviceWindows
+import com.programmersbox.scrcpyviewer.agent.Notifier
+import com.programmersbox.scrcpyviewer.agent.NucleusNotifier
+import com.programmersbox.scrcpyviewer.agent.PermissionGate
+import com.programmersbox.scrcpyviewer.agent.followAgentPresence
+import com.programmersbox.scrcpyviewer.agent.plus
+import com.programmersbox.scrcpyviewer.agent.takeBackControl
 import com.programmersbox.scrcpyviewer.agent.tools.AdbAgentAdb
 import com.programmersbox.scrcpyviewer.agent.tools.DatabaseRootRegistry
 import com.programmersbox.scrcpyviewer.agent.tools.LogcatBufferRegistry
+import com.programmersbox.scrcpyviewer.agent.tools.MirrorAgentSessions
 import com.programmersbox.scrcpyviewer.agent.tools.MirrorControllerAgentMirror
 import com.programmersbox.scrcpyviewer.agent.tools.PhoneDeps
+import com.programmersbox.scrcpyviewer.agent.tools.sessionKind
 import com.programmersbox.scrcpyviewer.agent.tools.sweepAgentDbCache
 import com.programmersbox.scrcpyviewer.agent.tools.sweepAgentPushCache
-import com.programmersbox.scrcpyviewer.agent.PermissionGate
-import com.programmersbox.scrcpyviewer.agent.ControlNotices
-import com.programmersbox.scrcpyviewer.agent.Notifier
-import com.programmersbox.scrcpyviewer.agent.NucleusNotifier
-import com.programmersbox.scrcpyviewer.agent.followAgentPresence
+import com.programmersbox.scrcpyviewer.agent.windowActivityFrom
 import com.programmersbox.scrcpyviewer.ui.devices.deviceTitle
 import com.programmersbox.scrcpyviewer.adb.DeviceTracker
 import com.programmersbox.scrcpyviewer.adb.DnsSdDiscovery
@@ -81,6 +89,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -431,13 +441,57 @@ class AgentModule {
 
     /** What agents read of the captures. */
     @Singleton
-    fun agentCaptures(registry: CaptureRegistry, tracker: DeviceTracker, settings: AppSettings): AgentCaptures =
-        AgentCaptures(registry, { tracker.devices.value }, { settings.settings.value.agent }, Dispatchers.IO)
+    fun agentCaptures(
+        registry: CaptureRegistry,
+        tracker: DeviceTracker,
+        settings: AppSettings,
+        mirrors: Lazy<MirrorController>,
+    ): AgentCaptures = AgentCaptures(
+        registry, { tracker.devices.value }, { settings.settings.value.agent }, Dispatchers.IO,
+        sessionOf = { serial -> mirrors.value.sessionKind(serial)?.wire },
+    )
 
     /** Off / Ask me / Allow for agent control; the mirror window's banner takes grants back through it. */
     @Singleton
-    fun permissionGate(registry: CaptureRegistry, settings: AppSettings, notices: ControlNotices): PermissionGate =
-        PermissionGate({ settings.settings.value.agent }, registry, events = notices)
+    fun permissionGate(windows: DeviceWindows, settings: AppSettings, notices: ControlNotices, board: AgentBoard): PermissionGate =
+        PermissionGate({ settings.settings.value.agent }, windows, events = notices + board)
+
+    /** What every agent controls right now, for the Agents screen. */
+    @Singleton
+    fun agentBoard(
+        server: Lazy<AgentServer>,
+        background: BackgroundSessions,
+        registry: CaptureRegistry,
+        tracker: DeviceTracker,
+        scope: AppScope,
+    ): AgentBoard = AgentBoard(
+        // The server needs the gate, which needs this board: read its sessions on first collect.
+        sessions = flow { emitAll(server.value.sessions) },
+        background = background.sessions,
+        windowActivity = windowActivityFrom(registry.controllers) { it.agentActivity },
+        deviceName = { serial -> deviceName(tracker, serial) },
+        scope = scope,
+    )
+
+    /** Sessions agents run with no mirror window; their permission question is a system notification. */
+    @Singleton
+    fun backgroundSessions(
+        mirrors: MirrorController,
+        tracker: DeviceTracker,
+        notifier: Notifier,
+        mainWindow: MainWindowRequests,
+        scope: AppScope,
+    ): BackgroundSessions = BackgroundSessions(
+        mirrors,
+        deviceName = { serial -> deviceName(tracker, serial) },
+        notifier = notifier,
+        onShowAgents = { serial -> mainWindow.showAgents(serial) },
+        scope = scope,
+    )
+
+    /** Where the user oversees each phone an agent works on: its mirror window, else its background session. */
+    @Singleton
+    fun deviceWindows(registry: CaptureRegistry, background: BackgroundSessions): DeviceWindows = registry + background
 
     /** System notifications (agent control). */
     @Singleton
@@ -452,14 +506,29 @@ class AgentModule {
         windows: MirrorWindows,
         mirrors: Lazy<MirrorController>,
         registry: CaptureRegistry,
+        background: BackgroundSessions,
+        gate: Lazy<PermissionGate>,
+        mainWindow: MainWindowRequests,
     ): ControlNotices = ControlNotices(
         enabled = { settings.settings.value.agent.notifyControl },
         notifier = notifier,
-        deviceName = { serial -> tracker.devices.value.firstOrNull { it.serial == serial }?.let(::deviceTitle) ?: serial },
-        windowInFront = windows::isFocused,
-        showWindow = { serial -> mirrors.value.focus(serial) },
-        takeBack = { serial, tool -> registry.controller(serial)?.requestTakeBack(tool) },
+        deviceName = { serial -> deviceName(tracker, serial) },
+        // An Allow on a background session's notification is the user's own action too.
+        windowInFront = { serial -> windows.isFocused(serial) || background.allowedRecently(serial) },
+        showWindow = { serial -> mirrors.value.showWindow(serial) },
+        // As Agents' Take back: a background session ends only with its last agent (saving the recording); a mirror
+        // window runs its chip's Take back. The gate needs these notices, so it is read when a button is pressed.
+        takeBack = { serial, tool ->
+            takeBackControl(serial, tool, gate.value, background) { s, t ->
+                registry.controller(s)?.let { it.requestTakeBack(t); true } ?: false
+            }
+        },
+        inBackground = { serial -> serial in mirrors.value.background.value },
+        showAgents = { serial -> mainWindow.showAgents(serial) },
     )
+
+    private fun deviceName(tracker: DeviceTracker, serial: String): String =
+        tracker.devices.value.firstOrNull { it.serial == serial }?.let(::deviceTitle) ?: serial
 
     @Singleton
     fun agentTools(
@@ -478,6 +547,8 @@ class AgentModule {
         mirrors: Lazy<MirrorController>,
         following: Lazy<InputFollowing>,
         scope: AppScope,
+        windows: DeviceWindows,
+        background: BackgroundSessions,
     ): AgentTools {
         val dbCache = dataDir.path.resolve(PhoneDeps.DB_CACHE)
         // db_query's private copies from the last run go at start, off the UI thread, as the Data tab's do.
@@ -506,6 +577,8 @@ class AgentModule {
                 dbCacheDir = { dbCache },
                 pushCacheDir = { pushCache },
             ),
+            windows = windows,
+            sessions = MirrorAgentSessions(mirrors, background) { serial -> deviceName(tracker, serial) },
         )
     }
 

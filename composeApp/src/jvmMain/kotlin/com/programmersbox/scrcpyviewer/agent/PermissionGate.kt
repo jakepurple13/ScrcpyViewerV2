@@ -89,6 +89,9 @@ class PermissionGate(
     private val denied = ConcurrentHashMap<Key, Long>()
     private val deniedAll = ConcurrentHashMap<Key, Long>()
 
+    /** Don't allow minutes [keepDenial] kept past their window closing; [onWindowClosed] leaves them. */
+    private val keptDenied = ConcurrentHashMap<Key, Long>()
+
     private val locks = ConcurrentHashMap<Key, Mutex>()
 
     /** Tools controlling a phone, from their first allowed change ([ControlEvents.started]) to its end. */
@@ -111,8 +114,23 @@ class PermissionGate(
     /** True while [tool] holds an Ask me grant on [serial]'s open mirror window. */
     fun granted(serial: String, tool: String): Boolean {
         val w = windows.window(serial) ?: return false
-        return grants[Key(serial, tool)]?.holds(w) == true
+        return holds(Key(serial, tool), w)
     }
+
+    /**
+     * True when [key]'s grant is for [w], or for the place [w] took over with the same session (Show window on a
+     * background session): the grant moves to [w].
+     */
+    private fun holds(key: Key, w: DeviceWindow): Boolean {
+        val held = grants[key]?.window?.get() ?: return false
+        if (held === w) return true
+        if (!held.handedOff) return false
+        grants[key] = Grant(WeakReference(w))
+        return true
+    }
+
+    /** [c], or the mirror window its session moved to when that is open. */
+    private fun current(c: DeviceWindow): DeviceWindow = if (c.handedOff) windows.window(c.serial) ?: c else c
 
     /**
      * May [tool] [action] (on [app]) on [serial]? Under Ask me this waits for the user's answer; [phrase] names the
@@ -124,7 +142,7 @@ class PermissionGate(
         return lock(key).withLock {
             val c = windows.window(serial) ?: return@withLock Gate.Refused(noWindow(serial))
             if (allow) return@withLock Gate.Allowed.also { start(key, askedUser = false) }
-            if (grants[key]?.holds(c) == true) return@withLock Gate.Allowed
+            if (holds(key, c)) return@withLock Gate.Allowed
             // Control taken under Allow mode holds no grant: once the mode is Ask me it is over.
             end(key, ControlEnd.ModeChanged)
             denied[key]?.let { until -> if (clock() < until) return@withLock Gate.Refused(deniedCopy(tool, serial, phrase)) }
@@ -167,8 +185,10 @@ class PermissionGate(
             AgentAnswer.Allowed -> {
                 denied.remove(key)
                 if (!everyTime) {
-                    grants[key] = Grant(WeakReference(c))
-                    c.noteAgentGranted(tool)
+                    // Show window while the question was open: the grant is the new window's.
+                    val w = current(c)
+                    grants[key] = Grant(WeakReference(w))
+                    w.noteAgentGranted(tool)
                     start(key, askedUser = true)
                 }
                 Gate.Allowed
@@ -189,7 +209,7 @@ class PermissionGate(
         return lock(key).withLock {
             val c = windows.window(serial) ?: return@withLock Gate.Refused(noWindow(serial))
             if (allow) return@withLock Gate.Allowed.also { start(key, askedUser = false) }
-            if (grants[key]?.holds(c) == true) return@withLock askWholePhone(key, c, serial)
+            if (holds(key, c)) return@withLock askWholePhone(key, c, serial)
             end(key, ControlEnd.ModeChanged)
             denied[key]?.let { until -> if (clock() < until) return@withLock Gate.Refused(deniedCopy(tool, serial)) }
             deniedAll[key]?.let { until -> if (clock() < until) return@withLock Gate.Refused(ALL_DENIED) }
@@ -225,9 +245,12 @@ class PermissionGate(
         }
     }
 
-    /** No answer came: the question timed out, or its window closed. */
+    /**
+     * No answer came: the question timed out, or its window closed. While the phone's session still runs (in a window
+     * it moved to, or back in the background) that is no answer, not a session ending.
+     */
     private fun unanswered(c: DeviceWindow, serial: String): Gate.Refused =
-        if (windows.window(serial) === c) Gate.Refused(NO_ANSWER) else Gate.Refused(closed(serial))
+        if (windows.window(serial) != null || c.handedOff) Gate.Refused(NO_ANSWER) else Gate.Refused(closed(serial))
 
     /**
      * The refusal while [tool] is in its Don't allow minute on [serial], else null. Never asks: clear and save follow
@@ -238,11 +261,37 @@ class PermissionGate(
         return if (clock() < until) Gate.Refused(deniedCopy(tool, serial)) else null
     }
 
+    /**
+     * [allowChange]'s refusal while [tool] is in its Don't allow minute on [serial] (or one [keepDenial] kept), else
+     * null; null under Allow, which never refuses for a denial. Never asks: a check before work that the answer
+     * would undo (opening a session only to close it).
+     */
+    fun deniedChange(tool: String, serial: String, phrase: String): Gate.Refused? {
+        if (settings().changeMode == ChangeMode.Allow) return null
+        val key = Key(serial, tool)
+        val until = maxOf(denied[key] ?: 0L, keptDenied[key] ?: 0L)
+        if (clock() < until) return Gate.Refused(deniedCopy(tool, serial, phrase))
+        keptDenied.remove(key)
+        return null
+    }
+
+    /**
+     * Keeps [tool]'s Don't allow minute on [serial] past its window or session closing (which clears [denied]): a
+     * background session the answer ended. The next [deniedChange] in the minute refuses before a new one opens.
+     */
+    fun keepDenial(tool: String, serial: String) {
+        val key = Key(serial, tool)
+        denied[key]?.let { keptDenied[key] = it }
+    }
+
     /** The banner's Take back: [tool] loses its grant on [serial] (its next control call asks again). */
     fun takeBack(serial: String, tool: String) {
         grants.remove(Key(serial, tool))
         end(Key(serial, tool), ControlEnd.TakenBack)
     }
+
+    /** The tools controlling [serial] now (from their first allowed change until their control ends). */
+    fun controllers(serial: String): List<String> = controlling.filter { it.serial == serial }.map { it.tool }
 
     /** No session of [tool] is connected any more: its grants on every phone end (a new session asks again). */
     fun toolLeft(tool: String) {
@@ -260,10 +309,30 @@ class PermissionGate(
 
     init {
         windows.onClosed(::onWindowClosed)
+        windows.onOpened(::onWindowOpened)
     }
 
-    /** [serial]'s mirror window closed: every grant and refusal on it ends, and its idle locks go. */
+    /**
+     * A window opened: what agents did in the session it continues (Show window) shows in its chip, the grants carried
+     * to it with their last actions and recording.
+     */
+    private suspend fun onWindowOpened(w: DeviceWindow) {
+        grants.keys.filter { it.serial == w.serial && holds(it, w) }.forEach { w.noteAgentGranted(it.tool) }
+        windows.handOver(w)
+    }
+
+    /**
+     * [serial]'s mirror window (or background session) closed: every grant and refusal on it ends, and its idle locks
+     * go. A window shown from a background session that went back there hands its grants back instead.
+     */
     fun onWindowClosed(serial: String) {
+        // Its session went back to the background (the window was shown from there): control goes on there.
+        windows.window(serial)?.let { back ->
+            val granted = grants.keys.filter { it.serial == serial }
+            granted.forEach { grants[it] = Grant(WeakReference(back)) }
+            windows.handBack(serial, granted.map { it.tool })
+            return
+        }
         grants.keys.removeIf { it.serial == serial }
         controlling.filter { it.serial == serial }.forEach { end(it, ControlEnd.WindowClosed) }
         denied.keys.removeIf { it.serial == serial }
@@ -317,6 +386,12 @@ class PermissionGate(
 
         fun noWindow(serial: String) = "No mirror window is open for $serial. Ask the user to open it."
 
-        fun closed(serial: String) = "The mirror window for $serial closed."
+        /** A change that needs a session (a mirror window or a background session) on a phone with neither. */
+        fun noSession(serial: String) =
+            "No session on $serial. Ask the user whether to run it in the background or open a window, then call start_session."
+
+        /** The phone's session (its mirror window or its background session) ended under a call. */
+        fun closed(serial: String) =
+            "The session on $serial ended (its mirror window closed or its background session ended)."
     }
 }

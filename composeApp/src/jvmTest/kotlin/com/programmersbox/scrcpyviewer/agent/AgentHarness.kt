@@ -4,6 +4,7 @@ import com.programmersbox.scrcpyviewer.adb.Device
 import com.programmersbox.scrcpyviewer.adb.DeviceInfo
 import com.programmersbox.scrcpyviewer.adb.DeviceState
 import com.programmersbox.scrcpyviewer.agent.tools.AgentRecordings
+import com.programmersbox.scrcpyviewer.agent.tools.AgentSessions
 import com.programmersbox.scrcpyviewer.agent.tools.PhoneDeps
 import com.programmersbox.scrcpyviewer.capture.Exchange
 import com.programmersbox.scrcpyviewer.telemetry.FakeTelemetry
@@ -62,6 +63,10 @@ internal class AgentHarness(
     settings: AgentSettings? = null,
     /** The recordings the tools keep; null: the tools' own. */
     private val recordings: AgentRecordings? = null,
+    /** start_session's sessions; null: none. */
+    private val sessions: AgentSessions? = null,
+    /** Background sessions the gate sees beside the mirror windows; null: windows only. */
+    private val background: DeviceWindows? = null,
 ) {
     val key: String = settings?.key ?: AccessKey.generate()
     val activity = AgentActivity()
@@ -120,11 +125,16 @@ internal class AgentHarness(
 
     /** Starts the server with the real tools; returns its port. */
     suspend fun start(): Int {
-        val captures = AgentCaptures(registry, { listOf(phone) }, { settings }, Dispatchers.IO)
-        val gate = PermissionGate({ settings }, registry).also { this.gate = it }
+        val captures = AgentCaptures(
+            registry, { listOf(phone) }, { settings }, Dispatchers.IO,
+            sessionOf = { serial -> sessions?.kind(serial)?.wire },
+        )
+        val windows = background?.let { registry + it } ?: registry
+        val gate = PermissionGate({ settings }, windows).also { this.gate = it }
         tools = AgentToolsImpl(
             captures, gate, registry, { settings }, appVersion = "9.9.9", downloads = { downloads },
-            now = { LocalDateTime.of(2026, 12, 1, 10, 30, 5) }, phone = phoneDeps, recordings = recordings,
+            now = { LocalDateTime.of(2026, 12, 1, 10, 30, 5) }, phone = phoneDeps, windows = windows,
+            recordings = recordings, sessions = sessions ?: AgentSessions.None,
         )
         val port = ServerSocket(0, 0, InetAddress.getLoopbackAddress()).use { it.localPort }
         settings = settings.copy(port = port)

@@ -26,6 +26,8 @@ data class DeviceDto(
     /** The adb state: device, unauthorized, offline or other. */
     val adbState: String,
     val mirrorWindowOpen: Boolean,
+    /** How the phone's scrcpy session runs: window or background; null (left out) when it has none. */
+    val session: String? = null,
     /** idle, starting, watching, stopped or error; null without a mirror window. */
     val capture: String?,
     val captureMessage: String?,

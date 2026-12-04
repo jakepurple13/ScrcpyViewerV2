@@ -33,9 +33,15 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import java.nio.file.Path
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
-/** How a recording of [serial]'s session ended. */
-data class RecordingEvent(val serial: String, val result: RecordResult)
+/**
+ * How a recording of [serial]'s session ended. [windowClosed]: the user's recording stopped because the mirror window
+ * showing it closed while its session went back to the background, so no window shows the result.
+ */
+data class RecordingEvent(val serial: String, val result: RecordResult, val windowClosed: Boolean = false)
 
 /** The snackbar text for [result]. */
 fun recordResultMessage(result: RecordResult): String = when (result) {
@@ -56,6 +62,9 @@ fun recordResultMessage(result: RecordResult): String = when (result) {
  *
  * Every session's [ScrcpySession.recordingResults] is relayed to [recordingResults] for as long as the session
  * lives, so a recording that ends after its window closed (or across a Reconnect) is still reported.
+ *
+ * A session opened with `window = false` runs in the [background]: no mirror window shows it, and phone audio never
+ * plays on the computer. It ends when it disconnects or its device goes away; [showWindow] gives it a window.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class MirrorController(
@@ -75,6 +84,28 @@ class MirrorController(
     private val lock = Any()
     private val _open = MutableStateFlow<Map<String, ScrcpySession>>(emptyMap())
     val open: StateFlow<Map<String, ScrcpySession>> = _open.asStateFlow()
+
+    private val _background = MutableStateFlow<Set<String>>(emptySet())
+    /** The serials in [open] whose session runs with no mirror window. */
+    val background: StateFlow<Set<String>> = _background.asStateFlow()
+
+    /** Serials whose window, about to compose for a session that ran in the background, should come to the front. */
+    private val frontPending = HashSet<String>()
+
+    /**
+     * Serials whose window came from the background ([showWindow]): closing that window ([closeWindow]) puts the
+     * session back there. Cleared when the session ends.
+     */
+    private val shownFromBackground = HashSet<String>()
+
+    /** The recordings agents started ([startAgentRecording]), until they end: a window closing leaves them running. */
+    private val agentRecordings = ConcurrentHashMap.newKeySet<Path>()
+
+    /** The user's recordings [closeWindow] stopped, until their result is relayed ([RecordingEvent.windowClosed]). */
+    private val stoppedWithWindow = ConcurrentHashMap.newKeySet<Path>()
+
+    /** Each background session's [endInBackground] watcher, while it runs. */
+    private val backgroundWatchers = HashMap<ScrcpySession, Job>()
 
     private val clipboardJobs = HashMap<ScrcpySession, Job>()
     private val closing = ArrayList<Job>()
@@ -109,15 +140,46 @@ class MirrorController(
             .keys
     }.stateIn(scope, SharingStarted.Eagerly, emptySet())
 
-    /** Opens a session for [serial] with its current working options, or focuses its window if it is open. */
-    fun open(serial: String) {
+    /**
+     * Opens a session for [serial] with its current working options, or focuses its window if it is open. With
+     * [window] false the session runs in the [background]; an open session is left as it is. With [window] true a
+     * background session gets its window. With [front] a new window comes to the front as it composes, even when the
+     * app isn't the active one (an agent opened it).
+     */
+    fun open(serial: String, window: Boolean = true, front: Boolean = false) {
         synchronized(lock) {
             if (serial in _open.value) {
-                _focusRequests.tryEmit(serial)
+                if (!window) return
+                if (serial in _background.value) giveWindow(serial) else _focusRequests.tryEmit(serial)
                 return
             }
-            start(serial)
+            start(serial, background = !window)
+            if (window && front) frontPending += serial
         }
+    }
+
+    /**
+     * Gives [serial]'s background session a mirror window, keeping the session, and brings that window to the front.
+     * A session with a window has it focused instead. Opens nothing when no session runs.
+     */
+    fun showWindow(serial: String) {
+        synchronized(lock) {
+            if (serial in _background.value) giveWindow(serial) else focus(serial)
+        }
+    }
+
+    /**
+     * True once after [showWindow] (or [open] with a window) gave [serial]'s background session its window: the new
+     * window reads it as it composes and comes to the front. A [focusRequests] emit would be lost, since nothing
+     * collects it before the window exists.
+     */
+    fun takeFrontRequest(serial: String): Boolean = synchronized(lock) { frontPending.remove(serial) }
+
+    /** Caller holds [lock]. The front request is set before the window can compose. */
+    private fun giveWindow(serial: String) {
+        frontPending += serial
+        shownFromBackground += serial
+        _background.update { it - serial }
     }
 
     /** Asks [serial]'s mirror window to come to the front. Does nothing (opens nothing) when it is not open. */
@@ -135,22 +197,69 @@ class MirrorController(
         if (serial in _open.value) _closeRequests.tryEmit(serial)
     }
 
+    /**
+     * The user closed [serial]'s mirror window. A window shown from the background ([showWindow]) goes away and the
+     * session goes back to the [background], running on (same session, an agent's control and recording kept);
+     * any other window [close]s with its session.
+     */
+    fun closeWindow(serial: String) {
+        val backgrounded = synchronized(lock) {
+            val session = _open.value[serial]
+            if (session != null && serial in shownFromBackground && serial !in _background.value) {
+                shownFromBackground -= serial
+                frontPending -= serial
+                _background.update { it + serial }
+                // Its watcher may have ended while the window showed (a disconnect shows the scrim there).
+                endInBackground(serial, session)
+                session
+            } else {
+                null
+            }
+        } ?: return close(serial)
+        // The user's own recording was the window's: it stops and saves as a window closing would. An agent's runs on.
+        val file = backgrounded.recording.value?.file ?: return
+        if (file in agentRecordings) return
+        stoppedWithWindow.add(file)
+        backgrounded.stopRecording()
+    }
+
+    /**
+     * Starts an agent's screen recording of [serial]'s session into [file] (format by its extension). A window shown
+     * from the background that closes leaves it running ([closeWindow]). Throws as [ScrcpySession.startRecording].
+     */
+    fun startAgentRecording(serial: String, file: Path) {
+        val session = checkNotNull(_open.value[serial]) { "No session is open for $serial" }
+        agentRecordings.add(file)
+        try {
+            session.startRecording(file, file.fileName.toString().substringAfterLast('.'))
+        } catch (e: Exception) {
+            agentRecordings.remove(file)
+            throw e
+        }
+    }
+
     /** Closes [serial]'s window and session. */
     fun close(serial: String) {
         val session = synchronized(lock) {
             val s = _open.value[serial] ?: return
             _open.update { it - serial }
+            _background.update { it - serial }
+            frontPending -= serial
+            shownFromBackground -= serial
             s
         }
         shutDown(session)
     }
 
-    /** Replaces a disconnected session with a new one, keeping the window. No-op unless [serial] is reconnectable. */
+    /**
+     * Replaces a disconnected session with a new one, keeping the window (or keeping it in the background). No-op
+     * unless [serial] is reconnectable.
+     */
     fun reconnect(serial: String) {
         val old = synchronized(lock) {
             if (serial !in reconnectable.value) return
             val old = _open.value[serial] ?: return
-            start(serial)
+            start(serial, background = serial in _background.value)
             old
         }
         shutDown(old)
@@ -161,6 +270,9 @@ class MirrorController(
         val sessions = synchronized(lock) {
             val all = _open.value.values.toList()
             _open.value = emptyMap()
+            _background.value = emptySet()
+            frontPending.clear()
+            shownFromBackground.clear()
             all
         }
         sessions.forEach(::shutDown)
@@ -168,12 +280,17 @@ class MirrorController(
         pending.joinAll()
     }
 
-    /** Caller holds [lock]. */
-    private fun start(serial: String) {
+    /** Caller holds [lock]. A [background] session never plays phone audio on the computer. */
+    private fun start(serial: String, background: Boolean) {
         val startedNanos = System.nanoTime()
-        val values = optionsFor(serial)
+        val values = optionsFor(serial).let {
+            if (background) OptionValues(it.entries + ("no-audio-playback" to null)) else it
+        }
         val session = newSession(serial, values)
+        // In the background before it is open: Main.kt never sees it open without it, so never composes a window.
+        if (background) _background.update { it + serial }
         _open.update { it + (serial to session) }
+        if (background) endInBackground(serial, session)
         val connection = connectionOf(serial, isTcp = devices.value.firstOrNull { it.serial == serial }?.isTcp == true)
         telemetry.track(
             TelemetryEvent.MirrorStarted(
@@ -196,7 +313,12 @@ class MirrorController(
         }
         // Ends when the session's teardown completes its result channel.
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            session.recordingResults.collect { _recordingResults.tryEmit(RecordingEvent(serial, it)) }
+            session.recordingResults.collect { result ->
+                val file = result.file
+                if (file != null) agentRecordings.remove(file)
+                val withWindow = file != null && stoppedWithWindow.remove(file)
+                _recordingResults.tryEmit(RecordingEvent(serial, result, windowClosed = withWindow))
+            }
         }
         if ("no-clipboard-autosync" !in values.entries) {
             // UNDISPATCHED: subscribed before this returns, so no early clipboard message is missed.
@@ -208,9 +330,39 @@ class MirrorController(
         }
     }
 
+    /**
+     * Closes [session] when it disconnects or [serial]'s device goes away, unless by then it has a window (which
+     * shows the Disconnected scrim and Reconnect) or was replaced. One watcher per session at a time. Caller holds
+     * [lock].
+     */
+    private fun endInBackground(serial: String, session: ScrcpySession) {
+        if (backgroundWatchers[session]?.isActive == true) return
+        // Present at start, or seen later: its leaving the list is the device going away.
+        val seen = AtomicBoolean(devices.value.any { it.serial == serial })
+        backgroundWatchers[session] = scope.launch {
+            merge(
+                session.status.filter { it == SessionStatus.Disconnected || it == SessionStatus.Failed }.map { },
+                devices.map { list -> list.any { it.serial == serial } }
+                    .filter { present -> if (present) { seen.set(true); false } else seen.get() }
+                    .map { },
+            ).first()
+            val ended = synchronized(lock) {
+                (serial in _background.value && _open.value[serial] === session).also {
+                    if (it) {
+                        _open.update { m -> m - serial }
+                        _background.update { b -> b - serial }
+                        shownFromBackground -= serial
+                    }
+                }
+            }
+            if (ended) shutDown(session)
+        }
+    }
+
     private fun shutDown(session: ScrcpySession) {
         synchronized(lock) {
             clipboardJobs.remove(session)?.cancel()
+            backgroundWatchers.remove(session)?.cancel()
             // Nothing shows the session now (its window closed, or the reconnected session replaced it): the last
             // frame the Disconnected scrim kept can go.
             val job = scope.launch {

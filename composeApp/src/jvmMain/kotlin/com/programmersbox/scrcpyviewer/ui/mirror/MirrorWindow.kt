@@ -83,6 +83,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.programmersbox.scrcpyviewer.actions.ActionInbox
 import com.programmersbox.scrcpyviewer.ui.window.ScreenArea
 import com.programmersbox.scrcpyviewer.ui.window.ScreenGeometry
+import com.programmersbox.scrcpyviewer.ui.window.raiseWindow
 import com.programmersbox.scrcpyviewer.ui.window.animateMacFrame
 import com.programmersbox.scrcpyviewer.ui.common.PcClipboard
 import org.koin.compose.koinInject
@@ -563,7 +564,7 @@ fun MirrorWindow(
     // (or a little, in place, when the main window does not show it), then it closes.
     val closeWindow: () -> Unit = close@{
         val w = windowHandle
-        if (wake == null || w == null) return@close controller.close(serial)
+        if (wake == null || w == null) return@close controller.closeWindow(serial)
         if (closing) return@close
         closing = true
         uiScope.launch {
@@ -575,7 +576,7 @@ fun MirrorWindow(
                     animateWindowBounds(w, to, MIRROR_ZOOM_OUT_MILLIS, grow = false, screenGeometry)
                 }
             } finally {
-                controller.close(serial)
+                controller.closeWindow(serial)
             }
         }
     }
@@ -651,7 +652,11 @@ fun MirrorWindow(
         // Every move, resize, focus and native call on the window goes through this.
         val handle = remember(nucleusWindow) { TaoMirrorWindowHandle(nucleusWindow, screenGeometry) }
         LaunchedEffect(serial) {
-            controller.focusRequests.filter { it == serial }.collect { handle.toFront() }
+            // A background session given this window (Show window), or a window an agent opened, asked for it before
+            // the window existed. The app may not be the active one (the user is in a terminal): it is activated too,
+            // and the Dock icon bounces when the system declines.
+            if (controller.takeFrontRequest(serial)) raiseWindow(handle::toFront)
+            controller.focusRequests.filter { it == serial }.collect { raiseWindow(handle::toFront) }
         }
         if ("print-fps" in e) {
             LaunchedEffect(session) { session.fps.collect { if (it > 0) println("[$serial] %.1f fps".format(it)) } }

@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.programmersbox.scrcpyviewer.agent.AgentRecordingNote
+import com.programmersbox.scrcpyviewer.agent.SessionActivity
 import com.programmersbox.scrcpyviewer.agent.DeviceWindow
 import com.programmersbox.scrcpyviewer.apps.DeviceApp
 import com.programmersbox.scrcpyviewer.capture.COMPANION_PACKAGE
@@ -341,7 +342,6 @@ class NetworkController(
     private var rootUsed = false
 
     init {
-        registry.register(this)
         // Either tab's picker reading the packages refreshes the uids too.
         this.installedApps.onLoaded { uids = uidMap(it) }
         scope.launch { capture.state.collect(::onState) }
@@ -429,8 +429,19 @@ class NetworkController(
     }
 
     /** What each tool in [agentRecent] last did, in a few words ([noteAgentCall]'s action); cleared on Take back, when a tool without a grant leaves [agentRecent], and on close. */
-    var agentLast by mutableStateOf<Map<String, String>>(emptyMap())
-        private set
+    var agentLast: Map<String, String>
+        get() = lastState
+        private set(value) {
+            lastState = value
+            _agentActivity.update { it.copy(lastAction = value) }
+        }
+
+    private var lastState by mutableStateOf<Map<String, String>>(emptyMap())
+
+    private val _agentActivity = MutableStateFlow(SessionActivity())
+
+    /** [agentLast] and [agentRecording] as a flow, for the Agents screen: it updates from any thread, outside composition. */
+    override val agentActivity: StateFlow<SessionActivity> = _agentActivity.asStateFlow()
 
     private val _takeBackRequests = MutableSharedFlow<String>(extraBufferCapacity = 8)
 
@@ -471,8 +482,14 @@ class NetworkController(
     }
 
     /** The screen recording an agent runs in this window ([noteAgentRecording]); null when none. The agent chip shows it. */
-    var agentRecording by mutableStateOf<AgentRecordingNote?>(null)
-        private set
+    var agentRecording: AgentRecordingNote?
+        get() = recordingState
+        private set(value) {
+            recordingState = value
+            _agentActivity.update { it.copy(recording = value) }
+        }
+
+    private var recordingState by mutableStateOf<AgentRecordingNote?>(null)
 
     override suspend fun noteAgentRecording(tool: String, startedAtMillis: Long?): Unit = withContext(home) {
         if (!closed) agentRecording = startedAtMillis?.let { AgentRecordingNote(tool, it) }
@@ -1124,8 +1141,9 @@ class NetworkController(
     fun close() {
         if (closed) return
         closed = true
-        agentLast = emptyMap()
+        // Before the chip's state clears: a session going back to the background takes what agents did here along.
         registry.unregister(this)
+        agentLast = emptyMap()
         val asks = agentAsks.toList()
         agentAsks.clear()
         asks.forEach { it.answer.complete(AgentAnswer.Closed) }
@@ -1504,5 +1522,10 @@ class NetworkController(
             for (p in packages) p.uids.forEach { byUid.getOrPut(it) { mutableListOf() } += p.name }
             return byUid
         }
+    }
+
+    // Last, once every property is set: the registry's open listeners call into this controller at once.
+    init {
+        registry.register(this)
     }
 }

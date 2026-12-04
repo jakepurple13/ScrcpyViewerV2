@@ -31,7 +31,7 @@ class AiSkillTest {
         assertTrue(rendered.startsWith("---\nname: scrcpy-vwr-actions\n"))
         val frontmatter = rendered.substringAfter("---\n").substringBefore("\n---\n")
         assertTrue(frontmatter.lines().any { it.startsWith("description: ") })
-        assertTrue("scrcpy-vwr-skill-version: 5" in frontmatter)
+        assertTrue("scrcpy-vwr-skill-version: 6" in frontmatter)
         assertTrue("network" in frontmatter.lines().first { it.startsWith("description: ") })
     }
 
@@ -62,6 +62,15 @@ class AiSkillTest {
         assertTrue("### Change the phone" in section && "Ask me" in section && "ui_tree" in section.substringAfter("### Change the phone"))
         assertTrue(section.indexOf("`recording_start`") < section.indexOf("`recording_stop`", section.indexOf("Record a test")))
         assertTrue("**Data** tab" in section)
+    }
+
+    @Test
+    fun `phone tools section says to ask background or a window before start_session`() {
+        val section = rendered.substringAfter("## Phone tools").substringBefore("\n## ")
+        listOf("start_session", "stop_session").forEach { assertTrue("`$it`" in section, it) }
+        val ask = section.indexOf("\"background or a window?\"")
+        assertTrue(ask >= 0, "the question")
+        assertTrue(ask < section.indexOf("`start_session`", ask), "ask first, then start_session")
     }
 
     @Test
