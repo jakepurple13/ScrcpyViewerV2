@@ -7,6 +7,7 @@ import com.programmersbox.scrcpyviewer.bugreport.trace.TraceTimeline
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceTool
 import com.programmersbox.scrcpyviewer.bugreport.trace.ToolFailure
 import com.programmersbox.scrcpyviewer.bugreport.trace.ToolPlatform
+import com.programmersbox.scrcpyviewer.bugreport.trace.summarizeTrace
 import com.programmersbox.scrcpyviewer.bugreport.trace.ToolState
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.ToolCardView
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceSummary
@@ -17,8 +18,6 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,9 +30,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.io.IOException
 import java.nio.file.Path
-import kotlin.time.Duration.Companion.seconds
 
 /** Where a report window's built-in trace is. The card under [trace]'s card shows it, with the tool's state. */
 sealed interface InAppPhase {
@@ -264,25 +261,8 @@ class InAppTrace(
             closeOffThread(started)
             throw CancellationException("Trace closed while it opened")
         }
-        val timeline = TraceTimeline(started::query)
-        // One after another: the processor answers one query at a time anyway.
-        // A wedged processor must not leave the Reading card up for good: a timeout ends in ReadFailed.
-        val (bounds, cpus, tracks, hasJank) = try {
-            withTimeout(SummaryTimeout) {
-                val bounds = timeline.bounds()
-                val cpus = timeline.cpus()
-                val tracks = timeline.tracks()
-                SummaryParts(bounds, cpus, tracks, timeline.hasJank())
-            }
-        } catch (e: TimeoutCancellationException) {
-            throw IOException("The trace processor didn't answer within ${SummaryTimeout.inWholeSeconds} seconds", e)
-        }
-        val summary = TraceSummary(
-            durationNs = bounds.end - bounds.start,
-            cpus = cpus.size,
-            threads = tracks.size,
-            processes = tracks.mapNotNull { it.upid }.distinct().size,
-        )
+        val loaded = summarizeTrace(started, version)
+        val (_, timeline, bounds, cpus, tracks, hasJank, summary) = loaded
         val model = TraceTimelineModel(timeline, bounds, cpus, tracks, hasJank, scope)
         // Closed with the session, or at once when this job was superseded meanwhile.
         val modelKept = synchronized(lock) { (sessionJob === me && !closed).also { if (it) timelineModel = model } }
@@ -290,7 +270,7 @@ class InAppTrace(
             model.close()
             throw CancellationException("Trace closed while it opened")
         }
-        return InAppPhase.Ready(trace, started.version ?: version, summary, timeline, downloadedHere, model)
+        return InAppPhase.Ready(trace, loaded.version, summary, timeline, downloadedHere, model)
     }
 
     /** Cancels a session still starting ([cancel]) and closes the running one, off this thread. */
@@ -320,12 +300,7 @@ class InAppTrace(
     }
 }
 
-/** How long the summary queries after the load may take. */
-internal val SummaryTimeout = 60.seconds
-
-private data class SummaryParts<B, C, T>(val bounds: B, val cpus: C, val tracks: T, val hasJank: Boolean)
-
-private val ToolState.isRunning get() = this is ToolState.Downloading || this is ToolState.Verifying
+internal val ToolState.isRunning get() = this is ToolState.Downloading || this is ToolState.Verifying
 
 /** The card for [phase] given the tool's [state]; null when there is none. */
 internal fun cardView(phase: InAppPhase, state: ToolState, scanned: Boolean, tool: TraceTool): ToolCardView? = when (phase) {
@@ -333,24 +308,42 @@ internal fun cardView(phase: InAppPhase, state: ToolState, scanned: Boolean, too
     is InAppPhase.Reading -> ToolCardView.Reading(phase.loadedBytes, phase.trace.bytes)
     is InAppPhase.Ready -> ToolCardView.Ready(phase.version, phase.summary, phase.downloadedHere, phase.model)
     is InAppPhase.ReadFailed -> ToolCardView.ReadFailed(phase.message)
-    is InAppPhase.Waiting -> {
-        val build = tool.build
-        when {
-            build == null || (state as? ToolState.Failed)?.reason == ToolFailure.Unsupported ->
-                ToolCardView.DownloadFailed(ToolFailure.Unsupported, 0)
-            !scanned -> ToolCardView.Checking
-            // Cancel pressed: ask again, while the tool still finishes the download it is stopping.
-            phase.canceling -> ToolCardView.Ask(build.bytes, platformLabel(build.platform))
-            state is ToolState.Downloading -> ToolCardView.Downloading(state.bytes, state.total, state.bytesPerSecond, joined = !phase.startedHere)
-            state == ToolState.Verifying -> ToolCardView.Verifying(build.version)
-            // About to open: the collector starts the session in the same turn.
-            state is ToolState.Ready -> ToolCardView.Reading(null, phase.trace.bytes)
-            // Asked, the tool not yet downloading: the download, not the last error or the ask.
-            phase.pending -> ToolCardView.Downloading(0, build.bytes, 0, joined = false)
-            state is ToolState.UpdateAvailable -> ToolCardView.Update(state.installed.version, build.version, build.bytes)
-            state is ToolState.Failed && phase.asked -> ToolCardView.DownloadFailed(state.reason, build.bytes)
-            else -> ToolCardView.Ask(build.bytes, platformLabel(build.platform))
-        }
+    is InAppPhase.Waiting ->
+        waitingCardView(state, scanned, tool, phase.asked, phase.startedHere, phase.pending, phase.canceling, phase.trace.bytes)
+}
+
+/**
+ * The card while a trace of [traceBytes] waits for the [tool] (in [state]; [scanned] once it has looked at the disk).
+ * [asked]: the user asked for the download (or joined one), so a failure shows its error card; [startedHere]: this
+ * view started it; [pending]: asked, the download call not yet returned; [canceling]: Cancel pressed, the tool still
+ * leaving the download. Shared by the bug report's built-in trace and the trace viewer.
+ */
+internal fun waitingCardView(
+    state: ToolState,
+    scanned: Boolean,
+    tool: TraceTool,
+    asked: Boolean,
+    startedHere: Boolean,
+    pending: Boolean,
+    canceling: Boolean,
+    traceBytes: Long,
+): ToolCardView {
+    val build = tool.build
+    return when {
+        build == null || (state as? ToolState.Failed)?.reason == ToolFailure.Unsupported ->
+            ToolCardView.DownloadFailed(ToolFailure.Unsupported, 0)
+        !scanned -> ToolCardView.Checking
+        // Cancel pressed: ask again, while the tool still finishes the download it is stopping.
+        canceling -> ToolCardView.Ask(build.bytes, platformLabel(build.platform))
+        state is ToolState.Downloading -> ToolCardView.Downloading(state.bytes, state.total, state.bytesPerSecond, joined = !startedHere)
+        state == ToolState.Verifying -> ToolCardView.Verifying(build.version)
+        // About to open: the collector starts the session in the same turn.
+        state is ToolState.Ready -> ToolCardView.Reading(null, traceBytes)
+        // Asked, the tool not yet downloading: the download, not the last error or the ask.
+        pending -> ToolCardView.Downloading(0, build.bytes, 0, joined = false)
+        state is ToolState.UpdateAvailable -> ToolCardView.Update(state.installed.version, build.version, build.bytes)
+        state is ToolState.Failed && asked -> ToolCardView.DownloadFailed(state.reason, build.bytes)
+        else -> ToolCardView.Ask(build.bytes, platformLabel(build.platform))
     }
 }
 

@@ -528,6 +528,96 @@ class NarrowWidthsTest {
         }
     }
 
+    // Traces: a task screen beside the rail; Open file… at every width, with every group and a pushed or side viewer.
+
+    @Test
+    fun `Traces - Open file at every window width`() {
+        val f = com.programmersbox.scrcpyviewer.ui.traces.TracesFixture().standard()
+        try {
+            f.reload()
+            for (window in windows) onEdt {
+                val content = window - RAIL
+                val info = object : WindowInfo {
+                    override val isWindowFocused = true
+                    override val containerSize get() = IntSize(window, 800)
+                }
+                var state: com.programmersbox.scrcpyviewer.ui.traces.TracesState? = null
+                val d = SceneDriver(ImageComposeScene(1280, 800, Density(1f)) {
+                    ScrcpyViewerTheme(ThemeMode.Light) {
+                        CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                            Surface {
+                                Box(Modifier.width(content.dp).height(800.dp)) {
+                                    val scope = androidx.compose.runtime.rememberCoroutineScope()
+                                    val s = remember { com.programmersbox.scrcpyviewer.ui.traces.TracesState(f.library, f.sessions, scope).also { state = it } }
+                                    androidx.compose.runtime.DisposableEffect(s) { onDispose { s.dispose() } }
+                                    com.programmersbox.scrcpyviewer.ui.traces.TracesScreen(
+                                        s, f.library.entries.value, scanning = false, onOpenFile = {}, onOpenWindow = {},
+                                        perfetto = remember { com.programmersbox.scrcpyviewer.traces.PerfettoLauncher(scope) },
+                                        tool = f.tool, panes = rememberListDetailPanes(),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                })
+                try {
+                    d.frames(150)
+                    // The list pane before any click: Open file… inside the window, no text squeezed (check does both).
+                    check(d, com.programmersbox.scrcpyviewer.ui.traces.OpenTraceFileText, content, "Traces list at $window")
+                    d.assertPrimary("a15-startup", content, "Traces list at $window")
+                    d.clickText("a15-startup", content)
+                    // The viewer (pushed, or beside the list from 840): its primary action is inside the window.
+                    d.assertPrimary(com.programmersbox.scrcpyviewer.ui.traces.OpenInPerfettoText, content, "Traces viewer at $window")
+                    d.assertNoShortTexts("Traces viewer at $window")
+                    if (window >= 840) check(d, com.programmersbox.scrcpyviewer.ui.traces.OpenTraceFileText, content, "Traces two panes at $window")
+                } finally {
+                    d.scene.close()
+                }
+            }
+        } finally {
+            f.close()
+        }
+    }
+
+    // Trace window: its own window (no rail), only the viewer; Open in Perfetto UI at every width.
+
+    @Test
+    fun `Trace window - Open in Perfetto UI at every window width`() {
+        val f = com.programmersbox.scrcpyviewer.ui.traces.TracesFixture().standard()
+        try {
+            f.reload()
+            val key = f.key("a15-startup")
+            for (window in windows) onEdt {
+                val info = object : WindowInfo {
+                    override val isWindowFocused = true
+                    override val containerSize get() = IntSize(window, 700)
+                }
+                val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                    ScrcpyViewerTheme(ThemeMode.Light) {
+                        CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                            Surface {
+                                Box(Modifier.width(window.dp).height(700.dp)) {
+                                    com.programmersbox.scrcpyviewer.ui.traces.TraceWindowContent(
+                                        key = key, entry = f.library.entries.value.first { it.key == key },
+                                        sessions = f.sessions, library = f.library, tool = f.tool, onClose = {},
+                                    )
+                                }
+                            }
+                        }
+                    }
+                })
+                try {
+                    d.frames(150)
+                    check(d, com.programmersbox.scrcpyviewer.ui.traces.OpenInPerfettoText, window, "Trace window at $window")
+                } finally {
+                    d.scene.close()
+                }
+            }
+        } finally {
+            f.close()
+        }
+    }
+
     // Bug report window: its own window (no rail), the sidebar at every width and Search whole report.
 
     @Test
@@ -1336,7 +1426,7 @@ class NarrowWidthsTest {
 
     @Test
     fun `the rail shows its text labels in a wide window and none in a narrow one`() {
-        val labels = listOf("Devices", "Presets", "Actions", "Reports", "Settings")
+        val labels = listOf("Devices", "Presets", "Actions", "Reports", "Traces", "Settings")
         val wide = railTexts(1000)
         assertTrue(labels.all { it in wide }, "wide: $labels in $wide")
         val narrow = railTexts(360)

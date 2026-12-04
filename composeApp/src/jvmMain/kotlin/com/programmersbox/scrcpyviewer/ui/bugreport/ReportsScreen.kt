@@ -236,7 +236,7 @@ private val ScreenPadding = 16.dp
 private val RowGap = 8.dp
 
 @Composable
-private fun SectionLabel(text: String) {
+internal fun SectionLabel(text: String) {
     Text(
         text,
         style = MaterialTheme.typography.labelLarge,
@@ -394,7 +394,7 @@ private class LastProgress {
  * motion). A leaving row keeps its last value until its collapse ends. Rows there on the first frame don't animate.
  */
 @Composable
-private fun <T> ExpandingRows(
+internal fun <T> ExpandingRows(
     items: List<T>,
     key: (T) -> Any,
     tag: ((Any) -> String)? = null,

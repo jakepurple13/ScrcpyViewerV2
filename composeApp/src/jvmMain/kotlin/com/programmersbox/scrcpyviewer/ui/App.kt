@@ -76,6 +76,7 @@ import com.programmersbox.scrcpyviewer.ui.common.OvershootEasing
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -134,7 +135,6 @@ import com.programmersbox.scrcpyviewer.bugreport.BugReportWindows
 import com.programmersbox.scrcpyviewer.bugreport.JobState
 import com.programmersbox.scrcpyviewer.ui.bugreport.CANCELLED_MESSAGE
 import com.programmersbox.scrcpyviewer.ui.bugreport.ReportDropOverlay
-import com.programmersbox.scrcpyviewer.ui.bugreport.ReportZipDropTarget
 import com.programmersbox.scrcpyviewer.ui.bugreport.ReportsRailRing
 import com.programmersbox.scrcpyviewer.ui.bugreport.reportZipDrop
 import com.programmersbox.scrcpyviewer.ui.bugreport.takeBugReportInMainWindow
@@ -144,6 +144,18 @@ import com.programmersbox.scrcpyviewer.ui.bugreport.TakeReportDialogState
 import com.programmersbox.scrcpyviewer.ui.bugreport.finishedMessage
 import com.programmersbox.scrcpyviewer.ui.bugreport.railProgress
 import com.programmersbox.scrcpyviewer.ui.common.onPickerThread
+import androidx.compose.material.icons.outlined.Timeline
+import androidx.compose.runtime.DisposableEffect
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceKey
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceSessions
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceTool
+import com.programmersbox.scrcpyviewer.traces.PerfettoLauncher
+import com.programmersbox.scrcpyviewer.traces.TraceWindows
+import com.programmersbox.scrcpyviewer.traces.TraceLibrary
+import com.programmersbox.scrcpyviewer.ui.bugreport.mainWindowDropTarget
+import com.programmersbox.scrcpyviewer.ui.traces.TracesScreen
+import com.programmersbox.scrcpyviewer.ui.traces.TracesState
+import java.nio.file.Path
 import com.programmersbox.scrcpyviewer.ui.common.rememberPickerGuard
 
 private val TopLevelRoute.label: String
@@ -152,6 +164,7 @@ private val TopLevelRoute.label: String
         TopLevelRoute.Presets -> "Presets"
         TopLevelRoute.Actions -> "Actions"
         TopLevelRoute.Reports -> "Reports"
+        TopLevelRoute.Traces -> "Traces"
         TopLevelRoute.Settings -> "Settings"
     }
 
@@ -161,6 +174,7 @@ private val TopLevelRoute.icon: ImageVector
         TopLevelRoute.Presets -> Icons.Filled.Tune
         TopLevelRoute.Actions -> Icons.Filled.Bolt
         TopLevelRoute.Reports -> Icons.Filled.BugReport
+        TopLevelRoute.Traces -> Icons.Outlined.Timeline
         TopLevelRoute.Settings -> Icons.Filled.Settings
     }
 
@@ -322,6 +336,7 @@ fun App(
     devicesPanes: ListDetailPanes = rememberListDetailPanes(),
     presetsPanes: ListDetailPanes = rememberListDetailPanes(),
     actionsPanes: ListDetailPanes = rememberListDetailPanes(),
+    tracesPanes: ListDetailPanes = rememberListDetailPanes(),
     devicesViewModel: DevicesViewModel = koinViewModel(),
     deviceInfoViewModel: DeviceInfoViewModel = koinViewModel(),
     presetsViewModel: PresetsViewModel = koinViewModel(),
@@ -335,6 +350,10 @@ fun App(
     inbox: ActionInbox = koinInject(),
     bugReportJobs: BugReportJobs = koinInject(),
     bugReportWindows: BugReportWindows = koinInject(),
+    traceLibrary: TraceLibrary = koinInject(),
+    traceSessions: TraceSessions = koinInject(),
+    traceTool: TraceTool = koinInject(),
+    traceWindows: TraceWindows = koinInject(),
     snackbar: SnackbarHostState = remember { SnackbarHostState() },
 ) {
     val update by updateViewModel.state.collectAsStateWithLifecycle()
@@ -408,8 +427,46 @@ fun App(
         mirrorController.devices.value.firstOrNull { it.serial == serial }
             ?.let { takeBugReportInMainWindow(bugReportJobs, it, mainWindowRequests) }
     }
-    // A report .zip dropped anywhere on the window opens it.
-    val reportDrop = remember(bugReportWindows) { ReportZipDropTarget({ zips -> zips.forEach { bugReportWindows.open(it) } }) }
+    // Traces: the list is read at launch and each time the screen shows. The panel's trace stays loaded across tab
+    // switches; it is let go when the main window closes (app exit), as is the window's Perfetto UI handoff.
+    LaunchedEffect(traceLibrary) { traceLibrary.refresh() }
+    // Each trace in its own window (Main.kt hosts them); a deleted trace's window closes.
+    val openTraceWindow: (TraceKey) -> Unit = traceWindows::open
+    val closeTraceWindow: (TraceKey) -> Unit = traceWindows::close
+    val tracesState = remember(traceLibrary, traceSessions) { TracesState(traceLibrary, traceSessions, scope, closeTraceWindow) }
+    val tracePerfetto = remember { PerfettoLauncher(scope) }
+    DisposableEffect(tracesState, tracePerfetto) {
+        onDispose {
+            tracesState.dispose()
+            tracePerfetto.close()
+        }
+    }
+    val traceEntries by traceLibrary.entries.collectAsStateWithLifecycle()
+    val scanningTraces by traceLibrary.scanningReports.collectAsStateWithLifecycle()
+    // Opened or dropped trace files: remembered in Opened files, the first shown in the panel.
+    val openTraces: (List<Path>) -> Unit = { files ->
+        val refused = traceLibrary.addOpened(files)
+        val first = (files - refused.toSet()).firstOrNull()
+        if (first != null) {
+            navigator.select(TopLevelRoute.Traces)
+            tracesState.select(TraceKey.File(first.toAbsolutePath().normalize()))
+            tracesPanes.push()
+        }
+        if (refused.isNotEmpty()) scope.launch { snackbar.showSnackbar("${refused.first().fileName} isn't a Perfetto trace.") }
+    }
+    val tracePicker = rememberPickerGuard()
+    val openTraceFile: () -> Unit = {
+        tracePicker.launch(scope) {
+            val files = onPickerThread { nativeDialogs.open("Open trace", listOf("perfetto-trace", "pftrace", "trace"), multiple = true) }
+            if (files.isNotEmpty()) openTraces(files)
+        }
+    }
+    // A report .zip dropped anywhere on the window opens it; a trace file opens in Traces.
+    // The drop target lives across recompositions; it calls the latest openTraces, not the first.
+    val latestOpenTraces by rememberUpdatedState(openTraces)
+    val reportDrop = remember(bugReportWindows) {
+        mainWindowDropTarget({ zips -> zips.forEach { bugReportWindows.open(it) } }, { latestOpenTraces(it) })
+    }
     // A file that isn't a report, or a job that ended: said in this window whichever screen is up.
     LaunchedEffect(bugReportWindows) { bugReportWindows.errors.collect { snackbar.showSnackbar(it) } }
     LaunchedEffect(bugReportJobs) {
@@ -505,6 +562,21 @@ fun App(
                                     onFocus = { bugReportWindows.open(it) },
                                     onCancel = cancelReport,
                                 )
+
+                                TopLevelRoute.Traces -> {
+                                    // Each time the screen shows, the disk is read again.
+                                    LaunchedEffect(traceLibrary) { traceLibrary.refresh() }
+                                    TracesScreen(
+                                        state = tracesState,
+                                        entries = traceEntries,
+                                        scanning = scanningTraces,
+                                        onOpenFile = openTraceFile,
+                                        onOpenWindow = openTraceWindow,
+                                        perfetto = tracePerfetto,
+                                        tool = traceTool,
+                                        panes = tracesPanes,
+                                    )
+                                }
 
                                 TopLevelRoute.Settings -> SettingsScreen(
                                     settingsViewModel,

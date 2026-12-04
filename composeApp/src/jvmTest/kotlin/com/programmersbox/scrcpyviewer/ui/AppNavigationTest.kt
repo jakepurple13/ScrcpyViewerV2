@@ -163,9 +163,12 @@ class AppNavigationTest {
     }
 
     @Test
-    fun `the Reports rail item sits between Actions and Settings and shows the Bug reports screen`() = withFakeAppKoin {
+    fun `the Reports rail item sits between Actions and Traces and shows the Bug reports screen`() = withFakeAppKoin {
         assertEquals(
-            listOf(TopLevelRoute.Devices, TopLevelRoute.Presets, TopLevelRoute.Actions, TopLevelRoute.Reports, TopLevelRoute.Settings),
+            listOf(
+                TopLevelRoute.Devices, TopLevelRoute.Presets, TopLevelRoute.Actions, TopLevelRoute.Reports, TopLevelRoute.Traces,
+                TopLevelRoute.Settings,
+            ),
             TopLevelRoute.all,
         )
         val navigator = TopLevelNavigator()
@@ -178,6 +181,26 @@ class AppNavigationTest {
                 val texts = driver.texts()
                 assertTrue("Bug reports" in texts, "Reports screen in $texts")
                 assertTrue("Open file…" in texts, "Open file… in $texts")
+            } finally {
+                driver.scene.close()
+            }
+        }
+    }
+
+    @Test
+    fun `the Traces rail item sits after Reports and shows the Traces screen`() = withFakeAppKoin {
+        assertEquals(TopLevelRoute.all.indexOf(TopLevelRoute.Reports) + 1, TopLevelRoute.all.indexOf(TopLevelRoute.Traces))
+        val navigator = TopLevelNavigator()
+        onEdt {
+            val driver = SceneDriver(ImageComposeScene(1280, 800, Density(1f)) { App(navigator = navigator) })
+            try {
+                driver.frames(10)
+                assertTrue("Traces" in driver.texts(), "the rail names Traces")
+                navigator.select(TopLevelRoute.Traces)
+                driver.frames(40)
+                val texts = driver.texts()
+                assertTrue(com.programmersbox.scrcpyviewer.ui.traces.OpenTraceFileText in texts, "Open file… in $texts")
+                assertTrue(com.programmersbox.scrcpyviewer.ui.traces.DropTracesHint in texts, "drop hint in $texts")
             } finally {
                 driver.scene.close()
             }

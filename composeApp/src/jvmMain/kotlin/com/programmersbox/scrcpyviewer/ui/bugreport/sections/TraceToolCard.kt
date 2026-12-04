@@ -65,6 +65,7 @@ sealed interface ToolCardView {
 
     data class Verifying(val version: String) : ToolCardView
 
+    /** [traceBytes] 0 or less when the trace's size isn't known: the bar then runs without an end, with the bytes read. */
     data class Reading(val loadedBytes: Long?, val traceBytes: Long) : ToolCardView
 
     /** [timeline] draws the trace; without one (screenshots of the card alone) the summary box stands in. */
@@ -78,7 +79,8 @@ sealed interface ToolCardView {
     /** [bytes] is the download's size (for "free up" on a full disk). */
     data class DownloadFailed(val reason: ToolFailure, val bytes: Long) : ToolCardView
 
-    data class ReadFailed(val message: String) : ToolCardView
+    /** [retry] and [back] show Try again and Back; a host that can do neither leaves them out. */
+    data class ReadFailed(val message: String, val retry: Boolean = true, val back: Boolean = true) : ToolCardView
 }
 
 /** What the processor found in the trace, shown until the timeline draws. */
@@ -120,6 +122,8 @@ const val ReadFailedTitle = "Couldn't read the trace"
 const val ReadFailedBody = "Trace processor couldn't open this trace. Perfetto UI may still read it."
 const val CheckingText = "Checking for the trace processor…"
 
+/** "12.0 MB read", for a trace whose size isn't known. */
+fun readBytes(bytes: Long) = "${megabytes(bytes)} read"
 fun checkBody(version: String) = "Comparing it with the SHA-256 the app expects for $version."
 fun readyBody(version: String, downloadedHere: Boolean) =
     if (downloadedHere) "Trace processor $version is saved. Next time traces open right away." else "Opened with trace processor $version."
@@ -218,8 +222,10 @@ private fun CardContent(view: ToolCardView, actions: ToolCardActions, stacked: B
             Head(Icons.Outlined.Timeline, ReadTitle, ReadBody)
             StepList(listOf(StepMark.Done, StepMark.Done, StepMark.Current))
             val loaded = view.loadedBytes
-            if (loaded == null || view.traceBytes <= 0) {
+            if (loaded == null) {
                 ProgressBlock(null, "", "")
+            } else if (view.traceBytes <= 0) {
+                ProgressBlock(null, readBytes(loaded), "")
             } else {
                 val shown = loaded.coerceAtMost(view.traceBytes)
                 ProgressBlock(shown.toFloat() / view.traceBytes, megabytesOf(shown, view.traceBytes), "")
@@ -252,9 +258,9 @@ private fun CardContent(view: ToolCardView, actions: ToolCardActions, stacked: B
             )
             StepList(listOf(StepMark.Done, StepMark.Done, StepMark.Failed))
             CardButtons(stacked) { m ->
-                Button(onClick = actions.onRetryRead, modifier = m) { Text("Try again") }
+                if (view.retry) Button(onClick = actions.onRetryRead, modifier = m) { Text("Try again") }
                 OutlinedButton(onClick = actions.onOpenInPerfetto, modifier = m, enabled = perfetto) { IconLabel(Icons.AutoMirrored.Outlined.OpenInNew, "Open in Perfetto UI") }
-                TextButton(onClick = actions.onBack, modifier = m) { Text("Back") }
+                if (view.back) TextButton(onClick = actions.onBack, modifier = m) { Text("Back") }
             }
         }
     }

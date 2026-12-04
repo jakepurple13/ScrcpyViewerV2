@@ -577,6 +577,8 @@ tasks.matching { it.name == "jvmTest" }.configureEach {
         project.findProperty("traceProcessorTrace")?.let { trace ->
             systemProperty("scrcpyviewer.traceProcessorTrace", trace.toString())
         }
+        // TraceFactsRealTest also checks a sched + freq only trace (a bug report's) when given.
+        project.findProperty("traceProcessorSchedTrace")?.let { systemProperty("scrcpyviewer.traceProcessorSchedTrace", it.toString()) }
         // TraceTimelineRealTest saves its rendering here (else to the temp folder).
         project.findProperty("timelinePng")?.let { systemProperty("scrcpyviewer.timelinePng", it.toString()) }
         testLogging { showStandardStreams = true }

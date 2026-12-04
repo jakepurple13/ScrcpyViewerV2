@@ -1,0 +1,123 @@
+package com.programmersbox.scrcpyviewer.ui.traces
+
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceHandle
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceKey
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceSessions
+import com.programmersbox.scrcpyviewer.traces.TraceEntry
+import com.programmersbox.scrcpyviewer.traces.TraceGroup
+import com.programmersbox.scrcpyviewer.traces.TraceLibrary
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.nio.file.Path
+import kotlin.io.path.name
+
+/**
+ * The Traces screen's selection and the one trace its panel holds (spec "Loaded-trace lifetime", pick B): picking a
+ * row releases the trace shown before at once, then acquires the new one. Leaving the screen keeps it; [closeTrace],
+ * [delete] of the shown row and [dispose] (the main window closing) let go of it. Trace windows hold their own handles.
+ *
+ * [scope] runs work that outlives a click (the delete snackbar, resolving a report's trace); give it the main
+ * window's scope so it survives switching rail tabs. [closeWindow] closes a trace's window when it is deleted.
+ * Call from the UI thread.
+ */
+class TracesState(
+    val library: TraceLibrary,
+    private val sessions: TraceSessions,
+    val scope: CoroutineScope,
+    private val closeWindow: (TraceKey) -> Unit = {},
+) {
+    private val _selected = MutableStateFlow<TraceKey?>(null)
+
+    /** The row shown in the panel, or null. */
+    val selected: StateFlow<TraceKey?> = _selected.asStateFlow()
+
+    private val _handle = MutableStateFlow<TraceHandle?>(null)
+
+    /** The panel's hold on [selected]'s trace, or null with nothing selected. */
+    val handle: StateFlow<TraceHandle?> = _handle.asStateFlow()
+
+    /** Shows [key] in the panel. The trace shown before is released first, so its processor can stop before this loads. */
+    fun select(key: TraceKey) {
+        if (_selected.value == key && _handle.value != null) return
+        _handle.value?.release()
+        _handle.value = null
+        _selected.value = key
+        _handle.value = acquire(key)
+    }
+
+    /** ⋮ › Close trace: the panel lets go of its trace and returns to its empty state. */
+    fun closeTrace() {
+        _handle.value?.release()
+        _handle.value = null
+        _selected.value = null
+    }
+
+    /**
+     * The load failed: loads the same trace again, in the shared session, so a trace window showing it loads too. The
+     * panel takes a new handle (its viewer state starts over) before letting go of the old one, so the session stays.
+     */
+    fun retry() {
+        val key = _selected.value ?: return
+        val old = _handle.value
+        _handle.value = acquire(key)
+        old?.release()
+        sessions.retry(key)
+    }
+
+    /**
+     * Delete… / Remove from list: closes [key]'s trace window, and when the panel shows it, moves the panel to the next
+     * row of [visible] (the rows on screen, in order: search applied), or the one before at the end, and releases it,
+     * so its processor stops before the file is touched. The row is hidden; [commitDelete] (the undo window ended) or
+     * [undoDelete] finish it. A trace in a report is kept.
+     */
+    fun delete(key: TraceKey, visible: List<TraceKey> = library.entries.value.map { it.key }) {
+        if (key !is TraceKey.File) return
+        closeWindow(key)
+        if (_selected.value == key) {
+            val at = visible.indexOf(key)
+            val next = if (at < 0) null else visible.getOrNull(at + 1) ?: visible.getOrNull(at - 1)
+            _handle.value?.release()
+            _handle.value = null
+            _selected.value = null
+            if (next != null) select(next)
+        }
+        library.remove(key)
+    }
+
+    /** The delete whose Undo snackbar is up or queued; kept here so it outlives the screen leaving composition. */
+    internal var pendingDelete: Job? = null
+
+    /**
+     * The undo window ended: a recorded trace's file goes to the trash (an opened file was only forgotten). When the
+     * move fails the file and its row stay, and [onFailed] runs (off the UI thread).
+     */
+    fun commitDelete(key: TraceKey, onFailed: () -> Unit = {}) = library.commitRemove(key, onFailed)
+
+    /** Undo: the row comes back; an opened file is remembered again, with the name it had. */
+    fun undoDelete(entry: TraceEntry) {
+        val key = entry.key as? TraceKey.File ?: return
+        if (entry.group == TraceGroup.Opened) {
+            library.addOpened(listOf(key.path))
+            if (entry.name != key.path.name) library.rename(key, entry.name)
+        } else {
+            library.undoRemove(key)
+        }
+    }
+
+    /** Sets the row's display name (never the file's). Blank resets it. */
+    fun rename(key: TraceKey, name: String) = library.rename(key, name)
+
+    /** The trace as a file on disk (a report's trace is copied out of its zip once). */
+    suspend fun resolve(key: TraceKey): Path = library.resolve(key)
+
+    /** The main window closed: lets go of the panel's trace. */
+    fun dispose() {
+        _handle.value?.release()
+        _handle.value = null
+    }
+
+    private fun acquire(key: TraceKey): TraceHandle = sessions.acquire(key) { library.resolve(key) }
+}

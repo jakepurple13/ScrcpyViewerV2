@@ -91,7 +91,7 @@ not shipped with the app) and driving Perfetto UI's recording over WebUSB (needs
   (device · length · size, or folder · size), and a date or time.
 - Row names: a recorded trace is named "<device> · <preset>" until renamed; an opened file shows its file name; a
   report trace shows its entry name with the report as the sub-line.
-- Right-click menu (outside any `PriorityBar` item): Open, Open in new window (⌘⇧O / Ctrl+Shift+O), Open in Perfetto
+- Right-click menu (outside any `PriorityBar` item): Open, Open in new window (⌘↩ / Ctrl+Enter on a focused row; ⌘⇧O stays Open bug report), Open in Perfetto
   UI, Rename… (inline edit in the row), Show in Finder (Explorer / file manager), Share…, Delete…. For opened files
   Delete becomes "Remove from list" (the file is kept). For report traces Rename and Delete are disabled, Delete with
   the tooltip "This trace lives inside its bug report". Delete asks nothing; the row collapses and a snackbar offers

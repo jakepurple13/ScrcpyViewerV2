@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -315,6 +316,8 @@ class InAppTraceTest {
         app.openHere(traceB)
         withTimeout(10_000) { starter.sessions.first().closed.await() }
         app.awaitCard("B ready") { it is ToolCardView.Ready && app.phase.value.trace == traceB }
+        // The card reads Ready from the tool as soon as B is picked; B's start runs on Dispatchers.Default after it.
+        withTimeout(10_000) { while (starter.sessions.size < 2) delay(10) }
         assertEquals(2, starter.starts.size)
         assertTrue(!starter.sessions[1].closed.isCompleted, "B's session stays open")
     }

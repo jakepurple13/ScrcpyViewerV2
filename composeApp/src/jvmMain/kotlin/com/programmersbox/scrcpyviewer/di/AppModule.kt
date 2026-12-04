@@ -26,6 +26,10 @@ import com.programmersbox.scrcpyviewer.bugreport.BugReportSaveDir
 import com.programmersbox.scrcpyviewer.bugreport.BugReportCacheDir
 import com.programmersbox.scrcpyviewer.bugreport.BugReportWindows
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceProcessorTool
+import com.programmersbox.scrcpyviewer.bugreport.trace.TraceSessions
+import com.programmersbox.scrcpyviewer.traces.TraceLibrary
+import com.programmersbox.scrcpyviewer.traces.TraceWindows
+import com.programmersbox.scrcpyviewer.traces.TracesDir
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceTool
 import com.programmersbox.scrcpyviewer.capture.CertAuthority
 import com.programmersbox.scrcpyviewer.emulator.EmulatorEnvironment
@@ -158,6 +162,21 @@ class StorageModule {
     fun bugReportSaveDir(): BugReportSaveDir =
         BugReportSaveDir(Path.of(System.getProperty("user.home"), "Downloads", "Scrcpy Vwr", "Bug reports"))
 
+    /** Where recorded traces are saved. */
+    @Singleton
+    fun tracesDir(): TracesDir =
+        TracesDir(Path.of(System.getProperty("user.home"), "Downloads", "Scrcpy Vwr", "Traces"))
+
+    @Singleton
+    fun traceLibrary(
+        dir: TracesDir,
+        reportsDir: BugReportSaveDir,
+        cacheDir: BugReportCacheDir,
+        windows: BugReportWindows,
+        settings: AppSettings,
+        scope: AppScope,
+    ): TraceLibrary = TraceLibrary(dir, reportsDir, cacheDir, windows.recent, settings, scope)
+
     /** Where opened reports keep their extracted main text. */
     @Singleton
     fun bugReportCacheDir(dataDir: DataDir): BugReportCacheDir = BugReportCacheDir(dataDir.path.resolve("bugreports-cache"))
@@ -184,6 +203,14 @@ class StorageModule {
         },
         dir = dataDir.path.resolve("tools").resolve("trace_processor"),
     )
+
+    /** Loaded traces, shared by the Traces panel and trace windows: one processor per trace. */
+    @Singleton
+    fun traceSessions(tool: TraceTool, scope: AppScope): TraceSessions = TraceSessions(tool, scope)
+
+    /** The open trace windows (hosted in `Main.kt`); each holds its own handle on [TraceSessions]. */
+    @Singleton
+    fun traceWindows(sessions: TraceSessions): TraceWindows = TraceWindows(sessions)
 
     /** [Telemetry.Noop] in a build without a key: no files under `telemetry/` and no HTTP client. `main()` starts it. */
     @Singleton
