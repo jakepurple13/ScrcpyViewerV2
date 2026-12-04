@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.Os
 import com.programmersbox.scrcpyviewer.options.OptionValues
+import com.programmersbox.scrcpyviewer.presets.BuiltInPresets
 import com.programmersbox.scrcpyviewer.presets.Preset
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
 import com.programmersbox.scrcpyviewer.ui.common.ListDetailPanes
@@ -144,6 +145,16 @@ class PresetsNarrowTest {
     fun `a 1000 dp window shows two panes`() = scene(1000, pushed = false, windowWidth = 1000) {
         assertTrue(text("Low bandwidth").isNotEmpty(), "the list shows")
         assertTrue(text("Apply").isNotEmpty(), "the detail shows beside it")
+    }
+
+    @Test
+    fun builtInPresetHasNoDelete() = scene(1100) {
+        state = state.copy(presets = listOf(BuiltInPresets.remoteLowData) + state.presets, selected = BuiltInPresets.remoteLowData)
+        frames(10)
+        assertTrue(text("Built-in").isNotEmpty(), "the built-in label")
+        assertTrue(text("Delete").isEmpty(), "no Delete")
+        assertTrue(text("Edit").isEmpty(), "no Edit")
+        assertTrue(text("Duplicate").isNotEmpty(), "Duplicate makes an editable copy")
     }
 
     @Test

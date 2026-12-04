@@ -19,7 +19,14 @@ private data class StoreFile(val presets: List<Preset> = emptyList(), val defaul
  * [telemetry] gets `preset_saved` (the number of presets, never a name) from [upsert].
  */
 @Suppress("unused")
-class PresetStore(file: Path, scope: CoroutineScope, private val telemetry: Telemetry = Telemetry.Noop) {
+class PresetStore(
+    file: Path,
+    scope: CoroutineScope,
+    private val telemetry: Telemetry = Telemetry.Noop,
+    /** Listed before the file's presets and never written ([BuiltInPresets.all] in the app). */
+    private val builtIns: List<Preset> = emptyList(),
+) {
+    private val builtInIds = builtIns.mapTo(HashSet()) { it.id }
     private val file = JsonFile(file, StoreFile.serializer()) { StoreFile() }
     private val lock = Any()
 
@@ -34,11 +41,12 @@ class PresetStore(file: Path, scope: CoroutineScope, private val telemetry: Tele
 
     init {
         val loaded = this.file.load()
-        _presets = MutableStateFlow(loaded.presets)
+        _presets = MutableStateFlow(builtIns + loaded.presets.filterNot { it.id in builtInIds })
         _default = MutableStateFlow(loaded.defaultPresetId?.takeIf { id -> loaded.presets.any { it.id == id } })
     }
 
     fun upsert(p: Preset) {
+        if (p.id in builtInIds) return
         val total = synchronized(lock) {
             _presets.value = _presets.value.with(p)
             save()
@@ -49,13 +57,13 @@ class PresetStore(file: Path, scope: CoroutineScope, private val telemetry: Tele
 
     /** [upsert] for each of [presets], in one write and without `preset_saved` (an import sends its own event). */
     fun upsertAll(presets: List<Preset>) = mutate {
-        _presets.value = presets.fold(_presets.value) { list, p -> list.with(p) }
+        _presets.value = presets.filterNot { it.id in builtInIds }.fold(_presets.value) { list, p -> list.with(p) }
     }
 
     private fun List<Preset>.with(p: Preset): List<Preset> =
         if (any { it.id == p.id }) map { if (it.id == p.id) p else it } else this + p
 
-    fun delete(id: String) = mutate {
+    fun delete(id: String) = if (id in builtInIds) Unit else mutate {
         _presets.value = _presets.value.filterNot { it.id == id }
         if (_default.value == id) _default.value = null
     }
@@ -63,7 +71,7 @@ class PresetStore(file: Path, scope: CoroutineScope, private val telemetry: Tele
     fun duplicate(id: String): Preset {
         synchronized(lock) {
             val src = _presets.value.first { it.id == id }
-            val copy = src.copy(id = UUID.randomUUID().toString(), name = uniqueName(src.name))
+            val copy = src.copy(id = UUID.randomUUID().toString(), name = uniqueName(src.name), builtIn = false)
             _presets.value += copy
             save()
             return copy
@@ -88,5 +96,5 @@ class PresetStore(file: Path, scope: CoroutineScope, private val telemetry: Tele
 
     private fun mutate(block: () -> Unit) = synchronized(lock) { block(); save() }
 
-    private fun save() = file.save(StoreFile(_presets.value, _default.value))
+    private fun save() = file.save(StoreFile(_presets.value.filterNot { it.id in builtInIds }, _default.value))
 }

@@ -1,5 +1,8 @@
 package com.programmersbox.scrcpyviewer.ui.devices
 
+import androidx.compose.material.icons.filled.PublicOff
+import androidx.compose.material.icons.filled.Public
+import com.programmersbox.scrcpyviewer.adb.isWifi
 import com.programmersbox.scrcpyviewer.ui.mirror.mirrorOrigin
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.animateBounds
@@ -220,6 +223,10 @@ internal fun DevicesScreen(
         onPairWifi = { pairing = true },
         onConnectWifi = viewModel::connectOverWifi,
         onDisconnect = viewModel::disconnect,
+        remoteLinks = viewModel.remoteLinks.collectAsStateWithLifecycle().value,
+        onSetUpRemote = viewModel::setUpRemote,
+        onTurnOffRemote = viewModel::turnOffRemote,
+        linkPreset = viewModel::linkPreset,
         onMirrorOver = viewModel::openDevice,
         canMirror = viewModel::canMirror,
         onRestartAdb = viewModel::requestRestartAdb,
@@ -319,8 +326,17 @@ internal fun DevicesContent(
     reportJobs: Map<String, BugReportJob> = emptyMap(),
     /** Take bug report on a serial; null shows no button. */
     onTakeBugReport: ((String) -> Unit)? = null,
+    /** Phones linked for remote access, by hardware serial: true while it is on for them. */
+    remoteLinks: Map<String, Boolean> = emptyMap(),
+    onSetUpRemote: (String) -> Unit = {},
+    onTurnOffRemote: (LinkedDevice) -> Unit = {},
+    /** A link's preset label, by serial: menus name a remote link's (its options are its own). */
+    linkPreset: (String) -> String? = { null },
 ) {
-    val rowActions = RowActions(onOpen = onOpen, onConnectWifi = onConnectWifi, onDisconnect = onDisconnect, canMirror = canMirror)
+    val rowActions = RowActions(
+        onOpen = onOpen, onConnectWifi = onConnectWifi, onDisconnect = onDisconnect, canMirror = canMirror,
+        remoteLinks = remoteLinks, onSetUpRemote = onSetUpRemote, onTurnOffRemote = onTurnOffRemote, linkPreset = linkPreset,
+    )
     // The detail pane's view switch has a motion of its own; an emulator's title change follows this one.
     val titleMotion = motion
     Column(modifier.fillMaxSize()) {
@@ -389,6 +405,7 @@ internal fun DevicesContent(
                                             shown, onSave, onSaveAsNew, onMirror, onPreset, presetMenuOpen, onConnectWifi, motion,
                                             reportJob = shown.selectedSerial?.let(reportJobs::get), onTakeBugReport = onTakeBugReport,
                                             onMirrorOver = onMirrorOver, onDisconnect = onDisconnect, arrowMotion = titleMotion, canMirror = canMirror,
+                                            linkPreset = linkPreset,
                                         )
                                     }
                                 }
@@ -404,6 +421,7 @@ internal fun DevicesContent(
                                     onMirrorOver = onMirrorOver,
                                     onDisconnect = onDisconnect,
                                     canMirror = canMirror,
+                                    linkPreset = linkPreset,
                                 )
                             }
                         }
@@ -440,6 +458,10 @@ internal class RowActions(
     val onConnectWifi: (String) -> Unit,
     val onDisconnect: (String) -> Unit,
     val canMirror: (String) -> Boolean,
+    val remoteLinks: Map<String, Boolean> = emptyMap(),
+    val onSetUpRemote: (String) -> Unit = {},
+    val onTurnOffRemote: (LinkedDevice) -> Unit = {},
+    val linkPreset: (String) -> String? = { null },
 )
 
 @Composable
@@ -569,50 +591,55 @@ internal fun connectedRows(devices: List<Device>, hidden: Set<String>): List<Dev
     if (hidden.isEmpty()) devices else devices.filter { it.serial !in hidden }
 
 /**
- * The right-click menu's items. A phone on USB and Wi-Fi: Mirror over USB, Mirror over Wi-Fi (its address under it)
- * and Disconnect Wi-Fi, with "double-click" on the primary link's item. One link: Mirror, plus Connect over Wi-Fi (USB)
- * or Disconnect (Wi-Fi); an emulator gets no Wi-Fi item. Internal for screenshots.
+ * The right-click menu's items. A phone on two links or more: Mirror over each link (USB, Wi-Fi with its address,
+ * Remote with its path and preset), "double-click" on the primary link's, then Disconnect Wi-Fi or Connect over Wi-Fi
+ * while it has a cable. One link: Mirror, plus Connect over Wi-Fi (USB) or Disconnect (Wi-Fi); an emulator gets no
+ * Wi-Fi item, nor does a phone reached only remotely. Then Set up remote access (a phone on its cable that isn't
+ * linked) or Turn off remote access (one where it is on). Internal for screenshots.
  */
 @Composable
 internal fun DeviceMenu(link: LinkedDevice, state: DevicesUiState, actions: RowActions, onDismiss: () -> Unit) {
     val usb = link.usb
     val wifi = link.wifi
-    if (usb != null && wifi != null) {
-        val doubleClick = @Composable {
-            Text("double-click", style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace)
+    val doubleClick = @Composable {
+        Text("double-click", style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace)
+    }
+    if (link.multi) {
+        link.links.forEach { device ->
+            DropdownMenuItem(
+                text = {
+                    Column {
+                        Text("Mirror over ${linkName(device)}")
+                        linkDetail(device, actions.linkPreset(device.serial))?.let { detail ->
+                            Text(
+                                detail,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = if (device.isWifi) FontFamily.Monospace else null,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                },
+                onClick = { onDismiss(); actions.onOpen(device.serial) },
+                enabled = actions.canMirror(device.serial),
+                leadingIcon = { Icon(linkIcon(device), contentDescription = null, Modifier.size(18.dp)) },
+                trailingIcon = if (link.primary == device) doubleClick else null,
+            )
         }
-        DropdownMenuItem(
-            text = { Text("Mirror over USB") },
-            onClick = { onDismiss(); actions.onOpen(usb.serial) },
-            enabled = actions.canMirror(usb.serial),
-            leadingIcon = { Icon(Icons.Filled.Usb, contentDescription = null, Modifier.size(18.dp)) },
-            trailingIcon = if (link.primary == usb) doubleClick else null,
-        )
-        DropdownMenuItem(
-            text = {
-                Column {
-                    Text("Mirror over Wi-Fi")
-                    Text(
-                        wifi.serial,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            },
-            onClick = { onDismiss(); actions.onOpen(wifi.serial) },
-            enabled = actions.canMirror(wifi.serial),
-            leadingIcon = { Icon(Icons.Filled.Wifi, contentDescription = null, Modifier.size(18.dp)) },
-            trailingIcon = if (link.primary == wifi) doubleClick else null,
-        )
-        HorizontalDivider()
-        DropdownMenuItem(
-            text = { Text("Disconnect Wi-Fi") },
-            onClick = { onDismiss(); actions.onDisconnect(wifi.serial) },
-            leadingIcon = { Icon(Icons.Filled.LinkOff, contentDescription = null, Modifier.size(18.dp)) },
-        )
+        if (wifi != null) {
+            HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text("Disconnect Wi-Fi") },
+                onClick = { onDismiss(); actions.onDisconnect(wifi.serial) },
+                leadingIcon = { Icon(Icons.Filled.LinkOff, contentDescription = null, Modifier.size(18.dp)) },
+            )
+        } else if (usb != null) {
+            HorizontalDivider()
+            ConnectWifiItem(usb, state, actions, onDismiss)
+        }
+        RemoteItems(link, actions, onDismiss)
         return
     }
     val device = link.primary
@@ -621,32 +648,77 @@ internal fun DeviceMenu(link: LinkedDevice, state: DevicesUiState, actions: RowA
         onClick = { onDismiss(); actions.onOpen(device.serial) },
         enabled = actions.canMirror(device.serial),
         leadingIcon = { Icon(Icons.Filled.PlayArrow, contentDescription = null, Modifier.size(18.dp)) },
-        trailingIcon = { Text("double-click", style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace) },
+        trailingIcon = doubleClick,
     )
-    if (device.isTcp) {
+    if (device.isWifi) {
         DropdownMenuItem(
             text = { Text("Disconnect") },
             onClick = { onDismiss(); actions.onDisconnect(device.serial) },
             leadingIcon = { Icon(Icons.Filled.LinkOff, contentDescription = null, Modifier.size(18.dp)) },
         )
-    } else if (!isEmulatorSerial(device.serial)) {
+    } else if (!device.isTcp && !isEmulatorSerial(device.serial)) {
         // An emulator is reached over its own adb port: it has no Wi-Fi to switch to.
-        val switching = device.serial in state.switching
-        val onWifi = isOnWifi(device, state.devices)
-        DropdownMenuItem(
-            text = {
-                Text(
-                    when {
-                        switching -> "Connecting over Wi-Fi…"
-                        onWifi -> "Connected over Wi-Fi"
-                        else -> "Connect over Wi-Fi"
-                    },
-                )
-            },
-            onClick = { onDismiss(); actions.onConnectWifi(device.serial) },
-            enabled = !switching && !onWifi && device.state == DeviceState.Device,
-            leadingIcon = { Icon(Icons.Filled.Wifi, contentDescription = null, Modifier.size(18.dp)) },
-        )
+        ConnectWifiItem(device, state, actions, onDismiss)
+    }
+    RemoteItems(link, actions, onDismiss)
+}
+
+@Composable
+private fun ConnectWifiItem(device: Device, state: DevicesUiState, actions: RowActions, onDismiss: () -> Unit) {
+    val switching = device.serial in state.switching
+    val onWifi = isOnWifi(device, state.devices)
+    DropdownMenuItem(
+        text = {
+            Text(
+                when {
+                    switching -> "Connecting over Wi-Fi…"
+                    onWifi -> "Connected over Wi-Fi"
+                    else -> "Connect over Wi-Fi"
+                },
+            )
+        },
+        onClick = { onDismiss(); actions.onConnectWifi(device.serial) },
+        enabled = !switching && !onWifi && device.state == DeviceState.Device,
+        leadingIcon = { Icon(Icons.Filled.Wifi, contentDescription = null, Modifier.size(18.dp)) },
+    )
+}
+
+/**
+ * Set up remote access on a phone on its cable that isn't linked; Turn on remote access on one where it was turned off
+ * (on its cable); Turn off remote access where it is on.
+ */
+@Composable
+private fun RemoteItems(link: LinkedDevice, actions: RowActions, onDismiss: () -> Unit) {
+    val usb = link.usb
+    if (usb != null && isEmulatorSerial(usb.serial)) return
+    when (actions.remoteLinks[link.hardwareSerial]) {
+        null -> if (usb != null) {
+            HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text("Set up remote access") },
+                onClick = { onDismiss(); actions.onSetUpRemote(usb.serial) },
+                enabled = usb.state == DeviceState.Device,
+                leadingIcon = { Icon(Icons.Filled.Public, contentDescription = null, Modifier.size(18.dp)) },
+            )
+        }
+        true -> {
+            HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text("Turn off remote access") },
+                onClick = { onDismiss(); actions.onTurnOffRemote(link) },
+                leadingIcon = { Icon(Icons.Filled.PublicOff, contentDescription = null, Modifier.size(18.dp)) },
+            )
+        }
+        // Turned off: on its cable it turns back on over the same link (no new link).
+        false -> if (usb != null) {
+            HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text("Turn on remote access") },
+                onClick = { onDismiss(); actions.onSetUpRemote(usb.serial) },
+                enabled = usb.state == DeviceState.Device,
+                leadingIcon = { Icon(Icons.Filled.Public, contentDescription = null, Modifier.size(18.dp)) },
+            )
+        }
     }
 }
 
@@ -1023,6 +1095,7 @@ private fun Footer(
     arrowMotion: Boolean = true,
     /** Whether a serial can mirror now: the arrow menu disables a link that cannot. */
     canMirror: (String) -> Boolean = { true },
+    linkPreset: (String) -> String? = { null },
 ) {
     var naming by rememberSaveable { mutableStateOf(false) }
     var presetOpen by remember { mutableStateOf(presetMenuOpen) }
@@ -1040,7 +1113,7 @@ private fun Footer(
                     PresetChip(state, onOpen = { presetOpen = true }, Modifier.sharedPartOutsideProbe(motion, SharedPart.Preset))
                 },
             )
-            if (modified && state.hasBasePreset) {
+            if (modified && state.hasBasePreset && !state.baseIsBuiltIn) {
                 add(BarItem("save", priority = 2, menuLabel = "Save", onMenuClick = onSave) {
                     TextButton(onSave, Modifier.advancedContentMotionOutsideProbe(motion)) { Text("Save") }
                 })
@@ -1053,7 +1126,7 @@ private fun Footer(
             add(BarSpacer)
             // An emulator has no Wi-Fi to switch to: no button.
             state.devices.firstOrNull { it.serial == state.selectedSerial && !isEmulatorSerial(it.serial) }?.let { device ->
-                val wifi = wifiButtonState(device, state)
+                val wifi = wifiButtonState(device, state) ?: return@let
                 val connect = { wifi.disconnect?.let(onDisconnect) ?: onConnectWifi(device.serial) }
                 add(BarItem("wifi", priority = 1, menuLabel = wifi.label, onMenuClick = connect.takeIf { wifi.enabled }) {
                     OutlinedButton(
@@ -1071,7 +1144,7 @@ private fun Footer(
                 val probe = LocalBarProbe.current
                 // Split on USB and Wi-Fi; its menu is outside the bar (below), so the measuring copy opens nothing.
                 MirrorSplitButton(
-                    both = link?.both == true,
+                    both = link?.multi == true,
                     enabled = state.canMirror,
                     onMirror = onMirror,
                     onArrow = { if (!probe) linkMenu = true },
@@ -1103,7 +1176,7 @@ private fun Footer(
             // Mirror's link menu, also outside the bar; it opens under the bar's end, where Mirror sits.
             if (link != null) {
                 Box(Modifier.align(Alignment.BottomEnd)) {
-                    MirrorLinkMenu(link, linkMenu, onDismiss = { linkMenu = false }, onMirrorOver = onMirrorOver, canMirror = canMirror)
+                    MirrorLinkMenu(link, linkMenu, onDismiss = { linkMenu = false }, onMirrorOver = onMirrorOver, canMirror = canMirror, linkPreset = linkPreset)
                 }
             }
         }

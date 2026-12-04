@@ -63,7 +63,7 @@ class DevicesViewModelTest {
     private fun vm(options: DeviceOptionsStore = this.options, wireless: WirelessAdb = this.wireless) =
         DevicesViewModel(
             DeviceSelection(devices, connected, scope), options, presets, MirrorRequests(mirrorRequests), wireless,
-            OpenMirrors { openMirrors }, settings, telemetry, scope,
+            OpenMirrors { openMirrors }, settings, telemetry, com.programmersbox.scrcpyviewer.remote.RemoteDevices.None, scope,
         )
 
     private val pixel = device("R1", info = DeviceInfo("Pixel 8 Pro", "15", 35, "R1"))

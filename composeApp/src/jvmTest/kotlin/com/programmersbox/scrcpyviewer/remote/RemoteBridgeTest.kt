@@ -1,0 +1,189 @@
+package com.programmersbox.scrcpyviewer.remote
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import java.io.IOException
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.random.Random
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+
+class RemoteBridgeTest {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val transport = InMemoryTransport()
+    private val closeables = mutableListOf<AutoCloseable>()
+
+    @AfterTest
+    fun tearDown() {
+        closeables.forEach { runCatching { it.close() } }
+        scope.cancel()
+    }
+
+    private fun freePort(): Int = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
+
+    /** A device that answers Hello, then runs [after] on its control channel, and echoes every stream. */
+    private inner class FakeDevice(
+        val sendHello: Boolean = true,
+        val after: suspend (RemoteLink, ControlChannel) -> Unit = { _, _ -> },
+    ) {
+        val identity = SecretIdentity.generate()
+        val id = transport.peerIdOf(identity)
+        val dials = AtomicInteger()
+        val received = Channel<RemoteControl>(Channel.UNLIMITED)
+        val links = Channel<RemoteLink>(Channel.UNLIMITED)
+
+        suspend fun start(): FakeDevice {
+            val ep = transport.bind(identity, RelayConfig.Public, ALPN_REMOTE).also { closeables += it }
+            scope.launch {
+                ep.incoming().collect { link ->
+                    dials.incrementAndGet()
+                    links.trySend(link)
+                    launch {
+                        val control = link.acceptControl(this, pingEvery = 1.seconds) ?: return@launch
+                        if (sendHello) control.send(RemoteControl.Hello(REMOTE_PROTOCOL_VERSION, DeviceKind.Phone, Edition.Phone, "Pixel"))
+                        launch { control.messages.collect { received.send(it) } }
+                        launch {
+                            while (true) {
+                                val s = link.acceptStream() ?: break
+                                launch(Dispatchers.IO) {
+                                    runCatching { s.input.copyTo(s.output); s.output.close() }
+                                }
+                            }
+                        }
+                        after(link, control)
+                    }
+                }
+            }
+            return this
+        }
+
+        fun record(port: Int = freePort(), enabled: Boolean = true) = RemoteDeviceRecord(
+            id, "Pixel", "SER-${id.short()}", DeviceKind.Phone, Edition.Phone, port, enabled, linkedAt = 0,
+        )
+    }
+
+    private fun bridge(backoff: List<kotlin.time.Duration> = listOf(1.seconds, 2.seconds)) = RemoteBridge(
+        transport, SecretIdentity.generate(), scope, backoff = backoff, helloTimeout = 2.seconds, pingEvery = 1.seconds,
+    ).also { b -> closeables += AutoCloseable { b.close() } }
+
+    private suspend fun RemoteBridge.awaitStatus(id: PeerId, test: (BridgeStatus?) -> Boolean): BridgeStatus? =
+        withTimeout(10.seconds) { status.first { test(it[id]) } }[id]
+
+    @Test
+    fun pipesBytesBothWays(): Unit = runBlocking {
+        val device = FakeDevice().start()
+        val record = device.record()
+        val b = bridge()
+        b.follow(MutableStateFlow(listOf(record)))
+        b.awaitStatus(device.id) { it is BridgeStatus.Up }
+        val payload = Random.nextBytes(64 * 1024)
+        val echoed = withContext(Dispatchers.IO) {
+            Socket("127.0.0.1", record.port).use { s ->
+                val writer = launch(Dispatchers.IO) { s.getOutputStream().write(payload); s.shutdownOutput() }
+                val back = s.getInputStream().readAllBytes()
+                writer.join()
+                back
+            }
+        }
+        assertContentEquals(payload, echoed)
+    }
+
+    @Test
+    fun statusGoesUpAfterHello(): Unit = runBlocking {
+        val silent = FakeDevice(sendHello = false).start()
+        val talking = FakeDevice().start()
+        val b = bridge()
+        b.follow(MutableStateFlow(listOf(silent.record(), talking.record())))
+        val up = assertIs<BridgeStatus.Up>(b.awaitStatus(talking.id) { it is BridgeStatus.Up })
+        assertEquals(LinkPath.Direct, up.path)
+        val down = assertIs<BridgeStatus.Down>(b.awaitStatus(silent.id) { it is BridgeStatus.Down })
+        assertTrue("answer" in down.reason, down.reason)
+    }
+
+    @Test
+    fun linkDropClosesSocketsAndBacksOff(): Unit = runBlocking {
+        val device = FakeDevice().start()
+        val record = device.record()
+        val b = bridge(backoff = listOf(1.seconds, 2.seconds))
+        b.follow(MutableStateFlow(listOf(record)))
+        b.awaitStatus(device.id) { it is BridgeStatus.Up }
+        val link = device.links.receive()
+        val socket = withContext(Dispatchers.IO) { Socket("127.0.0.1", record.port) }.also { closeables += it }
+        socket.getOutputStream().write(1)
+        delay(200)
+        val dialsBefore = device.dials.get()
+        link.close("phone went away")
+        val ended = withContext(Dispatchers.IO) {
+            socket.soTimeout = 3_000
+            // The echo of the byte written above may come first; then the end.
+            runCatching { socket.getInputStream().readAllBytes() }.fold({ true }, { it is IOException && it !is java.net.SocketTimeoutException })
+        }
+        assertTrue(ended, "the local socket ends with the link")
+        b.awaitStatus(device.id) { it is BridgeStatus.Down || it is BridgeStatus.Connecting }
+        delay(1_500)
+        assertTrue(device.dials.get() - dialsBefore <= 1, "one redial in the first 1.5 s, got ${device.dials.get() - dialsBefore}")
+        b.awaitStatus(device.id) { it is BridgeStatus.Up }
+    }
+
+    @Test
+    fun busyIsReported(): Unit = runBlocking {
+        val device = FakeDevice(after = { _, c -> c.send(RemoteControl.Busy("Studio MacBook")) }).start()
+        val b = bridge()
+        b.follow(MutableStateFlow(listOf(device.record())))
+        assertEquals(BridgeStatus.Busy("Studio MacBook"), b.awaitStatus(device.id) { it is BridgeStatus.Busy })
+    }
+
+    @Test
+    fun portInUseIsDownNotFatal(): Unit = runBlocking {
+        val taken = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).also { closeables += it }
+        val a = FakeDevice().start()
+        val other = FakeDevice().start()
+        val b = bridge()
+        b.follow(MutableStateFlow(listOf(a.record(port = taken.localPort), other.record())))
+        val down = assertIs<BridgeStatus.Down>(b.awaitStatus(a.id) { it is BridgeStatus.Down })
+        assertTrue("in use" in down.reason, down.reason)
+        b.awaitStatus(other.id) { it is BridgeStatus.Up }
+    }
+
+    @Test
+    fun disabledRecordStopsWorker(): Unit = runBlocking {
+        val device = FakeDevice().start()
+        val record = device.record()
+        val list = MutableStateFlow(listOf(record))
+        val b = bridge()
+        b.follow(list)
+        b.awaitStatus(device.id) { it is BridgeStatus.Up }
+        list.value = listOf(record.copy(enabled = false))
+        b.awaitStatus(device.id) { it == BridgeStatus.Off }
+        withTimeout(5.seconds) { while (!localPortFree(record.port)) delay(50) }
+    }
+
+    @Test
+    fun sendDisableReachesDevice(): Unit = runBlocking {
+        val device = FakeDevice().start()
+        val b = bridge()
+        b.follow(MutableStateFlow(listOf(device.record())))
+        b.awaitStatus(device.id) { it is BridgeStatus.Up }
+        assertTrue(b.sendDisable(device.id))
+        assertEquals(RemoteControl.Disable, withTimeout(5.seconds) { device.received.receive() })
+    }
+}

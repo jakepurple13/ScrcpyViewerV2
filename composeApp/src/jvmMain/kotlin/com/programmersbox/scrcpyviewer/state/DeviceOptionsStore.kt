@@ -1,5 +1,7 @@
 package com.programmersbox.scrcpyviewer.state
 
+import com.programmersbox.scrcpyviewer.adb.REMOTE_OPTIONS_PREFIX
+import com.programmersbox.scrcpyviewer.presets.BuiltInPresets
 import com.programmersbox.scrcpyviewer.options.OptionValues
 import com.programmersbox.scrcpyviewer.presets.OptionValuesSerializer
 import com.programmersbox.scrcpyviewer.presets.Preset
@@ -78,7 +80,9 @@ class DeviceOptionsStore(file: Path, private val presets: PresetStore, scope: Co
     private fun basePreset(ws: WorkingSet): Preset? = ws.basePresetId?.let { id -> presets.presets.value.firstOrNull { it.id == id } }
 
     private fun flowFor(serial: String): MutableStateFlow<WorkingSet> = sets.getOrPut(serial) {
-        val default = presets.defaultPresetId.value?.let { id -> presets.presets.value.firstOrNull { it.id == id } }
+        // A remote link starts from the low-data preset, whatever the global default is (spec 5.7).
+        val default = if (serial.startsWith(REMOTE_OPTIONS_PREFIX)) BuiltInPresets.remoteLowData
+        else presets.defaultPresetId.value?.let { id -> presets.presets.value.firstOrNull { it.id == id } }
         MutableStateFlow(WorkingSet(default?.options ?: OptionValues(emptyMap()), default?.id)).also {
             persistWith(serial, it)
         }

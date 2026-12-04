@@ -524,7 +524,7 @@ fun MirrorWindow(
         model = model,
         details = listOfNotNull(
             device?.info?.androidVersion?.let { "Android $it" },
-            device?.let { if (it.isTcp) "Wi-Fi" else "USB" },
+            device?.let { if (it.remote != null) "Remote" else if (it.isTcp) "Wi-Fi" else "USB" },
         ).joinToString(" · "),
         status = status,
         error = error,

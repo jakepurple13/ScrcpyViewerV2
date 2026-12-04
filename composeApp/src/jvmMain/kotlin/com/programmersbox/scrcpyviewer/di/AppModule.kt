@@ -1,5 +1,17 @@
 package com.programmersbox.scrcpyviewer.di
 
+import com.programmersbox.scrcpyviewer.ui.mirror.network.localComputerName
+import com.programmersbox.scrcpyviewer.remote.RemoteAccess
+import com.programmersbox.scrcpyviewer.remote.RemoteDevices
+import com.programmersbox.scrcpyviewer.remote.RemoteSetupClient
+import com.programmersbox.scrcpyviewer.remote.IrohTransport
+import com.programmersbox.scrcpyviewer.remote.RemoteBridge
+import com.programmersbox.scrcpyviewer.remote.RemoteConnector
+import com.programmersbox.scrcpyviewer.remote.RemoteDirectory
+import com.programmersbox.scrcpyviewer.remote.RemoteTransport
+import com.programmersbox.scrcpyviewer.remote.DesktopIdentityStore
+import com.programmersbox.scrcpyviewer.remote.RemoteDeviceStore
+import com.programmersbox.scrcpyviewer.presets.BuiltInPresets
 import com.programmersbox.scrcpyviewer.APP_VERSION
 import com.programmersbox.scrcpyviewer.AppDataDir
 import com.programmersbox.scrcpyviewer.Os
@@ -109,7 +121,7 @@ fun interface AdbClientFactory {
 class AppScope : CoroutineScope by CoroutineScope(SupervisorJob() + Dispatchers.Default + CrashCapture.coroutineExceptionHandler)
 
 /** Discovery root: the modules below, plus the `@KoinViewModel`s and `@Singleton`s under `ui`. */
-@Module(includes = [StorageModule::class, AdbModule::class, MirrorModule::class, UpdateModule::class, AgentModule::class])
+@Module(includes = [StorageModule::class, AdbModule::class, MirrorModule::class, UpdateModule::class, AgentModule::class, RemoteModule::class])
 @Configuration
 @ComponentScan("com.programmersbox.scrcpyviewer.ui")
 class AppModule
@@ -129,7 +141,14 @@ class StorageModule {
 
     @Singleton
     fun presetStore(dataDir: DataDir, scope: AppScope, telemetry: Telemetry): PresetStore =
-        PresetStore(dataDir.path.resolve("presets.json"), scope, telemetry)
+        PresetStore(dataDir.path.resolve("presets.json"), scope, telemetry, BuiltInPresets.all)
+
+    @Singleton
+    fun remoteDeviceStore(dataDir: DataDir): RemoteDeviceStore = RemoteDeviceStore(dataDir.path.resolve("remote-devices.json"))
+
+    @Singleton
+    fun desktopIdentityStore(dataDir: DataDir): DesktopIdentityStore =
+        DesktopIdentityStore(dataDir.path.resolve("remote-identity.json"))
 
     @Singleton
     fun actionStore(dataDir: DataDir): ActionStore = ActionStore(dataDir.path.resolve("actions.json"))
@@ -200,8 +219,8 @@ class AdbModule {
     }
 
     @Singleton
-    fun deviceTracker(client: AdbClient, scope: AppScope, telemetry: Telemetry): DeviceTracker =
-        DeviceTracker(client, scope, telemetry = telemetry)
+    fun deviceTracker(client: AdbClient, scope: AppScope, telemetry: Telemetry, remotes: RemoteDirectory): DeviceTracker =
+        DeviceTracker(client, scope, telemetry = telemetry, remotes = remotes.infos)
 
     /** The device selected on the Devices screen; Presets applies to it. Never an emulator still booting. */
     @Singleton(binds = [SelectedDevice::class])
@@ -475,4 +494,34 @@ fun startAppKoin(
     val mirrors = koin.get<MirrorController>()
     koin.get<AppScope>().launch { koin.get<MirrorRequests>().collect { mirrors.open(it) } }
     return koin
+}
+
+/**
+ * Remote access (spec 5.1): the bridge keeps a link and a local port per linked device, the directory tells the
+ * device list about them, and the connector keeps adb connected. Nothing binds iroh until a linked device exists.
+ */
+@Module
+class RemoteModule {
+    @Singleton
+    fun remoteTransport(): RemoteTransport = IrohTransport()
+
+    @Singleton(createdAtStart = true)
+    fun remoteBridge(transport: RemoteTransport, identity: DesktopIdentityStore, store: RemoteDeviceStore, scope: AppScope): RemoteBridge =
+        RemoteBridge(transport, identity.loadOrCreate(), scope).also { it.follow(store.devices) }
+
+    @Singleton
+    fun remoteDirectory(store: RemoteDeviceStore, bridge: RemoteBridge, scope: AppScope): RemoteDirectory =
+        RemoteDirectory(store, bridge.status, scope)
+
+    @Singleton
+    fun remoteSetupClient(client: AdbClient, store: RemoteDeviceStore, transport: RemoteTransport, identity: DesktopIdentityStore): RemoteSetupClient =
+        RemoteSetupClient(client, store, transport.peerIdOf(identity.loadOrCreate()), computerName = ::localComputerName)
+
+    @Singleton(binds = [RemoteDevices::class])
+    fun remoteAccess(client: AdbClient, store: RemoteDeviceStore, setup: RemoteSetupClient, bridge: RemoteBridge, tracker: DeviceTracker, scope: AppScope): RemoteAccess =
+        RemoteAccess(client, store, setup, bridge, tracker.devices, scope)
+
+    @Singleton(createdAtStart = true)
+    fun remoteConnector(wireless: WirelessAdb, bridge: RemoteBridge, store: RemoteDeviceStore, tracker: DeviceTracker, scope: AppScope): RemoteConnector =
+        RemoteConnector(wireless, bridge.status, store.devices, tracker.devices, scope)
 }

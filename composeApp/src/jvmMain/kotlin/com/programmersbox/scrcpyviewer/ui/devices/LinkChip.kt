@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Icon
@@ -39,40 +40,74 @@ import com.programmersbox.scrcpyviewer.ui.theme.styledCorner
 private const val LINK_FADE_MILLIS = 150
 
 /**
- * The connection chip after a phone's name. One link (or switching to Wi-Fi): today's [StatusChip]. Both links: a USB
- * icon badge and a Wi-Fi badge that carries the IP address. The Wi-Fi badge grows in and out on the layout spring and
- * the USB chip narrows to its icon; without [motion] both land at once.
+ * The connection chip after a phone's name. One link (or switching to Wi-Fi): today's [StatusChip]. Two links or more:
+ * a badge per link in USB, Wi-Fi, Remote order: a USB icon badge, a Wi-Fi badge that carries the IP address, and a
+ * Remote badge. A badge grows in and out on the layout spring as its link comes and goes, and the USB chip narrows to
+ * its icon; without [motion] they land at once.
  */
 @Composable
 internal fun LinkChip(link: LinkedDevice, switching: Boolean, motion: Boolean, modifier: Modifier = Modifier) {
-    val both = link.both && !switching
+    val multi = link.multi && !switching
     // The Wi-Fi badge keeps its last address while it leaves (the link is already gone then).
     val label = link.wifi?.let(::wifiLabel)
     val shown = remember { arrayOf("") }
     if (label != null) shown[0] = label
     val fadeIn = if (motion) fadeIn(tween(LINK_FADE_MILLIS)) else fadeIn(snap())
     val fadeOut = if (motion) fadeOut(tween(LINK_FADE_MILLIS)) else fadeOut(snap())
+    val enter = expandHorizontally(if (motion) layoutSpring() else snap(), expandFrom = Alignment.Start) + fadeIn
+    val exit = shrinkHorizontally(if (motion) collapseSpring() else snap(), shrinkTowards = Alignment.Start) + fadeOut
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
         AnimatedContent(
-            targetState = both,
+            targetState = if (multi) (if (link.usb != null) LeadChip.UsbBadge else LeadChip.None) else LeadChip.Status,
             transitionSpec = {
                 fadeIn togetherWith fadeOut using SizeTransform(clip = true) { _, _ -> if (motion) layoutSpring<IntSize>() else snap() }
             },
             contentAlignment = Alignment.CenterStart,
             label = "usb chip",
-        ) { together ->
-            if (together) UsbBadge() else StatusChip(chipStatus(link.primary, switching))
+        ) { lead ->
+            when (lead) {
+                LeadChip.Status -> StatusChip(chipStatus(link.primary, switching))
+                LeadChip.UsbBadge -> UsbBadge()
+                LeadChip.None -> Unit
+            }
         }
         val description = if (shown[0] == "Wi-Fi") "Wi-Fi" else "Wi-Fi ${shown[0]}"
         AnimatedVisibility(
-            visible = both,
-            enter = expandHorizontally(if (motion) layoutSpring() else snap(), expandFrom = Alignment.Start) + fadeIn,
-            exit = shrinkHorizontally(if (motion) collapseSpring() else snap(), shrinkTowards = Alignment.Start) + fadeOut,
+            visible = multi && link.wifi != null,
+            enter = enter,
+            exit = exit,
             modifier = Modifier.semantics { contentDescription = description },
             label = "wifi badge",
         ) {
             WifiBadge(shown[0])
         }
+        AnimatedVisibility(
+            visible = multi && link.remote != null,
+            enter = enter,
+            exit = exit,
+            modifier = Modifier.semantics { contentDescription = "Remote" },
+            label = "remote badge",
+        ) {
+            RemoteBadge()
+        }
+    }
+}
+
+/** What leads the chip: the one-link status chip, the USB icon badge, or nothing (a phone on Wi-Fi and Remote). */
+private enum class LeadChip { Status, UsbBadge, None }
+
+@Composable
+private fun RemoteBadge() {
+    Row(
+        Modifier
+            .clip(styledCorner(6.dp))
+            .background(MaterialTheme.colorScheme.tertiaryContainer)
+            .padding(horizontal = 6.dp, vertical = 1.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Icon(Icons.Filled.Public, contentDescription = null, Modifier.size(12.dp), tint = MaterialTheme.colorScheme.onTertiaryContainer)
+        Text("Remote", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onTertiaryContainer, maxLines = 1, softWrap = false)
     }
 }
 

@@ -84,7 +84,8 @@ class DeviceRowTest {
 
     @Test
     fun `a real device's menu is unchanged - Connect over Wi-Fi on USB, Disconnect on Wi-Fi`() = onEdt {
-        assertEquals(listOf("Mirror", "double-click", "Connect over Wi-Fi"), menuTexts(phone))
+        // A USB phone not linked for remote access also offers to set it up.
+        assertEquals(listOf("Mirror", "double-click", "Connect over Wi-Fi", "Set up remote access"), menuTexts(phone))
         assertEquals(listOf("Mirror", "double-click", "Disconnect"), menuTexts(wifi))
     }
 

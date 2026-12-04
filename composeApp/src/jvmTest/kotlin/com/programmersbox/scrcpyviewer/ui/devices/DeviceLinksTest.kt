@@ -4,6 +4,7 @@ import com.programmersbox.scrcpyviewer.adb.Device
 import com.programmersbox.scrcpyviewer.adb.DeviceInfo
 import com.programmersbox.scrcpyviewer.adb.DeviceState
 import com.programmersbox.scrcpyviewer.adb.optionsKey
+import com.programmersbox.scrcpyviewer.adb.remoteInfo
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -106,5 +107,58 @@ class DeviceLinksTest {
     @Test
     fun `linkOf finds the phone of either serial`() {
         assertEquals(listOf(usb.serial, wifi.serial), linkOf(wifi.serial, listOf(other, usb, wifi))?.serials)
+    }
+
+    private fun remote(reachable: Boolean = true, hw: String = "R5CX12GDWPZ", port: Int = 41000) = Device(
+        "127.0.0.1:$port", if (reachable) DeviceState.Device else DeviceState.Offline, if (reachable) "device" else "not reachable",
+        "SM_A156U1", null, 9, true, DeviceInfo("SM-A156U1", "15", 35, hw).takeIf { reachable },
+        remote = remoteInfo(hardwareSerial = hw, reachable = reachable),
+    )
+
+    @Test
+    fun remoteJoinsUsbRow() {
+        val phone = linkDevices(listOf(usb, remote())).single()
+        assertEquals(listOf(usb.serial, "127.0.0.1:41000"), phone.serials)
+        assertTrue(phone.multi)
+        assertEquals(usb, phone.primary)
+    }
+
+    @Test
+    fun remoteJoinsWifiOnlyRow() {
+        val phone = linkDevices(listOf(wifi, remote())).single()
+        assertEquals(listOf(wifi.serial, "127.0.0.1:41000"), phone.serials)
+        assertEquals(wifi, phone.primary)
+    }
+
+    @Test
+    fun remoteAloneIsOwnRow() {
+        val links = linkDevices(listOf(other, remote()))
+        assertEquals(listOf(listOf(other.serial), listOf("127.0.0.1:41000")), links.map { it.serials })
+        assertEquals("R5CX12GDWPZ", links[1].hardwareSerial)
+    }
+
+    @Test
+    fun primaryOrderUsbWifiRemote() {
+        val phone = linkDevices(listOf(remote(), wifi, usb)).single()
+        assertEquals(listOf(usb.serial, wifi.serial, "127.0.0.1:41000"), phone.serials)
+        assertEquals(usb, phone.primary)
+        assertEquals(wifi, linkDevices(listOf(remote(), wifi, usb.copy(state = DeviceState.Unauthorized))).single().primary)
+        val r = remote()
+        assertEquals(r, linkDevices(listOf(r, wifi.copy(state = DeviceState.Offline))).single().primary)
+    }
+
+    @Test
+    fun unreachableSortsLast() {
+        val down = remote(reachable = false, hw = "OTHERHW", port = 41001)
+        val links = linkDevices(listOf(down, other))
+        assertEquals(listOf(listOf(other.serial), listOf(down.serial)), links.map { it.serials })
+        assertTrue(links[1].unreachable)
+    }
+
+    @Test
+    fun downRemoteLeavesPhoneWithOtherLink() {
+        val phone = linkDevices(listOf(usb, remote(reachable = false))).single()
+        assertEquals(listOf(usb.serial), phone.serials)
+        assertFalse(phone.multi)
     }
 }

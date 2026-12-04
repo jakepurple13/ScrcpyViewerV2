@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.devices
 
+import com.programmersbox.scrcpyviewer.adb.RemoteInfo
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -261,7 +262,7 @@ internal enum class ChipTone { Connected, Pending, Problem }
 /** What a device row's connection chip says: "USB", "Connecting over Wi-Fi…" or "Wi-Fi · 192.168.1.31". */
 internal data class ChipStatus(val label: String, val wifi: Boolean, val tone: ChipTone)
 
-internal fun chipStatus(device: Device, switching: Boolean): ChipStatus {
+internal fun chipStatus(device: Device, switching: Boolean, now: Long = System.currentTimeMillis()): ChipStatus {
     val tone = when (device.state) {
         DeviceState.Device -> ChipTone.Connected
         DeviceState.Unauthorized -> ChipTone.Pending
@@ -269,8 +270,29 @@ internal fun chipStatus(device: Device, switching: Boolean): ChipStatus {
     }
     return when {
         switching -> ChipStatus("Connecting over Wi-Fi…", wifi = false, tone = ChipTone.Pending)
+        device.remote != null -> remoteChip(device.remote, tone, now)
         device.isTcp -> ChipStatus(wifiHost(device.serial)?.let { "Wi-Fi · $it" } ?: "Wi-Fi", wifi = true, tone = tone)
         else -> ChipStatus("USB", wifi = false, tone = tone)
+    }
+}
+
+/** A remote link's chip: "Remote" while it is up, else why it isn't (off, in use elsewhere, or when it was last seen). */
+private fun remoteChip(info: RemoteInfo, tone: ChipTone, now: Long): ChipStatus = when {
+    info.reachable -> ChipStatus("Remote", wifi = false, tone = tone)
+    !info.enabled -> ChipStatus("Remote access off", wifi = false, tone = ChipTone.Problem)
+    info.busyWith != null -> ChipStatus("In use by ${info.busyWith}", wifi = false, tone = ChipTone.Pending)
+    else -> ChipStatus("Not reachable · seen ${seenAgo(info.lastSeen, now)}", wifi = false, tone = ChipTone.Problem)
+}
+
+/** "never", "just now", "N min ago", "N h ago" or "N days ago". */
+internal fun seenAgo(lastSeen: Long?, now: Long): String {
+    if (lastSeen == null) return "never"
+    val minutes = ((now - lastSeen) / 60_000).coerceAtLeast(0)
+    return when {
+        minutes < 1 -> "just now"
+        minutes < 60 -> "$minutes min ago"
+        minutes < 24 * 60 -> "${minutes / 60} h ago"
+        else -> "${minutes / (24 * 60)} days ago"
     }
 }
 

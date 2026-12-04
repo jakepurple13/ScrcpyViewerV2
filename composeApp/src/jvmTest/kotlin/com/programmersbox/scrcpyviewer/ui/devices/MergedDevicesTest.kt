@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.Density
 import com.programmersbox.scrcpyviewer.adb.Device
 import com.programmersbox.scrcpyviewer.adb.DeviceInfo
 import com.programmersbox.scrcpyviewer.adb.DeviceState
+import com.programmersbox.scrcpyviewer.adb.remoteInfo
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
 import com.programmersbox.scrcpyviewer.ui.devices.info.DetailTab
 import com.programmersbox.scrcpyviewer.ui.devices.info.DeviceInfoUiState
@@ -105,12 +106,84 @@ class MergedDevicesTest {
         }
     }
 
+    private val remote = Device(
+        "127.0.0.1:41000", DeviceState.Device, "device", "SM_A156U1", null, 9, true, info,
+        remote = remoteInfo(hardwareSerial = "R5CX12GDWPZ"),
+    )
+
+    @Test
+    fun remoteBadgeSlidesInAndOut() = onEdt {
+        fun widths(motion: Boolean): List<Float> {
+            var devices by mutableStateOf(listOf(usb))
+            return scene({ devices }, motion = motion).use {
+                devices = listOf(usb, remote)
+                val grow = (1..40).map {
+                    frame()
+                    described("Remote").firstOrNull { it.positionInRoot.x < 400f }?.boundsInRoot?.width ?: 0f
+                }
+                devices = listOf(usb)
+                val shrink = (1..40).map {
+                    frame()
+                    described("Remote").firstOrNull { it.positionInRoot.x < 400f }?.boundsInRoot?.width ?: 0f
+                }
+                grow + shrink
+            }
+        }
+        val w = widths(motion = true)
+        val full = w.take(40).last()
+        assertTrue(full > 10f, "$w")
+        assertTrue(w.take(40).any { it > 0.5f && it < full - 0.5f }, "grows over several frames: $w")
+        assertTrue(w.drop(40).any { it > 0.5f && it < full - 0.5f }, "shrinks over several frames: $w")
+        assertEquals(0f, w.last(), 0.5f, "gone: $w")
+        val snapped = widths(motion = false)
+        assertEquals(snapped[39], snapped[1], 0.5f, "lands at once without motion: $snapped")
+    }
+
+    @Test
+    fun mirrorMenuListsAllLinksInOrder() = onEdt {
+        val (texts) = menu(LinkedDevice(usb, wifi, remote), linkPreset = { if (it == remote.serial) "Remote (low data)" else null })
+        assertEquals(
+            listOf(
+                "Mirror over USB", "double-click", "Mirror over Wi-Fi", "192.168.1.42:5555",
+                "Mirror over Remote", "Direct link · Remote (low data)", "Disconnect Wi-Fi", "Turn off remote access",
+            ),
+            texts,
+        )
+        assertEquals(listOf(remote.serial), menu(LinkedDevice(usb, wifi, remote), click = "Mirror over Remote").second)
+    }
+
+    @Test
+    fun doubleClickUsesUsb() = onEdt {
+        val (texts) = menu(LinkedDevice(usb, wifi, remote))
+        assertEquals("Mirror over USB", texts[texts.indexOf("double-click") - 1], "$texts")
+        // USB waiting for approval and Wi-Fi offline: double-click mirrors over Remote.
+        val (fallback) = menu(LinkedDevice(usb.copy(state = DeviceState.Unauthorized), wifi.copy(state = DeviceState.Offline), remote))
+        assertEquals("double-click", fallback[fallback.indexOf("Direct link") + 1], "$fallback")
+    }
+
+    @Test
+    fun presetLineFollowsPrimary() = onEdt {
+        scene({ listOf(usb, remote) }).use {
+            val texts = detailTexts()
+            assertTrue(texts.any { it == "Connected · USB + Remote" }, "$texts")
+            assertTrue(texts.any { it == "Remote · direct" }, "$texts")
+        }
+    }
+
     /** The right-click menu of [link]: its texts, and what clicking [click] (if any) opened or disconnected. */
-    private fun menu(link: LinkedDevice, click: String? = null): Triple<List<String>, List<String>, List<String>> {
+    private fun menu(
+        link: LinkedDevice,
+        click: String? = null,
+        remoteLinks: Map<String, Boolean> = mapOf("R5CX12GDWPZ" to true),
+        linkPreset: (String) -> String? = { null },
+    ): Triple<List<String>, List<String>, List<String>> {
         val opened = mutableListOf<String>()
         val dropped = mutableListOf<String>()
-        val state = DevicesUiState(devices = listOfNotNull(link.usb, link.wifi), adbConnected = true)
-        val actions = RowActions(onOpen = { opened += it }, onConnectWifi = {}, onDisconnect = { dropped += it }, canMirror = { true })
+        val state = DevicesUiState(devices = link.links, adbConnected = true)
+        val actions = RowActions(
+            onOpen = { opened += it }, onConnectWifi = {}, onDisconnect = { dropped += it }, canMirror = { true },
+            remoteLinks = remoteLinks, linkPreset = linkPreset,
+        )
         val d = SceneDriver(ImageComposeScene(400, 300, Density(1f)) {
             ScrcpyViewerTheme(ThemeMode.Light) {
                 Surface(Modifier.fillMaxSize()) { Column { DeviceMenu(link, state, actions, onDismiss = {}) } }
@@ -143,7 +216,7 @@ class MergedDevicesTest {
     @Test
     fun `a phone on both links offers both mirrors`() = onEdt {
         val (texts) = menu(LinkedDevice(usb, wifi))
-        assertEquals(listOf("Mirror over USB", "double-click", "Mirror over Wi-Fi", "192.168.1.42:5555", "Disconnect Wi-Fi"), texts)
+        assertEquals(listOf("Mirror over USB", "double-click", "Mirror over Wi-Fi", "192.168.1.42:5555", "Disconnect Wi-Fi", "Turn off remote access"), texts)
     }
 
     @Test
@@ -156,7 +229,7 @@ class MergedDevicesTest {
     @Test
     fun `with usb unauthorized double-click marks the wifi item`() = onEdt {
         val (texts) = menu(LinkedDevice(usb.copy(state = DeviceState.Unauthorized), wifi))
-        assertEquals(listOf("Mirror over USB", "Mirror over Wi-Fi", "192.168.1.42:5555", "double-click", "Disconnect Wi-Fi"), texts)
+        assertEquals(listOf("Mirror over USB", "Mirror over Wi-Fi", "192.168.1.42:5555", "double-click", "Disconnect Wi-Fi", "Turn off remote access"), texts)
     }
 
     @Test

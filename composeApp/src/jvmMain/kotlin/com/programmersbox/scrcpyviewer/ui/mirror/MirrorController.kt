@@ -174,7 +174,8 @@ class MirrorController(
         val values = optionsFor(serial)
         val session = newSession(serial, values)
         _open.update { it + (serial to session) }
-        val connection = connectionOf(serial, isTcp = devices.value.firstOrNull { it.serial == serial }?.isTcp == true)
+        val device = devices.value.firstOrNull { it.serial == serial }
+        val connection = connectionOf(serial, isTcp = device?.isTcp == true, remote = device?.remote != null)
         telemetry.track(
             TelemetryEvent.MirrorStarted(
                 connection = connection,

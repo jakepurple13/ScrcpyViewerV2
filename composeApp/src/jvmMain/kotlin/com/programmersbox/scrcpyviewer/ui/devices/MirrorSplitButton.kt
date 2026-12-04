@@ -1,5 +1,10 @@
 package com.programmersbox.scrcpyviewer.ui.devices
 
+import com.programmersbox.scrcpyviewer.remote.LinkPath
+import com.programmersbox.scrcpyviewer.adb.isWifi
+import com.programmersbox.scrcpyviewer.adb.Device
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -43,7 +48,7 @@ import com.programmersbox.scrcpyviewer.ui.theme.Button
 private const val SPLIT_INNER_CORNER = 12f
 
 /**
- * Mirror, split when the phone is on USB and Wi-Fi ([both]): the main part mirrors over the primary link (USB first)
+ * Mirror, split when the phone has two links or more ([both]): the main part mirrors over the primary link (USB first)
  * and the arrow, which grows out of it on the layout spring, opens the choice of link ([onArrow]; the menu is the
  * caller's, see [MirrorLinkMenu]). Without [motion] the arrow lands at once. [fill] stretches the main part.
  */
@@ -96,8 +101,8 @@ internal fun MirrorSplitButton(
 }
 
 /**
- * The split Mirror button's menu: mirror [link] over its USB cable (the default, checked) or over Wi-Fi once. Shown
- * only for a phone on both links.
+ * The split Mirror button's menu: mirror [link] over any of its links once, in USB, Wi-Fi, Remote order; the default
+ * (the primary link) is checked. Shown only for a phone on two links or more.
  */
 @Composable
 internal fun MirrorLinkMenu(
@@ -107,11 +112,11 @@ internal fun MirrorLinkMenu(
     onMirrorOver: (String) -> Unit,
     /** Whether a link's serial can mirror now (a USB cable that needs approval cannot): its item is disabled if not. */
     canMirror: (String) -> Boolean = { true },
+    /** A link's preset label, by serial: the Remote item names its own. */
+    linkPreset: (String) -> String? = { null },
 ) {
-    val usb = link.usb
-    val wifi = link.wifi
-    DropdownMenu(expanded = expanded && usb != null && wifi != null, onDismissRequest = onDismiss) {
-        if (usb == null || wifi == null) return@DropdownMenu
+    DropdownMenu(expanded = expanded && link.multi, onDismissRequest = onDismiss) {
+        if (!link.multi) return@DropdownMenu
         // The link Mirror uses by default (the primary: USB unless it is not ready).
         val defaultMark = @Composable {
             Icon(Icons.Filled.Check, contentDescription = "Default", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
@@ -122,32 +127,56 @@ internal fun MirrorLinkMenu(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
         )
-        DropdownMenuItem(
-            text = {
-                Column {
-                    Text("USB cable")
-                    Text("Sharper picture, less lag.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            },
-            onClick = { onDismiss(); onMirrorOver(usb.serial) },
-            enabled = canMirror(usb.serial),
-            leadingIcon = { Icon(Icons.Filled.Usb, contentDescription = null, Modifier.size(18.dp)) },
-            trailingIcon = if (link.primary == usb) defaultMark else null,
-        )
-        DropdownMenuItem(
-            text = {
-                Column {
-                    Text("Wi-Fi")
-                    Text(
-                        wifi.serial, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            },
-            onClick = { onDismiss(); onMirrorOver(wifi.serial) },
-            enabled = canMirror(wifi.serial),
-            leadingIcon = { Icon(Icons.Filled.Wifi, contentDescription = null, Modifier.size(18.dp)) },
-            trailingIcon = if (link.primary == wifi) defaultMark else null,
-        )
+        link.links.forEach { device ->
+            DropdownMenuItem(
+                text = {
+                    Column {
+                        Text(if (device.isTcp || device.remote != null) linkName(device) else "USB cable")
+                        val detail = if (!device.isTcp) "Sharper picture, less lag." else linkDetail(device, linkPreset(device.serial))
+                        if (detail != null) {
+                            Text(
+                                detail, style = MaterialTheme.typography.labelSmall,
+                                fontFamily = if (device.isWifi) FontFamily.Monospace else null,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                },
+                onClick = { onDismiss(); onMirrorOver(device.serial) },
+                enabled = canMirror(device.serial),
+                leadingIcon = { Icon(linkIcon(device), contentDescription = null, Modifier.size(18.dp)) },
+                trailingIcon = if (link.primary == device) defaultMark else null,
+            )
+        }
     }
+}
+
+/** A link's name in menus: "USB", "Wi-Fi" or "Remote". */
+internal fun linkName(device: Device): String = when {
+    device.remote != null -> "Remote"
+    device.isTcp -> "Wi-Fi"
+    else -> "USB"
+}
+
+/** A link's second line in menus: none for USB, the Wi-Fi serial, or the remote path and its preset. */
+internal fun linkDetail(device: Device, preset: String?): String? {
+    val remote = device.remote
+    return when {
+        remote != null -> listOfNotNull(
+            when (remote.path) {
+                LinkPath.Direct -> "Direct link"
+                LinkPath.Relay -> "Through a relay"
+                else -> null
+            },
+            preset,
+        ).joinToString(" · ").ifEmpty { null }
+        device.isTcp -> device.serial
+        else -> null
+    }
+}
+
+internal fun linkIcon(device: Device): ImageVector = when {
+    device.remote != null -> Icons.Filled.Public
+    device.isTcp -> Icons.Filled.Wifi
+    else -> Icons.Filled.Usb
 }
