@@ -187,6 +187,17 @@ class AgentChipTest {
     }
 
     @Test
+    fun `an agent that only records says so`() = onEdt {
+        val recorder = AgentPresence("claude-code", "Claude Code", "recording_start", granted = false)
+        val r = scene(1000, strip(recorder, codex, recording = recording))
+        r.driver.click(assertNotNull(r.driver.chip()).boundsInRoot.center)
+        r.driver.frames(20)
+        assertTrue(r.driver.shown("Claude Code is recording this phone"))
+        assertTrue(r.driver.shown("Codex read this phone"), "the agent that doesn't record still only read")
+        assertFalse(r.driver.shown("Claude Code read this phone"))
+    }
+
+    @Test
     fun `take back one of two agents keeps the chip`() = onEdt {
         val r = scene(1000, strip(claude, codex))
         assertTrue(r.driver.shown("2 agents"))

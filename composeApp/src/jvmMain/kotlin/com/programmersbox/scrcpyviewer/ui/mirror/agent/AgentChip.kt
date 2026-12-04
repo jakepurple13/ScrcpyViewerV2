@@ -9,27 +9,16 @@ import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.runtime.State
-import androidx.compose.ui.draw.alpha
-import com.programmersbox.scrcpyviewer.agent.AgentRecordingNote
-import com.programmersbox.scrcpyviewer.ui.bugreport.rememberTickingNow
-import com.programmersbox.scrcpyviewer.ui.bugreport.tabular
-import java.util.Locale
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentWidth
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.Color
-import com.programmersbox.scrcpyviewer.ui.common.layoutDp
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.TooltipArea
@@ -44,7 +33,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -54,17 +45,22 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -84,13 +80,18 @@ import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.launch
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import com.programmersbox.scrcpyviewer.agent.AgentLabels
+import com.programmersbox.scrcpyviewer.agent.AgentRecordingNote
+import com.programmersbox.scrcpyviewer.ui.bugreport.rememberTickingNow
+import com.programmersbox.scrcpyviewer.ui.bugreport.tabular
+import com.programmersbox.scrcpyviewer.ui.common.layoutDp
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import com.programmersbox.scrcpyviewer.ui.mirror.network.NetworkController
+import kotlinx.coroutines.launch
+import java.util.Locale
 
 /** One AI agent acting on this phone: [last] is a few words of its last action, [granted] when it may change things. */
 @Immutable
@@ -305,9 +306,10 @@ private object BelowChipRightAligned : PopupPositionProvider {
 }
 
 /**
- * One block per agent: its dot and "<label> can change this phone" (or "read this phone"), "Last: <last>", the
- * recording row ("Recording · mm:ss" and Stop) for the agent that records, and Take back. It scales in from 0.85 with [layoutSpring], from its top-right corner, and fades out; under reduced motion it
- * only fades. Esc and a click outside close it.
+ * One block per agent: its dot and "<label> can change this phone" (or "is recording this phone", or "read this
+ * phone"), "Last: <last>", the recording row ("Recording · mm:ss" and Stop) for the agent that records, and Take back.
+ * It scales in from 0.85 with [layoutSpring], from its top-right corner, and fades out; under reduced motion it only
+ * fades. Esc and a click outside close it.
  */
 @Composable
 private fun AgentPopover(open: Boolean, onDismiss: () -> Unit, strip: AgentStrip, now: State<Long>) {
@@ -372,10 +374,7 @@ private fun AgentBlock(
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             AgentDot()
-            Text(
-                if (agent.granted) "${agent.label} can change this phone" else "${agent.label} read this phone",
-                style = MaterialTheme.typography.titleSmall,
-            )
+            Text(agentTitle(agent, recording != null), style = MaterialTheme.typography.titleSmall)
         }
         // The last action fades to the next one.
         AnimatedContent(
@@ -399,6 +398,16 @@ private fun AgentBlock(
         RecordingRow(recording, now, reduce, onStopRecording)
         TextButton(onClick = onTakeBack) { Text("Take back") }
     }
+}
+
+/**
+ * What an agent's block calls it: "can change this phone" when it holds a grant, a watch list or All apps; "is
+ * recording this phone" when it holds only the [recording]; else "read this phone".
+ */
+private fun agentTitle(agent: AgentPresence, recording: Boolean): String = when {
+    agent.granted -> "${agent.label} can change this phone"
+    recording -> "${agent.label} is recording this phone"
+    else -> "${agent.label} read this phone"
 }
 
 /**
@@ -453,12 +462,22 @@ fun agentPresences(
 /**
  * The agent chip's state for the window of [network]: every tool holding a grant, watching apps or holding All apps,
  * recording the screen, or that called a tool in the last minute ([agentPresences]); null with none, or with no
- * controller. [onStopRecording] is the window's own stop-recording action.
+ * controller. [onStopRecording] is the window's own stop-recording action. Take back on the agent that records also
+ * stops its recording (the file is kept).
  */
 @Composable
 fun rememberAgentStrip(network: NetworkController?, reduceMotion: Boolean, onStopRecording: () -> Unit = {}): AgentStrip? {
     val scope = rememberCoroutineScope()
-    val onTakeBack = remember(network) { { tool: String -> network?.let { scope.launch { it.takeBackAgent(tool) } }; Unit } }
+    val stopRecording by rememberUpdatedState(onStopRecording)
+    val onTakeBack = remember(network) {
+        { tool: String ->
+            network?.let { n ->
+                if (n.agentRecording?.tool == tool) stopRecording()
+                scope.launch { n.takeBackAgent(tool) }
+            }
+            Unit
+        }
+    }
     if (network == null) return null
     val apps by network.agentApps.collectAsState()
     val agents = agentPresences(

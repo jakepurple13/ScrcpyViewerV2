@@ -13,6 +13,7 @@ import com.programmersbox.scrcpyviewer.agent.tools.recordingTools
 import com.programmersbox.scrcpyviewer.agent.tools.resolvePhoneSerial
 import com.programmersbox.scrcpyviewer.agent.tools.screenTools
 import com.programmersbox.scrcpyviewer.agent.tools.screenshotTools
+import com.programmersbox.scrcpyviewer.agent.tools.sweepAgentDbCache
 import com.programmersbox.scrcpyviewer.capture.Kind
 import com.programmersbox.scrcpyviewer.capture.SessionState
 import com.programmersbox.scrcpyviewer.capture.protocol.CaptureMode
@@ -112,6 +113,9 @@ class AgentToolsImpl(
     internal val recordings: AgentRecordings = recordings ?: AgentRecordings(
         phone.mirror, System::currentTimeMillis, CoroutineScope(SupervisorJob() + Dispatchers.IO), windows = registry,
     )
+
+    /** `db_query`'s private copies go with the server, as the Data tab's go with its window. */
+    override fun serverStopped() = sweepAgentDbCache(phone.dbCacheDir())
 
     override fun register(server: Server, session: AgentSessionContext) {
         val reg = Registrar(server, session)
@@ -541,7 +545,7 @@ class AgentToolsImpl(
         }
         val message = when {
             st.otherVpn != null -> AgentCaptures.waitingOnOtherVpn(st.otherVpn) + " Call capture_status to see when it's watching."
-            st.session is SessionState.Failed -> "Capture didn't start: ${(st.session as SessionState.Failed).message}"
+            st.session is SessionState.Failed -> "Capture didn't start: ${st.session.message}"
             st.starting || st.session is SessionState.Starting -> "Capture is starting. Call capture_status to see when it's watching."
             mode == CaptureMode.Picked && st.mode == CaptureMode.All -> pickedMessage(st, tool)
             all -> "Watching every app on $serial."

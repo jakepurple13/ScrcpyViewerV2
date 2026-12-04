@@ -41,7 +41,7 @@ import kotlin.test.assertTrue
 private val noAdb = object : AdbClient(adbPath = { error("no adb") }) {}
 
 /** An app's databases folder: [source] (and its `-wal`, when there is one) is what each pull copies. */
-private class FakeDatabases(private val source: Path, var prints: () -> String = { "4096:1" }) :
+internal class FakeDatabases(private val source: Path, var prints: () -> String = { "4096:1" }) :
     DeviceDatabases(noAdb, ShellRunner(noAdb, "serial"), "serial") {
     var pulls = 0
     val accesses = mutableListOf<AppDataAccess>()
@@ -80,6 +80,9 @@ class DatabaseToolsTest {
     private var harness: AgentHarness? = null
     private val tmp: Path = Files.createTempDirectory("agent-db")
     private val cache: Path = tmp.resolve("cache")
+
+    /** Where db_query keeps its copies: beside the bug report cache, out of its pruning. */
+    private val dbCache: Path = tmp.resolve("agent-db-cache")
 
     @AfterTest
     fun tearDown() {
@@ -136,11 +139,11 @@ class DatabaseToolsTest {
     }
 
     private fun cachedCopies(): List<Path> =
-        if (!Files.exists(cache)) emptyList() else Files.walk(cache).use { s -> s.filter { it.isRegularFile() && it.name == "notes.db" }.toList() }
+        if (!Files.exists(dbCache)) emptyList() else Files.walk(dbCache).use { s -> s.filter { it.isRegularFile() && it.name == "notes.db" }.toList() }
 
     private fun checksum(): String {
         val digest = MessageDigest.getInstance("SHA-256")
-        Files.walk(cache).use { s -> s.filter { it.isRegularFile() }.sorted().toList() }.forEach { digest.update(it.readBytes()) }
+        Files.walk(dbCache).use { s -> s.filter { it.isRegularFile() }.sorted().toList() }.forEach { digest.update(it.readBytes()) }
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
@@ -302,7 +305,7 @@ class DatabaseToolsTest {
         query()
         assertEquals(1, dbs.pulls, "an unchanged database is not pulled again")
         val first = cachedCopies().single()
-        assertTrue(first.startsWith(cache.resolve("db").resolve("serial").resolve("com.example.notes").resolve("notes.db")), first.toString())
+        assertTrue(first.startsWith(dbCache.resolve("serial").resolve("com.example.notes").resolve("notes.db")), first.toString())
         print = "8192:200"
         query()
         assertEquals(2, dbs.pulls)
@@ -397,5 +400,25 @@ class DatabaseToolsTest {
             val text = client.call(tool, "serial" to "serial", "package" to "com.example.notes", "db" to "notes.db", "sql" to "SELECT 1").error()
             assertTrue("\"App databases\" is off" in text, text)
         }
+    }
+
+    @Test
+    fun serverStopSweepsTheDatabaseCache(): Unit = runBlocking {
+        val h = harness(FakeDatabases(fixture()))
+        val client = h.connect(h.start(), "claude-code")
+        client.call("db_query", "serial" to "serial", "package" to "com.example.notes", "db" to "notes.db", "sql" to "SELECT 1").ok()
+        assertEquals(1, cachedCopies().size)
+        h.agentServer.stop()
+        assertFalse(Files.exists(dbCache), "the private copies go when the server stops")
+    }
+
+    @Test
+    fun sweepDeletesTheDatabaseCache() {
+        val copy = Files.createDirectories(dbCache.resolve("serial").resolve("com.example.notes")).resolve("notes.db")
+        Files.writeString(copy, "private")
+        sweepAgentDbCache(dbCache)
+        assertFalse(Files.exists(dbCache))
+        // Nothing to sweep: no error.
+        sweepAgentDbCache(dbCache)
     }
 }

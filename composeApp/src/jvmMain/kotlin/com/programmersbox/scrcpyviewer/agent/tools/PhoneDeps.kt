@@ -56,6 +56,7 @@ class PhoneDeps(
     val devices: () -> List<Device>,
     val bugReports: BugReportJobs?,
     val bugReportDir: () -> Path,
+    /** The bug report summaries' cache: each entry is one report's folder, pruned to the newest two. */
     val cacheDir: () -> Path,
     val actions: () -> List<CustomAction>,
     val logcat: LogcatBuffers,
@@ -67,13 +68,21 @@ class PhoneDeps(
     val agentDownloads: () -> Path = { Path.of("") },
     val databases: (serial: String) -> DeviceDatabases = { throw IllegalStateException(UNAVAILABLE) },
     val rootProbe: (serial: String) -> RootProbe = { throw IllegalStateException(UNAVAILABLE) },
-    /** How `su` takes a command when the user granted root in the phone's mirror window Database tab; else null. */
+    /** How `su` takes a command when the user granted root in the phone's mirror window Data tab; else null. */
     val grantedRoot: (serial: String) -> SuStyle? = { null },
+    /**
+     * `db_query`'s private copies of app databases: kept apart from [cacheDir], whose pruning would delete them, and
+     * swept at app start and when the agent server stops ([sweepAgentDbCache]).
+     */
+    val dbCacheDir: () -> Path = { cacheDir().resolveSibling(DB_CACHE) },
     /** How long `db_query` lets one statement run before stopping it. */
     val dbQueryTimeoutMs: Long = 10_000,
 ) {
     companion object {
         internal const val UNAVAILABLE = "Phone tools aren't available"
+
+        /** [dbCacheDir]'s folder name, beside the agent cache in the app's data folder. */
+        const val DB_CACHE = "agent-db-cache"
 
         /** No phone tools available: adb refuses, nothing is attached. */
         val None = PhoneDeps(

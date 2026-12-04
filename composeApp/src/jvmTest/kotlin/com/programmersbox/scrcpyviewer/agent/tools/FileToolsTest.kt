@@ -50,6 +50,13 @@ class FileToolsTest {
     /** A `stat` reply for one path: its type and size, then the exit marker. */
     private fun stat(type: String, size: Long) = "$type|$size\n__svwr_exit=0\n"
 
+    /** How pull_file reads [path] inside the app: run-as, errors dropped, the exit code after the bytes. */
+    private fun cat(path: String) =
+        "run-as com.example.notes sh -c " + shellQuote("cat ${shellQuote(path)} 2>/dev/null; printf __svwr_exit=%s \$?")
+
+    /** [bytes] as the run-as read answers them: the file, then the exit marker. */
+    private fun read(bytes: ByteArray, exit: Int = 0) = bytes + "__svwr_exit=$exit".toByteArray()
+
     private fun harness(adb: FakeAgentAdb) = AgentHarness(
         PhoneDeps(
             adb, { listOf(device) }, null, { Path.of("") }, { tmp.resolve("cache") }, { emptyList() }, LogcatBuffers { null },
@@ -102,7 +109,7 @@ class FileToolsTest {
         h.close()
 
         // Debuggable: listed through run-as, relative to the data folder.
-        val runAs = "run-as com.example.notes sh -c " + shellQuote(listCommand("files"))
+        val runAs = "run-as com.example.notes sh -c " + shellQuote(listCommand("./files"))
         val adb = FakeAgentAdb(
             "dumpsys package com.example.notes" to dump("com.example.notes", true),
             runAs to record("regular file", 12, "notes.txt") + "\n__svwr_exit=0\n",
@@ -141,11 +148,11 @@ class FileToolsTest {
         val quote = "it's \"here\".txt"
         val adb = FakeAgentAdb(
             "dumpsys package com.example.notes" to dump("com.example.notes", true),
-            "run-as com.example.notes stat -L -c '%F|%s' 'files/notes.txt'" to stat("regular file", 5),
+            "run-as com.example.notes stat -L -c '%F|%s' './files/notes.txt'" to stat("regular file", 5),
             "stat -L -c '%F|%s' '/sdcard/../sdcard/a.txt'" to stat("regular file", 5),
             "stat -L -c '%F|%s' ${shellQuote("/sdcard/$quote")}" to stat("regular file", 5),
         )
-        adb.binary["run-as com.example.notes cat 'files/notes.txt'"] = "hello".toByteArray()
+        adb.binary[cat("./files/notes.txt")] = read("hello".toByteArray())
         adb.pullContents["/sdcard/../sdcard/a.txt"] = "a".toByteArray()
         adb.pullContents["/sdcard/$quote"] = "q".toByteArray()
         val h = harness(adb)
@@ -185,7 +192,7 @@ class FileToolsTest {
             "dumpsys package com.example.notes" to dump("com.example.notes", true),
             "run-as com.example.notes stat" to stat("regular file", 11),
         )
-        adb.binary["run-as com.example.notes cat"] = "héllo world".toByteArray()
+        adb.binary[cat("./shared_prefs/a.xml")] = read("héllo world".toByteArray())
         val h = harness(adb)
         val client = h.connect(h.start(), "claude-code")
         val r = client.call("pull_file", "path" to "shared_prefs/a.xml", "package" to "com.example.notes").ok().obj
@@ -202,7 +209,7 @@ class FileToolsTest {
         val h = harness(adb)
         val client = h.connect(h.start(), "claude-code")
         for (bytes in listOf(byteArrayOf(0x41, 0, 0x42), byteArrayOf(0xC3.toByte(), 0x28), ByteArray(64 * 1024 + 1) { 0x41 })) {
-            adb.binary["run-as com.example.notes cat"] = bytes
+            adb.binary[cat("./files/blob")] = read(bytes)
             val r = client.call("pull_file", "path" to "files/blob", "package" to "com.example.notes").ok().obj
             assertNull(r["text"], "no text for ${bytes.size} bytes")
             assertEquals(bytes.size.toLong(), r["size"]!!.jsonPrimitive.long)
@@ -229,5 +236,51 @@ class FileToolsTest {
         assertEquals("/sdcard/DCIM is a folder; pull_file copies one file. Call list_dir to see what's in it.", text)
         assertEquals("Bad arguments", h.activity.events.value.last().summary)
         assertTrue(adb.pulls.isEmpty())
+    }
+
+    @Test
+    fun failedRunAsReadIsAnError(): Unit = runBlocking {
+        val adb = FakeAgentAdb(
+            "dumpsys package com.example.notes" to dump("com.example.notes", true),
+            "run-as com.example.notes stat" to stat("regular file", 5),
+        )
+        val h = harness(adb)
+        val client = h.connect(h.start(), "claude-code")
+        // A non-zero exit (the file went, or run-as refused), and an answer without the marker (adb cut off).
+        for (answer in listOf(read(ByteArray(0), exit = 1), "partial".toByteArray())) {
+            adb.binary[cat("./files/notes.txt")] = answer
+            val text = client.call("pull_file", "path" to "files/notes.txt", "package" to "com.example.notes").error()
+            assertTrue(text.startsWith("Couldn't copy ./files/notes.txt"), text)
+            assertFalse(Files.exists(downloads) && downloads.listDirectoryEntries().isNotEmpty(), "no file is left")
+        }
+    }
+
+    @Test
+    fun failedPullLeavesNoFile(): Unit = runBlocking {
+        val adb = FakeAgentAdb("stat -L -c" to stat("regular file", 3))
+        adb.pullErrors["/sdcard/Download/photo.jpg"] = "adb: error: failed to copy"
+        val h = harness(adb)
+        val client = h.connect(h.start(), "claude-code")
+        val text = client.call("pull_file", "path" to "/sdcard/Download/photo.jpg").error()
+        assertEquals("Couldn't copy /sdcard/Download/photo.jpg: adb: error: failed to copy", text)
+        assertTrue(downloads.listDirectoryEntries().isEmpty(), "${downloads.listDirectoryEntries()}")
+    }
+
+    @Test
+    fun appPathStartingWithADashIsNotAnOption(): Unit = runBlocking {
+        val adb = FakeAgentAdb(
+            "dumpsys package com.example.notes" to dump("com.example.notes", true),
+            "run-as com.example.notes sh -c" to "__svwr_exit=0\n",
+            "run-as com.example.notes stat" to stat("regular file", 2),
+        )
+        adb.binary[cat("./-rf")] = read("hi".toByteArray())
+        val h = harness(adb)
+        val client = h.connect(h.start(), "claude-code")
+        client.call("list_dir", "path" to "-la", "package" to "com.example.notes").ok()
+        assertTrue(adb.commands.last().startsWith("run-as com.example.notes sh -c " + shellQuote(listCommand("./-la"))), adb.commands.last())
+        client.call("pull_file", "path" to "-rf", "package" to "com.example.notes").ok()
+        assertEquals("run-as com.example.notes stat -L -c '%F|%s' './-rf' 2>&1; echo __svwr_exit=\$?", adb.commands[adb.commands.size - 2])
+        assertEquals(cat("./-rf"), adb.commands.last())
+        assertEquals("hi", String(downloads.resolve("-rf").readBytes()))
     }
 }

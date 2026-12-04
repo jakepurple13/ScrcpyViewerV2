@@ -63,19 +63,31 @@ internal fun AgentToolsImpl.recordingTools(reg: AgentToolsImpl.Registrar) {
     ) {
         val serial = phoneSerial()
         val owner = recordings.ownedBy(serial)
+        val endedByUser = if (owner == null) session.sessionId?.let { recordings.takeEndedByUser(serial, it) } else null
         when {
+            endedByUser is RecordResult.Saved ->
+                AgentToolsImpl.Reply.Ok("The user stopped it; saved to ${endedByUser.file}.", "$serial · user stopped")
+            endedByUser is RecordResult.Failed -> failed(serial, endedByUser)
             owner == null && phone.mirror.recording(serial) == null ->
                 AgentToolsImpl.Reply.Error("Nothing is recording on $serial.", "$serial · nothing recording")
             owner == null -> AgentToolsImpl.Reply.Refused(USER_STARTED)
             owner.sessionId != session.sessionId -> AgentToolsImpl.Reply.Refused(OTHER_AGENT)
             else -> when (val r = recordings.stop(serial, owner.sessionId)) {
                 null -> AgentToolsImpl.Reply.Error("Nothing is recording on $serial.", "$serial · nothing recording")
-                is RecordResult.Saved -> AgentToolsImpl.Reply.Ok("Saved the recording to ${r.file}.", "$serial · saved")
-                is RecordResult.Failed -> AgentToolsImpl.Reply.Error("The recording failed: ${r.message}", "$serial · failed")
+                is AgentRecordings.Stop.StillSaving -> AgentToolsImpl.Reply.Ok(
+                    "Stopped; the file is still saving to ${r.file}. Check it in a moment.", "$serial · still saving",
+                )
+                is AgentRecordings.Stop.Ended -> when (val result = r.result) {
+                    is RecordResult.Saved -> AgentToolsImpl.Reply.Ok("Saved the recording to ${result.file}.", "$serial · saved")
+                    is RecordResult.Failed -> failed(serial, result)
+                }
             }
         }
     }
 }
+
+private fun failed(serial: String, r: RecordResult.Failed) =
+    AgentToolsImpl.Reply.Error("The recording failed: ${r.message}", "$serial · failed")
 
 private fun alreadyRecording(serial: String, fileName: String) =
     AgentToolsImpl.Reply.Error("$serial is already recording to $fileName.", "$serial · already recording")

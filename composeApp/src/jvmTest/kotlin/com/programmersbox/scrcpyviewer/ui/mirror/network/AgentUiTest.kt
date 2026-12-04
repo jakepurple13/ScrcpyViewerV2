@@ -358,6 +358,32 @@ class AgentUiTest {
     }
 
     @Test
+    fun `take back on the recording agent also stops its recording`() = onEdt {
+        val a = Agents()
+        a.rig.watching()
+        try {
+            a.agent { noteAgentCall(claude, "recording_start") }
+            a.agent { noteAgentCall("codex", "list_dir") }
+            a.agent { noteAgentRecording(claude, 0L) }
+            var stops = 0
+            var strip: com.programmersbox.scrcpyviewer.ui.mirror.agent.AgentStrip? = null
+            val d = netScene(a.rig, 700) {
+                strip = com.programmersbox.scrcpyviewer.ui.mirror.agent.rememberAgentStrip(a.controller, true) { stops++ }
+            }
+            d.settle(a.rig)
+            assertNotNull(strip).onTakeBack("codex")
+            d.settle(a.rig)
+            assertEquals(0, stops, "an agent that isn't recording leaves the recording alone")
+            assertNotNull(strip).onTakeBack(claude)
+            d.settle(a.rig)
+            assertEquals(1, stops, "taking back the recording agent stops its recording")
+            d.scene.close()
+        } finally {
+            a.rig.close()
+        }
+    }
+
+    @Test
     fun `a reading-only banner goes a minute after the last call`() = onEdt {
         val a = Agents()
         a.rig.watching()

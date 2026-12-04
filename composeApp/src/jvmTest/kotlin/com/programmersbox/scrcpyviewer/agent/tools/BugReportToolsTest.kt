@@ -229,6 +229,39 @@ class BugReportToolsTest {
     }
 
     @Test
+    fun bugReportSummariesKeepTheDatabaseCache(): Unit = runBlocking {
+        val source = Files.createDirectories(root.resolve("device")).resolve("notes.db")
+        java.sql.DriverManager.getConnection("jdbc:sqlite:$source").use { c ->
+            c.createStatement().use { it.execute("CREATE TABLE notes (id INTEGER PRIMARY KEY)") }
+        }
+        val dbs = FakeDatabases(source)
+        val dump = "Packages:\n  Package [com.example.notes] (1a2b3c):\n    versionCode=3 minSdk=24 targetSdk=34\n" +
+            "    flags=[ DEBUGGABLE HAS_CODE ]\n"
+        val h = AgentHarness(
+            PhoneDeps(
+                FakeAgentAdb("dumpsys package com.example.notes" to dump), { listOf(device) }, jobs, { saveDir }, { cache },
+                { emptyList() }, LogcatBuffers { null }, databases = { dbs },
+            ),
+        ).also { harness = it }
+        val client = h.connect(h.start(), "claude-code")
+        suspend fun query() = client.call(
+            "db_query", "serial" to serial, "package" to "com.example.notes", "db" to "notes.db", "sql" to "SELECT 1",
+        ).ok()
+        query()
+        val copies = Files.walk(root).use { s ->
+            s.filter { Files.isRegularFile(it) && it.fileName.toString() == "notes.db" && !it.startsWith(source.parent) }.toList()
+        }
+        val copy = copies.single()
+        // Two summaries of different reports: the cache keeps two report folders and nothing else of theirs.
+        for (zip in listOf(fixtureZip("a.zip", 1_000_000L), fixtureZip("b.zip", 2_000_000L))) {
+            client.call("bugreport_summary", "path" to zip.toString()).ok()
+        }
+        assertTrue(Files.exists(copy), "the database copy survives the summaries")
+        query()
+        assertEquals(1, dbs.pulls, "the copy is reused, not pulled again")
+    }
+
+    @Test
     fun summaryWithNoReportsSaysSo(): Unit = runBlocking {
         val h = harness()
         val client = h.connect(h.start(), "claude-code")

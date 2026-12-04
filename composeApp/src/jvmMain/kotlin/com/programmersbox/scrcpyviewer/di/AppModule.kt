@@ -21,6 +21,7 @@ import com.programmersbox.scrcpyviewer.agent.tools.DatabaseRootRegistry
 import com.programmersbox.scrcpyviewer.agent.tools.LogcatBufferRegistry
 import com.programmersbox.scrcpyviewer.agent.tools.MirrorControllerAgentMirror
 import com.programmersbox.scrcpyviewer.agent.tools.PhoneDeps
+import com.programmersbox.scrcpyviewer.agent.tools.sweepAgentDbCache
 import com.programmersbox.scrcpyviewer.agent.PermissionGate
 import com.programmersbox.scrcpyviewer.adb.DeviceTracker
 import com.programmersbox.scrcpyviewer.adb.DnsSdDiscovery
@@ -418,7 +419,7 @@ class AgentModule {
     @Singleton
     fun logcatBuffers(): LogcatBufferRegistry = LogcatBufferRegistry()
 
-    /** The mirror windows' Database tabs; agents use `su` only where the user granted root there. */
+    /** The mirror windows' Data tabs; agents use `su` only where the user granted root there. */
     @Singleton
     fun databaseRoots(): DatabaseRootRegistry = DatabaseRootRegistry()
 
@@ -447,24 +448,31 @@ class AgentModule {
         logcat: LogcatBufferRegistry,
         databaseRoots: DatabaseRootRegistry,
         mirrors: Lazy<MirrorController>,
-    ): AgentTools = AgentToolsImpl(
-        captures, gate, registry, { settings.settings.value.agent }, APP_VERSION,
-        phone = PhoneDeps(
-            adb = AdbAgentAdb(adb),
-            devices = { tracker.devices.value },
-            bugReports = bugReports,
-            bugReportDir = { saveDir.path },
-            cacheDir = { dataDir.path.resolve("agent-cache") },
-            actions = { actions.actions.value },
-            logcat = logcat,
-            mirror = MirrorControllerAgentMirror(mirrors),
-            captureDir = { Path.of(settings.settings.value.captureDir) },
-            agentDownloads = { Path.of(System.getProperty("user.home"), "Downloads", "Scrcpy Vwr", "agent") },
-            databases = { serial -> DeviceDatabases(adb, ShellRunner(adb, serial), serial) },
-            rootProbe = { serial -> RootProbe(ShellRunner(adb, serial)) },
-            grantedRoot = databaseRoots::granted,
-        ),
-    )
+        scope: AppScope,
+    ): AgentTools {
+        val dbCache = dataDir.path.resolve(PhoneDeps.DB_CACHE)
+        // db_query's private copies from the last run go at start, off the UI thread, as the Data tab's do.
+        scope.launch(Dispatchers.IO) { sweepAgentDbCache(dbCache) }
+        return AgentToolsImpl(
+            captures, gate, registry, { settings.settings.value.agent }, APP_VERSION,
+            phone = PhoneDeps(
+                adb = AdbAgentAdb(adb),
+                devices = { tracker.devices.value },
+                bugReports = bugReports,
+                bugReportDir = { saveDir.path },
+                cacheDir = { dataDir.path.resolve("agent-cache") },
+                actions = { actions.actions.value },
+                logcat = logcat,
+                mirror = MirrorControllerAgentMirror(mirrors),
+                captureDir = { Path.of(settings.settings.value.captureDir) },
+                agentDownloads = { Path.of(System.getProperty("user.home"), "Downloads", "Scrcpy Vwr", "agent") },
+                databases = { serial -> DeviceDatabases(adb, ShellRunner(adb, serial), serial) },
+                rootProbe = { serial -> RootProbe(ShellRunner(adb, serial)) },
+                grantedRoot = databaseRoots::granted,
+                dbCacheDir = { dbCache },
+            ),
+        )
+    }
 
     /** Connect a tool: writes the server into each AI tool's user settings under the home folder. */
     @Singleton

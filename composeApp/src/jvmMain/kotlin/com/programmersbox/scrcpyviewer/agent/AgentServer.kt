@@ -144,6 +144,9 @@ class AgentSessionContext internal constructor(
 /** Registers the MCP tools on each session's [Server]. Task 5 brings the real ones; [PingTools] stands in until then. */
 fun interface AgentTools {
     fun register(server: Server, session: AgentSessionContext)
+
+    /** The server stopped and every session ended: drop what the sessions left behind. Runs off the UI thread. */
+    fun serverStopped() = Unit
 }
 
 /** A single `ping` tool that answers "pong": proves the connection and the key. */
@@ -290,6 +293,7 @@ class AgentServer(
             }
             _sessions.value = emptyList()
             toolNames.clear()
+            runCatching { tools.serverStopped() }
         }
     }
 

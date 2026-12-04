@@ -129,6 +129,39 @@ class RecordingToolsTest {
     }
 
     @Test
+    fun stopThatOutlastsTheWaitSaysTheFileIsStillSaving(): Unit = runBlocking {
+        val mirror = mirror()
+        mirror.stopResult = { null } // the window never reports within the wait
+        val h = harness(mirror, recordings = AgentRecordings(mirror, System::currentTimeMillis, scope, stopWaitMs = 100))
+        val client = h.connect(h.start(), "claude-code")
+        client.call("recording_start", "serial" to "serial").ok()
+        val file = mirror.started.single().second
+        assertEquals(
+            "Stopped; the file is still saving to $file. Check it in a moment.",
+            client.call("recording_stop", "serial" to "serial").ok().text,
+        )
+        assertEquals("serial · still saving", h.activity.events.value.last().summary)
+    }
+
+    @Test
+    fun stopAfterTheUserStoppedItNamesTheFile(): Unit = runBlocking {
+        val mirror = mirror()
+        val recordings = AgentRecordings(mirror, System::currentTimeMillis, scope)
+        val h = harness(mirror, recordings = recordings)
+        val port = h.start()
+        val client = h.connect(port, "claude-code")
+        client.call("recording_start", "serial" to "serial").ok()
+        val file = mirror.started.single().second
+        mirror.userStop("serial")
+        h.until { recordings.ownedBy("serial") == null }
+        // Another session learns nothing of it.
+        assertEquals("Nothing is recording on serial.", h.connect(port, "codex").call("recording_stop", "serial" to "serial").error())
+        assertEquals("The user stopped it; saved to $file.", client.call("recording_stop", "serial" to "serial").ok().text)
+        assertEquals("Nothing is recording on serial.", client.call("recording_stop", "serial" to "serial").error())
+        assertTrue(mirror.stopped.isEmpty(), "the agent's call stopped nothing")
+    }
+
+    @Test
     fun agentCannotStopTheUsersRecording(): Unit = runBlocking {
         val mirror = mirror()
         mirror.recordings["serial"] = RecordingInfo(captureDir.resolve("mine.mp4"), 0L)

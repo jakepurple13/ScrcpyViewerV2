@@ -107,7 +107,7 @@ internal fun AgentToolsImpl.databaseTools(reg: AgentToolsImpl.Registrar) {
         val devices = phone.databases(serial)
         val entry = devices.list(access).firstOrNull { it.name == name }
             ?: throw BadArgs("$name isn't one of $pkg's databases. Call list_databases for the names.")
-        val dbDir = phone.cacheDir().resolve("db").resolve(DeviceDatabases.localFileName(serial)).resolve(pkg)
+        val dbDir = phone.dbCacheDir().resolve(DeviceDatabases.localFileName(serial)).resolve(pkg)
             .resolve(DeviceDatabases.localFileName(name))
         val lock = cacheLocks.computeIfAbsent(dbDir) { Mutex() }
         lock.withLock {
@@ -182,6 +182,15 @@ private suspend fun cachedCopy(devices: DeviceDatabases, access: AppDataAccess, 
         }
     }
     return null
+}
+
+/**
+ * Deletes [dir], `db_query`'s private copies of app databases ([PhoneDeps.dbCacheDir]), as the Data tab deletes its
+ * pulled copies: at app start and when the agent server stops. Never throws.
+ */
+@OptIn(ExperimentalPathApi::class)
+fun sweepAgentDbCache(dir: Path) {
+    runCatching { dir.deleteRecursively() }
 }
 
 /** A fingerprint (`size:mtime|…`) as a folder name every desktop OS accepts. */

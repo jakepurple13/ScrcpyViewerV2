@@ -14,11 +14,13 @@ import com.programmersbox.scrcpyviewer.files.listCommand
 import com.programmersbox.scrcpyviewer.files.parseListing
 import com.programmersbox.scrcpyviewer.files.shellQuote
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
+import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -108,23 +110,64 @@ internal fun AgentToolsImpl.fileTools(reg: AgentToolsImpl.Registrar) {
             )
         }
         val dir = phone.agentDownloads()
-        val file = withContext(Dispatchers.IO) {
-            Files.createDirectories(dir)
-            hostUniquePath(dir, hostFileName(name))
-        }
+        val file = withContext(Dispatchers.IO) { createUnique(dir, hostFileName(name)) }
         // hostFileName keeps "/" out of the name; this is a second guard that the file lands in the agent folder.
         check(file.parent == dir) { "The file would land outside the agent folder" }
-        if (target.pkg == null) {
-            phone.adb.pull(serial, target.path, file)?.let { err ->
-                return@tool AgentToolsImpl.Reply.Error("Couldn't copy ${target.path}: $err", "$serial · failed")
+        val failure = try {
+            if (target.pkg == null) {
+                phone.adb.pull(serial, target.path, file)
+            } else {
+                val bytes = readInApp(serial, target)
+                if (bytes != null) withContext(Dispatchers.IO) { Files.write(file, bytes) }
+                if (bytes == null) "run-as couldn't read it." else null
             }
-        } else {
-            val bytes = phone.adb.execOut(serial, target.direct("cat ${shellQuote(target.path)}"))
-            withContext(Dispatchers.IO) { Files.write(file, bytes) }
+        } catch (e: Throwable) {
+            withContext(NonCancellable + Dispatchers.IO) { Files.deleteIfExists(file) }
+            throw e
+        }
+        if (failure != null) {
+            withContext(Dispatchers.IO) { Files.deleteIfExists(file) }
+            return@tool AgentToolsImpl.Reply.Error("Couldn't copy ${target.path}: $failure", "$serial · failed")
         }
         val (saved, text) = withContext(Dispatchers.IO) { Files.size(file) to inlineText(file) }
         ok(PulledFileDto(file.toString(), saved, text), "$serial · ${file.fileName} · ${formatSize(saved)}")
     }
+}
+
+/**
+ * Creates an empty file named [name] in [dir] (made when missing), or `name (1)`, `name (2)`, … when taken. Atomic, so
+ * two pulls running at once never get the same file.
+ */
+private fun createUnique(dir: Path, name: String): Path {
+    Files.createDirectories(dir)
+    while (true) {
+        try {
+            return Files.createFile(hostUniquePath(dir, name))
+        } catch (_: FileAlreadyExistsException) {
+            // Another pull took the name between the check and the create: pick again.
+        }
+    }
+}
+
+/**
+ * [target]'s bytes read inside its app with run-as, or null when the read failed. `exec:` merges stderr into the
+ * bytes, so errors go to /dev/null and the exit code follows the file as a marker, which is cut off.
+ */
+private suspend fun AgentToolsImpl.readInApp(serial: String, target: PhonePath): ByteArray? {
+    val raw = phone.adb.execOut(serial, target.shell("cat ${shellQuote(target.path)} 2>/dev/null; printf $EXIT%s \$?"))
+    val marker = EXIT.toByteArray()
+    val at = lastIndexOf(raw, marker)
+    if (at < 0) return null
+    val exit = String(raw, at + marker.size, raw.size - at - marker.size).trim().toIntOrNull()
+    return if (exit == 0) raw.copyOf(at) else null
+}
+
+/** The last index of [needle] in [bytes], or -1. */
+private fun lastIndexOf(bytes: ByteArray, needle: ByteArray): Int {
+    for (i in bytes.size - needle.size downTo 0) {
+        if (needle.indices.all { bytes[i + it] == needle[it] }) return i
+    }
+    return -1
 }
 
 /** A checked phone path: absolute, or relative to [pkg]'s data folder (read through run-as). */
@@ -146,7 +189,8 @@ private fun AgentToolsImpl.Call.phonePath(): PhonePath {
     if (!AgentToolsImpl.PACKAGE.matches(pkg)) throw BadArgs("package must be an Android package name like com.example.app.")
     if (path.startsWith("/")) throw BadArgs("With package, path is inside the app's data folder: leave out the leading /.")
     if (path.split('/').any { it == ".." }) throw BadArgs("With package, path can't hold .. segments.")
-    return PhonePath(path, pkg)
+    // "./" first, so a path starting with "-" is never read as an option.
+    return PhonePath(if (path == "." || path.startsWith("./")) path else "./$path", pkg)
 }
 
 /** Refuses [pkg] when it isn't debuggable (run-as would fail); null when it is. */
