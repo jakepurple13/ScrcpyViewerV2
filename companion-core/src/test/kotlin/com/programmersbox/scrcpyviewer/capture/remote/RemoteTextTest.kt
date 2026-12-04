@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.capture.remote
 
+import com.programmersbox.scrcpyviewer.capture.CaptureState
 import com.programmersbox.scrcpyviewer.remote.PeerId
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -136,5 +137,30 @@ class RemoteTextTest {
     @Test fun headerNamesFirstComputer() {
         assertEquals("Linked to Studio MacBook", linkedHeader(listOf(studio, studio.copy(name = "Field laptop"))))
         assertNull(linkedHeader(emptyList()))
+    }
+
+    @Test fun navRowsForTheTablet() {
+        val idle = navRows(view(), CaptureState.Idle, "1.30.0")
+        assertEquals(
+            listOf(NavRow("Remote access", "Off"), NavRow("Network capture", "Not watching"), NavRow("About", "Version 1.30.0")),
+            idle,
+        )
+        fun remote(v: RemoteView) = navRows(v, CaptureState.Idle, "1")[0].status
+        assertEquals("Turning on…", remote(view(RemoteState.Starting)))
+        assertEquals("Online", remote(view(RemoteState.Online(id))))
+        assertEquals("Connected", remote(view(RemoteState.InSession(id, studio, now))))
+        assertEquals("Not available", remote(view(available = false)))
+        fun capture(s: CaptureState) = navRows(view(), s, "1")[1].status
+        assertEquals("Ready", capture(CaptureState.Watching(emptyList(), "Studio MacBook", emptyMap())))
+        assertEquals("Watching 2 apps", capture(CaptureState.Watching(listOf("a", "b"), "Studio MacBook", emptyMap())))
+        assertEquals("Computer disconnected", capture(CaptureState.Disconnected(now, emptyList())))
+    }
+
+    @Test fun aboutPaneText() {
+        assertEquals(
+            "Scrcpy Vwr on your computer uses this app to reach this tablet from anywhere and to show an app’s " +
+                "network requests. Only computers you linked can connect.",
+            aboutText("tablet"),
+        )
     }
 }

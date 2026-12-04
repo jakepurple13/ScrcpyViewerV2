@@ -1,5 +1,8 @@
 package com.programmersbox.scrcpyviewer.capture.remote
 
+import com.programmersbox.scrcpyviewer.capture.CaptureState
+import com.programmersbox.scrcpyviewer.capture.ui.CertState
+import com.programmersbox.scrcpyviewer.capture.ui.statusText
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.TextStyle
@@ -71,6 +74,29 @@ fun removeConfirm(name: String): String = "Remove $name? It won't be able to con
 fun linkedHeader(computers: List<LinkedComputer>): String? = computers.firstOrNull()?.let { "Linked to ${it.name}" }
 
 fun remoteFooter(version: String): String = "Version $version · while remote access is on, only computers you linked can connect"
+
+/** One row of the tablet's left pane: what it opens and its status line. */
+data class NavRow(val label: String, val status: String)
+
+/** The tablet's left pane, in order: Remote access, Network capture, About. */
+fun navRows(remote: RemoteView, capture: CaptureState, version: String): List<NavRow> = listOf(
+    NavRow(
+        "Remote access",
+        if (!remote.available) "Not available" else when (remote.state) {
+            RemoteState.Off -> "Off"
+            RemoteState.Starting -> "Turning on…"
+            is RemoteState.Online -> "Online"
+            is RemoteState.InSession -> "Connected"
+        },
+    ),
+    NavRow("Network capture", statusText(capture, CertState.Missing).title),
+    NavRow("About", "Version $version"),
+)
+
+/** The tablet's About pane; [kind] is "phone" or "tablet" (from deviceKind). */
+fun aboutText(kind: String): String =
+    "Scrcpy Vwr on your computer uses this app to reach this $kind from anywhere and to show an app’s network " +
+        "requests. Only computers you linked can connect."
 
 /** "0:42", "12:48" or "1:05:10". */
 fun duration(millis: Long): String {

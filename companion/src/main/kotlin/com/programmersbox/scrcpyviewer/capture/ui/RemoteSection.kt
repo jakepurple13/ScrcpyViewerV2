@@ -38,8 +38,9 @@ data class RemoteSectionActions(
     val onRemove: (LinkedComputer) -> Unit,
 )
 
-/** Sessions the phone shows; the tablet shows more. */
+/** Sessions the phone shows; the tablet shows every kept one (the store keeps the last 20). */
 private const val PHONE_RECENT = 3
+private const val TABLET_RECENT = 20
 
 /**
  * The phone's Remote access sections, as the mockup: the status card, the computers that can connect with the last few
@@ -47,16 +48,8 @@ private const val PHONE_RECENT = 3
  */
 @Composable
 fun RemoteSection(view: RemoteView, linker: CodeLinker?, actions: RemoteSectionActions) {
-    val kind = deviceKind(isWatch = false, LocalConfiguration.current.smallestScreenWidthDp).name.lowercase()
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    // The session line counts up every second; other lines only need a fresh clock when the view changes.
-    LaunchedEffect(view) {
-        now = System.currentTimeMillis()
-        while (view.state is RemoteState.InSession) {
-            delay(1_000)
-            now = System.currentTimeMillis()
-        }
-    }
+    val kind = screenKind()
+    val now = rememberClock(view)
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Section("Remote access")
         RemoteStatusCard(remoteCard(view, kind, now), actions.onAction, actions.onToggle)
@@ -73,6 +66,50 @@ fun RemoteSection(view: RemoteView, linker: CodeLinker?, actions: RemoteSectionA
             LinkCodeCard(linker)
         }
     }
+}
+
+/**
+ * The tablet's Remote access pane, as the Tablet mockup: the status card, every recent session, the computers that can
+ * connect, then **Link a computer**. The pane's own title stands in for the "Remote access" section title.
+ */
+@Composable
+fun RemotePane(view: RemoteView, linker: CodeLinker?, actions: RemoteSectionActions) {
+    val kind = screenKind()
+    val now = rememberClock(view)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        RemoteStatusCard(remoteCard(view, kind, now), actions.onAction, actions.onToggle)
+        Folding(view.recent) { recent: List<PastSession> ->
+            Section("Recent sessions")
+            RecentSessionsCard(recent, now, TABLET_RECENT)
+        }
+        Folding(view.computers) { computers ->
+            Section("Computers that can connect")
+            ComputersCard(computers, now, actions.onRemove)
+        }
+        if (linker != null) {
+            Section("Link a computer")
+            LinkCodeCard(linker)
+        }
+    }
+}
+
+/** "phone" or "tablet", for the copy functions. */
+@Composable
+internal fun screenKind(): String =
+    deviceKind(isWatch = false, LocalConfiguration.current.smallestScreenWidthDp).name.lowercase()
+
+/** The clock the cards read: ticks every second during a session; otherwise fresh whenever [view] changes. */
+@Composable
+private fun rememberClock(view: RemoteView): Long {
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(view) {
+        now = System.currentTimeMillis()
+        while (view.state is RemoteState.InSession) {
+            delay(1_000)
+            now = System.currentTimeMillis()
+        }
+    }
+    return now
 }
 
 /** Shows [content] while [items] has any, expanding and fading; keeps the last rows while it folds away. */
