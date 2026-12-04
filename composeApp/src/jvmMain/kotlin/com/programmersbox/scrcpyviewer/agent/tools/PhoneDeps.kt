@@ -14,6 +14,7 @@ import com.programmersbox.scrcpyviewer.database.RootProbe
 import com.programmersbox.scrcpyviewer.database.SuStyle
 import com.programmersbox.scrcpyviewer.files.adbErrorLine
 import com.programmersbox.scrcpyviewer.files.pullArgs
+import com.programmersbox.scrcpyviewer.files.pushArgs
 import com.programmersbox.scrcpyviewer.media.RecordResult
 import com.programmersbox.scrcpyviewer.scrcpy.ControlMessage
 import com.programmersbox.scrcpyviewer.scrcpy.RecordingInfo
@@ -33,6 +34,9 @@ interface AgentAdb {
 
     /** `adb pull [source] [target]`: null on success, else adb's error line. */
     suspend fun pull(serial: String, source: String, target: Path): String?
+
+    /** `adb push [local] [target]`: null on success, else adb's error line. */
+    suspend fun push(serial: String, local: Path, target: String): String?
 }
 
 class AdbAgentAdb(private val client: AdbClient) : AgentAdb {
@@ -44,6 +48,11 @@ class AdbAgentAdb(private val client: AdbClient) : AgentAdb {
 
     override suspend fun pull(serial: String, source: String, target: Path): String? {
         val result = client.exec(*pullArgs(serial, source, target).toTypedArray())
+        return if (result.exitCode == 0) null else adbErrorLine(result)
+    }
+
+    override suspend fun push(serial: String, local: Path, target: String): String? {
+        val result = client.exec(*pushArgs(serial, local, target).toTypedArray())
         return if (result.exitCode == 0) null else adbErrorLine(result)
     }
 }
@@ -78,6 +87,11 @@ class PhoneDeps(
      * swept at app start and when the agent server stops ([sweepAgentDbCache]).
      */
     val dbCacheDir: () -> Path = { cacheDir().resolveSibling(DB_CACHE) },
+    /**
+     * `push_file`'s temp copies of content the agent sends, each deleted once pushed: kept apart from [cacheDir], whose
+     * pruning could delete one mid-push.
+     */
+    val pushCacheDir: () -> Path = { cacheDir().resolveSibling(PUSH_CACHE) },
     /** How long `db_query` lets one statement run before stopping it. */
     val dbQueryTimeoutMs: Long = 10_000,
 ) {
@@ -86,6 +100,9 @@ class PhoneDeps(
 
         /** [dbCacheDir]'s folder name, beside the agent cache in the app's data folder. */
         const val DB_CACHE = "agent-db-cache"
+
+        /** [pushCacheDir]'s folder name, beside the agent cache in the app's data folder. */
+        const val PUSH_CACHE = "agent-push-cache"
 
         /** No phone tools available: adb refuses, nothing is attached. */
         val None = PhoneDeps(
@@ -97,6 +114,8 @@ class PhoneDeps(
                 override suspend fun execOut(serial: String, cmd: String): ByteArray = throw IllegalStateException(UNAVAILABLE)
 
                 override suspend fun pull(serial: String, source: String, target: Path): String? = throw IllegalStateException(UNAVAILABLE)
+
+                override suspend fun push(serial: String, local: Path, target: String): String? = throw IllegalStateException(UNAVAILABLE)
             },
             devices = { emptyList() },
             bugReports = null,

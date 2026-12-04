@@ -13,6 +13,7 @@ import com.programmersbox.scrcpyviewer.agent.tools.fileTools
 import com.programmersbox.scrcpyviewer.agent.tools.inputTools
 import com.programmersbox.scrcpyviewer.agent.tools.logTools
 import com.programmersbox.scrcpyviewer.agent.tools.parseWmSize
+import com.programmersbox.scrcpyviewer.agent.tools.pushTools
 import com.programmersbox.scrcpyviewer.agent.tools.recordingTools
 import com.programmersbox.scrcpyviewer.agent.tools.resolvePhoneSerial
 import com.programmersbox.scrcpyviewer.agent.tools.screenTools
@@ -150,6 +151,7 @@ class AgentToolsImpl(
         appControlTools(reg)
         databaseTools(reg)
         fileTools(reg)
+        pushTools(reg)
         deviceTools(reg)
         actionTools(reg)
         reg.controlTools()
@@ -183,6 +185,9 @@ class AgentToolsImpl(
 
         fun string(name: String): String? = (args[name] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.contentOrNull
             ?.trim()?.ifEmpty { null }
+
+        /** [name] exactly as sent (no trimming, empty kept): for content whose whitespace matters. */
+        fun rawString(name: String): String? = (args[name] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.contentOrNull
 
         fun long(name: String): Long? {
             val p = args[name] as? JsonPrimitive ?: return null
@@ -731,6 +736,7 @@ class AgentToolsImpl(
             "clear_app_data" to "cleared app data",
             "set_permission" to "changed a permission",
             "open_link" to "opened a link",
+            "push_file" to "copied a file to the phone",
         )
 
         /** The last line of a tool's description: the switch that governs it. */
@@ -752,6 +758,7 @@ class AgentToolsImpl(
             "list_dir", "pull_file", "device_state", "list_actions",
             "tap", "swipe", "type_text", "press_key",
             "launch_app", "stop_app", "clear_app_data", "set_permission", "open_link",
+            "push_file",
         )
 
         const val SETTLE_MS = 5_000L

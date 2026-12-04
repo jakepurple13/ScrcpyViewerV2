@@ -36,6 +36,19 @@ class FakeAgentAdb(private vararg val replies: Pair<String, String>) : AgentAdb 
         return error
     }
 
+    /** One [push]: the target and the local file's bytes at the time (a temp file may be gone afterwards). */
+    class Push(val serial: String, val local: Path, val target: String, val bytes: ByteArray)
+
+    val pushes = mutableListOf<Push>()
+
+    /** What [push] answers by target prefix: null (success) when none matches. */
+    val pushErrors = mutableMapOf<String, String>()
+
+    override suspend fun push(serial: String, local: Path, target: String): String? {
+        pushes += Push(serial, local, target, Files.readAllBytes(local))
+        return pushErrors.entries.firstOrNull { target.startsWith(it.key) }?.value
+    }
+
     override fun stream(serial: String, cmd: String): Flow<String> {
         commands += cmd
         return streams.entries.firstOrNull { cmd.startsWith(it.key) }?.value ?: throw IllegalStateException("unexpected adb: $cmd")
