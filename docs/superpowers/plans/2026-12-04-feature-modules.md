@@ -302,7 +302,8 @@ includes it where `@ComponentScan("com.programmersbox.scrcpyviewer.ui")` used to
 - [ ] **Step 1:** `build.yml` test job: add `gradle/actions/setup-gradle` (pinned major `v4`) with
   `cache-read-only: ${{ github.ref != 'refs/heads/main' }}`; run `./gradlew :composeApp:downloadBundledTools jvmTest`
   (keep `xvfb-run` and the in-process flag on Linux); upload `**/build/reports/tests/**` and
-  `**/build/test-results/**`. Package job: task paths only.
+  `**/build/test-results/**`. Package job: task paths only. On tag runs (`refs/tags/v*`) the test step adds
+  `--no-build-cache`, so every unit test runs fresh before a release (user decision 2026-12-04).
 - [ ] **Step 2:** `gradle.properties`: `org.gradle.caching=true`. Measure a clean `jvmMainClasses` with
   `org.gradle.parallel=true` using the Task 0 RSS sampler; keep it on only if peak RSS ≤ the Task 0 baseline peak.
   Otherwise leave it off and pass `--parallel` in CI only.
