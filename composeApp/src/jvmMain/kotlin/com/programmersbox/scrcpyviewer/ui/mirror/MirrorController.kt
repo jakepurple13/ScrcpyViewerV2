@@ -87,6 +87,15 @@ class MirrorController(
     /** Serials whose window, about to compose for a session that ran in the background, should come to the front. */
     private val frontPending = HashSet<String>()
 
+    /**
+     * Serials whose window came from the background ([showWindow]): closing that window ([closeWindow]) puts the
+     * session back there. Cleared when the session ends.
+     */
+    private val shownFromBackground = HashSet<String>()
+
+    /** Each background session's [endInBackground] watcher, while it runs. */
+    private val backgroundWatchers = HashMap<ScrcpySession, Job>()
+
     private val clipboardJobs = HashMap<ScrcpySession, Job>()
     private val closing = ArrayList<Job>()
 
@@ -158,6 +167,7 @@ class MirrorController(
     /** Caller holds [lock]. The front request is set before the window can compose. */
     private fun giveWindow(serial: String) {
         frontPending += serial
+        shownFromBackground += serial
         _background.update { it - serial }
     }
 
@@ -176,6 +186,26 @@ class MirrorController(
         if (serial in _open.value) _closeRequests.tryEmit(serial)
     }
 
+    /**
+     * The user closed [serial]'s mirror window. A window shown from the background ([showWindow]) goes away and the
+     * session goes back to the [background], running on (same session, an agent's control and recording kept);
+     * any other window [close]s with its session.
+     */
+    fun closeWindow(serial: String) {
+        synchronized(lock) {
+            val session = _open.value[serial]
+            if (session != null && serial in shownFromBackground && serial !in _background.value) {
+                shownFromBackground -= serial
+                frontPending -= serial
+                _background.update { it + serial }
+                // Its watcher may have ended while the window showed (a disconnect shows the scrim there).
+                endInBackground(serial, session)
+                return
+            }
+        }
+        close(serial)
+    }
+
     /** Closes [serial]'s window and session. */
     fun close(serial: String) {
         val session = synchronized(lock) {
@@ -183,6 +213,7 @@ class MirrorController(
             _open.update { it - serial }
             _background.update { it - serial }
             frontPending -= serial
+            shownFromBackground -= serial
             s
         }
         shutDown(session)
@@ -209,6 +240,7 @@ class MirrorController(
             _open.value = emptyMap()
             _background.value = emptySet()
             frontPending.clear()
+            shownFromBackground.clear()
             all
         }
         sessions.forEach(::shutDown)
@@ -263,12 +295,14 @@ class MirrorController(
 
     /**
      * Closes [session] when it disconnects or [serial]'s device goes away, unless by then it has a window (which
-     * shows the Disconnected scrim and Reconnect) or was replaced.
+     * shows the Disconnected scrim and Reconnect) or was replaced. One watcher per session at a time. Caller holds
+     * [lock].
      */
     private fun endInBackground(serial: String, session: ScrcpySession) {
+        if (backgroundWatchers[session]?.isActive == true) return
         // Present at start, or seen later: its leaving the list is the device going away.
         val seen = AtomicBoolean(devices.value.any { it.serial == serial })
-        scope.launch {
+        backgroundWatchers[session] = scope.launch {
             merge(
                 session.status.filter { it == SessionStatus.Disconnected || it == SessionStatus.Failed }.map { },
                 devices.map { list -> list.any { it.serial == serial } }
@@ -280,6 +314,7 @@ class MirrorController(
                     if (it) {
                         _open.update { m -> m - serial }
                         _background.update { b -> b - serial }
+                        shownFromBackground -= serial
                     }
                 }
             }
@@ -290,6 +325,7 @@ class MirrorController(
     private fun shutDown(session: ScrcpySession) {
         synchronized(lock) {
             clipboardJobs.remove(session)?.cancel()
+            backgroundWatchers.remove(session)?.cancel()
             // Nothing shows the session now (its window closed, or the reconnected session replaced it): the last
             // frame the Disconnected scrim kept can go.
             val job = scope.launch {

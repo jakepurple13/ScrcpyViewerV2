@@ -296,6 +296,40 @@ class MirrorControllerTest {
     }
 
     @Test
+    fun closingAShownWindowReturnsToTheBackground() = runBlocking<Unit> {
+        controller.open("A", window = false)
+        val session = controller.open.value.getValue("A")
+        controller.showWindow("A")
+        controller.closeWindow("A")
+        assertEquals(setOf("A"), controller.background.value)
+        assertSame(session, controller.open.value.getValue("A")) // no restart
+        assertEquals(1, launchers.getValue("A").size)
+        // Shown again later: a window again, brought to the front.
+        controller.showWindow("A")
+        assertEquals(emptySet(), controller.background.value)
+        assertTrue(controller.takeFrontRequest("A"))
+        assertSame(session, controller.open.value.getValue("A"))
+    }
+
+    @Test
+    fun `closing a window opened as a window ends its session`() = runBlocking<Unit> {
+        controller.open("A")
+        controller.closeWindow("A")
+        assertTrue("A" !in controller.open.value)
+        assertEquals(emptySet(), controller.background.value)
+    }
+
+    @Test
+    fun `a session back in the background still ends when its device leaves`() = runBlocking<Unit> {
+        controller.open("A", window = false)
+        controller.showWindow("A")
+        controller.closeWindow("A")
+        devices.value = listOf(device("B"))
+        withTimeout(5_000) { controller.open.first { "A" !in it } }
+        assertEquals(emptySet(), controller.background.value)
+    }
+
+    @Test
     fun `a window session never has no-audio-playback added`() = runBlocking<Unit> {
         controller.open("A")
         assertEquals(emptySet(), controller.background.value)

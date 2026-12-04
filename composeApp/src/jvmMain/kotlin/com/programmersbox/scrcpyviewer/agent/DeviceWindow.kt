@@ -2,6 +2,7 @@ package com.programmersbox.scrcpyviewer.agent
 
 import com.programmersbox.scrcpyviewer.ui.mirror.network.AgentAnswer
 import com.programmersbox.scrcpyviewer.ui.mirror.network.NetConfirm
+import kotlinx.coroutines.flow.StateFlow
 
 /** A window that shows one device to the user: where agent prompts and the agent chip live. */
 interface DeviceWindow {
@@ -12,6 +13,9 @@ interface DeviceWindow {
      * session): what the user granted here holds in that window.
      */
     val handedOff: Boolean get() = false
+
+    /** What agents did here (last actions, recording) as the agent chip shows it; null where nothing keeps it. */
+    val agentActivity: StateFlow<SessionActivity>? get() = null
 
     /**
      * Asks the user: may [tool] [action] (on [app]) here? [phrase] names the change in the title ("tap and type").
@@ -56,6 +60,12 @@ interface DeviceWindows {
      * did there (their recording and last actions), so its agent chip goes on where the session left off.
      */
     suspend fun handOver(w: DeviceWindow) = Unit
+
+    /**
+     * [serial]'s mirror window, shown from its background session, closed and the session went back to the
+     * background: [granted] (the tools holding a grant) and what agents did in the window go on there.
+     */
+    fun handBack(serial: String, granted: List<String>) = Unit
 }
 
 /** These windows and [other]'s: a serial's window is this one's when it has one, else [other]'s. */
@@ -77,6 +87,11 @@ operator fun DeviceWindows.plus(other: DeviceWindows): DeviceWindows {
         override suspend fun handOver(w: DeviceWindow) {
             first.handOver(w)
             other.handOver(w)
+        }
+
+        override fun handBack(serial: String, granted: List<String>) {
+            first.handBack(serial, granted)
+            other.handBack(serial, granted)
         }
     }
 }

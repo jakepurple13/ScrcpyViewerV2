@@ -318,8 +318,18 @@ class PermissionGate(
         windows.handOver(w)
     }
 
-    /** [serial]'s mirror window closed: every grant and refusal on it ends, and its idle locks go. */
+    /**
+     * [serial]'s mirror window (or background session) closed: every grant and refusal on it ends, and its idle locks
+     * go. A window shown from a background session that went back there hands its grants back instead.
+     */
     fun onWindowClosed(serial: String) {
+        // Its session went back to the background (the window was shown from there): control goes on there.
+        windows.window(serial)?.let { back ->
+            val granted = grants.keys.filter { it.serial == serial }
+            granted.forEach { grants[it] = Grant(WeakReference(back)) }
+            windows.handBack(serial, granted.map { it.tool })
+            return
+        }
         grants.keys.removeIf { it.serial == serial }
         controlling.filter { it.serial == serial }.forEach { end(it, ControlEnd.WindowClosed) }
         denied.keys.removeIf { it.serial == serial }

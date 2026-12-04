@@ -564,7 +564,7 @@ fun MirrorWindow(
     // (or a little, in place, when the main window does not show it), then it closes.
     val closeWindow: () -> Unit = close@{
         val w = windowHandle
-        if (wake == null || w == null) return@close controller.close(serial)
+        if (wake == null || w == null) return@close controller.closeWindow(serial)
         if (closing) return@close
         closing = true
         uiScope.launch {
@@ -576,7 +576,7 @@ fun MirrorWindow(
                     animateWindowBounds(w, to, MIRROR_ZOOM_OUT_MILLIS, grow = false, screenGeometry)
                 }
             } finally {
-                controller.close(serial)
+                controller.closeWindow(serial)
             }
         }
     }

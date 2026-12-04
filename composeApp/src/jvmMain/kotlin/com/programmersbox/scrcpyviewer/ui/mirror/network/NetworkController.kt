@@ -441,7 +441,7 @@ class NetworkController(
     private val _agentActivity = MutableStateFlow(SessionActivity())
 
     /** [agentLast] and [agentRecording] as a flow, for the Agents screen: it updates from any thread, outside composition. */
-    val agentActivity: StateFlow<SessionActivity> = _agentActivity.asStateFlow()
+    override val agentActivity: StateFlow<SessionActivity> = _agentActivity.asStateFlow()
 
     private val _takeBackRequests = MutableSharedFlow<String>(extraBufferCapacity = 8)
 
@@ -1141,8 +1141,9 @@ class NetworkController(
     fun close() {
         if (closed) return
         closed = true
-        agentLast = emptyMap()
+        // Before the chip's state clears: a session going back to the background takes what agents did here along.
         registry.unregister(this)
+        agentLast = emptyMap()
         val asks = agentAsks.toList()
         agentAsks.clear()
         asks.forEach { it.answer.complete(AgentAnswer.Closed) }

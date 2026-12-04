@@ -91,6 +91,31 @@ class BackgroundSession(
         windowed = true
     }
 
+    /** The mirror window this session moved to ([replayInto]); what agents did there comes back from it ([resume]). */
+    @Volatile
+    private var handedTo: DeviceWindow? = null
+
+    /** Its window closed: the session runs in the background again. */
+    internal fun handBack() {
+        windowed = false
+    }
+
+    /**
+     * Back from its window: [granted] (the tools holding a grant there) and the window's last actions and recording
+     * carry on here.
+     */
+    internal fun resume(granted: List<String>) {
+        val there = handedTo?.agentActivity?.value
+        handedTo = null
+        _activity.update { act ->
+            act.copy(
+                agents = act.agents + granted.filterNot { it in act.agents },
+                lastAction = act.lastAction + (there?.lastAction ?: emptyMap()),
+                recording = if (there != null) there.recording else act.recording,
+            )
+        }
+    }
+
     /** When (by [clock]) the user last pressed Allow on this session's notification. */
     @Volatile
     private var allowedAt: Long? = null
@@ -131,6 +156,7 @@ class BackgroundSession(
 
     /** What agents did here goes on in [w], the mirror window this session moved to (Show window). */
     internal suspend fun replayInto(w: DeviceWindow) {
+        handedTo = w
         val act = _activity.value
         act.lastAction.forEach { (tool, action) -> w.noteAgentCall(tool, action) }
         act.recording?.let { w.noteAgentRecording(it.tool, it.startedAtMillis) }
@@ -207,6 +233,9 @@ class BackgroundSessions(
 
     private fun newSession(serial: String) = BackgroundSession(serial, { deviceName(serial) }, notifier, onShowAgents, clock)
 
+    /** Under [lock]: [serial]'s shown session, back in the background now that its window closed. */
+    private fun backFromWindow(serial: String): BackgroundSession? = shown.remove(serial)?.also { it.handBack() }
+
     /**
      * Brings [sessions] in line with [mirrors]. Reads the controller's current sets, never the emitted ones: an older
      * emission must not drop a session [window] made for a serial that went to the background since.
@@ -219,7 +248,7 @@ class BackgroundSessions(
             val background = mirrors.background.value
             val open = mirrors.open.value.keys
             val before = _sessions.value
-            _sessions.value = background.associateWith { serial -> before[serial] ?: newSession(serial) }
+            _sessions.value = background.associateWith { serial -> before[serial] ?: backFromWindow(serial) ?: newSession(serial) }
             for ((serial, session) in before) {
                 if (serial in background) continue
                 if (serial in open) {
@@ -251,7 +280,7 @@ class BackgroundSessions(
         if (serial !in mirrors.background.value) return null
         return synchronized(lock) {
             _sessions.value[serial] ?: if (serial in mirrors.background.value) {
-                newSession(serial).also { _sessions.value += (serial to it) }
+                (backFromWindow(serial) ?: newSession(serial)).also { _sessions.value += (serial to it) }
             } else {
                 null
             }
@@ -281,6 +310,10 @@ class BackgroundSessions(
     /** Stops [serial]'s background recording when [tool] runs it (an agent taken back while the session goes on). */
     fun stopRecordingOf(serial: String, tool: String) {
         if (_sessions.value[serial]?.activity?.value?.recording?.tool == tool) stopRecording(serial)
+    }
+
+    override fun handBack(serial: String, granted: List<String>) {
+        _sessions.value[serial]?.resume(granted)
     }
 
     /** [w] is the mirror window a shown session moved to: it gets what agents did there. */

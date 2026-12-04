@@ -79,7 +79,17 @@ class BackgroundSessionsTest {
     )
     private val events = Recorder()
     private val registry = CaptureRegistry(scope)
-    private val gate = PermissionGate({ AgentSettings(enabled = true) }, registry + sessions, events = events)
+    private val board = AgentBoard(
+        kotlinx.coroutines.flow.flowOf(emptyList()), sessions.sessions,
+        windowActivityFrom(registry.controllers) { it.agentActivity }, { "Galaxy A15" }, scope,
+    )
+    private val gate = PermissionGate({ AgentSettings(enabled = true) }, registry + sessions, events = events + board)
+
+    /** The user closes "s"'s mirror window: the controller's close path, then the window's network controller goes. */
+    private fun closeWindow(window: NetworkController) {
+        mirrors.closeWindow("s")
+        window.close()
+    }
 
     /** The mirror window composing for "s" after Show window: its controller registers. */
     private fun openWindow(): NetworkController = NetworkController(
@@ -336,5 +346,69 @@ class BackgroundSessionsTest {
             listOf("start s claude-code", "start s codex", "end s claude-code TakenBack", "end s codex TakenBack"),
             events.log,
         )
+    }
+
+    @Test
+    fun closingAShownWindowKeepsTheAgentsControlAndRecording() = runBlocking<Unit> {
+        val session = openInBackground()
+        grant("claude-code")
+        session.noteAgentRecording("claude-code", 42L)
+        mirrors.showWindow("s")
+        eventually { "s" !in sessions.sessions.value }
+        val window = openWindow()
+        eventually { window.agentActivity.value.recording != null } // replayed into the window
+        window.noteAgentCall("claude-code", "typed")
+        closeWindow(window)
+
+        eventually { "s" in sessions.sessions.value }
+        val back = sessions.sessions.value.getValue("s")
+        assertTrue(back === session) // the same session goes on
+        assertTrue("s" in mirrors.background.value)
+        assertEquals(listOf("start s claude-code"), events.log) // no WindowClosed
+        assertTrue(gate.granted("s", "claude-code"))
+        val asked = notifier.notices.size
+        assertEquals(Gate.Allowed, gate.allowChange("claude-code", "s", "tap", null, phrase = "tap and type"))
+        assertEquals(asked, notifier.notices.size) // no new prompt
+        assertEquals(AgentRecordingNote("claude-code", 42L), back.activity.value.recording)
+        assertEquals("typed", back.activity.value.lastAction["claude-code"])
+        eventually { board.state.value.controlling.singleOrNull()?.mode == RunMode.Background }
+    }
+
+    @Test
+    fun aWindowOpenedAsAWindowStillEndsControlWhenClosed() = runBlocking<Unit> {
+        val allowing = PermissionGate(
+            { AgentSettings(enabled = true, changeMode = ChangeMode.Allow) }, registry + sessions, events = events,
+        )
+        mirrors.open("s")
+        val window = openWindow()
+        assertEquals(Gate.Allowed, allowing.allowChange("claude-code", "s", "tap", null, phrase = "tap and type"))
+        closeWindow(window)
+        eventually { "end s claude-code WindowClosed" in events.log }
+        assertTrue("s" !in mirrors.open.value)
+        assertTrue("s" !in sessions.sessions.value)
+    }
+
+    @Test
+    fun showCloseShowAgainKeepsWorking() = runBlocking<Unit> {
+        val session = openInBackground()
+        grant("claude-code")
+        repeat(2) {
+            mirrors.showWindow("s")
+            assertTrue(mirrors.takeFrontRequest("s")) // the new window comes to the front each time
+            eventually { "s" !in sessions.sessions.value }
+            val window = openWindow()
+            eventually { "claude-code" in window.agentsGranted }
+            assertEquals(Gate.Allowed, gate.allowChange("claude-code", "s", "tap", null, phrase = "tap and type"))
+            closeWindow(window)
+            eventually { "s" in sessions.sessions.value }
+            assertTrue(sessions.sessions.value.getValue("s") === session)
+            assertEquals(Gate.Allowed, gate.allowChange("claude-code", "s", "tap", null, phrase = "tap and type"))
+        }
+        assertEquals(1, notifier.notices.size) // asked once, at the start
+        assertEquals(listOf("start s claude-code"), events.log)
+        // End session still ends it.
+        sessions.end("s")
+        eventually { "end s claude-code WindowClosed" in events.log }
+        assertTrue("s" !in mirrors.open.value)
     }
 }
