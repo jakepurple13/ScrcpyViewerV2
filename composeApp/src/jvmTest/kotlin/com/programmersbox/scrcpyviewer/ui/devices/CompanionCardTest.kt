@@ -140,6 +140,22 @@ class CompanionCardTest {
     }
 
     @Test
+    fun currentCompanionCanBeReinstalled() = onEdt {
+        // A fresh Scrcpy Vwr build can carry a new companion with the same version: Reinstall pushes it anyway.
+        val calls = Calls()
+        scene({ CompanionCardState.Installed(watch, RemoteRow.Available) }, calls).use {
+            click("Reinstall companion app")
+            assertEquals(listOf(CompanionEdition.Wear), calls.installs)
+        }
+        scene({ CompanionCardState.Installed(phone.copy(status = CompanionStatus.Outdated), RemoteRow.Available) }).use {
+            assertFalse("Reinstall companion app" in texts(), "Outdated shows Update instead: ${texts()}")
+        }
+        scene({ CompanionCardState.Installed(phone.copy(status = CompanionStatus.Newer), RemoteRow.Available) }).use {
+            assertFalse("Reinstall companion app" in texts(), "a newer one can't be replaced with an older one: ${texts()}")
+        }
+    }
+
+    @Test
     fun setUpNeedsCurrentCompanion() = onEdt {
         scene({ CompanionCardState.Installed(phone.copy(status = CompanionStatus.Outdated), RemoteRow.Available) }).use {
             assertTrue("Update companion app" in texts(), "${texts()}")
@@ -253,8 +269,10 @@ class CompanionCardTest {
 
     @Test
     fun updatedCompanionHeightAnimates() = onEdt {
-        val outdated = CompanionCardState.Installed(phone.copy(status = CompanionStatus.Outdated), RemoteRow.Available)
-        assertGlides(heights(motion = true, outdated, CompanionCardState.Installed(phone, RemoteRow.Available)))
+        // Update runs through Installing; the card then grows into the installed rows. (Outdated to Current swaps the
+        // Update line for the Reinstall line, so the height barely changes.)
+        val installing = CompanionCardState.Installing(CompanionEdition.PhoneTablet, KindWord.Phone)
+        assertGlides(heights(motion = true, installing, CompanionCardState.Installed(phone, RemoteRow.Available)))
     }
 
     @Test

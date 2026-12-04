@@ -54,4 +54,11 @@ class RemoteControlTest {
     @Test fun lastLineWithoutNewlineIsRead() {
         assertEquals(RemoteControl.Disable, readRemoteControl(ByteArrayInputStream("{\"type\":\"Disable\"}".toByteArray())))
     }
+
+    @Test fun helloWithoutAdbReadyDecodesTrue() {
+        // A companion from before adbReady existed says nothing: assume remote debugging is on.
+        val line = "{\"type\":\"Hello\",\"version\":1,\"kind\":\"Phone\",\"edition\":\"Phone\",\"name\":\"Pixel 8\"}\n"
+        val m = readRemoteControl(ByteArrayInputStream(line.toByteArray()))
+        assertEquals(true, (m as RemoteControl.Hello).adbReady)
+    }
 }

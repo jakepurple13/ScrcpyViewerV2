@@ -194,6 +194,14 @@ internal fun DevicesScreen(
     if (pairAnchor.showing) {
         // Owned by the dialog: closing it clears the ViewModel, which stops polling.
         val pairingVm = koinViewModel<WifiPairingViewModel>(viewModelStoreOwner = rememberComposedViewModelStoreOwner())
+        LaunchedEffect(pairingVm) { viewModel.state.collect { pairingVm.devicesChanged(it.devices) } }
+        LaunchedEffect(pairingVm) {
+            // A device linked on the Remote tab is ready: select it and close.
+            pairingVm.remoteReady.collect {
+                viewModel.select(it)
+                pairing = false
+            }
+        }
         LaunchedEffect(pairingVm) {
             pairingVm.results.collect {
                 viewModel.notify(it)
@@ -395,6 +403,7 @@ internal fun DevicesContent(
                         },
                         // Info is read per adb link: compare it with the selected serial, not the phone key.
                         infoSerialOf = { it.state.selectedSerial },
+                        infoHeader = { CompanionStrip(companion, companionActions.onInstall, motion) },
                     ) { page, tabModifier ->
                         val shown = page.state
                         ViewSwitch(shown.advanced, tabModifier) { advanced, motion ->

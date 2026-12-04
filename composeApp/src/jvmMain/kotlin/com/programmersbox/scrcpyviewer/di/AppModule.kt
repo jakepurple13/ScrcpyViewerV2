@@ -13,7 +13,10 @@ import com.programmersbox.scrcpyviewer.remote.RemoteSetupClient
 import com.programmersbox.scrcpyviewer.remote.RemoteSetupFlow
 import com.programmersbox.scrcpyviewer.remote.IrohTransport
 import com.programmersbox.scrcpyviewer.remote.RemoteBridge
+import com.programmersbox.scrcpyviewer.remote.CodeLinking
+import com.programmersbox.scrcpyviewer.remote.RemoteCodeLink
 import com.programmersbox.scrcpyviewer.remote.RemoteConnector
+import com.programmersbox.scrcpyviewer.remote.RemoteSerials
 import com.programmersbox.scrcpyviewer.remote.RemoteDirectory
 import com.programmersbox.scrcpyviewer.remote.RemoteTransport
 import com.programmersbox.scrcpyviewer.remote.DesktopIdentityStore
@@ -544,6 +547,14 @@ class RemoteModule {
         runnerFor = { d -> ShellRunner(client, d.serial) },
         scope = scope,
     )
+
+    @Singleton(binds = [CodeLinking::class])
+    fun remoteCodeLink(transport: RemoteTransport, bridge: RemoteBridge, store: RemoteDeviceStore): RemoteCodeLink =
+        RemoteCodeLink(transport, bridge, store, computerName = ::localComputerName)
+
+    @Singleton(createdAtStart = true)
+    fun remoteSerials(store: RemoteDeviceStore, tracker: DeviceTracker, scope: AppScope): RemoteSerials =
+        RemoteSerials(store, tracker.devices, scope)
 
     @Singleton(createdAtStart = true)
     fun remoteConnector(wireless: WirelessAdb, bridge: RemoteBridge, store: RemoteDeviceStore, tracker: DeviceTracker, scope: AppScope): RemoteConnector =

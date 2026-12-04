@@ -53,6 +53,15 @@ class RemoteDirectoryTest {
     }
 
     @Test
+    fun adbOffIsReachableButNotAdbReady(): Unit = runBlocking {
+        val dir = RemoteDirectory(store, status, scope, clock = { now })
+        assertEquals(true, dir.infos.value.getValue(record.adbSerial).adbReady, "nothing said yet: assume on")
+        status.value = mapOf(peer to BridgeStatus.Up(LinkPath.Direct, now, adbReady = false))
+        val info = withTimeout(5.seconds) { dir.infos.first { it.getValue(record.adbSerial).reachable } }.getValue(record.adbSerial)
+        assertEquals(false, info.adbReady)
+    }
+
+    @Test
     fun touchesLastSeenOnUpAndDown(): Unit = runBlocking {
         RemoteDirectory(store, status, scope, clock = { now })
         now = 20_000

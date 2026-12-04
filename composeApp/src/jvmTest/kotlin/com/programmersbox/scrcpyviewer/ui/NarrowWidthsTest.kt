@@ -346,6 +346,32 @@ class NarrowWidthsTest {
         }
     }
 
+    /** The pairing dialog's Remote tab: the six code boxes and its Link button fit every window. */
+    @Test
+    fun `Pairing dialog - Remote tab at every window width`() {
+        for (window in windows) onEdt {
+            val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true) {
+                        WifiPairingDialog(
+                            WifiPairingState(tab = PairingTab.Remote, remote = RemoteLinkUi.Entering("482")),
+                            WifiPairingActions(), onDismiss = {},
+                        )
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                check(d, "Link", window, "Remote tab at $window")
+                val boxes = d.nodes().filter { it.config.getOrNull(SemanticsProperties.TestTag) == "code-box" }
+                assertEquals(6, boxes.size, "Remote tab at $window: six code boxes")
+                assertTrue(boxes.all { it.displayed(window) }, "Remote tab at $window: every code box is inside the window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
     // Presets.
 
     private val qa = Preset("qa", "QA default", "Sharp video, no audio.", OptionValues(mapOf("max-size" to "1920", "max-fps" to "60", "no-audio" to null, "show-touches" to null)))

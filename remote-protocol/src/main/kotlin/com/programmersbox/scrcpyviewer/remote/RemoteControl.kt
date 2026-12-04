@@ -62,6 +62,11 @@ sealed interface RemoteControl {
         val edition: Edition,
         val name: String,
         val serial: String? = null,
+        /**
+         * Whether adbd listens on 5555 (legacy network mode). A device linked by code may not be in it yet; a companion
+         * from before this field reads as true.
+         */
+        val adbReady: Boolean = true,
     ) : RemoteControl
 
     /** Heartbeat; [at] is the sender's clock in ms. */

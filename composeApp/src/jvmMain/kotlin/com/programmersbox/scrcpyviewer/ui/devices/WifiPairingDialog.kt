@@ -92,15 +92,17 @@ data class WifiPairingActions(
     val submit: () -> Unit = {},
     val restartAdb: () -> Unit = {},
     val startScan: () -> Unit = {},
+    /** Text typed or pasted into the Remote tab's code boxes. */
+    val typeCode: (String) -> Unit = {},
 )
 
 fun WifiPairingViewModel.actions() = WifiPairingActions(
     selectTab = ::selectTab, choose = ::choose, setCode = ::setCode, setIp = ::setIp, setPort = ::setPort,
     setPairPort = ::setPairPort, setPairCode = ::setPairCode, submit = ::submit, restartAdb = ::restartAdb,
-    startScan = ::startScan,
+    startScan = ::startScan, typeCode = ::typeCode,
 )
 
-private val PairingTabLabels = mapOf(PairingTab.Qr to "QR code", PairingTab.Code to "Pairing code", PairingTab.Ip to "IP address")
+private val PairingTabLabels = mapOf(PairingTab.Qr to "QR code", PairingTab.Code to "Pairing code", PairingTab.Ip to "IP address", PairingTab.Remote to "Remote")
 
 /**
  * "Pair device over Wi-Fi": QR code, pairing code and IP address tabs.
@@ -206,10 +208,10 @@ private fun PairingBody(state: WifiPairingState, actions: WifiPairingActions) {
                 )
             }
         }
-        // Three equal tabs when they fit; a scrolling row once the body is too narrow for the labels.
+        // Equal tabs when they fit; a scrolling row once the body is too narrow for the four labels.
         BoxWithConstraints {
             AnimatedContent(
-                targetState = maxWidth < 360.dp,
+                targetState = maxWidth < 440.dp,
                 transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(150)) },
                 label = "tab row",
             ) { narrow ->
@@ -236,6 +238,7 @@ private fun PairingBody(state: WifiPairingState, actions: WifiPairingActions) {
                     PairingTab.Qr -> QrTab(state)
                     PairingTab.Code -> CodeTab(state, actions)
                     PairingTab.Ip -> IpTab(state, actions)
+                    PairingTab.Remote -> RemoteTab(state, actions)
                 }
             }
         }
@@ -314,14 +317,14 @@ private fun QrTab(state: WifiPairingState) {
 }
 
 @Composable
-private fun StatusLine(text: String, trailing: String? = null) {
+internal fun StatusLine(text: String, trailing: String? = null, spinner: Boolean = true) {
     Row(
         Modifier.fillMaxWidth().clip(styledCorner(10.dp)).background(MaterialTheme.colorScheme.surfaceContainerLow)
             .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+        if (spinner) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
         Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
         if (trailing != null) {
             Text(trailing, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

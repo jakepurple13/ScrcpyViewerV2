@@ -95,6 +95,8 @@ fun DeviceInfoPane(
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
     reduceMotion: Boolean = LocalReduceMotion.current,
+    /** Shown under the name, above the cards (the companion line). */
+    header: @Composable () -> Unit = {},
 ) {
     CompositionLocalProvider(LocalReduceMotion provides reduceMotion) {
         val body = bodyOf(state)
@@ -115,6 +117,7 @@ fun DeviceInfoPane(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            header()
             AnimatedContent(
                 targetState = body,
                 modifier = Modifier.weight(1f).fillMaxWidth(),

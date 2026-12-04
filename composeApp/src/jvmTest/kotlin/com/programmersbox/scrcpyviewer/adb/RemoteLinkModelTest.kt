@@ -15,9 +15,11 @@ internal fun remoteInfo(
     reachable: Boolean = true,
     enabled: Boolean = true,
     lastSeen: Long? = null,
+    adbReady: Boolean = true,
 ) = RemoteInfo(
     peer = PeerId("a".repeat(64)), name = "Pixel 8", hardwareSerial = hardwareSerial, kind = DeviceKind.Phone,
     enabled = enabled, reachable = reachable, lastSeen = lastSeen, path = if (reachable) LinkPath.Direct else null,
+    adbReady = adbReady,
 )
 
 class RemoteLinkModelTest {

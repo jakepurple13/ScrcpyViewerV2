@@ -7,6 +7,7 @@ import com.programmersbox.scrcpyviewer.adb.MdnsType
 import com.programmersbox.scrcpyviewer.adb.NetworkScanner
 import com.programmersbox.scrcpyviewer.adb.Subnet
 import com.programmersbox.scrcpyviewer.adb.WirelessParsers
+import com.programmersbox.scrcpyviewer.remote.CodeLinkOutcome
 import com.programmersbox.scrcpyviewer.telemetry.FakeTelemetry
 import com.programmersbox.scrcpyviewer.telemetry.TelemetryEvent
 import com.programmersbox.scrcpyviewer.telemetry.TelemetryEvent.WifiPairing
@@ -47,7 +48,7 @@ class WifiPairingViewModelTest {
     }
 
     private fun vm(scope: CoroutineScope = this.scope) =
-        WifiPairingViewModel(wireless, telemetry, random = Random(1), pollMs = 10, connectWaitMs = 100, scope = scope).also { vm ->
+        WifiPairingViewModel(wireless, telemetry, linking = { _, _ -> CodeLinkOutcome.Failed("unused") }, random = Random(1), pollMs = 10, connectWaitMs = 100, scope = scope).also { vm ->
             this.scope.launch { done.complete(vm.results.first()) }
         }
 
@@ -196,7 +197,7 @@ class WifiPairingViewModelTest {
     }
 
     private fun scanVm(vararg alive: String, probedPorts: MutableList<Int> = mutableListOf()) = WifiPairingViewModel(
-        wireless, telemetry, random = Random(1), pollMs = 10, connectWaitMs = 100,
+        wireless, telemetry, linking = { _, _ -> CodeLinkOutcome.Failed("unused") }, random = Random(1), pollMs = 10, connectWaitMs = 100,
         scanner = NetworkScanner(
             subnets = { listOf(Subnet(NetworkScanner.ipToLong("192.168.1.10"), 24)) },
             probe = { host, port, _ -> synchronized(probedPorts) { probedPorts += port }; host in alive },

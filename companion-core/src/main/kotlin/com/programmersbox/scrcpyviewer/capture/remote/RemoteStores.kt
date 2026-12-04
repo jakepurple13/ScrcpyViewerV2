@@ -96,6 +96,16 @@ class LinkedComputers(private val dir: File, private val clock: () -> Long = Sys
 }
 
 /** Whether remote access is on, in `remote.json`; the service reads it when Android restarts it. */
+private val sharedLinked = HashMap<String, LinkedComputers>()
+
+/**
+ * The one [LinkedComputers] for [dir] in this process: the service and the Link screen share it, so a computer linked
+ * on screen is in the service's list at once.
+ */
+fun sharedLinkedComputers(dir: File): LinkedComputers = synchronized(sharedLinked) {
+    sharedLinked.getOrPut(dir.canonicalPath) { LinkedComputers(dir) }
+}
+
 class RemotePrefs(dir: File) {
     @Serializable
     private data class Prefs(val enabled: Boolean = false)

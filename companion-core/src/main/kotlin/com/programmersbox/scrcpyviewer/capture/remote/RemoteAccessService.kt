@@ -64,7 +64,7 @@ class RemoteAccessService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val coreScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val dir by lazy { File(filesDir, "remote") }
-    private val linked by lazy { LinkedComputers(dir) }
+    private val linked by lazy { sharedLinkedComputers(dir) }
     private val prefs by lazy { RemotePrefs(dir) }
     private var core: RemoteAccessCore? = null
     private var setup: LocalSetupServer? = null
