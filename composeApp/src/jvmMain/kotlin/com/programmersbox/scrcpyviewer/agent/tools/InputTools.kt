@@ -63,8 +63,9 @@ internal fun AgentToolsImpl.inputTools(reg: AgentToolsImpl.Registrar) {
         "Taps the phone's screen through its mirror window. Pass exactly one of: x and y (device pixels, as ui_tree " +
             "bounds and screenshot use), text (an element whose text or description is this, case-insensitive; an exact " +
             "match wins over one that only contains it), or resource_id (an element's id, with or without its " +
-            "\"package:id/\" part). An element is tapped at its center. When several elements match, nothing is tapped " +
-            "and they are listed with their bounds: tap by x and y instead.",
+            "\"package:id/\" part). An element is tapped at its center, or at the center of the nearest clickable " +
+            "element around it when it isn't clickable itself; the answer gives the bounds tapped. When several " +
+            "elements match, nothing is tapped and they are listed with their bounds: tap by x and y instead.",
         schema(
             AgentToolsImpl.SERIAL to serialProp,
             "x" to int("Horizontal position in device pixels, from the left."),
@@ -93,17 +94,21 @@ internal fun AgentToolsImpl.inputTools(reg: AgentToolsImpl.Registrar) {
         if (x != null && y != null) before?.check("The point", x, y)
         change(AgentSwitch.Input, action, serial).serialOr { return@tool it }
         val screen = before ?: screen(serial) ?: return@tool Reply.Error(NO_FRAME, "$serial · no picture")
+        var where = ""
         val (px, py) = if (x != null && y != null) {
             screen.check("The point", x, y)
             x to y
         } else {
-            val node = try {
+            val (node, target) = try {
                 findNode(serial, text, id)
             } catch (e: IllegalStateException) {
                 return@tool Reply.Error(e.message.orEmpty(), "$serial · no layout")
             }
-            val center = ((node.bounds[0] + node.bounds[2]) / 2) to ((node.bounds[1] + node.bounds[3]) / 2)
+            val (l, t, r, b) = target.bounds
+            val center = ((l + r) / 2) to ((t + b) / 2)
             screen.check("That element's center", center.first, center.second)
+            where = if (target === node) ", the center of the element at [$l,$t][$r,$b]"
+            else ", the center of the clickable ${target.cls} at [$l,$t][$r,$b] around the match"
             center
         }
         val at = screen.position(px.toFloat(), py.toFloat())
@@ -112,7 +117,7 @@ internal fun AgentToolsImpl.inputTools(reg: AgentToolsImpl.Registrar) {
         if (!withContext(NonCancellable) { touch(serial, InputMapper.ACTION_UP, at, 0f) }) return@tool notTaken(serial)
         phone.mirror.showTap(serial, Offset(at.x.toFloat(), at.y.toFloat()))
         actionWords = text?.let { "tapped “${it.take(CHIP_TEXT)}”" }
-        Reply.Ok("Tapped at $px, $py.", "$serial · tapped $px, $py")
+        Reply.Ok("Tapped at $px, $py$where.", "$serial · tapped $px, $py")
     }
 
     reg.tool(
@@ -159,7 +164,8 @@ internal fun AgentToolsImpl.inputTools(reg: AgentToolsImpl.Registrar) {
 
     reg.tool(
         "type_text",
-        "Types text on the phone through its mirror window, into whatever has focus (tap a field first). At most " +
+        "Types text on the phone through its mirror window, into whatever has focus (tap a field first; the answer " +
+            "says when no text field had focus). At most " +
             "$MAX_TEXT characters. Characters the phone's keyboard can't inject as text (some emoji and other " +
             "scripts, depending on the phone) may be dropped: check with ui_tree. Use press_key for enter or delete.",
         schema(AgentToolsImpl.SERIAL to serialProp, "text" to str("The text to type.")),
@@ -169,6 +175,8 @@ internal fun AgentToolsImpl.inputTools(reg: AgentToolsImpl.Registrar) {
         val text = rawString("text")?.takeIf { it.isNotEmpty() } ?: throw BadArgs("Pass text: what to type.")
         if (text.length > MAX_TEXT) throw BadArgs("At most $MAX_TEXT characters a call; send the rest in another call.")
         val serial = change(AgentSwitch.Input, "type text").serialOr { return@tool it }
+        // Typed anyway: the check can miss a custom field, so it only adds a warning.
+        val noField = textFieldFocused(serial) == false
         var typed = 0
         val partly = { why: String ->
             Reply.Error("Typed $typed of ${text.length} characters, then stopped: $why", "$serial · $typed of ${text.length} chars")
@@ -188,7 +196,8 @@ internal fun AgentToolsImpl.inputTools(reg: AgentToolsImpl.Registrar) {
             }
             typed += chunk.length
         }
-        Reply.Ok("Typed ${text.length} characters.", "$serial · ${text.length} chars")
+        val nowhere = if (noField) ", but no text field had focus, so they may have gone nowhere" else ""
+        Reply.Ok("Typed ${text.length} characters$nowhere.", "$serial · ${text.length} chars")
     }
 
     reg.tool(
@@ -228,9 +237,29 @@ private fun AgentToolsImpl.touch(serial: String, action: Int, at: Position, pres
  * The one element on screen with [text] (text or description; exact matches win over containing ones) or [id]
  * (after ":id/"). Throws [BadArgs] when none or several match, [IllegalStateException] when the screen can't be read.
  */
-private suspend fun AgentToolsImpl.findNode(serial: String, text: String?, id: String?): UiNodeDto {
+private suspend fun AgentToolsImpl.findNode(serial: String, text: String?, id: String?): Pair<UiNodeDto, UiNodeDto> {
+    val tree = readScreen(serial, maxNodes = Int.MAX_VALUE).nodes
+    val node = findIn(tree, text, id)
+    // A label inside a clickable row: the row takes the tap, as a finger would land on it.
+    val target = if (node.clickable == true) node else clickableAround(tree, node) ?: node
+    return node to target
+}
+
+/** The nearest clickable ancestor of [node] in [tree] whose bounds hold [node]'s; null when there is none. */
+private fun clickableAround(tree: List<UiNodeDto>, node: UiNodeDto): UiNodeDto? {
+    fun path(nodes: List<UiNodeDto>): List<UiNodeDto>? {
+        for (n in nodes) {
+            if (n === node) return listOf(n)
+            path(n.children.orEmpty())?.let { return listOf(n) + it }
+        }
+        return null
+    }
+    return path(tree).orEmpty().dropLast(1).lastOrNull { it.clickable == true && it.bounds.encloses(node.bounds) }
+}
+
+private fun findIn(tree: List<UiNodeDto>, text: String?, id: String?): UiNodeDto {
     // Zero-area elements can't be tapped, so they never match.
-    val shown = readScreen(serial, maxNodes = Int.MAX_VALUE).nodes.flatMap { it.flatten() }
+    val shown = tree.flatMap { it.flatten() }
         .filter { n -> n.bounds.let { (l, t, r, b) -> r > l && b > t } }
     val matches = if (text != null) {
         val exact = shown.filter { it.text.equals(text, ignoreCase = true) || it.desc.equals(text, ignoreCase = true) }

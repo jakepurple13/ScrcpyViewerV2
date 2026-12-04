@@ -301,10 +301,16 @@ class LogToolsTest {
     }
 
     @Test
-    fun waitNeedsAFilter(): Unit = runBlocking {
-        val h = harness(FakeAgentAdb())
+    fun waitWithoutAFilterTakesAnyLine(): Unit = runBlocking {
+        val adb = FakeAgentAdb("ps" to ps, "date" to "$waitStart\n")
+        adb.streams[waitStream] = flowOf(three[0] + "\n", three[1] + "\n")
+        val h = harness(adb)
         val client = h.connect(h.start(), "claude-code")
-        client.call("logcat_wait_for", "serial" to "serial").error()
+        val first = client.call("logcat_wait_for", "serial" to "serial").ok().obj
+        assertEquals(false, first["timedOut"]!!.jsonPrimitive.boolean)
+        assertEquals(parseThreadtime(three[0])!!.message, first["line"]!!.jsonObject["message"]!!.jsonPrimitive.content)
+        val blank = client.call("logcat_wait_for", "serial" to "serial", "filter" to "  ").ok().obj
+        assertEquals(parseThreadtime(three[0])!!.message, blank["line"]!!.jsonObject["message"]!!.jsonPrimitive.content)
     }
 
     @Test

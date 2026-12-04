@@ -71,21 +71,7 @@ private fun Kept.build(keep: Set<Kept>): UiNodeDto {
  * doesn't parse, or that declares a DOCTYPE (refused, so no external entity is ever read).
  */
 fun parseUiTree(xml: String, text: String? = null, pkg: String? = null, maxNodes: Int = 400): UiTreeDto {
-    val root = try {
-        val factory = DocumentBuilderFactory.newInstance().apply {
-            setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
-            isXIncludeAware = false
-            isExpandEntityReferences = false
-        }
-        factory.newDocumentBuilder().parse(InputSource(StringReader(xml))).documentElement
-    } catch (e: SAXException) {
-        throw IllegalArgumentException(
-            if ("DOCTYPE" in e.message.orEmpty()) "The screen layout declared a DOCTYPE, which Scrcpy Vwr refuses to read."
-            else "The screen layout wasn't valid XML.",
-            e,
-        )
-    }
-    val tops = root.keep()
+    val tops = parseRoot(xml).keep()
     if (text != null || pkg != null) {
         val matches = tops.asSequence().flatMap { it.all() }.filter {
             (text == null || it.dto.text.orEmpty().contains(text, ignoreCase = true) || it.dto.desc.orEmpty().contains(text, ignoreCase = true)) &&
@@ -103,6 +89,31 @@ fun parseUiTree(xml: String, text: String? = null, pkg: String? = null, maxNodes
         queue += next.children
     }
     return UiTreeDto(tops.filter { it in keep }.map { it.build(keep) }, keep.size, cutNote(keep.size, total))
+}
+
+/** The root element of a `uiautomator dump` [xml]; throws [IllegalArgumentException] as [parseUiTree] says. */
+private fun parseRoot(xml: String): Element = try {
+    val factory = DocumentBuilderFactory.newInstance().apply {
+        setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+        isXIncludeAware = false
+        isExpandEntityReferences = false
+    }
+    factory.newDocumentBuilder().parse(InputSource(StringReader(xml))).documentElement
+} catch (e: SAXException) {
+    throw IllegalArgumentException(
+        if ("DOCTYPE" in e.message.orEmpty()) "The screen layout declared a DOCTYPE, which Scrcpy Vwr refuses to read."
+        else "The screen layout wasn't valid XML.",
+        e,
+    )
+}
+
+/** Whether a text field (an EditText, as Compose and WebView fields read too) has focus in a `uiautomator dump` [xml]. */
+fun hasFocusedTextField(xml: String): Boolean {
+    val nodes = parseRoot(xml).getElementsByTagName("node")
+    return (0 until nodes.length).any { i ->
+        val n = nodes.item(i) as Element
+        n.flag("focused") && n.getAttribute("class").let { it.endsWith("EditText") || it.endsWith("AutoCompleteTextView") }
+    }
 }
 
 private fun cutNote(shown: Int, total: Int, filtered: Boolean = false) = when {

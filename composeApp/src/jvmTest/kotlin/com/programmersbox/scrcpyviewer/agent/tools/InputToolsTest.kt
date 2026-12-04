@@ -312,6 +312,45 @@ class InputToolsTest {
         )
     }
 
+    private fun field(focused: Boolean, cls: String = "android.widget.EditText") =
+        "<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation=\"0\">" +
+            "<node text=\"\" resource-id=\"com.example.app:id/name\" class=\"$cls\" package=\"com.example.app\" " +
+            "content-desc=\"\" checkable=\"false\" clickable=\"true\" enabled=\"true\" focusable=\"true\" " +
+            "focused=\"$focused\" scrollable=\"false\" bounds=\"[40,300][1040,420]\"/></hierarchy>"
+
+    @Test
+    fun typingWithNoFocusedFieldSaysSo(): Unit = runBlocking {
+        val c = client(adb(field(focused = false)))
+        assertEquals("Typed 2 characters, but no text field had focus, so they may have gone nowhere.", c.call("type_text", "text" to "hi").ok().text)
+        assertEquals(listOf(ControlMessage.InjectText("hi")), sent(), "still typed")
+    }
+
+    @Test
+    fun typingIntoAFocusedFieldIsPlain(): Unit = runBlocking {
+        assertEquals("Typed 2 characters.", client(adb(field(focused = true))).call("type_text", "text" to "hi").ok().text)
+        harness?.close()
+        // A Compose or WebView field reads as EditText too; an unreadable screen says nothing about focus.
+        val unreadable = FakeAgentAdb("wm size" to "Physical size: 1080x2340\n", "uiautomator dump" to "ERROR: null root node")
+        assertEquals("Typed 2 characters.", client(unreadable).call("type_text", "text" to "hi").ok().text)
+    }
+
+    @Test
+    fun tapByTextTapsTheClickableRowAroundIt(): Unit = runBlocking {
+        val row = "<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation=\"0\">" +
+            "<node text=\"\" resource-id=\"\" class=\"android.widget.LinearLayout\" package=\"com.example.app\" content-desc=\"\" " +
+            "checkable=\"false\" clickable=\"true\" enabled=\"true\" scrollable=\"false\" bounds=\"[0,600][1080,800]\">" +
+            "<node text=\"\" resource-id=\"\" class=\"android.widget.FrameLayout\" package=\"com.example.app\" content-desc=\"\" " +
+            "checkable=\"false\" clickable=\"false\" enabled=\"true\" scrollable=\"false\" bounds=\"[0,600][500,800]\">" +
+            "<node text=\"Network\" resource-id=\"\" class=\"android.widget.TextView\" package=\"com.example.app\" content-desc=\"\" " +
+            "checkable=\"false\" clickable=\"false\" enabled=\"true\" scrollable=\"false\" bounds=\"[40,650][400,700]\"/>" +
+            "</node></node></hierarchy>"
+        val c = client(adb(row))
+        val r = c.call("tap", "text" to "Network").ok().text
+        // The row's center (540, 700) is (270, 350) on the frame, not the label's (220, 675).
+        assertEquals(touch(InputMapper.ACTION_DOWN, 270, 350, 1f), sent().first())
+        assertTrue("[0,600][1080,800]" in r, r)
+    }
+
     @Test
     fun typeTextKeepsSpaces(): Unit = runBlocking {
         val c = client()

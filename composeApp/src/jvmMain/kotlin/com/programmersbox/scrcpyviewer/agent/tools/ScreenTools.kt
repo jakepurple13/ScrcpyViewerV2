@@ -5,6 +5,7 @@ import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.schema
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.serialProp
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.str
+import kotlinx.coroutines.CancellationException
 
 /** A file of its own per call, so two reads at once never share a dump. */
 private fun dumpCommand(): String {
@@ -44,12 +45,27 @@ internal fun AgentToolsImpl.screenTools(reg: AgentToolsImpl.Registrar) {
  * with the agent's message when the phone couldn't dump it or the dump doesn't parse.
  */
 internal suspend fun AgentToolsImpl.readScreen(serial: String, text: String? = null, pkg: String? = null, maxNodes: Int = 400): UiTreeDto {
-    val dump = phone.adb.shell(serial, dumpCommand())
-    if ("<hierarchy" !in dump) throw IllegalStateException(DUMP_FAILED)
+    val dump = dumpScreen(serial)
     return try {
-        val start = listOf(dump.indexOf("<?xml"), dump.indexOf("<hierarchy")).filter { it >= 0 }.min()
-        parseUiTree(dump.substring(start), text, pkg, maxNodes)
+        parseUiTree(dump, text, pkg, maxNodes)
     } catch (e: IllegalArgumentException) {
         throw IllegalStateException(e.message.orEmpty(), e)
     }
+}
+
+/** Whether a text field on [serial]'s screen has focus; null when the screen can't be read. */
+internal suspend fun AgentToolsImpl.textFieldFocused(serial: String): Boolean? = try {
+    hasFocusedTextField(dumpScreen(serial))
+} catch (e: CancellationException) {
+    throw e
+} catch (_: Exception) {
+    null
+}
+
+/** [serial]'s `uiautomator dump`, checked to parse: [IllegalStateException] with the agent's message when it doesn't. */
+private suspend fun AgentToolsImpl.dumpScreen(serial: String): String {
+    val dump = phone.adb.shell(serial, dumpCommand())
+    if ("<hierarchy" !in dump) throw IllegalStateException(DUMP_FAILED)
+    val start = listOf(dump.indexOf("<?xml"), dump.indexOf("<hierarchy")).filter { it >= 0 }.min()
+    return dump.substring(start)
 }

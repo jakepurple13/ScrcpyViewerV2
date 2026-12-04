@@ -128,20 +128,18 @@ internal fun AgentToolsImpl.logTools(reg: AgentToolsImpl.Registrar) {
     }
     reg.tool(
         "logcat_wait_for",
-        "Waits for the first new logcat line that matches filter (the Logcat tab's search), up to timeout_ms " +
-            "(max 120000). A timeout is a normal result (timedOut true), not an error. Package names are read once " +
-            "when the wait starts, so a line from an app started later has no package (package: can't match it).",
+        "Waits for the first new logcat line that matches filter (the Logcat tab's search; leave it out for any " +
+            "line), up to timeout_ms (max 120000). A timeout is a normal result (timedOut true), not an error. " +
+            "Package names are read once when the wait starts, so a line from an app started later has no package (package: can't match it).",
         schema(
             AgentToolsImpl.SERIAL to serialProp,
-            "filter" to str("Logcat search: words, package:, tag:, level:, message:, is:crash."),
+            "filter" to str("Logcat search: words, package:, tag:, level:, message:, is:crash. Leave out for any line."),
             "timeout_ms" to int("Milliseconds to wait, 1 to 120000 (default 30000).", 1, MAX_WAIT_MS.toInt()),
-            required = listOf("filter"),
         ),
         readOnly = true, switch = AgentSwitch.LogcatRead,
     ) {
         val serial = phoneSerial()
-        val text = string("filter") ?: throw BadArgs("Pass filter: the Logcat tab's search, e.g. \"package:com.example level:error\".")
-        val query = LogcatQuery.parse(text)
+        val query = LogcatQuery.parse(string("filter").orEmpty())
         query.error?.let { return@tool AgentToolsImpl.Reply.Error(it, "$serial · bad filter") }
         val timeout = (long("timeout_ms") ?: DEFAULT_WAIT_MS).coerceIn(1, MAX_WAIT_MS)
         val ps = phone.processes(serial)

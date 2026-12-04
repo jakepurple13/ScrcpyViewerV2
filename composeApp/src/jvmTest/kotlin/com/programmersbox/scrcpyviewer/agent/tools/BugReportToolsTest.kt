@@ -20,6 +20,9 @@ import com.programmersbox.scrcpyviewer.bugreport.ReportOrigin
 import com.programmersbox.scrcpyviewer.bugreport.StartResult
 import com.programmersbox.scrcpyviewer.bugreport.bugReportFixture
 import com.programmersbox.scrcpyviewer.bugreport.writeFixtureZip
+import com.programmersbox.scrcpyviewer.bugreport.sections.CrashEvent
+import com.programmersbox.scrcpyviewer.bugreport.sections.CrashSource
+import com.programmersbox.scrcpyviewer.bugreport.sections.CrashType
 import com.programmersbox.scrcpyviewer.di.AppScope
 import com.programmersbox.scrcpyviewer.state.AppSettings
 import com.programmersbox.scrcpyviewer.ui.bugreport.SAVED_MESSAGE
@@ -40,6 +43,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
+import java.time.LocalDateTime
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -279,20 +283,61 @@ class BugReportToolsTest {
     }
 
     @Test
-    fun anOversizedSummaryDropsTheTimelineThenTheTraces() {
+    fun anOversizedSummaryTrimsTracesAndTimelineInsteadOfDroppingThem() {
         val huge = "x".repeat(2_000)
-        val crashes = List(20) { CrashDto("Crash", "2026-11-30T11:00:00", "com.a", "m", List(15) { huge }) }
-        val timeline = List(30) { TimelineDto("2026-11-30T11:00:00", "Crashes & ANRs", huge, null) }
+        val crashes = List(20) { CrashDto("Crash", "2026-11-30T11:00:00", "com.a", "m", List(15) { "at f$it $huge" }) }
+        val timeline = List(30) { TimelineDto("2026-11-30T11:00:$it", "Crashes & ANRs", huge, null) }
         val dto = BugReportSummaryDto("/p.zip", null, null, null, null, null, crashes, timeline)
         val fitted = fitSummary(dto)
         val size = AgentToolsImpl.json.encodeToString(BugReportSummaryDto.serializer(), fitted).length
         assertTrue(size <= 64 * 1024, "size $size")
         assertEquals(20, fitted.crashes.size)
-        assertTrue(fitted.note != null)
-        assertTrue(fitted.timeline.isEmpty())
-        assertTrue(fitted.crashes.all { it.trace.isEmpty() })
+        assertTrue(fitted.crashes.all { it.trace.isNotEmpty() }, "every crash keeps its top frames")
+        assertTrue(fitted.crashes.all { it.trace.first().startsWith("at f0 ") }, "the top frame comes first")
+        assertTrue(fitted.timeline.isNotEmpty(), "the timeline keeps its first entries")
+        assertEquals(timeline.first().at, fitted.timeline.first().at)
+        val note = checkNotNull(fitted.note)
+        assertTrue("trace" in note, note)
         val small = fitSummary(BugReportSummaryDto("/p.zip", null, null, null, null, null, emptyList(), emptyList()))
         assertNull(small.note)
+    }
+
+    @Test
+    fun aSlightlyOversizedSummaryOnlyShortensTraces() {
+        // About 70 KB of traces and a small timeline: the traces get shorter, the timeline stays whole.
+        val crashes = List(20) { CrashDto("Native", "2026-11-30T11:00:00", "com.a", "signal 11", List(15) { "#$it ${"y".repeat(220)}" }) }
+        val timeline = List(30) { TimelineDto("2026-11-30T11:00:00", "Crashes & ANRs", "t$it", null) }
+        val fitted = fitSummary(BugReportSummaryDto("/p.zip", null, null, null, null, null, crashes, timeline))
+        assertEquals(30, fitted.timeline.size)
+        assertTrue(fitted.crashes.all { it.trace.size in 1 until 15 }, fitted.crashes.map { it.trace.size }.toString())
+    }
+
+    @Test
+    fun crashesAreNewestFirstWithRepeatsGroupedAndUntimedLast() {
+        val src = CrashSource.ZipEntry("t")
+        val old = List(25) { i ->
+            CrashEvent(CrashType.Native, LocalDateTime.of(2025, 3, 1 + i, 8, 0), "com.old", "signal 11 (SIGSEGV), code 1 (SEGV_MAPERR), fault addr 0x$i", listOf("#00"), src)
+        }
+        val fresh = CrashEvent(CrashType.Crash, LocalDateTime.of(2026, 12, 3, 9, 0), "com.new", "IllegalStateException: boom", listOf("at a"), CrashSource.MainText(0))
+        val untimed = CrashEvent(CrashType.Native, LocalDateTime.of(2026, 12, 4, 10, 0), "com.x", "signal 6 (SIGABRT)", emptyList(), src, timed = false)
+        val other = CrashEvent(CrashType.Anr, LocalDateTime.of(2026, 11, 1, 9, 0), "com.old", "Input dispatching timed out (x)", emptyList(), src)
+        val dtos = crashSummaries(listOf(untimed) + old + fresh + other)
+        assertEquals(listOf("com.new", "com.old", "com.old", "com.x"), dtos.map { it.pkg })
+        assertEquals(listOf(1, 1, 25, 1), dtos.map { it.count })
+        assertEquals("2025-03-25T08:00", dtos[2].at, "a group carries its latest time")
+        assertTrue(dtos[2].message.endsWith("0x24"), "and its latest crash's message")
+        assertNull(dtos[3].at, "no time is shown as none")
+    }
+
+    @Test
+    fun statusWhileCollectingWithoutProgressSaysSo(): Unit = runBlocking {
+        val h = harness()
+        val client = h.connect(h.start(), "claude-code")
+        client.call("bugreport_start", "serial" to serial).ok()
+        val r = client.call("bugreport_status", "serial" to serial).ok().obj
+        assertEquals("collecting", r["state"]!!.jsonPrimitive.content)
+        assertNull(r["fraction"])
+        assertTrue("no progress yet" in r["message"]!!.jsonPrimitive.content, r.toString())
     }
 
     @Test
