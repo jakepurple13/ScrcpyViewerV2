@@ -21,8 +21,12 @@ class TraceWindowsTest {
     @AfterTest
     fun tearDown() = f.close()
 
-    private val a = TraceKey.File(Path.of("/tmp/traces/a.pftrace"))
-    private val b = TraceKey.InReport(Path.of("/tmp/r.zip"), "FS/data/misc/perfetto-traces/b.pftrace")
+    // Keys as TraceWindows stores them: absolute and normalized. On Windows `/tmp/...` isn't absolute (it becomes
+    // `C:\tmp\...`), so a raw literal would never equal the stored key. The paths don't exist on disk.
+    private val a = TraceKey.File(absolute("/tmp/trace-windows-test/traces/a.pftrace"))
+    private val b = TraceKey.InReport(absolute("/tmp/trace-windows-test/r.zip"), "FS/data/misc/perfetto-traces/b.pftrace")
+
+    private fun absolute(path: String): Path = Path.of(path).toAbsolutePath().normalize()
 
     @Test
     fun openTwiceFocuses() = runBlocking {
@@ -30,7 +34,7 @@ class TraceWindowsTest {
         val collector = launch(start = CoroutineStart.UNDISPATCHED) { windows.focusRequests.collect { asked += it } }
         windows.open(a)
         // The same file by another spelling is the same window.
-        windows.open(TraceKey.File(Path.of("/tmp/traces/../traces/a.pftrace")))
+        windows.open(TraceKey.File(Path.of("/tmp/trace-windows-test/traces/../traces/a.pftrace")))
         yield()
         assertEquals(listOf(a), windows.open.value.map { it.key }, "one window")
         assertEquals(listOf<TraceKey>(a), asked, "the second open asks it to come forward")
@@ -76,7 +80,7 @@ class TraceWindowsTest {
     fun closeRemoves() {
         windows.open(a)
         windows.open(b)
-        windows.close(TraceKey.File(Path.of("/tmp/traces/./a.pftrace")))
+        windows.close(TraceKey.File(Path.of("/tmp/trace-windows-test/traces/./a.pftrace")))
         assertEquals(listOf<TraceKey>(b), windows.open.value.map { it.key })
         // Closing one that isn't open does nothing.
         windows.close(a)

@@ -152,6 +152,12 @@ class TracesScreenSceneTest {
 
     private fun Ctx.text(label: String) = nodes().filter { label in it.texts() && it.shown(width) }
     private fun Ctx.described(label: String) = nodes().filter { label in it.described() && it.shown(width) }
+
+    /**
+     * The header's Open file… as a labeled button or, once `AdaptiveRow` drops its label, as an icon named by it. The
+     * two-pane list is 300 dp at any window width, and wider fonts (DejaVu on Linux CI) fold the label there.
+     */
+    private fun Ctx.openFile() = text(OpenTraceFileText) + described(OpenTraceFileText)
     private fun Ctx.tagged(tag: String) = nodes().filter { it.config.getOrNull(SemanticsProperties.TestTag) == tag }
 
     private fun Ctx.click(label: String) {
@@ -199,7 +205,7 @@ class TracesScreenSceneTest {
             assertTrue(top(OpenedGroupLabel) < top("mine.pftrace") && top("mine.pftrace") < top(ReportsGroupLabel))
             assertTrue(top(ReportsGroupLabel) < top("snap.pftrace"))
             assertTrue(text(DropTracesHint).isNotEmpty(), "drop hint")
-            assertTrue(text(OpenTraceFileText).isNotEmpty(), "Open file…")
+            assertTrue(openFile().isNotEmpty(), "Open file…")
             assertTrue(text(NoTraceSelectedText).isNotEmpty(), "the empty panel")
         }
     }
@@ -497,9 +503,9 @@ class TracesScreenSceneTest {
             assertTrue(described("Back to list").isNotEmpty(), "$w: pushed viewer")
             // The viewer's header names the trace; the list under it is covered (out of the tree).
             assertTrue(text("a15-startup").isNotEmpty(), "$w: viewer header")
-            assertTrue(text(OpenTraceFileText).isEmpty(), "$w: list covered")
+            assertTrue(openFile().isEmpty(), "$w: list covered")
             click("Back to list")
-            assertTrue(text(OpenTraceFileText).isNotEmpty(), "$w: list back")
+            assertTrue(openFile().isNotEmpty(), "$w: list back")
             assertTrue(described("Back to list").isEmpty(), "$w: viewer gone")
             assertEquals(f.key("a15-startup"), state().selected.value, "$w: the selection stays")
         }
@@ -514,7 +520,7 @@ class TracesScreenSceneTest {
             val names = text("a15-startup")
             assertEquals(2, names.size, "the row and the viewer header")
             assertTrue(names.map { it.bounds().left }.let { it.max() - it.min() } > 200f, "side by side")
-            assertTrue(text(OpenTraceFileText).isNotEmpty())
+            assertTrue(openFile().isNotEmpty(), "the list's Open file…")
             // Another row swaps the panel's trace.
             click("pixel-scroll")
             assertEquals(f.key("pixel-scroll"), state().handle.value?.key)
