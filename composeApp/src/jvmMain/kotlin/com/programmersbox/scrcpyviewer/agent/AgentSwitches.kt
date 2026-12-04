@@ -48,6 +48,7 @@ enum class AgentSwitch(
     Input("input", "Tap, swipe and type", "Tap, swipe, type text and press keys on the phone", SwitchKind.Changes, AgentGroup.Screen, true, "tap and type"),
     AppsList("apps_list", "List apps", "See installed apps, versions and permissions", SwitchKind.Reads, AgentGroup.Apps, true),
     AppDatabases("db", "App databases", "Read databases of debuggable apps, or any app on a rooted phone", SwitchKind.PrivateData, AgentGroup.Apps, true),
+    AppControl("app_control", "Open, stop and reset apps", "Open and force-stop apps, clear their data, change permissions, open links", SwitchKind.Changes, AgentGroup.Apps, true, "open and stop apps"),
     FilesPull("files_pull", "Copy files from the phone", "List folders and copy files to Downloads/Scrcpy Vwr/agent", SwitchKind.PrivateData, AgentGroup.Files, true),
     DeviceState("device_state", "Read device state", "Battery, network, language, display and animation settings", SwitchKind.Reads, AgentGroup.Device, true),
     ActionsList("actions_list", "See your quick actions", "List the quick actions you've made", SwitchKind.Reads, AgentGroup.QuickActions, true),

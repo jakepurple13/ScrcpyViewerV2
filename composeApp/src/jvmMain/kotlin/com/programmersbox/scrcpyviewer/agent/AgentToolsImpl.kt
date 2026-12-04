@@ -8,6 +8,7 @@ import com.programmersbox.scrcpyviewer.agent.tools.appTools
 import com.programmersbox.scrcpyviewer.agent.tools.bugReportTools
 import com.programmersbox.scrcpyviewer.agent.tools.databaseTools
 import com.programmersbox.scrcpyviewer.agent.tools.deviceTools
+import com.programmersbox.scrcpyviewer.agent.tools.appControlTools
 import com.programmersbox.scrcpyviewer.agent.tools.fileTools
 import com.programmersbox.scrcpyviewer.agent.tools.inputTools
 import com.programmersbox.scrcpyviewer.agent.tools.logTools
@@ -146,6 +147,7 @@ class AgentToolsImpl(
         recordingTools(reg)
         inputTools(reg)
         appTools(reg)
+        appControlTools(reg)
         databaseTools(reg)
         fileTools(reg)
         deviceTools(reg)
@@ -724,6 +726,11 @@ class AgentToolsImpl(
             "swipe" to "swiped",
             "type_text" to "typed text",
             "press_key" to "pressed a key",
+            "launch_app" to "opened an app",
+            "stop_app" to "stopped an app",
+            "clear_app_data" to "cleared app data",
+            "set_permission" to "changed a permission",
+            "open_link" to "opened a link",
         )
 
         /** The last line of a tool's description: the switch that governs it. */
@@ -744,6 +751,7 @@ class AgentToolsImpl(
             "list_apps", "app_info", "list_databases", "db_query",
             "list_dir", "pull_file", "device_state", "list_actions",
             "tap", "swipe", "type_text", "press_key",
+            "launch_app", "stop_app", "clear_app_data", "set_permission", "open_link",
         )
 
         const val SETTLE_MS = 5_000L
