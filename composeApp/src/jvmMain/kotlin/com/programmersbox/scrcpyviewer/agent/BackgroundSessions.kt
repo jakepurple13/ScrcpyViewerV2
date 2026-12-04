@@ -32,7 +32,7 @@ data class SessionActivity(
  * A scrcpy session with no mirror window, as the permission gate sees it: its question "Let <agent> control <phone>
  * in the background?" is a system notification ([Notifier.ask]) with Don't allow and Allow. Clicking the notification
  * itself opens Agents ([onShowAgents]) and leaves the question open; Agents answers it too ([answer]). When the
- * notification can't show, only Agents can answer it.
+ * notification can't show, Agents opens at once, and only it can answer.
  */
 class BackgroundSession(
     override val serial: String,
@@ -52,6 +52,10 @@ class BackgroundSession(
         /** Takes the notification away; null until it shows. */
         @Volatile
         var dismiss: (() -> Unit)? = null
+
+        /** No notification could show it: only Agents can answer. */
+        @Volatile
+        var unshown = false
 
         /** The user answered (on the notification, or in Agents with [inApp]); false when it had an answer already. */
         fun answered(allowed: Boolean, inApp: Boolean): Boolean {
@@ -95,9 +99,13 @@ class BackgroundSession(
     @Volatile
     private var handedTo: DeviceWindow? = null
 
-    /** Its window closed: the session runs in the background again. */
+    /**
+     * Its window closed: the session runs in the background again. A question no notification shows opens Agents
+     * again, since the window that showed it is gone.
+     */
     internal fun handBack() {
         windowed = false
+        if (questions.any { it.unshown && !it.answer.isCompleted }) onShowAgents(serial)
     }
 
     /**
@@ -135,8 +143,13 @@ class BackgroundSession(
             val notice = Notice(askTitle(tool, deviceName()), ASK_MESSAGE, onClick = { onShowAgents(serial) })
             val dismiss = notifier.ask(notice) { allowed -> question.answered(allowed, inApp = false) }
             question.dismiss = dismiss
-            // Answered in Agents before the notice was up: it goes now. Not shown at all: only Agents can answer.
+            // Answered in Agents before the notice was up: it goes now. Not shown at all: only Agents can answer, so
+            // it opens (on the waiting row).
             if (dismiss != null && question.answer.isCompleted) dismiss()
+            if (dismiss == null) {
+                question.unshown = true
+                onShowAgents(serial)
+            }
             return question.answer.await()
         } finally {
             questions -= question

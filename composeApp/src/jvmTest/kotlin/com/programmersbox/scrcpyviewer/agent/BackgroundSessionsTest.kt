@@ -444,4 +444,42 @@ class BackgroundSessionsTest {
         assertEquals(listOf("claude-code"), session.activity.value.agents)
         assertEquals(mapOf("claude-code" to "tap"), session.activity.value.lastAction)
     }
+
+    @Test
+    fun aQuestionWithNoNotificationOpensAgents() = runBlocking<Unit> {
+        val shownAgents = CopyOnWriteArrayList<String>()
+        val silent = object : Notifier {
+            override fun show(notice: Notice): (() -> Unit)? = null
+        }
+        val quiet = BackgroundSessions(mirrors, { "Galaxy A15" }, silent, { shownAgents += it }, scope)
+        mirrors.open("s", window = false)
+        eventually { "s" in quiet.sessions.value }
+        val session = quiet.sessions.value.getValue("s")
+        val answer = scope.async { session.askAgentChange("Claude Code", "tap", null) }
+        eventually { shownAgents == listOf("s") } // Agents opens on the waiting row
+        assertTrue(session.activity.value.asking)
+        assertTrue(quiet.answer("s", allowed = true)) // the in-app Allow
+        assertEquals(AgentAnswer.Allowed, answer.await())
+    }
+
+    @Test
+    fun aQuestionStillOpenWhenItsWindowClosesBackOpensAgentsWithNoNotification() = runBlocking<Unit> {
+        val shownAgents = CopyOnWriteArrayList<String>()
+        val silent = object : Notifier {
+            override fun show(notice: Notice): (() -> Unit)? = null
+        }
+        val quiet = BackgroundSessions(mirrors, { "Galaxy A15" }, silent, { shownAgents += it }, scope)
+        mirrors.open("s", window = false)
+        eventually { "s" in quiet.sessions.value }
+        val session = quiet.sessions.value.getValue("s")
+        val answer = scope.async { session.askAgentChange("Claude Code", "tap", null) }
+        eventually { shownAgents.size == 1 }
+        mirrors.showWindow("s")
+        eventually { "s" !in quiet.sessions.value }
+        mirrors.closeWindow("s")
+        eventually { "s" in quiet.sessions.value }
+        assertEquals(listOf("s", "s"), shownAgents)
+        assertTrue(quiet.answer("s", allowed = true))
+        assertEquals(AgentAnswer.Allowed, answer.await())
+    }
 }
