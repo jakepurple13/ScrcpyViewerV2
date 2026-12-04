@@ -46,10 +46,19 @@ class DeviceSelection(
     // The last default pick (no user choice); only read and written in the combine below, which runs one at a time.
     private var lastDefault: String? = null
 
+    // The options key of the user's choice, so the choice follows its phone to its other link (cable pulled).
+    private var chosenKey: String? = null
+
     val state: StateFlow<DeviceSelectionState> = combine(devices, connected, userSelection, hidden) { list, conn, chosen, off ->
         val shown = list.filter { it.serial !in off }
-        val device = chosen?.let { s -> shown.firstOrNull { it.serial == s } }
-            ?: defaultDevice(shown, lastDefault).also { lastDefault = it?.serial }
+        val picked = chosen?.let { s ->
+            shown.firstOrNull { it.serial == s }?.also { chosenKey = it.optionsKey() }
+                ?: chosenKey?.let { key -> shown.firstOrNull { it.optionsKey() == key } }
+        }
+        // A phone on USB and Wi-Fi is selected by its primary link (USB first).
+        val device = (picked ?: defaultDevice(shown, lastDefault))
+            ?.let { found -> linkOf(found.serial, shown)?.primary ?: found }
+            .also { if (picked == null) lastDefault = it?.serial }
         DeviceSelectionState(list, conn, device?.serial, device?.optionsKey())
     }.stateIn(scope, SharingStarted.Eagerly, DeviceSelectionState(devices.value, connected.value))
 

@@ -14,6 +14,13 @@ import com.programmersbox.scrcpyviewer.ui.devices.DevicesViewModel
 import com.programmersbox.scrcpyviewer.ui.devices.WifiNotice
 import com.programmersbox.scrcpyviewer.ui.navigation.TopLevelNavigator
 import com.programmersbox.scrcpyviewer.ui.navigation.TopLevelRoute
+import com.programmersbox.scrcpyviewer.ui.navigation.MainWindowRequests
+import com.programmersbox.scrcpyviewer.ui.navigation.railRoutes
+import com.programmersbox.scrcpyviewer.ui.agents.AGENTS_WAITING
+import com.programmersbox.scrcpyviewer.ui.agents.AgentsSelection
+import com.programmersbox.scrcpyviewer.agent.BoardState
+import com.programmersbox.scrcpyviewer.state.AppSettings
+import kotlinx.coroutines.flow.MutableStateFlow
 import com.programmersbox.scrcpyviewer.withFakeAppKoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -166,11 +173,14 @@ class AppNavigationTest {
     fun `the Reports rail item sits between Actions and Traces and shows the Bug reports screen`() = withFakeAppKoin {
         assertEquals(
             listOf(
-                TopLevelRoute.Devices, TopLevelRoute.Presets, TopLevelRoute.Actions, TopLevelRoute.Reports, TopLevelRoute.Traces,
+                TopLevelRoute.Devices, TopLevelRoute.Presets, TopLevelRoute.Actions, TopLevelRoute.Agents, TopLevelRoute.Reports,
+                TopLevelRoute.Traces,
                 TopLevelRoute.Settings,
             ),
             TopLevelRoute.all,
         )
+        assertEquals(TopLevelRoute.all - TopLevelRoute.Agents, railRoutes(agentsShown = false))
+        assertEquals(TopLevelRoute.all, railRoutes(agentsShown = true))
         val navigator = TopLevelNavigator()
         onEdt {
             val driver = SceneDriver(ImageComposeScene(1280, 800, Density(1f)) { App(navigator = navigator) })
@@ -292,6 +302,73 @@ class AppNavigationTest {
         } finally {
             onEdt { driver.scene.close() }
         }
+    }
+
+    @Test
+    fun railShowsAgentsOnlyWhileAccessIsOn() = withFakeAppKoin { koin ->
+        val navigator = TopLevelNavigator()
+        val board = MutableStateFlow(BoardState())
+        val selection = AgentsSelection()
+        val settings = koin.get<AppSettings>()
+        lateinit var driver: SceneDriver
+        onEdt {
+            driver = SceneDriver(ImageComposeScene(1280, 800, Density(1f)) {
+                App(navigator = navigator, agentBoardState = board, agentsSelection = selection)
+            })
+            driver.frames(10)
+        }
+        try {
+            onEdt { assertTrue(driver.described("Agents").isEmpty(), "no Agents item while access is off") }
+            settings.update { it.copy(agent = it.agent.copy(enabled = true)) }
+            awaitTrue(driver, "the Agents item") { driver.described("Agents").isNotEmpty() }
+            onEdt { assertTrue(driver.described(AGENTS_WAITING).isEmpty(), "no badge while nothing asks") }
+
+            // A background question waits: the badge shows until it is answered.
+            board.value = BoardState(asking = setOf("R5CX12GDWPZ"))
+            awaitTrue(driver, "the badge") { driver.described(AGENTS_WAITING).isNotEmpty() }
+            board.value = BoardState()
+            awaitTrue(driver, "the badge gone") { driver.described(AGENTS_WAITING).isEmpty() }
+
+            // The notice body: Agents with that phone selected.
+            koin.get<MainWindowRequests>().showAgents("R5CX12GDWPZ")
+            awaitTrue(driver, "the Agents screen") { navigator.current == TopLevelRoute.Agents }
+            assertEquals("R5CX12GDWPZ", selection.pendingSerial)
+
+            // Access off while Agents is up: the item leaves and Devices shows.
+            settings.update { it.copy(agent = it.agent.copy(enabled = false)) }
+            awaitTrue(driver, "back on Devices") { navigator.current == TopLevelRoute.Devices }
+            awaitTrue(driver, "the Agents item gone") { driver.described("Agents").isEmpty() }
+        } finally {
+            onEdt { driver.scene.close() }
+        }
+    }
+
+    private fun awaitTrue(driver: SceneDriver, what: String, check: () -> Boolean) = runBlocking {
+        try {
+            withTimeout(5_000) {
+                var ok = false
+                while (!ok) {
+                    delay(20)
+                    onEdt {
+                        driver.frames(5)
+                        ok = check()
+                    }
+                }
+            }
+        } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+            throw AssertionError("timed out waiting for $what", e)
+        }
+    }
+
+    @OptIn(InternalComposeUiApi::class)
+    private fun SceneDriver.described(label: String): List<SemanticsNode> {
+        val out = mutableListOf<SemanticsNode>()
+        fun walk(node: SemanticsNode) {
+            if (node.layoutInfo.isPlaced && node.config.getOrNull(SemanticsProperties.ContentDescription)?.any { label in it } == true) out += node
+            node.children.forEach(::walk)
+        }
+        scene.semanticsOwners.forEach { walk(it.unmergedRootSemanticsNode) }
+        return out
     }
 
     @Test

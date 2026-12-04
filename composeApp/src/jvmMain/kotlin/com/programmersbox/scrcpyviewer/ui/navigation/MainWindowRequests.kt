@@ -7,8 +7,11 @@ import kotlinx.coroutines.flow.asSharedFlow
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 
-/** Bring the main window to the front, on [route] when it is not null (null keeps the current screen). */
-data class MainWindowRequest(val route: TopLevelRoute? = null)
+/**
+ * Bring the main window to the front, on [route] when it is not null (null keeps the current screen). [agentSerial]:
+ * the Agents screen selects that phone.
+ */
+data class MainWindowRequest(val route: TopLevelRoute? = null, val agentSerial: String? = null)
 
 /**
  * Asks for the main window from outside it (the tray menu). Main.kt brings the window forward; App selects the route.
@@ -20,6 +23,11 @@ class MainWindowRequests {
 
     fun show(route: TopLevelRoute? = null) {
         _requests.tryEmit(MainWindowRequest(route))
+    }
+
+    /** The main window on Agents with [serial]'s phone selected (a background session's notice was clicked). */
+    fun showAgents(serial: String) {
+        _requests.tryEmit(MainWindowRequest(TopLevelRoute.Agents, agentSerial = serial))
     }
 
     private val _bugReportDialogs = MutableSharedFlow<String>(extraBufferCapacity = 8)

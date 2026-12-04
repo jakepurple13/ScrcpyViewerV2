@@ -25,6 +25,8 @@ data class CrashEvent(
     val message: String,
     val trace: List<String>,
     val source: CrashSource,
+    /** False when the crash named no time of its own and [at] is the report's time (or the year's start) instead. */
+    val timed: Boolean = true,
 )
 
 /** True when a trace line is a frame of a class inside package [pkg]. Accepts `at a.b.C.m(F.kt:1)` or a bare `a.b.C.m`. */
@@ -158,9 +160,9 @@ private fun parseAnr(name: String, text: String, fallback: LocalDateTime): Crash
     val message = lines.firstOrNull { it.startsWith("Subject:") }?.substringAfter(':')?.trim()
         ?: "Application not responding"
     val at = lines.firstOrNull { it.startsWith("----- pid ") }?.let(::parseStamp)
-        ?: parseStamp(name.substringAfterLast('/')) ?: fallback
+        ?: parseStamp(name.substringAfterLast('/'))
     val trace = lines.dropWhile { !it.startsWith("\"main\"") }.takeWhile { it.isNotBlank() }
-    return CrashEvent(CrashType.Anr, at, pkg, message, trace, CrashSource.ZipEntry(name))
+    return CrashEvent(CrashType.Anr, at ?: fallback, pkg, message, trace, CrashSource.ZipEntry(name), timed = at != null)
 }
 
 private val tombstoneProcess = Regex(""">>> (\S+) <<<""")
@@ -172,7 +174,7 @@ private fun parseTombstone(name: String, text: String, fallback: LocalDateTime):
     val pkg = tombstoneProcess.find(text)?.groupValues?.get(1)
         ?: lines.firstOrNull { it.startsWith("Cmd line:") || it.startsWith("Cmdline:") }?.substringAfter(':')?.trim()
         ?: "unknown"
-    val at = lines.firstOrNull { it.startsWith("Timestamp:") }?.let(::parseStamp) ?: fallback
+    val at = lines.firstOrNull { it.startsWith("Timestamp:") }?.let(::parseStamp)
     val trace = lines.filter { it.trimStart().startsWith("#") }
-    return CrashEvent(CrashType.Native, at, pkg, message, trace, CrashSource.ZipEntry(name))
+    return CrashEvent(CrashType.Native, at ?: fallback, pkg, message, trace, CrashSource.ZipEntry(name), timed = at != null)
 }

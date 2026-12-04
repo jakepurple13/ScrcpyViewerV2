@@ -22,6 +22,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -33,7 +34,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -41,6 +41,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -63,7 +64,7 @@ import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.actions.AiTool
 import com.programmersbox.scrcpyviewer.agent.ActivityEvent
 import com.programmersbox.scrcpyviewer.agent.AgentConfigStatus
-import com.programmersbox.scrcpyviewer.agent.AgentControl
+import com.programmersbox.scrcpyviewer.agent.AgentTab
 import com.programmersbox.scrcpyviewer.agent.AgentLabels
 import com.programmersbox.scrcpyviewer.agent.AgentSession
 import com.programmersbox.scrcpyviewer.agent.BODY_LIMITS_KB
@@ -85,7 +86,7 @@ import com.programmersbox.scrcpyviewer.ui.theme.TextButton
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-const val AGENT_ACCESS_TITLE = "Let AI agents use network captures"
+const val AGENT_ACCESS_TITLE = "Let AI agents use Scrcpy Vwr"
 const val AGENT_ACCESS_DESCRIPTION =
     "Agents on this computer can read what the Network tab captures and, if you allow it, start and stop watching. " +
         "Only this computer can connect."
@@ -152,7 +153,10 @@ internal fun agentAccessToggle(b: SettingsBindings) = Modifier.toggleable(
 
 @Composable
 internal fun AgentAccessSwitch(b: SettingsBindings) {
-    Switch(checked = b.state.settings.agent.enabled, onCheckedChange = null)
+    Switch(
+        checked = b.state.settings.agent.enabled, onCheckedChange = null,
+        modifier = Modifier.semantics { contentDescription = "Agent access" },
+    )
 }
 
 /** A dot (pulsing while listening, unless reduce motion) and the status text, which crossfades as it changes. */
@@ -219,37 +223,38 @@ private fun StatusDot(color: Color, pulse: Boolean) {
     )
 }
 
-/** Everything under the master switch; unfolds with [layoutSpring] when it turns on (fades under reduce motion). */
+/**
+ * Everything under the master switch: the Overview, Network and Connection tabs. Unfolds with [layoutSpring] when it
+ * turns on (fades under reduce motion). The selected tab survives a fold and goes back to Overview each time the switch
+ * turns on.
+ */
 @Composable
 internal fun AgentAccessDetails(b: SettingsBindings) {
     val reduceMotion = LocalReduceMotion.current
+    val enabled = b.state.settings.agent.enabled
+    var tab by rememberSaveable { mutableStateOf(AgentTab.Overview) }
+    val wasOn = rememberSaveable { mutableStateOf(enabled) }
+    // Turning on shows Overview in that very composition, so the unfold starts on it; the stored tab follows after.
+    val turningOn = enabled && !wasOn.value
+    val shown = if (turningOn) AgentTab.Overview else tab
+    SideEffect {
+        if (turningOn) tab = AgentTab.Overview
+        wasOn.value = enabled
+    }
     AnimatedVisibility(
-        visible = b.state.settings.agent.enabled,
+        visible = enabled,
         enter = privacyEnter(reduceMotion),
         exit = privacyExit(reduceMotion),
         label = "agentDetails",
     ) {
-        Column(
-            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            ConnectTools(b)
-            WhatAgentsCanDo(b)
-            AgentPrivacy(b)
-            AgentConnection(b)
-            AgentActivityList(b)
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
+            AgentTabs(b, shown, onTab = { tab = it }, width = maxWidth)
         }
     }
 }
 
 @Composable
-private fun GroupTitle(text: String) {
-    Text(
-        text, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.primary,
-    )
-}
+private fun GroupTitle(text: String) = AgentGroupTitle(text)
 
 @Composable
 private fun TitleAndDescription(title: String, description: String?) {
@@ -263,7 +268,7 @@ private fun TitleAndDescription(title: String, description: String?) {
 
 /** A row whose whole width toggles its switch. */
 @Composable
-private fun SwitchRow(title: String, description: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun SwitchRow(title: String, description: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
     AdaptiveRow(
         text = { TitleAndDescription(title, description) },
         control = { Switch(checked = checked, onCheckedChange = null) },
@@ -284,10 +289,10 @@ private fun Pill(text: String, container: Color, content: Color) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ConnectTools(b: SettingsBindings) {
+internal fun ConnectTools(b: SettingsBindings) {
     val copy = rememberCopyAction()
     val sessions = b.state.agent.sessions
-    GroupTitle("Connect a tool")
+    GroupTitle("AI tools")
     b.state.agent.tools.forEach { row ->
         val session = sessions.filter { AgentLabels.label(it.toolName) == row.tool.label }.maxByOrNull { it.lastCallAt ?: it.connectedAt }
         AdaptiveRow(
@@ -346,51 +351,6 @@ private fun ConnectTools(b: SettingsBindings) {
     )
 }
 
-@Composable
-private fun WhatAgentsCanDo(b: SettingsBindings) {
-    val a = b.state.settings.agent
-    val scheme = MaterialTheme.colorScheme
-    GroupTitle("What agents can do")
-    AdaptiveRow(
-        text = {
-            TitleAndDescription(
-                "Read captures",
-                "List requests, search, open headers and bodies, wait for a request. Always on while agent access is on.",
-            )
-        },
-        control = { Pill("Allowed", scheme.secondaryContainer, scheme.onSecondaryContainer) },
-        modifier = Modifier.fillMaxWidth(),
-        textMin = 120.dp,
-    )
-    AdaptiveRow(
-        text = {
-            TitleAndDescription(
-                "Start, stop and pick apps",
-                "\"Ask me\" shows a prompt in the mirror window the first time a tool wants control, once per window.",
-            )
-        },
-        control = { size ->
-            AdaptiveSegmentedButtons(
-                options = remember { listOf(SegmentOption(AgentControl.Off, "Off"), SegmentOption(AgentControl.Ask, "Ask me"), SegmentOption(AgentControl.Allow, "Allow")) },
-                selected = a.control,
-                onSelect = b.actions.onAgentControl,
-                size = size,
-                wholeLabels = true,
-            )
-        },
-        modifier = Modifier.fillMaxWidth(),
-        textMin = 120.dp,
-    )
-    SwitchRow(
-        "Watch every app (All apps)", "Agents may switch a capture to the whole phone. Off: they can only watch apps by name.",
-        a.allApps, b.actions.onAgentAllApps,
-    )
-    SwitchRow(
-        "Clear and save captures", "Agents may clear a window's list or save it as a HAR file.",
-        a.clearAndSave, b.actions.onAgentClearAndSave,
-    )
-}
-
 /**
  * [items] each keyed by itself: one that appears unfolds with [enter], one that leaves keeps its place and folds away
  * with [exit]. Those already there when this is first composed show at once.
@@ -430,10 +390,9 @@ internal fun <T : Any, K : Any> AnimatedEach(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AgentPrivacy(b: SettingsBindings) {
+internal fun AgentPrivacy(b: SettingsBindings) {
     val a = b.state.settings.agent
     val reduceMotion = LocalReduceMotion.current
-    GroupTitle("Privacy")
     SwitchRow(
         "Hide secrets from agents", "Shown to agents as ${SecretMask.MASK}. MQTT passwords are always hidden.",
         a.hideSecrets, b.actions.onAgentHideSecrets,
@@ -528,14 +487,13 @@ private fun SecretChip(name: String, onRemove: (() -> Unit)?) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AgentConnection(b: SettingsBindings) {
+internal fun AgentConnection(b: SettingsBindings) {
     val a = b.state.settings.agent
     val copy = rememberCopyAction()
     var askNewKey by remember { mutableStateOf(false) }
     var draft by remember(a.port) { mutableStateOf(a.port.toString()) }
     val error = agentPortError(draft)
-    GroupTitle("Connection")
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         TitleAndDescription(
             "Port",
             "Tools connect to ${agentServerUrl(a.port)}. Apply restarts the server; connected tools reconnect.",
@@ -619,10 +577,10 @@ private fun AgentConnection(b: SettingsBindings) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AgentActivityList(b: SettingsBindings) {
+internal fun AgentActivityList(b: SettingsBindings) {
     val reduceMotion = LocalReduceMotion.current
     val shown = agentActivityShown(b.state.agent.activity)
-    GroupTitle("Recent agent activity")
+    GroupTitle("Recent activity")
     Surface(
         shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),

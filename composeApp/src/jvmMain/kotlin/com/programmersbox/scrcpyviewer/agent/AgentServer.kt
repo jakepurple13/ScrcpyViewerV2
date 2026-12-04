@@ -96,6 +96,38 @@ class AgentSessionContext internal constructor(
 
     internal fun cancelCalls() = calls.toList().forEach { it.cancel() }
 
+    private val closeHooks = ArrayList<() -> Unit>()
+    private var closed = false
+
+    /**
+     * Runs [block] once when this agent's session ends (its transport closed or the server stopped). Added after it
+     * ended, it runs at once. A throwing block never stops the others.
+     */
+    fun onClose(block: () -> Unit) {
+        val now = synchronized(closeHooks) { if (closed) true else { closeHooks += block; false } }
+        if (now) runHook(block)
+    }
+
+    /** Ends the session's work: runs the [onClose] hooks (once, whichever of the close paths comes first). */
+    internal fun runCloseHooks() {
+        val hooks = synchronized(closeHooks) {
+            if (closed) return
+            closed = true
+            closeHooks.toList().also { closeHooks.clear() }
+        }
+        hooks.forEach(::runHook)
+    }
+
+    private fun runHook(hook: () -> Unit) {
+        try {
+            hook()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            System.getLogger("scrcpyviewer.AgentSession").log(System.Logger.Level.WARNING, "Agent session close hook failed", e)
+        }
+    }
+
     /** Logs a call; [summary] must be short and never hold a secret or a body. */
     fun record(call: String, summary: String, refused: Boolean = false) =
         activity.record(ActivityEvent(clock(), toolName, call, summary, refused))
@@ -112,6 +144,9 @@ class AgentSessionContext internal constructor(
 /** Registers the MCP tools on each session's [Server]. Task 5 brings the real ones; [PingTools] stands in until then. */
 fun interface AgentTools {
     fun register(server: Server, session: AgentSessionContext)
+
+    /** The server stopped and every session ended: drop what the sessions left behind. Runs off the UI thread. */
+    fun serverStopped() = Unit
 }
 
 /** A single `ping` tool that answers "pong": proves the connection and the key. */
@@ -258,6 +293,7 @@ class AgentServer(
             }
             _sessions.value = emptyList()
             toolNames.clear()
+            runCatching { tools.serverStopped() }
         }
     }
 
@@ -351,6 +387,7 @@ class AgentServer(
             session.onClose {
                 // A pending wait or Ask me prompt ends with its client; the prompt is withdrawn.
                 context.cancelCalls()
+                context.runCloseHooks()
                 toolNames.release(context)
                 servers -= server
                 _sessions.update { list -> list.filterNot { it.id == session.sessionId } }
@@ -358,6 +395,7 @@ class AgentServer(
         }
         server.onClose {
             context.cancelCalls()
+            context.runCloseHooks()
             toolNames.release(context)
             servers -= server
         }
@@ -406,7 +444,7 @@ class AgentServer(
     private fun wrapTools(server: Server, context: AgentSessionContext) {
         server.tools.values.forEach { registered ->
             val name = registered.tool.name
-            val isWait = name == WAIT_TOOL
+            val isWait = name in WAIT_TOOLS
             server.removeTool(name)
             server.addTool(registered.tool) { request ->
                 val id = context.sessionId
@@ -517,6 +555,9 @@ class AgentServer(
         const val REFUSED_CLOSE_MS = 2_000L
 
         const val WAIT_TOOL = "wait_for_request"
+
+        /** Tools that wait for something on the phone: they take wait slots, not call slots. */
+        val WAIT_TOOLS: Set<String> = setOf(WAIT_TOOL, "logcat_wait_for")
         const val HAR_TOOL = "save_har"
         const val TOO_MANY = "Too many calls at once; try again when one of your calls finishes."
 
@@ -534,14 +575,48 @@ class AgentServer(
             Scrcpy Vwr and its companion app (Scrcpy Vwr Capture) installed; if either is missing, tell the user what
             to do. Never install, update or uninstall the companion yourself (no adb install): ask the user to press
             Install or Update in the mirror window's Network tab.
-            Read tools (capture_status, apps_seen, list_requests, get_request, wait_for_request, export_curl,
-            export_mosquitto_pub) always work while the server is on. Control tools (start_capture, stop_capture,
-            set_apps, set_mode) follow the user's setting in Settings › AI: Off refuses them; Ask me shows the user a
-            prompt on the first call and waits up to 60 s (if they say no, don't retry for a minute); Allow needs no
-            prompt. Your apps go into your own watch list; the user's views never change, and your stop only lets go
-            of your apps. Watching every app (mode "all") also needs the user's "Watch every app" setting.
-            clear_capture and save_har need "Clear and save captures". Secrets in headers and query strings are
-            masked unless the user turned that off.
+            Every tool but list_devices and ping has a switch in the user's Settings › AI; a refused call names the
+            switch to ask the user for. list_devices shows the switches that are on (capabilities). Changes
+            (start_capture, set_apps, set_mode) ask the user under "Ask me": a prompt on the first call that waits up to 60 s (if they say
+            no, don't retry for a minute); "Allow" needs no prompt. Your apps go into your own watch list; the user's
+            views never change, and your stop only lets go of your apps. Watching every app (mode "all") needs its own
+            switch. Secrets in headers and query strings are masked unless the user turned that off.
+            Phone tools work on any attached phone, mirror window or not; leave serial out when only one phone has a
+            mirror window open, or only one is attached:
+            - Logs and bug reports: logcat_query searches the log, logcat_wait_for waits for a new line;
+              bugreport_start takes a bug report, bugreport_status follows it, bugreport_summary reads it.
+            - Screen: ui_tree reads the text, buttons and layout on screen; screenshot returns a picture of it;
+              recording_start records the phone's session (a window or background session; it never asks first),
+              recording_stop saves the video. To record the phone while you test it, call recording_start before and
+              recording_stop after. Recordings stop on their own after a time limit.
+            - Apps: list_apps lists installed packages, app_info reads one app's version and permissions;
+              list_databases lists an app's SQLite databases, db_query runs one read-only SELECT on a copy of one
+              (a debuggable app, or any app once the user grants root in the mirror window's Data tab).
+            - Files: list_dir lists a folder on the phone, pull_file copies one file to Downloads/Scrcpy Vwr/agent
+              on this computer.
+            - Device: device_state reads battery, network, language, display and animation settings.
+            - Quick actions: list_actions lists the quick actions the user made.
+            - Sessions: the changes below and recording_start need a session on the phone, its mirror window or a
+              background session with no window; list_devices shows each phone's session (window, background, or
+              none). Before one of them on a phone with no session, ask the user in the chat:
+              "background or a window?", then call start_session with window false or true. A background session
+              waits for the user's answer on a system notification under Ask me. stop_session ends a background
+              session you started; never a mirror window, the user closes those.
+            - Change the phone (each has its own switch; all need a session, see Sessions): tap, swipe, type_text
+              and press_key drive the screen (tap can find a button by its text; read ui_tree first); launch_app,
+              stop_app, clear_app_data (erases the app's data), set_permission and open_link control apps;
+              push_file copies a file to the phone (local files only from the user's home folder, outside hidden
+              folders); set_device_setting changes dark mode, font size, animations, stay awake or show taps (it
+              answers the previous value to pass back to undo; locale is refused); run_action runs a quick action
+              (one that asks to confirm, or one an agent made or changed, asks the user every time; values are
+              filled quoted and refused for commands that evaluate text); logcat_clear empties the log.
+            Changing the phone follows the user's settings in Settings › AI: a switch turned off refuses it; Ask me
+            prompts the user on the first change, in the mirror window or on a notification for a background session,
+            and waits up to 60 s (if they say no, don't retry for a minute); Allow covers every change switched on
+            until that window closes (or the background session ends) or you stay
+            disconnected for 30 s. Other Phone tools never change the phone
+            (bugreport_start does start a bug report).
+            Use these tools rather than adb while Scrcpy Vwr is connected.
         """.trimIndent()
 
         private val log = System.getLogger("scrcpyviewer.AgentServer")

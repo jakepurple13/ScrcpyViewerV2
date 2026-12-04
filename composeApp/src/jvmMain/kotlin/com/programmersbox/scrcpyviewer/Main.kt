@@ -191,6 +191,7 @@ fun main() {
         remember { CrashCapture.markUiThread() }
         val settings by appSettings.settings.collectAsState()
         val mirrors by mirrorController.open.collectAsState()
+        val backgroundMirrors by mirrorController.background.collectAsState()
         val reports by bugReportWindows.open.collectAsState()
         val rawWindows by bugReportWindows.raw.collectAsState()
         val loadedReports by bugReportWindows.loaded.collectAsState()
@@ -411,7 +412,8 @@ fun main() {
                 onEnd = quit::overlayEnded,
             )
         }
-        for ((serial, session) in mirrors) {
+        // Background sessions (agents driving a phone with no window) get no window.
+        for ((serial, session) in mirrors - backgroundMirrors) {
             key(serial) {
                 MirrorWindow(serial, session, mirrorController, settings.appTheme, settings.captureDir, afterScreenshot = settings.afterShot, animate = settings.animateMirrorWindows, adb = adbClient)
             }

@@ -119,12 +119,36 @@ class ActionStoreTest {
     fun `applyInbox update keeps position and source`() {
         val s = ActionStore(file)
         s.replaceAll(listOf(user("u1"), user("u2")))
-        val result = s.applyInbox(listOf(RunOnceAction("u1", "U1 new", command = "new", source = ActionSource.Ai)))
+        val result = s.applyInbox(listOf(RunOnceAction("u1", "U1 new", icon = "bolt", command = "ls", source = ActionSource.Ai)))
         assertEquals(listOf(InboxChange.Updated("U1 new")), result)
         val first = s.actions.value[0] as RunOnceAction
         assertEquals("u1", first.id)
-        assertEquals(ActionSource.User, first.source)
-        assertEquals("new", first.command)
+        assertEquals("U1 new", first.name)
+        assertEquals(ActionSource.User, first.source, "a new name or icon keeps it the user's")
+    }
+
+    @Test
+    fun `applyInbox update that changes what runs marks it ai`() {
+        val s = ActionStore(file)
+        val wifi = ToggleAction("t", "Wi-Fi", on = "svc wifi enable", off = "svc wifi disable")
+        val wipe = RunOnceAction("w", "Wipe", command = "pm trim-caches 1G", confirm = true)
+        val ping = RunOnceAction("p", "Ping", command = "am broadcast -p {package}", variables = mapOf("package" to Variable("Package", default = "com.a")))
+        s.replaceAll(listOf(user("u1"), wifi, wipe, ping, user("u2")))
+        s.applyInbox(
+            listOf(
+                RunOnceAction("u1", "u1", command = "reboot"),
+                wifi.copy(off = "reboot"),
+                wipe.copy(confirm = false),
+                ping.copy(variables = mapOf("package" to Variable("Package", default = "x; reboot"))),
+                ToggleAction("u2", "u2", on = "ls", off = "ls"),
+            ),
+        )
+        assertEquals(List(5) { ActionSource.Ai }, s.actions.value.map { it.source })
+        assertEquals(listOf("u1", "t", "w", "p", "u2"), s.actions.value.map { it.id }, "positions kept")
+        assertEquals(s.actions.value, ActionStore(file).actions.value)
+        // Moved back to Your actions, it is the user's again.
+        s.markAsUser("u1")
+        assertEquals(ActionSource.User, s.actions.value[0].source)
     }
 
     @Test

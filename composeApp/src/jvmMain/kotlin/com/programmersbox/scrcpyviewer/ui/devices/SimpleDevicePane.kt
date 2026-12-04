@@ -1,7 +1,16 @@
 package com.programmersbox.scrcpyviewer.ui.devices
 
 import com.programmersbox.scrcpyviewer.ui.mirror.mirrorOrigin
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.material.icons.filled.Usb
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.animateBounds
 import androidx.compose.animation.animateContentSize
@@ -58,6 +67,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.LookaheadScope
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
+import com.programmersbox.scrcpyviewer.ui.common.collapseSpring
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -108,6 +118,12 @@ internal fun SimpleDevicePane(
     traceJob: TraceRecordJob? = null,
     /** Record trace, with the device's serial (opens the record dialog for it); null shows no button. */
     onRecordTrace: ((String) -> Unit)? = null,
+    /** Mirrors over one link of a phone on USB and Wi-Fi (the split Mirror button's menu), by serial. */
+    onMirrorOver: (String) -> Unit = {},
+    /** Disconnects a Wi-Fi serial (the Wi-Fi button of a phone on both links). */
+    onDisconnect: (String) -> Unit = {},
+    /** Whether a serial can mirror now: the split button's menu disables a link that cannot. */
+    canMirror: (String) -> Boolean = { true },
 ) {
     val device = state.devices.firstOrNull { it.serial == state.selectedSerial } ?: return
     Column(modifier.fillMaxSize()) {
@@ -119,17 +135,32 @@ internal fun SimpleDevicePane(
                     .simpleContentMotion(motion),
                 verticalArrangement = Arrangement.spacedBy(22.dp),
             ) {
-                DeviceHeader(device, avdName, titleMotion)
+                DeviceHeader(device, linkOf(device.serial, state.devices), avdName, titleMotion)
                 PresetSection(state, onPreset, presetMenuOpen, motion)
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(
-                        onClick = onMirror,
-                        enabled = state.canMirror,
-                        modifier = Modifier.sharedPart(motion, SharedPart.Mirror).mirrorOrigin(device.serial).fillMaxWidth().height(52.dp),
-                    ) {
-                        Icon(Icons.Filled.PlayArrow, contentDescription = null, Modifier.size(22.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Mirror", style = MaterialTheme.typography.titleMedium)
+                    // On USB and Wi-Fi, Mirror splits: its arrow picks the link (the menu opens under the button's end).
+                    val link = linkOf(device.serial, state.devices)
+                    var linkMenu by remember { mutableStateOf(false) }
+                    Box {
+                        MirrorSplitButton(
+                            both = link?.both == true,
+                            enabled = state.canMirror,
+                            onMirror = onMirror,
+                            onArrow = { linkMenu = true },
+                            motion = titleMotion,
+                            modifier = Modifier.sharedPart(motion, SharedPart.Mirror).mirrorOrigin(device.serial).fillMaxWidth(),
+                            height = 52.dp,
+                            fill = true,
+                        ) {
+                            Icon(Icons.Filled.PlayArrow, contentDescription = null, Modifier.size(22.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Mirror", style = MaterialTheme.typography.titleMedium)
+                        }
+                        if (link != null) {
+                            Box(Modifier.align(Alignment.BottomEnd)) {
+                                MirrorLinkMenu(link, linkMenu, onDismiss = { linkMenu = false }, onMirrorOver = onMirrorOver, canMirror = canMirror)
+                            }
+                        }
                     }
                     if (onTakeBugReport != null) {
                         TakeBugReportButton(
@@ -165,7 +196,7 @@ internal fun SimpleDevicePane(
                     // An emulator has no Wi-Fi to switch to: no button and no hint.
                     val wifi = if (isEmulatorSerial(device.serial)) null else wifiButtonState(device, state)
                     if (wifi != null) OutlinedButton(
-                        onClick = { onConnectWifi(device.serial) },
+                        onClick = { wifi.disconnect?.let(onDisconnect) ?: onConnectWifi(device.serial) },
                         enabled = wifi.enabled,
                         modifier = Modifier.sharedPart(motion, SharedPart.Wifi).fillMaxWidth().height(44.dp),
                     ) {
@@ -189,12 +220,20 @@ internal fun SimpleDevicePane(
     }
 }
 
-/** The Connect over Wi-Fi button's label, whether it can be pressed, and the line under it in the simple view. */
-internal data class WifiButtonState(val label: String, val enabled: Boolean, val hint: String?)
+/**
+ * The Connect over Wi-Fi button's label, whether it can be pressed, and the line under it in the simple view. On a phone
+ * on USB and Wi-Fi it disconnects the Wi-Fi link: [disconnect] is that serial.
+ */
+internal data class WifiButtonState(val label: String, val enabled: Boolean, val hint: String?, val disconnect: String? = null)
 
 internal fun wifiButtonState(device: Device, state: DevicesUiState): WifiButtonState {
     val switching = device.serial in state.switching
+    val link = linkOf(device.serial, state.devices)
     return when {
+        !device.isTcp && link?.wifi != null -> WifiButtonState(
+            "Disconnect Wi-Fi", enabled = true, hint = "Unplug the cable and this device stays connected over Wi-Fi.",
+            disconnect = link.wifi.serial,
+        )
         device.isTcp || isOnWifi(device, state.devices) ->
             WifiButtonState("Connected over Wi-Fi", enabled = false, hint = "This device is already on Wi-Fi.")
         switching -> WifiButtonState("Connecting over Wi-Fi…", enabled = false, hint = null)
@@ -207,7 +246,7 @@ internal fun wifiButtonState(device: Device, state: DevicesUiState): WifiButtonS
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DeviceHeader(device: Device, avdName: String?, motion: Boolean) {
+private fun DeviceHeader(device: Device, link: LinkedDevice?, avdName: String?, motion: Boolean) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Icon(
             Icons.Filled.PhoneAndroid,
@@ -239,8 +278,10 @@ private fun DeviceHeader(device: Device, avdName: String?, motion: Boolean) {
                 titleText(title)
             }
             GlidingFlowRow { glide ->
+                val emulator = isEmulatorSerial(device.serial)
                 val connection = when {
-                    isEmulatorSerial(device.serial) -> "Emulator"
+                    emulator -> "Emulator"
+                    link?.both == true -> "USB + Wi-Fi"
                     device.isTcp -> "Wi-Fi"
                     else -> "USB"
                 }
@@ -248,6 +289,7 @@ private fun DeviceHeader(device: Device, avdName: String?, motion: Boolean) {
                     DeviceState.Device -> Fact(
                         "Connected · $connection",
                         MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer, modifier = glide,
+                        motion = motion,
                     )
                     DeviceState.Unauthorized -> Fact("Needs USB debugging approval", contentColor = warnColor(), modifier = glide)
                     DeviceState.Offline -> Fact("Offline", contentColor = MaterialTheme.colorScheme.error, modifier = glide)
@@ -257,10 +299,42 @@ private fun DeviceHeader(device: Device, avdName: String?, motion: Boolean) {
                     Fact("Android ${info.androidVersion}", modifier = glide)
                     Fact("SDK ${info.sdk}", modifier = glide)
                 }
-                Fact(device.serial, mono = true, modifier = glide)
+                if (emulator || link == null) {
+                    Fact(device.serial, mono = true, modifier = glide)
+                } else {
+                    // One fact per link, each growing in or out as its link comes and goes; the Wi-Fi one keeps its
+                    // address while it leaves.
+                    val usbSerial = remember { arrayOf("") }
+                    val wifiSerial = remember { arrayOf("") }
+                    link.usb?.let { usbSerial[0] = it.serial }
+                    link.wifi?.let { wifiSerial[0] = it.serial }
+                    // The glide goes on the fact, not on its growing wrapper: its bounds spring would carry a width
+                    // shrinking to nothing below zero.
+                    LinkFact(link.usb != null, motion, Modifier.semantics { contentDescription = "USB link" }) {
+                        Fact(usbSerial[0], mono = true, icon = Icons.Filled.Usb, modifier = glide)
+                    }
+                    LinkFact(link.wifi != null, motion, Modifier.semantics { contentDescription = "Wi-Fi link" }) {
+                        Fact(
+                            wifiSerial[0], MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer,
+                            mono = true, icon = Icons.Filled.Wifi, modifier = glide,
+                        )
+                    }
+                }
             }
         }
     }
+}
+
+/** A link's fact that grows in and out sideways on the layout spring; without [motion] it lands at once. */
+@Composable
+private fun LinkFact(visible: Boolean, motion: Boolean, modifier: Modifier, content: @Composable () -> Unit) {
+    AnimatedVisibility(
+        visible = visible,
+        modifier = modifier,
+        enter = expandHorizontally(if (motion) layoutSpring() else snap()) + fadeIn(if (motion) tween(150) else snap()),
+        exit = shrinkHorizontally(if (motion) collapseSpring() else snap()) + fadeOut(if (motion) tween(150) else snap()),
+        label = "link fact",
+    ) { content() }
 }
 
 @Composable
@@ -270,16 +344,28 @@ private fun Fact(
     contentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     mono: Boolean = false,
     modifier: Modifier = Modifier,
+    /** An icon before the text (a link's USB or Wi-Fi). */
+    icon: ImageVector? = null,
+    /** Crossfades a change of [text]; null or false changes it at once. */
+    motion: Boolean = false,
 ) {
     Surface(color = containerColor, contentColor = contentColor, shape = styledCorner(8.dp), modifier = modifier) {
-        Text(
-            text,
-            style = MaterialTheme.typography.labelMedium,
-            fontFamily = if (mono) FontFamily.Monospace else null,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
-        )
+        Row(
+            Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (icon != null) Icon(icon, contentDescription = null, Modifier.size(13.dp))
+            Crossfade(text, animationSpec = if (motion) tween(150) else snap(), label = "fact text") { shown ->
+                Text(
+                    shown,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontFamily = if (mono) FontFamily.Monospace else null,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
 

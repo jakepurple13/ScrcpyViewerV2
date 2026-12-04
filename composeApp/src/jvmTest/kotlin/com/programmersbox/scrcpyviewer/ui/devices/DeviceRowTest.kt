@@ -64,7 +64,7 @@ class DeviceRowTest {
         val actions = RowActions(onOpen = {}, onConnectWifi = {}, onDisconnect = {}, canMirror = { true })
         val d = SceneDriver(ImageComposeScene(400, 300, Density(1f)) {
             ScrcpyViewerTheme(ThemeMode.Light) {
-                Surface(Modifier.fillMaxSize()) { Column { DeviceMenu(device, state, actions, onDismiss = {}) } }
+                Surface(Modifier.fillMaxSize()) { Column { DeviceMenu(linkOf(device.serial, listOf(device))!!, state, actions, onDismiss = {}) } }
             }
         })
         try {

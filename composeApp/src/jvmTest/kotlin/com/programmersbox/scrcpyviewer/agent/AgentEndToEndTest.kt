@@ -120,7 +120,7 @@ class AgentEndToEndTest {
         private val sessionScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         private val registry = CaptureRegistry(uiScope)
         private val key = AccessKey.generate()
-        private var settings = AgentSettings(enabled = true, key = key, control = AgentControl.Allow, hideSecrets = true)
+        private var settings = AgentSettings(enabled = true, key = key, hideSecrets = true, changeMode = ChangeMode.Allow)
         private var server: AgentServer? = null
         private var controller: NetworkController? = null
         private var own: CaptureSession? = null
@@ -284,25 +284,6 @@ class AgentEndToEndTest {
         const val SECRET = "e2e-secret-4f9c"
     }
 }
-
-private suspend fun Client.call(name: String, vararg args: Pair<String, Any?>): CallToolResult {
-    val json = JsonObject(args.associate { (k, v) -> k to toJson(v) })
-    return callTool(CallToolRequest(CallToolRequestParams(name = name, arguments = json)))
-}
-
-private fun toJson(v: Any?): JsonElement = when (v) {
-    null -> kotlinx.serialization.json.JsonNull
-    is String -> JsonPrimitive(v)
-    is Number -> JsonPrimitive(v)
-    is Boolean -> JsonPrimitive(v)
-    is List<*> -> JsonArray(v.map(::toJson))
-    else -> error("unsupported $v")
-}
-
-private val CallToolResult.text: String get() = (content.single() as TextContent).text
-private val CallToolResult.obj: JsonObject get() = Json.parseToJsonElement(text).jsonObject
-
-private fun CallToolResult.ok(): CallToolResult = apply { assertTrue(isError != true, "expected success, got $text") }
 
 private suspend fun waitUntil(ms: Long, check: suspend () -> Boolean): Boolean =
     withTimeoutOrNull(ms) {

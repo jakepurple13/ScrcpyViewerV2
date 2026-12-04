@@ -124,12 +124,12 @@ class NetworkScreenshotTest {
                 r.scope.launch {
                     r.controller.setAgentApps("claude-code", linkedSetOf(MAPS.packageName, CHROME.packageName))
                     r.controller.setAgentApps("codex", setOf(CHROME.packageName))
-                    r.controller.noteAgentCall("codex")
-                    r.controller.noteAgentCall("claude-code")
+                    r.controller.noteAgentCall("codex", "read requests")
+                    r.controller.noteAgentCall("claude-code", "read requests")
                 }
                 r.advance()
                 shot("agent-banner", w) { withWindowBanner(r, w) }
-                val ask = r.scope.launch { r.controller.askAgentControl("Gemini CLI", "start watching", "com.example.shop") }
+                val ask = r.scope.launch { r.controller.askAgentChange("Gemini CLI", "start watching", "com.example.shop") }
                 r.advance()
                 shot("agent-prompt", w) {
                     withWindowBanner(r, w)
@@ -137,7 +137,7 @@ class NetworkScreenshotTest {
                 }
                 ask.cancel()
                 r.advance()
-                r.scope.launch { r.controller.askAgentControl("Gemini CLI", NetConfirm.AgentControl.WHOLE_PHONE_VERB, null) }
+                r.scope.launch { r.controller.askAgentChange("Gemini CLI", NetConfirm.AgentControl.WHOLE_PHONE_VERB, null) }
                 r.advance()
                 shot("agent-prompt-whole-phone", w) {
                     withWindowBanner(r, w)
@@ -151,7 +151,7 @@ class NetworkScreenshotTest {
         try {
             r.scope.launch {
                 r.controller.setAgentMode("claude-code", com.programmersbox.scrcpyviewer.capture.protocol.CaptureMode.All)
-                r.controller.noteAgentCall("claude-code")
+                r.controller.noteAgentCall("claude-code", "read requests")
             }
             r.advance()
             shot("agent-all", 1000) { withWindowBanner(r, 1000) }

@@ -211,6 +211,8 @@ class ReportTraceTest {
         assertNull(t.downloadRing.value, "nothing held")
         t.show(traceA)
         t.wait.download()
+        // Wait for the fake's own 0 progress write, or it can land after the half below and the ring stays at 0.
+        tool.state.await("download started") { it is ToolState.Downloading }
         tool.state.value = ToolState.Downloading(build.bytes / 2, build.bytes, 1_000_000)
         assertEquals(0.5f, t.downloadRing.await("half") { it != null && it > 0f }!!, 0.01f)
         t.wait.cancel()
