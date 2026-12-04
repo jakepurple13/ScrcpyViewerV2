@@ -394,8 +394,14 @@ class ReportViewModel(
      */
     fun openInPerfetto(trace: TraceFile): Boolean {
         synchronized(lock) {
-            if (closed || !perfetto.open(trace.name) { extract(trace.entry) }) return false
+            if (closed) return false
+            // Set first, so Starting never shows on the card that was active before.
+            val before = _perfettoTrace.value
             _perfettoTrace.value = trace
+            if (!perfetto.open(trace.name) { extract(trace.entry) }) {
+                _perfettoTrace.value = before
+                return false
+            }
             return true
         }
     }

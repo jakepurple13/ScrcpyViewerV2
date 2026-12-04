@@ -133,6 +133,24 @@ class ReportTraceTest {
         assertNotNull(t.handle.value).state.await("b ready") { it is TraceLoad.Ready }
     }
 
+    /** A late call after the window closed (an effect or a viewer callback racing disposal) holds nothing. */
+    @Test
+    fun noHoldAfterClose() = runBlocking<Unit> {
+        val tool = FakeTraceTool(initial = ready)
+        val starter = FakeStarter()
+        val sessions = sessions(tool, starter.start)
+        val t = reportTrace(tool, sessions)
+        t.close()
+        t.show(traceA)
+        t.showFirst(data)
+        t.retry()
+        assertNull(t.handle.value)
+        assertNull(t.selected.value)
+        delay(100)
+        assertTrue(sessions.loaded.value.isEmpty(), "nothing acquired")
+        assertTrue(starter.starts.isEmpty(), "no processor started")
+    }
+
     /** RF3: Open here on several cards while the first still loads: only the last card's processor stays. */
     @Test
     fun fastCardSwitchKeepsOnlyTheLast() = runBlocking<Unit> {

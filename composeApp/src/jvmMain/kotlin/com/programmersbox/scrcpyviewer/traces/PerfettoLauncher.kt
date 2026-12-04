@@ -65,7 +65,7 @@ class PerfettoLauncher(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            return PerfettoOpen.Failed("Couldn't copy $name out of the report: ${e.message}")
+            return PerfettoOpen.Failed("Couldn't copy $name out of the report: ${e.message ?: e.javaClass.simpleName}")
         }
         return serve(path)
     }

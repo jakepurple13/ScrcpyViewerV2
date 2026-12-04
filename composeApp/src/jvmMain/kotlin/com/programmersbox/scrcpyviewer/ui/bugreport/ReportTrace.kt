@@ -43,6 +43,7 @@ class ReportTrace(
     private val scope = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
     private val hold = TraceHold(sessions, resolve)
     private val lock = Any()
+    private var closed = false
 
     /**
      * This window's side of the tool download while its trace waits for it. The section's viewer uses it, so the
@@ -79,6 +80,7 @@ class ReportTrace(
     /** Open here on [trace]: holds it, releasing the trace held before. Auto-hold is back on. */
     fun show(trace: TraceFile) {
         synchronized(lock) {
+            if (closed) return
             _closedByUser.value = false
             _selected.value = trace
             hold.hold(key(trace))
@@ -88,7 +90,7 @@ class ReportTrace(
     /** The section showed [data]: holds its first trace, unless one is held or the user closed the trace. */
     fun showFirst(data: TraceData) {
         synchronized(lock) {
-            if (_closedByUser.value || hold.handle.value != null) return
+            if (closed || _closedByUser.value || hold.handle.value != null) return
             val first = data.traces.firstOrNull() ?: return
             _selected.value = first
             hold.hold(key(first))
@@ -105,14 +107,24 @@ class ReportTrace(
     }
 
     /** Try again after the load failed, in the shared session. */
-    fun retry() = hold.retry()
+    fun retry() {
+        synchronized(lock) { if (closed) return }
+        hold.retry()
+    }
 
     /** Reads the trace again for every holder when [stuck] is still its session. */
-    fun reload(stuck: TraceQueries) = hold.reload(stuck)
+    fun reload(stuck: TraceQueries) {
+        synchronized(lock) { if (closed) return }
+        hold.reload(stuck)
+    }
 
-    /** The window closed: lets go of the trace (another holder keeps it loaded) and stops following the tool. */
+    /**
+     * The window closed: lets go of the trace (another holder keeps it loaded) and stops following the tool. A later
+     * [show] or [showFirst] holds nothing, so no session outlives the window.
+     */
     override fun close() {
         synchronized(lock) {
+            closed = true
             hold.release()
             _selected.value = null
         }
