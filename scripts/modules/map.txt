@@ -1,0 +1,74 @@
+# Which module each Kotlin file goes to (see check.py). Packages are relative to com.programmersbox.scrcpyviewer.
+# File rules (file:<path under kotlin/>) beat package rules.
+
+# The app
+app .
+app di
+app ui
+app ui.navigation
+app ui.onboarding
+app ui.settings
+app ui.tray
+app ui.update
+app update
+
+# core:common
+core:common state
+core:common options
+core:common telemetry
+core:common links
+core:common presets
+core:common tools
+core:common name:BuildInfo
+core:common name:APP_VERSION
+core:common file:com/programmersbox/scrcpyviewer/AppDataDir.kt
+core:common file:com/programmersbox/scrcpyviewer/AppDataDirTest.kt
+core:common file:com/programmersbox/scrcpyviewer/AppIcon.kt
+core:common file:com/programmersbox/scrcpyviewer/AppTitle.kt
+core:common file:com/programmersbox/scrcpyviewer/AppTitleTest.kt
+core:common file:com/programmersbox/scrcpyviewer/ClosingOnCancel.kt
+core:common file:com/programmersbox/scrcpyviewer/ClosingOnCancelTest.kt
+core:common file:com/programmersbox/scrcpyviewer/Os.kt
+
+# core:device
+core:device adb
+core:device scrcpy
+core:device info
+core:device apps
+core:device media
+
+# core:ui
+core:ui ui.common
+core:ui ui.theme
+core:ui ui.window
+core:ui ui.mirror.apps
+
+# core:testing
+core:testing file:com/programmersbox/scrcpyviewer/Flaky.kt
+core:testing file:com/programmersbox/scrcpyviewer/LeakedCoroutineReporter.kt
+core:testing file:com/programmersbox/scrcpyviewer/OsSupport.kt
+core:testing file:com/programmersbox/scrcpyviewer/TestMainDispatcherFactory.kt
+
+# Features
+feature:logcat logcat
+feature:logcat ui.mirror.logcat
+feature:files files
+feature:files ui.mirror.files
+feature:database database
+feature:database ui.mirror.database
+feature:traces traces
+feature:traces ui.traces
+feature:traces bugreport.trace
+feature:bugreport bugreport
+feature:bugreport ui.bugreport
+feature:shots ui.mirror.shots
+feature:network capture
+feature:network ui.mirror.network
+feature:actions actions
+feature:actions ui.actions
+feature:devices ui.devices
+feature:devices emulator
+feature:devices ui.presets
+feature:mirror ui.mirror
+feature:agent agent
+feature:agent ui.agents

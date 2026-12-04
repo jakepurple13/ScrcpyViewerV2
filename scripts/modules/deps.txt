@@ -1,0 +1,19 @@
+# Direct allowed dependencies per module (the spec's dependency order). Their closure is allowed.
+core:common:
+core:device: core:common
+core:ui: core:device core:common
+core:mirror-api: core:ui core:common
+core:agent-api: core:common
+core:testing: core:ui core:common
+feature:logcat: core:ui core:device core:common
+feature:files: core:mirror-api core:ui core:device core:common
+feature:database: core:ui core:device core:common
+feature:traces: core:ui core:device core:common
+feature:bugreport: feature:traces feature:logcat feature:files core:ui core:device core:common
+feature:shots: feature:files core:mirror-api core:ui core:device core:common
+feature:network: feature:database feature:files core:agent-api core:ui core:device core:common
+feature:actions: core:agent-api core:mirror-api core:ui core:device core:common
+feature:devices: feature:bugreport feature:traces core:mirror-api core:ui core:device core:common
+feature:mirror: feature:actions feature:bugreport feature:traces feature:database feature:devices feature:files feature:logcat feature:shots feature:network core:agent-api core:mirror-api core:ui core:device core:common
+feature:agent: feature:mirror feature:actions feature:bugreport feature:traces feature:database feature:devices feature:files feature:logcat feature:shots feature:network core:agent-api core:mirror-api core:ui core:device core:common
+app: feature:agent feature:mirror feature:actions feature:bugreport feature:traces feature:database feature:devices feature:files feature:logcat feature:shots feature:network core:agent-api core:mirror-api core:ui core:device core:common core:testing
