@@ -171,6 +171,33 @@ class QuickActionsTest {
     }
 
     @Test
+    fun mirrorQuickActionOpensDialogForThisPhone() = runBlocking {
+        val dir = java.nio.file.Files.createTempDirectory("trace-tile")
+        try {
+            val phones = kotlinx.coroutines.flow.MutableStateFlow(
+                listOf("OTHER", "SER").map {
+                    com.programmersbox.scrcpyviewer.adb.Device(
+                        it, com.programmersbox.scrcpyviewer.adb.DeviceState.Device, "device", "Phone $it", null, 1, false,
+                        com.programmersbox.scrcpyviewer.adb.DeviceInfo("Phone $it", "15", 35),
+                    )
+                },
+            )
+            val host = com.programmersbox.scrcpyviewer.ui.traces.record.RecordDialogHost(
+                com.programmersbox.scrcpyviewer.state.AppSettings(dir.resolve("settings.json")), phones,
+            )
+            var tile = TraceTileState()
+            // As the mirror window wires it: the tile opens this window's dialog for its own phone.
+            val actions = QuickActions(FakeDevice(), eager, serial = "SER", onRecordTrace = { host.open("SER") }, traceTile = { tile }) {}
+            actions.onEvent(QuickActionEvent.RecordTrace)
+            assertEquals("SER", host.form?.serial?.value, "the dialog is for this window's phone, not the first listed")
+            tile = TraceTileState(stateLine = "Recording 0:07", progress = 0.7f)
+            assertEquals(tile, actions.uiState.trace)
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
     fun `a read started before a switch does not undo it`() = runBlocking {
         val device = FakeDevice().apply { readGate = CompletableDeferred() }
         val actions = QuickActions(device, eager) {}

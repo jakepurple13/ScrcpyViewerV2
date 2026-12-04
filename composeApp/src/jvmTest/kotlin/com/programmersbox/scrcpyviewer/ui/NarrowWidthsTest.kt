@@ -564,6 +564,8 @@ class NarrowWidthsTest {
                     d.frames(150)
                     // The list pane before any click: Open file… inside the window, no text squeezed (check does both).
                     check(d, com.programmersbox.scrcpyviewer.ui.traces.OpenTraceFileText, content, "Traces list at $window")
+                    // Record trace, the header's primary action, beside it (its label may drop to an icon).
+                    d.assertPrimary(com.programmersbox.scrcpyviewer.ui.traces.RecordTraceText, content, "Traces list at $window")
                     d.assertPrimary("a15-startup", content, "Traces list at $window")
                     d.clickText("a15-startup", content)
                     // The viewer (pushed, or beside the list from 840): its primary action is inside the window.
@@ -615,6 +617,67 @@ class NarrowWidthsTest {
             }
         } finally {
             f.close()
+        }
+    }
+
+    // Record trace dialog: the card over the window (no rail), Record in its sticky footer at every width.
+
+    @Test
+    fun `Record trace dialog - Record at every window width`() {
+        val tmp = kotlin.io.path.createTempDirectory("narrow-record")
+        val adb = com.programmersbox.scrcpyviewer.traces.record.FakeTraceAdb()
+        val appScope = com.programmersbox.scrcpyviewer.di.AppScope()
+        val settings = com.programmersbox.scrcpyviewer.state.AppSettings(tmp.resolve("settings.json"))
+        val jobs = com.programmersbox.scrcpyviewer.traces.record.TraceRecordJobs(
+            adb, { s -> com.programmersbox.scrcpyviewer.apps.DeviceApps(adb, s, { null }, "5.0") }, appScope,
+            com.programmersbox.scrcpyviewer.traces.TracesDir(tmp.resolve("Traces")), settings,
+        )
+        val android9 = Device("ANDROID9", DeviceState.Device, "device", "Moto_G7", null, 3, false, DeviceInfo("Moto G7", "9", 28))
+        val old = Device("OLD8", DeviceState.Device, "device", "Nexus_5X", null, 4, false, DeviceInfo("Nexus 5X", "8.1", 27))
+        try {
+            for (window in windows) for (picked in listOf(pixel.serial, android9.serial)) onEdt {
+                val height = 800
+                val info = object : WindowInfo {
+                    override val isWindowFocused = true
+                    override val containerSize get() = IntSize(window, height)
+                }
+                val form = com.programmersbox.scrcpyviewer.ui.traces.record.RecordFormState(
+                    settings, kotlinx.coroutines.flow.MutableStateFlow(listOf(pixel, android9, old)), picked,
+                )
+                form.pickPreset(com.programmersbox.scrcpyviewer.traces.record.TracePreset.AppStartup)
+                val d = SceneDriver(ImageComposeScene(window, height, Density(1f)) {
+                    ScrcpyViewerTheme(ThemeMode.Light) {
+                        CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                            Surface {
+                                Box(Modifier.width(window.dp).height(height.dp), contentAlignment = Alignment.Center) {
+                                    com.programmersbox.scrcpyviewer.ui.traces.record.RecordTraceCard(form, jobs, onClose = {}, onStarted = {})
+                                }
+                            }
+                        }
+                    }
+                })
+                try {
+                    d.frames(60)
+                    val where = "Record trace dialog ($picked) at $window"
+                    check(d, com.programmersbox.scrcpyviewer.ui.traces.record.RecordText, window, where)
+                    // Advanced may be scrolled below the fold at narrow widths: clicked by its action, not by place.
+                    fun SemanticsNode.hasAdvanced(): Boolean =
+                        com.programmersbox.scrcpyviewer.ui.traces.record.AdvancedText in texts() || children.any { it.hasAdvanced() }
+                    val advanced = assertNotNull(d.nodes().lastOrNull { SemanticsActions.OnClick in it.config && it.hasAdvanced() }, "$where: no Advanced")
+                    advanced.config[SemanticsActions.OnClick].action?.invoke()
+                    d.frames(60)
+                    // Opened Advanced makes the body taller than the window: Record stays in the footer.
+                    check(d, com.programmersbox.scrcpyviewer.ui.traces.record.RecordText, window, "$where, Advanced open")
+                    val record = d.text(com.programmersbox.scrcpyviewer.ui.traces.record.RecordText).filter { it.displayed(window) }
+                    assertTrue(record.all { it.unclipped().bottom <= height + 0.5f }, "$where: Record inside the window's height")
+                } finally {
+                    d.scene.close()
+                }
+            }
+        } finally {
+            jobs.shutdown()
+            appScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+            tmp.toFile().deleteRecursively()
         }
     }
 

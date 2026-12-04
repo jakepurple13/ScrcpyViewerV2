@@ -3,6 +3,7 @@ package com.programmersbox.scrcpyviewer.ui.traces
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
@@ -16,6 +17,7 @@ import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
@@ -39,6 +41,9 @@ import androidx.compose.ui.unit.toSize
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceKey
 import com.programmersbox.scrcpyviewer.traces.PerfettoLauncher
 import com.programmersbox.scrcpyviewer.traces.TraceGroup
+import com.programmersbox.scrcpyviewer.traces.record.RecordState
+import com.programmersbox.scrcpyviewer.traces.record.TraceRecordJob
+import com.programmersbox.scrcpyviewer.traces.record.TraceRecordOptions
 import com.programmersbox.scrcpyviewer.Os
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
 import com.programmersbox.scrcpyviewer.ui.bugreport.isOpenReportKey
@@ -66,12 +71,20 @@ class TracesScreenSceneTest {
     @AfterTest
     fun tearDown() = f.close()
 
-    private class Ctx(val driver: SceneDriver, val width: Int, val snackbar: SnackbarHostState, val log: MutableList<String>, val state: () -> TracesState)
+    private class Ctx(
+        val driver: SceneDriver,
+        val width: Int,
+        val snackbar: SnackbarHostState,
+        val log: MutableList<String>,
+        val primary: () -> Color,
+        val state: () -> TracesState,
+    )
 
     private fun scene(
         width: Int,
         reduce: Boolean = true,
         scanning: Boolean? = null,
+        recording: List<TraceRecordJob> = emptyList(),
         block: Ctx.() -> Unit,
     ) = onEdt {
         val info = object : WindowInfo {
@@ -81,6 +94,7 @@ class TracesScreenSceneTest {
         val snackbar = SnackbarHostState()
         val log = mutableListOf<String>()
         var made: TracesState? = null
+        var primary = Color.Unspecified
         val d = SceneDriver(ImageComposeScene(width, height, Density(1f)) {
             ScrcpyViewerTheme(ThemeMode.Light) {
                 CompositionLocalProvider(LocalReduceMotion provides reduce, LocalWindowInfo provides info, LocalSnackbarHostState provides snackbar) {
@@ -93,6 +107,7 @@ class TracesScreenSceneTest {
                             },
                         ) {
                             val scope = rememberCoroutineScope()
+                            primary = MaterialTheme.colorScheme.primary
                             val state = remember { TracesState(f.library, f.sessions, scope, closeWindow = { log += "closeWindow" }).also { made = it } }
                             val launcher = remember { PerfettoLauncher(scope) }
                             DisposableEffect(state) { onDispose { state.dispose() } }
@@ -100,8 +115,11 @@ class TracesScreenSceneTest {
                             val scan by f.library.scanningReports.collectAsState()
                             TracesScreen(
                                 state, entries, scanning ?: scan, onOpenFile = { log += "openFile" },
+                                onRecord = { log += "record" },
                                 onOpenWindow = { log += "window:$it" }, perfetto = launcher, tool = f.tool,
                                 panes = rememberListDetailPanes(),
+                                recording = recording,
+                                onStopRecording = { log += "stop:$it" },
                             )
                         }
                     }
@@ -110,7 +128,7 @@ class TracesScreenSceneTest {
         })
         try {
             d.frames(60)
-            Ctx(d, width, snackbar, log) { assertNotNull(made) }.block()
+            Ctx(d, width, snackbar, log, { primary }) { assertNotNull(made) }.block()
         } finally {
             d.scene.close()
         }
@@ -134,6 +152,12 @@ class TracesScreenSceneTest {
 
     private fun Ctx.text(label: String) = nodes().filter { label in it.texts() && it.shown(width) }
     private fun Ctx.described(label: String) = nodes().filter { label in it.described() && it.shown(width) }
+
+    /**
+     * The header's Open file… as a labeled button or, once `AdaptiveRow` drops its label, as an icon named by it. The
+     * two-pane list is 300 dp at any window width, and wider fonts (DejaVu on Linux CI) fold the label there.
+     */
+    private fun Ctx.openFile() = text(OpenTraceFileText) + described(OpenTraceFileText)
     private fun Ctx.tagged(tag: String) = nodes().filter { it.config.getOrNull(SemanticsProperties.TestTag) == tag }
 
     private fun Ctx.click(label: String) {
@@ -181,7 +205,7 @@ class TracesScreenSceneTest {
             assertTrue(top(OpenedGroupLabel) < top("mine.pftrace") && top("mine.pftrace") < top(ReportsGroupLabel))
             assertTrue(top(ReportsGroupLabel) < top("snap.pftrace"))
             assertTrue(text(DropTracesHint).isNotEmpty(), "drop hint")
-            assertTrue(text(OpenTraceFileText).isNotEmpty(), "Open file…")
+            assertTrue(openFile().isNotEmpty(), "Open file…")
             assertTrue(text(NoTraceSelectedText).isNotEmpty(), "the empty panel")
         }
     }
@@ -402,6 +426,73 @@ class TracesScreenSceneTest {
         }
     }
 
+    /** The empty state names both actions and offers both buttons under its text. */
+    @Test
+    fun emptyStateHasBothButtons() {
+        f.reload()
+        assertEquals(
+            "No traces yet. Choose Record trace or Open file…, or drop a .perfetto-trace, .pftrace or .trace file on this window.",
+            EmptyTracesText,
+        )
+        for (w in listOf(360, 520, 700, 1000)) scene(w) {
+            val empty = assertNotNull(text(EmptyTracesText).firstOrNull(), "$w: empty text").bounds()
+            val tags = tagged(EmptyTracesTag)
+            assertEquals(1, tags.size, "$w: the empty state")
+            val inEmpty = nodes().filter { tags.first().bounds().contains(it.bounds().center) }
+            fun button(label: String) = assertNotNull(
+                inEmpty.filter { SemanticsActions.OnClick in it.config && (it.hasText(label) || label in it.described() || it.children.any { c -> label in c.described() }) }
+                    .minByOrNull { it.bounds().width },
+                "$w: $label button in the empty state",
+            ).bounds()
+            val record = button(RecordTraceText)
+            val open = button(OpenTraceFileText)
+            for (b in listOf(record, open)) {
+                assertTrue(b.top >= empty.bottom - 0.5f, "$w: buttons under the text: $b vs $empty")
+                assertTrue(b.left >= -0.5f && b.right <= w + 0.5f, "$w: inside the window: $b")
+            }
+            log.clear()
+            val target = inEmpty.filter { SemanticsActions.OnClick in it.config && it.bounds() == record }.first()
+            target.config[SemanticsActions.OnClick].action?.invoke()
+            driver.frames(10)
+            assertEquals(listOf("record"), log, "$w: Record trace in the empty state")
+        }
+    }
+
+    /** The header: Record trace (filled, primary) then Open file… (tonal), both inside the window at every width. */
+    @Test
+    fun headerHasRecordAndOpen() {
+        f.standard().reload()
+        for (w in listOf(360, 520, 700, 1000)) scene(w) {
+            fun header(label: String) = assertNotNull(
+                (text(label) + described(label)).minByOrNull { it.bounds().top },
+                "$w: $label in the header (texts ${nodes().flatMap { it.texts() }})",
+            )
+            val record = header(RecordTraceText).bounds()
+            val open = header(OpenTraceFileText).bounds()
+            for (b in listOf(record, open)) {
+                assertTrue(b.left >= -0.5f && b.right <= w + 0.5f, "$w: inside the window: $b")
+                assertTrue(b.top < top(TraceSearchHint), "$w: above the search field")
+            }
+            assertTrue(record.left < open.left, "$w: Record trace comes first: $record, $open")
+            // Filled with the primary color; Open file… is tonal.
+            val pixels = driver.snapshot()
+            val buttonOf = { b: Rect ->
+                nodes().filter { SemanticsActions.OnClick in it.config && it.bounds().contains(b.center) }.minBy { it.bounds().width * it.bounds().height }.bounds()
+            }
+            val rb = buttonOf(record)
+            val ob = buttonOf(open)
+            fun near(a: Color, b: Color) = kotlin.math.abs(a.red - b.red) < 0.04f && kotlin.math.abs(a.green - b.green) < 0.04f && kotlin.math.abs(a.blue - b.blue) < 0.04f
+            val recordFill = pixels[(rb.left + 8).toInt(), rb.center.y.toInt()]
+            val openFill = pixels[(ob.left + 8).toInt(), ob.center.y.toInt()]
+            assertTrue(near(recordFill, primary()), "$w: Record trace is filled with primary: $recordFill vs ${primary()}")
+            assertTrue(!near(openFill, primary()), "$w: Open file… is not: $openFill")
+            log.clear()
+            press(RecordTraceText)
+            driver.frames(10)
+            assertEquals(listOf("record"), log, "$w: Record trace calls onRecord")
+        }
+    }
+
     @Test
     fun narrowPushesViewerAndBackReturns() {
         f.standard().reload()
@@ -412,9 +503,9 @@ class TracesScreenSceneTest {
             assertTrue(described("Back to list").isNotEmpty(), "$w: pushed viewer")
             // The viewer's header names the trace; the list under it is covered (out of the tree).
             assertTrue(text("a15-startup").isNotEmpty(), "$w: viewer header")
-            assertTrue(text(OpenTraceFileText).isEmpty(), "$w: list covered")
+            assertTrue(openFile().isEmpty(), "$w: list covered")
             click("Back to list")
-            assertTrue(text(OpenTraceFileText).isNotEmpty(), "$w: list back")
+            assertTrue(openFile().isNotEmpty(), "$w: list back")
             assertTrue(described("Back to list").isEmpty(), "$w: viewer gone")
             assertEquals(f.key("a15-startup"), state().selected.value, "$w: the selection stays")
         }
@@ -429,7 +520,7 @@ class TracesScreenSceneTest {
             val names = text("a15-startup")
             assertEquals(2, names.size, "the row and the viewer header")
             assertTrue(names.map { it.bounds().left }.let { it.max() - it.min() } > 200f, "side by side")
-            assertTrue(text(OpenTraceFileText).isNotEmpty())
+            assertTrue(openFile().isNotEmpty(), "the list's Open file…")
             // Another row swaps the panel's trace.
             click("pixel-scroll")
             assertEquals(f.key("pixel-scroll"), state().handle.value?.key)
@@ -454,6 +545,67 @@ class TracesScreenSceneTest {
             driver.frames(60)
             assertEquals(1, text("a15-startup").size, "settled: only the row")
             assertEquals(2, text("pixel-scroll").size, "settled: row and header")
+        }
+    }
+
+    /** Pumps frames, letting real time pass (the library reads the disk on its own threads), until [done]. */
+    private fun Ctx.waitFor(what: String, done: () -> Boolean) {
+        val deadline = System.nanoTime() + 10_000_000_000L
+        while (!done()) {
+            assertTrue(System.nanoTime() < deadline, "timed out waiting for $what")
+            driver.frame()
+            Thread.sleep(10)
+        }
+    }
+
+    @Test
+    fun recordingRowShowsRing() {
+        f.standard().reload()
+        val job = TraceRecordJob("R5CX", "Galaxy A15", TraceRecordOptions(), RecordState.Recording(7_000, 10_000, null), 0L)
+        scene(1000, recording = listOf(job)) {
+            assertTrue(top(RecordedGroupLabel) < top("Galaxy A15") && top("Galaxy A15") < top("a15-startup"), "at the top of Recorded")
+            assertTrue(text("Recording 0:07 / 0:10").isNotEmpty(), "the step")
+            val row = assertNotNull(tagged(recordingRowTag("R5CX")).singleOrNull(), "the recording row").bounds()
+            val ring = nodes().filter { n -> n.config.getOrNull(SemanticsProperties.ProgressBarRangeInfo) != null && row.contains(n.bounds().center) }
+            assertEquals(0.7f, assertNotNull(ring.singleOrNull(), "a ring in the row").config[SemanticsProperties.ProgressBarRangeInfo].current, 0.01f)
+            assertTrue(nodes().none { SemanticsActions.OnClick in it.config && it.bounds().contains(row.center) }, "not clickable into the viewer")
+            rightClick("Galaxy A15")
+            menuItem(StopNowRowText).config[SemanticsActions.OnClick].action?.invoke()
+            driver.frames(30)
+            assertEquals(listOf("stop:R5CX"), log)
+            assertEquals(null, state().selected.value)
+        }
+        // Copying and Opening name their step.
+        scene(360, recording = listOf(job.copy(state = RecordState.Copying(1_200_000, 3_400_000)))) {
+            assertTrue(text("Copying 1.2 MB of 3.4 MB").isNotEmpty())
+        }
+        scene(520, recording = listOf(job.copy(state = RecordState.Opening))) {
+            assertTrue(text("Opening").isNotEmpty())
+            assertTrue(text(EmptyTracesText).isEmpty())
+        }
+    }
+
+    @Test
+    fun doneSelectsNewRowAndOpensViewer() {
+        f.standard().reload()
+        for (w in listOf(360, 700, 1000)) scene(w) {
+            val name = "new-$w"
+            val file = f.trace(f.tracesDir, "$name.perfetto-trace", 0)
+            state().landRecorded(file)
+            val key = TraceKey.File(file.toAbsolutePath().normalize())
+            assertEquals(key, state().selected.value, "$w: the new trace is selected")
+            waitFor("$w: the new row") { f.library.entries.value.any { it.key == key } }
+            driver.frames(60)
+            if (w < 840) {
+                assertTrue(described("Back to list").isNotEmpty(), "$w: the viewer is pushed")
+                assertTrue(text(name).isNotEmpty(), "$w: the viewer header")
+                click("Back to list")
+                assertTrue(top(RecordedGroupLabel) < top(name) && top(name) < top("a15-startup"), "$w: at the top of Recorded")
+            } else {
+                assertEquals(2, text(name).size, "$w: the row and the viewer header")
+                assertTrue(top(name) < top("a15-startup"), "$w: at the top of Recorded")
+            }
+            assertEquals(null, state().openRequest.value, "$w: the open request was handled")
         }
     }
 }

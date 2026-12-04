@@ -9,6 +9,10 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.traceExtensions
 import com.programmersbox.scrcpyviewer.bugreport.sections.traceFilesIn
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceKey
 import com.programmersbox.scrcpyviewer.state.AppSettings
+import com.programmersbox.scrcpyviewer.traces.record.TracePreset
+import com.programmersbox.scrcpyviewer.traces.record.TraceSidecar
+import com.programmersbox.scrcpyviewer.traces.record.readSidecar
+import com.programmersbox.scrcpyviewer.traces.record.sidecarPath
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.formatBytes
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -26,6 +30,7 @@ import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.time.Instant
+import java.util.Locale
 import java.util.zip.ZipFile
 import kotlin.coroutines.coroutineContext
 import kotlin.io.path.exists
@@ -40,7 +45,10 @@ value class TracesDir(val path: Path)
 /** Where a trace in the list comes from. */
 enum class TraceGroup { Recorded, Opened, InReports }
 
-/** One row of the Traces list. [detail] is a second line (size, folder, or report and size). */
+/**
+ * One row of the Traces list. [detail] is a second line (size, folder, or report and size; a recorded trace with a
+ * sidecar: "device · length · size"). [device] is the phone a recorded trace came from, read from its sidecar.
+ */
 data class TraceEntry(
     val key: TraceKey,
     val group: TraceGroup,
@@ -49,6 +57,7 @@ data class TraceEntry(
     val modified: Instant,
     val bytes: Long,
     val reportName: String? = null,
+    val device: String? = null,
 )
 
 /** `file:<path>` or `report:<zip>!<entry>`: how settings name a trace. */
@@ -189,14 +198,15 @@ class TraceLibrary internal constructor(
     }
 
     /**
-     * The undo window ended: the hidden Recorded file goes to the trash. When moving it fails the file is kept, its
-     * row comes back (with its name), and [onFailed] runs (on [io]).
+     * The undo window ended: the hidden Recorded file goes to the trash, and its sidecar after it. When moving the
+     * trace fails, it and its sidecar are kept, its row comes back (with its name), and [onFailed] runs (on [io]).
      */
     fun commitRemove(key: TraceKey, onFailed: () -> Unit = {}) {
         if (key !is TraceKey.File) return
         if (synchronized(lock) { key !in hidden }) return
         scope.launch(io) {
             val gone = runCatching { trash.trash(key.path) }.getOrDefault(false)
+            if (gone) trashSidecar(key.path)
             if (gone) settings.update { s -> s.copy(traceNames = s.traceNames - key.settingsKey()) }
             synchronized(lock) {
                 hidden = hidden - key
@@ -206,6 +216,13 @@ class TraceLibrary internal constructor(
             refresh()
             if (!gone) onFailed()
         }
+    }
+
+    /** A trashed trace's sidecar follows it; one that won't move is deleted, since it means nothing alone. */
+    private fun trashSidecar(trace: Path) {
+        val sidecar = sidecarPath(trace)
+        if (!Files.exists(sidecar)) return
+        if (!runCatching { trash.trash(sidecar) }.getOrDefault(false)) runCatching { Files.deleteIfExists(sidecar) }
     }
 
     fun undoRemove(key: TraceKey) {
@@ -250,7 +267,16 @@ class TraceLibrary internal constructor(
         val bytes = runCatching { Files.size(path) }.getOrDefault(0L)
         val modified = runCatching { path.getLastModifiedTime().toInstant() }.getOrDefault(Instant.EPOCH)
         return if (group == TraceGroup.Recorded) {
-            TraceEntry(TraceKey.File(path), group, path.name.substringBeforeLast('.'), formatBytes(bytes), modified, bytes)
+            val sidecar = readSidecar(path)
+            if (sidecar != null) {
+                TraceEntry(
+                    TraceKey.File(path), group, "${sidecar.device} · ${presetLabel(sidecar)}",
+                    "${sidecar.device} · ${recordedLength(sidecar.lengthSeconds)} · ${recordedSize(bytes)}", modified, bytes,
+                    device = sidecar.device,
+                )
+            } else {
+                TraceEntry(TraceKey.File(path), group, path.name.substringBeforeLast('.'), formatBytes(bytes), modified, bytes)
+            }
         } else {
             TraceEntry(TraceKey.File(path), group, path.name, "${formatBytes(bytes)} · ${path.parent}", modified, bytes)
         }
@@ -302,6 +328,25 @@ class TraceLibrary internal constructor(
             .map { e -> names[e.key.settingsKey()]?.let { e.copy(name = it) } ?: e }
             .sortedWith(compareBy<TraceEntry> { it.group.ordinal }.thenByDescending { it.modified })
     }
+}
+
+/** The sidecar's preset (an enum name) as its label today; a name this build doesn't know shows as it is. */
+private fun presetLabel(sidecar: TraceSidecar): String =
+    TracePreset.entries.firstOrNull { it.name == sidecar.preset }?.label ?: sidecar.preset
+
+/** "10 s", "1 min", "1 min 15 s": like the recording lengths' labels. */
+internal fun recordedLength(seconds: Int): String {
+    val s = seconds.coerceAtLeast(0)
+    if (s < 60) return "$s s"
+    val rest = s % 60
+    return if (rest == 0) "${s / 60} min" else "${s / 60} min $rest s"
+}
+
+/** A recorded trace's size, with one decimal from a megabyte up ("1.2 MB"); smaller ones as [formatBytes]. */
+internal fun recordedSize(bytes: Long): String = when {
+    bytes >= 1_000_000_000L -> String.format(Locale.US, "%.1f GB", bytes / 1e9)
+    bytes >= 1_000_000L -> String.format(Locale.US, "%.1f MB", bytes / 1e6)
+    else -> formatBytes(bytes)
 }
 
 /** The Perfetto traces among a report zip's entries, read from its directory only (no text is extracted). */

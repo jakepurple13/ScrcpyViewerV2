@@ -91,8 +91,11 @@ import kotlin.math.roundToInt
 /** The viewer's tabs, in order. More come in sub-PR 3. */
 enum class TraceTab(val label: String) { Overview("Overview"), Timeline("Timeline"), Info("Trace info") }
 
-/** What the viewer's header says: the trace's [name] and a [meta] line (device · Android · length · size · when). */
-data class TraceHeader(val name: String, val meta: String)
+/**
+ * What the viewer's header says: the trace's [name] and a [meta] line (device · Android · length · size · when).
+ * [device] is the phone a recorded trace came from (its sidecar), when known.
+ */
+data class TraceHeader(val name: String, val meta: String, val device: String? = null)
 
 /**
  * The ⋮ menu's items; a null one is left out. Close trace releases the trace for this view only. [shareAnchor], when

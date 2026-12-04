@@ -96,9 +96,14 @@ private const val TRACE_CLOSE_MILLIS = 200
 /** It grows from (and shrinks to) this share of its size, around its center. */
 private const val TRACE_WINDOW_START_SCALE = 0.94f
 
-/** "<name> · <device> · Trace"; without a known [device], "<name> · Trace". */
-fun traceWindowTitle(name: String, device: String?): String =
-    listOfNotNull(name, device?.takeIf { it.isNotBlank() }, "Trace").joinToString(" · ")
+/**
+ * "<name> · <device> · Trace"; without a known [device], "<name> · Trace". A name that already starts with the
+ * device (a recorded trace not yet renamed, "Pixel 8 · Scrolling and frames") doesn't repeat it.
+ */
+fun traceWindowTitle(name: String, device: String?): String {
+    val shown = device?.takeIf { it.isNotBlank() && !name.startsWith("$it · ") && name != it }
+    return listOfNotNull(name, shown, "Trace").joinToString(" · ")
+}
 
 /**
  * One trace window's own claim on [key]'s trace: acquired when remembered, released when forgotten (the window
@@ -235,9 +240,8 @@ fun TraceWindow(
     val entries by library.entries.collectAsState()
     val entry = entries.firstOrNull { it.key == open.key }
     val header = traceHeader(open.key, entry)
-    // The device in the title arrives with recording (sub-PR 2), which records it with the trace; until then the
-    // title is "<name> · Trace".
-    val title = traceWindowTitle(header.name, null)
+    // The device comes from a recorded trace's sidecar; other traces' titles are "<name> · Trace".
+    val title = traceWindowTitle(header.name, header.device)
     // Fresh each time it opens: nothing about size or position is saved. On the opener's screen, not the main one's.
     val target = remember {
         val from = opener()

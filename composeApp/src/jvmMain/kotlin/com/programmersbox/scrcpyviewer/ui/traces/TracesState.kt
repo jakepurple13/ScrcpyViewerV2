@@ -6,11 +6,18 @@ import com.programmersbox.scrcpyviewer.bugreport.trace.TraceSessions
 import com.programmersbox.scrcpyviewer.traces.TraceEntry
 import com.programmersbox.scrcpyviewer.traces.TraceGroup
 import com.programmersbox.scrcpyviewer.traces.TraceLibrary
+import com.programmersbox.scrcpyviewer.traces.record.RecordState
+import com.programmersbox.scrcpyviewer.traces.record.TraceRecordJob
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import java.nio.file.Path
 import kotlin.io.path.name
 
@@ -46,6 +53,64 @@ class TracesState(
         _handle.value = null
         _selected.value = key
         _handle.value = acquire(key)
+    }
+
+    private val _openRequest = MutableStateFlow<TraceKey?>(null)
+
+    /**
+     * A trace that should be shown open (a recording that just landed): the screen pushes the viewer over the list in a
+     * narrow window, then calls [openHandled]. Kept until then, so a screen shown later still opens it.
+     */
+    val openRequest: StateFlow<TraceKey?> = _openRequest.asStateFlow()
+
+    /**
+     * A recording ended saved as [file] while its dialog was open: the list reads the disk again (the new row slides in
+     * at the top of Recorded), the trace is selected, and the viewer opens ([openRequest]).
+     */
+    fun landRecorded(file: Path) {
+        val key = TraceKey.File(file.toAbsolutePath().normalize())
+        library.refresh()
+        select(key)
+        _openRequest.value = key
+    }
+
+    /** The screen opened the viewer for [openRequest]. */
+    fun openHandled() {
+        _openRequest.value = null
+    }
+
+    private val _failures = MutableSharedFlow<TraceRecordJob>(extraBufferCapacity = 16)
+
+    /**
+     * Recordings that ended without a trace while no record dialog showed them (its state is [RecordState.Failed]):
+     * show the message with a Try again that reopens the dialog on [TraceRecordJob.serial] with
+     * [TraceRecordJob.options]. Fed by [followFinished]; not replayed.
+     */
+    val failures: SharedFlow<TraceRecordJob> = _failures.asSharedFlow()
+
+    // The phone whose running or failed view a record dialog shows; its failure is already on screen there.
+    @Volatile
+    private var showing: String? = null
+
+    /** A record dialog shows [serial]'s job (null: none). Pass to the record dialog's onShowing. */
+    fun showingRecording(serial: String?) {
+        showing = serial
+    }
+
+    /**
+     * Follows the recording jobs' [finished]: one that ends saved reads the disk again, so its row shows even when no
+     * dialog was open to land it; one that fails goes to [failures] unless a dialog shows it. Start it once, on a
+     * scope that lives as long as the main window (each call adds a collector, and two would refresh and report
+     * twice). Runs on [scope] until the returned job is cancelled.
+     */
+    fun followFinished(finished: Flow<TraceRecordJob>): Job = scope.launch {
+        finished.collect { job ->
+            when (job.state) {
+                is RecordState.Done -> library.refresh()
+                is RecordState.Failed -> if (job.serial != showing) _failures.emit(job)
+                else -> Unit
+            }
+        }
     }
 
     /** ⋮ › Close trace: the panel lets go of its trace and returns to its empty state. */

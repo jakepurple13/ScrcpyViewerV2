@@ -155,6 +155,11 @@ import com.programmersbox.scrcpyviewer.traces.TraceLibrary
 import com.programmersbox.scrcpyviewer.ui.bugreport.mainWindowDropTarget
 import com.programmersbox.scrcpyviewer.ui.traces.TracesScreen
 import com.programmersbox.scrcpyviewer.ui.traces.TracesState
+import com.programmersbox.scrcpyviewer.traces.record.TraceRecordJobs
+import com.programmersbox.scrcpyviewer.ui.traces.record.RecordDialogHost
+import com.programmersbox.scrcpyviewer.ui.traces.record.RecordTraceDialogHost
+import com.programmersbox.scrcpyviewer.ui.traces.record.mainWindowFailures
+import com.programmersbox.scrcpyviewer.ui.traces.record.showRecordFailures
 import java.nio.file.Path
 import com.programmersbox.scrcpyviewer.ui.common.rememberPickerGuard
 
@@ -354,6 +359,7 @@ fun App(
     traceSessions: TraceSessions = koinInject(),
     traceTool: TraceTool = koinInject(),
     traceWindows: TraceWindows = koinInject(),
+    traceRecordJobs: TraceRecordJobs = koinInject(),
     snackbar: SnackbarHostState = remember { SnackbarHostState() },
 ) {
     val update by updateViewModel.state.collectAsStateWithLifecycle()
@@ -441,6 +447,30 @@ fun App(
             tracePerfetto.close()
         }
     }
+    // Recording traces: jobs from any window, and this window's record dialog (each mirror window has its own).
+    val recordJobs by traceRecordJobs.jobs.collectAsStateWithLifecycle()
+    val recordDialog = remember(appSettings, mirrorController) { RecordDialogHost(appSettings, mirrorController.devices) }
+    // Once, for as long as the main window lives: each finished recording refreshes the list, each failure is reported.
+    DisposableEffect(tracesState, traceRecordJobs) {
+        val following = tracesState.followFinished(traceRecordJobs.finished)
+        onDispose { following.cancel() }
+    }
+    // A failure no dialog shows (this window's, or a mirror window's), and not started in a mirror window that is still
+    // open (that window says it): its message, with Try again for that phone.
+    LaunchedEffect(tracesState, snackbar, recordDialog) {
+        showRecordFailures(mainWindowFailures(tracesState.failures, mainWindowRequests), snackbar) { job ->
+            recordDialog.open(job.serial, job.options)
+        }
+    }
+    // A saved trace: listed at the top of Recorded, selected and opened in Traces, from whichever screen it was started.
+    val landTrace: (Path) -> Unit = { file ->
+        tracesState.landRecorded(file)
+        navigator.select(TopLevelRoute.Traces)
+    }
+    val latestLandTrace by rememberUpdatedState(landTrace)
+    // The title bar's "Record trace on" a phone, and traces a mirror window's dialog saved.
+    LaunchedEffect(mainWindowRequests, recordDialog) { mainWindowRequests.recordTraceDialogs.collect { recordDialog.open(it) } }
+    LaunchedEffect(mainWindowRequests) { mainWindowRequests.landedTraces.collect { latestLandTrace(it) } }
     val traceEntries by traceLibrary.entries.collectAsStateWithLifecycle()
     val scanningTraces by traceLibrary.scanningReports.collectAsStateWithLifecycle()
     // Opened or dropped trace files: remembered in Opened files, the first shown in the panel.
@@ -536,6 +566,8 @@ fun App(
                                     onInfoRetry = deviceInfoViewModel::retry,
                                     reportJobs = reportJobs,
                                     onTakeBugReport = takeReport,
+                                    traceJobs = recordJobs,
+                                    onRecordTrace = { serial -> recordDialog.open(serial) },
                                 )
 
                                 TopLevelRoute.Presets -> PresetsScreen(
@@ -575,6 +607,9 @@ fun App(
                                         perfetto = tracePerfetto,
                                         tool = traceTool,
                                         panes = tracesPanes,
+                                        recording = recordJobs.values.toList(),
+                                        onStopRecording = traceRecordJobs::stop,
+                                        onRecord = { recordDialog.open(null) },
                                     )
                                 }
 
@@ -593,6 +628,11 @@ fun App(
                 }
                 ReportDropOverlay(reportDrop)
                 TakeReportDialogHost(reportDialog, reportJobs, onCancel = cancelReport)
+                RecordTraceDialogHost(
+                    recordDialog, traceRecordJobs, onDone = landTrace, onShowing = tracesState::showingRecording,
+                    // Started here: this window reports its end, even if a mirror window started the last one there.
+                    onStarted = { mainWindowRequests.recordStartedIn(null, it) },
+                )
                 // Waits while the privacy prompt is open; the prompt opens only when this is not up.
                 if (updateDialogWanted && !privacyPromptOpen) {
                     UpdateDialog(

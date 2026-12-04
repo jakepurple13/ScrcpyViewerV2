@@ -43,6 +43,17 @@ import com.programmersbox.scrcpyviewer.ui.mirror.BugReportTileState
 import com.programmersbox.scrcpyviewer.ui.mirror.QuickActionEvent
 import com.programmersbox.scrcpyviewer.ui.mirror.QuickActionsUiState
 import com.programmersbox.scrcpyviewer.ui.mirror.bugReportTile
+import com.programmersbox.scrcpyviewer.ui.mirror.MirrorUiState
+import com.programmersbox.scrcpyviewer.ui.mirror.StatusLine
+import com.programmersbox.scrcpyviewer.ui.mirror.StatusReadouts
+import com.programmersbox.scrcpyviewer.ui.mirror.TraceTileState
+import com.programmersbox.scrcpyviewer.ui.mirror.traceRecordingLabel
+import com.programmersbox.scrcpyviewer.ui.mirror.traceTile
+import com.programmersbox.scrcpyviewer.traces.record.RecordState
+import com.programmersbox.scrcpyviewer.traces.record.TraceRecordJob
+import com.programmersbox.scrcpyviewer.traces.record.TraceRecordOptions
+import com.programmersbox.scrcpyviewer.ui.traces.record.RECORD_TRACE_LABEL
+import com.programmersbox.scrcpyviewer.ui.traces.record.TRACE_NEEDS_ANDROID_9
 import com.programmersbox.scrcpyviewer.ui.mirror.files.shortcutLabel
 import com.programmersbox.scrcpyviewer.ui.onEdt
 import com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme
@@ -450,5 +461,149 @@ class EntryPointsSceneTest {
         neither.onEntered(dropEvent())
         assertEquals(ReportDropHint(DROP_NOT_A_REPORT_OR_TRACE_LABEL, allowed = false), neither.hint)
         assertFalse(neither.onDrop(dropEvent()))
+    }
+
+    // D. Record trace: the device detail, the ⋮ menu, the mirror Actions tile and its status line.
+
+    private fun traceDetail(dev: Device, recorded: MutableList<String>, job: TraceRecordJob? = null) = @Composable {
+        SimpleDevicePane(
+            DevicesUiState(devices = listOf(dev), selectedSerial = dev.serial, canMirror = true),
+            onPreset = {}, onMirror = {}, onConnectWifi = {}, onAdvanced = {}, onBack = null,
+            onTakeBugReport = {}, traceJob = job, onRecordTrace = { recorded += it },
+        )
+    }
+
+    @Test
+    fun devicePaneRecordTraceOpensDialogForThatPhone() {
+        val recorded = mutableListOf<String>()
+        for (width in listOf(360, 520, 700, 1000)) scene(width = width, content = traceDetail(device("R5CX", 34), recorded)) {
+            val record = clickable(RECORD_TRACE_LABEL)
+            assertTrue(record.enabled())
+            val bug = clickable(TAKE_BUG_REPORT_LABEL).boundsInRoot
+            assertTrue(record.boundsInRoot.top >= bug.bottom, "beside (under) Take bug report: ${record.boundsInRoot} vs $bug")
+            assertTrue(record.boundsInRoot.left >= 0f && record.boundsInRoot.right <= width, "inside the $width window")
+            click(RECORD_TRACE_LABEL)
+        }
+        assertEquals(List(4) { "R5CX" }, recorded)
+        // Android 8: off, with the reason.
+        scene(content = traceDetail(device("OLD", 27), recorded)) {
+            assertFalse(clickable(RECORD_TRACE_LABEL).enabled())
+            assertTrue(TRACE_NEEDS_ANDROID_9 in texts(), "reason shown: ${texts()}")
+        }
+        // While it records, the button shows the step and opens the running dialog again.
+        val job = TraceRecordJob("R5CX", "Galaxy A15 5G", TraceRecordOptions(), RecordState.Recording(7_000, 10_000, null), 0)
+        scene(content = traceDetail(device("R5CX", 34), recorded, job)) {
+            assertTrue("Recording 0:07" in texts(), "texts ${texts()}")
+            click("Recording 0:07")
+            assertEquals("R5CX", recorded.last())
+        }
+    }
+
+    @Test
+    fun mainMenuListsRecordTraceOnEachDevice() {
+        val devices = listOf(
+            device("R5CX", 34),
+            device("EMU", 35, model = "Pixel 8"),
+            device("OLD", 27, model = "Nexus 5X"),
+            device("LOCK", null, DeviceState.Unauthorized, model = "Locked"),
+        )
+        val recorded = mutableListOf<String>()
+        val taken = mutableListOf<String>()
+        scene(content = {
+            MainMenuButton(devices, onOpenReport = {}, onTakeReport = { taken += it.serial }, onSettings = {}, onRecordTrace = { recorded += it.serial }, isMac = true)
+        }) {
+            nodes().last { n -> SemanticsActions.OnClick in n.config && n.children.any { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Menu") == true } }
+                .config[SemanticsActions.OnClick].action?.invoke()
+            frames(20)
+            val t = texts()
+            assertTrue("Record trace on" in t, "texts $t")
+            fun top(label: String) = nodes().first { label in it.texts() }.boundsInRoot.top
+            assertTrue(top("Take bug report on") < top("Record trace on") && top("Record trace on") < top("Settings…"), "after the bug report items")
+            // Each connected device under Record trace on; the unauthorized one is not listed.
+            val items = nodes().filter { SemanticsActions.OnClick in it.config && it.boundsInRoot.top > top("Record trace on") && it.boundsInRoot.bottom < top("Settings…") }
+            assertEquals(3, items.size, "one item per connected device")
+            val old = items.first { it.holds("Nexus 5X") }
+            assertFalse(old.enabled(), "Android 8 is off")
+            assertTrue(old.holds(TRACE_NEEDS_ANDROID_9), "with the reason")
+            assertTrue(items.filter { it !== old }.all { it.enabled() })
+            items.first { it.holds("Pixel 8") }.config[SemanticsActions.OnClick].action?.invoke()
+            frames(10)
+            assertEquals(listOf("EMU"), recorded)
+            assertEquals(emptyList(), taken)
+        }
+    }
+
+    @Test
+    fun `the Record trace tile follows Bug report and sends RecordTrace`() {
+        val events = mutableListOf<QuickActionEvent>()
+        scene(content = tiles(QuickActionsUiState(enabled = true), events)) {
+            fun order(label: String) = nodes().first { label in it.texts() }.positionInRoot.let { it.y * 10_000 + it.x }
+            assertTrue(order("Bug report") < order(RECORD_TRACE_LABEL) && order(RECORD_TRACE_LABEL) < order("Reboot"))
+            assertTrue("Record one" in texts(), "texts ${texts()}")
+            click(RECORD_TRACE_LABEL)
+            assertEquals(listOf<QuickActionEvent>(QuickActionEvent.RecordTrace), events)
+        }
+        // Recording: the step on the tile, and a tap opens the running dialog again.
+        val running = QuickActionsUiState(enabled = true, trace = traceTile(TraceRecordJob("S", "Pixel", TraceRecordOptions(), RecordState.Recording(7_000, 10_000, null), 0), 34))
+        events.clear()
+        scene(content = tiles(running, events)) {
+            assertTrue("Recording 0:07" in texts(), "texts ${texts()}")
+            click(RECORD_TRACE_LABEL)
+            assertEquals(listOf<QuickActionEvent>(QuickActionEvent.RecordTrace), events)
+        }
+        val old = traceTile(null, 27)
+        assertFalse(old.enabled)
+        assertEquals(TRACE_NEEDS_ANDROID_9, old.tooltip)
+        assertEquals(TraceTileState(), traceTile(null, 34))
+        assertEquals("Copying…", traceTile(TraceRecordJob("S", "Pixel", TraceRecordOptions(), RecordState.Copying(1, 2), 0), 34).stateLine)
+    }
+
+    @Test
+    fun mirrorShowsRecordingLabelWhileRecording() {
+        fun job(state: RecordState) = TraceRecordJob("S", "Pixel", TraceRecordOptions(), state, 0)
+        assertEquals("Recording trace 0:12", traceRecordingLabel(job(RecordState.Recording(12_400, 30_000, null))))
+        assertEquals("Recording trace 1:05", traceRecordingLabel(job(RecordState.Recording(65_000, 600_000, null))))
+        assertNull(traceRecordingLabel(job(RecordState.Copying(null, null))))
+        assertNull(traceRecordingLabel(null))
+        var error = androidx.compose.ui.graphics.Color.Unspecified
+        // 344: the mirror window's minimum width.
+        for (width in listOf(344, 360, 520, 700, 1000)) {
+            for (screenRecording in listOf(false, true)) {
+                val trace = androidx.compose.runtime.mutableStateOf<String?>("Recording trace 0:12")
+                val readouts = StatusReadouts(
+                    androidx.compose.runtime.mutableStateOf(60.0),
+                    androidx.compose.runtime.mutableStateOf(if (screenRecording) "● REC 00:05" else null),
+                    trace,
+                )
+                scene(width = width, content = {
+                    error = androidx.compose.material3.MaterialTheme.colorScheme.error
+                    Box(Modifier.width(width.dp)) {
+                        StatusLine(MirrorUiState("Pixel", "Android 15 · USB", com.programmersbox.scrcpyviewer.scrcpy.SessionStatus.Running, frameSize = androidx.compose.ui.unit.IntSize(1080, 2340)), readouts)
+                    }
+                }) {
+                    val label = assertNotNull(nodes().firstOrNull { "Recording trace 0:12" in it.texts() }, "$width: label in ${texts()}")
+                    assertTrue(label.boundsInRoot.left >= 0f && label.boundsInRoot.right <= width, "$width: inside: ${label.boundsInRoot}")
+                    assertTrue(label.boundsInRoot.width >= 40f, "$width: not squeezed: ${label.boundsInRoot}")
+                    val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+                    label.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+                    assertEquals(error, layouts.single().layoutInput.style.color, "$width: red")
+                    assertFalse(layouts.single().isLineEllipsized(0), "$width: whole")
+                    if (screenRecording) {
+                        val recNode = nodes().first { "● REC 00:05" in it.texts() }
+                        val rec = recNode.boundsInRoot
+                        assertTrue(rec.right <= label.boundsInRoot.left, "$width: the screen recording label first, then the trace's")
+                        assertTrue(rec.left >= 0f && rec.width >= 40f, "$width: REC inside, not squeezed: $rec")
+                        val recLayouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+                        recNode.config[SemanticsActions.GetTextLayoutResult].action?.invoke(recLayouts)
+                        assertEquals(error, recLayouts.single().layoutInput.style.color, "$width: REC red")
+                        assertFalse(recLayouts.single().isLineEllipsized(0), "$width: REC whole")
+                    }
+                    // The job ends: the label goes.
+                    trace.value = null
+                    frames(5)
+                    assertTrue(nodes().none { "Recording trace 0:12" in it.texts() }, "$width: gone after recording")
+                }
+            }
+        }
     }
 }

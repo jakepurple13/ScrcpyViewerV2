@@ -54,6 +54,21 @@ class SceneDriver(val scene: ImageComposeScene) {
         return scene.render(time).pixelsAndClose()
     }
 
+    /**
+     * The next frame's pixel at ([x], [y]), read alone: a test that samples many frames keeps one color per frame, not
+     * a whole pixel map (22 maps of a 700×800 scene ran the test JVM out of heap).
+     */
+    fun pixel(x: Int, y: Int): androidx.compose.ui.graphics.Color {
+        time += 16_000_000
+        return scene.render(time).use { image ->
+            org.jetbrains.skia.Bitmap().use { bitmap ->
+                bitmap.allocN32Pixels(1, 1)
+                check(image.readPixels(bitmap, x, y)) { "no pixel at ($x, $y)" }
+                androidx.compose.ui.graphics.Color(bitmap.getColor(0, 0))
+            }
+        }
+    }
+
     fun drag(fromX: Float, toX: Float, y: Float = 300f) {
         scene.sendPointerEvent(PointerEventType.Move, Offset(fromX, y), type = PointerType.Mouse)
         scene.sendPointerEvent(PointerEventType.Press, Offset(fromX, y), type = PointerType.Mouse, button = PointerButton.Primary)

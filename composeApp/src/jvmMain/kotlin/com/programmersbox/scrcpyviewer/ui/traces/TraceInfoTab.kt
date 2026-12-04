@@ -46,12 +46,16 @@ internal fun TraceKey.fileName(): String = when (this) {
     is TraceKey.InReport -> entry.substringAfterLast('/')
 }
 
-/** Trace info's facts as label and value, in two halves (the two columns). */
+/**
+ * Trace info's facts as label and value, in two halves (the two columns). Device is [recordedDevice] (the name the
+ * user saw when recording, from the sidecar) when known, else what the trace itself says.
+ */
 internal fun infoRows(
     info: TraceInfo,
     sources: Set<DataSource>,
     key: TraceKey,
     fileBytes: Long,
+    recordedDevice: String? = null,
 ): Pair<List<Pair<String, String>>, List<Pair<String, String>>> {
     fun count(n: Long) = String.format(Locale.US, "%,d", n)
     // The trace's own record of its size, else the file's.
@@ -61,7 +65,7 @@ internal fun infoRows(
         "Size" to (bytes?.let(::formatBytes) ?: NotRecordedText),
         "Recorded" to (info.recordedAt?.let(RecordedFormat::format) ?: NotRecordedText),
         "Length" to String.format(Locale.US, "%.1f s", info.durationNs / 1e9),
-        "Device" to (info.device ?: NotRecordedText),
+        "Device" to (recordedDevice?.takeIf { it.isNotBlank() } ?: info.device ?: NotRecordedText),
         "Build" to (info.build ?: NotRecordedText),
         "Android SDK" to (info.sdk?.toString() ?: NotRecordedText),
     )
@@ -84,7 +88,9 @@ internal fun infoRows(
 internal fun TraceInfoTab(load: FactsLoad<InfoFacts>, key: TraceKey, header: TraceHeader, modifier: Modifier) {
     val fileBytes by produceState(0L, key) { value = fileSize(key) }
     FactsSwitch(load, modifier) { (info, sources) ->
-        val (left, right) = remember(info, sources, key, fileBytes) { infoRows(info, sources, key, fileBytes) }
+        val (left, right) = remember(info, sources, key, fileBytes, header.device) {
+            infoRows(info, sources, key, fileBytes, header.device)
+        }
         val flips = remember { LayoutFlips() }
         val reduce = LocalReduceMotion.current
         LookaheadScope {
