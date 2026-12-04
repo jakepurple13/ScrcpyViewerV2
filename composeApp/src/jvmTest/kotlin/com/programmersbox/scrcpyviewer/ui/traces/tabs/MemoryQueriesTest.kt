@@ -280,6 +280,19 @@ class MemoryQueriesTest {
         assertEquals(1 * MS, gc.pausedNs)
     }
 
+    /** The lmk module is there but has no rows (v59.1 on a trace with legacy kills only): the `mem.lmk` instants count. */
+    @Test
+    fun lmkFallsBackWhenModuleIsEmpty() = runBlocking {
+        val db = MemoryDb(
+            processes = listOf(FakeProcess(4, 4444, "com.example")),
+            lmkModule = emptyList(),
+            lmkInstants = listOf(2_000 * MS to 4L),
+        ).kept()
+        val kill = assertNotNull(memoryFacts(db::query)).lmks.single()
+        assertEquals(2_000 * MS, kill.tsNs)
+        assertEquals("com.example", kill.process)
+    }
+
     /** More kills than the table lists: the first ones by time, and a flag for the cap note. */
     @Test
     fun lmksAreCapped() = runBlocking {

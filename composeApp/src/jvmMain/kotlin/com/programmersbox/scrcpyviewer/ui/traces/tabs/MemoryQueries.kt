@@ -93,7 +93,8 @@ suspend fun memoryFacts(q: suspend (String) -> QueryRows): MemoryFacts? {
 
     val rss = rssSeries(q)
     val system = systemFree(q)
-    val lmkRows = firstRows(q, lmkQueries, skipEmpty = false)
+    // The module can be there with no rows on a trace whose kills are legacy `mem.lmk` instants only.
+    val lmkRows = firstRows(q, lmkQueries, skipEmpty = true)
     val lmks = lmkRows.take(LmksLimit).mapNotNull { r ->
         val ts = r.long(0) ?: return@mapNotNull null
         val pid = r.long(2)
