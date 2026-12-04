@@ -107,12 +107,15 @@ private fun parseRoot(xml: String): Element = try {
     )
 }
 
+/** Class name endings of text fields; SearchView's field is `SearchView$SearchAutoComplete`. */
+private val TEXT_FIELD_CLASSES = listOf("EditText", "AutoCompleteTextView", "SearchAutoComplete")
+
 /** Whether a text field (an EditText, as Compose and WebView fields read too) has focus in a `uiautomator dump` [xml]. */
 fun hasFocusedTextField(xml: String): Boolean {
     val nodes = parseRoot(xml).getElementsByTagName("node")
     return (0 until nodes.length).any { i ->
         val n = nodes.item(i) as Element
-        n.flag("focused") && n.getAttribute("class").let { it.endsWith("EditText") || it.endsWith("AutoCompleteTextView") }
+        n.flag("focused") && n.getAttribute("class").let { cls -> TEXT_FIELD_CLASSES.any { cls.endsWith(it) } }
     }
 }
 

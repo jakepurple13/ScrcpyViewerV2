@@ -6,6 +6,7 @@ import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.schema
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.serialProp
 import com.programmersbox.scrcpyviewer.agent.AgentToolsImpl.Companion.str
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** A file of its own per call, so two reads at once never share a dump. */
 private fun dumpCommand(): String {
@@ -53,9 +54,11 @@ internal suspend fun AgentToolsImpl.readScreen(serial: String, text: String? = n
     }
 }
 
-/** Whether a text field on [serial]'s screen has focus; null when the screen can't be read. */
+private const val FOCUS_READ_MS = 3_000L
+
+/** Whether a text field on [serial]'s screen has focus; null when the screen can't be read within [FOCUS_READ_MS]. */
 internal suspend fun AgentToolsImpl.textFieldFocused(serial: String): Boolean? = try {
-    hasFocusedTextField(dumpScreen(serial))
+    withTimeoutOrNull(FOCUS_READ_MS) { dumpScreen(serial) }?.let(::hasFocusedTextField)
 } catch (e: CancellationException) {
     throw e
 } catch (_: Exception) {

@@ -313,6 +313,19 @@ class BugReportToolsTest {
     }
 
     @Test
+    fun onlyOversizedMessagesAreCutAndTheCapCountsBytes() {
+        // 40,000 characters but 80,000 UTF-8 bytes: over the cap. No traces or timeline to cut.
+        val crashes = List(20) { CrashDto("Crash", "2026-11-30T11:00:00", "com.a", "é".repeat(2_000), emptyList()) }
+        val fitted = fitSummary(BugReportSummaryDto("/p.zip", null, null, null, null, null, crashes, emptyList(), note = "Earlier."))
+        val bytes = AgentToolsImpl.json.encodeToString(BugReportSummaryDto.serializer(), fitted).toByteArray(Charsets.UTF_8).size
+        assertTrue(bytes <= 64 * 1024, "bytes $bytes")
+        assertTrue(fitted.crashes.all { it.message.length == 500 })
+        val note = checkNotNull(fitted.note)
+        assertTrue(note.startsWith("Earlier. "), note)
+        assertTrue("crash messages" in note && "trace" !in note && "timeline" !in note && ": ." !in note, note)
+    }
+
+    @Test
     fun crashesAreNewestFirstWithRepeatsGroupedAndUntimedLast() {
         val src = CrashSource.ZipEntry("t")
         val old = List(25) { i ->

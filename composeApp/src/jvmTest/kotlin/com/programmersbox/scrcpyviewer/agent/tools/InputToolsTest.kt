@@ -21,6 +21,7 @@ import com.programmersbox.scrcpyviewer.ui.mirror.network.NetConfirm
 import io.modelcontextprotocol.kotlin.sdk.client.Client
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -52,7 +53,7 @@ class InputToolsTest {
     private fun adb(screen: String = dump) = FakeAgentAdb("wm size" to "Physical size: 1080x2340\n", "uiautomator dump" to screen)
 
     private suspend fun client(
-        adb: FakeAgentAdb = adb(),
+        adb: AgentAdb = adb(),
         mode: ChangeMode = ChangeMode.Allow,
         devices: () -> List<Device> = { listOf(device) },
         configure: (AgentSettings) -> AgentSettings = { it },
@@ -321,34 +322,65 @@ class InputToolsTest {
     @Test
     fun typingWithNoFocusedFieldSaysSo(): Unit = runBlocking {
         val c = client(adb(field(focused = false)))
-        assertEquals("Typed 2 characters, but no text field had focus, so they may have gone nowhere.", c.call("type_text", "text" to "hi").ok().text)
+        assertEquals("Typed 2 characters, but couldn't confirm a text field had focus.", c.call("type_text", "text" to "hi").ok().text)
         assertEquals(listOf(ControlMessage.InjectText("hi")), sent(), "still typed")
     }
 
     @Test
     fun typingIntoAFocusedFieldIsPlain(): Unit = runBlocking {
-        assertEquals("Typed 2 characters.", client(adb(field(focused = true))).call("type_text", "text" to "hi").ok().text)
-        harness?.close()
+        for (cls in listOf("android.widget.EditText", "android.widget.AutoCompleteTextView", "android.widget.SearchView\$SearchAutoComplete", "androidx.appcompat.widget.SearchView\$SearchAutoComplete")) {
+            assertEquals("Typed 2 characters.", client(adb(field(focused = true, cls = cls))).call("type_text", "text" to "hi").ok().text, cls)
+            harness?.close()
+        }
         // A Compose or WebView field reads as EditText too; an unreadable screen says nothing about focus.
         val unreadable = FakeAgentAdb("wm size" to "Physical size: 1080x2340\n", "uiautomator dump" to "ERROR: null root node")
         assertEquals("Typed 2 characters.", client(unreadable).call("type_text", "text" to "hi").ok().text)
     }
 
     @Test
-    fun tapByTextTapsTheClickableRowAroundIt(): Unit = runBlocking {
-        val row = "<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation=\"0\">" +
+    fun aStuckScreenReadStillTypes(): Unit = runBlocking {
+        val fake = adb()
+        val stuck = object : AgentAdb by fake {
+            override suspend fun shell(serial: String, cmd: String): String =
+                if (cmd.startsWith("uiautomator dump")) awaitCancellation() else fake.shell(serial, cmd)
+        }
+        val c = client(stuck)
+        val started = System.nanoTime()
+        assertEquals("Typed 2 characters.", c.call("type_text", "text" to "hi").ok().text)
+        assertTrue(System.nanoTime() - started < 10_000_000_000L, "the read gives up after a few seconds")
+        assertEquals(listOf(ControlMessage.InjectText("hi")), sent())
+    }
+
+    /** A label [40,620][540,780] (center 290, 700) inside a clickable container at [outer]. */
+    private fun labelIn(outer: String, enabled: Boolean = true) =
+        "<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation=\"0\">" +
             "<node text=\"\" resource-id=\"\" class=\"android.widget.LinearLayout\" package=\"com.example.app\" content-desc=\"\" " +
-            "checkable=\"false\" clickable=\"true\" enabled=\"true\" scrollable=\"false\" bounds=\"[0,600][1080,800]\">" +
+            "checkable=\"false\" clickable=\"true\" enabled=\"$enabled\" scrollable=\"false\" bounds=\"$outer\">" +
             "<node text=\"\" resource-id=\"\" class=\"android.widget.FrameLayout\" package=\"com.example.app\" content-desc=\"\" " +
-            "checkable=\"false\" clickable=\"false\" enabled=\"true\" scrollable=\"false\" bounds=\"[0,600][500,800]\">" +
+            "checkable=\"false\" clickable=\"false\" enabled=\"true\" scrollable=\"false\" bounds=\"[0,600][600,800]\">" +
             "<node text=\"Network\" resource-id=\"\" class=\"android.widget.TextView\" package=\"com.example.app\" content-desc=\"\" " +
-            "checkable=\"false\" clickable=\"false\" enabled=\"true\" scrollable=\"false\" bounds=\"[40,650][400,700]\"/>" +
+            "checkable=\"false\" clickable=\"false\" enabled=\"true\" scrollable=\"false\" bounds=\"[40,620][540,780]\"/>" +
             "</node></node></hierarchy>"
-        val c = client(adb(row))
+
+    @Test
+    fun tapByTextTapsTheClickableRowAroundIt(): Unit = runBlocking {
+        val c = client(adb(labelIn("[0,600][1080,800]")))
         val r = c.call("tap", "text" to "Network").ok().text
-        // The row's center (540, 700) is (270, 350) on the frame, not the label's (220, 675).
+        // The row's center (540, 700) is (270, 350) on the frame, not the label's (145, 350).
         assertEquals(touch(InputMapper.ACTION_DOWN, 270, 350, 1f), sent().first())
         assertTrue("[0,600][1080,800]" in r, r)
+    }
+
+    @Test
+    fun aHugeOrDisabledContainerIsNotTapped(): Unit = runBlocking {
+        for (screen in listOf(labelIn("[0,0][1080,2340]"), labelIn("[0,600][1080,800]", enabled = false))) {
+            val c = client(adb(screen))
+            val r = c.call("tap", "text" to "Network").ok().text
+            assertEquals(touch(InputMapper.ACTION_DOWN, 145, 350, 1f), sent().first(), screen)
+            assertTrue("[40,620][540,780]" in r, r)
+            mirror.sent.clear()
+            harness?.close()
+        }
     }
 
     @Test

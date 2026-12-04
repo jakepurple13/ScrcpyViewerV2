@@ -301,6 +301,20 @@ class LogToolsTest {
     }
 
     @Test
+    fun aLineAtTheStartTimeIsNotNew(): Unit = runBlocking {
+        // `-T` replays the line stamped at the start time itself: it was there before the wait began.
+        val adb = FakeAgentAdb("ps" to ps, "date" to "$waitStart\n")
+        adb.streams[waitStream] = flowOf(
+            l("10:00:00.000", 1234, 'I', "A", "already there") + "\n",
+            l("10:00:01.000", 1234, 'I', "A", "new") + "\n",
+        )
+        val h = harness(adb)
+        val client = h.connect(h.start(), "claude-code")
+        val r = client.call("logcat_wait_for", "serial" to "serial").ok().obj
+        assertEquals("new", r["line"]!!.jsonObject["message"]!!.jsonPrimitive.content)
+    }
+
+    @Test
     fun waitWithoutAFilterTakesAnyLine(): Unit = runBlocking {
         val adb = FakeAgentAdb("ps" to ps, "date" to "$waitStart\n")
         adb.streams[waitStream] = flowOf(three[0] + "\n", three[1] + "\n")

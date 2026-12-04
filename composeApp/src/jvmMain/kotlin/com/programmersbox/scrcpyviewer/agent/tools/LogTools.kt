@@ -20,6 +20,7 @@ import com.programmersbox.scrcpyviewer.logcat.parseThreadtime
 import com.programmersbox.scrcpyviewer.logcat.sinceFormat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.transform
@@ -153,6 +154,9 @@ internal fun AgentToolsImpl.logTools(reg: AgentToolsImpl.Registrar) {
                 .transform { chunk -> splitter.feed(chunk).forEach { emit(it) } }
                 .mapNotNull { parseThreadtime(it) }
                 .drop(if (start != null) 0 else 1)
+                // `-T` replays lines stamped at the start time: they were there before the wait. Same day only, so a
+                // wait over midnight on New Year's Eve still sees January's lines.
+                .filter { start == null || it.timestamp > start || it.timestamp.take(5) != start.take(5) }
                 .firstOrNull { line ->
                     val process = ps[line.pid]
                     val now = System.currentTimeMillis()

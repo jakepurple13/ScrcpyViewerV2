@@ -31,6 +31,9 @@ private const val MOVE_EVERY_MS = 16
 private const val MAX_LISTED = 5
 private const val CHIP_TEXT = 40
 
+/** How many times a match's area the clickable element around it may be and still take its tap. */
+private const val MAX_ROW_GROWTH = 4
+
 /** `press_key`'s names and their Android keycodes. */
 internal val KEY_NAMES: Map<String, Int> = linkedMapOf(
     "back" to 4, "home" to 3, "recents" to 187, "enter" to 66, "delete" to 67, "tab" to 61, "escape" to 111,
@@ -100,7 +103,7 @@ internal fun AgentToolsImpl.inputTools(reg: AgentToolsImpl.Registrar) {
             x to y
         } else {
             val (node, target) = try {
-                findNode(serial, text, id)
+                findNode(serial, text, id, screen.device)
             } catch (e: IllegalStateException) {
                 return@tool Reply.Error(e.message.orEmpty(), "$serial · no layout")
             }
@@ -165,7 +168,7 @@ internal fun AgentToolsImpl.inputTools(reg: AgentToolsImpl.Registrar) {
     reg.tool(
         "type_text",
         "Types text on the phone through its mirror window, into whatever has focus (tap a field first; the answer " +
-            "says when no text field had focus). At most " +
+            "says when it couldn't confirm a text field had focus). At most " +
             "$MAX_TEXT characters. Characters the phone's keyboard can't inject as text (some emoji and other " +
             "scripts, depending on the phone) may be dropped: check with ui_tree. Use press_key for enter or delete.",
         schema(AgentToolsImpl.SERIAL to serialProp, "text" to str("The text to type.")),
@@ -196,7 +199,7 @@ internal fun AgentToolsImpl.inputTools(reg: AgentToolsImpl.Registrar) {
             }
             typed += chunk.length
         }
-        val nowhere = if (noField) ", but no text field had focus, so they may have gone nowhere" else ""
+        val nowhere = if (noField) ", but couldn't confirm a text field had focus" else ""
         Reply.Ok("Typed ${text.length} characters$nowhere.", "$serial · ${text.length} chars")
     }
 
@@ -237,15 +240,20 @@ private fun AgentToolsImpl.touch(serial: String, action: Int, at: Position, pres
  * The one element on screen with [text] (text or description; exact matches win over containing ones) or [id]
  * (after ":id/"). Throws [BadArgs] when none or several match, [IllegalStateException] when the screen can't be read.
  */
-private suspend fun AgentToolsImpl.findNode(serial: String, text: String?, id: String?): Pair<UiNodeDto, UiNodeDto> {
+private suspend fun AgentToolsImpl.findNode(serial: String, text: String?, id: String?, device: IntSize): Pair<UiNodeDto, UiNodeDto> {
     val tree = readScreen(serial, maxNodes = Int.MAX_VALUE).nodes
     val node = findIn(tree, text, id)
-    // A label inside a clickable row: the row takes the tap, as a finger would land on it.
-    val target = if (node.clickable == true) node else clickableAround(tree, node) ?: node
+    // A label inside a clickable row: the row takes the tap, as a finger would land on it. A container much bigger
+    // than the label (a full-screen root, a scrim, a WebView) would move the tap far away, so the label keeps it.
+    val around = if (node.clickable == true) null else clickableAround(tree, node)
+    val screenArea = device.width.toLong() * device.height
+    val target = around?.takeIf { it.area() <= MAX_ROW_GROWTH * node.area() && it.area() * 2 < screenArea } ?: node
     return node to target
 }
 
-/** The nearest clickable ancestor of [node] in [tree] whose bounds hold [node]'s; null when there is none. */
+private fun UiNodeDto.area(): Long = bounds.let { (l, t, r, b) -> (r - l).toLong() * (b - t) }
+
+/** The nearest enabled, clickable ancestor of [node] in [tree] whose bounds hold [node]'s; null when there is none. */
 private fun clickableAround(tree: List<UiNodeDto>, node: UiNodeDto): UiNodeDto? {
     fun path(nodes: List<UiNodeDto>): List<UiNodeDto>? {
         for (n in nodes) {
@@ -254,7 +262,7 @@ private fun clickableAround(tree: List<UiNodeDto>, node: UiNodeDto): UiNodeDto? 
         }
         return null
     }
-    return path(tree).orEmpty().dropLast(1).lastOrNull { it.clickable == true && it.bounds.encloses(node.bounds) }
+    return path(tree).orEmpty().dropLast(1).lastOrNull { it.clickable == true && it.enabled != false && it.bounds.encloses(node.bounds) }
 }
 
 private fun findIn(tree: List<UiNodeDto>, text: String?, id: String?): UiNodeDto {

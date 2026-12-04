@@ -56,7 +56,7 @@ private const val MAX_CRASHES = 20
 private const val MAX_TRACE_LINES = 15
 private const val MAX_TIMELINE = 30
 private const val MAX_CRASH_MESSAGE = 500
-private const val MAX_SUMMARY_CHARS = 64 * 1024
+private const val MAX_SUMMARY_BYTES = 64 * 1024
 private const val UNAVAILABLE = "Bug reports aren't available in this build."
 
 private fun newestZip(dir: Path): Path? = try {
@@ -80,12 +80,13 @@ private val CUTS = listOf(
 private fun String.cut(max: Int) = if (length > max) take(max) + "…" else this
 
 /**
- * [dto] cut to fit [MAX_SUMMARY_CHARS] once encoded, a step at a time: traces keep their top frames, the timeline its
+ * [dto] cut to fit [MAX_SUMMARY_BYTES] of UTF-8 once encoded, a step at a time: traces keep their top frames, the timeline its
  * first entries, long lines and messages get shorter. [BugReportSummaryDto.note] says what was cut.
  */
 internal fun fitSummary(dto: BugReportSummaryDto): BugReportSummaryDto {
-    fun size(d: BugReportSummaryDto) = AgentToolsImpl.json.encodeToString(BugReportSummaryDto.serializer(), d).length
-    if (size(dto) <= MAX_SUMMARY_CHARS) return dto
+    fun size(d: BugReportSummaryDto) =
+        AgentToolsImpl.json.encodeToString(BugReportSummaryDto.serializer(), d).toByteArray(Charsets.UTF_8).size
+    if (size(dto) <= MAX_SUMMARY_BYTES) return dto
     var fitted = dto
     for (cut in CUTS) {
         val crashes = dto.crashes.map { c ->
@@ -99,7 +100,7 @@ internal fun fitSummary(dto: BugReportSummaryDto): BugReportSummaryDto {
             t.copy(title = t.title.cut(cut.lineChars), detail = t.detail?.cut(cut.lineChars))
         }
         val cuts = buildList {
-            if (cut.traceLines == 0) add("crash traces left out")
+            if (cut.traceLines == 0 && dto.crashes.any { it.trace.isNotEmpty() }) add("crash traces left out")
             else if (dto.crashes.any { it.trace.size > cut.traceLines }) add("crash traces cut to their top ${cut.traceLines} lines")
             if (timeline.isEmpty() && dto.timeline.isNotEmpty()) add("timeline left out")
             else if (timeline.size < dto.timeline.size) add("timeline cut to its first ${timeline.size} of ${dto.timeline.size} entries")
@@ -111,8 +112,11 @@ internal fun fitSummary(dto: BugReportSummaryDto): BugReportSummaryDto {
                 add("crash messages over $max characters shortened")
             }
         }
-        fitted = dto.copy(crashes = crashes, timeline = timeline, note = "The summary was too large: " + cuts.joinToString("; ") + ".")
-        if (size(fitted) <= MAX_SUMMARY_CHARS) return fitted
+        // A step that changes nothing is skipped: it can't make the summary smaller.
+        if (cuts.isEmpty()) continue
+        val said = "The summary was too large: " + cuts.joinToString("; ") + "."
+        fitted = dto.copy(crashes = crashes, timeline = timeline, note = listOfNotNull(dto.note, said).joinToString(" "))
+        if (size(fitted) <= MAX_SUMMARY_BYTES) return fitted
     }
     return fitted
 }
