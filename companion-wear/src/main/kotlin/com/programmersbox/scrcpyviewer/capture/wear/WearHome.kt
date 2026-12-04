@@ -1,6 +1,13 @@
 package com.programmersbox.scrcpyviewer.capture.wear
 
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.Color
 import androidx.wear.compose.foundation.pager.HorizontalPager
 import androidx.wear.compose.foundation.pager.PagerDefaults
@@ -92,3 +99,29 @@ fun WearHome(
         }
     }
 }
+
+/**
+ * A page list's padding on a round screen: the scaffold's [scaffold] padding, with the bottom raised to a fifth of the
+ * screen so the last item clears the bottom curve and the page indicator.
+ */
+@Composable
+internal fun roundListPadding(scaffold: PaddingValues): PaddingValues {
+    val dir = LocalLayoutDirection.current
+    val bottom = maxOf(scaffold.calculateBottomPadding(), (LocalConfiguration.current.screenHeightDp * 0.2f).dp)
+    return PaddingValues(
+        start = scaffold.calculateStartPadding(dir),
+        top = scaffold.calculateTopPadding(),
+        end = scaffold.calculateEndPadding(dir),
+        bottom = bottom,
+    )
+}
+
+/** Side padding as a [fraction] of the screen's width, so text near the top of a round screen stays inside it. */
+@Composable
+internal fun sidePadding(fraction: Float): Dp = (LocalConfiguration.current.screenWidthDp * fraction).dp
+
+/** Titles sit at the top, where the round screen is narrowest. */
+internal const val TITLE_SIDE = 0.2f
+
+/** Body lines sit a little lower, where it's wider. */
+internal const val BODY_SIDE = 0.1f

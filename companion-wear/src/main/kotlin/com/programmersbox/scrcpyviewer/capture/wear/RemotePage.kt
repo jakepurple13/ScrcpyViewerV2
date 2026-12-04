@@ -26,6 +26,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -39,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnItemScope
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnScope
+import androidx.wear.compose.foundation.lazy.TransformingLazyColumnState
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.AlertDialog
 import androidx.wear.compose.material3.AlertDialogDefaults
@@ -111,6 +113,7 @@ internal fun RemotePage(view: RemoteView, link: CodeLinkState, actions: WearActi
     }
 
     val list = rememberTransformingLazyColumnState()
+    KeepAtTop(list)
     val spec = rememberTransformationSpec()
     Box(Modifier.fillMaxSize()) {
         StatusRing(view, code, clock)
@@ -118,7 +121,7 @@ internal fun RemotePage(view: RemoteView, link: CodeLinkState, actions: WearActi
             scrollState = list,
             scrollIndicator = { if (!LocalScrollCaptureInProgress.current) ScrollIndicator(list, Modifier.align(Alignment.CenterEnd)) },
         ) { padding ->
-            TransformingLazyColumn(state = list, contentPadding = padding) {
+            TransformingLazyColumn(state = list, contentPadding = roundListPadding(padding)) {
                 when (mode) {
                     is RemoteMode.Card -> cardItems(mode, actions, spec)
                     is RemoteMode.Code -> codeItems(mode.code, now, actions, spec)
@@ -138,6 +141,25 @@ internal fun RemotePage(view: RemoteView, link: CodeLinkState, actions: WearActi
     }
 
     AskDialog(link as? CodeLinkState.Asking, now, actions.onAnswer)
+}
+
+/**
+ * Keeps [list] at its top while the user hasn't scrolled it. The list holds on to an anchor item when items above it
+ * change height (Off to Online, a one-line card title to a two-line code title), which would leave the title scrolled
+ * under the time. Scrolling to the top after each such layout puts it back; once the user scrolls down, the list stays
+ * where they left it, and scrolling back to the top pins it again.
+ */
+@Composable
+internal fun KeepAtTop(list: TransformingLazyColumnState) {
+    var pinned by remember { mutableStateOf(true) }
+    LaunchedEffect(list) {
+        snapshotFlow { list.isScrollInProgress }.collect { scrolling -> if (!scrolling) pinned = !list.canScrollBackward }
+    }
+    LaunchedEffect(list) {
+        snapshotFlow { list.layoutInfo }.collect {
+            if (pinned && !list.isScrollInProgress && list.canScrollBackward) list.requestScrollToItem(0)
+        }
+    }
 }
 
 private fun TransformingLazyColumnScope.cardItems(mode: RemoteMode.Card, actions: WearActions, spec: TransformationSpec) {
@@ -205,7 +227,10 @@ private fun TransformingLazyColumnScope.titleItem(title: String, spec: Transform
             transitionSpec = { fadeIn(tween(200)).togetherWith(fadeOut(tween(120))) },
             label = "title",
         ) { t ->
-            Text(t, Modifier.fillMaxWidth(), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+            // Not full width: the title wraps, centered, inside the round screen's top.
+            Box(Modifier.fillMaxWidth().padding(horizontal = sidePadding(TITLE_SIDE)), contentAlignment = Alignment.Center) {
+                Text(t, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+            }
         }
     }
 }
@@ -214,7 +239,7 @@ private fun TransformingLazyColumnScope.bodyItem(key: String, text: String, spec
     item(key = key) {
         Text(
             text,
-            Modifier.fillMaxWidth().padding(horizontal = 8.dp).transformedHeight(this, spec).animateItem(),
+            Modifier.fillMaxWidth().padding(horizontal = sidePadding(BODY_SIDE)).transformedHeight(this, spec).animateItem(),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,

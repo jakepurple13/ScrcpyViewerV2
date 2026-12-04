@@ -43,17 +43,18 @@ import com.programmersbox.scrcpyviewer.capture.ui.watchCapture
 internal fun CapturePage(capture: CaptureState, onStop: () -> Unit, appLabel: (String) -> String) {
     val lines = remember(capture) { watchCapture(capture, label = appLabel) }
     val list = rememberTransformingLazyColumnState()
+    KeepAtTop(list)
     val spec = rememberTransformationSpec()
     val colors = MaterialTheme.colorScheme
     ScreenScaffold(
         scrollState = list,
         scrollIndicator = { if (!LocalScrollCaptureInProgress.current) ScrollIndicator(list, Modifier.align(Alignment.CenterEnd)) },
     ) { padding ->
-        TransformingLazyColumn(state = list, contentPadding = padding) {
+        TransformingLazyColumn(state = list, contentPadding = roundListPadding(padding)) {
             item(key = "header") {
                 Text(
                     lines.header,
-                    Modifier.fillMaxWidth().transformedHeight(this, spec),
+                    Modifier.fillMaxWidth().padding(horizontal = sidePadding(TITLE_SIDE)).transformedHeight(this, spec),
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.primary,
                     textAlign = TextAlign.Center,
@@ -66,14 +67,16 @@ internal fun CapturePage(capture: CaptureState, onStop: () -> Unit, appLabel: (S
                     transitionSpec = { fadeIn(tween(200)).togetherWith(fadeOut(tween(120))) },
                     label = "captureTitle",
                 ) { title ->
-                    Text(title, Modifier.fillMaxWidth(), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+                    Box(Modifier.fillMaxWidth().padding(horizontal = sidePadding(TITLE_SIDE)), contentAlignment = Alignment.Center) {
+                        Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+                    }
                 }
             }
             lines.body?.let { body ->
                 item(key = "body") {
                     Text(
                         body,
-                        Modifier.fillMaxWidth().padding(horizontal = 8.dp).transformedHeight(this, spec).animateItem(),
+                        Modifier.fillMaxWidth().padding(horizontal = sidePadding(BODY_SIDE)).transformedHeight(this, spec).animateItem(),
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.onSurfaceVariant,
                         textAlign = TextAlign.Center,

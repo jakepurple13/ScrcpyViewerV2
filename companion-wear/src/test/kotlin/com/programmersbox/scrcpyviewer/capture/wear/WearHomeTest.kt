@@ -27,10 +27,20 @@ import org.junit.Rule
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
+import kotlin.math.sqrt
+import kotlin.test.assertTrue
 
+// Native graphics: real text measurement, so titles wrap as they do on a watch.
 @RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(qualifiers = "w227dp-h227dp-round-watch")
 class WearHomeTest {
     @get:Rule
@@ -126,6 +136,47 @@ class WearHomeTest {
         rule.onAllNodesWithText("Messages").assertCountEquals(2)
         rule.onNodeWithText("3").assertExists()
         rule.onNodeWithText("5").assertExists()
+    }
+
+    @Test fun titleFitsInsideTheRoundScreen() {
+        rule.setContent { WearHome(view(), CodeLinkState.Idle, CaptureState.Idle, actions, clock = { now }) }
+        val root = rule.onRoot().getUnclippedBoundsInRoot()
+        val title = rule.onNodeWithText("Remote access off").getUnclippedBoundsInRoot()
+        val r = (root.right - root.left).value / 2
+        val cy = (root.bottom - root.top).value / 2
+        for (y in listOf(title.top.value, title.bottom.value)) {
+            val half = sqrt((r * r - (y - cy) * (y - cy)).coerceAtLeast(0f))
+            assertTrue(
+                title.left.value >= r - half && title.right.value <= r + half,
+                "title $title leaves the round screen at y=$y (half chord $half, root $root)",
+            )
+        }
+    }
+
+    @Test fun lastButtonClearsTheBottomCurve() {
+        rule.setContent { WearHome(view(), CodeLinkState.Idle, CaptureState.Idle, actions, clock = { now }) }
+        val list = rule.onNode(scrollable and hasAnyDescendantText("Remote access off"))
+        list.performTouchInput { repeat(4) { swipeUp() } }
+        rule.waitForIdle()
+        val root = rule.onRoot().getUnclippedBoundsInRoot()
+        val link = rule.onNode(hasText("Link a computer") and hasClickAction()).getUnclippedBoundsInRoot()
+        // The page indicator and the round edge take the bottom 15 % of the screen.
+        assertTrue(link.bottom.value <= root.bottom.value * 0.85f, "Link a computer at $link, root $root")
+    }
+
+    @Test @Config(qualifiers = "w192dp-h192dp-round-watch-xhdpi")
+    fun stateChangeKeepsTheListAtTheTop() {
+        var remote by mutableStateOf(view())
+        var link by mutableStateOf<CodeLinkState>(CodeLinkState.Idle)
+        rule.setContent { WearHome(remote, link, CaptureState.Idle, actions, clock = { now }) }
+        // The title's top on a list at rest at the top; Turn on or a code must not leave it scrolled under the time.
+        val top = rule.onNodeWithText("Remote access off").getUnclippedBoundsInRoot().top.value
+        remote = view(RemoteState.Online(id), computers = emptyList())
+        rule.waitForIdle()
+        assertEquals(top, rule.onNodeWithText("Online").getUnclippedBoundsInRoot().top.value, 0.5f, "after Turn on")
+        link = CodeLinkState.Showing(PairingCode.parse("897776")!!, now + 117_000, adbReady = true)
+        rule.waitForIdle()
+        assertEquals(top, rule.onNodeWithText("Link a computer").getUnclippedBoundsInRoot().top.value, 0.5f, "with a code")
     }
 
     @Test @Config(qualifiers = "w192dp-h192dp-round-watch")
