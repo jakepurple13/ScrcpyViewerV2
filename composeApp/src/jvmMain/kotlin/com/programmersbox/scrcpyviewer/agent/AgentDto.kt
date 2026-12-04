@@ -39,6 +39,8 @@ data class DeviceDto(
     val tunnelAvailable: Boolean?,
     /** Ids of the switches that are on (Settings › AI): what an agent may do. */
     val capabilities: List<String>,
+    /** ask, window or background: where start_session runs a phone (Settings › AI). Ask the user only under ask. */
+    val sessionMode: String,
 )
 
 @Serializable

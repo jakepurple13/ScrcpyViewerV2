@@ -598,8 +598,9 @@ class AgentServer(
             - Quick actions: list_actions lists the quick actions the user made.
             - Sessions: the changes below and recording_start need a session on the phone, its mirror window or a
               background session with no window; list_devices shows each phone's session (window, background, or
-              none). Before one of them on a phone with no session, ask the user in the chat:
-              "background or a window?", then call start_session with window false or true. A background session
+              none) and the user's sessionMode. Before one of them on a phone with no session: under sessionMode
+              ask, ask the user in the chat "background or a window?", then call start_session with window false or
+              true; under window or background, call start_session without asking (the setting decides). A background session
               waits for the user's answer on a system notification under Ask me. stop_session ends a background
               session you started; never a mirror window, the user closes those.
             - Change the phone (each has its own switch; all need a session, see Sessions): tap, swipe, type_text

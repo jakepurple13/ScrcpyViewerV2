@@ -30,6 +30,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.outlined.Monitor
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.Cable
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.PhoneAndroid
@@ -69,6 +72,7 @@ import com.programmersbox.scrcpyviewer.agent.AgentSwitch
 import com.programmersbox.scrcpyviewer.agent.AgentTab
 import com.programmersbox.scrcpyviewer.agent.ChangeMode
 import com.programmersbox.scrcpyviewer.agent.ServerState
+import com.programmersbox.scrcpyviewer.agent.SessionMode
 import com.programmersbox.scrcpyviewer.agent.isOn
 import com.programmersbox.scrcpyviewer.ui.common.AdaptiveRow
 import com.programmersbox.scrcpyviewer.ui.common.AdaptiveSegmentedButtons
@@ -383,12 +387,79 @@ private fun ChangeModeCard(b: SettingsBindings) {
             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
             textMin = 160.dp,
         )
+        SessionModeRow(b)
         SwitchRow(
             NOTIFY_CONTROL_TITLE, NOTIFY_CONTROL_DESCRIPTION,
             b.state.settings.agent.notifyControl, b.actions.onAgentNotifyControl,
         )
     }
     AgentPromptPreview(visible = preview, onDone = { preview = false })
+}
+
+internal const val SESSION_MODE_TITLE = "Where an agent runs a phone"
+internal const val SESSION_MODE_DESCRIPTION = "When an agent needs to tap, type or record on a phone that has no mirror window open."
+
+/** The line under the session mode row: what the selected choice does. */
+internal fun sessionModeTag(m: SessionMode) = "sessionMode-${m.wire}"
+
+internal fun sessionModeHint(m: SessionMode): String = when (m) {
+    SessionMode.Ask -> "The agent asks you in its chat, “background or a window?”, before it starts."
+    SessionMode.Window -> "The agent opens the phone's mirror window and works there."
+    SessionMode.Background -> "The agent runs the phone with no window. It shows in Agents, where Show window opens one."
+}
+
+/**
+ * Ask in chat, Mirror window or Background for an agent's sessions, and a line saying what the choice does. The line
+ * cross-fades and its height glides on a change; under reduce motion it fades and the height snaps.
+ */
+@Composable
+private fun SessionModeRow(b: SettingsBindings) {
+    val reduceMotion = LocalReduceMotion.current
+    val mode = b.state.settings.agent.sessionMode
+    Column(Modifier.fillMaxWidth()) {
+        AdaptiveRow(
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(SESSION_MODE_TITLE, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                    Text(SESSION_MODE_DESCRIPTION, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            },
+            control = { size ->
+                AdaptiveSegmentedButtons(
+                    options = remember {
+                        listOf(
+                            SegmentOption(SessionMode.Ask, "Ask in chat", Icons.AutoMirrored.Outlined.Chat),
+                            SegmentOption(SessionMode.Window, "Mirror window", Icons.Outlined.Monitor),
+                            SegmentOption(SessionMode.Background, "Background", Icons.Outlined.VisibilityOff),
+                        )
+                    },
+                    selected = mode,
+                    onSelect = b.actions.onAgentSessionMode,
+                    size = size,
+                    wholeLabels = true,
+                    segmentModifier = { Modifier.testTag(sessionModeTag(it)) },
+                )
+            },
+            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+            textMin = 160.dp,
+        )
+        AnimatedContent(
+            targetState = mode,
+            transitionSpec = {
+                (fadeIn(tween(200, delayMillis = 60)) togetherWith fadeOut(tween(120)))
+                    .using(SizeTransform(clip = false) { _, _ -> if (reduceMotion) snap() else layoutSpring() })
+            },
+            label = "sessionModeHint",
+            modifier = Modifier.fillMaxWidth(),
+        ) { m ->
+            Text(
+                sessionModeHint(m),
+                Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
 }
 
 /** How long the prompt preview fades in and out. */

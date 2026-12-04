@@ -26,6 +26,7 @@ import com.programmersbox.scrcpyviewer.agent.AgentConfigStatus
 import com.programmersbox.scrcpyviewer.agent.AgentSession
 import com.programmersbox.scrcpyviewer.agent.AgentSettings
 import com.programmersbox.scrcpyviewer.agent.AgentTab
+import com.programmersbox.scrcpyviewer.agent.SessionMode
 import com.programmersbox.scrcpyviewer.agent.ServerState
 import com.programmersbox.scrcpyviewer.state.Settings
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
@@ -173,6 +174,19 @@ class AgentSettingsNarrowTest {
                 }
                 for (t in tabs()) assertTrue(t.displayed(content), "$where: tab ${t.config.getOrNull(SemanticsProperties.ContentDescription)} inside the window")
             }
+        }
+    }
+
+    @Test
+    fun `the session mode row and its choice stay inside at every width`() {
+        for (window in windows) scene(window) { content ->
+            open("Overview")
+            val where = "Overview at $window"
+            assertTrue(nodes().any { SESSION_MODE_TITLE in it.texts() && it.displayed(content) }, "$where: the title shows")
+            val tag = sessionModeTag(SessionMode.Ask)
+            val chosen = nodes().filter { it.config.getOrNull(SemanticsProperties.TestTag) == tag }
+            assertTrue(chosen.any { it.displayed(content) }, "$where: the selected choice is inside the window")
+            assertTrue(nodes().any { sessionModeHint(SessionMode.Ask) in it.texts() && it.displayed(content) }, "$where: the hint shows")
         }
     }
 

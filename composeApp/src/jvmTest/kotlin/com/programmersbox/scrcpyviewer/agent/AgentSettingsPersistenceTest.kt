@@ -20,10 +20,16 @@ class AgentSettingsPersistenceTest {
     }
 
     @Test
+    fun `a file from before session mode reads Ask`() {
+        Files.writeString(file, """{"agent":{"enabled":true,"changeMode":"Allow","key":"sv_k"}}""")
+        assertEquals(SessionMode.Ask, AppSettings(file).settings.value.agent.sessionMode)
+    }
+
+    @Test
     fun `agent settings round-trip`() {
         val a = AgentSettings(
             enabled = true, switches = mapOf("all_apps" to true, "clear_save" to false), changeMode = ChangeMode.Allow,
-            hideSecrets = false, extraSecretNames = listOf("X-Foo"), bodyLimitKb = 256,
+            sessionMode = SessionMode.Background, hideSecrets = false, extraSecretNames = listOf("X-Foo"), bodyLimitKb = 256,
             port = 50000, portFallback = false, key = "sv_abc",
         )
         AppSettings(file).update { it.copy(agent = a) }
