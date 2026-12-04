@@ -22,6 +22,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
@@ -196,5 +197,106 @@ class RemoteBridgeTest {
         b.follow(MutableStateFlow(listOf(off.record(), on.record())))
         assertEquals(false, assertIs<BridgeStatus.Up>(b.awaitStatus(off.id) { it is BridgeStatus.Up }).adbReady)
         assertEquals(true, assertIs<BridgeStatus.Up>(b.awaitStatus(on.id) { it is BridgeStatus.Up }).adbReady)
+    }
+
+    @Test
+    fun parkedRecordIsNeverDialed(): Unit = runBlocking {
+        val device = FakeDevice().start()
+        val b = bridge()
+        b.follow(MutableStateFlow(listOf(device.record().copy(parked = Parked(ParkReason.Disconnected, 1)))))
+        b.awaitStatus(device.id) { it == BridgeStatus.Off }
+        delay(1_000)
+        assertEquals(0, device.dials.get())
+        assertEquals(BridgeStatus.Off, b.status.value[device.id])
+    }
+
+    /** Follows [record] with an onPark that records every park and leaves the store as it is. */
+    private fun RemoteBridge.followRecordingParks(record: RemoteDeviceRecord): Channel<Pair<PeerId, Parked>> {
+        val parks = Channel<Pair<PeerId, Parked>>(Channel.UNLIMITED)
+        follow(MutableStateFlow(listOf(record))) { id, p -> parks.trySend(id to p) }
+        return parks
+    }
+
+    @Test
+    fun endSessionFromDeviceParks(): Unit = runBlocking {
+        val device = FakeDevice(after = { _, c -> delay(300); c.send(RemoteControl.EndSession("remote access off")) }).start()
+        val b = bridge()
+        val parks = b.followRecordingParks(device.record())
+        val (id, parked) = withTimeout(10.seconds) { parks.receive() }
+        assertEquals(device.id, id)
+        assertEquals(ParkReason.TurnedOffOnPhone, parked.reason)
+        assertFalse(parked.failed)
+        val dials = device.dials.get()
+        delay(1_000)
+        assertEquals(dials, device.dials.get(), "no redial after EndSession, even before the store parks")
+        assertTrue(parks.tryReceive().isFailure, "parked once")
+    }
+
+    @Test
+    fun endSessionOtherReasonParksAsEnded(): Unit = runBlocking {
+        val device = FakeDevice(after = { _, c -> delay(300); c.send(RemoteControl.EndSession("ended by owner")) }).start()
+        val b = bridge()
+        val parks = b.followRecordingParks(device.record())
+        assertEquals(ParkReason.EndedOnPhone, withTimeout(10.seconds) { parks.receive() }.second.reason)
+    }
+
+    @Test
+    fun parkReasonOfMapsTheDeviceReason() {
+        assertEquals(ParkReason.TurnedOffOnPhone, parkReasonOf("remote access off"))
+        assertEquals(ParkReason.EndedOnPhone, parkReasonOf("ended by owner"))
+        assertEquals(ParkReason.EndedOnPhone, parkReasonOf(""))
+    }
+
+    @Test
+    fun dialOnceFailureParksAgain(): Unit = runBlocking {
+        // Never answers Hello: the one dial reaches the device (so it is counted) but never comes up.
+        val device = FakeDevice(sendHello = false).start()
+        val record = device.record()
+        val list = MutableStateFlow(listOf(record.copy(parked = Parked(ParkReason.Disconnected, 1))))
+        val parks = Channel<Pair<PeerId, Parked>>(Channel.UNLIMITED)
+        val b = bridge()
+        b.follow(list) { id, p -> parks.trySend(id to p) }
+        b.awaitStatus(device.id) { it == BridgeStatus.Off }
+        b.dialOnce(device.id, Parked(ParkReason.Disconnected, 1))
+        list.value = listOf(record.copy(parked = null))
+        val (id, parked) = withTimeout(10.seconds) { parks.receive() }
+        assertEquals(device.id, id)
+        assertEquals(ParkReason.Disconnected, parked.reason)
+        assertTrue(parked.failed)
+        assertTrue(parked.since > 1, "since is when the Connect failed")
+        delay(1_000)
+        assertEquals(1, device.dials.get(), "no second dial")
+        assertTrue(parks.tryReceive().isFailure, "parked once")
+    }
+
+    @Test
+    fun dialOnceThatComesUpKeepsDialing(): Unit = runBlocking {
+        val device = FakeDevice().start()
+        val record = device.record()
+        val list = MutableStateFlow(listOf(record.copy(parked = Parked(ParkReason.EndedOnPhone, 1))))
+        val parks = Channel<Pair<PeerId, Parked>>(Channel.UNLIMITED)
+        val b = bridge()
+        b.follow(list) { id, p -> parks.trySend(id to p) }
+        b.awaitStatus(device.id) { it == BridgeStatus.Off }
+        b.dialOnce(device.id, Parked(ParkReason.EndedOnPhone, 1))
+        list.value = listOf(record.copy(parked = null))
+        b.awaitStatus(device.id) { it is BridgeStatus.Up }
+        device.links.receive().close("phone went away")
+        b.awaitStatus(device.id) { it is BridgeStatus.Down }
+        b.awaitStatus(device.id) { it is BridgeStatus.Up }
+        assertTrue(parks.tryReceive().isFailure, "a Connect that came up never parks")
+    }
+
+    @Test
+    fun linkDropStillRedials(): Unit = runBlocking {
+        val device = FakeDevice().start()
+        val b = bridge()
+        val parks = b.followRecordingParks(device.record())
+        b.awaitStatus(device.id) { it is BridgeStatus.Up }
+        device.links.receive().close("phone went away")
+        b.awaitStatus(device.id) { it is BridgeStatus.Down }
+        withTimeout(10.seconds) { while (device.dials.get() < 2) delay(50) }
+        b.awaitStatus(device.id) { it is BridgeStatus.Up }
+        assertTrue(parks.tryReceive().isFailure, "a dropped link never parks")
     }
 }

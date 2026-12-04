@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.settings
 
+import com.programmersbox.scrcpyviewer.capture.noCompanionSaver
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
@@ -19,8 +20,15 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.actions.AiSkillInstaller
+import com.programmersbox.scrcpyviewer.APP_VERSION
 import com.programmersbox.scrcpyviewer.agent.AgentAccess
 import com.programmersbox.scrcpyviewer.bugreport.trace.ToolBuild
+import com.programmersbox.scrcpyviewer.capture.ApkSaveState
+import com.programmersbox.scrcpyviewer.capture.CompanionEdition
+import com.programmersbox.scrcpyviewer.ui.common.LocalSharer
+import com.programmersbox.scrcpyviewer.ui.common.Sharer
+import dev.nucleusframework.share.ShareAnchor
+import dev.nucleusframework.share.ShareRequest
 import com.programmersbox.scrcpyviewer.bugreport.trace.ToolFailure
 import com.programmersbox.scrcpyviewer.bugreport.trace.ToolPlatform
 import com.programmersbox.scrcpyviewer.bugreport.trace.ToolState
@@ -103,7 +111,7 @@ class ToolsSettingsTest {
                 override fun restartTracker() = Unit
             },
             AiSkillInstaller(dir.resolve("home"), dir.resolve("inbox"), dir.resolve("actions.json")),
-            Telemetry.Noop, AgentAccess.None, tool, scope,
+            Telemetry.Noop, AgentAccess.None, tool, noCompanionSaver(), scope,
         )
         val shown = runBlocking { withTimeout(5_000) { vm.state.first { it.tools.trace == ready } } }
         assertEquals(build, shown.tools.build)
@@ -158,7 +166,7 @@ class ToolsSettingsTest {
                             val state by tool.state.collectAsState()
                             val scanned by tool.scanned.collectAsState()
                             SettingsContent(
-                                SettingsUiState(tools = ToolsUiState(state, scanned, tool.build)), UpdateUiState(),
+                                SettingsUiState(tools = ToolsUiState(state, scanned, tool.build), companion = CompanionUiState(phoneAvailable = false, wearAvailable = false)), UpdateUiState(),
                                 SettingsNav(selected = SettingsCategoryId.Tools), actions,
                             )
                         }
@@ -286,5 +294,130 @@ class ToolsSettingsTest {
         val (before, mid, after) = out
         assertTrue(before != after, "the question changes the height: $before -> $after")
         assertTrue(mid > minOf(before, after) && mid < maxOf(before, after), "mid $mid strictly between $before and $after")
+    }
+
+    private object FakeSharer : Sharer {
+        override val supported = true
+        override suspend fun share(request: ShareRequest, anchor: ShareAnchor?) = Unit
+    }
+
+    /** The Tools page at [width] dp with the companion cards in [companion]; [downloads] records the editions asked for. */
+    private fun cards(
+        companion: CompanionUiState, width: Int = 1000, downloads: MutableList<CompanionEdition> = mutableListOf(),
+        motion: Boolean = false, block: SceneDriver.() -> Unit,
+    ) = onEdt {
+        val info = object : WindowInfo {
+            override val isWindowFocused = true
+            override val containerSize get() = IntSize(width, 800)
+        }
+        val actions = SettingsActions(onCompanionDownload = { downloads += it })
+        val driver = SceneDriver(ImageComposeScene(width, 800, Density(1f)) {
+            ScrcpyViewerTheme(ThemeMode.Light) {
+                CompositionLocalProvider(LocalReduceMotion provides !motion, LocalWindowInfo provides info, LocalSharer provides FakeSharer) {
+                    Surface {
+                        Box(Modifier.width(width.dp).height(800.dp)) {
+                            SettingsContent(
+                                SettingsUiState(tools = ToolsUiState(scanned = false), companion = companion), UpdateUiState(),
+                                SettingsNav(selected = SettingsCategoryId.Tools), actions,
+                            )
+                        }
+                    }
+                }
+            }
+        })
+        try {
+            driver.frames(120)
+            driver.block()
+        } finally {
+            driver.scene.close()
+        }
+    }
+
+    private fun SceneDriver.top(label: String) = nodes().first { label in it.texts() && it.size.width > 0 }.boundsInRoot.top
+
+    @Test
+    fun `two cards sit side by side at 1000 dp and stack at 360 dp`() {
+        cards(CompanionUiState()) {
+            assertTrue(shows("Phone & tablet") && shows("Wear OS watch"))
+            assertEquals(top("Phone & tablet"), top("Wear OS watch"), "same row")
+            assertTrue(shows("Android 10+ · v$APP_VERSION") && shows("Wear OS 3+ · v$APP_VERSION"))
+        }
+        cards(CompanionUiState(), width = 360) {
+            assertTrue(top("Wear OS watch") > top("Phone & tablet"), "stacked")
+        }
+    }
+
+    @Test
+    fun `an idle card has Download, then progress in its place, then the saved line with reveal and Share`() {
+        val downloads = mutableListOf<CompanionEdition>()
+        cards(CompanionUiState(wearAvailable = false), downloads = downloads) {
+            click("Download")
+            assertEquals(listOf(CompanionEdition.PhoneTablet), downloads)
+        }
+        cards(CompanionUiState(phone = ApkSaveState.Saving)) {
+            assertTrue(nodes().any { SemanticsProperties.ProgressBarRangeInfo in it.config }, "a progress bar")
+        }
+        val file = Path.of("/home/u/Downloads/Scrcpy Vwr/Companion/scrcpy-vwr-companion-1.0.apk")
+        cards(CompanionUiState(phone = ApkSaveState.Saved(file))) {
+            assertTrue(shows("scrcpy-vwr-companion-1.0.apk saved to Downloads"))
+            assertTrue(shows(revealLabel(OpenPlatform.current())))
+            assertTrue(shows("Share…"))
+        }
+    }
+
+    @Test
+    fun `a failed save shows its message and Try again, a missing APK shows no button`() {
+        cards(CompanionUiState(wear = ApkSaveState.Failed("Disk full"))) {
+            assertTrue(shows("Disk full"), "message")
+            assertTrue(shows("Try again"), "retry")
+        }
+        cards(CompanionUiState(phoneAvailable = false, wearAvailable = false)) {
+            assertEquals(2, nodes().count { COMPANION_UNAVAILABLE in it.texts() })
+            assertTrue(!shows("Download"))
+        }
+    }
+
+    @Test
+    fun `saving to saved glides the card height under motion, then settles`() {
+        val file = Path.of("/d/scrcpy-vwr-companion-1.0.apk")
+        var out = Triple(0f, 0f, 0f)
+        for (w in listOf(1000, 360)) {
+            val state = androidx.compose.runtime.mutableStateOf(CompanionUiState(phone = ApkSaveState.Saving))
+            onEdt {
+                val info = object : WindowInfo {
+                    override val isWindowFocused = true
+                    override val containerSize get() = IntSize(w, 800)
+                }
+                val driver = SceneDriver(ImageComposeScene(w, 800, Density(1f)) {
+                    ScrcpyViewerTheme(ThemeMode.Light) {
+                        CompositionLocalProvider(LocalReduceMotion provides false, LocalWindowInfo provides info) {
+                            Surface {
+                                Box(Modifier.width(w.dp).height(800.dp)) {
+                                    SettingsContent(
+                                        SettingsUiState(companion = state.value), UpdateUiState(),
+                                        SettingsNav(selected = SettingsCategoryId.Tools), SettingsActions(),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                })
+                try {
+                    driver.frames(120)
+                    fun bottom() = driver.nodes().filter { it.texts().isNotEmpty() && it.boundsInRoot.left > 60f }.maxOf { it.boundsInRoot.bottom }
+                    val before = bottom()
+                    state.value = CompanionUiState(phone = ApkSaveState.Saved(file))
+                    driver.frames(6)
+                    val mid = bottom()
+                    driver.frames(240)
+                    out = Triple(before, mid, bottom())
+                } finally {
+                    driver.scene.close()
+                }
+            }
+            val (before, mid, after) = out
+            assertTrue(before != after, "width $w: $before -> $after")
+            assertTrue(mid > minOf(before, after) && mid < maxOf(before, after), "width $w: mid $mid strictly between $before and $after")
+        }
     }
 }

@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.settings
 
+import com.programmersbox.scrcpyviewer.capture.noCompanionSaver
 import com.programmersbox.scrcpyviewer.ui.bugreport.FakeTraceTool
 
 import androidx.compose.material3.Surface
@@ -79,7 +80,7 @@ class AgentAccessSettingsTest {
             override suspend fun version(path: Path): String? = null
             override fun restartTracker() = Unit
         },
-        AiSkillInstaller(dir.resolve("home"), dir.resolve("inbox"), dir.resolve("actions.json")), Telemetry.Noop, access, FakeTraceTool(), scope,
+        AiSkillInstaller(dir.resolve("home"), dir.resolve("inbox"), dir.resolve("actions.json")), Telemetry.Noop, access, FakeTraceTool(), noCompanionSaver(), scope,
     )
 
     private fun <T> StateFlow<T>.await(until: (T) -> Boolean): T = runBlocking { withTimeout(5_000) { first(until) } }

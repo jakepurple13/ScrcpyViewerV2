@@ -152,6 +152,17 @@ class DevicesViewModel(
         viewModelScope.launch { _notices.emit(WifiNotice(remote.turnOff(serial, link.usb))) }
     }
 
+    /** Stops dialing the phone with [hardwareSerial] until Connect (the row menu's Disconnect); the snackbar says so. */
+    fun disconnectRemote(hardwareSerial: String) {
+        viewModelScope.launch { _notices.emit(WifiNotice(remote.disconnect(hardwareSerial))) }
+    }
+
+    /** Dials a phone in the Not connected section once (its Connect button). */
+    fun connectRemote(hardwareSerial: String) = remote.connect(hardwareSerial)
+
+    /** Removes a phone in the Not connected section from this computer's linked devices (its ✕, once confirmed). */
+    fun forgetRemote(hardwareSerial: String) = remote.forget(hardwareSerial)
+
     private val switching = MutableStateFlow<Set<String>>(emptySet())
     private val restart = MutableStateFlow(RestartUi())
     private val _notices = MutableSharedFlow<WifiNotice>(extraBufferCapacity = 8)
@@ -160,6 +171,8 @@ class DevicesViewModel(
     val notices: SharedFlow<WifiNotice> = _notices.asSharedFlow()
 
     init {
+        // A phone that turned remote access off or ended the session says so in the snackbar.
+        viewModelScope.launch { remote.events.collect { _notices.emit(WifiNotice(it)) } }
         // A setup that ends says so in the snackbar, whichever device is selected by then.
         viewModelScope.launch {
             var before = remote.progress.value

@@ -145,7 +145,8 @@ class MergedDevicesTest {
         assertEquals(
             listOf(
                 "Mirror over USB", "double-click", "Mirror over Wi-Fi", "192.168.1.42:5555",
-                "Mirror over Remote", "Direct link · Remote (low data)", "Disconnect Wi-Fi", "Turn off remote access",
+                "Mirror over Remote", "Direct link · Remote (low data)", "Disconnect Wi-Fi", "Disconnect remote",
+                "Turn off remote access",
             ),
             texts,
         )

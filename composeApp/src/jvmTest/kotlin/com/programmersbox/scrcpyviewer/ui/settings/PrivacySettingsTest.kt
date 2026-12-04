@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.settings
 
+import com.programmersbox.scrcpyviewer.capture.noCompanionSaver
 import com.programmersbox.scrcpyviewer.ui.bugreport.FakeTraceTool
 
 import com.programmersbox.scrcpyviewer.agent.AgentAccess
@@ -80,7 +81,7 @@ class PrivacySettingsTest {
             override suspend fun version(path: Path): String? = null
             override fun restartTracker() = Unit
         },
-        AiSkillInstaller(dir.resolve("home"), dir.resolve("inbox"), dir.resolve("actions.json")), telemetry, AgentAccess.None, FakeTraceTool(), scope,
+        AiSkillInstaller(dir.resolve("home"), dir.resolve("inbox"), dir.resolve("actions.json")), telemetry, AgentAccess.None, FakeTraceTool(), noCompanionSaver(), scope,
     )
 
     private fun <T> StateFlow<T>.await(until: (T) -> Boolean): T = runBlocking { withTimeout(5_000) { first(until) } }

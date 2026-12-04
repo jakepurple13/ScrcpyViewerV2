@@ -45,6 +45,9 @@ import com.programmersbox.scrcpyviewer.adb.WirelessAdb
 import com.programmersbox.scrcpyviewer.adb.optionsKey
 import com.programmersbox.scrcpyviewer.bugreport.BugReportJobs
 import com.programmersbox.scrcpyviewer.bugreport.BugReportSaveDir
+import com.programmersbox.scrcpyviewer.capture.CompanionApkSaver
+import com.programmersbox.scrcpyviewer.capture.CompanionEdition
+import com.programmersbox.scrcpyviewer.capture.CompanionSaveDir
 import com.programmersbox.scrcpyviewer.bugreport.BugReportCacheDir
 import com.programmersbox.scrcpyviewer.bugreport.BugReportWindows
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceProcessorTool
@@ -186,6 +189,18 @@ class StorageModule {
     @Singleton
     fun bugReportSaveDir(): BugReportSaveDir =
         BugReportSaveDir(Path.of(System.getProperty("user.home"), "Downloads", "Scrcpy Vwr", "Bug reports"))
+
+    /** Where saved companion APKs go. */
+    @Singleton
+    fun companionSaveDir(): CompanionSaveDir =
+        CompanionSaveDir(Path.of(System.getProperty("user.home"), "Downloads", "Scrcpy Vwr", "Companion"))
+
+    @Singleton
+    fun companionApkSaver(tools: BundledTools, dir: CompanionSaveDir): CompanionApkSaver =
+        CompanionApkSaver(
+            { if (it == CompanionEdition.PhoneTablet) tools.companionApkOrNull else tools.companionWearApkOrNull },
+            dir.path,
+        )
 
     /** Where opened reports keep their extracted main text. */
     @Singleton
@@ -517,7 +532,9 @@ class RemoteModule {
 
     @Singleton(createdAtStart = true)
     fun remoteBridge(transport: RemoteTransport, identity: DesktopIdentityStore, store: RemoteDeviceStore, scope: AppScope): RemoteBridge =
-        RemoteBridge(transport, identity.loadOrCreate(), scope).also { it.follow(store.devices) }
+        RemoteBridge(transport, identity.loadOrCreate(), scope).also { b ->
+            b.follow(store.devices) { id, parked -> store.setParked(id, parked) }
+        }
 
     @Singleton
     fun remoteDirectory(store: RemoteDeviceStore, bridge: RemoteBridge, scope: AppScope): RemoteDirectory =
@@ -532,8 +549,19 @@ class RemoteModule {
         RemoteSetupFlow(client, wireless, setup, bridge.status, tracker.devices)
 
     @Singleton(binds = [RemoteDevices::class])
-    fun remoteAccess(store: RemoteDeviceStore, setup: RemoteSetupClient, bridge: RemoteBridge, flow: RemoteSetupFlow, scope: AppScope): RemoteAccess =
-        RemoteAccess(store, setup, bridge, flow, scope)
+    fun remoteAccess(
+        store: RemoteDeviceStore,
+        setup: RemoteSetupClient,
+        bridge: RemoteBridge,
+        flow: RemoteSetupFlow,
+        scope: AppScope,
+        mirrorController: Lazy<MirrorController>,
+    ): RemoteAccess =
+        RemoteAccess(
+            store, setup, bridge, flow, scope,
+            closeMirror = { mirrorController.value.requestClose(it) },
+            dialOnce = bridge::dialOnce,
+        )
 
     @Singleton(binds = [CompanionCards::class])
     fun companionCards(client: AdbClient, tools: BundledTools, scope: AppScope): AppCompanionCards = AppCompanionCards(

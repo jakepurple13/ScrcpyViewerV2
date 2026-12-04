@@ -2,6 +2,7 @@ package com.programmersbox.scrcpyviewer.adb
 
 import com.programmersbox.scrcpyviewer.remote.DeviceKind
 import com.programmersbox.scrcpyviewer.remote.LinkPath
+import com.programmersbox.scrcpyviewer.remote.Parked
 import com.programmersbox.scrcpyviewer.remote.PeerId
 
 enum class DeviceState { Device, Unauthorized, Offline, Other }
@@ -42,6 +43,8 @@ data class RemoteInfo(
     val busyWith: String? = null,
     /** False when the link is up but the device said remote debugging (adb network mode) is off on it. */
     val adbReady: Boolean = true,
+    /** Set while the app does not dial the device: why it was disconnected and when. */
+    val parked: Parked? = null,
 )
 
 /** True for an adb-over-TCP entry on the local network; a remote link is TCP too, but not Wi-Fi. */

@@ -76,9 +76,29 @@ class RemoteBridge(
     /** This computer's lasting endpoint (bound on first use): code linking runs on it, so the device trusts its id. */
     suspend fun endpoint(): RemoteEndpoint = endpoint.await()
 
-    /** Keeps one worker per enabled record in [devices]; a removed or disabled device's worker stops. */
-    fun follow(devices: Flow<List<RemoteDeviceRecord>>) {
+    /** Set by [follow]: told when a device should stop being dialed (it ended the session, or a Connect failed). */
+    @Volatile private var onPark: (PeerId, Parked) -> Unit = { _, _ -> }
+
+    /** Peers whose next worker dials once on request: what to park them with if that dial doesn't come up. */
+    private val dialOnce = ConcurrentHashMap<PeerId, Parked>()
+
+    /**
+     * Keeps one worker per enabled, unparked record in [devices]; a removed, disabled or parked device's worker stops.
+     * [onPark] is called when a device sends EndSession (the bridge stops dialing it at once) and when a [dialOnce]
+     * Connect doesn't come up; it should store the park so the record comes back parked.
+     */
+    fun follow(devices: Flow<List<RemoteDeviceRecord>>, onPark: (PeerId, Parked) -> Unit = { _, _ -> }) {
+        this.onPark = onPark
         scope.launch { devices.collect(::reconcile) }
+    }
+
+    /**
+     * The user pressed Connect on parked [peer]: call this before the store clears the park. The next worker for
+     * [peer] dials once; if that first session ends without coming up (Busy aside), the bridge parks it again with
+     * [ifItFails] marked failed, and stops dialing.
+     */
+    fun dialOnce(peer: PeerId, ifItFails: Parked) {
+        dialOnce[peer] = ifItFails
     }
 
     /** Asks [peer] to turn remote access off, over its live control channel; false when it isn't linked now. */
@@ -98,7 +118,7 @@ class RemoteBridge(
     }
 
     private fun reconcile(list: List<RemoteDeviceRecord>) = synchronized(lock) {
-        val wanted = list.filter { it.enabled }.associateBy { it.id }
+        val wanted = list.filter { it.enabled && it.parked == null }.associateBy { it.id }
         workers.entries.removeAll { (id, w) ->
             val keep = wanted[id]?.port == w.record.port
             if (!keep) {
@@ -107,12 +127,24 @@ class RemoteBridge(
             }
             !keep
         }
-        list.filter { !it.enabled && it.id !in workers }.forEach { set(it.id, BridgeStatus.Off) }
+        list.filter { it.id !in wanted && it.id !in workers }.forEach { set(it.id, BridgeStatus.Off) }
         _status.update { m -> m.filterKeys { id -> list.any { it.id == id } } }
         wanted.values.filter { it.id !in workers }.forEach { r -> workers[r.id] = Worker(r).also { it.start() } }
     }
 
     private fun set(id: PeerId, s: BridgeStatus) = _status.update { it + (id to s) }
+
+    /** How one session ended. */
+    private sealed interface Ending {
+        /** The device is in another computer's session. */
+        data object Busy : Ending
+
+        /** The device sent EndSession: stop dialing it. */
+        data class Ended(val reason: String) : Ending
+
+        /** The link failed, or dropped without EndSession. */
+        data class Down(val reason: String) : Ending
+    }
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private inner class Worker(val record: RemoteDeviceRecord) {
@@ -123,6 +155,8 @@ class RemoteBridge(
         @Volatile var control: ControlChannel? = null
         @Volatile private var server: ServerSocket? = null
         private var step = 0
+        /** Whether the current session's Hello came: a session that came up is a Connect that worked. */
+        private var cameUp = false
 
         fun start() {
             wscope.launch { run() }
@@ -146,6 +180,8 @@ class RemoteBridge(
         }
 
         private suspend fun run() {
+            // Taken now: a Connect on a parked device starts this worker right after dialOnce.
+            var once = dialOnce.remove(record.id)
             while (wscope.isActive) {
                 val bound = runCatching {
                     runInterruptible(Dispatchers.IO) { ServerSocket(record.port, 50, InetAddress.getLoopbackAddress()) }
@@ -162,38 +198,59 @@ class RemoteBridge(
             wscope.launch(Dispatchers.IO) { accept(srv) }
             while (wscope.isActive) {
                 status(BridgeStatus.Connecting)
-                val reason = try {
+                cameUp = false
+                val ending = try {
                     session()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    e.message ?: e.toString()
+                    Ending.Down(e.message ?: e.toString())
                 }
                 closeSockets()
-                if (reason == null) {
+                val failedOnce = once
+                once = null
+                when (ending) {
                     // Busy: the other computer's session may last; try again after the longest wait.
-                    delay(backoff.last())
-                } else {
-                    status(BridgeStatus.Down(reason, clock()))
-                    pause()
+                    Ending.Busy -> delay(backoff.last())
+                    is Ending.Ended -> {
+                        // The device ended it: no redial, even before the store's park comes back through follow.
+                        park(Parked(parkReasonOf(ending.reason), clock()))
+                        return
+                    }
+                    is Ending.Down -> {
+                        status(BridgeStatus.Down(ending.reason, clock()))
+                        if (failedOnce != null && !cameUp) {
+                            park(failedOnce.copy(failed = true, since = clock()))
+                            return
+                        }
+                        pause()
+                    }
                 }
             }
         }
 
-        /** One link from dial to close: the reason it ended, or null when the device said it was busy. */
-        private suspend fun session(): String? {
+        private fun park(parked: Parked) {
+            if (!job.isActive) return
+            status(BridgeStatus.Off)
+            onPark(record.id, parked)
+        }
+
+        /** One link from dial to close, and how it ended. */
+        private suspend fun session(): Ending {
             val ep = endpoint.await()
             val l = ep.connect(record.id, alpn = ALPN_REMOTE)
             val c = l.openControl(wscope, pingEvery)
             try {
                 val hello = withTimeoutOrNull(helloTimeout) { c.messages.first { it is RemoteControl.Hello } }
-                    ?: return "The device didn't answer"
+                    ?: return Ending.Down("The device didn't answer")
                 check(hello is RemoteControl.Hello)
                 link = l
                 control = c
                 step = 0
+                cameUp = true
                 status(BridgeStatus.Up(l.path.value, clock(), hello.adbReady))
                 var busy: String? = null
+                var ended: String? = null
                 c.messages.collect { m ->
                     when (m) {
                         is RemoteControl.Busy -> {
@@ -201,12 +258,16 @@ class RemoteBridge(
                             status(BridgeStatus.Busy(m.computerName))
                             c.close()
                         }
-                        is RemoteControl.EndSession -> c.close()
+                        is RemoteControl.EndSession -> {
+                            ended = m.reason
+                            c.close()
+                        }
                         else -> Unit
                     }
                 }
-                if (busy != null) return null
-                return withTimeoutOrNull(2.seconds) { l.awaitClosed() } ?: "The link ended"
+                if (busy != null) return Ending.Busy
+                ended?.let { return Ending.Ended(it) }
+                return Ending.Down(withTimeoutOrNull(2.seconds) { l.awaitClosed() } ?: "The link ended")
             } finally {
                 link = null
                 control = null
@@ -248,3 +309,7 @@ class RemoteBridge(
         }
     }
 }
+
+/** The park for a device's EndSession [endSessionReason]: "remote access off" is the owner turning remote access off. */
+internal fun parkReasonOf(endSessionReason: String): ParkReason =
+    if (endSessionReason == "remote access off") ParkReason.TurnedOffOnPhone else ParkReason.EndedOnPhone

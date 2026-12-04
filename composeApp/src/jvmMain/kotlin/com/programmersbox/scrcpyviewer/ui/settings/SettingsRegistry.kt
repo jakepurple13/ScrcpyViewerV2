@@ -102,6 +102,7 @@ class SettingsActions(
     val onToolsCancel: () -> Unit = {},
     val onToolsRemove: () -> Unit = {},
     /** Shows the installed trace processor in the file manager. */
+    val onCompanionDownload: (com.programmersbox.scrcpyviewer.capture.CompanionEdition) -> Unit = {},
     val onToolsReveal: (java.nio.file.Path) -> Unit = {},
     val onSelectCategory: (SettingsCategoryId) -> Unit = {},
     val onQuery: (String) -> Unit = {},
@@ -278,6 +279,12 @@ val settingsCategories: List<SettingsCategory> = listOf(
                 keywords = listOf("perfetto", "trace", "tools", "download", "timeline", "bug report", "bugreport", "sha-256", "remove", "delete"),
                 layout = EntryLayout.Block,
                 content = { b, _ -> TraceProcessorControl(b) },
+            ),
+            SettingEntry(
+                COMPANION_APK_ENTRY_ID, COMPANION_APK_TITLE, COMPANION_APK_DESCRIPTION,
+                keywords = listOf("companion", "apk", "android", "wear", "watch", "phone", "tablet", "download", "install", "sideload", "capture"),
+                layout = EntryLayout.Block,
+                content = { b, _ -> CompanionDownloadSection(b) },
             ),
         ),
     ),

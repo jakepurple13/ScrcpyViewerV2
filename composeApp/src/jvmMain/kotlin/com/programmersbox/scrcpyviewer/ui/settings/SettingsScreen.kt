@@ -130,6 +130,7 @@ fun SettingsScreen(
         onToolsDownload = viewModel::downloadTraceTool,
         onToolsCancel = viewModel::cancelTraceTool,
         onToolsRemove = viewModel::removeTraceTool,
+        onCompanionDownload = viewModel::saveCompanion,
         onToolsReveal = { revealInFolder(it) },
         onSelectCategory = viewModel::selectCategory,
         onQuery = viewModel::setQuery,

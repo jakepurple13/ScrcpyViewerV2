@@ -57,15 +57,16 @@ class RemoteDirectory(
                 path = (s as? BridgeStatus.Up)?.path,
                 busyWith = (s as? BridgeStatus.Busy)?.computer,
                 adbReady = (s as? BridgeStatus.Up)?.adbReady ?: true,
+                parked = r.parked,
             )
         }
 }
 
 /**
  * Keeps adb connected to linked devices (spec 5.1): `adb connect 127.0.0.1:<port>` when a device's link is up and adb
- * doesn't list it, or lists it offline, at most once per [retryDelay]; `adb disconnect` when a device is removed or
- * remote access is turned off for it. A device waiting for "Allow debugging?" (unauthorized) is listed, so it is left
- * alone.
+ * doesn't list it, or lists it offline, at most once per [retryDelay]; `adb disconnect` when a device is removed,
+ * remote access is turned off for it, or it is parked (disconnected until the user connects again). A device waiting
+ * for "Allow debugging?" (unauthorized) is listed, so it is left alone.
  */
 /** The raw state of the tracker's placeholder for a linked device adb doesn't list. */
 internal const val NOT_REACHABLE = "not reachable"
@@ -94,7 +95,7 @@ class RemoteConnector(
     }
 
     private suspend fun reconcile() = mutex.withLock {
-        val enabled = records.value.filter { it.enabled }
+        val enabled = records.value.filter { it.enabled && it.parked == null }
         val serials = enabled.mapTo(HashSet()) { it.adbSerial }
         (known - serials).forEach { runCatching { wireless.disconnect(it) } }
         known = serials

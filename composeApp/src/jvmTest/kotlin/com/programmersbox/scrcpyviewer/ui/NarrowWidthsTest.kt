@@ -74,6 +74,9 @@ import com.programmersbox.scrcpyviewer.adb.AdbClient
 import com.programmersbox.scrcpyviewer.adb.Device
 import com.programmersbox.scrcpyviewer.adb.DeviceInfo
 import com.programmersbox.scrcpyviewer.adb.DeviceState
+import com.programmersbox.scrcpyviewer.adb.remoteInfo
+import com.programmersbox.scrcpyviewer.remote.ParkReason
+import com.programmersbox.scrcpyviewer.remote.Parked
 import com.programmersbox.scrcpyviewer.adb.ShellEvent
 import com.programmersbox.scrcpyviewer.adb.ShellResult
 import com.programmersbox.scrcpyviewer.adb.ShellRunner
@@ -340,6 +343,96 @@ class NarrowWidthsTest {
                 d.frames(150)
                 if (window < 840) d.clickText("SM X710", content)
                 check(d, "Mirror", content, "Devices at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
+    /** A phone disconnected from remote access: the Not connected section opens, and its Connect fits every window. */
+    @Test
+    fun `Devices - Not connected section at every window width`() = notConnectedAtEveryWidth(failed = false)
+
+    /** After a Connect that failed: the whole failure line shows (its instruction is at the end) beside Connect. */
+    @Test
+    fun `Devices - Not connected failure line at every window width`() = notConnectedAtEveryWidth(failed = true)
+
+    /** Every phone parked: the empty list says where they went, and the Not connected header fits the window. */
+    @Test
+    fun `Devices - only parked devices at every window width`() {
+        val parked = Device(
+            "127.0.0.1:41000", DeviceState.Offline, "not reachable", null, null, null, true, null,
+            remote = remoteInfo(hardwareSerial = "3A28", reachable = false)
+                .copy(parked = Parked(ParkReason.Disconnected, System.currentTimeMillis())),
+        )
+        for (window in windows) onEdt {
+            val content = window - RAIL
+            val state = devices.copy(devices = listOf(parked), selectedSerial = null)
+            val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true) {
+                        Surface {
+                            Box(Modifier.width(content.dp).fillMaxHeight()) {
+                                DevicesContent(
+                                    state, onSelect = {}, onOpen = {}, onQuery = {}, onGroup = {}, onToggle = { _, _ -> }, onValue = { _, _ -> },
+                                    onSave = {}, onSaveAsNew = {}, onMirror = {}, panes = rememberListDetailPanes(), motion = false,
+                                )
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                check(d, "No connected devices. Your linked devices are under Not connected.", content, "Devices only parked at $window")
+                d.assertPrimary("Not connected (1)", content, "Devices only parked at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
+    private fun notConnectedAtEveryWidth(failed: Boolean) {
+        val parked = Device(
+            "127.0.0.1:41000", DeviceState.Offline, "not reachable", null, null, null, true, null,
+            remote = remoteInfo(hardwareSerial = "3A28", reachable = false)
+                .copy(parked = Parked(ParkReason.EndedOnPhone, System.currentTimeMillis(), failed)),
+        )
+        for (window in windows) onEdt {
+            val content = window - RAIL
+            val state = devices.copy(devices = devices.devices + parked)
+            val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true) {
+                        Surface {
+                            Box(Modifier.width(content.dp).fillMaxHeight()) {
+                                DevicesContent(
+                                    state, onSelect = {}, onOpen = {}, onQuery = {}, onGroup = {}, onToggle = { _, _ -> }, onValue = { _, _ -> },
+                                    onSave = {}, onSaveAsNew = {}, onMirror = {}, panes = rememberListDetailPanes(), motion = false,
+                                )
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                d.clickText("Not connected (1)", content)
+                check(d, "Connect", content, "Devices Not connected at $window")
+                if (failed) {
+                    val line = "Couldn't connect. Check that remote access is on on the phone, then Connect."
+                    val node = d.text(line).singleOrNull { it.displayed(content) }
+                    assertNotNull(node, "failure line shown at $window")
+                    val layouts = mutableListOf<TextLayoutResult>()
+                    node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(layouts)
+                    val layout = layouts.single()
+                    // Lines cut off at the bottom are the failure this guards. Width is checked with a pixel of slack:
+                    // on Windows the line can measure a fraction of a pixel over its column at some widths.
+                    assertFalse(layout.didOverflowHeight, "failure line cut at $window")
+                    val widest = (0 until layout.lineCount).maxOf(layout::getLineRight)
+                    assertTrue(widest <= layout.size.width + 1f, "failure line wider than its column at $window")
+                    assertTrue((0 until layout.lineCount).none(layout::isLineEllipsized), "failure line ellipsized at $window")
+                }
             } finally {
                 d.scene.close()
             }

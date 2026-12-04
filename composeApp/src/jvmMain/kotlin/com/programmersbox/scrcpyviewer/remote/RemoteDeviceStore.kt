@@ -14,6 +14,14 @@ import java.util.Base64
 /** Local ports linked devices are served on, one fixed port each, so a device's adb serial never changes. */
 val REMOTE_PORTS = 41000..41999
 
+/** Why a linked device is parked: the app stops dialing it until the user connects again. */
+@Serializable
+enum class ParkReason { TurnedOffOnPhone, EndedOnPhone, Disconnected }
+
+/** A device the app does not dial. [since] is when it was parked; [failed] is set when the last Connect did not reach it. */
+@Serializable
+data class Parked(val reason: ParkReason, val since: Long, val failed: Boolean = false)
+
 /**
  * A device linked to this computer for remote access (spec 5.1): its iroh [id], the [hardwareSerial] its USB and
  * Wi-Fi links share, and the local [port] adb reaches it on. [enabled] is whether remote access is on for it.
@@ -29,6 +37,7 @@ data class RemoteDeviceRecord(
     val enabled: Boolean = true,
     val linkedAt: Long,
     val lastSeen: Long? = null,
+    val parked: Parked? = null,
 ) {
     /** The serial adb lists this device under once connected. */
     val adbSerial: String get() = "127.0.0.1:$port"
@@ -52,7 +61,7 @@ class RemoteDeviceStore(
     /**
      * Stores the device [id] answered with [hello]. A known [id] is renamed. A known [hardwareSerial] (the phone was
      * linked again and has a new id) takes the new id, name and kind, and keeps its port, so its adb serial and
-     * options stay; linking turns remote access back on. A
+     * options stay; linking turns remote access back on and clears its park. A
      * placeholder serial keeps the real one already stored. Otherwise a new record gets the lowest free port in [REMOTE_PORTS].
      */
     fun add(id: PeerId, hello: RemoteControl.Hello, hardwareSerial: String): RemoteDeviceRecord = synchronized(lock) {
@@ -60,7 +69,7 @@ class RemoteDeviceStore(
         val known = list.firstOrNull { it.id == id } ?: list.firstOrNull { it.hardwareSerial == hardwareSerial }
         // A placeholder ([codeSerial]) never replaces a serial adb already reported for this device.
         val serial = if (known != null && hardwareSerial == codeSerial(id)) known.hardwareSerial else hardwareSerial
-        val record = known?.copy(id = id, name = hello.name, hardwareSerial = serial, kind = hello.kind, edition = hello.edition, enabled = true)
+        val record = known?.copy(id = id, name = hello.name, hardwareSerial = serial, kind = hello.kind, edition = hello.edition, enabled = true, parked = null)
             ?: RemoteDeviceRecord(id, hello.name, hardwareSerial, hello.kind, hello.edition, freePort(list), linkedAt = clock())
         save(if (known == null) list + record else list.map { if (it === known) record else it })
         record
@@ -81,6 +90,11 @@ class RemoteDeviceStore(
     fun remove(id: PeerId) = synchronized(lock) { save(_devices.value.filterNot { it.id == id }) }
 
     fun setEnabled(id: PeerId, on: Boolean) = update(id) { it.copy(enabled = on) }
+
+    fun setParked(id: PeerId, parked: Parked?) = update(id) { it.copy(parked = parked) }
+
+    /** Turns remote access on and clears the park in one save. */
+    fun connectAgain(id: PeerId) = update(id) { it.copy(enabled = true, parked = null) }
 
     fun touch(id: PeerId, at: Long) = update(id) { it.copy(lastSeen = at) }
 

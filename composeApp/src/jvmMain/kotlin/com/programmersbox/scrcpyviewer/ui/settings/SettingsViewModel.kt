@@ -54,6 +54,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.CancellationException
+import com.programmersbox.scrcpyviewer.capture.ApkSaveState
+import com.programmersbox.scrcpyviewer.capture.CompanionApkSaver
+import com.programmersbox.scrcpyviewer.capture.CompanionEdition
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -92,7 +96,24 @@ data class SettingsUiState(
     val agent: AgentUiState = AgentUiState(),
     /** The downloaded tools Settings › Tools manages. */
     val tools: ToolsUiState = ToolsUiState(),
+    /** The companion APK download cards of Settings › Tools. */
+    val companion: CompanionUiState = CompanionUiState(),
 )
+
+/** Each companion edition's save, and whether this build includes its APK. */
+data class CompanionUiState(
+    val phone: ApkSaveState = ApkSaveState.Idle,
+    val wear: ApkSaveState = ApkSaveState.Idle,
+    val phoneAvailable: Boolean = true,
+    val wearAvailable: Boolean = true,
+) {
+    fun save(edition: CompanionEdition): ApkSaveState = if (edition == CompanionEdition.PhoneTablet) phone else wear
+
+    fun available(edition: CompanionEdition): Boolean = if (edition == CompanionEdition.PhoneTablet) phoneAvailable else wearAvailable
+
+    fun with(edition: CompanionEdition, state: ApkSaveState): CompanionUiState =
+        if (edition == CompanionEdition.PhoneTablet) copy(phone = state) else copy(wear = state)
+}
 
 /**
  * The Perfetto trace processor as Settings › Tools shows it. [scanned] is false until the first look at the disk is
@@ -200,6 +221,7 @@ class SettingsViewModel(
     private val telemetry: Telemetry,
     private val agent: AgentAccess,
     private val traceTool: TraceTool,
+    private val companionSaver: CompanionApkSaver,
     scope: CoroutineScope = defaultViewModelScope(),
 ) : ViewModel(scope) {
     private val agentTools = MutableStateFlow(AiTool.entries.map { AgentToolRow(it, AgentConfigStatus.NotAdded) })
@@ -222,6 +244,9 @@ class SettingsViewModel(
     private val aiRows = MutableStateFlow<List<AiSkillRow>>(emptyList())
     private val aiResult = MutableStateFlow<List<Pair<String, String?>>?>(null)
     private val installId = MutableStateFlow("")
+    private val companionSaves = MutableStateFlow(
+        CompanionUiState(phoneAvailable = companionSaver.available(CompanionEdition.PhoneTablet), wearAvailable = companionSaver.available(CompanionEdition.Wear)),
+    )
 
     val state: StateFlow<SettingsUiState> = combine(
         appSettings.settings, presets.presets, presets.defaultPresetId, bundledVersion, customVersion,
@@ -235,6 +260,7 @@ class SettingsViewModel(
         .combine(installId) { s, id -> s.copy(installId = id) }
         .combine(agentState) { s, a -> s.copy(agent = a) }
         .combine(combine(traceTool.state, traceTool.scanned) { t, scanned -> ToolsUiState(t, scanned, traceTool.build) }) { s, t -> s.copy(tools = t) }
+        .combine(companionSaves) { s, c -> s.copy(companion = c) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, SettingsUiState(telemetryEnabled = telemetry.enabled))
 
     init {
@@ -272,6 +298,22 @@ class SettingsViewModel(
     }
 
     fun cancelTraceTool() = traceTool.cancel()
+
+    /** Settings › Tools: copies the bundled companion APK to Downloads; a second tap while saving does nothing. */
+    fun saveCompanion(edition: CompanionEdition) {
+        if (companionSaves.value.save(edition) == ApkSaveState.Saving) return
+        companionSaves.update { it.with(edition, ApkSaveState.Saving) }
+        viewModelScope.launch {
+            val result = try {
+                ApkSaveState.Saved(companionSaver.save(edition))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ApkSaveState.Failed(e.message?.takeIf { it.isNotBlank() } ?: "Couldn't save the file")
+            }
+            companionSaves.update { it.with(edition, result) }
+        }
+    }
 
     fun removeTraceTool() {
         viewModelScope.launch { traceTool.remove() }

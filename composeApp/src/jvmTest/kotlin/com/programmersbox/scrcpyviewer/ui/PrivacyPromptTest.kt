@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui
 
+import com.programmersbox.scrcpyviewer.capture.noCompanionSaver
 import com.programmersbox.scrcpyviewer.ui.bugreport.FakeTraceTool
 
 import com.programmersbox.scrcpyviewer.agent.AgentAccess
@@ -68,7 +69,7 @@ class PrivacyPromptTest {
             override suspend fun version(path: Path): String? = null
             override fun restartTracker() = Unit
         },
-        AiSkillInstaller(dir.resolve("home"), dir.resolve("inbox"), dir.resolve("actions.json")), telemetry, AgentAccess.None, FakeTraceTool(), scope,
+        AiSkillInstaller(dir.resolve("home"), dir.resolve("inbox"), dir.resolve("actions.json")), telemetry, AgentAccess.None, FakeTraceTool(), noCompanionSaver(), scope,
     )
 
     private fun choices(s: Settings = Settings(), onUsage: (Boolean) -> Unit = {}, onCrash: (Boolean) -> Unit = {}) =
@@ -203,7 +204,7 @@ class PrivacyPromptTest {
         appSettings.update { it.copy(onboardingSeen = true, actionsIntroSeen = false, privacyPromptSeen = false) }
         val navigator = TopLevelNavigator()
         // Built here, not with koinViewModel(): the test graph has no analytics key, this one does.
-        val settingsVm = SettingsViewModel(appSettings, koin.get(), koin.get(), koin.get(), KeyedTelemetry, AgentAccess.None, FakeTraceTool(), scope)
+        val settingsVm = SettingsViewModel(appSettings, koin.get(), koin.get(), koin.get(), KeyedTelemetry, AgentAccess.None, FakeTraceTool(), noCompanionSaver(), scope)
         lateinit var driver: SceneDriver
         onEdt {
             driver = SceneDriver(ImageComposeScene(1280, 800, Density(1f)) {

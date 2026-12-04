@@ -234,6 +234,9 @@ internal fun DevicesScreen(
         remoteLinks = viewModel.remoteLinks.collectAsStateWithLifecycle().value,
         onSetUpRemote = viewModel::setUpRemote,
         onTurnOffRemote = viewModel::turnOffRemote,
+        onDisconnectRemote = viewModel::disconnectRemote,
+        onConnectRemote = viewModel::connectRemote,
+        onForgetRemote = viewModel::forgetRemote,
         linkPreset = viewModel::linkPreset,
         companion = viewModel.companionCard.collectAsStateWithLifecycle().value,
         companionActions = CompanionActions(
@@ -343,6 +346,10 @@ internal fun DevicesContent(
     remoteLinks: Map<String, Boolean> = emptyMap(),
     onSetUpRemote: (String) -> Unit = {},
     onTurnOffRemote: (LinkedDevice) -> Unit = {},
+    /** Remote access by hardware serial: the row menu's Disconnect, and the Not connected section's Connect and ✕. */
+    onDisconnectRemote: (String) -> Unit = {},
+    onConnectRemote: (String) -> Unit = {},
+    onForgetRemote: (String) -> Unit = {},
     /** A link's preset label, by serial: menus name a remote link's (its options are its own). */
     linkPreset: (String) -> String? = { null },
     /** The selected device's companion card; null shows none. */
@@ -352,6 +359,7 @@ internal fun DevicesContent(
     val rowActions = RowActions(
         onOpen = onOpen, onConnectWifi = onConnectWifi, onDisconnect = onDisconnect, canMirror = canMirror,
         remoteLinks = remoteLinks, onSetUpRemote = onSetUpRemote, onTurnOffRemote = onTurnOffRemote, linkPreset = linkPreset,
+        onDisconnectRemote = onDisconnectRemote, onConnectRemote = onConnectRemote, onForgetRemote = onForgetRemote,
     )
     // The detail pane's view switch has a motion of its own; an emulator's title change follows this one.
     val titleMotion = motion
@@ -481,6 +489,12 @@ internal class RowActions(
     val onSetUpRemote: (String) -> Unit = {},
     val onTurnOffRemote: (LinkedDevice) -> Unit = {},
     val linkPreset: (String) -> String? = { null },
+    /** Stops dialing a remote phone until Connect, by hardware serial (the row menu's Disconnect). */
+    val onDisconnectRemote: (String) -> Unit = {},
+    /** Dials a phone in the Not connected section once, by hardware serial. */
+    val onConnectRemote: (String) -> Unit = {},
+    /** Forgets a phone in the Not connected section, by hardware serial. */
+    val onForgetRemote: (String) -> Unit = {},
 )
 
 @Composable
@@ -504,7 +518,14 @@ private fun DeviceColumn(
     val live = state.adbConnected && !state.restartingAdb
     // Emulators still booting are left out until they are ready; they then arrive like any new device.
     val hidden = emulators?.hiddenSerials.orEmpty()
-    val devices = remember(state.devices, hidden) { connectedRows(state.devices, hidden) }
+    val rows = remember(state.devices, hidden) { connectedRows(state.devices, hidden) }
+    // Phones whose only link is a parked or turned-off remote one leave the list for the Not connected section; their
+    // rows slide out and collapse like any departing row, and slide back in when they connect again.
+    val (devices, waiting) = remember(rows) {
+        val (_, section) = notConnected(linkDevices(rows))
+        val moved = section.flatMapTo(HashSet()) { it.serials }
+        (if (moved.isEmpty()) rows else rows.filter { it.serial !in moved }) to section
+    }
     val list = rememberDeviceEntries(devices, live)
     val entries = list.entries
     val highlight = rememberRowHighlight()
@@ -541,7 +562,9 @@ private fun DeviceColumn(
                     Text("Starting adb…", style = MaterialTheme.typography.bodyMedium)
                 }
                 entries.isEmpty() -> Text(
-                    "No devices. Connect a device with USB debugging on, or pair one over Wi-Fi.",
+                    // Phones parked in the Not connected section below: say where they went.
+                    if (waiting.isNotEmpty()) "No connected devices. Your linked devices are under Not connected."
+                    else "No devices. Connect a device with USB debugging on, or pair one over Wi-Fi.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(4.dp),
@@ -574,6 +597,12 @@ private fun DeviceColumn(
                         )
                     }
                 }
+            }
+            if (live) {
+                NotConnectedSection(
+                    waiting, onConnect = actions.onConnectRemote, onForget = actions.onForgetRemote,
+                    modifier = Modifier.padding(bottom = 6.dp), motion = motion,
+                )
             }
             if (emulators != null) {
                 EmulatorSection(
@@ -704,7 +733,8 @@ private fun ConnectWifiItem(device: Device, state: DevicesUiState, actions: RowA
 
 /**
  * Set up remote access on a phone on its cable that isn't linked; Turn on remote access on one where it was turned off
- * (on its cable); Turn off remote access where it is on.
+ * (on its cable); Disconnect (or "Disconnect remote" beside a Wi-Fi link) and Turn off remote access where it is on;
+ * Connect remote on a phone on its cable whose remote link is parked.
  */
 @Composable
 private fun RemoteItems(link: LinkedDevice, actions: RowActions, onDismiss: () -> Unit) {
@@ -722,6 +752,22 @@ private fun RemoteItems(link: LinkedDevice, actions: RowActions, onDismiss: () -
         }
         true -> {
             HorizontalDivider()
+            // Disconnect on a row with its remote link, while that link is not parked: it stays off until Connect.
+            if (link.remote?.remote?.let { it.parked == null } == true) {
+                DropdownMenuItem(
+                    text = { Text(if (link.wifi != null) "Disconnect remote" else "Disconnect") },
+                    onClick = { onDismiss(); actions.onDisconnectRemote(link.hardwareSerial) },
+                    leadingIcon = { Icon(Icons.Filled.LinkOff, contentDescription = null, Modifier.size(18.dp)) },
+                )
+            }
+            // Parked on a phone that stays in the list (it is on its cable): Connect brings the remote link back.
+            if (usb != null && link.remote?.remote?.parked != null) {
+                DropdownMenuItem(
+                    text = { Text("Connect remote") },
+                    onClick = { onDismiss(); actions.onConnectRemote(link.hardwareSerial) },
+                    leadingIcon = { Icon(Icons.Filled.Public, contentDescription = null, Modifier.size(18.dp)) },
+                )
+            }
             DropdownMenuItem(
                 text = { Text("Turn off remote access") },
                 onClick = { onDismiss(); actions.onTurnOffRemote(link) },
