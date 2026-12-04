@@ -228,6 +228,87 @@ class MirrorControllerTest {
     }
 
     @Test
+    fun `open without a window is background`() = runBlocking<Unit> {
+        controller.open("A", window = false)
+        assertTrue("A" in controller.open.value)
+        assertEquals(setOf("A"), controller.background.value)
+        assertTrue("no-audio-playback" in controller.open.value.getValue("A").values.entries)
+    }
+
+    @Test
+    fun `show window keeps the session`() = runBlocking<Unit> {
+        controller.open("A", window = false)
+        val session = controller.open.value.getValue("A")
+        controller.showWindow("A")
+        assertEquals(emptySet(), controller.background.value)
+        assertSame(session, controller.open.value.getValue("A"))
+    }
+
+    @Test
+    fun `open with a window while background shows it`() = runBlocking<Unit> {
+        controller.open("A", window = false)
+        val session = controller.open.value.getValue("A")
+        controller.open("A")
+        assertEquals(emptySet(), controller.background.value)
+        assertSame(session, controller.open.value.getValue("A"))
+        assertEquals(1, launchers.getValue("A").size) // no new session started
+    }
+
+    @Test
+    fun `a window session never has no-audio-playback added`() = runBlocking<Unit> {
+        controller.open("A")
+        assertEquals(emptySet(), controller.background.value)
+        assertTrue("no-audio-playback" !in controller.open.value.getValue("A").values.entries)
+    }
+
+    @Test
+    fun `close ends a background session`() = runBlocking<Unit> {
+        controller.open("A", window = false)
+        val session = controller.open.value.getValue("A")
+        controller.close("A")
+        assertTrue("A" !in controller.open.value)
+        assertEquals(emptySet(), controller.background.value)
+        withTimeout(5_000) { session.status.first { it == SessionStatus.Disconnected } }
+    }
+
+    @Test
+    fun `a background session that ends is closed`() = runBlocking<Unit> {
+        controller.open("A", window = false)
+        val session = controller.open.value.getValue("A")
+        withTimeout(5_000) { session.status.first { it == SessionStatus.Running } }
+        launchers.getValue("A").single().device.await().video!!.close() // the device side goes away
+        withTimeout(5_000) { controller.background.first { it.isEmpty() } }
+        withTimeout(5_000) { controller.open.first { "A" !in it } }
+    }
+
+    @Test
+    fun `a background session whose device leaves is closed`() = runBlocking<Unit> {
+        controller.open("A", window = false)
+        controller.open("B", window = false)
+        devices.value = listOf(device("B"))
+        withTimeout(5_000) { controller.background.first { it == setOf("B") } }
+        withTimeout(5_000) { controller.open.first { "A" !in it } }
+        assertTrue("B" in controller.open.value)
+    }
+
+    @Test
+    fun `close all stops background recordings`() = runBlocking<Unit> {
+        val file = Files.createTempFile("controller-bg", ".mp4")
+        options = OptionValues(mapOf("record" to file.toString()))
+        val event = scope.async { withTimeout(RECORDER_START_MILLIS + 10_000) { controller.recordingResults.first() } }
+        delay(50) // let the collector subscribe
+        controller.open("A", window = false)
+        val session = controller.open.value.getValue("A")
+        withTimeout(RECORDER_START_MILLIS) { session.status.first { it == SessionStatus.Running } }
+        assertTrue(session.hasUnfinishedRecording)
+        controller.closeAll()
+        assertEquals("A", event.await().serial)
+        assertEquals(emptySet(), controller.background.value)
+        assertTrue(controller.open.value.isEmpty())
+        Files.deleteIfExists(file)
+    }
+
+    @Test
     fun `a recording that ends after its window closed is still reported`() = runBlocking<Unit> {
         val file = Files.createTempFile("controller", ".mp4")
         options = OptionValues(mapOf("record" to file.toString()))

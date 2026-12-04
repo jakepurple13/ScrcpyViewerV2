@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** How a recording of [serial]'s session ended. */
 data class RecordingEvent(val serial: String, val result: RecordResult)
@@ -56,6 +57,9 @@ fun recordResultMessage(result: RecordResult): String = when (result) {
  *
  * Every session's [ScrcpySession.recordingResults] is relayed to [recordingResults] for as long as the session
  * lives, so a recording that ends after its window closed (or across a Reconnect) is still reported.
+ *
+ * A session opened with `window = false` runs in the [background]: no mirror window shows it, and phone audio never
+ * plays on the computer. It ends when it disconnects or its device goes away; [showWindow] gives it a window.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class MirrorController(
@@ -75,6 +79,10 @@ class MirrorController(
     private val lock = Any()
     private val _open = MutableStateFlow<Map<String, ScrcpySession>>(emptyMap())
     val open: StateFlow<Map<String, ScrcpySession>> = _open.asStateFlow()
+
+    private val _background = MutableStateFlow<Set<String>>(emptySet())
+    /** The serials in [open] whose session runs with no mirror window. */
+    val background: StateFlow<Set<String>> = _background.asStateFlow()
 
     private val clipboardJobs = HashMap<ScrcpySession, Job>()
     private val closing = ArrayList<Job>()
@@ -109,15 +117,25 @@ class MirrorController(
             .keys
     }.stateIn(scope, SharingStarted.Eagerly, emptySet())
 
-    /** Opens a session for [serial] with its current working options, or focuses its window if it is open. */
-    fun open(serial: String) {
+    /**
+     * Opens a session for [serial] with its current working options, or focuses its window if it is open. With
+     * [window] false the session runs in the [background]; an open session is left as it is. With [window] true a
+     * background session gets its window.
+     */
+    fun open(serial: String, window: Boolean = true) {
         synchronized(lock) {
             if (serial in _open.value) {
-                _focusRequests.tryEmit(serial)
+                if (!window) return
+                if (serial in _background.value) _background.update { it - serial } else _focusRequests.tryEmit(serial)
                 return
             }
-            start(serial)
+            start(serial, background = !window)
         }
+    }
+
+    /** Gives [serial]'s background session a mirror window, keeping the session. Does nothing when it has one. */
+    fun showWindow(serial: String) {
+        synchronized(lock) { _background.update { it - serial } }
     }
 
     /** Asks [serial]'s mirror window to come to the front. Does nothing (opens nothing) when it is not open. */
@@ -140,17 +158,21 @@ class MirrorController(
         val session = synchronized(lock) {
             val s = _open.value[serial] ?: return
             _open.update { it - serial }
+            _background.update { it - serial }
             s
         }
         shutDown(session)
     }
 
-    /** Replaces a disconnected session with a new one, keeping the window. No-op unless [serial] is reconnectable. */
+    /**
+     * Replaces a disconnected session with a new one, keeping the window (or keeping it in the background). No-op
+     * unless [serial] is reconnectable.
+     */
     fun reconnect(serial: String) {
         val old = synchronized(lock) {
             if (serial !in reconnectable.value) return
             val old = _open.value[serial] ?: return
-            start(serial)
+            start(serial, background = serial in _background.value)
             old
         }
         shutDown(old)
@@ -161,6 +183,7 @@ class MirrorController(
         val sessions = synchronized(lock) {
             val all = _open.value.values.toList()
             _open.value = emptyMap()
+            _background.value = emptySet()
             all
         }
         sessions.forEach(::shutDown)
@@ -168,12 +191,17 @@ class MirrorController(
         pending.joinAll()
     }
 
-    /** Caller holds [lock]. */
-    private fun start(serial: String) {
+    /** Caller holds [lock]. A [background] session never plays phone audio on the computer. */
+    private fun start(serial: String, background: Boolean) {
         val startedNanos = System.nanoTime()
-        val values = optionsFor(serial)
+        val values = optionsFor(serial).let {
+            if (background) OptionValues(it.entries + ("no-audio-playback" to null)) else it
+        }
         val session = newSession(serial, values)
+        // In the background before it is open: Main.kt never sees it open without it, so never composes a window.
+        if (background) _background.update { it + serial }
         _open.update { it + (serial to session) }
+        if (background) endInBackground(serial, session)
         val connection = connectionOf(serial, isTcp = devices.value.firstOrNull { it.serial == serial }?.isTcp == true)
         telemetry.track(
             TelemetryEvent.MirrorStarted(
@@ -205,6 +233,32 @@ class MirrorController(
                     if (msg is DeviceMessage.Clipboard && !clipboardMuted(serial)) runCatching { setClipboard(msg.text) }
                 }
             }
+        }
+    }
+
+    /**
+     * Closes [session] when it disconnects or [serial]'s device goes away, unless by then it has a window (which
+     * shows the Disconnected scrim and Reconnect) or was replaced.
+     */
+    private fun endInBackground(serial: String, session: ScrcpySession) {
+        // Present at start, or seen later: its leaving the list is the device going away.
+        val seen = AtomicBoolean(devices.value.any { it.serial == serial })
+        scope.launch {
+            merge(
+                session.status.filter { it == SessionStatus.Disconnected || it == SessionStatus.Failed }.map { },
+                devices.map { list -> list.any { it.serial == serial } }
+                    .filter { present -> if (present) { seen.set(true); false } else seen.get() }
+                    .map { },
+            ).first()
+            val ended = synchronized(lock) {
+                (serial in _background.value && _open.value[serial] === session).also {
+                    if (it) {
+                        _open.update { m -> m - serial }
+                        _background.update { b -> b - serial }
+                    }
+                }
+            }
+            if (ended) shutDown(session)
         }
     }
 
