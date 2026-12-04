@@ -55,6 +55,15 @@ class ToolWaitTest {
             throw AssertionError("$what; card is ${card(wait, tool)}", e)
         }
 
+    /**
+     * Waits until the fake's download call has started the download ([FakeTraceTool.download] counts it, then moves
+     * the state to Downloading). The pending card shows Downloading before that, so a test that writes the state
+     * after only the card would race the fake's own write on a slow runner, and lose its value to it.
+     */
+    private suspend fun awaitToolDownloading(tool: FakeTraceTool, downloads: Int = 1) {
+        withTimeout(10_000) { while (tool.downloads < downloads || tool.state.value !is ToolState.Downloading) delay(5) }
+    }
+
     @Test
     fun checksUntilScannedThenAsks() = runBlocking<Unit> {
         val tool = FakeTraceTool(scanned = false)
@@ -73,7 +82,7 @@ class ToolWaitTest {
         awaitCard(wait, tool, "ask") { it is ToolCardView.Ask }
         wait.download()
         awaitCard(wait, tool, "downloading") { it is ToolCardView.Downloading }
-        withTimeout(5_000) { while (tool.downloads < 1) delay(5) }
+        awaitToolDownloading(tool)
         assertEquals(1, tool.downloads)
         tool.state.value = ToolState.Downloading(build.bytes / 2, build.bytes, 4_000_000)
         val dl = assertIs<ToolCardView.Downloading>(
@@ -94,6 +103,7 @@ class ToolWaitTest {
         val first = ToolWait(tool, scope)
         first.download()
         awaitCard(first, tool, "downloading here") { it is ToolCardView.Downloading && !it.joined }
+        awaitToolDownloading(tool)
         tool.state.value = ToolState.Downloading(1_000_000, build.bytes, 2_000_000)
         // A view opened while the download runs follows it, started elsewhere.
         val second = ToolWait(tool, scope)
@@ -113,6 +123,7 @@ class ToolWaitTest {
         val notice = async(start = CoroutineStart.UNDISPATCHED) { withTimeout(10_000) { wait.notices.first() } }
         wait.download()
         awaitCard(wait, tool, "downloading") { it is ToolCardView.Downloading }
+        awaitToolDownloading(tool)
         wait.cancel()
         assertEquals(1, tool.cancels)
         assertEquals(DownloadCanceledText, notice.await())
@@ -124,6 +135,7 @@ class ToolWaitTest {
         val tool = FakeTraceTool().apply { cancelDone = CompletableDeferred() }
         val wait = ToolWait(tool, scope)
         wait.download()
+        awaitToolDownloading(tool)
         tool.state.value = ToolState.Downloading(5_000_000, build.bytes, 1_000_000)
         awaitCard(wait, tool, "downloading") { (it as? ToolCardView.Downloading)?.bytes == 5_000_000L }
         wait.cancel()
@@ -147,6 +159,7 @@ class ToolWaitTest {
         val tool = FakeTraceTool().apply { cancelDone = CompletableDeferred() }
         val wait = ToolWait(tool, scope)
         wait.download()
+        awaitToolDownloading(tool)
         tool.state.value = ToolState.Downloading(5_000_000, build.bytes, 1_000_000)
         awaitCard(wait, tool, "downloading") { (it as? ToolCardView.Downloading)?.bytes == 5_000_000L }
         val seen = Collections.synchronizedList(mutableListOf<ToolCardView>())
@@ -166,7 +179,9 @@ class ToolWaitTest {
         delay(100)
         watcher.cancel()
         assertIs<ToolCardView.Ask>(card(wait, tool))
-        val after = seen.drop(1)
+        // From the first ask on: the watcher subscribes on another thread, so how many download cards it saw first varies.
+        val after = seen.dropWhile { it !is ToolCardView.Ask }
+        assertTrue(after.isNotEmpty(), "the ask after Cancel: $seen")
         assertTrue(after.none { it is ToolCardView.Downloading }, "never the download after Cancel: $after")
         // Asking again downloads afresh, started here.
         wait.download()
@@ -180,6 +195,7 @@ class ToolWaitTest {
         val wait = ToolWait(tool, scope)
         wait.download()
         awaitCard(wait, tool, "downloading") { it is ToolCardView.Downloading }
+        awaitToolDownloading(tool)
         tool.state.value = ToolState.Failed(ToolFailure.Offline)
         awaitCard(wait, tool, "offline") { it is ToolCardView.DownloadFailed }
         // Try again; the tool hasn't started the download yet (still Failed).
@@ -189,7 +205,7 @@ class ToolWaitTest {
         assertEquals(ToolCardView.Downloading(0, build.bytes, 0, joined = false), pending)
         assertIs<ToolState.Failed>(tool.state.value)
         tool.downloadGate!!.complete(Unit)
-        withTimeout(5_000) { while (tool.downloads < 2) delay(5) }
+        awaitToolDownloading(tool, downloads = 2)
         tool.state.value = ToolState.Failed(ToolFailure.Offline)
         awaitCard(wait, tool, "offline again") { it is ToolCardView.DownloadFailed }
     }
@@ -200,6 +216,7 @@ class ToolWaitTest {
         val wait = ToolWait(tool, scope)
         wait.download()
         awaitCard(wait, tool, "downloading") { it is ToolCardView.Downloading }
+        awaitToolDownloading(tool)
         tool.state.value = ToolState.Failed(ToolFailure.Offline)
         awaitCard(wait, tool, "offline") { it == ToolCardView.DownloadFailed(ToolFailure.Offline, build.bytes) }
         wait.back()
@@ -236,6 +253,7 @@ class ToolWaitTest {
         val tool = FakeTraceTool().apply { cancelDone = CompletableDeferred() }
         val wait = ToolWait(tool, scope)
         wait.download()
+        awaitToolDownloading(tool)
         tool.state.value = ToolState.Downloading(5_000_000, build.bytes, 1_000_000)
         awaitCard(wait, tool, "downloading") { (it as? ToolCardView.Downloading)?.bytes == 5_000_000L }
         wait.cancel()

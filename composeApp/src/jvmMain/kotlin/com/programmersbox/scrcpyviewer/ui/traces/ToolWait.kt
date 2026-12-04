@@ -38,7 +38,8 @@ internal class ToolWait(private val tool: TraceTool, private val scope: Coroutin
     /** One-off messages for this view's toast ("Download canceled…"). */
     val notices: SharedFlow<String> = _notices.asSharedFlow()
 
-    private var call: Job? = null
+    /** Read by the call's own cleanup on another thread. */
+    @Volatile private var call: Job? = null
 
     init {
         // A cancel is done once the tool has left the download: a later one (another view's) is followed again.
@@ -70,7 +71,11 @@ internal class ToolWait(private val tool: TraceTool, private val scope: Coroutin
 
     /** Cancel: stops the download (every view's), asks again, and tells this view nothing was saved. */
     fun cancel() {
-        call?.cancel()
+        // Detach first: the canceled call's cleanup runs on another thread and would otherwise publish its own
+        // "not pending" flags (still the download's card) ahead of the ask below.
+        val canceled = call
+        call = null
+        canceled?.cancel()
         tool.cancel()
         _flags.value = Flags(asked = false, startedHere = false, canceling = tool.state.value.isRunning)
         _notices.tryEmit(DownloadCanceledText)
