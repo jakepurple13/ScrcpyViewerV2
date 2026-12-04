@@ -62,6 +62,8 @@ class AgentsScreenTest {
     )
 
     private var state by mutableStateOf(BoardState())
+    private var width by mutableStateOf(0)
+    private var reduceMotion = false
     private lateinit var panes: ListDetailPanes
     private lateinit var selection: AgentsSelection
     private val calls = mutableListOf<String>()
@@ -84,14 +86,15 @@ class AgentsScreenTest {
 
     private fun scene(screenWidth: Int, windowWidth: Int, start: BoardState, block: SceneDriver.() -> Unit) = onEdt {
         state = start
+        width = screenWidth
         calls.clear()
         passedOn.clear()
         val driver = SceneDriver(ImageComposeScene(windowWidth, 800, Density(1f)) {
             ScrcpyViewerTheme(ThemeMode.Light) {
-                CompositionLocalProvider(LocalReduceMotion provides false) {
+                CompositionLocalProvider(LocalReduceMotion provides reduceMotion) {
                     Surface {
                         Box(
-                            Modifier.width(screenWidth.dp).fillMaxHeight().onKeyEvent {
+                            Modifier.width(width.dp).fillMaxHeight().onKeyEvent {
                                 if (it.type == KeyEventType.KeyDown) passedOn += it.key
                                 false
                             },
@@ -146,6 +149,16 @@ class AgentsScreenTest {
             scene.sendKeyEvent(KeyEvent(key = key, type = type))
             frame()
         }
+    }
+
+    /** The height of the detail's preview-and-facts block. */
+    private fun SceneDriver.besideHeight(): Float =
+        nodes().single { it.config.getOrNull(SemanticsProperties.TestTag) == PREVIEW_BESIDE_TAG }.boundsInRoot.height
+
+    /** Heights over the next [count] frames. */
+    private fun SceneDriver.besideHeights(count: Int): List<Float> = (1..count).map {
+        frame()
+        besideHeight()
     }
 
     private fun SceneDriver.chipFades(): List<Float> = nodes().mapNotNull { it.config.getOrNull(AgentChipFade) }
@@ -205,6 +218,63 @@ class AgentsScreenTest {
         assertTrue("Pixel 8" in texts() && "Take back" in texts(), "its detail stays: ${texts()}")
         assertTrue(described("Back to list").isEmpty(), "still two panes")
         assertEquals(listOf(Key.Escape), passedOn, "Esc is not swallowed")
+    }
+
+    @Test
+    fun theDetailsHeightGlidesWhenThePreviewMovesAboveTheFactsAndBack() = scene(700, 700, BoardState(listOf(background))) {
+        click("Galaxy A15")
+        val beside = besideHeight()
+        // A narrow pane: the preview moves above the facts.
+        width = 360
+        val growing = besideHeights(6)
+        frames(120)
+        val stacked = besideHeight()
+        assertTrue(stacked > beside, "stacked $stacked is taller than beside $beside")
+        assertEquals(beside, growing.first(), "the flip's frame keeps the old height: $growing")
+        assertTrue(growing.all { it in beside..stacked }, "never past either end yet: $growing")
+        assertTrue(growing.last() > beside && growing.last() < (beside + stacked) / 2, "on its way: $growing")
+        // Wide again: back beside the facts.
+        width = 700
+        val shrinking = besideHeights(6)
+        frames(120)
+        assertEquals(beside, besideHeight(), "settled beside again")
+        assertEquals(stacked, shrinking.first(), "the flip's frame keeps the stacked height: $shrinking")
+        assertTrue(shrinking.last() < stacked && shrinking.last() > (beside + stacked) / 2, "on its way: $shrinking")
+    }
+
+    @Test
+    fun theDetailsHeightGlidesWhenItsButtonsFoldIntoOneLine() = scene(360, 360, BoardState(listOf(background))) {
+        click("Galaxy A15")
+        val twoLines = besideHeight()
+        // A window: Show window and End session fold away, leaving Take back on one line.
+        state = BoardState(listOf(background.copy(mode = RunMode.Window)))
+        val heights = besideHeights(40)
+        frames(120)
+        val oneLine = besideHeight()
+        assertTrue(oneLine < twoLines, "one line $oneLine is shorter than two $twoLines")
+        assertTrue(heights.any { it < twoLines && it > oneLine }, "glides between: $heights")
+        // Springs overshoot a little; a snap would jump a whole line in one frame.
+        val steps = (listOf(twoLines) + heights).zipWithNext { a, b -> kotlin.math.abs(b - a) }
+        assertTrue(steps.max() < (twoLines - oneLine) / 4, "no jump: $heights")
+    }
+
+    @Test
+    fun underReduceMotionTheDetailsHeightSnaps() {
+        reduceMotion = true
+        try {
+            scene(700, 700, BoardState(listOf(background))) {
+                click("Galaxy A15")
+                val beside = besideHeight()
+                width = 360
+                frame()
+                val first = besideHeight()
+                frames(120)
+                assertTrue(first > beside, "changed at once")
+                assertEquals(besideHeight(), first, "already at the stacked height")
+            }
+        } finally {
+            reduceMotion = false
+        }
     }
 
     @Test

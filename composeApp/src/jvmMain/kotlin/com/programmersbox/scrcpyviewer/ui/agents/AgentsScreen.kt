@@ -61,6 +61,7 @@ import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.text
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -89,6 +90,8 @@ import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.common.RowHighlight
 import com.programmersbox.scrcpyviewer.ui.common.RowOrigin
 import com.programmersbox.scrcpyviewer.ui.common.expandFadeIn
+import com.programmersbox.scrcpyviewer.ui.common.glideHeightOnFlip
+import com.programmersbox.scrcpyviewer.ui.common.glideHeightOnReflow
 import com.programmersbox.scrcpyviewer.ui.common.glideOnFlip
 import com.programmersbox.scrcpyviewer.ui.common.highlightContainer
 import com.programmersbox.scrcpyviewer.ui.common.highlightPart
@@ -654,7 +657,8 @@ internal fun formatElapsed(millis: Long): String {
 
 /**
  * The preview beside the facts, or above them when the pane is too narrow for both. When it switches between the two
- * each part glides to its new place; a drag that keeps the shape moves them at once.
+ * each part glides to its new place and the block's height glides with them; a drag that keeps the shape moves them
+ * at once. The facts' height glides when they rewrap at the same width.
  */
 @Composable
 private fun PreviewBeside(preview: @Composable () -> Unit, facts: @Composable () -> Unit) {
@@ -664,12 +668,18 @@ private fun PreviewBeside(preview: @Composable () -> Unit, facts: @Composable ()
         Layout(
             content = {
                 Box(Modifier.glideOnFlip(this@LookaheadScope, flips, enabled = glide)) { preview() }
-                Box(Modifier.glideOnFlip(this@LookaheadScope, flips, enabled = glide)) { facts() }
+                // Buttons folding in or out can rewrap the facts: their height glides too.
+                Box(Modifier.glideOnFlip(this@LookaheadScope, flips, enabled = glide).glideHeightOnReflow(enabled = glide)) { facts() }
             },
+            // The block's own height glides with the flip, so what is below moves with its parts.
+            modifier = Modifier.testTag(PREVIEW_BESIDE_TAG).glideHeightOnFlip(flips, enabled = glide),
             measurePolicy = remember(flips) { BesidePolicy(flips) },
         )
     }
 }
+
+/** The preview-and-facts block's test tag. */
+internal const val PREVIEW_BESIDE_TAG = "agentPreviewBeside"
 
 private val BesideGap = 18.dp
 private val FactsMinWidth = 200.dp
