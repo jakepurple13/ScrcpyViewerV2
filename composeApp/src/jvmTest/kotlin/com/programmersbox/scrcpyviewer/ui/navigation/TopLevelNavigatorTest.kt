@@ -9,6 +9,7 @@ class TopLevelNavigatorTest {
     private val D = TopLevelRoute.Devices
     private val P = TopLevelRoute.Presets
     private val A = TopLevelRoute.Actions
+    private val G = TopLevelRoute.Agents
     private val R = TopLevelRoute.Reports
     private val S = TopLevelRoute.Settings
 
@@ -16,7 +17,7 @@ class TopLevelNavigatorTest {
     fun `starts on Devices with every destination kept below it`() {
         val nav = TopLevelNavigator()
         assertEquals(D, nav.current)
-        assertEquals(listOf(P, A, R, S, D), nav.backStack.toList())
+        assertEquals(listOf(P, A, G, R, S, D), nav.backStack.toList())
     }
 
     @Test
@@ -24,13 +25,13 @@ class TopLevelNavigatorTest {
         val nav = TopLevelNavigator()
         nav.select(P)
         assertEquals(P, nav.current)
-        assertEquals(listOf(A, R, S, D, P), nav.backStack.toList())
+        assertEquals(listOf(A, G, R, S, D, P), nav.backStack.toList())
         nav.select(S)
-        assertEquals(listOf(A, R, D, P, S), nav.backStack.toList())
+        assertEquals(listOf(A, G, R, D, P, S), nav.backStack.toList())
         nav.select(D)
-        assertEquals(listOf(A, R, P, S, D), nav.backStack.toList())
+        assertEquals(listOf(A, G, R, P, S, D), nav.backStack.toList())
         nav.select(R)
-        assertEquals(listOf(A, P, S, D, R), nav.backStack.toList())
+        assertEquals(listOf(A, G, P, S, D, R), nav.backStack.toList())
     }
 
     @Test
@@ -47,7 +48,7 @@ class TopLevelNavigatorTest {
         val nav = TopLevelNavigator()
         listOf(S, P, R, P, D, S, D, R, P).forEach(nav::select)
         assertEquals(TopLevelRoute.all.toSet(), nav.backStack.toSet())
-        assertEquals(5, nav.backStack.size)
+        assertEquals(6, nav.backStack.size)
     }
 
     @Test
@@ -59,7 +60,7 @@ class TopLevelNavigatorTest {
     }
 
     @Test
-    fun `rail order lists every route once, Reports between Actions and Settings`() {
-        assertEquals(listOf(D, P, A, R, S), TopLevelRoute.all)
+    fun `rail order lists every route once, Agents after Actions, Reports before Settings`() {
+        assertEquals(listOf(D, P, A, G, R, S), TopLevelRoute.all)
     }
 }

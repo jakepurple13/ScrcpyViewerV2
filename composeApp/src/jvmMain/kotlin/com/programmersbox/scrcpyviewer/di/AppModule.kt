@@ -485,7 +485,7 @@ class AgentModule {
         mirrors,
         deviceName = { serial -> deviceName(tracker, serial) },
         notifier = notifier,
-        onShowAgents = { mainWindow.show() },
+        onShowAgents = { serial -> mainWindow.showAgents(serial) },
         scope = scope,
     )
 

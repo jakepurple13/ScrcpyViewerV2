@@ -440,6 +440,55 @@ class NarrowWidthsTest {
         }
     }
 
+    // Agents.
+
+    private val agentsBoard = com.programmersbox.scrcpyviewer.agent.BoardState(
+        controlling = listOf(
+            com.programmersbox.scrcpyviewer.agent.ControlRow(
+                "R5CX12GDWPZ", "Galaxy A15", "claude-code", "Claude Code",
+                com.programmersbox.scrcpyviewer.agent.RunMode.Background, "tapped “Search”", recordingSince = MATRIX_TIME,
+            ),
+            com.programmersbox.scrcpyviewer.agent.ControlRow(
+                "39121FDJH004AB", "Pixel 8 Pro", "codex", "Codex",
+                com.programmersbox.scrcpyviewer.agent.RunMode.Window, "read logcat", recordingSince = null,
+            ),
+        ),
+        connected = listOf(
+            com.programmersbox.scrcpyviewer.agent.AgentSession("s1", "claude-code", java.time.Instant.ofEpochMilli(MATRIX_TIME), null),
+            com.programmersbox.scrcpyviewer.agent.AgentSession("s2", "codex", java.time.Instant.ofEpochMilli(MATRIX_TIME - 840_000), null),
+        ),
+    )
+
+    @Test
+    fun `Agents - Take back at every window width`() {
+        for (window in windows) onEdt {
+            val content = window - RAIL
+            val d = SceneDriver(ImageComposeScene(window, 800, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true) {
+                        Surface {
+                            Box(Modifier.width(content.dp).fillMaxHeight()) {
+                                com.programmersbox.scrcpyviewer.ui.agents.AgentsScreen(
+                                    agentsBoard, frames = { null },
+                                    actions = com.programmersbox.scrcpyviewer.ui.agents.AgentsActions({}, { _, _ -> }, {}),
+                                    panes = rememberListDetailPanes(),
+                                    now = { MATRIX_TIME + 42_000 },
+                                )
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                if (window < 840) d.clickText("Galaxy A15", content)
+                check(d, "Take back", content, "Agents at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
     // Settings: the sidebar is always there, so Appearance's Theme control shows beside it at every width.
 
     @Test
