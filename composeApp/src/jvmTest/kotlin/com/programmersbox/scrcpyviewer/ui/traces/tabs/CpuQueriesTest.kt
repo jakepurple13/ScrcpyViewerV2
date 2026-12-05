@@ -47,6 +47,7 @@ internal class CpuDb(
     freqs: List<FakeFreq>? = null,
     bounds: LongRange = 0L..1_000 * MS,
     clusters: Map<Int, Long>? = null,
+    cpuInfo: Boolean = false,
 ) : TraceQueries {
     private val db: Connection = DriverManager.getConnection("jdbc:sqlite::memory:")
     override val version = "v59.1"
@@ -82,8 +83,9 @@ internal class CpuDb(
             for (cpu in freqs.map { it.cpu }.distinct()) exec("INSERT INTO counter VALUES (0, 4294967295.0, ${200 + cpu})")
         }
         if (clusters != null) {
-            exec("CREATE TABLE cpu (id INT, cpu INT, cluster_id INT)")
-            for ((cpu, cluster) in clusters) exec("INSERT INTO cpu VALUES ($cpu, $cpu, $cluster)")
+            exec("CREATE TABLE cpu (id INT, cpu INT, cluster_id INT, processor TEXT)")
+            val processor = if (cpuInfo) "'AArch64'" else "NULL"
+            for ((cpu, cluster) in clusters) exec("INSERT INTO cpu VALUES ($cpu, $cpu, $cluster, $processor)")
         }
     }
 
@@ -118,7 +120,8 @@ class CpuQueriesTest {
         states: List<FakeState>? = null,
         freqs: List<FakeFreq>? = null,
         clusters: Map<Int, Long>? = null,
-    ) = CpuDb(sched, processes, threads, states, freqs, clusters = clusters).also { dbs += it }
+        cpuInfo: Boolean = false,
+    ) = CpuDb(sched, processes, threads, states, freqs, clusters = clusters, cpuInfo = cpuInfo).also { dbs += it }
 
     @AfterTest
     fun close() = dbs.forEach { it.close() }
@@ -267,6 +270,18 @@ class CpuQueriesTest {
         )
         val f = assertNotNull(cpuFacts(db(sched = null, freqs = freqs, clusters = mapOf(0 to 0L, 1 to 0L))::query))
         assertEquals(listOf("CPU 0", "CPU 1"), f.freqResidency.map { it.label })
+    }
+
+    /** A trace with CPU info whose CPUs all share one cluster id is one cluster, whatever frequencies each was seen at. */
+    @Test
+    fun oneRecordedClusterIsOneCluster() = runBlocking {
+        val freqs = listOf(
+            FakeFreq(0, 0, 500_000), FakeFreq(500 * MS, 0, 1_000_000),
+            FakeFreq(0, 1, 2_000_000),
+        )
+        val f = assertNotNull(cpuFacts(db(sched = null, freqs = freqs, clusters = mapOf(0 to 0L, 1 to 0L), cpuInfo = true)::query))
+        assertEquals(listOf("CPU 0–1"), f.freqResidency.map { it.label })
+        assertEquals(listOf(500_000L, 1_000_000L, 2_000_000L), f.freqResidency.single().freqs.map { it.khz })
     }
 
     @Test

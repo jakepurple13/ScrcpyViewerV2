@@ -13,12 +13,12 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
+private const val MS = 1_000_000L
+
 /**
  * The CPU queries on a real trace. Local only: skipped unless `-PtraceProcessor=PATH` and `-PtraceProcessorTrace=PATH`
  * (the Galaxy A15 trace: 8 CPUs, six little and two big, with sched, cpufreq and thread states) are given.
  */
-private const val MS = 1_000_000L
-
 class CpuRealTest {
     private val binary: Path? = System.getProperty("scrcpyviewer.traceProcessor")?.let(Path::of)?.takeIf(Files::exists)
     private val trace: Path? = System.getProperty("scrcpyviewer.traceProcessorTrace")?.let(Path::of)?.takeIf(Files::exists)
