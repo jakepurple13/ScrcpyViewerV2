@@ -894,9 +894,7 @@ private fun DeviceRow(
             } else {
                 titleBlock(title)
             }
-            if (hint != null) {
-                Text(hint, style = MaterialTheme.typography.labelSmall, color = dot, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
+            RowHint(hint, dot, motion)
         }
     }
     menuAt?.let { at ->

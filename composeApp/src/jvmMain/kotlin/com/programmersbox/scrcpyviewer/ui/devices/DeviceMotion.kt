@@ -2,6 +2,10 @@ package com.programmersbox.scrcpyviewer.ui.devices
 
 import com.programmersbox.scrcpyviewer.adb.RemoteInfo
 import androidx.compose.animation.AnimatedContent
+import com.programmersbox.scrcpyviewer.ui.common.collapseSpring
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
@@ -297,6 +301,40 @@ internal const val ADB_OFF_HINT = "Open the companion and tap Turn on remote deb
 
 /** The line under a connected row: the chip's fix for [primary] (the phone's leading link), else [deviceHint]. */
 internal fun rowHint(primary: Device, device: Device): String? = chipStatus(primary, switching = false).hint ?: deviceHint(device)
+
+/** How long the row hint's words fade in or out; its height follows the layout spring. */
+private const val ROW_HINT_FADE_MILLIS = 150
+
+/**
+ * The line under a device row that says what to do ([rowHint]). It grows in and folds away on the layout spring with
+ * a short fade, keeping its last words while it leaves, and changed words crossfade; without [motion] it snaps.
+ */
+@Composable
+internal fun RowHint(hint: String?, color: Color, motion: Boolean, modifier: Modifier = Modifier) {
+    var shown by remember { mutableStateOf(hint) }
+    if (hint != null) shown = hint
+    AnimatedVisibility(
+        visible = hint != null,
+        modifier = modifier,
+        enter = expandVertically(if (motion) layoutSpring() else snap(), expandFrom = Alignment.Top) +
+            fadeIn(if (motion) tween(ROW_HINT_FADE_MILLIS) else snap()),
+        exit = shrinkVertically(if (motion) collapseSpring() else snap(), shrinkTowards = Alignment.Top) +
+            fadeOut(if (motion) tween(ROW_HINT_FADE_MILLIS) else snap()),
+        label = "row hint",
+    ) {
+        AnimatedContent(
+            targetState = shown.orEmpty(),
+            transitionSpec = {
+                val fade = if (motion) tween<Float>(ROW_HINT_FADE_MILLIS) else snap()
+                fadeIn(fade) togetherWith fadeOut(fade) using
+                    SizeTransform(clip = false) { _, _ -> if (motion) layoutSpring() else snap() }
+            },
+            label = "row hint words",
+        ) { words ->
+            Text(words, style = MaterialTheme.typography.labelSmall, color = color, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
 
 /** "never", "just now", "N min ago", "N h ago" or "N days ago". */
 internal fun seenAgo(lastSeen: Long?, now: Long): String {

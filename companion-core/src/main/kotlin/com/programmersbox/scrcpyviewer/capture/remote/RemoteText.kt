@@ -94,34 +94,50 @@ data class TurnOnLines(
     val steps: Boolean,
     val step: Int,
     val wait: String?,
+    val allowNotifications: Boolean = false,
 )
 
 /**
  * The words for a turn-on run in [state]; [kind] is "phone", "tablet" or "watch". [adbReady]: 5555 listens now;
  * [paired]: the companion paired once (after a restart no new code is needed); [sdk] below 30 has no Wireless
- * debugging.
+ * debugging. A run that ended (On, Failed) counts only while it still matches: the On line shows only while adb
+ * listens, so adb off again brings the button back. [notificationsBlocked]: the code can't come in, so the button
+ * asks for notifications first ([TurnOnLines.allowNotifications]).
  */
-fun turnOnLines(state: TurnOnState, kind: String, adbReady: Boolean, paired: Boolean, sdk: Int): TurnOnLines {
+fun turnOnLines(
+    state: TurnOnState,
+    kind: String,
+    adbReady: Boolean,
+    paired: Boolean,
+    sdk: Int,
+    notificationsBlocked: Boolean = false,
+): TurnOnLines {
     val button = if (kind == "watch") "Turn on" else "Turn on remote debugging"
-    val on = "Remote debugging is on until this $kind restarts."
-    fun ready(note: String) = TurnOnLines(TURN_ON_OFF_LINE, button, true, note, false, 0, null)
+    val on = TurnOnLines("Remote debugging is on until this $kind restarts.", null, false, null, false, 3, null)
     fun waiting(step: Int, wait: String) = TurnOnLines(TURN_ON_OFF_LINE, null, false, null, true, step, wait)
-    if (state == TurnOnState.Unsupported || (state == TurnOnState.Idle && !adbReady && sdk < 30)) {
-        return TurnOnLines(TURN_ON_OFF_LINE, button, false, "Needs Android 11 or newer. Plug into a computer once instead.", false, 0, null)
+    fun ready(note: String) = if (notificationsBlocked) {
+        TurnOnLines(TURN_ON_OFF_LINE, ALLOW_NOTIFICATIONS, true, NOTIFICATIONS_BLOCKED, false, 0, null, allowNotifications = true)
+    } else {
+        TurnOnLines(TURN_ON_OFF_LINE, button, true, note, false, 0, null)
     }
     return when (state) {
-        TurnOnState.Idle, TurnOnState.Unsupported -> when {
-            adbReady -> TurnOnLines(on, null, false, null, false, 3, null)
-            paired -> ready("Turn Wireless debugging on again, then tap the button. No new code needed.")
-            else -> ready("No cable needed. Needs Wi-Fi for this step.")
-        }
         TurnOnState.WaitingForWirelessDebugging -> waiting(0, "Waiting for Wireless debugging…")
         is TurnOnState.WaitingForCode -> waiting(2, state.problem ?: "Waiting for the pairing code…")
         TurnOnState.TurningOn -> waiting(3, "Paired. Turning on remote debugging…")
-        TurnOnState.On -> TurnOnLines(on, null, false, null, false, 3, null)
-        is TurnOnState.Failed -> ready(state.message)
+        TurnOnState.Idle, TurnOnState.On, TurnOnState.Unsupported, is TurnOnState.Failed -> when {
+            adbReady -> on
+            state == TurnOnState.Unsupported || sdk < 30 ->
+                TurnOnLines(TURN_ON_OFF_LINE, button, false, "Needs Android 11 or newer. Plug into a computer once instead.", false, 0, null)
+            state is TurnOnState.Failed -> ready(state.message)
+            paired -> ready("Turn Wireless debugging on again, then tap the button. No new code needed.")
+            else -> ready("No cable needed. Needs Wi-Fi for this step.")
+        }
     }
 }
+
+/** The button that asks for notifications when the pairing notification would be dropped. */
+const val ALLOW_NOTIFICATIONS = "Allow notifications"
+internal const val NOTIFICATIONS_BLOCKED = "Allow notifications for this app so you can type the pairing code."
 
 /** The steps card's three steps; "About phone" names this device's kind. */
 fun turnOnSteps(kind: String): List<String> = listOf(
@@ -131,11 +147,18 @@ fun turnOnSteps(kind: String): List<String> = listOf(
 )
 
 /**
- * Whether the screens show the turn-on block: remote access is online but adb is off (computers can link but can't
- * mirror), or a run is going or just ended.
+ * Whether the screens show the turn-on block. Never while remote access is off or unavailable. A run that is going
+ * shows it; otherwise only while remote access is online and adb is off, or a run just turned it on (the On line).
+ * A failure or an On run never stays in a session or once adb came on another way.
  */
-fun showsTurnOn(view: RemoteView): Boolean =
-    view.available && (view.turnOn != TurnOnState.Idle || (view.state is RemoteState.Online && !view.adbReady))
+fun showsTurnOn(view: RemoteView): Boolean {
+    if (!view.available || view.state == RemoteState.Off) return false
+    return when (view.turnOn) {
+        TurnOnState.WaitingForWirelessDebugging, is TurnOnState.WaitingForCode, TurnOnState.TurningOn -> true
+        TurnOnState.On -> view.state is RemoteState.Online
+        TurnOnState.Idle, TurnOnState.Unsupported, is TurnOnState.Failed -> view.state is RemoteState.Online && !view.adbReady
+    }
+}
 
 /** The Remove dialog's question. */
 fun removeConfirm(name: String): String = "Remove $name? It won't be able to connect until you link it again."

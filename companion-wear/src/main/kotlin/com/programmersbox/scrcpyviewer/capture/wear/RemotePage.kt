@@ -118,7 +118,7 @@ internal fun RemotePage(view: RemoteView, link: CodeLinkState, actions: WearActi
             card,
             canLink = view.available && (view.state == RemoteState.Off || view.state is RemoteState.Online),
             turnOn = if (showsTurnOn(view)) {
-                turnOnLines(view.turnOn, "watch", view.adbReady, view.adbPaired, Build.VERSION.SDK_INT)
+                turnOnLines(view.turnOn, "watch", view.adbReady, view.adbPaired, Build.VERSION.SDK_INT, view.notificationsBlocked)
             } else {
                 null
             },
@@ -203,7 +203,8 @@ private fun TransformingLazyColumnScope.turnOnItems(lines: TurnOnLines, actions:
     fadingBodyItem("turnOnLine", lines.line, spec)
     lines.button?.let { label ->
         item(key = "turnOnAdb") {
-            WideButton(label, actions.onTurnOnAdb, ButtonDefaults.buttonColors(), spec, enabled = lines.enabled)
+            val onClick = if (lines.allowNotifications) actions.onAllowNotifications else actions.onTurnOnAdb
+            WideButton(label, onClick, ButtonDefaults.buttonColors(), spec, enabled = lines.enabled)
         }
     }
     lines.note?.let { fadingBodyItem("turnOnNote", it, spec) }

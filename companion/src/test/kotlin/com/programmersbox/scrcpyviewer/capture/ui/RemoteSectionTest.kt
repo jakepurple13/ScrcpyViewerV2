@@ -30,8 +30,14 @@ class RemoteSectionTest {
     private val id = PeerId("a".repeat(64))
     private val studio = LinkedComputer(id, "Studio MacBook", 0, LinkVia.Code)
 
-    private fun view(adbReady: Boolean, turnOn: TurnOnState = TurnOnState.Idle, paired: Boolean = false) =
-        RemoteView(RemoteState.Online(id), true, adbReady, "Wi-Fi", listOf(studio), emptyList(), true, turnOn = turnOn, adbPaired = paired)
+    private fun view(
+        adbReady: Boolean,
+        turnOn: TurnOnState = TurnOnState.Idle,
+        paired: Boolean = false,
+        blocked: Boolean = false,
+        state: RemoteState = RemoteState.Online(id),
+    ) = RemoteView(state, state != RemoteState.Off, adbReady, "Wi-Fi", listOf(studio), emptyList(), true,
+        turnOn = turnOn, adbPaired = paired, notificationsBlocked = blocked)
 
     private val done = mutableListOf<String>()
     private val actions = RemoteSectionActions(
@@ -41,6 +47,7 @@ class RemoteSectionTest {
         onTurnOnAdb = { done += "turnOnAdb" },
         onCancelTurnOn = { done += "cancelTurnOn" },
         onOpenDeveloperOptions = { done += "developerOptions" },
+        onAllowNotifications = { done += "allowNotifications" },
     )
 
     @Test @Config(sdk = [34])
@@ -91,5 +98,31 @@ class RemoteSectionTest {
     fun afterARestartNoNewCodeIsNeeded() {
         rule.setContent { CaptureTheme(dark = false) { RemoteSection(view(adbReady = false, paired = true), null, actions) } }
         rule.onNodeWithText("Turn Wireless debugging on again, then tap the button. No new code needed.").assertIsDisplayed()
+    }
+
+    @Test @Config(sdk = [34])
+    fun blockedNotificationsAskBeforeARun() {
+        rule.setContent { CaptureTheme(dark = false) { RemoteSection(view(adbReady = false, blocked = true), null, actions) } }
+        rule.onNodeWithText("Allow notifications for this app so you can type the pairing code.").assertIsDisplayed()
+        rule.onNodeWithText("Turn on remote debugging").assertDoesNotExist()
+        rule.onNodeWithText("Allow notifications").performClick()
+        assertEquals(listOf("allowNotifications"), done)
+    }
+
+    @Test @Config(sdk = [34])
+    fun adbOffAgainAfterOnBringsTheButtonBack() {
+        rule.setContent { CaptureTheme(dark = false) { RemoteSection(view(adbReady = false, TurnOnState.On, paired = true), null, actions) } }
+        rule.onNodeWithText("Remote debugging is on until this phone restarts.").assertDoesNotExist()
+        rule.onNodeWithText("Turn on remote debugging").assertIsEnabled()
+    }
+
+    @Test @Config(sdk = [34])
+    fun aFailureLeavesTheSessionBodyAlone() {
+        val session = RemoteState.InSession(id, studio, System.currentTimeMillis())
+        val failed = TurnOnState.Failed("Remote debugging didn't turn on. Try again.")
+        rule.setContent { CaptureTheme(dark = false) { RemoteSection(view(adbReady = false, failed, state = session), null, actions) } }
+        rule.onNodeWithText("It can see and control this phone.").assertIsDisplayed()
+        rule.onNodeWithText("Remote debugging didn't turn on. Try again.").assertDoesNotExist()
+        rule.onNodeWithText("Turn on remote debugging").assertDoesNotExist()
     }
 }

@@ -162,7 +162,55 @@ class RemoteTextTest {
         assertEquals(false, showsTurnOn(view(RemoteState.Off, adbReady = false)))
         assertEquals(false, showsTurnOn(view(online, adbReady = false, available = false)))
         assertEquals(true, showsTurnOn(view(online, adbReady = true).copy(turnOn = TurnOnState.On)))
-        assertEquals(true, showsTurnOn(view(RemoteState.Off).copy(turnOn = TurnOnState.WaitingForWirelessDebugging)))
+        assertEquals(true, showsTurnOn(view(online, adbReady = false).copy(turnOn = TurnOnState.On)))
+        val session = RemoteState.InSession(id, studio, now)
+        assertEquals(true, showsTurnOn(view(session, adbReady = false).copy(turnOn = TurnOnState.WaitingForCode(null))))
+    }
+
+    @Test fun endedRunsNeverOutstayTheirPlace() {
+        val online = RemoteState.Online(id)
+        val session = RemoteState.InSession(id, studio, now)
+        val failed = TurnOnState.Failed("Remote debugging didn't turn on. Try again.")
+        // Remote access off: no block at all, whatever the run did (the watch keeps one Turn on button).
+        assertEquals(false, showsTurnOn(view(RemoteState.Off).copy(turnOn = failed)))
+        assertEquals(false, showsTurnOn(view(RemoteState.Off).copy(turnOn = TurnOnState.On)))
+        assertEquals(false, showsTurnOn(view(RemoteState.Off).copy(turnOn = TurnOnState.WaitingForWirelessDebugging)))
+        // A failure never replaces the session's body, and goes once adb is on another way.
+        assertEquals(false, showsTurnOn(view(session, adbReady = false).copy(turnOn = failed)))
+        assertEquals(false, showsTurnOn(view(session, adbReady = true).copy(turnOn = TurnOnState.On)))
+        assertEquals(false, showsTurnOn(view(online, adbReady = true).copy(turnOn = failed)))
+        assertEquals(true, showsTurnOn(view(online, adbReady = false).copy(turnOn = failed)))
+    }
+
+    @Test fun onLineOnlyWhileAdbListens() {
+        // adb went off again after an On run: the button comes back, no new code needed.
+        assertEquals(
+            TurnOnLines(
+                "Remote debugging is off, so computers can link but can't mirror.", "Turn on remote debugging", true,
+                "Turn Wireless debugging on again, then tap the button. No new code needed.", false, 0, null,
+            ),
+            turnOnLines(TurnOnState.On, "phone", adbReady = false, paired = true, sdk = 34),
+        )
+        assertEquals(
+            "Remote debugging is on until this phone restarts.",
+            turnOnLines(TurnOnState.Failed("x"), "phone", adbReady = true, paired = true, sdk = 34).line,
+        )
+        assertNull(turnOnLines(TurnOnState.Failed("x"), "phone", adbReady = true, paired = true, sdk = 34).button)
+    }
+
+    @Test fun blockedNotificationsAskFirst() {
+        val allow = TurnOnLines(
+            "Remote debugging is off, so computers can link but can't mirror.", "Allow notifications", true,
+            "Allow notifications for this app so you can type the pairing code.", false, 0, null, allowNotifications = true,
+        )
+        assertEquals(allow, turnOnLines(TurnOnState.Idle, "phone", false, false, 34, notificationsBlocked = true))
+        assertEquals(allow, turnOnLines(TurnOnState.Failed("x"), "watch", false, true, 34, notificationsBlocked = true))
+        // Android 10 can't turn it on anyway.
+        assertEquals(
+            "Needs Android 11 or newer. Plug into a computer once instead.",
+            turnOnLines(TurnOnState.Idle, "phone", false, false, 29, notificationsBlocked = true).note,
+        )
+        assertEquals(false, turnOnLines(TurnOnState.Idle, "phone", false, false, 34).allowNotifications)
     }
 
     @Test fun buttonLabels() {

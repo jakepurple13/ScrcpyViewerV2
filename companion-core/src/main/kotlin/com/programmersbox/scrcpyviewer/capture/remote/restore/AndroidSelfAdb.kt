@@ -27,14 +27,12 @@ import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.IOException
 import java.net.Inet6Address
 import java.net.InetAddress
-import kotlin.coroutines.resume
+import kotlin.time.Duration.Companion.seconds
 
 /** Wireless debugging's pairing service, shown only while Settings shows a pairing code. */
 internal const val PAIRING_SERVICE = "_adb-tls-pairing._tcp"
@@ -68,7 +66,8 @@ private fun InetAddress.sameHost(other: InetAddress): Boolean =
  *
  * Every call blocks on the network and must run off the main thread ([AdbTurnOn] runs them on its IO scope). Blocking
  * Kadb calls run under [runInterruptible] and are closed when the run is cancelled, so a cancelled run frees its
- * thread; each also has a timeout.
+ * thread. Kadb's pair can't be stopped: [OnePairAtATime] runs it apart and gives up on it after 15 s or on cancel, and
+ * NSD discovery and resolves are stopped when a look ends.
  */
 class AndroidSelfAdb(context: Context) : SelfAdb {
     private val app = context.applicationContext
@@ -80,8 +79,11 @@ class AndroidSelfAdb(context: Context) : SelfAdb {
     override suspend fun pair(port: Int, code: String): Boolean {
         ensureKey()
         return try {
-            withTimeout(PAIR_TIMEOUT_MS) { Kadb.pair(LOOPBACK, port, code, PAIRED_NAME) }
-            true
+            // Kadb's pair can't be cancelled; it runs apart and is given up on after the timeout (or on cancel).
+            pairs.run(PAIR_TIMEOUT) {
+                Kadb.pair(LOOPBACK, port, code, PAIRED_NAME)
+                true
+            } ?: false
         } catch (_: AdbPairAuthException) {
             false
         } catch (_: IOException) {
@@ -156,22 +158,22 @@ class AndroidSelfAdb(context: Context) : SelfAdb {
         }
     }.flowOn(Dispatchers.IO)
 
+    /** Resolves [info]; a cancelled look stops the resolve (API 34+; older NSD has no way to stop one). */
     private suspend fun resolve(nsd: NsdManager, info: NsdServiceInfo): NsdServiceInfo? =
-        suspendCancellableCoroutine { cont ->
-            @Suppress("DEPRECATION")
-            nsd.resolveService(
-                info,
+        awaitCallback<NsdServiceInfo?, NsdManager.ResolveListener>(
+            make = { answer ->
                 object : NsdManager.ResolveListener {
-                    override fun onServiceResolved(resolved: NsdServiceInfo) {
-                        if (cont.isActive) cont.resume(resolved)
-                    }
-
-                    override fun onResolveFailed(failed: NsdServiceInfo, errorCode: Int) {
-                        if (cont.isActive) cont.resume(null)
-                    }
-                },
-            )
-        }
+                    override fun onServiceResolved(resolved: NsdServiceInfo) = answer(resolved)
+                    override fun onResolveFailed(failed: NsdServiceInfo, errorCode: Int) = answer(null)
+                    override fun onResolutionStopped(stopped: NsdServiceInfo) = answer(null)
+                }
+            },
+            start = { listener ->
+                @Suppress("DEPRECATION")
+                nsd.resolveService(info, listener)
+            },
+            stop = { listener -> if (Build.VERSION.SDK_INT >= 34) nsd.stopServiceResolution(listener) },
+        )
 
     private fun NsdServiceInfo.hosts(): List<InetAddress> =
         if (Build.VERSION.SDK_INT >= 34) hostAddresses else listOfNotNull(@Suppress("DEPRECATION") host)
@@ -187,7 +189,8 @@ class AndroidSelfAdb(context: Context) : SelfAdb {
     }
 
     private companion object {
-        const val PAIR_TIMEOUT_MS = 15_000L
+        val PAIR_TIMEOUT = 15.seconds
+        val pairs = OnePairAtATime()
         const val CONNECT_TIMEOUT_MS = 5_000
         const val SOCKET_TIMEOUT_MS = 10_000
         val keyLock = Any()

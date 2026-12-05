@@ -45,6 +45,8 @@ data class RemoteSectionActions(
     val onCancelTurnOn: () -> Unit = {},
     /** **Open Developer options** in the steps card. */
     val onOpenDeveloperOptions: () -> Unit = {},
+    /** **Allow notifications**, shown instead of the turn-on button while the pairing notification would be dropped. */
+    val onAllowNotifications: () -> Unit = {},
 )
 
 /** Sessions the phone shows; the tablet shows every kept one (the store keeps the last 20). */
@@ -108,10 +110,11 @@ fun RemotePane(view: RemoteView, linker: CodeLinker?, actions: RemoteSectionActi
  */
 @Composable
 private fun TurnOnCards(view: RemoteView, kind: String, now: Long, actions: RemoteSectionActions) {
-    val lines = turnOnLines(view.turnOn, kind, view.adbReady, view.adbPaired, Build.VERSION.SDK_INT)
+    val lines = turnOnLines(view.turnOn, kind, view.adbReady, view.adbPaired, Build.VERSION.SDK_INT, view.notificationsBlocked)
     RemoteStatusCard(
         remoteCard(view, kind, now), actions.onAction, actions.onToggle,
-        turnOn = lines.takeIf { showsTurnOn(view) }, onTurnOn = actions.onTurnOnAdb,
+        turnOn = lines.takeIf { showsTurnOn(view) },
+        onTurnOn = if (lines.allowNotifications) actions.onAllowNotifications else actions.onTurnOnAdb,
     )
     TurnOnStepsCard(
         if (showsTurnOn(view)) lines else lines.copy(steps = false),

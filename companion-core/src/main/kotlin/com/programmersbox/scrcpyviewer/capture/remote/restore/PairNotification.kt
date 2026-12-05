@@ -13,7 +13,7 @@ import com.programmersbox.scrcpyviewer.capture.remote.PairCodeReceiver
 const val KEY_PAIR_CODE = "pair_code"
 
 internal const val PAIR_NOTIFICATION_ID = 0x504152 // "PAR"
-private const val PAIR_CHANNEL_ID = "remote_setup"
+internal const val PAIR_CHANNEL_ID = "remote_setup"
 
 internal const val PAIR_TITLE = "Pair Scrcpy Vwr Companion"
 internal const val PAIR_TEXT = "In Wireless debugging, tap Pair device with pairing code, then type the code here."

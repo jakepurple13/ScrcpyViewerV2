@@ -7,6 +7,7 @@ import android.net.NetworkCapabilities
 import android.provider.Settings
 import com.programmersbox.scrcpyviewer.capture.remote.restore.TurnOnState
 import com.programmersbox.scrcpyviewer.capture.remote.restore.adbTurnOn
+import com.programmersbox.scrcpyviewer.capture.remote.restore.pairNotificationsBlocked
 import com.programmersbox.scrcpyviewer.remote.PeerId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -50,6 +51,8 @@ data class RemoteView(
     val turnOn: TurnOnState = TurnOnState.Idle,
     /** The companion paired with Wireless debugging once, so turning on again needs no new code. */
     val adbPaired: Boolean = false,
+    /** The pairing notification would be dropped ([pairNotificationsBlocked]): a run can't get its code. */
+    val notificationsBlocked: Boolean = false,
 )
 
 /** "Wi-Fi", "Mobile data" or "Ethernet" for the transports of the active network; Wi-Fi wins over cellular. */
@@ -111,14 +114,14 @@ object RemoteStatus {
                 probes(refresh, 5.seconds) {
                     Probe(
                         prefs.enabled, adbListening(), activeNetworkLabel(app), relayInUseLine(prefs, debuggable(app)),
-                        prefs.adbPaired,
+                        prefs.adbPaired, pairNotificationsBlocked(app),
                     )
                 }.flowOn(Dispatchers.IO)
             emitAll(
                 combine(state, probes, linked.all, recent.all, adbTurnOn(app).state) { st, p, computers, past, turnOn ->
                     RemoteView(
                         st, p.enabled, p.adbReady, p.network, computers, past, AndroidIroh.available, p.relay,
-                        turnOn, p.adbPaired,
+                        turnOn, p.adbPaired, p.notificationsBlocked,
                     )
                 },
             )
@@ -134,6 +137,7 @@ private data class Probe(
     val network: String?,
     val relay: String,
     val adbPaired: Boolean,
+    val notificationsBlocked: Boolean,
 )
 
 /** What the screens show before the stores are read: [state] as it is, nothing linked or probed yet. */
@@ -166,8 +170,32 @@ object RemoteActions {
     /** The service ends that computer's session, then unlinks it. */
     fun remove(context: Context, id: PeerId) = send(context, ACTION_REMOVE) { putExtra(EXTRA_REMOVE_ID, id.hex) }
 
-    /** Starts "Turn on remote debugging" (a no-op while one runs). The run works on its own IO scope. */
-    fun turnOnAdb(context: Context) = adbTurnOn(context).start()
+    /**
+     * Starts "Turn on remote debugging" (a no-op while one runs). The run works on its own IO scope. Not started while
+     * the pairing notification would be dropped: the screens ask for notifications first.
+     */
+    fun turnOnAdb(context: Context) {
+        val app = context.applicationContext
+        CoroutineScope(Dispatchers.IO).launch {
+            if (!pairNotificationsBlocked(app)) adbTurnOn(app).start()
+            RemoteStatus.refreshNow()
+        }
+    }
+
+    /** Re-reads prefs and probes now (back from Settings, or after a permission answer). */
+    fun refresh() = RemoteStatus.refreshNow()
+
+    /** The app's notification settings, where its notifications or the setup channel can be turned back on. */
+    fun openNotificationSettings(context: Context) {
+        val flags = if (context is android.app.Activity) 0 else Intent.FLAG_ACTIVITY_NEW_TASK
+        runCatching {
+            context.startActivity(
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    .addFlags(flags),
+            )
+        }
+    }
 
     /** Stops a "Turn on remote debugging" run and takes its notification away. */
     fun cancelTurnOn(context: Context) = adbTurnOn(context).cancel()

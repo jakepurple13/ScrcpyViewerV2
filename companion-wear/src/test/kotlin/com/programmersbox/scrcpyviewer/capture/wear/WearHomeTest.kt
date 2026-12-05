@@ -224,6 +224,28 @@ class WearHomeTest {
         rule.onNodeWithText("Remote debugging is on until this watch restarts.").assertIsDisplayed()
     }
 
+    @Test fun offShowsOneTurnOnEvenAfterAFailedRun() {
+        val off = view().copy(adbReady = false, turnOn = TurnOnState.Failed("Remote debugging didn't turn on. Try again."))
+        rule.setContent { WearHome(off, CodeLinkState.Idle, CaptureState.Idle, actions, clock = { now }) }
+        rule.onAllNodes(hasText("Turn on") and hasClickAction()).assertCountEquals(1)
+        rule.onNodeWithText("Remote debugging didn't turn on. Try again.").assertDoesNotExist()
+    }
+
+    @Test fun blockedNotificationsAskOnTheWatch() {
+        val blocked = RemoteView(RemoteState.Online(id), true, false, "Wi-Fi", listOf(studio), emptyList(), available = true, notificationsBlocked = true)
+        val asking = WearActions(
+            onRemote = {}, onLink = {}, onCloseLink = {}, onAnswer = {}, onStopCapture = {},
+            onTurnOnAdb = { done += "turnOnAdb" }, onAllowNotifications = { done += "allowNotifications" },
+        )
+        rule.setContent { WearHome(blocked, CodeLinkState.Idle, CaptureState.Idle, asking, clock = { now }) }
+        val list = rule.onAllNodes(scrollable).onFirst()
+        list.performScrollToNode(hasText("Allow notifications for this app so you can type the pairing code."))
+        list.performScrollToNode(hasText("Allow notifications"))
+        rule.onNode(hasText("Turn on") and hasClickAction()).assertDoesNotExist()
+        rule.onNode(hasText("Allow notifications") and hasClickAction()).performClick()
+        assertEquals(listOf<Any>("allowNotifications"), done)
+    }
+
     /** A page's list, not the pager around it (which can scroll to an index too). */
     private val scrollable = SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex) and
         SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)

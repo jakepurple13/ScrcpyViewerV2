@@ -32,14 +32,22 @@ import kotlinx.coroutines.launch
 class WearActivity : ComponentActivity() {
     private val linker: CodeLinker? by lazy { codeLinker(this) }
 
-    /** The pairing code comes in through a notification: ask to post one first, then start either way. */
-    private val notificationsThenTurnOn =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { RemoteActions.turnOnAdb(this) }
-
-    private fun turnOnAdb() {
-        if (needsNotificationPermission(this)) notificationsThenTurnOn.launch(Manifest.permission.POST_NOTIFICATIONS)
-        else RemoteActions.turnOnAdb(this)
+    /**
+     * The pairing code comes in through a notification. Asked from **Allow notifications**; once the system no longer
+     * shows the prompt (denied for good), the app's notification settings open instead.
+     */
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted && !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) {
+            RemoteActions.openNotificationSettings(this)
+        }
+        RemoteActions.refresh()
     }
+
+    private fun allowNotifications() {
+        if (needsNotificationPermission(this)) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        else RemoteActions.openNotificationSettings(this)
+    }
+
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -70,13 +78,20 @@ class WearActivity : ComponentActivity() {
                     onCloseLink = { linker?.stop() },
                     onAnswer = { allow -> linker?.answer(allow) },
                     onStopCapture = { startService(stopIntent(this)) },
-                    onTurnOnAdb = ::turnOnAdb,
+                    onTurnOnAdb = { RemoteActions.turnOnAdb(this) },
+                    onAllowNotifications = ::allowNotifications,
                     onCancelTurnOn = { RemoteActions.cancelTurnOn(this) },
                     onOpenDeveloperOptions = { RemoteActions.openDeveloperOptions(this) },
                 )
             }
             WearHome(view, link, capture, actions, appLabel = { pkg -> labels.getOrPut(pkg) { appLabel(this, pkg) } })
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Back from Settings: notifications may be allowed now.
+        RemoteActions.refresh()
     }
 
     override fun onStop() {

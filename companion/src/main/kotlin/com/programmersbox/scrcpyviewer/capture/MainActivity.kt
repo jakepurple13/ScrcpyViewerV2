@@ -44,9 +44,21 @@ class MainActivity : ComponentActivity() {
     private var certState by mutableStateOf(CertState.Missing)
     private val linker by lazy { codeLinker(this) }
 
-    /** The pairing code comes in through a notification: ask to post one first, then start either way. */
-    private val notificationsThenTurnOn =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { RemoteActions.turnOnAdb(this) }
+    /**
+     * The pairing code comes in through a notification. Asked from **Allow notifications**; once the system no longer
+     * shows the prompt (denied for good), the app's notification settings open instead.
+     */
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted && !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) {
+            RemoteActions.openNotificationSettings(this)
+        }
+        RemoteActions.refresh()
+    }
+
+    private fun allowNotifications() {
+        if (needsNotificationPermission(this)) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        else RemoteActions.openNotificationSettings(this)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -95,6 +107,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // Back from Settings: notifications may be allowed now.
+        RemoteActions.refresh()
         // The user may have just installed the certificate in Settings.
         certState = readCertState(File(getExternalFilesDir(null), CA_FILE))
     }
@@ -109,15 +123,13 @@ class MainActivity : ComponentActivity() {
         },
         onToggle = { on -> if (on) RemoteActions.turnOn(this) else RemoteActions.turnOff(this) },
         onRemove = { c: LinkedComputer -> RemoteActions.remove(this, c.id) },
-        onTurnOnAdb = ::turnOnAdb,
+        onTurnOnAdb = { RemoteActions.turnOnAdb(this) },
+        onAllowNotifications = ::allowNotifications,
         onCancelTurnOn = { RemoteActions.cancelTurnOn(this) },
         onOpenDeveloperOptions = { RemoteActions.openDeveloperOptions(this) },
     )
 
-    private fun turnOnAdb() {
-        if (needsNotificationPermission(this)) notificationsThenTurnOn.launch(Manifest.permission.POST_NOTIFICATIONS)
-        else RemoteActions.turnOnAdb(this)
-    }
+
 
     private fun versionName(): String =
         runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull().orEmpty()

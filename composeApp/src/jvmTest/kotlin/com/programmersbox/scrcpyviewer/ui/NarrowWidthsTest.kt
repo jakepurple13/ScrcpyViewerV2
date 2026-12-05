@@ -392,6 +392,39 @@ class NarrowWidthsTest {
         }
     }
 
+    /** A linked phone whose remote debugging is off: its row's hint fits under the name at every width. */
+    @Test
+    fun `Devices - adb off hint at every window width`() {
+        val off = Device(
+            "127.0.0.1:41000", DeviceState.Offline, "offline", null, null, null, true, null,
+            remote = remoteInfo(hardwareSerial = "3A28", adbReady = false),
+        )
+        for (window in windows) onEdt {
+            val content = window - RAIL
+            val state = devices.copy(devices = listOf(off), selectedSerial = null)
+            val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true) {
+                        Surface {
+                            Box(Modifier.width(content.dp).fillMaxHeight()) {
+                                DevicesContent(
+                                    state, onSelect = {}, onOpen = {}, onQuery = {}, onGroup = {}, onToggle = { _, _ -> }, onValue = { _, _ -> },
+                                    onSave = {}, onSaveAsNew = {}, onMirror = {}, panes = rememberListDetailPanes(), motion = false,
+                                )
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                check(d, "Open the companion and tap Turn on remote debugging.", content, "Devices adb off at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
     private fun notConnectedAtEveryWidth(failed: Boolean) {
         val parked = Device(
             "127.0.0.1:41000", DeviceState.Offline, "not reachable", null, null, null, true, null,
