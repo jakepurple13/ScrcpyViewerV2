@@ -115,7 +115,7 @@ core:ui file:com/programmersbox/scrcpyviewer/ui/mirror/MirrorWindowHandle.kt
 core:ui file:com/programmersbox/scrcpyviewer/ui/mirror/TaoMirrorWindowHandle.kt
 core:ui file:com/programmersbox/scrcpyviewer/ui/devices/info/AxisMotion.kt
 app file:com/programmersbox/scrcpyviewer/ui/bugreport/ReportsScreenSceneTest.kt
-feature:mirror file:com/programmersbox/scrcpyviewer/ui/bugreport/EntryPointsSceneTest.kt
+app file:com/programmersbox/scrcpyviewer/ui/bugreport/EntryPointsSceneTest.kt
 app file:com/programmersbox/scrcpyviewer/emulator/EmulatorLauncherKoinTest.kt
 app file:com/programmersbox/scrcpyviewer/ui/devices/emulators/EmulatorsKoinTest.kt
 feature:mirror file:com/programmersbox/scrcpyviewer/ui/mirror/logcat/LogcatWindowTest.kt

@@ -22,6 +22,7 @@ import com.programmersbox.scrcpyviewer.agent.ControlNotices
 import com.programmersbox.scrcpyviewer.agent.DeviceWindows
 import com.programmersbox.scrcpyviewer.agent.Notifier
 import com.programmersbox.scrcpyviewer.agent.NucleusNotifier
+import com.programmersbox.scrcpyviewer.agent.AgentGrants
 import com.programmersbox.scrcpyviewer.agent.PermissionGate
 import com.programmersbox.scrcpyviewer.agent.followAgentPresence
 import com.programmersbox.scrcpyviewer.agent.plus
@@ -494,6 +495,10 @@ class AgentModule {
     @Singleton
     fun permissionGate(windows: DeviceWindows, settings: AppSettings, notices: ControlNotices, board: AgentBoard): PermissionGate =
         PermissionGate({ settings.settings.value.agent }, windows, events = notices + board)
+
+    /** The gate as the mirror window sees it (its banner's Take back). */
+    @Singleton
+    fun agentGrants(gate: PermissionGate): AgentGrants = gate
 
     /** What every agent controls right now, for the Agents screen. */
     @Singleton

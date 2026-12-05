@@ -40,7 +40,7 @@ class PermissionGate(
     private val clock: () -> Long = System::currentTimeMillis,
     private val answerTimeoutMs: Long = ANSWER_TIMEOUT_MS,
     private val events: ControlEvents = ControlEvents.None,
-) {
+) : AgentGrants {
     private data class Key(val serial: String, val tool: String)
 
     /** A tool's Allow: for this window (a reopened window asks again) until it closes or the user takes it back. */
@@ -251,7 +251,7 @@ class PermissionGate(
     }
 
     /** The banner's Take back: [tool] loses its grant on [serial] (its next control call asks again). */
-    fun takeBack(serial: String, tool: String) {
+    override fun takeBack(serial: String, tool: String) {
         grants.remove(Key(serial, tool))
         end(Key(serial, tool), ControlEnd.TakenBack)
     }
