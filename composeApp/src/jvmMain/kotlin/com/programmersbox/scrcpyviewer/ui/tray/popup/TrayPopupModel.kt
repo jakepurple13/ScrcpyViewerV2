@@ -85,8 +85,9 @@ sealed interface SendPanel {
 fun sendPanel(stage: String?, devices: List<PopupDevice>, follow: FollowState): SendPanel {
     val mirrors = devices.filter { it.status == PopupStatus.Mirroring }
     if (stage == null || mirrors.size < 2 || mirrors.none { it.serial == stage }) return SendPanel.Hidden
-    if (follow.leader != null && follow.leader != stage && stage in follow.followers) {
-        return SendPanel.Following(follow.leader)
+    val leader = follow.leader
+    if (leader != null && leader != stage && stage in follow.followers) {
+        return SendPanel.Following(leader)
     }
     val leads = follow.leader == stage
     return SendPanel.Choose(

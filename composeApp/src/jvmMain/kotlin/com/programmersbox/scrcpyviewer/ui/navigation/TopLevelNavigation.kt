@@ -41,37 +41,6 @@ import kotlinx.coroutines.launch
 /** Rail labels need room: below this window width the rail shrinks to icons only. */
 fun railShowsLabels(windowWidth: Dp): Boolean = windowWidth >= 540.dp
 
-/** The destinations of the navigation rail. */
-@Serializable
-sealed interface TopLevelRoute : NavKey {
-    @Serializable
-    data object Devices : TopLevelRoute
-
-    @Serializable
-    data object Presets : TopLevelRoute
-
-    @Serializable
-    data object Actions : TopLevelRoute
-
-    /** Every phone an agent controls, in a window or in the background; on the rail only while agent access is on. */
-    @Serializable
-    data object Agents : TopLevelRoute
-
-    @Serializable
-    data object Reports : TopLevelRoute
-
-    @Serializable
-    data object Traces : TopLevelRoute
-
-    @Serializable
-    data object Settings : TopLevelRoute
-
-    companion object {
-        /** Rail order. */
-        val all: List<TopLevelRoute> get() = listOf(Devices, Presets, Actions, Agents, Reports, Traces, Settings)
-    }
-}
-
 /** The rail's destinations: [TopLevelRoute.all], leaving out Agents unless [agentsShown] (agent access is on). */
 fun railRoutes(agentsShown: Boolean): List<TopLevelRoute> =
     if (agentsShown) TopLevelRoute.all else TopLevelRoute.all - TopLevelRoute.Agents
@@ -153,15 +122,6 @@ fun railDirection(from: Int, to: Int): Int =
 
 private val EmphasizedDecelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
 private val EmphasizedAccelerate = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
-
-/** The outgoing screen's lift and fade. */
-const val SHARED_AXIS_EXIT_MILLIS = 150
-
-/** The incoming screen waits this long, so the two screens barely overlap. */
-const val SHARED_AXIS_ENTER_DELAY_MILLIS = 90
-
-/** The incoming screen's slide and fade. */
-const val SHARED_AXIS_ENTER_MILLIS = 300
 
 /** Whole switch, from click to the new screen settling. */
 const val SHARED_AXIS_MILLIS = SHARED_AXIS_ENTER_DELAY_MILLIS + SHARED_AXIS_ENTER_MILLIS
