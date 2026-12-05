@@ -48,6 +48,8 @@ class ScrcpyJvmPlugin : Plugin<Project> {
  * The module's compiled tests as a jar in the `testOutput` configuration, for the fakes and builders a higher module's
  * tests reuse (`implementation(project(":feature:x", "testOutput"))` in its jvmTest). Gradle runs only a module's own
  * test classes, so the reused ones never run twice. A reused helper must be public: `internal` stops at the module.
+ * The jar brings what the tests were built with: the module itself and its jvmTest dependencies (other modules'
+ * testOutput, test libraries such as sqlite-jdbc), so a consumer needs no copy of them.
  */
 private fun Project.exposeTestOutput() {
     val kotlin = extensions.getByType<KotlinMultiplatformExtension>()
@@ -58,7 +60,9 @@ private fun Project.exposeTestOutput() {
     configurations.create("testOutput") {
         isCanBeConsumed = true
         isCanBeResolved = false
+        extendsFrom(configurations.getByName("jvmTestImplementation"), configurations.getByName("jvmTestRuntimeOnly"))
     }
+    dependencies.add("testOutput", project)
     artifacts.add("testOutput", testJar)
 }
 

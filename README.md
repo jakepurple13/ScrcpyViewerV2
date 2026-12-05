@@ -349,8 +349,8 @@ The app checks for updates when it opens and can install them itself (Settings >
 
 | Area           | Technology                                                                                      |
 |----------------|-------------------------------------------------------------------------------------------------|
-| Language       | Kotlin 2.3 (JVM target only)                                                                    |
-| UI             | Compose Multiplatform 1.12 for Desktop, Material 3, Material Icons Extended                     |
+| Language       | Kotlin 2.4 (JVM target only)                                                                    |
+| UI             | Compose Multiplatform 1.13 for Desktop, Material 3, Material Icons Extended                     |
 | Navigation     | Jetpack Navigation 3 and Material 3 Adaptive (list-detail panes)                                |
 | Windows        | [Nucleus](https://nucleusframework.dev) Tao window backend (no AWT) with the Nucleus Material title bar |
 | Video decoding | FFmpeg 8.1 through [JavaCPP presets](https://github.com/bytedeco/javacpp-presets) (`org.bytedeco:ffmpeg`) |
@@ -363,7 +363,7 @@ The app checks for updates when it opens and can install them itself (Settings >
 | Native calls   | [JNA](https://github.com/java-native-access/jna) (macOS desktop blur, file promise drags, Windows virtual-file drags) |
 | Tray icon      | Nucleus ComposeNativeTray (macOS menu bar / Windows and Linux system tray)                       |
 | Runtime        | JDK 25, the Gradle daemon JVM (compiled with JDK 21 toolchain); no JetBrains Runtime needed     |
-| Build          | Gradle (Kotlin DSL) with version catalog, [Nucleus](https://nucleusframework.dev) packaging (electron-builder) |
+| Build          | Gradle (Kotlin DSL) with version catalog, one module per feature, build cache, [Nucleus](https://nucleusframework.dev) packaging (electron-builder) |
 | Updates        | Nucleus updater (`latest-*.yml` metadata on GitHub releases)                                     |
 | CI             | GitHub Actions: tests on macOS, Windows and Linux; installers built and released on `v*` tags |
 
@@ -483,28 +483,35 @@ The repository's Pages source must be set to **GitHub Actions** (Settings › Pa
 
 ## Project layout
 
-```
-composeApp/src/jvmMain/kotlin/com/programmersbox/scrcpyviewer/
-├── actions/    custom quick actions: model, storage, templates, import/export, AI skill and inbox
-├── adb/        adb wire protocol client, device tracking, Wi-Fi pairing and mDNS discovery
-├── apps/       device app listing and icon extraction
-├── di/         Koin modules
-├── info/       device info reading and parsing
-├── logcat/     logcat stream, line parsing and the filter language
-├── scrcpy/     scrcpy-server launcher, stream protocol, control and device messages
-├── media/      FFmpeg video decoding, audio playback, screenshots and recording
-├── options/    scrcpy option catalog, values and command-line / server-argument generation
-├── presets/    preset model, JSON codec, storage and import planning
-├── state/      app settings and per-device option storage
-├── files/      device file browser, transfers and APK install
-├── tools/      bundled adb and scrcpy-server lookup
-├── update/     update checks and downloads
-└── ui/         Compose screens: devices, mirror, actions, presets, settings, onboarding, window chrome, theme
-```
+The desktop app is split into Gradle modules: core modules at the bottom, one module per feature above them, and the
+app on top. A module depends only on modules below it. Packages stay `com.programmersbox.scrcpyviewer.*` in every
+module.
 
-Beside it, outside `composeApp/`:
+| Module | What it holds | Depends on |
+|---|---|---|
+| `core/common` | settings and their store, OS and data folder helpers, telemetry, the HTTP client, `BuildInfo` | nothing |
+| `core/device` | adb, the scrcpy session, video and audio decoding (FFmpeg), recording, installed apps, device files | common |
+| `core/ui` | theme and styles, the adaptive layout building blocks, window chrome, motion | common, device |
+| `core/mirror-api` | what features know of mirror windows | common, device, ui |
+| `core/agent-api` | what features know of AI agents | common |
+| `core/testing` | test-only: `@Flaky`, scene and screenshot helpers, shared fakes | common, device, ui |
+| `feature/logcat` | logcat reading, filters, export, the Logcat tab and window | core |
+| `feature/files` | file transfer and the Files tab | core, mirror-api |
+| `feature/database` | app data and the database viewer | core |
+| `feature/traces` | Perfetto recording, trace_processor, the trace window | core, logcat |
+| `feature/bugreport` | bug report capture, the readers, the report window | core, logcat, files, traces |
+| `feature/shots` | screenshots and recordings | core, mirror-api, files |
+| `feature/network` | the capture tunnel, its CA, the Network tab | core, agent-api, files, database |
+| `feature/actions` | custom actions, the Actions screen, the AI skill | core, mirror-api, agent-api |
+| `feature/devices` | Devices and Presets screens, pairing, emulators, device info | core, mirror-api, traces, bugreport |
+| `feature/mirror` | the mirror window, its toolbar, side panel and quick actions | core, both apis, every feature but agent |
+| `feature/agent` | the MCP server, agent tools, permissions, the Agents screen | core, both apis, every other feature |
+| `composeApp` | the app: `Main.kt`, the Koin graph, Settings, tray, updates, packaging | everything |
+
+(`core` in the last column means common, device and ui.) Beside them:
 
 ```
+build-logic/       convention plugins every module applies: scrcpy.jvm, scrcpy.compose, scrcpy.koin
 companion/         the "Scrcpy Vwr Capture" Android app that captures a device's traffic (built into the app bundle)
 capture-protocol/  the messages and version numbers the app and the companion share
 ```

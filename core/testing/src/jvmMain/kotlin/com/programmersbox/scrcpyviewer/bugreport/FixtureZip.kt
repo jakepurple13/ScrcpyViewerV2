@@ -16,7 +16,3 @@ fun writeFixtureZip(path: Path, vararg entries: Pair<String, String>): Path {
     }
     return path
 }
-
-/** Reads a bundled fixture from `resources/bugreport`. */
-fun bugReportFixture(name: String): String =
-    object {}.javaClass.getResourceAsStream("/bugreport/$name")!!.readBytes().decodeToString()
