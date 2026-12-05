@@ -98,11 +98,12 @@ android {
 
     // iroh-android and Bouncy Castle both ship these files.
     packaging {
-        // iroh (remote access) ships for arm64 phones and x86_64 emulators only, as hev-socks5-tunnel (spec 5.10):
-        // about 13 MB per ABI. Other ABIs keep the APK installable (capture works there) without iroh or JNA, and
-        // remote access reports itself unavailable (AndroidIroh.available).
+        // iroh (remote access) ships for every ABI the iroh-android AAR has: arm64-v8a and armeabi-v7a (many watches
+        // run a 32-bit userspace on a 64-bit CPU), x86_64 and x86 (emulators); about 9-14 MB each. hev-socks5-tunnel
+        // stays 64-bit only (HevTunnel.available). Only old ARM (armeabi) and MIPS lack iroh, so the APK leaves
+        // JNA out there too, and remote access reports itself unavailable (AndroidIroh.available).
         jniLibs {
-            for (abi in listOf("armeabi-v7a", "armeabi", "x86", "mips", "mips64")) {
+            for (abi in listOf("armeabi", "mips", "mips64")) {
                 excludes += listOf("lib/$abi/libiroh_ffi.so", "lib/$abi/libjnidispatch.so")
             }
         }

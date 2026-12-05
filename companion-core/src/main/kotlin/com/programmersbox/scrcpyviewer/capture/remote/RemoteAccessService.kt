@@ -134,7 +134,7 @@ class RemoteAccessService : Service() {
     /** On the setup socket's thread. */
     private fun handleSetup(m: LocalSetup): LocalSetup {
         if (!AndroidIroh.available) {
-            return LocalSetup.Done(false, "Remote access isn't available on this device: it needs a 64-bit ARM or x86_64 CPU.")
+            return LocalSetup.Done(false, REMOTE_UNAVAILABLE)
         }
         val id = AndroidIroh.transport(this).peerIdOf(IdentityStore(dir).loadOrCreate())
         return LocalSetupHandler(
