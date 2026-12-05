@@ -46,12 +46,30 @@ class SqlRealTest {
         }
     }
 
-    /** INCLUDE PERFETTO MODULE runs alone, and its tables are there for the next query. */
+    /**
+     * The session-changing statements are refused, and each of them really would change v59.1's session: run directly,
+     * each succeeds and leaves something behind for the next query.
+     */
     @Test
-    fun includeModuleThenSelect() = withSession { session ->
-        val include = assertIs<SqlCheck.Ok>(checkReadOnlySql("INCLUDE PERFETTO MODULE android.frames.timeline;")).sql
-        session.query(include)
-        session.query("SELECT COUNT(*) FROM android_frames")
+    fun sessionChangesAreRefusedAndWouldChangeTheSession() = withSession { session ->
+        val changes = listOf(
+            "INCLUDE PERFETTO MODULE android.frames.timeline" to "SELECT COUNT(*) FROM android_frames",
+            "SELECT create_function('vwr_f()', 'INT', 'SELECT 1')" to "SELECT vwr_f()",
+            "SELECT create_view_function('vwr_v()', 'x INT', 'SELECT 1 AS x')" to "SELECT * FROM vwr_v()",
+            "CREATE PERFETTO FUNCTION vwr_g() RETURNS INT AS SELECT 2" to "SELECT vwr_g()",
+        )
+        for ((change, after) in changes) {
+            assertEquals(SqlCheck.Refused(SessionChangeText), checkReadOnlySql(change), change)
+            session.query(change)
+            session.query(after)
+        }
+    }
+
+    /** The processor's decimals (doubles) show without an exponent. */
+    @Test
+    fun decimalsArePlain() = withSession { session ->
+        val row = session.query("SELECT 1e-7 AS tiny, 1e20 AS big, 2.5 AS half, 10 / 4.0 AS q").rows.single()
+        assertEquals(listOf("0.0000001", "100000000000000000000", "2.5", "2.5"), row.map(::sqlCellText))
     }
 
     /**

@@ -177,6 +177,17 @@ class TraceSessions(
      */
     fun reload(key: TraceKey, stuck: TraceQueries) = restart(key) { (it as? TraceLoad.Ready)?.trace?.queries === stuck }
 
+    /**
+     * [reload] for the trace whose session [stuck] is, whichever trace the asking view shows now: a view that moved to
+     * another trace while its probe waited still restarts the one that got stuck (another holder may keep it).
+     */
+    fun reload(stuck: TraceQueries) {
+        val key = synchronized(lock) {
+            entries.values.firstOrNull { (it.state.value as? TraceLoad.Ready)?.trace?.queries === stuck }?.key
+        } ?: return
+        reload(key, stuck)
+    }
+
     /** Restarts [key]'s load in its entry when [now] holds for the entry's state; the old processor is closed. */
     private inline fun restart(key: TraceKey, now: (TraceLoad) -> Boolean) {
         val (entry, old) = synchronized(lock) {

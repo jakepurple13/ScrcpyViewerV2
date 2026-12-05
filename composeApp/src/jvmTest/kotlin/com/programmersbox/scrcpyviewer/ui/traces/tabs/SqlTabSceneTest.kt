@@ -109,6 +109,8 @@ class SqlTabSceneTest {
             assertTrue(text(ReadOnlyQueriesText).isNotEmpty())
             run("SELECT 1; SELECT 2")
             assertTrue(text(OneStatementText).isNotEmpty())
+            run("SELECT RUN_METRIC('android/android_startup.sql')")
+            assertTrue(text(SessionChangeText).isNotEmpty())
             run("SELECT COUNT(*) AS n FROM android_logs")
             assertTrue(text("5").isNotEmpty(), "nothing was deleted")
         }

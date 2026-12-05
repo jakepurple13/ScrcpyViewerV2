@@ -159,6 +159,86 @@ class SqlStateTest {
         assertTrue(asked.isEmpty(), "nothing sent: $asked")
     }
 
+    /** Statements that add to the session every tab shares, including the ones that come in through a SELECT. */
+    @Test
+    fun refusesSessionChanges() = runTest {
+        val s = SqlState(answer, backgroundScope)
+        for (sql in listOf(
+            "INCLUDE PERFETTO MODULE android.frames.timeline",
+            "include perfetto module android.frames.timeline;",
+            "CREATE PERFETTO FUNCTION f() RETURNS INT AS SELECT 1",
+            "CREATE PERFETTO TABLE t AS SELECT 1 AS x",
+            "create perfetto view v AS SELECT 1 AS x",
+            "DROP PERFETTO TABLE t",
+            "SELECT RUN_METRIC('android/android_startup.sql')",
+            "select create_function('f()', 'INT', 'SELECT 1')",
+            "SELECT create_view_function ('v()', 'x INT', 'SELECT 1 AS x')",
+            "SELECT import('android.frames.timeline')",
+            "WITH a AS (SELECT 1) SELECT run_metric /* hi */ ('x') FROM a",
+        )) {
+            s.setText(sql)
+            s.run()
+            runCurrent()
+            assertEquals(SqlResult.Error(SessionChangeText), s.result.value, sql)
+        }
+        assertTrue(asked.isEmpty(), "nothing sent: $asked")
+    }
+
+    /** Decimals show in plain notation, in the table and in Copy as CSV; whole numbers and text as they are. */
+    @Test
+    fun numbersArePlain() {
+        assertEquals("0.0000001", sqlCellText(1e-7))
+        assertEquals("123456789012345680", sqlCellText(1.2345678901234568E17))
+        assertEquals("2.5", sqlCellText(2.5))
+        assertEquals("2", sqlCellText(2.0))
+        assertEquals("0.1", sqlCellText(0.1))
+        assertEquals("-0.00042", sqlCellText(-4.2e-4))
+        assertEquals("0", sqlCellText(-0.0))
+        assertEquals("0.25", sqlCellText(0.25f))
+        assertEquals("NaN", sqlCellText(Double.NaN))
+        assertEquals("12345678901234567", sqlCellText(12345678901234567L))
+        val csv = QueryRows(listOf("tiny", "big"), listOf(listOf(1e-7, 1e20))).toCsv()
+        assertEquals("tiny,big\r\n0.0000001,100000000000000000000\r\n", csv)
+    }
+
+    /**
+     * A run during the probe after a cancel goes after the probe: the stuck session restarts, and the run's query goes
+     * to the new one instead of failing as the old one stops.
+     */
+    @Test
+    fun runDuringProbeWaitsForTheReload() = runTest {
+        val restarted = CompletableDeferred<Unit>()
+        val stopped = QueryException("The trace processor stopped.")
+        val s = SqlState(
+            { sql ->
+                if (!restarted.isCompleted) {
+                    // The old session: busy with the cancelled statement until it is stopped.
+                    restarted.await()
+                    throw stopped
+                }
+                asked += sql
+                rows
+            },
+            backgroundScope,
+            reloader = { { restarted.complete(Unit) } },
+        )
+        s.setText("SELECT slow()")
+        s.run()
+        runCurrent()
+        s.cancel()
+        runCurrent()
+        s.setText("SELECT 2")
+        s.run()
+        runCurrent()
+        assertEquals(SqlResult.Running, s.result.value)
+        advanceTimeBy(StuckProbeTimeout + 1.seconds)
+        runCurrent()
+        assertTrue(restarted.isCompleted, "the probe restarted the session")
+        assertIs<SqlResult.Rows>(s.result.value, "${s.result.value}")
+        assertEquals(listOf("SELECT 2"), asked)
+        assertEquals(StuckReloadedText, s.note.value)
+    }
+
     @Test
     fun refusesSecondStatement() = runTest {
         val s = SqlState(answer, backgroundScope)
@@ -181,10 +261,11 @@ class SqlStateTest {
             "with a as (select 1) select * from a" to "with a as (select 1) select * from a",
             "VALUES (1, 2)" to "VALUES (1, 2)",
             "EXPLAIN QUERY PLAN SELECT * FROM slice" to "EXPLAIN QUERY PLAN SELECT * FROM slice",
-            "include perfetto module android.frames.timeline" to "include perfetto module android.frames.timeline",
             "SELECT 1;  -- done\n" to "SELECT 1",
             "SELECT replace(name, 'a', 'b') AS deleted_rows FROM slice" to "SELECT replace(name, 'a', 'b') AS deleted_rows FROM slice",
             "SELECT \"delete\" FROM t" to "SELECT \"delete\" FROM t",
+            // The session functions' names, not called: a string, a column.
+            "SELECT 'run_metric(' AS s, import FROM t" to "SELECT 'run_metric(' AS s, import FROM t",
         )
         for ((sql, sent) in ok) {
             asked.clear()

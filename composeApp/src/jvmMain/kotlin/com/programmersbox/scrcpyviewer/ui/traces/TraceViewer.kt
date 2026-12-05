@@ -40,6 +40,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -89,6 +90,7 @@ import com.programmersbox.scrcpyviewer.ui.theme.warnColor
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.SqlState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.nio.file.Files
@@ -209,11 +211,18 @@ internal fun TraceViewer(
         }
     }
     // The SQL tab's text, result and note outlive a reload (the trace read again after a query that wouldn't stop).
+    // The host's reload as it is now: the one given when this trace was first shown may be stale.
+    val reloadNow by rememberUpdatedState(onReload)
     val sql = remember(handle) {
         fun current() = (handle.state.value as? TraceLoad.Ready)?.trace?.queries
         SqlState(
-            { q -> (current() ?: throw QueryException("The trace isn't loaded")).query(q) }, scope,
-            reloader = onReload?.let { reload -> { val stuck = current(); { if (stuck != null) reload(stuck) } } },
+            { q ->
+                // A query sent while the trace is read again (after a stuck query) waits for the new session.
+                val load = handle.state.first { it is TraceLoad.Ready || it is TraceLoad.Failed }
+                ((load as? TraceLoad.Ready)?.trace?.queries ?: throw QueryException("The trace isn't loaded")).query(q)
+            },
+            scope,
+            reloader = if (onReload == null) null else { { val stuck = current(); { if (stuck != null) reloadNow?.invoke(stuck) } } },
         )
     }
     BoxWithConstraints(modifier.fillMaxSize()) {

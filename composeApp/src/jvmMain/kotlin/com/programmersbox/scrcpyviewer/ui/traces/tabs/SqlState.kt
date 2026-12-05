@@ -10,13 +10,21 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import java.math.BigDecimal
 import java.util.Locale
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
-/** The inline error for a statement that could change the session the other tabs and windows share. */
-const val ReadOnlyQueriesText = "Only read queries run here (SELECT, WITH, INCLUDE PERFETTO MODULE)."
+/** The inline error for a statement that writes or isn't a query. */
+const val ReadOnlyQueriesText = "Only read queries run here (SELECT, WITH)."
+
+/**
+ * The inline error for a statement that would change the trace session every tab and window shares: a module include,
+ * a Perfetto function, view, table or metric.
+ */
+const val SessionChangeText =
+    "This would change the trace session the other tabs share, so it doesn't run here. Modules, functions and metrics can't be added from the SQL tab."
 
 /** The inline error for a `;` followed by more SQL. */
 const val OneStatementText = "Run one statement at a time. Remove the SQL after the first semicolon (;)."
@@ -48,7 +56,8 @@ fun sqlCountText(rows: Int, ms: Long): String =
  * The processor can't interrupt a statement, so a cancelled one keeps it busy until it ends, and every other tab and
  * window waits behind it. With [reloader], a cancel probes the processor (`SELECT 1`, [probeTimeout]); without an
  * answer, the trace is read again: [reloader] is asked at the cancel for the restart of the session that ran the query,
- * which runs when the probe times out, and [note] says so.
+ * which runs when the probe times out, and [note] says so. A run while the probe waits goes after it, so it never
+ * queues behind the cancelled statement on a session about to be restarted.
  */
 class SqlState(
     private val query: suspend (String) -> QueryRows,
@@ -68,6 +77,9 @@ class SqlState(
     val note: StateFlow<String?> = _note.asStateFlow()
 
     private var job: Job? = null
+
+    /** The probe after the last cancel, while it waits for the processor's answer. */
+    private var probe: Job? = null
 
     /** What was shown before the running query, put back when it is cancelled. */
     private var before: SqlResult? = null
@@ -94,7 +106,10 @@ class SqlState(
         if (!stop()) before = _result.value
         _note.value = null
         _result.value = SqlResult.Running
+        val probing = probe?.takeIf { it.isActive }
         job = scope.launch {
+            // The probe decides whether the session restarts: wait for it, so the query goes to the session that stays.
+            probing?.join()
             val start = TimeSource.Monotonic.markNow()
             val outcome = try {
                 val rows = query(sql)
@@ -117,7 +132,7 @@ class SqlState(
         if (!stop()) return
         _result.value = before
         val restart = reloader?.invoke() ?: return
-        scope.launch {
+        probe = scope.launch {
             val answered = withTimeoutOrNull(probeTimeout) {
                 try {
                     query("SELECT 1")
@@ -153,14 +168,21 @@ sealed interface SqlCheck {
 
 private val ReadStarts = setOf("SELECT", "WITH", "VALUES", "EXPLAIN")
 
+/**
+ * Perfetto's functions that add to the session (a function, a view function, a module, a metric's tables), refused
+ * when called: a word followed by `(`.
+ */
+private val SessionFunctions = setOf("RUN_METRIC", "CREATE_FUNCTION", "CREATE_VIEW_FUNCTION", "IMPORT")
+
 /** Words that change data, wherever they sit (a `WITH` can lead into them). REPLACE is a function too: see below. */
 private val WriteWords = setOf("INSERT", "UPDATE", "DELETE")
 
 /**
- * Whether [text] is one read statement: after comments and blanks it starts with SELECT, WITH, VALUES, EXPLAIN or
- * INCLUDE PERFETTO MODULE, has no INSERT, UPDATE, DELETE or REPLACE INTO outside strings and comments, and has
+ * Whether [text] is one read statement: after comments and blanks it starts with SELECT, WITH, VALUES or EXPLAIN, has
+ * no INSERT, UPDATE, DELETE or REPLACE INTO outside strings and comments, calls none of the [SessionFunctions], and has
  * nothing but blanks, comments and `;` after its first `;`. [SqlCheck.Ok] holds the statement without that `;` and
- * what follows, trimmed.
+ * what follows, trimmed. INCLUDE PERFETTO MODULE, CREATE or DROP PERFETTO … and the session functions are refused with
+ * [SessionChangeText]; other statements with [ReadOnlyQueriesText].
  */
 fun checkReadOnlySql(text: String): SqlCheck {
     val tokens = sqlTokens(text)
@@ -170,9 +192,13 @@ fun checkReadOnlySql(text: String): SqlCheck {
     if (end >= 0 && tokens.subList(end, tokens.size).any { !it.semicolon }) return SqlCheck.Refused(OneStatementText)
     val words = head.map { it.word }
     val first = words[0]
-    val include = first == "INCLUDE" && words.getOrNull(1) == "PERFETTO" && words.getOrNull(2) == "MODULE"
+    val perfetto = (first == "INCLUDE" || first == "CREATE" || first == "DROP") && words.getOrNull(1) == "PERFETTO"
+    val calls = head.indices.any { i ->
+        head[i].word in SessionFunctions && head.getOrNull(i + 1)?.let { text[it.at] == '(' } == true
+    }
+    if (perfetto || calls) return SqlCheck.Refused(SessionChangeText)
     val writes = words.withIndex().any { (i, w) -> w in WriteWords || (w == "REPLACE" && words.getOrNull(i + 1) == "INTO") }
-    if ((first !in ReadStarts && !include) || writes) return SqlCheck.Refused(ReadOnlyQueriesText)
+    if (first !in ReadStarts || writes) return SqlCheck.Refused(ReadOnlyQueriesText)
     val sql = if (end < 0) text else text.substring(0, tokens[end].at)
     return SqlCheck.Ok(sql.trim())
 }
@@ -250,9 +276,18 @@ fun QueryRows.toCsv(): String = buildString {
     for (row in rows) line(row.map { if (it == null) "" else sqlCellText(it) })
 }
 
-/** A cell as text: numbers and strings as they are, NULL, or "<blob N bytes>". */
+/** A cell as text: strings and whole numbers as they are, decimals by [plainNumber], NULL, or "<blob N bytes>". */
 fun sqlCellText(cell: Any?): String = when (cell) {
     null -> "NULL"
     is ByteArray -> "<blob ${cell.size} bytes>"
+    is Double -> plainNumber(cell)
+    is Float -> plainNumber(cell.toDouble())
     else -> cell.toString()
 }
+
+/**
+ * [d] in plain notation, never with an exponent: its shortest exact digits, trailing zeros dropped ("0.0000001",
+ * "123456789012345680", "2.5", "2"). NaN and infinities stay as Kotlin writes them.
+ */
+fun plainNumber(d: Double): String =
+    if (d.isNaN() || d.isInfinite()) d.toString() else BigDecimal.valueOf(d).stripTrailingZeros().toPlainString()
