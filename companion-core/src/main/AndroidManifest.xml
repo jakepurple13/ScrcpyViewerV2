@@ -17,6 +17,16 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <application>
+        <!-- Started by the desktop over adb (am start -n <package>/.StartActivity) on every edition; starts the VPN
+             service and finishes at once. -->
+        <activity
+            android:name="com.programmersbox.scrcpyviewer.capture.StartActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- Exported as VpnService requires; only the system holds BIND_VPN_SERVICE. -->
         <service
             android:name="com.programmersbox.scrcpyviewer.capture.CaptureVpnService"

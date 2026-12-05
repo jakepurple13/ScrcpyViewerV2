@@ -117,7 +117,7 @@ class CompanionInstallerTest {
         val result = installer(1, log) { ProcessResult(0, "Performing Streamed Install\nSuccess\n", "") }.install()
         assertEquals(InstallResult.Ok, result)
         // It asks for the device's features first, to pick the edition (a phone here).
-        assertEquals(listOf("shell: pm list features", "adb -s R5CX install -r $apk"), log.lines)
+        assertEquals(listOf("shell: pm list features", "adb -s R5CX install -r -g $apk"), log.lines)
     }
 
     @Test
@@ -149,7 +149,7 @@ class CompanionInstallerTest {
         assertEquals(ReinstallResult(InstallResult.Ok, RootCaCleanup.Removed), result)
         val remove = log.lines.indexOfFirst { it.startsWith("shell: su -c ") && "umount /system/etc/security/cacerts" in it }
         val uninstall = log.lines.indexOf("adb -s R5CX uninstall com.programmersbox.scrcpyviewer.capture")
-        val install = log.lines.indexOf("adb -s R5CX install -r $apk")
+        val install = log.lines.indexOf("adb -s R5CX install -r -g $apk")
         assertTrue(remove in 0 until uninstall && uninstall < install, log.toString())
     }
 
@@ -211,6 +211,6 @@ class CompanionInstallerTest {
             serial = "R5CX", apk = apk, bundledCode = 1, wearApk = wear,
         )
         assertEquals(InstallResult.Ok, installer.reinstall(RootAccess.None).install)
-        assertTrue("adb -s R5CX install -r $wear" in log.lines, log.toString())
+        assertTrue("adb -s R5CX install -r -g $wear" in log.lines, log.toString())
     }
 }

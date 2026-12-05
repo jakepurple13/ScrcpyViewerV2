@@ -11,6 +11,7 @@ import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.collectAsState
@@ -20,6 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
 import com.programmersbox.scrcpyviewer.capture.remote.LinkedComputer
+import com.programmersbox.scrcpyviewer.capture.remote.NotificationAsk
 import com.programmersbox.scrcpyviewer.capture.remote.RemoteAction
 import com.programmersbox.scrcpyviewer.capture.remote.RemoteActions
 import com.programmersbox.scrcpyviewer.capture.remote.RemoteStatus
@@ -54,6 +56,16 @@ class MainActivity : ComponentActivity() {
         }
         RemoteActions.refresh()
     }
+
+    /** Turn on and Link a computer ask for notifications first, so the session notification can show (Android 13+). */
+    private val askBeforeOn: ActivityResultLauncher<String> = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        RemoteActions.refresh()
+        notificationAsk.answered()
+    }
+    private val notificationAsk = NotificationAsk(
+        needed = { needsNotificationPermission(this) },
+        ask = { askBeforeOn.launch(Manifest.permission.POST_NOTIFICATIONS) },
+    )
 
     private fun allowNotifications() {
         if (needsNotificationPermission(this)) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -116,17 +128,18 @@ class MainActivity : ComponentActivity() {
     private fun remoteSectionActions() = RemoteSectionActions(
         onAction = { action ->
             when (action) {
-                RemoteAction.TurnOn -> RemoteActions.turnOn(this)
+                RemoteAction.TurnOn -> notificationAsk.then { RemoteActions.turnOn(this) }
                 RemoteAction.Cancel, RemoteAction.TurnOff -> RemoteActions.turnOff(this)
                 RemoteAction.EndSession -> RemoteActions.endSession(this)
             }
         },
-        onToggle = { on -> if (on) RemoteActions.turnOn(this) else RemoteActions.turnOff(this) },
+        onToggle = { on -> if (on) notificationAsk.then { RemoteActions.turnOn(this) } else RemoteActions.turnOff(this) },
         onRemove = { c: LinkedComputer -> RemoteActions.remove(this, c.id) },
         onTurnOnAdb = { RemoteActions.turnOnAdb(this) },
         onAllowNotifications = ::allowNotifications,
         onCancelTurnOn = { RemoteActions.cancelTurnOn(this) },
         onOpenDeveloperOptions = { RemoteActions.openDeveloperOptions(this) },
+        beforeLink = { start -> notificationAsk.then(start) },
     )
 
 

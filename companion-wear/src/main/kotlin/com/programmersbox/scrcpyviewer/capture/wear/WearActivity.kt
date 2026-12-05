@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -14,6 +15,7 @@ import androidx.lifecycle.lifecycleScope
 import com.programmersbox.scrcpyviewer.capture.CaptureStateHolder
 import com.programmersbox.scrcpyviewer.capture.remote.CodeLinkState
 import com.programmersbox.scrcpyviewer.capture.remote.CodeLinker
+import com.programmersbox.scrcpyviewer.capture.remote.NotificationAsk
 import com.programmersbox.scrcpyviewer.capture.remote.RemoteAction
 import com.programmersbox.scrcpyviewer.capture.remote.RemoteActions
 import com.programmersbox.scrcpyviewer.capture.remote.RemoteStatus
@@ -43,6 +45,16 @@ class WearActivity : ComponentActivity() {
         RemoteActions.refresh()
     }
 
+    /** Turn on and Link a computer ask for notifications first, so the session notification can show (Wear OS 4+). */
+    private val askBeforeOn: ActivityResultLauncher<String> = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        RemoteActions.refresh()
+        notificationAsk.answered()
+    }
+    private val notificationAsk = NotificationAsk(
+        needed = { needsNotificationPermission(this) },
+        ask = { askBeforeOn.launch(Manifest.permission.POST_NOTIFICATIONS) },
+    )
+
     private fun allowNotifications() {
         if (needsNotificationPermission(this)) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         else RemoteActions.openNotificationSettings(this)
@@ -69,12 +81,12 @@ class WearActivity : ComponentActivity() {
                 WearActions(
                     onRemote = { action ->
                         when (action) {
-                            RemoteAction.TurnOn -> RemoteActions.turnOn(this)
+                            RemoteAction.TurnOn -> notificationAsk.then { RemoteActions.turnOn(this) }
                             RemoteAction.TurnOff, RemoteAction.Cancel -> RemoteActions.turnOff(this)
                             RemoteAction.EndSession -> RemoteActions.endSession(this)
                         }
                     },
-                    onLink = { linker?.start(scope) },
+                    onLink = { linker?.let { l -> notificationAsk.then { l.start(scope) } } },
                     onCloseLink = { linker?.stop() },
                     onAnswer = { allow -> linker?.answer(allow) },
                     onStopCapture = { startService(stopIntent(this)) },

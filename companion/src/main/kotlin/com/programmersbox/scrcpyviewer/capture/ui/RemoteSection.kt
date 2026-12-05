@@ -47,6 +47,8 @@ data class RemoteSectionActions(
     val onOpenDeveloperOptions: () -> Unit = {},
     /** **Allow notifications**, shown instead of the turn-on button while the pairing notification would be dropped. */
     val onAllowNotifications: () -> Unit = {},
+    /** Runs **Link a computer**'s start; the app asks for notifications first (Android 13+). */
+    val beforeLink: (start: () -> Unit) -> Unit = { it() },
 )
 
 /** Sessions the phone shows; the tablet shows every kept one (the store keeps the last 20). */
@@ -74,7 +76,7 @@ fun RemoteSection(view: RemoteView, linker: CodeLinker?, actions: RemoteSectionA
         }
         if (linker != null) {
             Section("Link a computer")
-            LinkCodeCard(linker)
+            LinkCodeCard(linker, actions.beforeLink)
         }
     }
 }
@@ -99,7 +101,7 @@ fun RemotePane(view: RemoteView, linker: CodeLinker?, actions: RemoteSectionActi
         }
         if (linker != null) {
             Section("Link a computer")
-            LinkCodeCard(linker)
+            LinkCodeCard(linker, actions.beforeLink)
         }
     }
 }

@@ -110,6 +110,27 @@ class AndroidSelfAdb(context: Context) : SelfAdb {
         }
     }
 
+    /**
+     * Over the Wireless debugging connect port when it's on (the pairing made the key trusted there), else over 5555
+     * itself, on loopback. adbd answers, then restarts in USB mode; the caller checks 5555.
+     */
+    override suspend fun usb() {
+        ensureKey()
+        val port = connectPort() ?: ADB_PORT
+        val kadb = Kadb.create(LOOPBACK, port, CONNECT_TIMEOUT_MS, SOCKET_TIMEOUT_MS)
+        try {
+            closingOnCancel(kadb) {
+                kadb.open("usb:").use { stream -> runCatching { stream.source.readUtf8() } }
+            }
+        } catch (e: AdbAuthException) {
+            throw AdbNotPaired()
+        } catch (e: AdbPairAuthException) {
+            throw AdbNotPaired()
+        } finally {
+            runCatching { kadb.close() }
+        }
+    }
+
     override suspend fun adbListening(): Boolean = runInterruptible(Dispatchers.IO) { probeAdbListening() }
 
     /** This device's own port for [type], or null when none shows within [DISCOVER_MS]. */
@@ -193,6 +214,7 @@ class AndroidSelfAdb(context: Context) : SelfAdb {
         val pairs = OnePairAtATime()
         const val CONNECT_TIMEOUT_MS = 5_000
         const val SOCKET_TIMEOUT_MS = 10_000
+        const val ADB_PORT = 5555
         val keyLock = Any()
         var keyReady = false
     }

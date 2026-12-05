@@ -54,7 +54,7 @@ class CompanionEditionTest {
             if ("install" in args) { name = "1.30.0-wear"; ProcessResult(0, "Success", "") } else null
         }
         assertEquals(InstallResult.Ok, i.install(CompanionEdition.Wear))
-        assertEquals(listOf("-s R5CX install -r $wearApk"), log.lines.filter { it.startsWith("adb ") }.map { it.removePrefix("adb ") })
+        assertEquals(listOf("-s R5CX install -r -g $wearApk"), log.lines.filter { it.startsWith("adb ") }.map { it.removePrefix("adb ") })
         assertEquals(CompanionEdition.Wear, i.installedEdition())
     }
 

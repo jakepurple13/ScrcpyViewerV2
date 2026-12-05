@@ -34,6 +34,12 @@ interface SelfAdb {
      */
     suspend fun tcpip(port: Int)
 
+    /**
+     * Asks adbd to leave network mode (`usb:`), so 5555 stops listening. Its reply means nothing: the caller checks
+     * [adbListening]. @throws AdbNotPaired when adbd rejects the companion's key; anything else is a failure.
+     */
+    suspend fun usb()
+
     /** Whether adbd listens on 5555. */
     suspend fun adbListening(): Boolean
 }
@@ -108,6 +114,29 @@ class AdbTurnOn(
             job = null
             _state.value = TurnOnState.Idle
         }
+    }
+
+    /**
+     * Turn off's half for adb: when the companion paired once ([RemotePrefs.adbPaired]) and 5555 listens, stops any
+     * run and asks adbd to leave network mode ([SelfAdb.usb]). Never trusts the reply: true only once 5555 stops
+     * listening within [listenFor] (or wasn't listening). Not paired: nothing is sent, false (network adb stays on
+     * until a restart, as the card says). Never throws, so a failure can't hold up Turn off. Call it off the main
+     * thread ([closeNetworkAdbLater]).
+     */
+    suspend fun closeNetworkAdb(): Boolean {
+        cancel()
+        if (!prefs.adbPaired) return false
+        if (!listening()) return true
+        attempt { adb.usb() }
+        return withTimeoutOrNull(listenFor) {
+            while (listening()) delay(poll)
+            true
+        } ?: !listening()
+    }
+
+    /** [closeNetworkAdb] on this run's background scope; [done] gets whether 5555 stopped. */
+    fun closeNetworkAdbLater(done: (Boolean) -> Unit = {}) {
+        scope.launch { done(closeNetworkAdb()) }
     }
 
     /** The pairing code the owner typed into the notification. Ignored unless a code is awaited. */
