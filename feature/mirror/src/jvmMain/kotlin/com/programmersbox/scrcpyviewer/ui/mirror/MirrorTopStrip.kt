@@ -111,7 +111,7 @@ internal object NoTitleBarScope : AppTitleBarScope {
  * following, opening a second window or resizing never changes the bar in one frame.
  */
 @Composable
-internal fun AppTitleBarScope.TopStrip(
+fun AppTitleBarScope.TopStrip(
     state: MirrorUiState,
     follow: FollowStrip? = null,
     arrange: ArrangeStrip? = null,

@@ -70,9 +70,6 @@ kotlin {
             implementation(libs.ktor.serialization.kotlinx.json)
             implementation(libs.androidx.navigation3.ui)
             implementation(libs.lifecycle.runtime.compose)
-            implementation(libs.qrose)
-            implementation(libs.bouncycastle.bcpkix)
-            implementation(project(":capture-protocol"))
             implementation(project(":core:common"))
             implementation(project(":core:device"))
             implementation(project(":core:ui"))
@@ -88,6 +85,7 @@ kotlin {
             implementation(project(":feature:actions"))
             implementation(project(":feature:devices"))
             implementation(project(":feature:mirror"))
+            implementation(project(":feature:agent"))
             implementation(libs.nucleus.updater)
             implementation(libs.nucleus.application)
             implementation(libs.nucleus.share)
@@ -99,14 +97,11 @@ kotlin {
             implementation(libs.jna)
             implementation(libs.aboutlibraries.core)
             implementation(libs.aboutlibraries.compose.core)
-            implementation(libs.sqlite.jdbc)
-            implementation(libs.ktor.server.core)
-            implementation(libs.ktor.server.cio)
-            implementation(libs.ktor.server.sse)
-            implementation(libs.mcp.kotlin.sdk.server)
         }
         jvmTest.dependencies {
             implementation(libs.ktor.client.mock)
+            // NarrowWidthsTest builds Network tab states.
+            implementation(project(":capture-protocol"))
             // Fakes and builders from the features' own tests (scrcpy.jvm's testOutput).
             implementation(project(":feature:database", "testOutput"))
             implementation(project(":feature:traces", "testOutput"))
@@ -116,7 +111,7 @@ kotlin {
             implementation(project(":feature:actions", "testOutput"))
             implementation(project(":feature:devices", "testOutput"))
             implementation(project(":feature:mirror", "testOutput"))
-            implementation(libs.mcp.kotlin.sdk.client)
+            implementation(project(":feature:agent", "testOutput"))
         }
     }
 }

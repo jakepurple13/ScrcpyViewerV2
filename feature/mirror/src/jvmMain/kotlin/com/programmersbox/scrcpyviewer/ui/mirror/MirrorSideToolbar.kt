@@ -152,7 +152,7 @@ private fun ToolbarButton(
 }
 
 @Composable
-internal fun StatusLine(state: MirrorUiState, readouts: StatusReadouts? = null) {
+fun StatusLine(state: MirrorUiState, readouts: StatusReadouts? = null) {
     val colors = MaterialTheme.colorScheme
     BoxWithConstraints(Modifier.fillMaxWidth().background(colors.surfaceContainer)) {
         // Secondary readouts go first when narrow: the encoder, then the "shown at" suffix, then the fps.
