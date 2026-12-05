@@ -14,7 +14,7 @@ import java.util.Collections
 import kotlin.io.path.writeText
 
 /** `bugreportz -p` lines come from [stream]; `adb pull` waits for [pullGate] and writes the zip into its `.part` file. */
-internal class FakeBugreportAdb : AdbClient(adbPath = { error("no real adb in tests") }) {
+class FakeBugreportAdb : AdbClient(adbPath = { error("no real adb in tests") }) {
     private val streams = java.util.concurrent.ConcurrentHashMap<String, Channel<String>>()
     val streamCommands: MutableList<String> = Collections.synchronizedList(mutableListOf())
     val streamCancelled = CompletableDeferred<Unit>()
@@ -81,7 +81,7 @@ internal class FakeBugreportAdb : AdbClient(adbPath = { error("no real adb in te
     }
 }
 
-internal class FakeProcess(private val gate: CompletableDeferred<Unit>, private val exit: Int) : Process() {
+class FakeProcess(private val gate: CompletableDeferred<Unit>, private val exit: Int) : Process() {
     @Volatile
     var destroyed = false
 

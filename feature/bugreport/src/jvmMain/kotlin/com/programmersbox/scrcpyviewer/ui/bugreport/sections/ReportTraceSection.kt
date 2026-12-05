@@ -98,7 +98,7 @@ private const val ScrollFrames = 120
  * one.
  */
 @Composable
-internal fun ReportTraceSection(
+fun ReportTraceSection(
     data: TraceData?,
     selected: TraceFile?,
     handle: TraceHandle?,

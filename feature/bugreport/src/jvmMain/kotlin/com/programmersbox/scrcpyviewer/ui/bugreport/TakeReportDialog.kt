@@ -79,7 +79,7 @@ import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 internal const val TAKE_REPORT_BODY = "This can take several minutes. You can keep using the phone."
 
 /** Test tag of the take-report dialog's card. */
-internal const val TakeReportCardTag = "take-report-card"
+const val TakeReportCardTag = "take-report-card"
 
 /**
  * The take-report dialog's card for [job]: the device, a bar, the three steps (Collecting on the phone with its

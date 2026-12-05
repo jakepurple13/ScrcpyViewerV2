@@ -107,7 +107,7 @@ const val DROP_NOT_A_REPORT_OR_TRACE_LABEL = "Only a bug report .zip or a trace 
  * A running job's step in the few words a tile or a popup row has room for: "[collecting] · 42%" (or "[collecting]…"
  * before the phone reports a fraction), "Copying…", "Opening…".
  */
-internal fun shortJobStep(state: JobState, collecting: String): String = when (state) {
+fun shortJobStep(state: JobState, collecting: String): String = when (state) {
     is JobState.Collecting -> state.fraction?.let { "$collecting · ${percent(it)}%" } ?: "$collecting…"
     is JobState.Copying -> "Copying…"
     JobState.Opening -> "Opening…"
@@ -285,7 +285,7 @@ fun tracesIn(paths: List<Path>): List<Path> =
  */
 @Stable
 @OptIn(ExperimentalComposeUiApi::class)
-class ReportZipDropTarget internal constructor(
+class ReportZipDropTarget(
     private val onZips: (List<Path>) -> Unit,
     private val onTraces: ((List<Path>) -> Unit)? = null,
     /** Reads the drag's data (tests pass their own). */

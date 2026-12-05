@@ -508,28 +508,6 @@ class BugReportJobsTest {
         assertEquals(StartResult.Started, jobs.start(galaxy.copy(info = null)))
     }
 
-    @Test
-    fun koinProvidesJobsAndSaveDir() {
-        val dir = Files.createTempDirectory("bugreport-koin")
-        val koin = com.programmersbox.scrcpyviewer.di.startAppKoin(
-            dir,
-            adbClientFactory = { com.programmersbox.scrcpyviewer.FakeAdbClient() },
-            updateBackend = com.programmersbox.scrcpyviewer.update.FakeUpdateBackend(),
-            emulatorEnvironment = com.programmersbox.scrcpyviewer.fakeEmulatorEnvironment(dir),
-            telemetryConfig = com.programmersbox.scrcpyviewer.telemetry.TelemetryConfig.Disabled,
-        )
-        try {
-            assertEquals(
-                Path.of(System.getProperty("user.home"), "Downloads", "Scrcpy Vwr", "Bug reports"),
-                koin.get<BugReportSaveDir>().path,
-            )
-            assertTrue(koin.get<BugReportJobs>() === koin.get<BugReportJobs>())
-        } finally {
-            koin.get<AppScope>().cancel()
-            org.koin.core.context.stopKoin()
-        }
-    }
-
     // Waits only wait on states that stay until the test moves on (a gate holds each transient one), so the conflating
     // StateFlow can't skip them. The ceiling only matters when something is stuck, so it is generous for slow CI.
     private suspend fun awaitState(serial: String, match: (JobState) -> Boolean) =

@@ -28,19 +28,19 @@ internal fun millisToNextSecond(elapsedMillis: Long): Long = 1000L - Math.floorM
  * Where the timers read the time ([now]) and how they wait for the next tick ([awaitTick], given the elapsed time so
  * far: by default until the next whole second). Tests provide their own, so no real time passes.
  */
-internal class ElapsedClock(
+class ElapsedClock(
     val now: () -> Long = System::currentTimeMillis,
     val awaitTick: suspend (elapsedMillis: Long) -> Unit = { delay(millisToNextSecond(it)) },
 )
 
-internal val LocalElapsedClock = compositionLocalOf { ElapsedClock() }
+val LocalElapsedClock = compositionLocalOf { ElapsedClock() }
 
 /**
  * The current time, refreshed once a second on the whole second of [startedAt], only while [active]. One of these
  * serves every timer in a composition; none runs when nothing is.
  */
 @Composable
-internal fun rememberTickingNow(active: Boolean, startedAt: Long): State<Long> {
+fun rememberTickingNow(active: Boolean, startedAt: Long): State<Long> {
     val clock = LocalElapsedClock.current
     return produceState(clock.now(), active, startedAt, clock) {
         value = clock.now()
@@ -76,4 +76,4 @@ internal fun ElapsedText(
 }
 
 /** Digits of equal width, so a ticking time doesn't jitter. */
-internal fun TextStyle.tabular(): TextStyle = copy(fontFeatureSettings = "tnum")
+fun TextStyle.tabular(): TextStyle = copy(fontFeatureSettings = "tnum")

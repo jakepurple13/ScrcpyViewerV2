@@ -85,7 +85,7 @@ import kotlin.test.assertTrue
 private const val MS = 1_000_000L
 
 /** A report trace's handle driven by hand: its key is [trace]'s entry in a report zip. */
-internal class FakeReportHandle(trace: TraceFile, initial: TraceLoad) : TraceHandle {
+class FakeReportHandle(trace: TraceFile, initial: TraceLoad) : TraceHandle {
     override val key: TraceKey = TraceKey.InReport(Path.of("/tmp/bugreport.zip"), trace.entry)
     override val state = MutableStateFlow(initial)
     override fun keepInstalled() = Unit
@@ -94,7 +94,7 @@ internal class FakeReportHandle(trace: TraceFile, initial: TraceLoad) : TraceHan
 
 /** A view's own wait on [tool], for a section hosted without a `ReportTrace`. */
 @androidx.compose.runtime.Composable
-internal fun rememberTestWait(tool: com.programmersbox.scrcpyviewer.bugreport.trace.TraceTool): com.programmersbox.scrcpyviewer.ui.traces.ToolWait {
+fun rememberTestWait(tool: com.programmersbox.scrcpyviewer.bugreport.trace.TraceTool): com.programmersbox.scrcpyviewer.ui.traces.ToolWait {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     return androidx.compose.runtime.remember(tool) { com.programmersbox.scrcpyviewer.ui.traces.ToolWait(tool, scope) }
 }
@@ -111,7 +111,7 @@ private class EmptyQueries : TraceQueries {
 }
 
 /** A 1 s trace read by [EmptyQueries], its timeline from [FakeTimelineSource]. */
-internal fun emptyLoadedTrace(): LoadedTrace {
+fun emptyLoadedTrace(): LoadedTrace {
     val source = FakeTimelineSource()
     val queries: TraceQueries = EmptyQueries()
     return LoadedTrace(

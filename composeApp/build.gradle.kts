@@ -13,7 +13,6 @@ plugins {
     alias(libs.plugins.kotlinSerialization)
     alias(libs.plugins.nucleus)
     alias(libs.plugins.aboutLibraries)
-    alias(libs.plugins.wire)
 }
 
 // Feeds packageVersion. Lives in the root gradle.properties, shared with :core:common (APP_VERSION) and :companion.
@@ -60,10 +59,6 @@ val hostOs: String = System.getProperty("os.name").lowercase()
 
 kotlin {
     sourceSets {
-        // The Wire plugin generates the protobuf classes into commonMain (the only target is jvm).
-        commonMain.dependencies {
-            implementation(libs.wire.runtime)
-        }
         jvmMain {
             resources.srcDir(files(licensesResourceDir).builtBy(exportLicenses))
         }
@@ -87,6 +82,7 @@ kotlin {
             implementation(project(":feature:files"))
             implementation(project(":feature:database"))
             implementation(project(":feature:traces"))
+            implementation(project(":feature:bugreport"))
             implementation(libs.nucleus.updater)
             implementation(libs.nucleus.application)
             implementation(libs.nucleus.share)
@@ -109,30 +105,10 @@ kotlin {
             // Fakes and builders from the features' own tests (scrcpy.jvm's testOutput).
             implementation(project(":feature:database", "testOutput"))
             implementation(project(":feature:traces", "testOutput"))
+            implementation(project(":feature:bugreport", "testOutput"))
             implementation(libs.mcp.kotlin.sdk.client)
         }
     }
-}
-
-// Protobuf schemas vendored from AOSP (src/jvmMain/proto), decoded by the bug report viewer. Only what the viewer reads
-// is generated: the pruned fields are skipped as unknown fields when a message is decoded.
-wire {
-    sourcePath {
-        srcDir("src/jvmMain/proto")
-    }
-    root("Tombstone")
-    prune("Tombstone#guest_arch")
-    prune("Tombstone#guest_threads")
-    prune("Tombstone#crash_details")
-    prune("Tombstone#causes")
-    prune("Tombstone#memory_mappings")
-    prune("Tombstone#log_buffers")
-    prune("Tombstone#open_fds")
-    prune("Tombstone#stack_history_buffer")
-    prune("Thread#registers")
-    prune("Thread#memory_dump")
-    prune("Signal#fault_adjacent_metadata")
-    kotlin {}
 }
 
 // Packaging is Nucleus' (a fork of Compose Desktop's that packages through electron-builder, so it needs Node.js).

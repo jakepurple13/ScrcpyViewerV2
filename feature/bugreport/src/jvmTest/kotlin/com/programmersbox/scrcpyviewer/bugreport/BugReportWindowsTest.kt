@@ -257,23 +257,4 @@ class BugReportWindowsTest {
         val open = w.open.await { list -> list.any { it.zip == c } }
         assertEquals(listOf(b to 1, c to 2), open.map { it.zip to it.cascade })
     }
-
-    @Test
-    fun koinCreatesWindowsAtStartAndProvidesTheCacheDir() {
-        val home = createTempDirectory("bugreport-windows-koin")
-        val koin = com.programmersbox.scrcpyviewer.di.startAppKoin(
-            home,
-            adbClientFactory = { com.programmersbox.scrcpyviewer.FakeAdbClient() },
-            updateBackend = com.programmersbox.scrcpyviewer.update.FakeUpdateBackend(),
-            emulatorEnvironment = com.programmersbox.scrcpyviewer.fakeEmulatorEnvironment(home),
-            telemetryConfig = com.programmersbox.scrcpyviewer.telemetry.TelemetryConfig.Disabled,
-        )
-        try {
-            assertEquals(home.resolve("bugreports-cache"), koin.get<BugReportCacheDir>().path)
-            assertTrue(koin.get<BugReportWindows>() === koin.get<BugReportWindows>())
-        } finally {
-            koin.get<com.programmersbox.scrcpyviewer.di.AppScope>().cancel()
-            org.koin.core.context.stopKoin()
-        }
-    }
 }

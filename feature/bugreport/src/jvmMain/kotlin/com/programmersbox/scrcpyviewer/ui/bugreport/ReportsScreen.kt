@@ -111,16 +111,16 @@ internal fun percent(fraction: Float): Int = (fraction * 100).toInt().coerceIn(0
  * How far along a job is, for its bar and rings: the phone's fraction while collecting (null until it reports one,
  * shown indeterminate), full once collecting is done. Collecting never moves back ([com.programmersbox.scrcpyviewer.bugreport.BugReportJobs]).
  */
-internal fun jobProgress(state: JobState): Float? = when (state) {
+fun jobProgress(state: JobState): Float? = when (state) {
     is JobState.Collecting -> state.fraction
     else -> 1f
 }
 
 /** The rail ring's value for [jobs]: the job furthest behind among those with a known fraction; null if none has one. */
-internal fun railProgress(jobs: Collection<BugReportJob>): Float? = jobs.mapNotNull { jobProgress(it.state) }.minOrNull()
+fun railProgress(jobs: Collection<BugReportJob>): Float? = jobs.mapNotNull { jobProgress(it.state) }.minOrNull()
 
 /** Test tag of the expanding wrapper around [serial]'s job row. */
-internal fun jobRowTag(serial: String) = "report-job-$serial"
+fun jobRowTag(serial: String) = "report-job-$serial"
 
 /**
  * The Reports rail destination: Open file… and the drop hint, the reports being taken (a ring, the device, the step
@@ -332,7 +332,7 @@ private fun FileRow(
  * (fades under reduce motion), keeping its last value as it leaves.
  */
 @Composable
-internal fun ReportsRailRing(running: Boolean, progress: Float?) {
+fun ReportsRailRing(running: Boolean, progress: Float?) {
     val reduceMotion = LocalReduceMotion.current
     val last = remember { LastProgress() }
     if (running) last.value = progress

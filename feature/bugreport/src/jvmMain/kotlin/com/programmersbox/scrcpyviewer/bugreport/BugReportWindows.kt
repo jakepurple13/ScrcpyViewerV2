@@ -105,7 +105,7 @@ const val RECENT_BUG_REPORTS = 10
  * [ReportSource.FromDevice]: it subscribes as it is created, so the app creates it at start. Each report that opens
  * a window sends `bugreport_opened` with its [ReportSource]; a refused file or a window brought forward sends nothing.
  */
-class BugReportWindows internal constructor(
+class BugReportWindows(
     private val settings: AppSettings,
     finished: Flow<BugReportJob>,
     private val scope: CoroutineScope,
