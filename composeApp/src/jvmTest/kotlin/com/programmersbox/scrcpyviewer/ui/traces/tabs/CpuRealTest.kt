@@ -6,6 +6,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assume.assumeTrue
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -16,6 +17,8 @@ import kotlin.test.assertTrue
  * The CPU queries on a real trace. Local only: skipped unless `-PtraceProcessor=PATH` and `-PtraceProcessorTrace=PATH`
  * (the Galaxy A15 trace: 8 CPUs, six little and two big, with sched, cpufreq and thread states) are given.
  */
+private const val MS = 1_000_000L
+
 class CpuRealTest {
     private val binary: Path? = System.getProperty("scrcpyviewer.traceProcessor")?.let(Path::of)?.takeIf(Files::exists)
     private val trace: Path? = System.getProperty("scrcpyviewer.traceProcessorTrace")?.let(Path::of)?.takeIf(Files::exists)
@@ -52,6 +55,34 @@ class CpuRealTest {
         assertTrue(f.topThreads.zipWithNext().all { (a, b) -> a.runningNs >= b.runningNs }, "busiest threads first")
         assertTrue(f.topThreads.all { (it.runnableNs ?: -1) >= 0 }, "the A15 trace has thread states")
         assertTrue(f.topThreads.any { (it.runnableNs ?: 0) > 0 }, "some threads waited to run")
+    }
+
+    /**
+     * The bundled `traces/clusters.perfetto-trace` (made from `clusters.textproto`): its CPU info puts CPUs 0–1 and
+     * 2–3 in two clusters, and CPU 1 is seen at one frequency only. The real processor's `cpu.cluster_id` groups it
+     * with CPU 0, where the frequencies seen would have split it off. Needs only `-PtraceProcessor`.
+     */
+    @Test
+    fun clusterIdsGroupCpusInARealTrace() {
+        assumeTrue("no -PtraceProcessor", binary != null)
+        val file = Files.createTempFile("clusters", ".perfetto-trace")
+        try {
+            javaClass.getResourceAsStream("/traces/clusters.perfetto-trace")!!.use { Files.copy(it, file, StandardCopyOption.REPLACE_EXISTING) }
+            val session = runBlocking { TraceProcessorSession.start(binary!!, file) }
+            try {
+                val f = assertNotNull(runBlocking { cpuFacts(session::query) })
+                assertEquals(listOf(listOf(0, 1), listOf(2, 3)), f.freqResidency.map { it.cpus })
+                // CPU 0: 2 s at 300 MHz, 1 s each at 1000 and 2000; CPU 1: 4 s at 300. Averaged over the two.
+                assertEquals(
+                    listOf(300_000L to 3_000 * MS, 1_000_000L to 500 * MS, 2_000_000L to 500 * MS),
+                    f.freqResidency[0].freqs.map { it.khz to it.ns },
+                )
+            } finally {
+                session.close()
+            }
+        } finally {
+            Files.deleteIfExists(file)
+        }
     }
 
     /** Two clusters (CPU 0–5, CPU 6–7), each with its time at every frequency adding up to about the trace's span. */
