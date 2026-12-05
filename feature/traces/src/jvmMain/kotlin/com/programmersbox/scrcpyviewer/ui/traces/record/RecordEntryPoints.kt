@@ -170,6 +170,9 @@ fun mainWindowFailures(failures: Flow<TraceRecordJob>, requests: MainWindowReque
 /** The snackbar message of a recording that ended saved while its window's dialog was closed. */
 const val TraceSavedText = "Trace saved"
 
+/** The same, for a trace `perfetto` hadn't finished writing when it was copied ([RecordState.Done.incomplete]). */
+const val TraceSavedIncompleteText = "Trace saved, but it may be incomplete"
+
 /** Its action: shows the trace in the main window's Traces. */
 const val OpenSavedTraceText = "Open"
 
@@ -193,7 +196,8 @@ suspend fun showRecordEndsInWindow(
                 if (result == SnackbarResult.ActionPerformed) onTryAgain(job)
             }
             is RecordState.Done -> {
-                val result = snackbar.showSnackbar(TraceSavedText, actionLabel = OpenSavedTraceText, duration = SnackbarDuration.Long)
+                val message = if (state.incomplete) TraceSavedIncompleteText else TraceSavedText
+                val result = snackbar.showSnackbar(message, actionLabel = OpenSavedTraceText, duration = SnackbarDuration.Long)
                 if (result == SnackbarResult.ActionPerformed) onOpen(state.file)
             }
             else -> Unit

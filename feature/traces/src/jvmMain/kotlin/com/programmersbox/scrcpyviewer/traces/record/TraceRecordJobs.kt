@@ -55,7 +55,11 @@ sealed interface RecordState {
 
     data class Failed(val message: String) : RecordState
 
-    data class Done(val file: Path) : RecordState
+    /**
+     * The trace is saved as [file]. [incomplete] when `perfetto` hadn't finished writing it within the stop wait (it
+     * was still running, or its file still growing): the file was copied anyway and may be cut short.
+     */
+    data class Done(val file: Path, val incomplete: Boolean = false) : RecordState
 }
 
 data class TraceRecordJob(
@@ -417,31 +421,51 @@ class TraceRecordJobs(
         var endedAt = recStart
         // A single missed get-state is a busy adb server, not a lost phone: two in a row end the recording.
         var missed = 0
+        // Once perfetto is gone: when it went (or was stopped), and the last size read of its file.
+        var finishingSince: Long? = null
+        var lastSize: Long? = null
+        var sizeReads = 0
+        var incomplete = false
         while (true) {
-            if (termAt == null) withTimeoutOrNull(POLL_MS) { state.stopRequested.await() } else delay(POLL_MS)
+            if (termAt == null && !state.ended) withTimeoutOrNull(POLL_MS) { state.stopRequested.await() } else delay(POLL_MS)
             if (!stillConnected(serial)) {
                 if (++missed >= DISCONNECT_MISSES) return disconnected(name)
                 continue
             }
             missed = 0
             val now = clock()
-            endedAt = now
-            if (termAt == null && (state.stopRequested.isCompleted || now - recStart >= total)) {
-                termAt = now
-                adb.shell(serial, "kill -TERM ${shellQuote(pid.toString())}")
-            }
-            val alive = adb.shell(serial, "${isPerfetto(pid)}; echo $?").lines().lastOrNull { it.isNotBlank() }?.trim() == "0"
-            if (!alive) {
+            if (!state.ended) {
+                endedAt = now
+                if (termAt == null && (state.stopRequested.isCompleted || now - recStart >= total)) {
+                    termAt = now
+                    adb.shell(serial, "kill -TERM ${shellQuote(pid.toString())}")
+                }
+                val alive = adb.shell(serial, "${isPerfetto(pid)}; echo $?").lines().lastOrNull { it.isNotBlank() }?.trim() == "0"
+                if (alive) {
+                    // perfetto still flushing long after the stop: copy what it wrote, marked; the cleanup stops it.
+                    if (termAt != null && now - termAt > STOP_WAIT_MS) {
+                        incomplete = true
+                        break
+                    }
+                    setState(serial, RecordState.Recording((now - recStart).coerceIn(0, total), total, null))
+                    continue
+                }
                 state.ended = true
+                finishingSince = termAt ?: now
+            }
+            // perfetto is gone, but its last writes may still be landing: copy once two size reads in a row agree.
+            val size = adb.shell(serial, "stat -c %s ${shellQuote(tracePath)}").trim().toLongOrNull()
+            if (sizeReads > 0 && size == lastSize) break
+            lastSize = size
+            sizeReads++
+            if (now - finishingSince!! > STOP_WAIT_MS) {
+                incomplete = true
                 break
             }
-            // perfetto still flushing long after the stop: copy what it wrote; the cleanup kills it.
-            if (termAt != null && now - termAt > STOP_WAIT_MS) break
-            setState(serial, RecordState.Recording((now - recStart).coerceIn(0, total), total, null))
         }
         val recordedSeconds = (((endedAt - recStart).coerceIn(0, total) + 500) / 1000).toInt().coerceAtLeast(1)
         // The enum name, not the label: the list maps it to today's label.
-        val sidecar = TraceSidecar(name, options.preset.name, recordedSeconds, options.app?.takeIf { it.isNotBlank() })
+        val sidecar = TraceSidecar(name, options.preset.name, recordedSeconds, options.app?.takeIf { it.isNotBlank() }, incomplete)
         return pull(serial, name, tracePath, startedAt, sidecar, moved, state, startError)
     }
 
@@ -553,7 +577,7 @@ class TraceRecordJobs(
                 return copyFailed(e.message ?: e.javaClass.simpleName)
             }
             setState(serial, RecordState.Opening)
-            return RecordState.Done(file)
+            return RecordState.Done(file, sidecar.incomplete)
         } finally {
             withContext(NonCancellable + Dispatchers.IO) {
                 val process = started
@@ -617,7 +641,10 @@ class TraceRecordJobs(
         const val GET_STATE_TIMEOUT_MS = 5_000L
         const val PUSH_TIMEOUT_MS = 30_000L
 
-        /** How long a stopped `perfetto` may take to flush before what it wrote is copied anyway. */
+        /**
+         * How long a stopped `perfetto` may take to exit and its file to stop growing before what it wrote is copied
+         * anyway, marked as possibly incomplete.
+         */
         const val STOP_WAIT_MS = 30_000L
 
         /** How long [shutdown] waits for a killed pull to go, so its `.part` file can be deleted. */

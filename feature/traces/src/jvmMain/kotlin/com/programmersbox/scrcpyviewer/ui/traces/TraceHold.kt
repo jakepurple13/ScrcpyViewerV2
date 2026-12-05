@@ -60,11 +60,11 @@ class TraceHold(private val sessions: TraceSessions, private val resolve: suspen
         sessions.retry(k)
     }
 
-    /** Reads the held trace again for every holder when [stuck] is still its session (a SQL query that wouldn't stop). */
-    fun reload(stuck: TraceQueries) {
-        val k = _key.value ?: return
-        sessions.reload(k, stuck)
-    }
+    /**
+     * Reads the trace whose session [stuck] is again, for every holder, when it is still that trace's session (a SQL
+     * query that wouldn't stop). That trace may no longer be the held one: the view moved on while its probe waited.
+     */
+    fun reload(stuck: TraceQueries) = sessions.reload(stuck)
 
     private fun releaseHeld() {
         val old = _handle.value

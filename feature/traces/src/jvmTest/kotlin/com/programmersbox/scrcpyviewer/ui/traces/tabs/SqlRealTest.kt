@@ -55,6 +55,35 @@ class SqlRealTest {
     }
 
     /**
+     * The session-changing statements are refused, and each of them really would change v59.1's session: run directly,
+     * each succeeds and leaves something behind for the next query.
+     */
+    @Test
+    fun sessionChangesAreRefusedAndWouldChangeTheSession() = withSession { session ->
+        val changes = listOf(
+            "SELECT import('android.frames.timeline')" to "SELECT COUNT(*) FROM android_frames",
+            "SELECT create_function('vwr_f()', 'INT', 'SELECT 1')" to "SELECT vwr_f()",
+            "SELECT \"create_function\"('vwr_q()', 'INT', 'SELECT 7')" to "SELECT vwr_q()",
+            "SELECT [create_view_function]('vwr_w()', 'x INT', 'SELECT 3 AS x')" to "SELECT * FROM vwr_w()",
+            "SELECT run_metric('android/android_startup.sql')" to "SELECT COUNT(*) FROM android_startup_output",
+            "SELECT create_view_function('vwr_v()', 'x INT', 'SELECT 1 AS x')" to "SELECT * FROM vwr_v()",
+            "CREATE PERFETTO FUNCTION vwr_g() RETURNS INT AS SELECT 2" to "SELECT vwr_g()",
+        )
+        for ((change, after) in changes) {
+            assertEquals(SqlCheck.Refused(SessionChangeText), checkReadOnlySql(change), change)
+            session.query(change)
+            session.query(after)
+        }
+    }
+
+    /** The processor's decimals (doubles) show without an exponent. */
+    @Test
+    fun decimalsArePlain() = withSession { session ->
+        val row = session.query("SELECT 1e-7 AS tiny, 1e20 AS big, 2.5 AS half, 10 / 4.0 AS q").rows.single()
+        assertEquals(listOf("0.0000001", "100000000000000000000", "2.5", "2.5"), row.map(::sqlCellText))
+    }
+
+    /**
      * A cancelled query that ends on its own leaves the shared session usable and asks for no reload: the next query
      * (another tab's) answers once the processor has finished the cancelled statement.
      */

@@ -156,6 +156,17 @@ class TraceRecordConfigTest {
         assertTrue("android.power" !in buildTraceConfig(TraceRecordOptions(), 34))
     }
 
+    /** Every preset records the CPU info, so the CPU tab can group cores by the trace's own clusters. */
+    @Test
+    fun everyPresetRecordsSystemInfo() {
+        for (preset in TracePreset.entries) {
+            for (sdk in listOf(28, 31, 34)) {
+                val cfg = buildTraceConfig(TraceRecordOptions(preset = preset), sdk)
+                assertTrue("name: \"linux.system_info\"\n    target_buffer: 1" in cfg, "$preset on $sdk")
+            }
+        }
+    }
+
     @Test
     fun appMustBeAPackageName() {
         for (bad in listOf("com.x\"\n}", "a b", "com.x;rm", "")) {

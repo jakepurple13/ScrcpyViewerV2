@@ -466,6 +466,12 @@ class TraceLibraryTest {
     }
 
     @Test
+    fun incompleteRecordingSaysSoInItsRow() {
+        recorded("a.perfetto-trace", 1_200_000, TraceSidecar("Pixel 8", "Scrolling", 10, incomplete = true))
+        assertEquals("May be incomplete · Pixel 8 · 10 s · 1.2 MB", library().reload().single().detail)
+    }
+
+    @Test
     fun sidecarWithUnknownPresetShowsItAsIs() {
         recorded("a.perfetto-trace", 500, TraceSidecar("Pixel 8", "Lunar", 75))
         val row = library().reload().single()
