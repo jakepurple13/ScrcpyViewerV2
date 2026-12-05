@@ -23,9 +23,10 @@ jobs:
   test:
     name: ${{ matrix.os }} (jvmTest)
     runs-on: ${{ matrix.os }}
-    # A run takes about 12-15 minutes (macOS is slowest), the NDK install and the companion's native build included;
-    # a hung test otherwise holds the runner for GitHub's 6-hour default.
-    timeout-minutes: 35
+    # With every module's tests run (no build cache: a release tag, or the first run after a cache reset) the job took
+    # 21-27 minutes (macOS is slowest), the NDK install and the companion's native build included; with the cache,
+    # only changed modules and those above them run. A hung test otherwise holds the runner for GitHub's 6-hour default.
+    timeout-minutes: 55
     strategy:
       fail-fast: false
       matrix:
@@ -61,7 +62,7 @@ jobs:
       # A release tag runs every test fresh, never from the build cache (TAG_FLAGS).
       - name: Test (Linux)
         if: runner.os == 'Linux'
-        timeout-minutes: 25
+        timeout-minutes: 45
         run: |
           # Diagnostics: memory and the biggest processes every 10 s, so a runner that dies mid-step shows why.
           ( while true; do echo "MEM $(free -m | awk 'NR==2{print "used="$3"M avail="$7"M"}') $(ps -eo rss=,comm= --sort=-rss | head -3 | awk '{printf "%s=%dM ", $2, $1/1024}')"; sleep 10; done ) &
@@ -71,7 +72,7 @@ jobs:
 
       - name: Test
         if: runner.os != 'Linux'
-        timeout-minutes: 25
+        timeout-minutes: 45
         shell: bash
         run: |
           TAG_FLAGS=()
