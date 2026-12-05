@@ -42,6 +42,7 @@ import dev.nucleusframework.window.material.MaterialDecoratedWindow
 import dev.nucleusframework.window.material.MaterialTitleBar
 import com.programmersbox.scrcpyviewer.adb.AdbClient
 import com.programmersbox.scrcpyviewer.adb.DeviceTracker
+import com.programmersbox.scrcpyviewer.adb.WirelessAdb
 import androidx.compose.runtime.CompositionLocalProvider
 import com.programmersbox.scrcpyviewer.ui.mirror.TaoMirrorWindowHandle
 import com.programmersbox.scrcpyviewer.ui.mirror.LocalMirrorWindowHandle
@@ -51,6 +52,9 @@ import com.programmersbox.scrcpyviewer.ui.mirror.MirrorWindow
 import com.programmersbox.scrcpyviewer.ui.mirror.arrange.MirrorWindows
 import com.programmersbox.scrcpyviewer.ui.mirror.arrange.WindowArranger
 import com.programmersbox.scrcpyviewer.ui.mirror.network.CaptureRegistry
+import com.programmersbox.scrcpyviewer.remote.RemoteBridge
+import com.programmersbox.scrcpyviewer.remote.RemoteDeviceStore
+import com.programmersbox.scrcpyviewer.remote.closeRemoteAccess
 import com.programmersbox.scrcpyviewer.state.AppSettings
 import com.programmersbox.scrcpyviewer.state.Settings
 import com.programmersbox.scrcpyviewer.telemetry.TelemetryEvent
@@ -214,6 +218,11 @@ fun main() {
                 mirrorController, exit = ::exitApplication, install = updateManager::installPending,
                 animateOut = quit::play, telemetry = telemetry, stopBugReports = { runCatching { bugReportJobs.shutdown() }; traceRecordJobs.shutdown() },
                 captures = koin.get<CaptureRegistry>(), stopAgentServer = koin.get<AgentServer>()::stop,
+                stopRemote = {
+                    val bridge = koin.get<RemoteBridge>()
+                    val serials = koin.get<RemoteDeviceStore>().devices.value.map { it.adbSerial }
+                    closeRemoteAccess(bridge::close, serials, koin.get<WirelessAdb>())
+                },
             )
         }
         val shutdownState by shutdown.state.collectAsState()
