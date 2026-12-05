@@ -895,7 +895,7 @@ class NetworkController(
         scope.launch { busy { installNow(edition) } }
     }
 
-    /** `adb install -r` over the old companion; a key mismatch asks to [reinstall]. */
+    /** `adb install -r -g` over the old companion; a key mismatch asks to [reinstall]. */
     fun update(host: Int = 0, edition: CompanionEdition? = null) = install(host, edition)
 
     /** Asks before [reinstall] (a companion newer than this app's, say), in view [host]'s window. */

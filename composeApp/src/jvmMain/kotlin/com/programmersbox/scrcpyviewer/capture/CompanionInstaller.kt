@@ -90,15 +90,16 @@ open class CompanionInstaller(
     open suspend fun install(): InstallResult = install(detectedEdition())
 
     /**
-     * `adb install -r` of [edition]: installs, or updates in place keeping the companion's data. Both editions share
-     * the package and key, so one replaces the other.
+     * `adb install -r -g` of [edition]: installs, or updates in place keeping the companion's data. Both editions share
+     * the package and key, so one replaces the other. `-g` grants POST_NOTIFICATIONS, so the remote-access session
+     * notification shows on Android 13+ without the owner being asked.
      */
     open suspend fun install(edition: CompanionEdition): InstallResult {
         val file = when (edition) {
             CompanionEdition.PhoneTablet -> apk
             CompanionEdition.Wear -> wearApk ?: return InstallResult.Failed("The Wear OS companion isn't bundled with this build.")
         }
-        val r = adb.exec("-s", serial, "install", "-r", file.toString())
+        val r = adb.exec("-s", serial, "install", "-r", "-g", file.toString())
         val text = (r.stdout + "\n" + r.stderr).trim()
         return when {
             "INSTALL_FAILED_UPDATE_INCOMPATIBLE" in text -> InstallResult.SignatureMismatch

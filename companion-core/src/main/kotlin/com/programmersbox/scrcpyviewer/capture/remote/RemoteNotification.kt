@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 
 internal const val REMOTE_NOTIFICATION_ID = 0x52454d // "REM"
 private const val CHANNEL_ID = "remote_access"
@@ -14,6 +16,21 @@ fun ensureRemoteChannel(context: Context) {
     context.getSystemService(NotificationManager::class.java).createNotificationChannel(
         NotificationChannel(CHANNEL_ID, "Remote access", NotificationManager.IMPORTANCE_LOW),
     )
+}
+
+/**
+ * Whether the session notification ("*Computer* is connected · End session now") would be hidden: POST_NOTIFICATIONS
+ * not granted (Android 13+), the app's notifications turned off, or the "Remote access" channel blocked.
+ */
+fun sessionNotificationsHidden(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT >= 33 &&
+        context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+    ) {
+        return true
+    }
+    val nm = context.getSystemService(NotificationManager::class.java) ?: return true
+    if (!nm.areNotificationsEnabled()) return true
+    return nm.getNotificationChannel(CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE
 }
 
 /** "Remote access is on" while waiting; "*Computer* is connected" with End session now during a session. */
