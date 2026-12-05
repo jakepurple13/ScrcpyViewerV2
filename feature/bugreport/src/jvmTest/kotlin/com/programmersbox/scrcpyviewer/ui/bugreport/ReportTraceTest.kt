@@ -22,6 +22,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.nio.file.Path
 import java.util.Collections
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.writeText
@@ -156,7 +157,9 @@ class ReportTraceTest {
     fun fastCardSwitchKeepsOnlyTheLast() = runBlocking<Unit> {
         val tool = FakeTraceTool(initial = ready)
         val running = AtomicInteger()
-        val starts = Collections.synchronizedList(mutableListOf<Path>())
+        // The wait loop below reads it while starts on Dispatchers.Default add to it: iterating a synchronizedList
+        // there without its lock threw ConcurrentModificationException (macOS CI, PR #158).
+        val starts = CopyOnWriteArrayList<Path>()
         val firstStarted = CompletableDeferred<Unit>()
         val holding: TraceSessionStarter = { _, trace, _ ->
             starts.add(trace)
