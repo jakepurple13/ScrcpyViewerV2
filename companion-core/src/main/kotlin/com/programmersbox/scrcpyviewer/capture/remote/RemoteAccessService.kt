@@ -10,6 +10,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
+import com.programmersbox.scrcpyviewer.capture.remote.restore.adbTurnOn
 import com.programmersbox.scrcpyviewer.remote.EXTRA_SETUP_NONCE
 import com.programmersbox.scrcpyviewer.remote.LocalSetup
 import com.programmersbox.scrcpyviewer.remote.PeerId
@@ -108,7 +109,12 @@ class RemoteAccessService : Service() {
                 if (c == null) shutDown() // nothing runs: don't leave the service up just to unlink
             }
             !restartDecision(action, prefs.enabled) -> {
-                if (action == ACTION_STOP) prefs.enabled = false
+                if (action == ACTION_STOP) {
+                    prefs.enabled = false
+                    // The owner's Turn off also ends network adb where the companion can (paired once); on IO, and
+                    // a failure never holds Turn off up.
+                    adbTurnOn(this).closeNetworkAdbLater { RemoteStatus.refreshNow() }
+                }
                 shutDown()
                 return START_NOT_STICKY
             }

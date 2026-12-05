@@ -63,6 +63,14 @@ private class FakeAdb : SelfAdb {
         onTcpip()
     }
 
+    /** What usb() does; by default adbd leaves network mode, so 5555 stops listening. */
+    var onUsb: suspend () -> Unit = { listening = false }
+
+    override suspend fun usb() {
+        calls += "usb"
+        onUsb()
+    }
+
     override suspend fun adbListening(): Boolean {
         if (listeningThrows > 0) { listeningThrows--; throw IOException("ECONNRESET") }
         return listening
@@ -352,5 +360,53 @@ class AdbTurnOnTest {
         const val NO_WIRELESS_DEBUGGING = "Wireless debugging didn't turn on. Check it's on and you're on Wi-Fi, then try again."
         const val NO_CODE = "No pairing code came in. Tap Turn on remote debugging to try again."
         const val DIDNT_TURN_ON = "Remote debugging didn't turn on. Try again."
+    }
+
+    @Test fun turnOffWhenPairedClosesNetworkAdb() = runTest {
+        prefs.adbPaired = true
+        adb.listening = true
+        assertTrue(turnOn().closeNetworkAdb())
+        assertEquals(listOf("usb"), adb.calls)
+        assertFalse(adb.listening)
+    }
+
+    @Test fun turnOffWhenNotPairedLeavesAdbAlone() = runTest {
+        adb.listening = true
+        assertFalse(turnOn().closeNetworkAdb())
+        assertEquals(emptyList(), adb.calls)
+    }
+
+    @Test fun turnOffWithAdbAlreadyOffSendsNothing() = runTest {
+        prefs.adbPaired = true
+        assertTrue(turnOn().closeNetworkAdb())
+        assertEquals(emptyList(), adb.calls)
+    }
+
+    @Test fun turnOffTrustsOnly5555NotTheReply() = runTest {
+        prefs.adbPaired = true
+        adb.listening = true
+        adb.onUsb = {} // adbd answered, but kept listening
+        assertFalse(turnOn().closeNetworkAdb())
+        assertEquals(listOf("usb"), adb.calls)
+    }
+
+    @Test fun turnOffFailureNeverThrows() = runTest {
+        prefs.adbPaired = true
+        adb.listening = true
+        adb.onUsb = { throw IOException("closed") }
+        assertFalse(turnOn().closeNetworkAdb())
+        adb.onUsb = { throw AdbNotPaired() }
+        assertFalse(turnOn().closeNetworkAdb())
+    }
+
+    @Test fun turnOffStopsARunningTurnOn() = runTest {
+        prefs.adbPaired = true
+        adb.connectPorts = mutableListOf(null)
+        val t = turnOn()
+        t.start()
+        runCurrent()
+        assertEquals(TurnOnState.WaitingForWirelessDebugging, t.state.value)
+        t.closeNetworkAdb()
+        assertEquals(TurnOnState.Idle, t.state.value)
     }
 }
