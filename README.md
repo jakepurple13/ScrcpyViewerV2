@@ -56,7 +56,8 @@ Reach a phone, tablet or watch that is not on your network, and mirror it as if 
   and **Remove…**. Remove tells a reachable device to forget this computer. If the device can't be reached, it may
   still list this computer.
 - **Relay.** Links pass through a relay when no direct path exists. Choose **Public** (free, shared, may be slow) or
-  **Custom**. A custom relay must use https, and the app checks `<url>/ping` before it saves. To run your own, see the
+  **Custom**. A custom relay must use https. Before saving it, the app checks that it really is an iroh relay, so its
+  plain HTTP port (80) must be open as well as HTTPS. To run your own, see the
   [iroh relay docs](https://docs.iroh.computer/concepts/relays). Debug builds always use the public relay.
 - **Relay changes reach every device.** The computer sends its relay to each device every time they connect, and
   during USB setup. A device that was offline catches up on its next connect. A device stuck on a dead custom relay
