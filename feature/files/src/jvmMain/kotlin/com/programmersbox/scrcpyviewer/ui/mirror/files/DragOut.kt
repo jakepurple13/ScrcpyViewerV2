@@ -606,5 +606,5 @@ private class DragOutElement(val starter: ComposeDragOutStarter) : ModifierNodeE
 }
 
 /** Where [starter]'s OS drags start from; [OutboundDragStarter.start] takes this layout's coordinates. */
-internal fun Modifier.dragOutSource(starter: OutboundDragStarter): Modifier =
+fun Modifier.dragOutSource(starter: OutboundDragStarter): Modifier =
     if (starter is ComposeDragOutStarter) this then DragOutElement(starter) else this

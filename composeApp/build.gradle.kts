@@ -84,6 +84,8 @@ kotlin {
             implementation(project(":core:mirror-api"))
             implementation(project(":core:agent-api"))
             implementation(project(":feature:logcat"))
+            implementation(project(":feature:files"))
+            implementation(project(":feature:database"))
             implementation(libs.nucleus.updater)
             implementation(libs.nucleus.application)
             implementation(libs.nucleus.share)
@@ -103,6 +105,8 @@ kotlin {
         }
         jvmTest.dependencies {
             implementation(libs.ktor.client.mock)
+            // Fakes and builders from the features' own tests (scrcpy.jvm's testOutput).
+            implementation(project(":feature:database", "testOutput"))
             implementation(libs.mcp.kotlin.sdk.client)
         }
     }

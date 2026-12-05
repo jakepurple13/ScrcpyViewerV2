@@ -111,7 +111,7 @@ class NativeTransferFileDialogs(private val dialogs: NativeFileDialogs = nativeF
  * Snapshot state is written on the UI thread only (Compose drag-and-drop callbacks, effects).
  */
 @Stable
-class FileTransfers internal constructor(
+class FileTransfers(
     val queue: FileTransferQueue?,
     val pushTarget: String,
     /** Where files dragged out of the window wait ([transferCacheRoot]): such files are never taken back in. */
@@ -127,12 +127,10 @@ class FileTransfers internal constructor(
 ) {
     /** The session is not Disconnected or Failed. */
     var connected by mutableStateOf(true)
-        internal set
 
     /** Rows of the Files tab are being dragged out of the window (the OS drag runs). Plain: read by drop callbacks. */
     @Volatile
     var draggingOut = false
-        internal set
 
     /**
      * A drag of [paths] is this window's own drag out (it runs, or every path is in the cache): dropping it back in
@@ -143,7 +141,6 @@ class FileTransfers internal constructor(
 
     /** Files are being dragged over the window. */
     var dragging by mutableStateOf(false)
-        internal set
 
     /** The dragged files, or null while the platform does not tell them before the drop. */
     var dragPaths by mutableStateOf<List<Path>?>(null)
@@ -208,7 +205,6 @@ class FileTransfers internal constructor(
 
     /** Mirror of the queue's jobs (newest last), for the transfer tray. */
     var jobs by mutableStateOf<List<TransferJob>>(emptyList())
-        internal set
 
     /** Jobs queued or running. */
     val runningCount: Int get() = jobs.count { it.active }
@@ -219,7 +215,7 @@ class FileTransfers internal constructor(
  * closes, not at the click: a Reconnect while the picker is open replaces the transfers and cancels the old queue,
  * which would drop the files without a word.
  */
-internal suspend fun pickAndStart(transfers: () -> FileTransfers, pick: suspend (pushTarget: String) -> List<Path>): Boolean {
+suspend fun pickAndStart(transfers: () -> FileTransfers, pick: suspend (pushTarget: String) -> List<Path>): Boolean {
     val paths = pick(transfers().pushTarget)
     return transfers().start(paths)
 }
@@ -264,7 +260,7 @@ fun rememberFileTransfers(
 }
 
 /** The window's progress label for [progress]: none for a drag-out pull, which shows on the Files tab's drag ghost. */
-internal fun progressLabelOf(progress: TransferProgress?): String? = progress?.takeUnless { it.request.dragOut }?.label
+fun progressLabelOf(progress: TransferProgress?): String? = progress?.takeUnless { it.request.dragOut }?.label
 
 /** The session is neither Disconnected nor Failed. */
 internal fun SessionStatus.isConnected() = this != SessionStatus.Disconnected && this != SessionStatus.Failed
@@ -276,7 +272,7 @@ internal fun SessionStatus.isConnected() = this != SessionStatus.Disconnected &&
  * recomposing mid-drag keeps the drop node and its session. Runs on the UI thread.
  */
 @OptIn(ExperimentalComposeUiApi::class)
-internal data class CopyOnlyFileDropTarget(
+data class CopyOnlyFileDropTarget(
     private val transfers: FileTransfers,
     private val overSheet: (Offset) -> Boolean = { false },
     private val read: (DragAndDropEvent) -> DragData? = ::readDragData,

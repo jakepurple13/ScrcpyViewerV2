@@ -34,7 +34,7 @@ private val CHROME = DeviceApp("com.android.chrome", "Chrome", true, "1", 1)
 private val NO_ADB = object : AdbClient(adbPath = { error("no adb") }) {}
 
 /** A device with one database built from SQL; records what the controller asked it to do. */
-internal class FakeDevice(private val fixtureDir: Path, vararg schema: String) :
+class FakeDevice(private val fixtureDir: Path, vararg schema: String) :
     DeviceDatabases(NO_ADB, ShellRunner(NO_ADB, "s"), "s") {
     val calls = mutableListOf<String>()
     var running = false
@@ -74,7 +74,7 @@ internal class FakeDevice(private val fixtureDir: Path, vararg schema: String) :
 }
 
 /** [gate], when given, holds [detect] until it completes: root stays Unknown until then. */
-internal class FakeProbe(
+class FakeProbe(
     private val detected: RootState,
     private val asked: Pair<RootState, SuStyle?> = RootState.Denied to null,
     private val gate: kotlinx.coroutines.CompletableDeferred<Unit>? = null,

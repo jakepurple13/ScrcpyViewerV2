@@ -181,8 +181,9 @@ class SessionToolsTest {
         // The agent goes away mid-question: its call is cancelled.
         harness!!.transports.getValue(c).terminateSession()
         c.close()
-        eventually { "serial" !in mirrors.open.value }
-        assertTrue(mirrors.background.value.isEmpty())
+        // Wait on the background list: the session was never in the open one, so waiting on that passed at once.
+        eventually { mirrors.background.value.isEmpty() }
+        assertTrue("serial" !in mirrors.open.value)
         withTimeout(10_000) { started.await() }
     }
 

@@ -26,11 +26,11 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-internal val DEBUG_APP = DeviceApp("com.example.notes", "Notes", false, "1", 1, debuggable = true)
+val DEBUG_APP = DeviceApp("com.example.notes", "Notes", false, "1", 1, debuggable = true)
 internal val RELEASE_APP = DeviceApp("com.android.chrome", "Chrome", true, "1", 1)
 
 /** A controller over a real local copy of a small notes database (plus a 1 200-row `trace` table); runs inline. */
-internal fun notesController(running: Boolean = false, root: RootState = RootState.None): Pair<DatabaseController, FakeDevice> {
+fun notesController(running: Boolean = false, root: RootState = RootState.None): Pair<DatabaseController, FakeDevice> {
     val temp = Files.createTempDirectory("dbtab")
     val device = FakeDevice(
         Files.createTempDirectory(temp, "fx"),

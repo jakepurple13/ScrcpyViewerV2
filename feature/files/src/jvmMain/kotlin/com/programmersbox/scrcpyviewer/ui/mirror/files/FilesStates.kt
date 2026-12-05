@@ -245,7 +245,7 @@ internal fun ListingFailedState(reason: String, enabled: Boolean, onRetry: () ->
 
 /** The Files tab without adb (none found, or it failed to start): nothing can be listed. */
 @Composable
-internal fun AdbUnavailableState() {
+fun AdbUnavailableState() {
     StateMessage(
         Icons.Filled.LinkOff,
         "adb isn’t available",

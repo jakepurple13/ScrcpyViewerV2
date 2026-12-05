@@ -168,7 +168,7 @@ class DatabaseController(
         private set
 
     /** Runs after every [dock]; the sheet sets it to show the Data tab again. */
-    internal var onDock: () -> Unit = {}
+    var onDock: () -> Unit = {}
 
     val busy: Boolean get() = sync is SyncStatus.Pulling || sync == SyncStatus.Stopping || sync == SyncStatus.Writing
 

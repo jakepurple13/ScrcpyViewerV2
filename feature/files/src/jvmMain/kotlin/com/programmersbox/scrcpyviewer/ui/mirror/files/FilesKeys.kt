@@ -50,7 +50,7 @@ fun filesKeyAction(event: KeyEvent, isMac: Boolean): FilesKey? {
 }
 
 /** How the menus show a shortcut on this platform: "⇧⌘N" on macOS, "Ctrl+Shift+N" elsewhere. */
-internal fun shortcutLabel(key: String, isMac: Boolean, cmd: Boolean = true, shift: Boolean = false): String = when {
+fun shortcutLabel(key: String, isMac: Boolean, cmd: Boolean = true, shift: Boolean = false): String = when {
     isMac -> (if (shift) "⇧" else "") + (if (cmd) "⌘" else "") + key
     else -> (if (cmd) "Ctrl+" else "") + (if (shift) "Shift+" else "") + key
 }

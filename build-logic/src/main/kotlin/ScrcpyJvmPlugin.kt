@@ -40,7 +40,26 @@ class ScrcpyJvmPlugin : Plugin<Project> {
             }
         }
         tasks.matching { it.name == "jvmTest" }.configureEach { configureJvmTest(this as Test) }
+        exposeTestOutput()
     }
+}
+
+/**
+ * The module's compiled tests as a jar in the `testOutput` configuration, for the fakes and builders a higher module's
+ * tests reuse (`implementation(project(":feature:x", "testOutput"))` in its jvmTest). Gradle runs only a module's own
+ * test classes, so the reused ones never run twice. A reused helper must be public: `internal` stops at the module.
+ */
+private fun Project.exposeTestOutput() {
+    val kotlin = extensions.getByType<KotlinMultiplatformExtension>()
+    val testJar = tasks.register("jvmTestJar", org.gradle.api.tasks.bundling.Jar::class.java) {
+        archiveClassifier.set("tests")
+        from(kotlin.jvm().compilations.getByName("test").output.allOutputs)
+    }
+    configurations.create("testOutput") {
+        isCanBeConsumed = true
+        isCanBeResolved = false
+    }
+    artifacts.add("testOutput", testJar)
 }
 
 // Offscreen screenshot tests are slow; run them only with -Pscreenshots.
