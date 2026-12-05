@@ -107,8 +107,9 @@ fun sharedLinkedComputers(dir: File): LinkedComputers = synchronized(sharedLinke
 }
 
 /**
- * Remote-access settings in `remote.json`: whether it is on, and the relay the last computer set ([relayUrls] empty
- * means the public relay; [relaySetBy] names that computer). Each write keeps the other fields.
+ * Remote-access settings in `remote.json`: whether it is on, the relay the last computer set ([relayUrls] empty
+ * means the public relay; [relaySetBy] names that computer), and whether the companion's adb key is paired
+ * ([adbPaired]). Each write keeps the other fields.
  */
 class RemotePrefs(dir: File) {
     @Serializable
@@ -116,6 +117,7 @@ class RemotePrefs(dir: File) {
         val enabled: Boolean = false,
         val relayUrls: List<String> = emptyList(),
         val relaySetBy: String? = null,
+        val adbPaired: Boolean = false,
     )
 
     private val file = File(dir, "remote.json")
@@ -131,6 +133,11 @@ class RemotePrefs(dir: File) {
 
     val relayUrls: List<String>
         @Synchronized get() = read().relayUrls
+
+    /** Whether this device trusts the companion's own adb key (set after a Wireless debugging pairing). */
+    var adbPaired: Boolean
+        @Synchronized get() = read().adbPaired
+        @Synchronized set(value) = write(read().copy(adbPaired = value))
 
     val relaySetBy: String?
         @Synchronized get() = read().relaySetBy

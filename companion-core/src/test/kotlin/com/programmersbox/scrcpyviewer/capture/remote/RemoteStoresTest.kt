@@ -75,6 +75,15 @@ class RemoteStoresTest {
         assertTrue(prefs.enabled)
         assertEquals(emptyList(), prefs.relayUrls)
         assertNull(prefs.relaySetBy)
+        assertFalse(prefs.adbPaired)
+    }
+
+    @Test fun adbPairedPersistsAlongsideTheRest() {
+        RemotePrefs(dir).setRelay(listOf("https://r.example"), "Studio MacBook")
+        RemotePrefs(dir).adbPaired = true
+        val prefs = RemotePrefs(dir)
+        assertTrue(prefs.adbPaired)
+        assertEquals(listOf("https://r.example"), prefs.relayUrls)
     }
 
     @Test fun relayPersistsAlongsideEnabled() {
