@@ -167,3 +167,4 @@ core:testing file:com/programmersbox/scrcpyviewer/scrcpy/DeviceEnds.kt
 core:testing file:com/programmersbox/scrcpyviewer/scrcpy/FakeDevice.kt
 core:testing file:com/programmersbox/scrcpyviewer/ui/common/RecordingSharer.kt
 core:testing file:com/programmersbox/scrcpyviewer/ui/mirror/logcat/WithLogcatWrap.kt
+core:testing file:com/programmersbox/scrcpyviewer/bugreport/FixtureZip.kt

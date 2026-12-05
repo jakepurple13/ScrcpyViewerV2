@@ -86,6 +86,7 @@ kotlin {
             implementation(project(":feature:logcat"))
             implementation(project(":feature:files"))
             implementation(project(":feature:database"))
+            implementation(project(":feature:traces"))
             implementation(libs.nucleus.updater)
             implementation(libs.nucleus.application)
             implementation(libs.nucleus.share)
@@ -107,6 +108,7 @@ kotlin {
             implementation(libs.ktor.client.mock)
             // Fakes and builders from the features' own tests (scrcpy.jvm's testOutput).
             implementation(project(":feature:database", "testOutput"))
+            implementation(project(":feature:traces", "testOutput"))
             implementation(libs.mcp.kotlin.sdk.client)
         }
     }
@@ -119,8 +121,6 @@ wire {
         srcDir("src/jvmMain/proto")
     }
     root("Tombstone")
-    // trace_processor_shell's HTTP RPC (bugreport/trace/TraceProcessorSession.kt).
-    root("perfetto.protos.QueryArgs", "perfetto.protos.QueryResult", "perfetto.protos.StatusResult")
     prune("Tombstone#guest_arch")
     prune("Tombstone#guest_threads")
     prune("Tombstone#crash_details")
