@@ -264,6 +264,22 @@ Settings gets a **Remote access** section: linked devices (rename, remove; remov
 this computer when reachable), and **Relay**: "Public (free, shared, may be slow)" or "Custom relay" with URL field.
 Debug builds show Public, disabled, with a note.
 
+**Decisions (2026-12-04, sub-PR 8)**
+- Linked devices use list style A: one row per device with Connect or Disconnect and a ⋮ menu (Rename…, Remove…).
+- The relay is pushed to devices. The computer sends `SetRelay` after every Hello, and USB setup carries
+  `UsbLink.relayUrls`. An offline device catches up on its next connect. A device stuck on a dead custom relay with no
+  direct path needs one USB setup. A phone linked to two computers follows the relay of the last one it connected to.
+- A custom relay must be https. The app checks `<url>/ping` before saving. Leaving Settings mid-check saves nothing.
+  Debug builds always use the public relay (`RelayConfig.effective`).
+- The About line shows the relay in use (effective), so a debug build says "Relay: Public".
+- Remove tells a reachable device to forget this computer. When the device can't be reached, the toast reads
+  "<name> removed. It may still list this computer."
+- The no-cable "Turn on remote debugging" moved here from 5.6: Android 11+, Wi-Fi for that step, pair once by typing
+  the code into a notification, lasts until restart. Android 10 needs one plug-in.
+- Agents (MCP) see only remote devices and can't link, remove or change the relay.
+- On hold until after `feat/remote-access` merges to main: the enterprise relay setup and automatic restore after a
+  restart.
+
 ### 5.10 Build, version, signing, bundling
 
 - Modules: `companion-core` (library), `companion` (phone & tablet), `companion-wear`. Both apps signed with the same

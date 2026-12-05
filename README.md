@@ -43,6 +43,33 @@ so you do not need to install scrcpy, adb or FFmpeg.
   boot, Mirror when ready, Show emulator window, Show in Finder (Show in folder on Windows and Linux) and Wipe data.
   The app finds the Android SDK through `ANDROID_HOME`, `ANDROID_SDK_ROOT` or a folder you choose.
 
+### Remote access
+Reach a phone, tablet or watch that is not on your network, and mirror it as if it were plugged in.
+
+- **Install the companion.** Download the companion APK in Settings › Tools, or use **Install** on a device in
+  Devices.
+- **Link a device.** Plug it in and use **Set up remote access**, then accept "Allow debugging?" on the phone. With no
+  cable, type the match code from the companion into the computer instead.
+- **Connect and disconnect.** Linked devices that are away appear in Devices, in a **Not connected** section. Use
+  **Connect** to reach one. **Disconnect** on a remote device stops the app from dialing it until you connect again.
+- **Settings › Remote access.** **Linked devices** lists every linked device with Connect or Disconnect, **Rename…**
+  and **Remove…**. Remove tells a reachable device to forget this computer. If the device can't be reached, it may
+  still list this computer.
+- **Relay.** Links pass through a relay when no direct path exists. Choose **Public** (free, shared, may be slow) or
+  **Custom**. A custom relay must use https, and the app checks `<url>/ping` before it saves. To run your own, see the
+  [iroh relay docs](https://docs.iroh.computer/concepts/relay). Debug builds always use the public relay.
+- **Relay changes reach every device.** The computer sends its relay to each device every time they connect, and
+  during USB setup. A device that was offline catches up on its next connect. A device stuck on a dead custom relay
+  with no direct path needs one USB setup to change it. If one phone is linked to two computers on different relays,
+  it follows whichever it last connected to.
+- **No cable.** On the companion, tap **Turn on remote debugging**. This needs Android 11 or newer and Wi-Fi for that
+  step. Pair once by typing the Wireless debugging code into the notification, so notifications must be allowed. It
+  lasts until the phone restarts. On Android 10, plug the device in once instead.
+- **Privacy.** Traffic is end-to-end encrypted. The relay sees only encrypted traffic.
+- **Agents.** AI agents (MCP) see only remote devices, through the `connection` field of `list_devices`. They can't
+  link, remove or change the relay.
+- **Watches.** The watch companion has its own **Turn on** button for remote debugging.
+
 ### Options and presets
 - **Every scrcpy 5.0 option** as a checkbox. Options that take a value add a text field or dropdown.
 - **Search and filter** options by group: Video, Audio, Control, Device, Window, Recording, Camera, Virtual display
