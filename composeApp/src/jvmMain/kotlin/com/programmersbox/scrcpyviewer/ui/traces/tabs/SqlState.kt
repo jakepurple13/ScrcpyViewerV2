@@ -17,14 +17,14 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
 /** The inline error for a statement that writes or isn't a query. */
-const val ReadOnlyQueriesText = "Only read queries run here (SELECT, WITH)."
+const val ReadOnlyQueriesText = "Only read queries run here (SELECT, WITH, INCLUDE PERFETTO MODULE)."
 
 /**
- * The inline error for a statement that would change the trace session every tab and window shares: a module include,
- * a Perfetto function, view, table or metric.
+ * The inline error for a statement that would change the trace session every tab and window shares: a Perfetto
+ * function, view, table or metric. (INCLUDE PERFETTO MODULE runs: it only loads the stdlib's tables.)
  */
 const val SessionChangeText =
-    "This would change the trace session the other tabs share, so it doesn't run here. Modules, functions and metrics can't be added from the SQL tab."
+    "This would change the trace session the other tabs share, so it doesn't run here. Functions, tables and metrics can't be added from the SQL tab."
 
 /** The inline error for a `;` followed by more SQL. */
 const val OneStatementText = "Run one statement at a time. Remove the SQL after the first semicolon (;)."
@@ -178,10 +178,11 @@ private val SessionFunctions = setOf("RUN_METRIC", "CREATE_FUNCTION", "CREATE_VI
 private val WriteWords = setOf("INSERT", "UPDATE", "DELETE")
 
 /**
- * Whether [text] is one read statement: after comments and blanks it starts with SELECT, WITH, VALUES or EXPLAIN, has
+ * Whether [text] is one read statement: after comments and blanks it starts with SELECT, WITH, VALUES, EXPLAIN or
+ * INCLUDE PERFETTO MODULE, has
  * no INSERT, UPDATE, DELETE or REPLACE INTO outside strings and comments, calls none of the [SessionFunctions], and has
  * nothing but blanks, comments and `;` after its first `;`. [SqlCheck.Ok] holds the statement without that `;` and
- * what follows, trimmed. INCLUDE PERFETTO MODULE, CREATE or DROP PERFETTO … and the session functions are refused with
+ * what follows, trimmed. CREATE or DROP PERFETTO … and the session functions are refused with
  * [SessionChangeText]; other statements with [ReadOnlyQueriesText].
  */
 fun checkReadOnlySql(text: String): SqlCheck {
@@ -192,13 +193,14 @@ fun checkReadOnlySql(text: String): SqlCheck {
     if (end >= 0 && tokens.subList(end, tokens.size).any { !it.semicolon }) return SqlCheck.Refused(OneStatementText)
     val words = head.map { it.word }
     val first = words[0]
-    val perfetto = (first == "INCLUDE" || first == "CREATE" || first == "DROP") && words.getOrNull(1) == "PERFETTO"
+    val include = first == "INCLUDE" && words.getOrNull(1) == "PERFETTO" && words.getOrNull(2) == "MODULE"
+    val perfetto = (first == "CREATE" || first == "DROP") && words.getOrNull(1) == "PERFETTO"
     val calls = head.indices.any { i ->
         head[i].word in SessionFunctions && head.getOrNull(i + 1)?.let { text[it.at] == '(' } == true
     }
     if (perfetto || calls) return SqlCheck.Refused(SessionChangeText)
     val writes = words.withIndex().any { (i, w) -> w in WriteWords || (w == "REPLACE" && words.getOrNull(i + 1) == "INTO") }
-    if (first !in ReadStarts || writes) return SqlCheck.Refused(ReadOnlyQueriesText)
+    if ((first !in ReadStarts && !include) || writes) return SqlCheck.Refused(ReadOnlyQueriesText)
     val sql = if (end < 0) text else text.substring(0, tokens[end].at)
     return SqlCheck.Ok(sql.trim())
 }

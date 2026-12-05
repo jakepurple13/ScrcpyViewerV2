@@ -164,8 +164,6 @@ class SqlStateTest {
     fun refusesSessionChanges() = runTest {
         val s = SqlState(answer, backgroundScope)
         for (sql in listOf(
-            "INCLUDE PERFETTO MODULE android.frames.timeline",
-            "include perfetto module android.frames.timeline;",
             "CREATE PERFETTO FUNCTION f() RETURNS INT AS SELECT 1",
             "CREATE PERFETTO TABLE t AS SELECT 1 AS x",
             "create perfetto view v AS SELECT 1 AS x",
@@ -264,6 +262,7 @@ class SqlStateTest {
             "SELECT 1;  -- done\n" to "SELECT 1",
             "SELECT replace(name, 'a', 'b') AS deleted_rows FROM slice" to "SELECT replace(name, 'a', 'b') AS deleted_rows FROM slice",
             "SELECT \"delete\" FROM t" to "SELECT \"delete\" FROM t",
+            "include perfetto module android.frames.timeline" to "include perfetto module android.frames.timeline",
             // The session functions' names, not called: a string, a column.
             "SELECT 'run_metric(' AS s, import FROM t" to "SELECT 'run_metric(' AS s, import FROM t",
         )

@@ -46,6 +46,14 @@ class SqlRealTest {
         }
     }
 
+    /** INCLUDE PERFETTO MODULE runs alone, and its tables are there for the next query. */
+    @Test
+    fun includeModuleThenSelect() = withSession { session ->
+        val include = assertIs<SqlCheck.Ok>(checkReadOnlySql("INCLUDE PERFETTO MODULE android.frames.timeline;")).sql
+        session.query(include)
+        session.query("SELECT COUNT(*) FROM android_frames")
+    }
+
     /**
      * The session-changing statements are refused, and each of them really would change v59.1's session: run directly,
      * each succeeds and leaves something behind for the next query.
@@ -53,7 +61,6 @@ class SqlRealTest {
     @Test
     fun sessionChangesAreRefusedAndWouldChangeTheSession() = withSession { session ->
         val changes = listOf(
-            "INCLUDE PERFETTO MODULE android.frames.timeline" to "SELECT COUNT(*) FROM android_frames",
             "SELECT create_function('vwr_f()', 'INT', 'SELECT 1')" to "SELECT vwr_f()",
             "SELECT create_view_function('vwr_v()', 'x INT', 'SELECT 1 AS x')" to "SELECT * FROM vwr_v()",
             "CREATE PERFETTO FUNCTION vwr_g() RETURNS INT AS SELECT 2" to "SELECT vwr_g()",
