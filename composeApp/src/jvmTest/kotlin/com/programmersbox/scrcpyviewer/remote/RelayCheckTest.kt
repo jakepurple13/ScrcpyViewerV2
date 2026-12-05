@@ -27,14 +27,19 @@ class RelayCheckTest {
      * A server that answers [status] after [delayMs] on every path; returns its base URL. With [relay], /generate_204
      * answers like iroh-relay instead: 204, echoing a valid challenge as `X-Iroh-Response: response <challenge>`.
      */
-    private fun serve(status: Int, delayMs: Long = 0, relay: Boolean = false): String {
+    private fun serve(status: Int, delayMs: Long = 0, relay: Boolean = false, tailscale: Boolean = false): String {
         val s = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         s.executor = Executors.newCachedThreadPool()
         s.createContext("/") { ex ->
             hits.incrementAndGet()
             synchronized(paths) { paths += ex.requestURI.path }
             if (delayMs > 0) Thread.sleep(delayMs)
-            if (relay && ex.requestURI.path == "/generate_204") {
+            if (tailscale && ex.requestURI.path == "/generate_204") {
+                // Deployed relays: only the X-Tailscale pair is echoed, header name in lower case.
+                val challenge = ex.requestHeaders.getFirst("X-Tailscale-Challenge")
+                if (challenge != null) ex.responseHeaders.add("x-tailscale-response", "response $challenge")
+                ex.sendResponseHeaders(204, -1)
+            } else if (relay && ex.requestURI.path == "/generate_204") {
                 val challenge = ex.requestHeaders.getFirst("X-Iroh-Challenge")
                 synchronized(challenges) { challenges += challenge.orEmpty() }
                 if (challenge != null) ex.responseHeaders.add("X-Iroh-Response", "response $challenge")
@@ -62,6 +67,12 @@ class RelayCheckTest {
         val challenge = challenges.single()
         assertTrue(challenge.isNotEmpty() && challenge.length < 64, "a challenge iroh-relay accepts")
         assertTrue(challenge.all { it.isLetterOrDigit() || it in "._-" }, "only iroh-relay's challenge characters")
+    }
+
+    @Test
+    fun tailscaleHeaderRelayOk(): Unit = runBlocking {
+        val base = serve(200, tailscale = true)
+        assertEquals(RelayCheckResult.Ok, RelayCheck().probe(base))
     }
 
     @Test

@@ -41,8 +41,9 @@ fun isHttpsRelayUrl(url: String): Boolean {
  *
  * - `<url>/ping` answers 200 (`RELAY_PROBE_RELATIVE_PATH` in iroh-relay's `http.rs`, served by `probe_handler`).
  * - The captive-portal endpoint `/generate_204` answers 204 and echoes the `X-Iroh-Challenge` request header as
- *   `X-Iroh-Response: response <challenge>` (`serve_no_content_handler` in iroh-relay's `server.rs`). Only an iroh
- *   relay does this, so a host that answers 200 everywhere fails here.
+ *   `X-Iroh-Response: response <challenge>` (`serve_no_content_handler` in iroh-relay's `server.rs`); deployed relays
+ *   still use the older `X-Tailscale-Challenge` / `X-Tailscale-Response` pair, so both are sent and either echo
+ *   counts. Only an iroh relay does this, so a host that answers 200 everywhere fails here.
  *
  * A relay with TLS serves `/generate_204` on plain HTTP only (port 80), and iroh's own captive-portal check asks
  * `http://<host>/generate_204`; a relay behind a TLS proxy serves it on its HTTPS side. Both are asked (see
@@ -100,19 +101,22 @@ class RelayCheck(
     /** GET [portalUrl] with a fresh challenge; null when it answers 204 and echoes it, else what went wrong. */
     private suspend fun portal(portalUrl: String): String? {
         val challenge = newChallenge()
-        return request(portalUrl, CHALLENGE_HEADER to challenge) {
-            it.statusCode() == 204 && it.headers().firstValue(RESPONSE_HEADER).orElse(null) == "response $challenge"
+        val headers = CHALLENGE_HEADERS.map { it to challenge }
+        // Header lookup in java.net.http is case-insensitive.
+        return request(portalUrl, headers) { r ->
+            r.statusCode() == 204 &&
+                RESPONSE_HEADERS.any { r.headers().firstValue(it).orElse(null) == "response $challenge" }
         }
     }
 
     /** Sends a GET to [target]; null when [ok] accepts the answer, else a message for logs. Never times out itself. */
     private suspend fun request(
         target: String,
-        header: Pair<String, String>? = null,
+        headers: List<Pair<String, String>> = emptyList(),
         ok: (HttpResponse<Void>) -> Boolean,
     ): String? = try {
         val builder = HttpRequest.newBuilder(URI(target)).timeout(timeout.toJavaDuration()).GET()
-        header?.let { (name, value) -> builder.header(name, value) }
+        headers.forEach { (name, value) -> builder.header(name, value) }
         val response = client.sendAsync(builder.build(), HttpResponse.BodyHandlers.discarding()).await()
         if (ok(response)) null else "$target: HTTP ${response.statusCode()}"
     } catch (e: CancellationException) {
@@ -127,8 +131,12 @@ class RelayCheck(
 
         /** iroh-relay's captive-portal path, at the host's root. */
         const val PORTAL_PATH = "/generate_204"
-        const val CHALLENGE_HEADER = "X-Iroh-Challenge"
-        const val RESPONSE_HEADER = "X-Iroh-Response"
+        /**
+         * Both header names are sent and either echo counts: iroh-relay's source uses the X-Iroh pair, but deployed
+         * relays (the public n0 ones, checked 2026-12-05) still answer only the X-Tailscale pair.
+         */
+        val CHALLENGE_HEADERS = listOf("X-Iroh-Challenge", "X-Tailscale-Challenge")
+        val RESPONSE_HEADERS = listOf("X-Iroh-Response", "X-Tailscale-Response")
         val DEFAULT_TIMEOUT = 5.seconds
 
         /**
