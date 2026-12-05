@@ -73,6 +73,28 @@ class TraceHoldTest {
         h.state.await("b ready") { it is TraceLoad.Ready }
     }
 
+    /**
+     * A view that moved to another trace while its SQL probe waited still reloads the trace that got stuck, which a
+     * trace window keeps showing.
+     */
+    @Test
+    fun reloadFollowsTheStuckTraceAfterSwitching() = runBlocking<Unit> {
+        val window = TraceHold(sessions) { k -> (k as TraceKey.File).path }
+        try {
+            window.hold(a)
+            hold.hold(a)
+            val stuck = (assertNotNull(hold.handle.value).state.await("a ready") { it is TraceLoad.Ready } as TraceLoad.Ready).trace.queries
+            hold.hold(b)
+            assertNotNull(hold.handle.value).state.await("b ready") { it is TraceLoad.Ready }
+            val starts = starter.starts.size
+            hold.reload(stuck)
+            assertNotNull(window.handle.value).state.await("a read again") { it is TraceLoad.Ready && it.trace.queries !== stuck }
+            assertEquals(starts + 1, starter.starts.size, "a restarted, b untouched")
+        } finally {
+            window.release()
+        }
+    }
+
     @Test
     fun sameKeyIsNoOp() = runBlocking<Unit> {
         hold.hold(a)

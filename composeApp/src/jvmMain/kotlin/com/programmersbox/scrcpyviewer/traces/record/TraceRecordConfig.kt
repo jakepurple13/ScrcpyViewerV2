@@ -140,6 +140,8 @@ fun buildTraceConfig(options: TraceRecordOptions, sdk: Int): String {
     if (app != null && has(TraceSource.NativeHeap)) {
         sb.append("data_sources {\n  config {\n    name: \"android.heapprofd\"\n    target_buffer: 0\n    heapprofd_config {\n      sampling_interval_bytes: 4096\n      process_cmdline: \"$app\"\n      all_heaps: true\n    }\n  }\n}\n")
     }
+    // The CPUs' frequency tables, once at the start: the processor's cpu.cluster_id, which the CPU tab groups by.
+    sb.append("data_sources {\n  config {\n    name: \"linux.system_info\"\n    target_buffer: 1\n  }\n}\n")
     sb.append("duration_ms: $durationMs\n")
     return sb.toString()
 }

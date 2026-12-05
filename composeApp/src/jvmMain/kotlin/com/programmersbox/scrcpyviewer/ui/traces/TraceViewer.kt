@@ -36,6 +36,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
@@ -44,6 +45,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -89,6 +91,7 @@ import com.programmersbox.scrcpyviewer.ui.theme.warnColor
 import com.programmersbox.scrcpyviewer.ui.traces.tabs.SqlState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.nio.file.Files
@@ -209,13 +212,26 @@ internal fun TraceViewer(
         }
     }
     // The SQL tab's text, result and note outlive a reload (the trace read again after a query that wouldn't stop).
+    // The host's reload as it is now: the one given when this trace was first shown may be stale.
+    val reloadNow by rememberUpdatedState(onReload)
     val sql = remember(handle) {
         fun current() = (handle.state.value as? TraceLoad.Ready)?.trace?.queries
         SqlState(
-            { q -> (current() ?: throw QueryException("The trace isn't loaded")).query(q) }, scope,
-            reloader = onReload?.let { reload -> { val stuck = current(); { if (stuck != null) reload(stuck) } } },
+            { q ->
+                // A query sent while the trace is read again (after a stuck query) waits for the new session.
+                val load = handle.state.first { it is TraceLoad.Ready || it is TraceLoad.Failed }
+                ((load as? TraceLoad.Ready)?.trace?.queries ?: throw QueryException("The trace isn't loaded")).query(q)
+            },
+            scope,
+            // No probe without a host reload or a ready session to restart: a cancel while the trace loads says nothing.
+            reloader = {
+                val stuck = current()
+                if (stuck == null || reloadNow == null) null else { { reloadNow?.invoke(stuck) } }
+            },
         )
     }
+    // A run on a trace this view no longer shows would wait on its handle for good: stop it (no probe, no reload).
+    DisposableEffect(sql) { onDispose { sql.release() } }
     BoxWithConstraints(modifier.fillMaxSize()) {
         val width = maxWidth
         Column(Modifier.fillMaxSize()) {

@@ -279,7 +279,10 @@ class TraceLibrary internal constructor(
             if (sidecar != null) {
                 TraceEntry(
                     TraceKey.File(path), group, "${sidecar.device} · ${presetLabel(sidecar)}",
-                    "${sidecar.device} · ${recordedLength(sidecar.lengthSeconds)} · ${recordedSize(bytes)}", modified, bytes,
+                    // The note goes first: the line is cut at its end in a narrow window.
+                    (if (sidecar.incomplete) "$MayBeIncompleteText · " else "") +
+                        "${sidecar.device} · ${recordedLength(sidecar.lengthSeconds)} · ${recordedSize(bytes)}",
+                    modified, bytes,
                     device = sidecar.device,
                 )
             } else {
@@ -341,6 +344,9 @@ class TraceLibrary internal constructor(
             .sortedWith(compareBy<TraceEntry> { it.group.ordinal }.thenByDescending { it.modified })
     }
 }
+
+/** Starts a recorded trace's row detail when `perfetto` hadn't finished writing it when it was copied ([TraceSidecar.incomplete]). */
+const val MayBeIncompleteText = "May be incomplete"
 
 /** The sidecar's preset (an enum name) as its label today; a name this build doesn't know shows as it is. */
 private fun presetLabel(sidecar: TraceSidecar): String =

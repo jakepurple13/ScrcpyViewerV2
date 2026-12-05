@@ -155,8 +155,9 @@ private suspend fun runnableTimes(
 
 /**
  * Each cluster's time at each frequency. Each value holds until the CPU's next change, the last one until the trace's
- * end. From the stdlib's `linux.cpu.frequency` module, or the raw cpufreq counters when the processor lacks it. CPUs
- * whose sets of frequencies are the same form one cluster, whose times are its CPUs' average.
+ * end. From the stdlib's `linux.cpu.frequency` module, or the raw cpufreq counters when the processor lacks it. The
+ * clusters are the trace's own (`cpu.cluster_id`) when it recorded CPU info or has more than one; otherwise CPUs whose
+ * sets of frequencies seen are the same form one cluster. A cluster's times are its CPUs' average.
  */
 private suspend fun freqResidency(q: suspend (String) -> QueryRows, clipped: (String, String) -> String): List<ClusterFreqs> {
     val time = clipped("f.ts", "f.dur")
@@ -175,12 +176,36 @@ private suspend fun freqResidency(q: suspend (String) -> QueryRows, clipped: (St
         val khz = r.long(1) ?: continue
         byCpu.getOrPut(cpu) { mutableMapOf() }.merge(khz, r.long(2) ?: 0L, Long::plus)
     }
-    return byCpu.entries.groupBy({ it.value.keys.toSortedSet().toList() }, { it.key })
-        .map { (table, cpus) ->
+    val (clusterOf, recorded) = clusterIds(q)
+    val trusted = recorded || clusterOf.values.toSet().size > 1
+    val groups: Collection<List<Int>> = if (trusted && clusterOf.isNotEmpty() && byCpu.keys.all { it in clusterOf }) {
+        byCpu.keys.groupBy { clusterOf.getValue(it) }.values
+    } else {
+        byCpu.entries.groupBy({ it.value.keys.toSortedSet().toList() }, { it.key }).values
+    }
+    return groups
+        .map { cpus ->
             val sorted = cpus.sorted()
+            val table = sorted.flatMap { byCpu.getValue(it).keys }.toSortedSet()
             val freqs = table.map { khz -> FreqTime(khz, sorted.sumOf { byCpu.getValue(it)[khz] ?: 0L } / sorted.size) }
             ClusterFreqs(sorted, freqs.filter { it.ns > 0 })
         }
         .sortedBy { it.cpus.first() }
+}
+
+/**
+ * Each CPU's cluster from the trace's `cpu` table, which the processor fills from the recorded CPU info (CPUs that
+ * share a frequency table), and whether that info was recorded (a CPU has its `processor`). Empty when the table or
+ * column is missing. A trace without CPU info has every CPU in cluster 0, so there one distinct id means "not known"
+ * and the caller groups by the frequencies seen instead; with CPU info, one id is one real cluster.
+ */
+private suspend fun clusterIds(q: suspend (String) -> QueryRows): Pair<Map<Int, Long>, Boolean> {
+    val rows = rowsOrEmpty(q, "SELECT c.cpu, c.cluster_id, c.processor FROM cpu c WHERE c.cpu IS NOT NULL AND c.cluster_id IS NOT NULL")
+    val clusters = rows.mapNotNull { r ->
+        val cpu = r.long(0)?.toInt() ?: return@mapNotNull null
+        val cluster = r.long(1) ?: return@mapNotNull null
+        cpu to cluster
+    }.toMap()
+    return clusters to rows.any { !it.string(2).isNullOrEmpty() }
 }
 
