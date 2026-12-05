@@ -81,12 +81,15 @@ class PhoneRemoteTest {
         val state = MutableStateFlow<CodeLinkState>(
             CodeLinkState.Showing(PairingCode.parse("482913")!!, System.currentTimeMillis() + 120_000, adbReady = true),
         )
+        // The code's countdown ticks every second while it shows, so the clock never goes idle on its own: step it.
+        rule.mainClock.autoAdvance = false
         rule.setContent {
             CaptureTheme(dark = false) { LinkCodeContent(state, onStart = {}, onCancel = {}, onAnswer = {}) }
         }
+        rule.mainClock.advanceTimeBy(500)
         rule.onNodeWithText("8").assertIsDisplayed()
         state.value = CodeLinkState.Asking("Studio MacBook", "ABCD")
-        rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(1_000)
         rule.onNodeWithText("Allow Studio MacBook to connect?").assertIsDisplayed()
         rule.onNodeWithText("8").assertExists()
         rule.onNodeWithText("2").assertExists()
