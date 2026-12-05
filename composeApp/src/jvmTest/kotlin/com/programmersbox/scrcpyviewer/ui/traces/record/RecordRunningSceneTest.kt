@@ -218,7 +218,10 @@ class RecordRunningSceneTest {
             assertEquals(0, adb.terms())
             click(StopNowText)
             waitFor("kill -TERM") { adb.terms() > 0 }
-            waitFor("Copying from phone") { withText(CopyingTitle).isNotEmpty() }
+            // The job's own state, not the "Copying from phone" text: that is also a step label, shown all along. The
+            // pull waits on the gate, so the job stays Copying until the view has drawn it.
+            waitFor("Copying from phone") { jobs.jobs.value[a15.serial]?.state is RecordState.Copying }
+            driver.frames(2)
             adb.pullGate.complete(Unit)
             // From Copying to Done the running view holds: it never slides back to the form before the dialog closes.
             waitFor("onDone") {
