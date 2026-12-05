@@ -164,7 +164,7 @@ import java.nio.file.Path
 import com.programmersbox.scrcpyviewer.ui.common.animateHeight
 
 @Composable
-internal fun DevicesScreen(
+fun DevicesScreen(
     viewModel: DevicesViewModel,
     emulatorsViewModel: EmulatorsViewModel,
     /** Asks for the Android SDK folder (Choose SDK folder / Change); null when cancelled. */
@@ -276,7 +276,7 @@ private fun rememberStablePhoneKey(state: DevicesUiState): PhoneKey? {
 }
 
 @Composable
-internal fun DevicesContent(
+fun DevicesContent(
     state: DevicesUiState,
     onSelect: (String) -> Unit,
     onOpen: (String) -> Unit,
@@ -450,7 +450,7 @@ private fun BackToListWhenGone(state: DevicesUiState, backToList: () -> Unit) {
 }
 
 /** What a device row's double-click and right-click menu do. */
-internal class RowActions(
+class RowActions(
     val onOpen: (String) -> Unit,
     val onConnectWifi: (String) -> Unit,
     val onDisconnect: (String) -> Unit,
@@ -589,7 +589,7 @@ internal fun connectedRows(devices: List<Device>, hidden: Set<String>): List<Dev
  * or Disconnect (Wi-Fi); an emulator gets no Wi-Fi item. Internal for screenshots.
  */
 @Composable
-internal fun DeviceMenu(link: LinkedDevice, state: DevicesUiState, actions: RowActions, onDismiss: () -> Unit) {
+fun DeviceMenu(link: LinkedDevice, state: DevicesUiState, actions: RowActions, onDismiss: () -> Unit) {
     val usb = link.usb
     val wifi = link.wifi
     if (usb != null && wifi != null) {
@@ -1265,7 +1265,7 @@ internal fun RestartAdbButton(restarting: Boolean, onClick: () -> Unit, succeede
 
 /** Asks before restarting adb when that would close mirror windows or drop Wi-Fi devices. */
 @Composable
-internal fun RestartAdbDialog(impact: RestartAdbImpact, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+fun RestartAdbDialog(impact: RestartAdbImpact, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     val closesMirrors = impact.mirrors.isNotEmpty()
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1304,7 +1304,7 @@ internal fun restartLine(verb: String, names: List<String>, noun: String): Strin
  * Shows the Wi-Fi and adb notices in [host], with their Mirror or Restart adb action. Collected by App, not this
  * screen: only the shown tab is composed, so a result arriving while another tab is up would be lost.
  */
-internal suspend fun DevicesViewModel.showNotices(host: SnackbarHostState) {
+suspend fun DevicesViewModel.showNotices(host: SnackbarHostState) {
     notices.collect { notice ->
         val result = host.showSnackbar(
             notice.text,

@@ -29,6 +29,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import org.koin.core.annotation.KoinViewModel
+import org.koin.core.annotation.Provided
 import java.nio.file.Path
 import kotlin.coroutines.CoroutineContext
 
@@ -36,7 +37,7 @@ import kotlin.coroutines.CoroutineContext
  * One AVD in the Emulators section. [size] is null until its folder has been measured (or when that failed). While
  * [wiping], its data is being deleted: it cannot start or be wiped again.
  */
-internal data class EmulatorRow(
+data class EmulatorRow(
     val avd: Avd,
     val state: AvdState,
     val size: Long?,
@@ -46,7 +47,7 @@ internal data class EmulatorRow(
     val exiting: Boolean = false,
 )
 
-internal data class EmulatorsUiState(
+data class EmulatorsUiState(
     /** Null until the first read finishes. */
     val sdk: SdkLookup? = null,
     /** Catalog AVDs, sorted by name; empty unless [sdk] is [SdkLookup.Found]. */
@@ -74,7 +75,7 @@ internal data class EmulatorsUiState(
     }
 }
 
-internal sealed interface EmulatorEvent {
+sealed interface EmulatorEvent {
     data class Start(val avdId: String) : EmulatorEvent
     data class ColdBoot(val avdId: String) : EmulatorEvent
     data class Stop(val avdId: String) : EmulatorEvent
@@ -102,11 +103,12 @@ private data class Catalog(val sdk: SdkLookup?, val avds: List<Avd>)
  * A folder whose fingerprint is unchanged since it was measured keeps its size without running `du` again.
  */
 @KoinViewModel
-internal class EmulatorsViewModel(
+class EmulatorsViewModel(
     private val launcher: EmulatorLauncher,
     private val settings: AppSettings,
     /** Env, home and folder sizes: the machine's in the app, fakes in tests (no real SDK read, no `du`). */
-    environment: EmulatorEnvironment,
+    // Given at Koin start (startAppKoin); the class-level @Provided isn't seen across modules.
+    @Provided environment: EmulatorEnvironment,
     scope: CoroutineScope = defaultViewModelScope(),
     private val os: OpenPlatform = OpenPlatform.current(),
     private val io: CoroutineContext = Dispatchers.IO,

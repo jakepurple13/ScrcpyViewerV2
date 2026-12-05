@@ -150,7 +150,7 @@ internal const val REDUCED_FADE_MILLIS = 150
 internal val SizeEasing = FastOutSlowInEasing
 
 /** The footer's clock (epoch millis); screenshots pin it so "Updated N s ago" is steady. */
-internal val LocalInfoNow = staticCompositionLocalOf<() -> Long> { System::currentTimeMillis }
+val LocalInfoNow = staticCompositionLocalOf<() -> Long> { System::currentTimeMillis }
 
 /** The ring's color for a healthy charge: the green dot device rows use for Ready (the theme's primary). */
 @Composable

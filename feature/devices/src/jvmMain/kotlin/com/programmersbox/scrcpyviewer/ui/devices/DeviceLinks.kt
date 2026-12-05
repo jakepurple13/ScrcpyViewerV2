@@ -8,7 +8,7 @@ import com.programmersbox.scrcpyviewer.adb.optionsKey
  * One phone on the Devices screen: its USB adb entry, its Wi-Fi adb entry, or both. The two are one phone when they
  * share [optionsKey] (a Wi-Fi entry's is its `ro.serialno` once its info has loaded), so they also share options.
  */
-internal data class LinkedDevice(val usb: Device?, val wifi: Device?) {
+data class LinkedDevice(val usb: Device?, val wifi: Device?) {
     init {
         require(usb != null || wifi != null) { "A linked device needs at least one link" }
     }
@@ -67,7 +67,7 @@ internal fun linkDevices(devices: List<Device>): List<LinkedDevice> {
 }
 
 /** The phone that [serial] belongs to, or null when adb does not list it. */
-internal fun linkOf(serial: String?, devices: List<Device>): LinkedDevice? =
+fun linkOf(serial: String?, devices: List<Device>): LinkedDevice? =
     serial?.let { s -> linkDevices(devices).firstOrNull { it.has(s) } }
 
 /** The selected phone's row key (see [LinkedDevice.key]), or null with nothing selected. */

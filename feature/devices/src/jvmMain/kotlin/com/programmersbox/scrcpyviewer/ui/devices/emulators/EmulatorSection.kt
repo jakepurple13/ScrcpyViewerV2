@@ -132,7 +132,7 @@ internal val EMULATOR_ROW_ONE_LINE_MIN_WIDTH = 300.dp
  * then one row per AVD and the SDK line, or the empty / error state. [now] is the wall clock the boot timers read.
  */
 @Composable
-internal fun EmulatorSection(
+fun EmulatorSection(
     state: EmulatorsUiState,
     onEvent: (EmulatorEvent) -> Unit,
     onChooseSdk: () -> Unit,
@@ -669,7 +669,7 @@ internal fun canWipe(row: EmulatorRow): Boolean =
  * with a crossfade. Internal for screenshots (popups do not render offscreen).
  */
 @Composable
-internal fun EmulatorMenu(
+fun EmulatorMenu(
     row: EmulatorRow,
     onEvent: (EmulatorEvent) -> Unit,
     onDismiss: () -> Unit,
@@ -736,7 +736,7 @@ internal fun EmulatorMenu(
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-internal fun WipeDialog(
+fun WipeDialog(
     visible: Boolean,
     name: String,
     onConfirm: () -> Unit,

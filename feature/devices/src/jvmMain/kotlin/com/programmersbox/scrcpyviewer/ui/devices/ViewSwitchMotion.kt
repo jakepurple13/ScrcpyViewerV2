@@ -56,7 +56,7 @@ internal enum class SharedPart { Container, Preset, Mirror, Wifi }
  * now, which sets the timing on both sides.
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
-internal class ViewSwitchMotion(
+class ViewSwitchMotion(
     val shared: SharedTransitionScope,
     val visibility: AnimatedVisibilityScope,
     val toAdvanced: Boolean,
@@ -149,7 +149,7 @@ internal fun ViewSwitchContainer(motion: ViewSwitchMotion?, isPane: Boolean, mod
 }
 
 /** Where the Advanced options row is, so the advanced pane's surface can grow out of it. */
-internal class ContainerAnchor {
+class ContainerAnchor {
     var row: Rect? by mutableStateOf(null)
 }
 

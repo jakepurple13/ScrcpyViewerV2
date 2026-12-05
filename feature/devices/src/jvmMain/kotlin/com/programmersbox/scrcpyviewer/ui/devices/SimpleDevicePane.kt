@@ -94,7 +94,7 @@ import com.programmersbox.scrcpyviewer.ui.common.animateHeight
  * with a way into every option. Internal for screenshots.
  */
 @Composable
-internal fun SimpleDevicePane(
+fun SimpleDevicePane(
     state: DevicesUiState,
     onPreset: (String?) -> Unit,
     onMirror: () -> Unit,

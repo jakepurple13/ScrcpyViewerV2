@@ -10,9 +10,9 @@ import java.util.concurrent.TimeUnit
 import kotlin.io.path.extension
 import kotlin.io.path.nameWithoutExtension
 
-internal enum class AvdKind { Phone, Tablet, Watch, Tv }
+enum class AvdKind { Phone, Tablet, Watch, Tv }
 
-internal data class Avd(
+data class Avd(
     val id: String,
     val name: String,
     val api: Int?,

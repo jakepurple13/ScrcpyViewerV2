@@ -5,9 +5,9 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
 
-internal data class AndroidSdk(val root: Path, val emulator: Path, val emulatorVersion: String?)
+data class AndroidSdk(val root: Path, val emulator: Path, val emulatorVersion: String?)
 
-internal sealed interface SdkLookup {
+sealed interface SdkLookup {
     data class Found(val sdk: AndroidSdk) : SdkLookup
 
     /** The SDK folder exists but holds no emulator binary. */
