@@ -534,6 +534,17 @@ class TraceRecordJobsTest {
         println("REALRECORD ${file.fileName} $size bytes")
         assertTrue(size > 1_000, "trace has data: $size")
         assertTrue(sidecarPath(file).exists())
+        // linux.system_info: the trace carries the CPUs' info (the processor fills cpu.processor and cluster_id from it).
+        val tp = com.programmersbox.scrcpyviewer.bugreport.trace.TraceProcessorSession.start(
+            Path.of(System.getProperty("scrcpyviewer.traceProcessor")), file,
+        )
+        try {
+            val cpus = tp.query("SELECT COUNT(*), COUNT(processor), COUNT(DISTINCT cluster_id) FROM cpu").rows.single()
+            println("REALCPUINFO cpus=${cpus[0]} withInfo=${cpus[1]} clusterIds=${cpus[2]}")
+            assertTrue((cpus[1] as Number).toLong() > 0, "the trace has CPU info: $cpus")
+        } finally {
+            tp.close()
+        }
         withTimeout(CEILING_MS) { realJobs.jobs.first { serial !in it } }
         val left = run(listOf("adb", "-s", serial, "shell", "ls /data/misc/perfetto-traces/ /data/local/tmp/"))
         assertFalse("scrcpy-vwr-" in left, left)
