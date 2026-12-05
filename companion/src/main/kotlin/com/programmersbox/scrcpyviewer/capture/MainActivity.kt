@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.capture
 
+import android.Manifest
 import android.content.ContentValues
 import android.content.Intent
 import android.net.Uri
@@ -10,6 +11,7 @@ import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -23,6 +25,7 @@ import com.programmersbox.scrcpyviewer.capture.remote.RemoteActions
 import com.programmersbox.scrcpyviewer.capture.remote.RemoteStatus
 import com.programmersbox.scrcpyviewer.capture.remote.codeLinker
 import com.programmersbox.scrcpyviewer.capture.remote.keepsScreenOn
+import com.programmersbox.scrcpyviewer.capture.remote.needsNotificationPermission
 import com.programmersbox.scrcpyviewer.capture.ui.CaptureTheme
 import com.programmersbox.scrcpyviewer.capture.ui.CertState
 import com.programmersbox.scrcpyviewer.capture.ui.CompanionHome
@@ -40,6 +43,22 @@ private const val CA_FILE = "scrcpy-vwr-ca.crt"
 class MainActivity : ComponentActivity() {
     private var certState by mutableStateOf(CertState.Missing)
     private val linker by lazy { codeLinker(this) }
+
+    /**
+     * The pairing code comes in through a notification. Asked from **Allow notifications**; once the system no longer
+     * shows the prompt (denied for good), the app's notification settings open instead.
+     */
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted && !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) {
+            RemoteActions.openNotificationSettings(this)
+        }
+        RemoteActions.refresh()
+    }
+
+    private fun allowNotifications() {
+        if (needsNotificationPermission(this)) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        else RemoteActions.openNotificationSettings(this)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -88,6 +107,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // Back from Settings: notifications may be allowed now.
+        RemoteActions.refresh()
         // The user may have just installed the certificate in Settings.
         certState = readCertState(File(getExternalFilesDir(null), CA_FILE))
     }
@@ -102,7 +123,13 @@ class MainActivity : ComponentActivity() {
         },
         onToggle = { on -> if (on) RemoteActions.turnOn(this) else RemoteActions.turnOff(this) },
         onRemove = { c: LinkedComputer -> RemoteActions.remove(this, c.id) },
+        onTurnOnAdb = { RemoteActions.turnOnAdb(this) },
+        onAllowNotifications = ::allowNotifications,
+        onCancelTurnOn = { RemoteActions.cancelTurnOn(this) },
+        onOpenDeveloperOptions = { RemoteActions.openDeveloperOptions(this) },
     )
+
+
 
     private fun versionName(): String =
         runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull().orEmpty()

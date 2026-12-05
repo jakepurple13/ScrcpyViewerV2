@@ -376,6 +376,44 @@ class SettingsNarrowTest {
     }
 
     @Test
+    fun `the relay's URL field and Use this relay fit at every width, stacked at 360`() {
+        val custom = Settings(remoteRelay = com.programmersbox.scrcpyviewer.remote.RelayConfig.Custom(listOf("https://relay.example.com")))
+        for (w in listOf(360, 520, 700, 1000)) {
+            scene(w, selected = SettingsCategoryId.RemoteAccess, settings = custom, reduceMotion = true) {
+                assertTrue(text("Relay").isNotEmpty(), "Relay shown at $w")
+                val button = assertNotNull(nodes().lastOrNull { SemanticsActions.OnClick in it.config && it.has(RELAY_USE) && it.shown() }, "Use this relay inside $w")
+                assertTrue(button.size.width >= 40, "no squeezed button at $w")
+                val field = assertNotNull(fields().firstOrNull { it.rect().top > text("Relay").first().rect().top }, "the URL field at $w")
+                assertTrue(field.shown(), "the field inside $w")
+                if (w == 360) assertTrue(button.rect().top > field.rect().top + 20f, "stacked at 360")
+            }
+        }
+    }
+
+    @Test
+    fun `linked device rows keep the main action and the menu inside at every width`() {
+        val up = com.programmersbox.scrcpyviewer.adb.RemoteInfo(
+            peer = com.programmersbox.scrcpyviewer.remote.PeerId("a".repeat(64)), name = "Galaxy A15 with a long name",
+            hardwareSerial = "R5CX", kind = com.programmersbox.scrcpyviewer.remote.DeviceKind.Phone, enabled = true,
+            reachable = true, lastSeen = null, path = com.programmersbox.scrcpyviewer.remote.LinkPath.Relay,
+        )
+        val off = up.copy(peer = com.programmersbox.scrcpyviewer.remote.PeerId("b".repeat(64)), name = "Galaxy Watch6", hardwareSerial = "W6", reachable = false, path = null, enabled = false)
+        val state = SettingsUiState(remote = RemoteSettingsUiState(linked = listOf(up, off)))
+        for (w in listOf(360, 520, 700, 1000)) {
+            scene(w, selected = SettingsCategoryId.RemoteAccess, state = state, reduceMotion = true) {
+                for (label in listOf(LINKED_DISCONNECT, LINKED_CONNECT)) {
+                    val button = assertNotNull(nodes().lastOrNull { SemanticsActions.OnClick in it.config && it.has(label) && it.shown() }, "$label inside $w")
+                    assertTrue(button.size.width >= 40, "no squeezed $label at $w")
+                }
+                for (name in listOf(up.name, off.name)) {
+                    assertTrue(described("$LINKED_MORE $name").isNotEmpty(), "⋮ for $name inside $w")
+                }
+                assertTrue(text("Galaxy Watch6").all { it.size.width >= 40 }, "the name isn't squeezed at $w")
+            }
+        }
+    }
+
+    @Test
     fun `launch and quit tiles share one row at 1000`() = scene(1000) {
         val tiles = tiles()
         assertEquals(1, tiles.map { it.top }.distinct().size, "one top: $tiles")

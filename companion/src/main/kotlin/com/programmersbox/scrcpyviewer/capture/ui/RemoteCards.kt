@@ -37,6 +37,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -62,6 +63,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -71,7 +73,11 @@ import com.programmersbox.scrcpyviewer.capture.remote.CodeLinker
 import com.programmersbox.scrcpyviewer.capture.remote.LinkedComputer
 import com.programmersbox.scrcpyviewer.capture.remote.PastSession
 import com.programmersbox.scrcpyviewer.capture.remote.RemoteAction
+import com.programmersbox.scrcpyviewer.capture.remote.OPEN_DEVELOPER_OPTIONS
 import com.programmersbox.scrcpyviewer.capture.remote.RemoteCard
+import com.programmersbox.scrcpyviewer.capture.remote.TURN_ON_STEPS_TITLE
+import com.programmersbox.scrcpyviewer.capture.remote.TurnOnLines
+import com.programmersbox.scrcpyviewer.capture.remote.turnOnSteps
 import com.programmersbox.scrcpyviewer.capture.remote.codeLinkLines
 import com.programmersbox.scrcpyviewer.capture.remote.computerLine
 import com.programmersbox.scrcpyviewer.capture.remote.label
@@ -114,9 +120,19 @@ private fun statusColors(primary: RemoteAction?): StatusColors {
 /**
  * Remote access on or off: the orb, title and body (crossfading), the switch at the right (none when remote access
  * isn't available), the session chip and the primary button. The switch follows [RemoteCard.toggleOn] only.
+ *
+ * With [turnOn], the body is its line, and **Turn on remote debugging** with its note folds in under it ([onTurnOn]).
  */
 @Composable
-fun RemoteStatusCard(card: RemoteCard, onAction: (RemoteAction) -> Unit, onToggle: (Boolean) -> Unit) {
+fun RemoteStatusCard(
+    card: RemoteCard,
+    onAction: (RemoteAction) -> Unit,
+    onToggle: (Boolean) -> Unit,
+    turnOn: TurnOnLines? = null,
+    onTurnOn: () -> Unit = {},
+) {
+    @Suppress("NAME_SHADOWING")
+    val card = if (turnOn != null) card.copy(body = turnOn.line) else card
     val c = statusColors(card.primary)
     val bg by animateColorAsState(c.bg, tween(350), label = "remoteBg")
     val fg by animateColorAsState(c.fg, tween(350), label = "remoteFg")
@@ -153,6 +169,7 @@ fun RemoteStatusCard(card: RemoteCard, onAction: (RemoteAction) -> Unit, onToggl
                 )
             }
         }
+        TurnOnButton(turnOn, fg, onTurnOn)
         // Remembered so the chip keeps its words while it leaves.
         var session by remember { mutableStateOf(card.session.orEmpty()) }
         card.session?.let { session = it }
@@ -192,6 +209,96 @@ fun RemoteStatusCard(card: RemoteCard, onAction: (RemoteAction) -> Unit, onToggl
             }
         }
     }
+}
+
+/** **Turn on remote debugging** and the note under it; folds in and out, the note crossfades between states. */
+@Composable
+private fun TurnOnButton(turnOn: TurnOnLines?, fg: Color, onTurnOn: () -> Unit) {
+    // Keeps its words while it folds away.
+    var kept by remember { mutableStateOf(turnOn?.takeIf { it.button != null }) }
+    if (turnOn?.button != null && kept != turnOn) kept = turnOn
+    AnimatedVisibility(
+        visible = turnOn?.button != null,
+        enter = fadeIn(tween(200)) + expandVertically(spring(0.8f, Spring.StiffnessMediumLow)),
+        exit = fadeOut(tween(120)) + shrinkVertically(tween(200)),
+    ) {
+        val shown = kept ?: return@AnimatedVisibility
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Button(onClick = onTurnOn, Modifier.fillMaxWidth(), enabled = shown.enabled) { Text(shown.button.orEmpty()) }
+            AnimatedContent(
+                targetState = shown.note.orEmpty(),
+                transitionSpec = {
+                    fadeIn(tween(200)).togetherWith(fadeOut(tween(120)))
+                        .using(SizeTransform(clip = false) { _, _ -> HeightSpring })
+                },
+                label = "turnOnNote",
+            ) { note ->
+                Text(note, style = MaterialTheme.typography.bodySmall, color = fg.copy(alpha = 0.75f))
+            }
+        }
+    }
+}
+
+/**
+ * The steps card while a turn-on run waits: **Turn on Wireless debugging**, its three steps (done ones dimmed and
+ * struck through, the current one bold), **Open Developer options** and **Cancel**, and the waiting line with a
+ * spinner. It folds open and shut; the waiting line crossfades.
+ */
+@Composable
+fun TurnOnStepsCard(lines: TurnOnLines, kind: String, onOpenDeveloperOptions: () -> Unit, onCancel: () -> Unit) {
+    // Opening Developer options counts as step 1 done (nothing tells the app when it is).
+    var opened by remember { mutableStateOf(false) }
+    if (!lines.steps && opened) opened = false
+    var kept by remember { mutableStateOf(lines.takeIf { it.steps }) }
+    if (lines.steps && kept != lines) kept = lines
+    AnimatedVisibility(
+        visible = lines.steps,
+        enter = fadeIn(tween(200)) + expandVertically(spring(0.8f, Spring.StiffnessMediumLow), expandFrom = Alignment.Top),
+        exit = fadeOut(tween(120)) + shrinkVertically(tween(200)),
+    ) {
+        val shown = kept ?: return@AnimatedVisibility
+        val current = maxOf(shown.step, if (opened) 1 else 0)
+        Card {
+            Column(
+                Modifier.fillMaxWidth().animateContentSize(HeightSpring).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(TURN_ON_STEPS_TITLE, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                turnOnSteps(kind).forEachIndexed { i, step -> StepLine(i + 1, step, done = i < current, now = i == current) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton(onClick = { opened = true; onOpenDeveloperOptions() }) { Text(OPEN_DEVELOPER_OPTIONS) }
+                    TextButton(onClick = onCancel) { Text(RemoteAction.Cancel.label()) }
+                }
+                AnimatedContent(
+                    targetState = shown.wait.orEmpty(),
+                    transitionSpec = {
+                        (fadeIn(tween(200)) + slideInVertically(tween(200)) { -it / 4 }).togetherWith(fadeOut(tween(120)))
+                            .using(SizeTransform(clip = false) { _, _ -> HeightSpring })
+                    },
+                    label = "turnOnWait",
+                ) { wait ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                        Text(wait, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StepLine(number: Int, text: String, done: Boolean, now: Boolean) {
+    val s = MaterialTheme.colorScheme
+    val color by animateColorAsState(if (done) s.onSurfaceVariant else s.onSurface, tween(300), label = "stepColor")
+    Text(
+        "$number. $text",
+        style = MaterialTheme.typography.bodyMedium.copy(
+            textDecoration = if (done) TextDecoration.LineThrough else null,
+            fontWeight = if (now) FontWeight.SemiBold else FontWeight.Normal,
+        ),
+        color = color,
+    )
 }
 
 /** The linked computers, each with Remove; Remove asks once ([removeConfirm]) before [onRemove]. */

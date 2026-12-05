@@ -62,6 +62,8 @@ val generateAppVersion = tasks.register("generateAppVersion") {
         "POSTHOG_KEY" to posthogKey,
         "POSTHOG_HOST" to posthogHost,
         "TELEMETRY_CHANNEL" to telemetryChannel,
+        // Debug builds always use the public relay (RelayConfig.effective); a string, read with toBoolean().
+        "DEBUG_BUILD" to (telemetryChannel != "release").toString(),
     )
     val outDir = layout.buildDirectory.dir("generated/appVersion/kotlin")
     inputs.property("version", version)

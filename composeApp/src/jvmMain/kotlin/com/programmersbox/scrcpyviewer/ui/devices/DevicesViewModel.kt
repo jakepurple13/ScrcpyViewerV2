@@ -158,7 +158,9 @@ class DevicesViewModel(
     }
 
     /** Dials a phone in the Not connected section once (its Connect button). */
-    fun connectRemote(hardwareSerial: String) = remote.connect(hardwareSerial)
+    fun connectRemote(hardwareSerial: String) {
+        remote.connect(hardwareSerial)
+    }
 
     /** Removes a phone in the Not connected section from this computer's linked devices (its ✕, once confirmed). */
     fun forgetRemote(hardwareSerial: String) = remote.forget(hardwareSerial)

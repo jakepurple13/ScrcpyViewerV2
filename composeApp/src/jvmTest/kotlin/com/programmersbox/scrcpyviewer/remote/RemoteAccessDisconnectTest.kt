@@ -41,12 +41,19 @@ class RemoteAccessDisconnectTest {
     private val dialed: MutableList<Pair<PeerId, Parked>> = Collections.synchronizedList(ArrayList())
     /** What sending Disable over the link does; the phone's answer can be played here. */
     @Volatile private var disable: suspend (PeerId) -> Boolean = { true }
+    /** Whether the bridge has the phone's link up now. */
+    @Volatile private var up = false
+    private val forgets: MutableList<PeerId> = Collections.synchronizedList(ArrayList())
+    /** What sending Forget over the link does. */
+    @Volatile private var forget: suspend (PeerId) -> Boolean = { true }
     private val access = RemoteAccess(
         store, setup, bridge, flow, scope,
         closeMirror = { closed += it },
         dialOnce = { id, ifItFails -> dialed += id to ifItFails },
         clock = { now },
         sendDisable = { disable(it) },
+        sendForget = { forgets += it; forget(it) },
+        linkUp = { up },
     )
     private val events: MutableList<String> = Collections.synchronizedList(ArrayList())
 
@@ -150,5 +157,75 @@ class RemoteAccessDisconnectTest {
     fun forgetRemovesRecord(): Unit = runBlocking {
         access.forget(record.hardwareSerial)
         assertTrue(store.devices.value.isEmpty())
+    }
+
+    @Test
+    fun removeReachableSendsForget(): Unit = runBlocking {
+        up = true
+        val said = access.remove(record.hardwareSerial)
+        assertEquals(listOf(peer), forgets.toList(), "the phone is told to forget this computer")
+        assertTrue(store.devices.value.isEmpty())
+        assertEquals("Galaxy A15 removed.", said)
+        assertTrue(record.adbSerial in closed, "its mirror closes")
+        delay(200)
+        assertTrue(events.isEmpty(), "no phone event: $events")
+    }
+
+    @Test
+    fun removeUnreachableOnlyLocal(): Unit = runBlocking {
+        up = false
+        val said = access.remove(record.hardwareSerial)
+        assertEquals(emptyList(), forgets.toList(), "nothing is sent to a phone that isn't reachable")
+        assertTrue(store.devices.value.isEmpty())
+        assertEquals("Galaxy A15 removed. It may still list this computer.", said)
+    }
+
+    @Test
+    fun renameTrimsAndBlankKeepsName(): Unit = runBlocking {
+        access.rename(record.hardwareSerial, "  Desk phone ")
+        assertEquals("Desk phone", current().name)
+        access.rename(record.hardwareSerial, "  ")
+        assertEquals("Desk phone", current().name)
+    }
+
+    @Test
+    fun linkedDevicesFollowTheStore(): Unit = runBlocking {
+        until("one linked") { access.linkedDevices.value.size == 1 }
+        val info = access.linkedDevices.value.single()
+        assertEquals("Galaxy A15", info.name)
+        assertEquals("R5CX", info.hardwareSerial)
+        assertEquals(false, info.reachable)
+        access.rename(record.hardwareSerial, "Desk phone")
+        until("renamed") { access.linkedDevices.value.singleOrNull()?.name == "Desk phone" }
+        access.forget(record.hardwareSerial)
+        until("gone") { access.linkedDevices.value.isEmpty() }
+    }
+
+    @Test
+    fun removeWhenForgetFailsSaysSo(): Unit = runBlocking {
+        up = true
+        forget = { false }
+        val said = access.remove(record.hardwareSerial)
+        assertEquals(listOf(peer), forgets.toList())
+        assertTrue(store.devices.value.isEmpty(), "removed here anyway")
+        assertEquals("Galaxy A15 removed. It may still list this computer.", said)
+    }
+
+    @Test
+    fun removeWhenForgetTimesOutSaysSo(): Unit = runBlocking {
+        up = true
+        forget = { delay(60_000); true }
+        val started = System.nanoTime()
+        val said = access.remove(record.hardwareSerial)
+        val took = (System.nanoTime() - started) / 1_000_000
+        assertTrue(took in 1_500..5_000, "gives up after about 2 s: $took ms")
+        assertTrue(store.devices.value.isEmpty(), "removed here anyway")
+        assertEquals("Galaxy A15 removed. It may still list this computer.", said)
+    }
+
+    @Test
+    fun connectSaysWhetherItDialed(): Unit = runBlocking {
+        assertTrue(access.connect(record.hardwareSerial))
+        assertEquals(false, access.connect("nope"))
     }
 }

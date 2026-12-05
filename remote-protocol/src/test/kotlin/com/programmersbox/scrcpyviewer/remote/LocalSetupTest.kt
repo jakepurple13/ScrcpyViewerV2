@@ -17,6 +17,7 @@ class LocalSetupTest {
     @Test fun roundTripsEveryMessage() {
         val all = listOf(
             LocalSetup.UsbLink(desk, a),
+            LocalSetup.UsbLink(desk, a, relayUrls = listOf("https://relay.example.com")),
             LocalSetup.UsbLinked(phone, b, nonce = "n1"),
             LocalSetup.Status,
             LocalSetup.StatusReply(true, b, listOf(a), nonce = "n1"),
@@ -33,4 +34,18 @@ class LocalSetupTest {
     @Test fun badLineFails() {
         assertFailsWith<IOException> { readLocalSetup(ByteArrayInputStream("not json\n".toByteArray())) }
     }
+
+    @Test fun usbLinkWithoutRelayDecodes() {
+        val line = writeToString(LocalSetup.UsbLink(desk, a)).replace(Regex(",\"relayUrls\":\\[[^\\]]*\\]"), "")
+        assertEquals(false, line.contains("relayUrls"))
+        val m = readLocalSetup(ByteArrayInputStream(line.toByteArray())) as LocalSetup.UsbLink
+        assertEquals(emptyList(), m.relayUrls)
+    }
+
+    @Test fun relayUrlsRoundTrip() {
+        val m = LocalSetup.UsbLink(desk, a, relayUrls = listOf("https://x.example.com"))
+        assertEquals(m, readLocalSetup(ByteArrayInputStream(writeToString(m).toByteArray())))
+    }
+
+    private fun writeToString(m: LocalSetup) = ByteArrayOutputStream().also { writeLocalSetup(it, m) }.toString(Charsets.UTF_8.name())
 }

@@ -26,8 +26,12 @@ class LocalSetupHandlerTest {
     private val phone = RemoteControl.Hello(REMOTE_PROTOCOL_VERSION, DeviceKind.Phone, Edition.Phone, "Pixel 9")
     private var enabled = 0
     private var disabled = 0
+    private var relayChanges = 0
     // The nonce adb passed to RemoteAccessService in its START intent, which needs DUMP: a squatter on the socket can't know it.
-    private val handler = LocalSetupHandler(deviceId, linked, prefs, { phone }, nonce = { "n1" }, onEnable = { enabled++ }, onDisable = { disabled++ })
+    private val handler = LocalSetupHandler(
+        deviceId, linked, prefs, { phone }, nonce = { "n1" }, onEnable = { enabled++ }, onDisable = { disabled++ },
+        onRelayChanged = { relayChanges++ },
+    )
 
     @AfterTest fun tearDown() { dir.deleteRecursively() }
 
@@ -37,6 +41,18 @@ class LocalSetupHandlerTest {
         assertEquals("Studio MacBook", linked.find(desk)?.name)
         assertTrue(prefs.enabled)
         assertEquals(1, enabled)
+    }
+
+    @Test fun usbLinkSavesRelay() {
+        handler.handle(LocalSetup.UsbLink(deskHello, desk, relayUrls = listOf("https://r.example")))
+        assertEquals(listOf("https://r.example"), prefs.relayUrls)
+        assertEquals("Studio MacBook", prefs.relaySetBy)
+        assertEquals(1, relayChanges)
+        handler.handle(LocalSetup.UsbLink(deskHello, desk, relayUrls = listOf("https://r.example")))
+        assertEquals(1, relayChanges, "the same relay again doesn't rebind")
+        handler.handle(LocalSetup.UsbLink(deskHello, desk)) // an older computer: public
+        assertEquals(emptyList(), prefs.relayUrls)
+        assertEquals(2, relayChanges)
     }
 
     @Test fun disableKeepsLink() {

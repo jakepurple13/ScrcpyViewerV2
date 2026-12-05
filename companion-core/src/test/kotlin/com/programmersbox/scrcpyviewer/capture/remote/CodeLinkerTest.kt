@@ -69,7 +69,7 @@ class CodeLinkerTest {
         onLinked: () -> Unit = { turnedOn.incrementAndGet() },
         offer: (suspend (PairingCode, suspend (RemoteControl.Hello, String) -> Boolean) -> OfferResult)? = null,
     ) = CodeLinker(
-        deps, RelayConfig.Public, { deviceHello },
+        deps, { RelayConfig.Public }, { deviceHello },
         onLinked = onLinked,
         codes = { PairingCode.parse(codeList[next++ % codeList.size])!! },
         clock = { 1_000L },
@@ -89,7 +89,7 @@ class CodeLinkerTest {
         val helloThread = AtomicReference<String>()
         val depsThread = AtomicReference<String>()
         val l = CodeLinker(
-            { depsThread.set(Thread.currentThread().name); deps() }, RelayConfig.Public,
+            { depsThread.set(Thread.currentThread().name); deps() }, { RelayConfig.Public },
             { helloThread.set(Thread.currentThread().name); deviceHello },
             onLinked = {}, codes = { PairingCode.parse("482913")!! }, clock = { 1_000L }, adbReady = { true },
             lifetime = 10.seconds,

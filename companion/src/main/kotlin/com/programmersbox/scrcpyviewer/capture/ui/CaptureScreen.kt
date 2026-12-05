@@ -110,6 +110,8 @@ fun CaptureHome(
     onUninstall: () -> Unit,
     footer: String,
     modifier: Modifier = Modifier,
+    /** The relay line ("Relay: Public"), shown under what this app is; null shows none. */
+    relay: String? = null,
     remote: @Composable () -> Unit = {},
 ) {
     Column(
@@ -122,7 +124,8 @@ fun CaptureHome(
         Card {
             InfoRow(
                 InfoIcon, "What this app is",
-                "Scrcpy Vwr on your computer uses it to show an app’s network requests. It routes only the apps you watch there.",
+                "Scrcpy Vwr on your computer uses it to show an app’s network requests. It routes only the apps you watch there." +
+                    (relay?.let { "\n\n$it" } ?: ""),
             )
             Divider()
             LicensesRow()

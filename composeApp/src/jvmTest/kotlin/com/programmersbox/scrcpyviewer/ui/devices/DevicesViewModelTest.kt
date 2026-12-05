@@ -79,8 +79,11 @@ class DevicesViewModelTest {
         override fun start(device: Device) { started += device.serial }
         override suspend fun turnOff(hardwareSerial: String, usb: Device?) = "off"
         override suspend fun disconnect(hardwareSerial: String) = "disconnected"
-        override fun connect(hardwareSerial: String) = Unit
+        override fun connect(hardwareSerial: String) = true
         override fun forget(hardwareSerial: String) = Unit
+        override val linkedDevices = MutableStateFlow<List<com.programmersbox.scrcpyviewer.adb.RemoteInfo>>(emptyList())
+        override fun rename(hardwareSerial: String, name: String) = Unit
+        override suspend fun remove(hardwareSerial: String) = "removed"
         override val events = MutableSharedFlow<String>(extraBufferCapacity = 8)
     }
 

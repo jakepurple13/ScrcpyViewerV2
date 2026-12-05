@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.capture.wear
 
+import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -56,6 +57,12 @@ import androidx.wear.compose.material3.lazy.TransformationSpec
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
 import com.programmersbox.scrcpyviewer.capture.remote.CodeLinkState
+import com.programmersbox.scrcpyviewer.capture.remote.OPEN_DEVELOPER_OPTIONS
+import com.programmersbox.scrcpyviewer.capture.remote.TURN_ON_STEPS_TITLE
+import com.programmersbox.scrcpyviewer.capture.remote.TurnOnLines
+import com.programmersbox.scrcpyviewer.capture.remote.showsTurnOn
+import com.programmersbox.scrcpyviewer.capture.remote.turnOnLines
+import com.programmersbox.scrcpyviewer.capture.remote.turnOnSteps
 import com.programmersbox.scrcpyviewer.capture.remote.RemoteAction
 import com.programmersbox.scrcpyviewer.capture.remote.RemoteCard
 import com.programmersbox.scrcpyviewer.capture.remote.RemoteState
@@ -71,7 +78,8 @@ import kotlinx.coroutines.delay
 
 /** What the Remote page shows: the status card, a code, a link result, or why linking can't go on. */
 private sealed interface RemoteMode {
-    data class Card(val card: RemoteCard, val canLink: Boolean) : RemoteMode
+    /** [turnOn]: the remote debugging lines while adb is off or a turn-on run goes ([showsTurnOn]). */
+    data class Card(val card: RemoteCard, val canLink: Boolean, val turnOn: TurnOnLines? = null) : RemoteMode
     data class Code(val code: CodeLinkState.Showing) : RemoteMode
     data class Linked(val state: CodeLinkState.Linked) : RemoteMode
     data class Unavailable(val message: String) : RemoteMode
@@ -109,6 +117,11 @@ internal fun RemotePage(view: RemoteView, link: CodeLinkState, actions: WearActi
         else -> RemoteMode.Card(
             card,
             canLink = view.available && (view.state == RemoteState.Off || view.state is RemoteState.Online),
+            turnOn = if (showsTurnOn(view)) {
+                turnOnLines(view.turnOn, "watch", view.adbReady, view.adbPaired, Build.VERSION.SDK_INT, view.notificationsBlocked)
+            } else {
+                null
+            },
         )
     }
 
@@ -167,6 +180,7 @@ private fun TransformingLazyColumnScope.cardItems(mode: RemoteMode.Card, actions
     titleItem(card.title, spec)
     if (card.body.isNotEmpty()) bodyItem("body", card.body, spec)
     card.session?.let { bodyItem("session", it, spec) }
+    mode.turnOn?.let { turnOnItems(it, actions, spec) }
     card.primary?.let { action ->
         item(key = "primary") {
             val colors = MaterialTheme.colorScheme
@@ -179,6 +193,48 @@ private fun TransformingLazyColumnScope.cardItems(mode: RemoteMode.Card, actions
         }
     }
     if (mode.canLink) buttonItem("link", WatchWords.LINK, actions.onLink, spec, tonal = true)
+}
+
+/**
+ * Remote debugging on the watch: its line, **Turn on** with a note, or while a run waits the steps, the waiting line,
+ * **Open Developer options** and **Cancel**. Lines crossfade; items come and go with the list's item animation.
+ */
+private fun TransformingLazyColumnScope.turnOnItems(lines: TurnOnLines, actions: WearActions, spec: TransformationSpec) {
+    fadingBodyItem("turnOnLine", lines.line, spec)
+    lines.button?.let { label ->
+        item(key = "turnOnAdb") {
+            val onClick = if (lines.allowNotifications) actions.onAllowNotifications else actions.onTurnOnAdb
+            WideButton(label, onClick, ButtonDefaults.buttonColors(), spec, enabled = lines.enabled)
+        }
+    }
+    lines.note?.let { fadingBodyItem("turnOnNote", it, spec) }
+    if (lines.steps) {
+        bodyItem("stepsTitle", TURN_ON_STEPS_TITLE, spec)
+        turnOnSteps("watch").forEachIndexed { i, step -> bodyItem("step$i", "${i + 1}. $step", spec) }
+        lines.wait?.let { fadingBodyItem("turnOnWait", it, spec) }
+        buttonItem("developerOptions", OPEN_DEVELOPER_OPTIONS, actions.onOpenDeveloperOptions, spec, tonal = true)
+        buttonItem("cancelTurnOn", RemoteAction.Cancel.label(watch = true), actions.onCancelTurnOn, spec, tonal = true)
+    }
+}
+
+/** A body line whose words crossfade when they change (the item keeps its place). */
+private fun TransformingLazyColumnScope.fadingBodyItem(key: String, text: String, spec: TransformationSpec) {
+    item(key = key) {
+        AnimatedContent(
+            text,
+            Modifier.fillMaxWidth().transformedHeight(this, spec).animateItem(),
+            transitionSpec = { fadeIn(tween(200)).togetherWith(fadeOut(tween(120))) },
+            label = key,
+        ) { t ->
+            Text(
+                t,
+                Modifier.fillMaxWidth().padding(horizontal = sidePadding(BODY_SIDE)),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
 }
 
 private fun TransformingLazyColumnScope.codeItems(
@@ -260,10 +316,17 @@ private fun TransformingLazyColumnScope.buttonItem(
 }
 
 @Composable
-private fun TransformingLazyColumnItemScope.WideButton(label: String, onClick: () -> Unit, colors: ButtonColors, spec: TransformationSpec) {
+private fun TransformingLazyColumnItemScope.WideButton(
+    label: String,
+    onClick: () -> Unit,
+    colors: ButtonColors,
+    spec: TransformationSpec,
+    enabled: Boolean = true,
+) {
     Button(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth().transformedHeight(this, spec).animateItem(),
+        enabled = enabled,
         colors = colors,
         transformation = SurfaceTransformation(spec),
     ) { Text(label, Modifier.fillMaxWidth(), textAlign = TextAlign.Center) }

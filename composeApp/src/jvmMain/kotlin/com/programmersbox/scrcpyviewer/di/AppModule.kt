@@ -13,6 +13,7 @@ import com.programmersbox.scrcpyviewer.remote.RemoteSetupClient
 import com.programmersbox.scrcpyviewer.remote.RemoteSetupFlow
 import com.programmersbox.scrcpyviewer.remote.IrohTransport
 import com.programmersbox.scrcpyviewer.remote.RemoteBridge
+import com.programmersbox.scrcpyviewer.remote.followRelayChanges
 import com.programmersbox.scrcpyviewer.remote.CodeLinking
 import com.programmersbox.scrcpyviewer.remote.RemoteCodeLink
 import com.programmersbox.scrcpyviewer.remote.RemoteConnector
@@ -67,6 +68,7 @@ import com.programmersbox.scrcpyviewer.state.AppSettings
 import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatWrap
 import com.programmersbox.scrcpyviewer.ui.mirror.logcat.SettingsLogcatWrap
 import com.programmersbox.scrcpyviewer.state.DeviceOptionsStore
+import com.programmersbox.scrcpyviewer.state.desktopRelay
 import com.programmersbox.scrcpyviewer.telemetry.CrashCapture
 import com.programmersbox.scrcpyviewer.telemetry.PostHogTelemetry
 import com.programmersbox.scrcpyviewer.telemetry.Telemetry
@@ -531,9 +533,19 @@ class RemoteModule {
     fun remoteTransport(): RemoteTransport = IrohTransport()
 
     @Singleton(createdAtStart = true)
-    fun remoteBridge(transport: RemoteTransport, identity: DesktopIdentityStore, store: RemoteDeviceStore, scope: AppScope): RemoteBridge =
-        RemoteBridge(transport, identity.loadOrCreate(), scope).also { b ->
+    fun remoteBridge(
+        transport: RemoteTransport,
+        identity: DesktopIdentityStore,
+        store: RemoteDeviceStore,
+        settings: AppSettings,
+        scope: AppScope,
+    ): RemoteBridge =
+        RemoteBridge(transport, identity.loadOrCreate(), scope, relay = { desktopRelay(settings.settings.value) }).also { b ->
             b.follow(store.devices) { id, parked -> store.setParked(id, parked) }
+            // A relay change in Settings: tell the linked devices, then rebind and redial (not a park).
+            scope.launch {
+                followRelayChanges(settings.settings.map { desktopRelay(it) }, apply = b::setRelay)
+            }
         }
 
     @Singleton
@@ -541,8 +553,17 @@ class RemoteModule {
         RemoteDirectory(store, bridge.status, scope)
 
     @Singleton
-    fun remoteSetupClient(client: AdbClient, store: RemoteDeviceStore, transport: RemoteTransport, identity: DesktopIdentityStore): RemoteSetupClient =
-        RemoteSetupClient(client, store, transport.peerIdOf(identity.loadOrCreate()), computerName = ::localComputerName)
+    fun remoteSetupClient(
+        client: AdbClient,
+        store: RemoteDeviceStore,
+        transport: RemoteTransport,
+        identity: DesktopIdentityStore,
+        settings: AppSettings,
+    ): RemoteSetupClient =
+        RemoteSetupClient(
+            client, store, transport.peerIdOf(identity.loadOrCreate()), computerName = ::localComputerName,
+            relay = { desktopRelay(settings.settings.value) },
+        )
 
     @Singleton
     fun remoteSetupFlow(client: AdbClient, wireless: WirelessAdb, setup: RemoteSetupClient, bridge: RemoteBridge, tracker: DeviceTracker): RemoteSetupFlow =

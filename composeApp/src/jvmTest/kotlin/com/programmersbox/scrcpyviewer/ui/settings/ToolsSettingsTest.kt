@@ -111,7 +111,7 @@ class ToolsSettingsTest {
                 override fun restartTracker() = Unit
             },
             AiSkillInstaller(dir.resolve("home"), dir.resolve("inbox"), dir.resolve("actions.json")),
-            Telemetry.Noop, AgentAccess.None, tool, noCompanionSaver(), scope,
+            Telemetry.Noop, AgentAccess.None, tool, noCompanionSaver(), com.programmersbox.scrcpyviewer.remote.RemoteDevices.None, scope,
         )
         val shown = runBlocking { withTimeout(5_000) { vm.state.first { it.tools.trace == ready } } }
         assertEquals(build, shown.tools.build)

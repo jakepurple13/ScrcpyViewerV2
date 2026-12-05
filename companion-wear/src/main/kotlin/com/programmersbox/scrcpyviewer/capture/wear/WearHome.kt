@@ -33,6 +33,14 @@ class WearActions(
     val onCloseLink: () -> Unit,
     val onAnswer: (Boolean) -> Unit,
     val onStopCapture: () -> Unit,
+    /** **Turn on** remote debugging (no cable). */
+    val onTurnOnAdb: () -> Unit = {},
+    /** Cancel while a turn-on run waits. */
+    val onCancelTurnOn: () -> Unit = {},
+    /** **Open Developer options** while a turn-on run waits. */
+    val onOpenDeveloperOptions: () -> Unit = {},
+    /** **Allow notifications**, instead of Turn on while the pairing notification would be dropped. */
+    val onAllowNotifications: () -> Unit = {},
 )
 
 /** The watch's colors, from the Watch mockup: teal for on, blue for a session, amber for a code. */

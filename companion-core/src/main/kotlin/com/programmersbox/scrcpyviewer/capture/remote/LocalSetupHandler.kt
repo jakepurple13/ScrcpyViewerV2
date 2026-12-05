@@ -14,11 +14,15 @@ class LocalSetupHandler(
     private val nonce: () -> String,
     private val onEnable: () -> Unit,
     private val onDisable: () -> Unit,
+    /** The computer sent a different relay: rebind if remote access is running. */
+    private val onRelayChanged: () -> Unit = {},
 ) {
     fun handle(m: LocalSetup): LocalSetup = when (m) {
         is LocalSetup.UsbLink -> {
             linked.add(m.desktopId, m.desktop.name, LinkVia.Usb)
+            val relayChanged = prefs.setRelay(m.relayUrls, m.desktop.name)
             prefs.enabled = true
+            if (relayChanged) onRelayChanged()
             onEnable()
             LocalSetup.UsbLinked(hello(), deviceId, nonce())
         }

@@ -140,7 +140,7 @@ fun CompanionHome(
                             transitionSpec = { pageTransition(toHelp = targetState) },
                             label = "captureHelp",
                         ) { h -> if (h) help() else capturePane(false) }
-                        CompanionPane.About -> AboutPane(aboutText(screenKind()), actions.onUninstall)
+                        CompanionPane.About -> AboutPane(aboutText(screenKind(), remoteView.relay), actions.onUninstall)
                     }
                 }
             } else {
@@ -164,6 +164,7 @@ fun CompanionHome(
                                     onOpenCertHelp = { showHelp = true },
                                     onUninstall = actions.onUninstall,
                                     footer = remoteFooter(version),
+                                    relay = remoteView.relay,
                                     remote = { RemoteSection(remoteView, linker, remoteActions) },
                                 )
                             }

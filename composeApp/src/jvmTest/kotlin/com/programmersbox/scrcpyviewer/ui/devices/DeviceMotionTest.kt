@@ -3,6 +3,7 @@ package com.programmersbox.scrcpyviewer.ui.devices
 import com.programmersbox.scrcpyviewer.adb.Device
 import com.programmersbox.scrcpyviewer.adb.DeviceInfo
 import com.programmersbox.scrcpyviewer.adb.DeviceState
+import com.programmersbox.scrcpyviewer.adb.remoteInfo
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -183,6 +184,25 @@ class DeviceMotionTest {
         assertEquals("Wi-Fi", chipStatus(device("adb-R5CT-xK2._adb-tls-connect._tcp", tcp = true), switching = false).label)
         assertEquals(ChipTone.Pending, chipStatus(device("X", state = DeviceState.Unauthorized), switching = false).tone)
         assertEquals(ChipTone.Problem, chipStatus(device("X", state = DeviceState.Offline), switching = false).tone)
+    }
+
+    @Test
+    fun `adb off row says how to turn it on from the companion`() {
+        val off = Device(
+            "127.0.0.1:41000", DeviceState.Offline, "offline", null, null, null, true, null,
+            remote = remoteInfo(hardwareSerial = "R5CX12GDWPZ", adbReady = false),
+        )
+        val chip = chipStatus(off, switching = false)
+        assertEquals("Remote debugging is off on this device", chip.label)
+        assertEquals("Open the companion and tap Turn on remote debugging.", chip.hint)
+        assertEquals("Open the companion and tap Turn on remote debugging.", rowHint(off, off))
+        // Once adb lists it ready, the hint goes with the chip.
+        val ready = off.copy(state = DeviceState.Device, rawState = "device")
+        assertNull(chipStatus(ready, switching = false).hint)
+        assertNull(rowHint(ready, ready))
+        assertNull(chipStatus(device("X"), switching = false).hint)
+        // Rows without a remote link keep their own hint.
+        assertEquals("Reconnect the cable or run adb reconnect", rowHint(device("X", state = DeviceState.Offline), device("X", state = DeviceState.Offline)))
     }
 
     @Test

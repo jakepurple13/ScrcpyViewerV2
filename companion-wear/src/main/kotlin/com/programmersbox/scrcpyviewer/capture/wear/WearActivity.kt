@@ -1,9 +1,11 @@
 package com.programmersbox.scrcpyviewer.capture.wear
 
+import android.Manifest
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -17,6 +19,7 @@ import com.programmersbox.scrcpyviewer.capture.remote.RemoteActions
 import com.programmersbox.scrcpyviewer.capture.remote.RemoteStatus
 import com.programmersbox.scrcpyviewer.capture.remote.codeLinker
 import com.programmersbox.scrcpyviewer.capture.remote.keepsScreenOn
+import com.programmersbox.scrcpyviewer.capture.remote.needsNotificationPermission
 import com.programmersbox.scrcpyviewer.capture.ui.appLabel
 import com.programmersbox.scrcpyviewer.capture.ui.stopIntent
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,6 +31,23 @@ import kotlinx.coroutines.launch
  */
 class WearActivity : ComponentActivity() {
     private val linker: CodeLinker? by lazy { codeLinker(this) }
+
+    /**
+     * The pairing code comes in through a notification. Asked from **Allow notifications**; once the system no longer
+     * shows the prompt (denied for good), the app's notification settings open instead.
+     */
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted && !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) {
+            RemoteActions.openNotificationSettings(this)
+        }
+        RemoteActions.refresh()
+    }
+
+    private fun allowNotifications() {
+        if (needsNotificationPermission(this)) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        else RemoteActions.openNotificationSettings(this)
+    }
+
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -58,10 +78,20 @@ class WearActivity : ComponentActivity() {
                     onCloseLink = { linker?.stop() },
                     onAnswer = { allow -> linker?.answer(allow) },
                     onStopCapture = { startService(stopIntent(this)) },
+                    onTurnOnAdb = { RemoteActions.turnOnAdb(this) },
+                    onAllowNotifications = ::allowNotifications,
+                    onCancelTurnOn = { RemoteActions.cancelTurnOn(this) },
+                    onOpenDeveloperOptions = { RemoteActions.openDeveloperOptions(this) },
                 )
             }
             WearHome(view, link, capture, actions, appLabel = { pkg -> labels.getOrPut(pkg) { appLabel(this, pkg) } })
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Back from Settings: notifications may be allowed now.
+        RemoteActions.refresh()
     }
 
     override fun onStop() {

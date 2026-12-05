@@ -31,6 +31,32 @@ class RemoteControlTest {
         assertEquals(RemoteControl.Ping(5), readRemoteControl(input))
     }
 
+    @Test fun setRelayRoundTrips() {
+        val all = listOf(RemoteControl.SetRelay(emptyList()), RemoteControl.SetRelay(listOf("https://relay.example.com")))
+        val buf = ByteArrayOutputStream().also { out -> all.forEach { writeRemoteControl(out, it) } }
+        val input = ByteArrayInputStream(buf.toByteArray())
+        assertEquals(all, List(all.size) { readRemoteControl(input) })
+    }
+
+    @Test fun olderPeerSkipsSetRelay() {
+        val buf = ByteArrayOutputStream().also {
+            writeRemoteControl(it, RemoteControl.SetRelay(listOf("https://r.example.com")))
+            writeRemoteControl(it, RemoteControl.Ping(5))
+        }
+        val input = ByteArrayInputStream(buf.toByteArray())
+        val older = setOf("Hello", "Ping", "EndSession", "SessionInfo", "Busy", "Disable", "Forget")
+        assertEquals(RemoteControl.Unknown("SetRelay"), readRemoteControl(input, older))
+        assertEquals(RemoteControl.Ping(5), readRemoteControl(input, older))
+    }
+
+    @Test fun relayConfigMapsToUrlsAndBack() {
+        assertEquals(emptyList(), RelayConfig.Public.toUrls())
+        assertEquals(RelayConfig.Public, relayOf(emptyList()))
+        val custom = RelayConfig.Custom(listOf("https://a.example.com", "https://b.example.com"))
+        assertEquals(custom.urls, custom.toUrls())
+        assertEquals(custom, relayOf(custom.urls))
+    }
+
     @Test fun unknownKindAndEditionAreNotFatal() {
         val line = "{\"type\":\"Hello\",\"version\":1,\"kind\":\"TV\",\"edition\":\"Auto\",\"name\":\"Den TV\"}\n"
         val m = readRemoteControl(ByteArrayInputStream(line.toByteArray()))

@@ -69,6 +69,33 @@ class RemoteStoresTest {
         assertTrue(RemotePrefs(dir).enabled)
     }
 
+    @Test fun oldPrefsLoad() {
+        File(dir, "remote.json").writeText("""{"enabled":true}""") // written before the relay fields
+        val prefs = RemotePrefs(dir)
+        assertTrue(prefs.enabled)
+        assertEquals(emptyList(), prefs.relayUrls)
+        assertNull(prefs.relaySetBy)
+        assertFalse(prefs.adbPaired)
+    }
+
+    @Test fun adbPairedPersistsAlongsideTheRest() {
+        RemotePrefs(dir).setRelay(listOf("https://r.example"), "Studio MacBook")
+        RemotePrefs(dir).adbPaired = true
+        val prefs = RemotePrefs(dir)
+        assertTrue(prefs.adbPaired)
+        assertEquals(listOf("https://r.example"), prefs.relayUrls)
+    }
+
+    @Test fun relayPersistsAlongsideEnabled() {
+        RemotePrefs(dir).enabled = true
+        RemotePrefs(dir).setRelay(listOf("https://r.example"), "Studio MacBook")
+        RemotePrefs(dir).enabled = false
+        val prefs = RemotePrefs(dir)
+        assertFalse(prefs.enabled)
+        assertEquals(listOf("https://r.example"), prefs.relayUrls)
+        assertEquals("Studio MacBook", prefs.relaySetBy)
+    }
+
     @Test
     fun sharedLinkedComputersIsOnePerDirectory() {
         // The service and the app's Link screen run in one process: a computer linked on screen must reach the

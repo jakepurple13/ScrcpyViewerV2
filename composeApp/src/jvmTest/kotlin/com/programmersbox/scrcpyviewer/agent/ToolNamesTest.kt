@@ -39,4 +39,11 @@ class ToolNamesTest {
         assertFalse(names.claim(Any(), "z"))
         assertTrue(names.claim(Any(), "x"))
     }
+
+    @Test
+    fun noRemoteAccessTools() {
+        val banned = listOf("link", "relay", "forget", "remote")
+        val bad = AgentToolsImpl.TOOL_NAMES.filter { n -> banned.any { n.contains(it, ignoreCase = true) } }
+        assertTrue(bad.isEmpty(), "agents must not get remote-access tools: $bad")
+    }
 }

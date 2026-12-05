@@ -310,6 +310,40 @@ class AgentCapturesTest {
         assertIs<AgentError>(r.agent.getRequest("claude", "serial", 99, null))
     }
 
+    private fun TestScope.connections(vararg ds: Device): List<DeviceDto> {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val scope = CoroutineScope(SupervisorJob() + dispatcher).also { scopes += it }
+        val agent = AgentCaptures(CaptureRegistry(scope), { ds.toList() }, { AgentSettings() }, dispatcher)
+        var out: List<DeviceDto> = emptyList()
+        scope.launch { out = agent.listDevices() }
+        advanceUntilIdle()
+        return out
+    }
+
+    private val remotePhone = Device(
+        "127.0.0.1:5600", DeviceState.Device, "device", "SM_A156U1", null, 3, true,
+        remote = com.programmersbox.scrcpyviewer.adb.RemoteInfo(
+            peer = com.programmersbox.scrcpyviewer.remote.PeerId("a".repeat(64)), name = "Galaxy A15",
+            hardwareSerial = "R5CX", kind = com.programmersbox.scrcpyviewer.remote.DeviceKind.Phone, enabled = true,
+            reachable = true, lastSeen = null, path = com.programmersbox.scrcpyviewer.remote.LinkPath.Direct,
+        ),
+    )
+
+    @Test
+    fun remoteDeviceListedAsRemote() = runTest {
+        val dto = connections(remotePhone).single()
+        assertEquals("remote", dto.connection)
+        assertEquals("Galaxy A15", dto.name)
+    }
+
+    @Test
+    fun usbAndWifiConnections() = runTest {
+        val wifi = Device("192.168.1.5:5555", DeviceState.Device, "device", "Pixel_8", null, 4, true)
+        val dtos = connections(phone, wifi).associateBy { it.serial }
+        assertEquals("usb", dtos.getValue("serial").connection)
+        assertEquals("wifi", dtos.getValue("192.168.1.5:5555").connection)
+    }
+
     @Test
     fun devicesStatusAndApps() = runTest {
         val r = rig()

@@ -819,7 +819,7 @@ private fun DeviceRow(
     val emulator = isEmulatorSerial(device.serial)
     val dot = statusDotColor(device.state)
     val material = currentStyle == ThemeStyle.Material
-    val hint = deviceHint(device)
+    val hint = rowHint(link.primary, device)
     val origin = remember { RowOrigin() }
     Box(
         modifier
@@ -894,9 +894,7 @@ private fun DeviceRow(
             } else {
                 titleBlock(title)
             }
-            if (hint != null) {
-                Text(hint, style = MaterialTheme.typography.labelSmall, color = dot, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
+            RowHint(hint, dot, motion)
         }
     }
     menuAt?.let { at ->

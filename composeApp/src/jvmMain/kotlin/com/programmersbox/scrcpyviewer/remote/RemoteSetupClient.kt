@@ -39,13 +39,15 @@ class RemoteSetupClient(
     private val computerName: () -> String,
     private val nonce: () -> String = { UUID.randomUUID().toString() },
     private val retryFor: Duration = 10.seconds,
+    /** The relay a newly linked device uses (spec: the computer sets it); read at each link. */
+    private val relay: () -> RelayConfig = { RelayConfig.Public },
 ) {
     /** Links this computer to [device] and stores it; the device turns remote access on. */
     suspend fun link(device: Device): SetupResult {
         val hello = RemoteControl.Hello(REMOTE_PROTOCOL_VERSION, DeviceKind.Computer, Edition.Desktop, computerName())
         val expected = nonce()
         val answer = try {
-            request(device, expected, LocalSetup.UsbLink(hello, desktopId))
+            request(device, expected, LocalSetup.UsbLink(hello, desktopId, relayUrls = relay().toUrls()))
         } catch (e: CancellationException) {
             throw e
         } catch (e: IOException) {

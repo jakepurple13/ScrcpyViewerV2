@@ -93,6 +93,10 @@ sealed interface RemoteControl {
     @Serializable @SerialName("Forget")
     data object Forget : RemoteControl
 
+    /** Computer to device: dial through these relays from now on. Empty [urls] means the public relay. */
+    @Serializable @SerialName("SetRelay")
+    data class SetRelay(val urls: List<String>) : RemoteControl
+
     /** What [readRemoteControl] returns for a type this version doesn't know. Never sent. */
     @Serializable @SerialName("Unknown")
     data class Unknown(val type: String) : RemoteControl
@@ -113,12 +117,15 @@ fun writeRemoteControl(out: OutputStream, m: RemoteControl) {
 }
 
 /** Reads one message; null at EOF. Throws [IOException] for a line over [MAX_REMOTE_CONTROL_LINE] or bad JSON. */
-fun readRemoteControl(input: InputStream): RemoteControl? {
+fun readRemoteControl(input: InputStream): RemoteControl? = readRemoteControl(input, knownTypes)
+
+/** [known] lets tests play an older peer that lacks newer types. */
+internal fun readRemoteControl(input: InputStream, known: Set<String>): RemoteControl? {
     val line = readJsonLine(input) ?: return null
     return try {
         val obj: JsonObject = json.parseToJsonElement(line).jsonObject
         val type = (obj["type"] as? JsonPrimitive)?.content ?: throw IOException("control message without type")
-        if (type !in knownTypes) RemoteControl.Unknown(type)
+        if (type !in known) RemoteControl.Unknown(type)
         else json.decodeFromJsonElement(RemoteControl.serializer(), obj)
     } catch (e: SerializationException) {
         throw IOException("bad control message: ${e.message}", e)

@@ -78,14 +78,36 @@ class RemoteBridgeTest {
             return this
         }
 
+        /** The next control message other than SetRelay (every session starts with one). */
+        suspend fun nextNonRelay(): RemoteControl =
+            withTimeout(5.seconds) { while (true) { val m = received.receive(); if (m !is RemoteControl.SetRelay) return@withTimeout m }; error("unreachable") }
+
+        /** Waits until [m] arrives, skipping anything else. */
+        suspend fun awaitReceived(m: RemoteControl) = withTimeout(10.seconds) { while (received.receive() != m) Unit }
+
         fun record(port: Int = freePort(), enabled: Boolean = true) = RemoteDeviceRecord(
             id, "Pixel", "SER-${id.short()}", DeviceKind.Phone, Edition.Phone, port, enabled, linkedAt = 0,
         )
     }
 
-    private fun bridge(backoff: List<kotlin.time.Duration> = listOf(1.seconds, 2.seconds)) = RemoteBridge(
-        transport, SecretIdentity.generate(), scope, backoff = backoff, helloTimeout = 2.seconds, pingEvery = 1.seconds,
+    private fun bridge(
+        backoff: List<kotlin.time.Duration> = listOf(1.seconds, 2.seconds),
+        transport: RemoteTransport = this.transport,
+        relay: RelayConfig = RelayConfig.Public,
+        oldEndpointCloseWait: kotlin.time.Duration = 10.seconds,
+    ) = RemoteBridge(
+        transport, SecretIdentity.generate(), scope, relay = { relay }, backoff = backoff, helloTimeout = 2.seconds,
+        pingEvery = 1.seconds, oldEndpointCloseWait = oldEndpointCloseWait,
     ).also { b -> closeables += AutoCloseable { b.close() } }
+
+    /** [transport], recording the relay of every bind. */
+    private inner class RecordingTransport : RemoteTransport by transport {
+        val binds: MutableList<RelayConfig> = java.util.Collections.synchronizedList(ArrayList())
+        override suspend fun bind(identity: SecretIdentity, relay: RelayConfig, alpn: String): RemoteEndpoint {
+            binds += relay
+            return transport.bind(identity, relay, alpn)
+        }
+    }
 
     private suspend fun RemoteBridge.awaitStatus(id: PeerId, test: (BridgeStatus?) -> Boolean): BridgeStatus? =
         withTimeout(10.seconds) { status.first { test(it[id]) } }[id]
@@ -186,7 +208,7 @@ class RemoteBridgeTest {
         b.follow(MutableStateFlow(listOf(device.record())))
         b.awaitStatus(device.id) { it is BridgeStatus.Up }
         assertTrue(b.sendDisable(device.id))
-        assertEquals(RemoteControl.Disable, withTimeout(5.seconds) { device.received.receive() })
+        assertEquals(RemoteControl.Disable, device.nextNonRelay())
     }
 
     @Test
@@ -298,5 +320,144 @@ class RemoteBridgeTest {
         withTimeout(10.seconds) { while (device.dials.get() < 2) delay(50) }
         b.awaitStatus(device.id) { it is BridgeStatus.Up }
         assertTrue(parks.tryReceive().isFailure, "a dropped link never parks")
+    }
+
+    @Test
+    fun relayChangeSendsThenRebindsAndRedials(): Unit = runBlocking {
+        val device = FakeDevice().start()
+        val recording = RecordingTransport()
+        val b = bridge(transport = recording)
+        val parks = b.followRecordingParks(device.record())
+        b.awaitStatus(device.id) { it is BridgeStatus.Up }
+        val first = device.links.receive()
+        val custom = RelayConfig.Custom(listOf("https://relay.example.com"))
+        withTimeout(10.seconds) { b.setRelay(custom) }
+        device.awaitReceived(RemoteControl.SetRelay(custom.urls))
+        withTimeout(5.seconds) { first.awaitClosed() }
+        withTimeout(10.seconds) { while (device.dials.get() < 2) delay(50) }
+        b.awaitStatus(device.id) { it is BridgeStatus.Up }
+        assertEquals(listOf(RelayConfig.Public, custom), recording.binds.toList())
+        assertTrue(parks.tryReceive().isFailure, "a relay change never parks")
+    }
+
+    @Test
+    fun relayChangeWithNoDeviceBindsLazily(): Unit = runBlocking {
+        val recording = RecordingTransport()
+        val b = bridge(transport = recording)
+        b.follow(MutableStateFlow(emptyList()))
+        val custom = RelayConfig.Custom(listOf("https://relay.example.com"))
+        b.setRelay(custom)
+        assertEquals(emptyList(), recording.binds.toList(), "no linked device: iroh never starts")
+        b.endpoint()
+        assertEquals(listOf<RelayConfig>(custom), recording.binds.toList())
+    }
+
+    @Test
+    fun relayChangeAfterBindClosesTheOldEndpoint(): Unit = runBlocking {
+        val recording = RecordingTransport()
+        val b = bridge(transport = recording)
+        b.follow(MutableStateFlow(emptyList()))
+        b.endpoint()
+        val custom = RelayConfig.Custom(listOf("https://relay.example.com"))
+        b.setRelay(custom)
+        // The in-memory transport refuses a second bind of the same id while the first is open.
+        withTimeout(5.seconds) { b.endpoint() }
+        assertEquals(listOf(RelayConfig.Public, custom), recording.binds.toList())
+    }
+
+    /** The first bind returns an endpoint whose close() never returns (until [release]); later binds use [transport]. */
+    private inner class HangingCloseTransport : RemoteTransport by transport {
+        val binds: MutableList<RelayConfig> = java.util.Collections.synchronizedList(ArrayList())
+        val closeCalled = java.util.concurrent.CountDownLatch(1)
+        private val release = java.util.concurrent.CountDownLatch(1)
+
+        fun release() = release.countDown()
+
+        override suspend fun bind(identity: SecretIdentity, relay: RelayConfig, alpn: String): RemoteEndpoint {
+            binds += relay
+            if (binds.size > 1) return transport.bind(identity, relay, alpn)
+            val id = transport.peerIdOf(identity)
+            return object : RemoteEndpoint {
+                override val id = id
+                override fun addressHints() = emptyList<String>()
+                override suspend fun connect(peer: PeerId, hints: List<String>, alpn: String?): RemoteLink =
+                    throw IOException("hanging endpoint")
+                override fun incoming() = kotlinx.coroutines.flow.emptyFlow<RemoteLink>()
+                override fun close() {
+                    closeCalled.countDown()
+                    release.await()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun oldEndpointCloseHangsStillRebinds(): Unit = runBlocking {
+        val hanging = HangingCloseTransport()
+        closeables += AutoCloseable { hanging.release() }
+        val b = bridge(transport = hanging, oldEndpointCloseWait = 300.milliseconds)
+        b.follow(MutableStateFlow(emptyList()))
+        b.endpoint()
+        val custom = RelayConfig.Custom(listOf("https://relay.example.com"))
+        b.setRelay(custom)
+        val started = System.nanoTime()
+        withTimeout(5.seconds) { b.endpoint() }
+        assertTrue(hanging.closeCalled.count == 0L, "the old endpoint was asked to close")
+        assertTrue((System.nanoTime() - started) / 1_000_000 >= 250, "waited for the close up to the cap")
+        assertEquals(listOf(RelayConfig.Public, custom), hanging.binds.toList())
+    }
+
+    @Test
+    fun sendForgetReachesDevice(): Unit = runBlocking {
+        val device = FakeDevice().start()
+        val b = bridge()
+        b.follow(MutableStateFlow(listOf(device.record())))
+        assertFalse(b.sendForget(PeerId("f".repeat(64))))
+        b.awaitStatus(device.id) { it is BridgeStatus.Up }
+        assertTrue(b.sendForget(device.id))
+        assertEquals(RemoteControl.Forget, device.nextNonRelay())
+    }
+
+    @Test
+    fun sessionSendsRelayAfterHello(): Unit = runBlocking {
+        val device = FakeDevice().start()
+        val custom = RelayConfig.Custom(listOf("https://relay.example.com"))
+        val b = bridge(relay = custom)
+        b.follow(MutableStateFlow(listOf(device.record())))
+        b.awaitStatus(device.id) { it is BridgeStatus.Up }
+        assertEquals(RemoteControl.SetRelay(custom.urls), withTimeout(5.seconds) { device.received.receive() })
+    }
+
+    @Test
+    fun offlineDeviceGetsRelayOnNextConnect(): Unit = runBlocking {
+        val device = FakeDevice()
+        val b = bridge()
+        val parks = b.followRecordingParks(device.record())
+        b.awaitStatus(device.id) { it is BridgeStatus.Down }
+        val custom = RelayConfig.Custom(listOf("https://relay.example.com"))
+        withTimeout(10.seconds) { b.setRelay(custom) }
+        device.start()
+        b.awaitStatus(device.id) { it is BridgeStatus.Up }
+        device.awaitReceived(RemoteControl.SetRelay(custom.urls))
+        assertTrue(parks.tryReceive().isFailure, "never parked")
+    }
+
+    @Test
+    fun relayChangeFailureKeepsFollowing(): Unit = runBlocking {
+        val relays = MutableStateFlow<RelayConfig>(RelayConfig.Public)
+        val applied = Channel<RelayConfig>(Channel.UNLIMITED)
+        val errors = Channel<Throwable>(Channel.UNLIMITED)
+        val a = RelayConfig.Custom(listOf("https://a.example.com"))
+        val c = RelayConfig.Custom(listOf("https://c.example.com"))
+        val job = scope.launch {
+            followRelayChanges(relays, apply = { r -> if (r == a) throw IOException("boom"); applied.send(r) }, onError = { errors.trySend(it) })
+        }
+        delay(200)
+        relays.value = a
+        assertIs<IOException>(withTimeout(5.seconds) { errors.receive() })
+        relays.value = c
+        assertEquals(c, withTimeout(5.seconds) { applied.receive() })
+        assertTrue(job.isActive)
+        job.cancel()
     }
 }

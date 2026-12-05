@@ -2,6 +2,7 @@ package com.programmersbox.scrcpyviewer.agent
 
 import com.programmersbox.scrcpyviewer.adb.Device
 import com.programmersbox.scrcpyviewer.adb.DeviceState
+import com.programmersbox.scrcpyviewer.adb.isWifi
 import com.programmersbox.scrcpyviewer.capture.BodyTap
 import com.programmersbox.scrcpyviewer.capture.CompanionStatus
 import com.programmersbox.scrcpyviewer.capture.CompanionMismatch
@@ -103,7 +104,7 @@ class AgentCaptures(
             val (state, message) = st?.let(::captureState) ?: (null to null)
             DeviceDto(
                 serial = serial,
-                name = d?.info?.model ?: d?.model?.replace('_', ' ') ?: serial,
+                name = d?.remote?.name ?: d?.info?.model ?: d?.model?.replace('_', ' ') ?: serial,
                 model = d?.info?.model ?: d?.model,
                 androidVersion = d?.info?.androidVersion,
                 adbState = d?.state?.name?.lowercase() ?: DeviceState.Other.name.lowercase(),
@@ -114,6 +115,7 @@ class AgentCaptures(
                 watchedApps = st?.watched?.sorted().orEmpty(),
                 companion = st?.let { companionName(it.companion) },
                 tunnelAvailable = st?.tunnelAvailable,
+                connection = d?.let { if (it.remote != null) "remote" else if (it.isWifi) "wifi" else "usb" },
             )
         }
     }

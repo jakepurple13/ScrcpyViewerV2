@@ -44,23 +44,23 @@ class RemoteDirectory(
     }
 
     private fun infosOf(records: List<RemoteDeviceRecord>, status: Map<PeerId, BridgeStatus>): Map<String, RemoteInfo> =
-        records.associate { r ->
-            val s = status[r.id]
-            r.adbSerial to RemoteInfo(
-                peer = r.id,
-                name = r.name,
-                hardwareSerial = r.hardwareSerial,
-                kind = r.kind,
-                enabled = r.enabled,
-                reachable = s is BridgeStatus.Up,
-                lastSeen = r.lastSeen,
-                path = (s as? BridgeStatus.Up)?.path,
-                busyWith = (s as? BridgeStatus.Busy)?.computer,
-                adbReady = (s as? BridgeStatus.Up)?.adbReady ?: true,
-                parked = r.parked,
-            )
-        }
+        records.associate { r -> r.adbSerial to remoteInfoOf(r, status[r.id]) }
 }
+
+/** How the device list and Settings see the linked device [r], whose link is in [status]. */
+fun remoteInfoOf(r: RemoteDeviceRecord, status: BridgeStatus?): RemoteInfo = RemoteInfo(
+    peer = r.id,
+    name = r.name,
+    hardwareSerial = r.hardwareSerial,
+    kind = r.kind,
+    enabled = r.enabled,
+    reachable = status is BridgeStatus.Up,
+    lastSeen = r.lastSeen,
+    path = (status as? BridgeStatus.Up)?.path,
+    busyWith = (status as? BridgeStatus.Busy)?.computer,
+    adbReady = (status as? BridgeStatus.Up)?.adbReady ?: true,
+    parked = r.parked,
+)
 
 /**
  * Keeps adb connected to linked devices (spec 5.1): `adb connect 127.0.0.1:<port>` when a device's link is up and adb

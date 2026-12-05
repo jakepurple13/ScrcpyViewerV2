@@ -392,6 +392,39 @@ class NarrowWidthsTest {
         }
     }
 
+    /** A linked phone whose remote debugging is off: its row's hint fits under the name at every width. */
+    @Test
+    fun `Devices - adb off hint at every window width`() {
+        val off = Device(
+            "127.0.0.1:41000", DeviceState.Offline, "offline", null, null, null, true, null,
+            remote = remoteInfo(hardwareSerial = "3A28", adbReady = false),
+        )
+        for (window in windows) onEdt {
+            val content = window - RAIL
+            val state = devices.copy(devices = listOf(off), selectedSerial = null)
+            val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true) {
+                        Surface {
+                            Box(Modifier.width(content.dp).fillMaxHeight()) {
+                                DevicesContent(
+                                    state, onSelect = {}, onOpen = {}, onQuery = {}, onGroup = {}, onToggle = { _, _ -> }, onValue = { _, _ -> },
+                                    onSave = {}, onSaveAsNew = {}, onMirror = {}, panes = rememberListDetailPanes(), motion = false,
+                                )
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                check(d, "Open the companion and tap Turn on remote debugging.", content, "Devices adb off at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
     private fun notConnectedAtEveryWidth(failed: Boolean) {
         val parked = Device(
             "127.0.0.1:41000", DeviceState.Offline, "not reachable", null, null, null, true, null,
@@ -1425,6 +1458,84 @@ class NarrowWidthsTest {
                 pressFirst?.let { d.clickText(it, content) }
                 check(d, primary, content, "Tools $name at $window")
                 check(d, TRACE_PROCESSOR_TITLE, content, "Tools $name at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
+    // Settings › Remote access: a custom relay saved, so the URL field and Use this relay show.
+
+    @Test
+    fun `Settings - Remote access relay at every window width`() {
+        val state = SettingsUiState(
+            settings = Settings(remoteRelay = com.programmersbox.scrcpyviewer.remote.RelayConfig.Custom(listOf("https://relay.example.com"))),
+        )
+        for (window in windows) onEdt {
+            val content = window - RAIL
+            val info = object : WindowInfo {
+                override val isWindowFocused = true
+                override val containerSize get() = IntSize(window, 1200)
+            }
+            val d = SceneDriver(ImageComposeScene(1280, 1200, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                        Surface {
+                            Box(Modifier.width(content.dp).height(1200.dp)) {
+                                SettingsContent(state, UpdateUiState(), SettingsNav(selected = SettingsCategoryId.RemoteAccess), SettingsActions())
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                check(d, RELAY_USE, content, "Remote access at $window")
+                d.assertPrimary(RELAY_CUSTOM, content, "Remote access at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
+    // Settings › Remote access with linked devices: each row keeps its main action and ⋮ inside the window.
+
+    @Test
+    fun `Settings - Remote access linked devices at every window width`() {
+        val up = com.programmersbox.scrcpyviewer.adb.RemoteInfo(
+            peer = com.programmersbox.scrcpyviewer.remote.PeerId("a".repeat(64)), name = "Galaxy A15",
+            hardwareSerial = "R5CX", kind = com.programmersbox.scrcpyviewer.remote.DeviceKind.Phone, enabled = true,
+            reachable = true, lastSeen = null, path = com.programmersbox.scrcpyviewer.remote.LinkPath.Direct,
+        )
+        val parked = up.copy(
+            peer = com.programmersbox.scrcpyviewer.remote.PeerId("b".repeat(64)), name = "Galaxy Watch6", hardwareSerial = "W6",
+            kind = com.programmersbox.scrcpyviewer.remote.DeviceKind.Watch, reachable = false, path = null,
+            parked = Parked(ParkReason.TurnedOffOnPhone, 0L),
+        )
+        val state = SettingsUiState(remote = com.programmersbox.scrcpyviewer.ui.settings.RemoteSettingsUiState(linked = listOf(up, parked)))
+        for (window in windows) onEdt {
+            val content = window - RAIL
+            val info = object : WindowInfo {
+                override val isWindowFocused = true
+                override val containerSize get() = IntSize(window, 1200)
+            }
+            val d = SceneDriver(ImageComposeScene(1280, 1200, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                        Surface {
+                            Box(Modifier.width(content.dp).height(1200.dp)) {
+                                SettingsContent(state, UpdateUiState(), SettingsNav(selected = SettingsCategoryId.RemoteAccess), SettingsActions())
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                check(d, com.programmersbox.scrcpyviewer.ui.settings.LINKED_DISCONNECT, content, "Linked devices at $window")
+                d.assertPrimary(com.programmersbox.scrcpyviewer.ui.settings.LINKED_CONNECT, content, "Linked devices at $window")
+                d.assertPrimary("${com.programmersbox.scrcpyviewer.ui.settings.LINKED_MORE} Galaxy A15", content, "Linked devices at $window")
+                d.assertPrimary("${com.programmersbox.scrcpyviewer.ui.settings.LINKED_MORE} Galaxy Watch6", content, "Linked devices at $window")
             } finally {
                 d.scene.close()
             }

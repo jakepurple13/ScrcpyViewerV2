@@ -62,8 +62,25 @@ class RemoteSetupClientTest {
         return seen
     }
 
-    private fun client(adb: AdbClient, retryFor: kotlin.time.Duration = 3.seconds) =
-        RemoteSetupClient(adb, store, desktopId, computerName = { "Studio" }, nonce = { "N1" }, retryFor = retryFor)
+    private fun client(adb: AdbClient, retryFor: kotlin.time.Duration = 3.seconds, relay: RelayConfig = RelayConfig.Public) =
+        RemoteSetupClient(adb, store, desktopId, computerName = { "Studio" }, nonce = { "N1" }, retryFor = retryFor, relay = { relay })
+
+    @Test
+    fun usbLinkCarriesRelay(): Unit = runBlocking {
+        val requests = Collections.synchronizedList(ArrayList<LocalSetup>())
+        serve { requests += it; LocalSetup.UsbLinked(deviceHello, deviceId, nonce = "N1") }
+        val custom = RelayConfig.Custom(listOf("https://relay.example.com"))
+        assertIs<SetupResult.Linked>(client(ScriptedAdb(), relay = custom).link(usb))
+        assertEquals(custom.urls, assertIs<LocalSetup.UsbLink>(requests.single()).relayUrls)
+    }
+
+    @Test
+    fun usbLinkWithPublicRelaySendsNoUrls(): Unit = runBlocking {
+        var request: LocalSetup? = null
+        serve { request = it; LocalSetup.UsbLinked(deviceHello, deviceId, nonce = "N1") }
+        assertIs<SetupResult.Linked>(client(ScriptedAdb()).link(usb))
+        assertEquals(emptyList(), assertIs<LocalSetup.UsbLink>(request).relayUrls)
+    }
 
     @Test
     fun linkStoresDevice(): Unit = runBlocking {
