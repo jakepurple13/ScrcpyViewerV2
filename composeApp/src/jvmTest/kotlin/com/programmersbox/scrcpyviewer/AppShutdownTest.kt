@@ -426,4 +426,39 @@ class AppShutdownTest {
         assertEquals(1, exits.get())
         assertEquals(3_000L, AppShutdown.DEFAULT_AGENT_TIMEOUT_MS)
     }
+
+    @Test
+    fun run_closesRemoteAccessAfterTheSessionsAndBeforeTheExit() = runBlocking<Unit> {
+        controller.open("A")
+        val session = controller.open.value.getValue("A")
+        withTimeout(5_000) { session.status.first { it == SessionStatus.Running } }
+        val events = java.util.Collections.synchronizedList(ArrayList<String>())
+        val shutdown = AppShutdown(
+            controller, exit = { events += "exit" },
+            stopRemote = { events += "remote, sessions open: ${controller.open.value.size}" },
+        )
+        shutdown.request()
+        withTimeout(5_000) { shutdown.run() }
+        // After the mirrors close (they reach remote devices through the bridge), so adb drops 127.0.0.1:4100x.
+        assertEquals(listOf("remote, sessions open: 0", "exit"), events)
+    }
+
+    @Test
+    fun run_aHungOrFailingRemoteCloseDoesNotHoldTheExit() = runBlocking<Unit> {
+        val exits = AtomicInteger()
+        // Blocking, not suspending: an iroh endpoint close or an adb call that hangs.
+        val hung = AppShutdown(
+            controller, exit = { exits.incrementAndGet() },
+            stopRemote = { Thread.sleep(10_000) }, remoteTimeoutMs = 300,
+        )
+        hung.request()
+        val began = System.nanoTime()
+        withTimeout(5_000) { hung.run() }
+        assertTrue((System.nanoTime() - began) / 1_000_000 < 2_500)
+        val failing = AppShutdown(controller, exit = { exits.incrementAndGet() }, stopRemote = { error("adb gone") })
+        failing.request()
+        withTimeout(5_000) { failing.run() }
+        assertEquals(2, exits.get())
+        assertEquals(3_000L, AppShutdown.DEFAULT_REMOTE_TIMEOUT_MS)
+    }
 }

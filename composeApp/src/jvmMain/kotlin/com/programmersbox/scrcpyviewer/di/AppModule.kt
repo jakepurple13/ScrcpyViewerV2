@@ -45,6 +45,7 @@ import com.programmersbox.scrcpyviewer.agent.ControlNotices
 import com.programmersbox.scrcpyviewer.agent.DeviceWindows
 import com.programmersbox.scrcpyviewer.agent.Notifier
 import com.programmersbox.scrcpyviewer.agent.NucleusNotifier
+import com.programmersbox.scrcpyviewer.agent.AgentGrants
 import com.programmersbox.scrcpyviewer.agent.PermissionGate
 import com.programmersbox.scrcpyviewer.agent.followAgentPresence
 import com.programmersbox.scrcpyviewer.agent.plus
@@ -77,6 +78,7 @@ import com.programmersbox.scrcpyviewer.traces.TraceLibrary
 import com.programmersbox.scrcpyviewer.traces.TraceWindows
 import com.programmersbox.scrcpyviewer.traces.TracesDir
 import com.programmersbox.scrcpyviewer.traces.record.TraceRecordJobs
+import com.programmersbox.scrcpyviewer.apps.AppIconCacheDir
 import com.programmersbox.scrcpyviewer.apps.DeviceApps
 import com.programmersbox.scrcpyviewer.bugreport.trace.TraceTool
 import com.programmersbox.scrcpyviewer.capture.CertAuthority
@@ -143,15 +145,13 @@ import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.HttpTimeout
 import com.programmersbox.scrcpyviewer.database.DeviceDatabases
 import com.programmersbox.scrcpyviewer.database.RootProbe
+import com.programmersbox.scrcpyviewer.ui.actions.ActionsModule
+import com.programmersbox.scrcpyviewer.ui.devices.DevicesModule
 import java.nio.file.Path
 import java.nio.file.Paths
 
 @KoinApplication
 object ScrcpyKoinApp
-
-/** Where settings, presets and device options are stored. Given to Koin at start (tests use a temp dir). */
-@Provided
-class DataDir(val path: Path)
 
 /** Builds the adb client for the adb path. Given to Koin at start (tests give one that never runs adb). */
 @Provided
@@ -159,14 +159,13 @@ fun interface AdbClientFactory {
     fun create(adbPath: () -> Path): AdbClient
 }
 
-/**
- * The scope stores, the device tracker and mirror sessions run on; it lives as long as the app. A coroutine that
- * fails in it is reported as a crash ([CrashCapture.coroutineExceptionHandler]).
- */
-class AppScope : CoroutineScope by CoroutineScope(SupervisorJob() + Dispatchers.Default + CrashCapture.coroutineExceptionHandler)
-
-/** Discovery root: the modules below, plus the `@KoinViewModel`s and `@Singleton`s under `ui`. */
-@Module(includes = [StorageModule::class, AdbModule::class, MirrorModule::class, UpdateModule::class, AgentModule::class, RemoteModule::class])
+/** Discovery root: the modules below, each feature module's own, plus the `@KoinViewModel`s and `@Singleton`s still under `ui`. */
+@Module(
+    includes = [
+        StorageModule::class, AdbModule::class, MirrorModule::class, UpdateModule::class, AgentModule::class,
+        ActionsModule::class, DevicesModule::class, RemoteModule::class,
+    ],
+)
 @Configuration
 @ComponentScan("com.programmersbox.scrcpyviewer.ui")
 class AppModule
@@ -178,43 +177,43 @@ class StorageModule {
     fun appScope(): AppScope = AppScope()
 
     @Singleton
-    fun appSettings(dataDir: DataDir): AppSettings = AppSettings(dataDir.path.resolve("settings.json"))
+    fun appSettings(@Provided dataDir: DataDir): AppSettings = AppSettings(dataDir.path.resolve("settings.json"))
 
     /** One wrap switch for the whole app, so every window's logcat views share and save it. */
     @Singleton
     fun logcatWrap(settings: AppSettings): LogcatWrap = SettingsLogcatWrap(settings)
 
     @Singleton
-    fun presetStore(dataDir: DataDir, scope: AppScope, telemetry: Telemetry): PresetStore =
+    fun presetStore(@Provided dataDir: DataDir, scope: AppScope, telemetry: Telemetry): PresetStore =
         PresetStore(dataDir.path.resolve("presets.json"), scope, telemetry, BuiltInPresets.all)
 
     @Singleton
-    fun remoteDeviceStore(dataDir: DataDir): RemoteDeviceStore = RemoteDeviceStore(dataDir.path.resolve("remote-devices.json"))
+    fun remoteDeviceStore(@Provided dataDir: DataDir): RemoteDeviceStore = RemoteDeviceStore(dataDir.path.resolve("remote-devices.json"))
 
     @Singleton
-    fun desktopIdentityStore(dataDir: DataDir): DesktopIdentityStore =
+    fun desktopIdentityStore(@Provided dataDir: DataDir): DesktopIdentityStore =
         DesktopIdentityStore(dataDir.path.resolve("remote-identity.json"))
 
     @Singleton
-    fun actionStore(dataDir: DataDir): ActionStore = ActionStore(dataDir.path.resolve("actions.json"))
+    fun actionStore(@Provided dataDir: DataDir): ActionStore = ActionStore(dataDir.path.resolve("actions.json"))
 
     @Singleton
-    fun linkStore(dataDir: DataDir): LinkStore = LinkStore(dataDir.path.resolve("links.json"))
+    fun linkStore(@Provided dataDir: DataDir): LinkStore = LinkStore(dataDir.path.resolve("links.json"))
 
     /** Watches `actions-inbox` for action files AI tools drop in; `main()` starts it. */
     @Singleton
-    fun actionInbox(dataDir: DataDir, store: ActionStore): ActionInbox =
+    fun actionInbox(@Provided dataDir: DataDir, store: ActionStore): ActionInbox =
         ActionInbox(dataDir.path.resolve("actions-inbox"), store)
 
     @Singleton
-    fun aiSkillInstaller(dataDir: DataDir): AiSkillInstaller = AiSkillInstaller(
+    fun aiSkillInstaller(@Provided dataDir: DataDir): AiSkillInstaller = AiSkillInstaller(
         Path.of(System.getProperty("user.home")),
         dataDir.path.resolve("actions-inbox"),
         dataDir.path.resolve("actions.json"),
     )
 
     @Singleton
-    fun deviceOptions(dataDir: DataDir, presets: PresetStore, scope: AppScope): DeviceOptionsStore =
+    fun deviceOptions(@Provided dataDir: DataDir, presets: PresetStore, scope: AppScope): DeviceOptionsStore =
         DeviceOptionsStore(dataDir.path.resolve("devices.json"), presets, scope)
 
     /** Where taken bug reports are saved. */
@@ -252,16 +251,20 @@ class StorageModule {
         openReports = { windows.open.value.map { it.zip } },
     )
 
+    /** Where the Apps tab caches app icons. */
+    @Singleton
+    fun appIconCacheDir(@Provided dataDir: DataDir): AppIconCacheDir = AppIconCacheDir(dataDir.path.resolve("app-icons"))
+
     /** Where opened reports keep their extracted main text. */
     @Singleton
-    fun bugReportCacheDir(dataDir: DataDir): BugReportCacheDir = BugReportCacheDir(dataDir.path.resolve("bugreports-cache"))
+    fun bugReportCacheDir(@Provided dataDir: DataDir): BugReportCacheDir = BugReportCacheDir(dataDir.path.resolve("bugreports-cache"))
 
     /** The capture CA (network capture); its key never leaves `capture/` in the data dir. */
     @Singleton
-    fun certAuthority(dataDir: DataDir): CertAuthority = CertAuthority(dataDir.path.resolve(CertAuthority.DIR_NAME))
+    fun certAuthority(@Provided dataDir: DataDir): CertAuthority = CertAuthority(dataDir.path.resolve(CertAuthority.DIR_NAME))
 
     @Singleton
-    fun bundledTools(dataDir: DataDir): BundledTools = BundledTools(dataDir = dataDir.path)
+    fun bundledTools(@Provided dataDir: DataDir): BundledTools = BundledTools(dataDir = dataDir.path)
 
     /**
      * Perfetto's trace processor, downloaded (after asking) on first use. App-wide: one download at a time, and every
@@ -269,7 +272,7 @@ class StorageModule {
      * Also bound as [TraceTool], which Settings and the report windows ask for.
      */
     @Singleton(binds = [TraceTool::class])
-    fun traceProcessorTool(dataDir: DataDir): TraceProcessorTool = TraceProcessorTool(
+    fun traceProcessorTool(@Provided dataDir: DataDir): TraceProcessorTool = TraceProcessorTool(
         client = HttpClient(CIO) {
             install(HttpTimeout) {
                 connectTimeoutMillis = 15_000
@@ -289,7 +292,7 @@ class StorageModule {
 
     /** [Telemetry.Noop] in a build without a key: no files under `telemetry/` and no HTTP client. `main()` starts it. */
     @Singleton
-    fun telemetry(config: TelemetryConfig, dataDir: DataDir, settings: AppSettings, scope: AppScope): Telemetry =
+    fun telemetry(@Provided config: TelemetryConfig, @Provided dataDir: DataDir, settings: AppSettings, scope: AppScope): Telemetry =
         if (config.enabled) PostHogTelemetry(config, dataDir.path, settings, scope) else Telemetry.Noop
 }
 
@@ -325,7 +328,7 @@ class AdbModule {
         tracker: DeviceTracker,
         settings: AppSettings,
         mirrors: MirrorRequests,
-        dataDir: DataDir,
+        @Provided dataDir: DataDir,
         scope: AppScope,
         telemetry: Telemetry,
     ): EmulatorLauncher = EmulatorLauncher(
@@ -482,7 +485,7 @@ class UpdateModule {
     @Singleton
     fun updateManager(
         backend: UpdateBackend,
-        dataDir: DataDir,
+        @Provided dataDir: DataDir,
         scope: AppScope,
         settings: AppSettings,
         tools: BundledTools,
@@ -537,6 +540,10 @@ class AgentModule {
     @Singleton
     fun permissionGate(windows: DeviceWindows, settings: AppSettings, notices: ControlNotices, board: AgentBoard): PermissionGate =
         PermissionGate({ settings.settings.value.agent }, windows, events = notices + board)
+
+    /** The gate as the mirror window sees it (its banner's Take back). */
+    @Singleton
+    fun agentGrants(gate: PermissionGate): AgentGrants = gate
 
     /** What every agent controls right now, for the Agents screen. */
     @Singleton
@@ -623,7 +630,7 @@ class AgentModule {
         bugReports: BugReportJobs,
         saveDir: BugReportSaveDir,
         actions: ActionStore,
-        dataDir: DataDir,
+        @Provided dataDir: DataDir,
         logcat: LogcatBufferRegistry,
         databaseRoots: DatabaseRootRegistry,
         mirrors: Lazy<MirrorController>,
