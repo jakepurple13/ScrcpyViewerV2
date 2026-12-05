@@ -123,6 +123,25 @@ class RecordEndRoutingTest {
         }
     }
 
+    @Test
+    fun savedTraceThatMayBeCutShortSaysSo() = runBlocking<Unit> {
+        val snackbar = SnackbarHostState()
+        val ends = MutableSharedFlow<TraceRecordJob>(extraBufferCapacity = 4)
+        val collector = launch(Dispatchers.Default) {
+            showRecordEndsInWindow(ends, snackbar, reportsHere = { true }, onTryAgain = {}, onOpen = {})
+        }
+        try {
+            withTimeout(5_000) { while (ends.subscriptionCount.value == 0) delay(10) }
+            ends.emit(TraceRecordJob("A", "Pixel 8 Pro", options, RecordState.Done(Path.of("t.perfetto-trace"), incomplete = true), 0))
+            val shown = awaitSnackbar(snackbar)
+            assertEquals(TraceSavedIncompleteText, shown.visuals.message)
+            assertEquals(OpenSavedTraceText, shown.visuals.actionLabel)
+            shown.dismiss()
+        } finally {
+            collector.cancel()
+        }
+    }
+
     private suspend fun awaitSnackbar(snackbar: SnackbarHostState): SnackbarData = withTimeout(5_000) {
         var data = snackbar.currentSnackbarData
         while (data == null) {

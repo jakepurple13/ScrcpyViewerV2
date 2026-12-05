@@ -31,8 +31,10 @@ import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Collections
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.exists
 import kotlin.io.path.listDirectoryEntries
@@ -126,6 +128,62 @@ class TraceRecordJobsTest {
         assertEquals(emptyMap(), settings.settings.value.tracePids)
         // SELinux lets the shell send perfetto only TERM: signal 0 and KILL are denied.
         assertTrue(adb.shells.none { "kill -0" in it || "kill -KILL" in it || "kill -9" in it }, "${adb.shells}")
+    }
+
+    @Test
+    fun pullWaitsForTheFileToStopGrowing() = runBlocking<Unit> {
+        adb.pullGate.complete(Unit)
+        // perfetto is still flushing after the TERM: it stays up for a while, then its file grows before it settles.
+        adb.termEnds = false
+        adb.statSizes.addAll(listOf("100\n", "2000\n", "40000\n", "40000\n"))
+        val done = awaitFinished()
+        jobs.start(pixel, TraceRecordOptions(length = TraceLength.UntilStop))
+        awaitPolling()
+        jobs.stop(SERIAL)
+        withTimeout(CEILING_MS) { while (adb.terms() == 0) delay(10) }
+        val polls = adb.polls()
+        withTimeout(CEILING_MS) { while (adb.polls() < polls + 2) delay(10) }
+        assertEquals(0, adb.stats(), "no size read while perfetto runs: ${adb.shells}")
+        adb.alive = false
+        val end = assertIs<RecordState.Done>(withTimeout(CEILING_MS) { done.await() }.state)
+        assertFalse(end.incomplete)
+        // All four sizes were read before the pull: 100, 2000, 40000, then 40000 again.
+        assertEquals(0, adb.statSizesLeftAtPull)
+        assertEquals(false, readSidecar(end.file)?.incomplete)
+    }
+
+    @Test
+    fun perfettoThatNeverExitsIsPulledAndMarkedIncomplete() = runBlocking<Unit> {
+        adb.pullGate.complete(Unit)
+        adb.termEnds = false
+        val done = awaitFinished()
+        jobs.start(pixel, TraceRecordOptions(length = TraceLength.UntilStop))
+        awaitPolling()
+        jobs.stop(SERIAL)
+        withTimeout(CEILING_MS) { while (adb.terms() == 0) delay(10) }
+        delay(600)
+        assertIs<RecordState.Recording>(jobs.jobs.value[SERIAL]?.state, "still waiting for perfetto")
+        now += 31_000
+        val end = assertIs<RecordState.Done>(withTimeout(CEILING_MS) { done.await() }.state)
+        assertTrue(end.incomplete)
+        assertEquals(true, readSidecar(end.file)?.incomplete)
+        assertEquals(1, adb.terms())
+    }
+
+    @Test
+    fun fileThatKeepsGrowingIsPulledAndMarkedIncomplete() = runBlocking<Unit> {
+        adb.pullGate.complete(Unit)
+        adb.statGrows = true
+        val done = awaitFinished()
+        jobs.start(pixel, TraceRecordOptions(length = TraceLength.UntilStop))
+        awaitPolling()
+        adb.alive = false
+        withTimeout(CEILING_MS) { while (adb.stats() < 3) delay(10) }
+        assertTrue(adb.pulls.isEmpty(), "no pull while the file grows")
+        now += 31_000
+        val end = assertIs<RecordState.Done>(withTimeout(CEILING_MS) { done.await() }.state)
+        assertTrue(end.incomplete)
+        assertEquals(true, readSidecar(end.file)?.incomplete)
     }
 
     @Test
@@ -535,6 +593,18 @@ internal class FakeTraceAdb : AdbClient(adbPath = { error("no real adb in tests"
 
     @Volatile var statOutput = "11\n"
 
+    /** Answers for the next `stat` calls, in order, before [statOutput] (or [statGrows]) takes over. */
+    val statSizes = ConcurrentLinkedQueue<String>()
+
+    /** Every `stat` answers a bigger size than the last: a file that never stops growing. */
+    @Volatile var statGrows = false
+    private val grown = AtomicLong(0)
+
+    /** How many [statSizes] answers were still unread when the pull started; -1 before it. */
+    @Volatile var statSizesLeftAtPull = -1
+
+    fun stats() = synchronized(shells) { shells.count { it.startsWith("stat -c %s") } }
+
     @Volatile var pullExit = 0
 
     @Volatile var pullOutput = ""
@@ -578,7 +648,7 @@ internal class FakeTraceAdb : AdbClient(adbPath = { error("no real adb in tests"
                 if (termEnds) alive = false
                 ""
             }
-            cmd.startsWith("stat -c %s") -> statOutput
+            cmd.startsWith("stat -c %s") -> statSizes.poll() ?: if (statGrows) "${grown.addAndGet(100)}\n" else statOutput
             "rm -f" in cmd -> {
                 hold?.await()
                 ""
@@ -599,6 +669,7 @@ internal class FakeTraceAdb : AdbClient(adbPath = { error("no real adb in tests"
     }
 
     override fun startProcess(output: Path, vararg args: String): Process {
+        statSizesLeftAtPull = statSizes.size
         pulls += args.toList()
         val dest = Path.of(args.last())
         Files.createDirectories(dest.parent)
