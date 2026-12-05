@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.capture.ui
 
+import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -29,6 +30,8 @@ import com.programmersbox.scrcpyviewer.capture.remote.RemoteState
 import com.programmersbox.scrcpyviewer.capture.remote.RemoteView
 import com.programmersbox.scrcpyviewer.capture.remote.deviceKind
 import com.programmersbox.scrcpyviewer.capture.remote.remoteCard
+import com.programmersbox.scrcpyviewer.capture.remote.showsTurnOn
+import com.programmersbox.scrcpyviewer.capture.remote.turnOnLines
 import kotlinx.coroutines.delay
 
 /** What the remote access section asks of the service (`RemoteActions` in the app). */
@@ -36,6 +39,12 @@ data class RemoteSectionActions(
     val onAction: (RemoteAction) -> Unit,
     val onToggle: (Boolean) -> Unit,
     val onRemove: (LinkedComputer) -> Unit,
+    /** **Turn on remote debugging** (no cable). */
+    val onTurnOnAdb: () -> Unit = {},
+    /** Cancel in the steps card. */
+    val onCancelTurnOn: () -> Unit = {},
+    /** **Open Developer options** in the steps card. */
+    val onOpenDeveloperOptions: () -> Unit = {},
 )
 
 /** Sessions the phone shows; the tablet shows every kept one (the store keeps the last 20). */
@@ -52,7 +61,7 @@ fun RemoteSection(view: RemoteView, linker: CodeLinker?, actions: RemoteSectionA
     val now = rememberClock(view)
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Section("Remote access")
-        RemoteStatusCard(remoteCard(view, kind, now), actions.onAction, actions.onToggle)
+        TurnOnCards(view, kind, now, actions)
         Folding(view.computers) { computers ->
             Section("Computers that can connect")
             ComputersCard(computers, now, actions.onRemove)
@@ -77,7 +86,7 @@ fun RemotePane(view: RemoteView, linker: CodeLinker?, actions: RemoteSectionActi
     val kind = screenKind()
     val now = rememberClock(view)
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        RemoteStatusCard(remoteCard(view, kind, now), actions.onAction, actions.onToggle)
+        TurnOnCards(view, kind, now, actions)
         Folding(view.recent) { recent: List<PastSession> ->
             Section("Recent sessions")
             RecentSessionsCard(recent, now, TABLET_RECENT)
@@ -91,6 +100,23 @@ fun RemotePane(view: RemoteView, linker: CodeLinker?, actions: RemoteSectionActi
             LinkCodeCard(linker)
         }
     }
+}
+
+/**
+ * The status card, with **Turn on remote debugging** in it while adb is off ([showsTurnOn]), and the steps card under
+ * it while a run waits. Android 10 shows the button disabled.
+ */
+@Composable
+private fun TurnOnCards(view: RemoteView, kind: String, now: Long, actions: RemoteSectionActions) {
+    val lines = turnOnLines(view.turnOn, kind, view.adbReady, view.adbPaired, Build.VERSION.SDK_INT)
+    RemoteStatusCard(
+        remoteCard(view, kind, now), actions.onAction, actions.onToggle,
+        turnOn = lines.takeIf { showsTurnOn(view) }, onTurnOn = actions.onTurnOnAdb,
+    )
+    TurnOnStepsCard(
+        if (showsTurnOn(view)) lines else lines.copy(steps = false),
+        kind, actions.onOpenDeveloperOptions, actions.onCancelTurnOn,
+    )
 }
 
 /** "phone" or "tablet", for the copy functions. */

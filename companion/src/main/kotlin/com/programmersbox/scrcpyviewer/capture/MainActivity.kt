@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.capture
 
+import android.Manifest
 import android.content.ContentValues
 import android.content.Intent
 import android.net.Uri
@@ -10,6 +11,7 @@ import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -23,6 +25,7 @@ import com.programmersbox.scrcpyviewer.capture.remote.RemoteActions
 import com.programmersbox.scrcpyviewer.capture.remote.RemoteStatus
 import com.programmersbox.scrcpyviewer.capture.remote.codeLinker
 import com.programmersbox.scrcpyviewer.capture.remote.keepsScreenOn
+import com.programmersbox.scrcpyviewer.capture.remote.needsNotificationPermission
 import com.programmersbox.scrcpyviewer.capture.ui.CaptureTheme
 import com.programmersbox.scrcpyviewer.capture.ui.CertState
 import com.programmersbox.scrcpyviewer.capture.ui.CompanionHome
@@ -40,6 +43,10 @@ private const val CA_FILE = "scrcpy-vwr-ca.crt"
 class MainActivity : ComponentActivity() {
     private var certState by mutableStateOf(CertState.Missing)
     private val linker by lazy { codeLinker(this) }
+
+    /** The pairing code comes in through a notification: ask to post one first, then start either way. */
+    private val notificationsThenTurnOn =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { RemoteActions.turnOnAdb(this) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -102,7 +109,15 @@ class MainActivity : ComponentActivity() {
         },
         onToggle = { on -> if (on) RemoteActions.turnOn(this) else RemoteActions.turnOff(this) },
         onRemove = { c: LinkedComputer -> RemoteActions.remove(this, c.id) },
+        onTurnOnAdb = ::turnOnAdb,
+        onCancelTurnOn = { RemoteActions.cancelTurnOn(this) },
+        onOpenDeveloperOptions = { RemoteActions.openDeveloperOptions(this) },
     )
+
+    private fun turnOnAdb() {
+        if (needsNotificationPermission(this)) notificationsThenTurnOn.launch(Manifest.permission.POST_NOTIFICATIONS)
+        else RemoteActions.turnOnAdb(this)
+    }
 
     private fun versionName(): String =
         runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull().orEmpty()

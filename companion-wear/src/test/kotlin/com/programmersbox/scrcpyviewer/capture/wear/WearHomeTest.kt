@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
@@ -21,6 +22,7 @@ import com.programmersbox.scrcpyviewer.capture.remote.LinkedComputer
 import com.programmersbox.scrcpyviewer.capture.remote.RemoteAction
 import com.programmersbox.scrcpyviewer.capture.remote.RemoteState
 import com.programmersbox.scrcpyviewer.capture.remote.RemoteView
+import com.programmersbox.scrcpyviewer.capture.remote.restore.TurnOnState
 import com.programmersbox.scrcpyviewer.remote.PairingCode
 import com.programmersbox.scrcpyviewer.remote.PeerId
 import org.junit.Rule
@@ -188,6 +190,38 @@ class WearHomeTest {
         rule.onNode(scrollable and hasAnyDescendantText("Computer connected")).performScrollToNode(hasText("End session"))
         rule.onNodeWithText("End session").assertIsDisplayed().performClick()
         assertEquals(listOf<Any>(RemoteAction.EndSession), done)
+    }
+
+    @Test fun turnOnRemoteDebuggingFitsTheRoundScreen() {
+        val off = RemoteView(RemoteState.Online(id), true, false, "Wi-Fi", listOf(studio), emptyList(), available = true)
+        val turning = WearActions(
+            onRemote = { done += it }, onLink = {}, onCloseLink = {}, onAnswer = {}, onStopCapture = {},
+            onTurnOnAdb = { done += "turnOnAdb" }, onCancelTurnOn = { done += "cancelTurnOn" },
+        )
+        var remote by mutableStateOf(off)
+        rule.setContent { WearHome(remote, CodeLinkState.Idle, CaptureState.Idle, turning, clock = { now }) }
+        // The Remote page's list (the first page); its title scrolls away, so it isn't found by its words.
+        val list = rule.onAllNodes(scrollable).onFirst()
+        list.performScrollToNode(hasText("Remote debugging is off, so computers can link but can't mirror."))
+        list.performScrollToNode(hasText("Turn on"))
+        val root = rule.onRoot().getUnclippedBoundsInRoot()
+        val button = rule.onNode(hasText("Turn on") and hasClickAction()).assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue(button.left >= root.left && button.right <= root.right, "Turn on at $button, root $root")
+        rule.onNode(hasText("Turn on") and hasClickAction()).performClick()
+        assertEquals(listOf<Any>("turnOnAdb"), done)
+
+        remote = off.copy(turnOn = TurnOnState.WaitingForCode(null))
+        rule.waitForIdle()
+        list.performScrollToNode(hasText("Waiting for the pairing code…"))
+        rule.onNodeWithText("Waiting for the pairing code…").assertIsDisplayed()
+        list.performScrollToNode(hasText("Cancel"))
+        rule.onNode(hasText("Cancel") and hasClickAction()).performClick()
+        assertEquals(listOf<Any>("turnOnAdb", "cancelTurnOn"), done)
+
+        remote = off.copy(adbReady = true, turnOn = TurnOnState.On)
+        rule.waitForIdle()
+        list.performScrollToNode(hasText("Remote debugging is on until this watch restarts."))
+        rule.onNodeWithText("Remote debugging is on until this watch restarts.").assertIsDisplayed()
     }
 
     /** A page's list, not the pager around it (which can scroll to an index too). */

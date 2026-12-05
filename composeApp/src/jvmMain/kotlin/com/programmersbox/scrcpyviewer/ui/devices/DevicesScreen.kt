@@ -819,7 +819,7 @@ private fun DeviceRow(
     val emulator = isEmulatorSerial(device.serial)
     val dot = statusDotColor(device.state)
     val material = currentStyle == ThemeStyle.Material
-    val hint = deviceHint(device)
+    val hint = rowHint(link.primary, device)
     val origin = remember { RowOrigin() }
     Box(
         modifier

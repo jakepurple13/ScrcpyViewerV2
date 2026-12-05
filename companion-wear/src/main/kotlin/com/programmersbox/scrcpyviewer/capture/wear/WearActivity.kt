@@ -1,9 +1,11 @@
 package com.programmersbox.scrcpyviewer.capture.wear
 
+import android.Manifest
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -17,6 +19,7 @@ import com.programmersbox.scrcpyviewer.capture.remote.RemoteActions
 import com.programmersbox.scrcpyviewer.capture.remote.RemoteStatus
 import com.programmersbox.scrcpyviewer.capture.remote.codeLinker
 import com.programmersbox.scrcpyviewer.capture.remote.keepsScreenOn
+import com.programmersbox.scrcpyviewer.capture.remote.needsNotificationPermission
 import com.programmersbox.scrcpyviewer.capture.ui.appLabel
 import com.programmersbox.scrcpyviewer.capture.ui.stopIntent
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,6 +31,15 @@ import kotlinx.coroutines.launch
  */
 class WearActivity : ComponentActivity() {
     private val linker: CodeLinker? by lazy { codeLinker(this) }
+
+    /** The pairing code comes in through a notification: ask to post one first, then start either way. */
+    private val notificationsThenTurnOn =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { RemoteActions.turnOnAdb(this) }
+
+    private fun turnOnAdb() {
+        if (needsNotificationPermission(this)) notificationsThenTurnOn.launch(Manifest.permission.POST_NOTIFICATIONS)
+        else RemoteActions.turnOnAdb(this)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -58,6 +70,9 @@ class WearActivity : ComponentActivity() {
                     onCloseLink = { linker?.stop() },
                     onAnswer = { allow -> linker?.answer(allow) },
                     onStopCapture = { startService(stopIntent(this)) },
+                    onTurnOnAdb = ::turnOnAdb,
+                    onCancelTurnOn = { RemoteActions.cancelTurnOn(this) },
+                    onOpenDeveloperOptions = { RemoteActions.openDeveloperOptions(this) },
                 )
             }
             WearHome(view, link, capture, actions, appLabel = { pkg -> labels.getOrPut(pkg) { appLabel(this, pkg) } })

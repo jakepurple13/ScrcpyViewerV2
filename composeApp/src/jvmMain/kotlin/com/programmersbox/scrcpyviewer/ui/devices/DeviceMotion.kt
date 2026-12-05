@@ -259,8 +259,11 @@ internal fun Modifier.arrivalGlow(glow: Boolean, base: Color): Modifier {
 
 internal enum class ChipTone { Connected, Pending, Problem }
 
-/** What a device row's connection chip says: "USB", "Connecting over Wi-Fi…" or "Wi-Fi · 192.168.1.31". */
-internal data class ChipStatus(val label: String, val wifi: Boolean, val tone: ChipTone)
+/**
+ * What a device row's connection chip says: "USB", "Connecting over Wi-Fi…" or "Wi-Fi · 192.168.1.31". [hint] is the
+ * row's line under the name that says how to fix it (remote debugging off: [ADB_OFF_HINT]).
+ */
+internal data class ChipStatus(val label: String, val wifi: Boolean, val tone: ChipTone, val hint: String? = null)
 
 internal fun chipStatus(device: Device, switching: Boolean, now: Long = System.currentTimeMillis()): ChipStatus {
     val tone = when (device.state) {
@@ -279,7 +282,7 @@ internal fun chipStatus(device: Device, switching: Boolean, now: Long = System.c
 /** A remote link's chip: "Remote" while it is up, else why it isn't (off, in use elsewhere, or when it was last seen). */
 /** [adbListed]: adb lists the device ready, which outranks a link hello that said adbd was off when it came up. */
 private fun remoteChip(info: RemoteInfo, tone: ChipTone, now: Long, adbListed: Boolean): ChipStatus = when {
-    info.reachable && !info.adbReady && !adbListed -> ChipStatus(ADB_OFF, wifi = false, tone = ChipTone.Pending)
+    info.reachable && !info.adbReady && !adbListed -> ChipStatus(ADB_OFF, wifi = false, tone = ChipTone.Pending, hint = ADB_OFF_HINT)
     info.reachable -> ChipStatus("Remote", wifi = false, tone = tone)
     !info.enabled -> ChipStatus("Remote access off", wifi = false, tone = ChipTone.Problem)
     info.busyWith != null -> ChipStatus("In use by ${info.busyWith}", wifi = false, tone = ChipTone.Pending)
@@ -288,6 +291,12 @@ private fun remoteChip(info: RemoteInfo, tone: ChipTone, now: Long, adbListed: B
 
 /** A linked device whose link is up but whose adbd isn't in network mode (spec 5.4): it can't be mirrored until it is. */
 internal const val ADB_OFF = "Remote debugging is off on this device"
+
+/** The adb-off row's hint: the companion can turn network adb on with no cable (Android 11+). */
+internal const val ADB_OFF_HINT = "Open the companion and tap Turn on remote debugging."
+
+/** The line under a connected row: the chip's fix for [primary] (the phone's leading link), else [deviceHint]. */
+internal fun rowHint(primary: Device, device: Device): String? = chipStatus(primary, switching = false).hint ?: deviceHint(device)
 
 /** "never", "just now", "N min ago", "N h ago" or "N days ago". */
 internal fun seenAgo(lastSeen: Long?, now: Long): String {
