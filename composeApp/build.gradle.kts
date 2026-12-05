@@ -81,6 +81,8 @@ kotlin {
             implementation(project(":core:common"))
             implementation(project(":core:device"))
             implementation(project(":core:ui"))
+            implementation(project(":core:mirror-api"))
+            implementation(project(":core:agent-api"))
             implementation(libs.nucleus.updater)
             implementation(libs.nucleus.application)
             implementation(libs.nucleus.share)
