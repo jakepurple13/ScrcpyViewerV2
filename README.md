@@ -57,7 +57,7 @@ Reach a phone, tablet or watch that is not on your network, and mirror it as if 
   still list this computer.
 - **Relay.** Links pass through a relay when no direct path exists. Choose **Public** (free, shared, may be slow) or
   **Custom**. A custom relay must use https, and the app checks `<url>/ping` before it saves. To run your own, see the
-  [iroh relay docs](https://docs.iroh.computer/concepts/relay). Debug builds always use the public relay.
+  [iroh relay docs](https://docs.iroh.computer/concepts/relays). Debug builds always use the public relay.
 - **Relay changes reach every device.** The computer sends its relay to each device every time they connect, and
   during USB setup. A device that was offline catches up on its next connect. A device stuck on a dead custom relay
   with no direct path needs one USB setup to change it. If one phone is linked to two computers on different relays,
