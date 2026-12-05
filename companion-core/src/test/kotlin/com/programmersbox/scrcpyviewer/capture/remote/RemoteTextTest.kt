@@ -1,6 +1,7 @@
 package com.programmersbox.scrcpyviewer.capture.remote
 
 import com.programmersbox.scrcpyviewer.capture.CaptureState
+import com.programmersbox.scrcpyviewer.capture.remote.restore.TurnOnState
 import com.programmersbox.scrcpyviewer.remote.PeerId
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -54,7 +55,7 @@ class RemoteTextTest {
             remoteCard(view(RemoteState.Online(id), adbReady = true), "phone", now),
         )
         assertEquals(
-            "Remote debugging is off on this phone. Plug it into Scrcpy Vwr once and choose Set up remote access.",
+            "Remote debugging is off, so computers can link but can't mirror.",
             remoteCard(view(RemoteState.Online(id), adbReady = false), "phone", now).body,
         )
     }
@@ -99,6 +100,69 @@ class RemoteTextTest {
         val gone = watchCard(view(available = false), now)
         assertNull(gone.primary)
         assertEquals(REMOTE_UNAVAILABLE, gone.body)
+    }
+
+    @Test fun turnOnLinesTexts() {
+        val off = "Remote debugging is off, so computers can link but can't mirror."
+        assertEquals(
+            TurnOnLines(off, "Turn on remote debugging", true, "No cable needed. Needs Wi-Fi for this step.", false, 0, null),
+            turnOnLines(TurnOnState.Idle, "phone", adbReady = false, paired = false, sdk = 34),
+        )
+        // After a restart: paired once, adb off again.
+        assertEquals(
+            "Turn Wireless debugging on again, then tap the button. No new code needed.",
+            turnOnLines(TurnOnState.Idle, "phone", adbReady = false, paired = true, sdk = 34).note,
+        )
+        // Android 10: the button is there but disabled.
+        val android10 = TurnOnLines(off, "Turn on remote debugging", false, "Needs Android 11 or newer. Plug into a computer once instead.", false, 0, null)
+        assertEquals(android10, turnOnLines(TurnOnState.Idle, "phone", adbReady = false, paired = false, sdk = 29))
+        assertEquals(android10, turnOnLines(TurnOnState.Unsupported, "phone", adbReady = false, paired = false, sdk = 29))
+        assertEquals(
+            TurnOnLines(off, null, false, null, true, 0, "Waiting for Wireless debugging…"),
+            turnOnLines(TurnOnState.WaitingForWirelessDebugging, "phone", adbReady = false, paired = false, sdk = 34),
+        )
+        assertEquals(
+            TurnOnLines(off, null, false, null, true, 2, "Waiting for the pairing code…"),
+            turnOnLines(TurnOnState.WaitingForCode(null), "phone", adbReady = false, paired = false, sdk = 34),
+        )
+        val wrong = "That code didn't work. Check Wireless debugging still shows it, and type it again."
+        assertEquals(wrong, turnOnLines(TurnOnState.WaitingForCode(wrong), "phone", false, false, 34).wait)
+        assertEquals(
+            TurnOnLines(off, null, false, null, true, 3, "Paired. Turning on remote debugging…"),
+            turnOnLines(TurnOnState.TurningOn, "phone", adbReady = false, paired = true, sdk = 34),
+        )
+        assertEquals(
+            TurnOnLines("Remote debugging is on until this phone restarts.", null, false, null, false, 3, null),
+            turnOnLines(TurnOnState.On, "phone", adbReady = true, paired = true, sdk = 34),
+        )
+        assertEquals("Remote debugging is on until this watch restarts.", turnOnLines(TurnOnState.On, "watch", true, true, 34).line)
+        assertEquals("Remote debugging is on until this tablet restarts.", turnOnLines(TurnOnState.Idle, "tablet", true, true, 34).line)
+        // A failed run brings the button back with why.
+        assertEquals(
+            TurnOnLines(off, "Turn on remote debugging", true, "Remote debugging didn't turn on. Try again.", false, 0, null),
+            turnOnLines(TurnOnState.Failed("Remote debugging didn't turn on. Try again."), "phone", false, true, 34),
+        )
+        // The watch's button is short.
+        assertEquals("Turn on", turnOnLines(TurnOnState.Idle, "watch", false, false, 34).button)
+        assertEquals(
+            listOf(
+                "Turn on Developer options: Settings › About phone › tap Build number 7 times.",
+                "In Developer options, turn on Wireless debugging (on Wi-Fi), and allow this network.",
+                "Tap Pair device with pairing code, then type the code into the notification from this app.",
+            ),
+            turnOnSteps("phone"),
+        )
+        assertEquals("Turn on Wireless debugging", TURN_ON_STEPS_TITLE)
+    }
+
+    @Test fun turnOnShowsWhenOnlineWithAdbOffOrWhileRunning() {
+        val online = RemoteState.Online(id)
+        assertEquals(true, showsTurnOn(view(online, adbReady = false)))
+        assertEquals(false, showsTurnOn(view(online, adbReady = true)))
+        assertEquals(false, showsTurnOn(view(RemoteState.Off, adbReady = false)))
+        assertEquals(false, showsTurnOn(view(online, adbReady = false, available = false)))
+        assertEquals(true, showsTurnOn(view(online, adbReady = true).copy(turnOn = TurnOnState.On)))
+        assertEquals(true, showsTurnOn(view(RemoteState.Off).copy(turnOn = TurnOnState.WaitingForWirelessDebugging)))
     }
 
     @Test fun buttonLabels() {

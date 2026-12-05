@@ -1,6 +1,7 @@
 package com.programmersbox.scrcpyviewer.capture.remote
 
 import com.programmersbox.scrcpyviewer.capture.CaptureState
+import com.programmersbox.scrcpyviewer.capture.remote.restore.TurnOnState
 import com.programmersbox.scrcpyviewer.capture.ui.CertState
 import com.programmersbox.scrcpyviewer.capture.ui.statusText
 import com.programmersbox.scrcpyviewer.remote.RelayConfig
@@ -40,7 +41,7 @@ fun remoteCard(view: RemoteView, kind: String, now: Long): RemoteCard {
         is RemoteState.Online -> RemoteCard(
             "Online",
             if (view.adbReady) "Your computer can connect over Wi-Fi or mobile data."
-            else "Remote debugging is off on this $kind. Plug it into Scrcpy Vwr once and choose Set up remote access.",
+            else TURN_ON_OFF_LINE,
             null, RemoteAction.TurnOff, true,
         )
         is RemoteState.InSession -> RemoteCard(
@@ -75,6 +76,66 @@ fun watchCard(view: RemoteView, now: Long): RemoteCard {
         is RemoteState.InSession -> RemoteCard("Computer connected", "${st.computer.name} is connected.", null, RemoteAction.EndSession, true)
     }
 }
+
+const val TURN_ON_OFF_LINE = "Remote debugging is off, so computers can link but can't mirror."
+const val TURN_ON_STEPS_TITLE = "Turn on Wireless debugging"
+const val OPEN_DEVELOPER_OPTIONS = "Open Developer options"
+
+/**
+ * The "Turn on remote debugging" block under the status card, and its steps card. [line] replaces the card's body
+ * while the block shows; [button] null means no button ([enabled] false: shown but disabled); [note] goes under the
+ * button. [steps] opens the steps card, with steps before [step] done and [wait] (a spinner line) under them.
+ */
+data class TurnOnLines(
+    val line: String,
+    val button: String?,
+    val enabled: Boolean,
+    val note: String?,
+    val steps: Boolean,
+    val step: Int,
+    val wait: String?,
+)
+
+/**
+ * The words for a turn-on run in [state]; [kind] is "phone", "tablet" or "watch". [adbReady]: 5555 listens now;
+ * [paired]: the companion paired once (after a restart no new code is needed); [sdk] below 30 has no Wireless
+ * debugging.
+ */
+fun turnOnLines(state: TurnOnState, kind: String, adbReady: Boolean, paired: Boolean, sdk: Int): TurnOnLines {
+    val button = if (kind == "watch") "Turn on" else "Turn on remote debugging"
+    val on = "Remote debugging is on until this $kind restarts."
+    fun ready(note: String) = TurnOnLines(TURN_ON_OFF_LINE, button, true, note, false, 0, null)
+    fun waiting(step: Int, wait: String) = TurnOnLines(TURN_ON_OFF_LINE, null, false, null, true, step, wait)
+    if (state == TurnOnState.Unsupported || (state == TurnOnState.Idle && !adbReady && sdk < 30)) {
+        return TurnOnLines(TURN_ON_OFF_LINE, button, false, "Needs Android 11 or newer. Plug into a computer once instead.", false, 0, null)
+    }
+    return when (state) {
+        TurnOnState.Idle, TurnOnState.Unsupported -> when {
+            adbReady -> TurnOnLines(on, null, false, null, false, 3, null)
+            paired -> ready("Turn Wireless debugging on again, then tap the button. No new code needed.")
+            else -> ready("No cable needed. Needs Wi-Fi for this step.")
+        }
+        TurnOnState.WaitingForWirelessDebugging -> waiting(0, "Waiting for Wireless debugging…")
+        is TurnOnState.WaitingForCode -> waiting(2, state.problem ?: "Waiting for the pairing code…")
+        TurnOnState.TurningOn -> waiting(3, "Paired. Turning on remote debugging…")
+        TurnOnState.On -> TurnOnLines(on, null, false, null, false, 3, null)
+        is TurnOnState.Failed -> ready(state.message)
+    }
+}
+
+/** The steps card's three steps; "About phone" names this device's kind. */
+fun turnOnSteps(kind: String): List<String> = listOf(
+    "Turn on Developer options: Settings › About $kind › tap Build number 7 times.",
+    "In Developer options, turn on Wireless debugging (on Wi-Fi), and allow this network.",
+    "Tap Pair device with pairing code, then type the code into the notification from this app.",
+)
+
+/**
+ * Whether the screens show the turn-on block: remote access is online but adb is off (computers can link but can't
+ * mirror), or a run is going or just ended.
+ */
+fun showsTurnOn(view: RemoteView): Boolean =
+    view.available && (view.turnOn != TurnOnState.Idle || (view.state is RemoteState.Online && !view.adbReady))
 
 /** The Remove dialog's question. */
 fun removeConfirm(name: String): String = "Remove $name? It won't be able to connect until you link it again."
