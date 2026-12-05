@@ -1,0 +1,38 @@
+syntax = "proto2";
+package mini;
+
+// The few fields of perfetto's trace protos (protos/perfetto/trace/...) that clusters.perfetto-trace uses.
+message CpuInfo {
+  message Cpu {
+    optional string processor = 1;
+    repeated uint32 frequencies = 2;
+  }
+  repeated Cpu cpus = 1;
+}
+
+message CpuFrequencyFtraceEvent {
+  optional uint32 state = 1;
+  optional uint32 cpu_id = 2;
+}
+
+message FtraceEvent {
+  optional uint64 timestamp = 1;
+  optional uint32 pid = 2;
+  optional CpuFrequencyFtraceEvent cpu_frequency = 11;
+}
+
+message FtraceEventBundle {
+  optional uint32 cpu = 1;
+  repeated FtraceEvent event = 2;
+}
+
+message TracePacket {
+  optional FtraceEventBundle ftrace_events = 1;
+  optional uint64 timestamp = 8;
+  optional uint32 trusted_packet_sequence_id = 10;
+  optional CpuInfo cpu_info = 67;
+}
+
+message Trace {
+  repeated TracePacket packet = 1;
+}

@@ -1,4 +1,6 @@
 pluginManagement {
+    // Convention plugins (scrcpy.jvm, scrcpy.compose, scrcpy.koin).
+    includeBuild("build-logic")
     repositories {
         google()
         gradlePluginPortal()
@@ -22,4 +24,22 @@ dependencyResolutionManagement {
 
 rootProject.name = "ScrcpyViewer"
 include(":composeApp")
+include(":core:testing")
+include(":core:common")
+include(":core:device")
+include(":core:ui")
+include(":core:mirror-api")
+include(":core:agent-api")
+include(":feature:logcat")
+include(":feature:files")
+include(":feature:database")
+include(":feature:traces")
+include(":feature:bugreport")
+include(":feature:shots")
+include(":feature:network")
+include(":feature:actions")
+include(":feature:devices")
+include(":feature:mirror")
+include(":feature:agent")
+include(":feature:remote")
 include(":companion", ":companion-wear", ":companion-core", ":capture-protocol", ":remote-protocol")

@@ -40,7 +40,7 @@ deb="${deb:-ScrcpyViewer-${version}-linux-amd64.deb}"
 
 rm -rf "$out"
 mkdir -p "$out"
-cp "$root/composeApp/src/jvmMain/resources/icon.png" "$out/icon.png"
+cp "$root/core/common/src/jvmMain/resources/icon.png" "$out/icon.png"
 
 # '|' never appears in these values (versions, GitHub URLs, file names), so it is a safe sed delimiter.
 sed -e "s|__VERSION__|$version|g" \
