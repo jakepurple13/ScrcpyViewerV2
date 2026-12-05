@@ -276,7 +276,8 @@ Debug builds show Public, disabled, with a note.
   "<name> removed. It may still list this computer."
 - The no-cable "Turn on remote debugging" moved here from 5.6: Android 11+, Wi-Fi for that step, pair once by typing
   the code into a notification, lasts until restart. Android 10 needs one plug-in.
-- Agents (MCP) see only remote devices and can't link, remove or change the relay.
+- Agents (MCP) see every device, with remote ones marked (`connection` in `list_devices`). They have no
+  remote-access controls: they can't link, remove, disconnect or rename a device, or set the relay.
 - On hold until after `feat/remote-access` merges to main: the enterprise relay setup and automatic restore after a
   restart.
 

@@ -66,8 +66,8 @@ Reach a phone, tablet or watch that is not on your network, and mirror it as if 
   step. Pair once by typing the Wireless debugging code into the notification, so notifications must be allowed. It
   lasts until the phone restarts. On Android 10, plug the device in once instead.
 - **Privacy.** Traffic is end-to-end encrypted. The relay sees only encrypted traffic.
-- **Agents.** AI agents (MCP) see only remote devices, through the `connection` field of `list_devices`. They can't
-  link, remove or change the relay.
+- **Agents.** AI agents (MCP) see every device, with remote ones marked by the `connection` field of `list_devices`.
+  They have no remote-access controls: they can't link, remove, disconnect or rename a device, or set the relay.
 - **Watches.** The watch companion has its own **Turn on** button for remote debugging.
 
 ### Options and presets
