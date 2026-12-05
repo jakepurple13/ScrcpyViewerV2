@@ -10,6 +10,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -36,6 +37,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.LookaheadScope
+import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -137,27 +140,35 @@ internal fun LogcatAndDatabases(
 ) {
     val colors = MaterialTheme.colorScheme
     val open = canOpenData(app, root)
+    val reduceMotion = LocalReduceMotion.current
     Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-        FlowRow(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            maxItemsInEachRow = if (compact) 1 else 2,
-        ) {
-            FilledTonalButton(onClick = onLogcat, modifier = Modifier.weight(1f)) {
-                Icon(Icons.AutoMirrored.Filled.ListAlt, contentDescription = null, Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Show in Logcat", maxLines = 1)
-            }
-            FilledTonalButton(
-                onClick = onDatabases,
-                enabled = open,
-                modifier = Modifier.weight(1f),
-                colors = ButtonDefaults.filledTonalButtonColors(containerColor = colors.primary, contentColor = colors.onPrimary),
-            ) {
-                Icon(if (open) Icons.Filled.Storage else Icons.Filled.Lock, contentDescription = null, Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Databases", maxLines = 1)
+        // Side by side, or one a row when compact: the buttons keep their identity and glide between the two, and the
+        // row's height follows on the same spring (like the version boxes and the action grid above).
+        Box(Modifier.fillMaxWidth().then(resize(reduceMotion))) {
+            LookaheadScope {
+                val glide = glide(this, reduceMotion)
+                FlowRow(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    maxItemsInEachRow = if (compact) 1 else 2,
+                ) {
+                    FilledTonalButton(onClick = onLogcat, modifier = Modifier.weight(1f).then(glide)) {
+                        Icon(Icons.AutoMirrored.Filled.ListAlt, contentDescription = null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Show in Logcat", maxLines = 1)
+                    }
+                    FilledTonalButton(
+                        onClick = onDatabases,
+                        enabled = open,
+                        modifier = Modifier.weight(1f).then(glide),
+                        colors = ButtonDefaults.filledTonalButtonColors(containerColor = colors.primary, contentColor = colors.onPrimary),
+                    ) {
+                        Icon(if (open) Icons.Filled.Storage else Icons.Filled.Lock, contentDescription = null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Databases", maxLines = 1)
+                    }
+                }
             }
         }
         dataAccessReason(app, root)?.let { reason ->

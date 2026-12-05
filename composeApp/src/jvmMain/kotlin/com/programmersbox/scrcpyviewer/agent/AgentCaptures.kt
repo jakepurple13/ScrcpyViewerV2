@@ -56,6 +56,8 @@ class AgentCaptures(
     private val devices: () -> List<Device>,
     private val settings: () -> AgentSettings,
     private val io: CoroutineDispatcher,
+    /** How [serial]'s scrcpy session runs ("window" or "background"), or null without one. */
+    private val sessionOf: (serial: String) -> String? = { null },
 ) {
     /** A baseline [id] set on the controller of [epoch]. */
     private class Baseline(val epoch: Long, val id: Long)
@@ -97,6 +99,8 @@ class AgentCaptures(
     suspend fun listDevices(): List<DeviceDto> = withContext(io) {
         val connected = devices()
         val controllers = registry.controllers.value
+        val on = settings()
+        val capabilities = AgentSwitch.entries.filter { on.isOn(it) }.map { it.id }
         val serials = connected.map { it.serial } + controllers.keys.filter { s -> connected.none { it.serial == s } }
         serials.distinct().map { serial ->
             val d = connected.firstOrNull { it.serial == serial }
@@ -109,6 +113,7 @@ class AgentCaptures(
                 androidVersion = d?.info?.androidVersion,
                 adbState = d?.state?.name?.lowercase() ?: DeviceState.Other.name.lowercase(),
                 mirrorWindowOpen = st != null,
+                session = sessionOf(serial) ?: if (st != null) "window" else null,
                 capture = state,
                 captureMessage = message,
                 mode = st?.mode?.let(::modeName),
@@ -116,6 +121,8 @@ class AgentCaptures(
                 companion = st?.let { companionName(it.companion) },
                 tunnelAvailable = st?.tunnelAvailable,
                 connection = d?.let { if (it.remote != null) "remote" else if (it.isWifi) "wifi" else "usb" },
+                capabilities = capabilities,
+                sessionMode = on.sessionMode.wire,
             )
         }
     }

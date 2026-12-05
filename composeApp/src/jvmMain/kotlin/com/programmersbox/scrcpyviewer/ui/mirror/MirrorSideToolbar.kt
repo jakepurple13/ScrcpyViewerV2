@@ -170,6 +170,11 @@ internal fun StatusLine(state: MirrorUiState, readouts: StatusReadouts? = null) 
             recordingLabel?.let {
                 Text(it, style = style, color = colors.error, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
             }
+            // A trace recording on this phone: red like the screen recording's, after it when both run.
+            val traceLabel = if (readouts != null) readouts.traceLabel.value else state.traceLabel
+            traceLabel?.let {
+                Text(it, style = style, color = colors.error, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+            }
             state.transferLabel?.let {
                 // Measured before the weighted readouts, so the frame size ellipsizes first; capped for long names.
                 Row(Modifier.widthIn(max = transferMax), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

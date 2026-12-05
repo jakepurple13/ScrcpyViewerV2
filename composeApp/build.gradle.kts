@@ -175,6 +175,7 @@ kotlin {
             implementation(libs.nucleus.window.material3)
             implementation(libs.nucleus.taskbar.progress.tao)
             implementation(libs.nucleus.tray)
+            implementation(libs.nucleus.notification)
             implementation(libs.jna)
             implementation(libs.aboutlibraries.core)
             implementation(libs.aboutlibraries.compose.core)
@@ -590,6 +591,16 @@ tasks.matching { it.name == "jvmTest" }.configureEach {
         project.findProperty("traceProcessorTrace")?.let { trace ->
             systemProperty("scrcpyviewer.traceProcessorTrace", trace.toString())
         }
+        // MemoryRealTest reads a Memory-preset trace (process stats and meminfo) when given.
+        project.findProperty("traceProcessorMemoryTrace")?.let {
+            systemProperty("scrcpyviewer.traceProcessorMemoryTrace", it.toString())
+        }
+        // PowerRealTest reads a Battery-preset trace (battery counters, power rails when the phone has them) when given.
+        project.findProperty("traceProcessorPowerTrace")?.let {
+            systemProperty("scrcpyviewer.traceProcessorPowerTrace", it.toString())
+        }
+        // TraceFactsRealTest also checks a sched + freq only trace (a bug report's) when given.
+        project.findProperty("traceProcessorSchedTrace")?.let { systemProperty("scrcpyviewer.traceProcessorSchedTrace", it.toString()) }
         // TraceTimelineRealTest saves its rendering here (else to the temp folder).
         project.findProperty("timelinePng")?.let { systemProperty("scrcpyviewer.timelinePng", it.toString()) }
         testLogging { showStandardStreams = true }

@@ -27,6 +27,7 @@ import com.programmersbox.scrcpyviewer.ui.mirror.arrange.ArrangeLayout
 import com.programmersbox.scrcpyviewer.ui.mirror.arrange.ArrangeState
 import com.programmersbox.scrcpyviewer.ui.mirror.follow.FollowState
 import com.programmersbox.scrcpyviewer.ui.onEdt
+import com.programmersbox.scrcpyviewer.ui.testImageBitmap
 import com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme
 import com.programmersbox.scrcpyviewer.ui.theme.ThemeMode
 import com.programmersbox.scrcpyviewer.ui.tray.TrayAction
@@ -185,7 +186,23 @@ class TrayPopupContentTest {
     }
 
     @Test
-    fun `header counts devices`() = scene(state(pixel, tablet, locked)) {
+    fun `a window shown from the background hides instead of stopping`() {
+        val events = mutableListOf<PopupEvent>()
+        scene(state(pixel, tablet) { copy(hidesToBackground = setOf("PIX1")) }, events) {
+            assertTrue(has("Hide window") && !has("Stop mirroring"), "texts ${allTexts()}")
+            click("Hide window")
+        }
+        assertEquals(listOf<PopupEvent>(PopupEvent.Stop("PIX1")), events, "it closes the window the same way")
+    }
+
+    @Test
+    fun `the stop label follows the window`() {
+        assertEquals("Hide window", stopLabel(hidesToBackground = true))
+        assertEquals("Stop mirroring", stopLabel(hidesToBackground = false))
+    }
+
+    @Test
+    fun `header counts devices`()= scene(state(pixel, tablet, locked)) {
         assertTrue(has("3 connected"), "texts ${allTexts()}")
     }
 
@@ -200,7 +217,7 @@ class TrayPopupContentTest {
 
     @Test
     fun `thumbnails render in portrait and landscape`() {
-        for (bitmap in listOf(ImageBitmap(60, 120), ImageBitmap(120, 60))) {
+        for (bitmap in listOf(testImageBitmap(60, 120), testImageBitmap(120, 60))) {
             scene(state(pixel, tablet) { copy(thumbnails = mapOf("PIX1" to bitmap)) }) {
                 assertTrue(has("Bring to front"), "texts ${allTexts()}")
             }

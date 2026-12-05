@@ -52,18 +52,25 @@ class AgentServerTest {
     private val activity = AgentActivity()
     private val toolStarted = CompletableDeferred<Unit>()
     private val hanging = MutableStateFlow(0)
+    private val transports = HashMap<Client, StreamableHttpClientTransport>()
+    private val closeHookRuns = MutableStateFlow(0)
     private val cleanup = mutableListOf<suspend () -> Unit>()
 
     /** The stub ping tool, plus a `hang` tool that never returns, for the pending-call test. */
     private val tools = object : AgentTools {
         override fun register(server: Server, session: AgentSessionContext) {
             PingTools.register(server, session)
+            session.onClose { closeHookRuns.update { it + 1 } }
             server.addTool(name = "hang", description = "Never returns") {
                 toolStarted.complete(Unit)
                 hanging.update { it + 1 }
                 awaitCancellation()
             }
             server.addTool(name = AgentServer.WAIT_TOOL, description = "Never returns either") {
+                hanging.update { it + 1 }
+                awaitCancellation()
+            }
+            server.addTool(name = "logcat_wait_for", description = "Never returns either") {
                 hanging.update { it + 1 }
                 awaitCancellation()
             }
@@ -139,6 +146,7 @@ class AgentServerTest {
         }
         cleanup += { runCatching { client.close() }; http.close() }
         client.connect(transport)
+        transports[client] = transport
         return client
     }
 
@@ -171,6 +179,19 @@ class AgentServerTest {
         val sessions = withTimeout(10_000) { server.sessions.first { s -> s.any { it.lastCallAt != null } } }
         assertEquals("Claude Code", sessions.single().toolName)
         assertTrue(activity.events.value.none { it.refused })
+    }
+
+    @Test
+    fun sessionCloseRunsTheHooks(): Unit = runBlocking {
+        val (server, _) = startServer()
+        val client = connectClient(listeningPort(server.state))
+        client.callTool("ping", emptyMap())
+        assertEquals(0, closeHookRuns.value)
+        transports.getValue(client).terminateSession()
+        withTimeout(10_000) { closeHookRuns.first { it >= 1 } }
+        server.stop()
+        delay(200)
+        assertEquals(1, closeHookRuns.value, "the hook runs once, however the session ends")
     }
 
     @Test
@@ -273,6 +294,20 @@ class AgentServerTest {
         // Another session has its own slots.
         val other = connectClient(listeningPort(server.state), name = "Codex")
         assertEquals(false, withTimeout(10_000) { other.callTool("ping", emptyMap()) }.isError ?: false)
+    }
+
+    @Test
+    fun `logcat_wait_for counts against the wait slots`(): Unit = runBlocking {
+        val (server, _) = startServer(callQueueMs = 300)
+        val client = connectClient(listeningPort(server.state))
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        cleanup += { scope.cancel() }
+        scope.async { client.callTool("logcat_wait_for", emptyMap()) }
+        scope.async { client.callTool(AgentServer.WAIT_TOOL, emptyMap()) }
+        withTimeout(10_000) { hanging.first { it == 2 } }
+        val third = withTimeout(10_000) { client.callTool("logcat_wait_for", emptyMap()) }
+        assertEquals(true, third.isError)
+        assertEquals(AgentServer.TOO_MANY, (third.content.single() as TextContent).text)
     }
 
     @Test

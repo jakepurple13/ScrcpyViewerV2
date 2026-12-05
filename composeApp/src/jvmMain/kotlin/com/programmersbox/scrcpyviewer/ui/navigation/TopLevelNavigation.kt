@@ -53,17 +53,28 @@ sealed interface TopLevelRoute : NavKey {
     @Serializable
     data object Actions : TopLevelRoute
 
+    /** Every phone an agent controls, in a window or in the background; on the rail only while agent access is on. */
+    @Serializable
+    data object Agents : TopLevelRoute
+
     @Serializable
     data object Reports : TopLevelRoute
+
+    @Serializable
+    data object Traces : TopLevelRoute
 
     @Serializable
     data object Settings : TopLevelRoute
 
     companion object {
         /** Rail order. */
-        val all: List<TopLevelRoute> get() = listOf(Devices, Presets, Actions, Reports, Settings)
+        val all: List<TopLevelRoute> get() = listOf(Devices, Presets, Actions, Agents, Reports, Traces, Settings)
     }
 }
+
+/** The rail's destinations: [TopLevelRoute.all], leaving out Agents unless [agentsShown] (agent access is on). */
+fun railRoutes(agentsShown: Boolean): List<TopLevelRoute> =
+    if (agentsShown) TopLevelRoute.all else TopLevelRoute.all - TopLevelRoute.Agents
 
 /**
  * Owns the Navigation 3 back stack for the rail. Every rail destination stays in the stack so its

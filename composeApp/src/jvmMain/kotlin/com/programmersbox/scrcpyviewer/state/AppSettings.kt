@@ -5,6 +5,7 @@ import com.programmersbox.scrcpyviewer.Os
 import com.programmersbox.scrcpyviewer.agent.AgentSettings
 import com.programmersbox.scrcpyviewer.remote.RelayConfig
 import com.programmersbox.scrcpyviewer.remote.effective
+import com.programmersbox.scrcpyviewer.traces.record.TraceRecordOptions
 import com.programmersbox.scrcpyviewer.ui.devices.info.DetailTab
 import com.programmersbox.scrcpyviewer.ui.theme.AppTheme
 import com.programmersbox.scrcpyviewer.ui.theme.CustomNeon
@@ -110,6 +111,17 @@ data class Settings(
     val privacyPromptSeen: Boolean = false,
     /** Bug report files opened last (absolute paths), newest first, at most 10. */
     val recentBugReports: List<String> = emptyList(),
+    /** Trace files the user opened from elsewhere (absolute paths), newest first. */
+    val openedTraces: List<String> = emptyList(),
+    /** Display names the user gave traces, keyed by the trace's settings key. */
+    val traceNames: Map<String, String> = emptyMap(),
+    /**
+     * The phone-side `perfetto` pid of each trace recording the app started, by serial, until its phone is cleaned. A
+     * pid left here (the app quit or the phone went away mid-trace) is stopped when that phone is next cleaned.
+     */
+    val tracePids: Map<String, Int> = emptyMap(),
+    /** The record dialog's choices when Record was last pressed: preset, sources, app, length, buffer. */
+    val lastTraceRecord: TraceRecordOptions? = null,
     /** The AI agent (MCP server) settings; defaults when absent from older files. */
     val agent: AgentSettings = AgentSettings(),
     /** Soft wrap for log lines: shared by the live Logcat tab, a bug report's Logcat and its Kernel log. */

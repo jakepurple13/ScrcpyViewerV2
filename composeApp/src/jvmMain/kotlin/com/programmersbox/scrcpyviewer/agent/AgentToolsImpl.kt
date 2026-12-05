@@ -1,5 +1,29 @@
 package com.programmersbox.scrcpyviewer.agent
 
+import androidx.compose.ui.unit.IntSize
+import com.programmersbox.scrcpyviewer.agent.tools.AgentRecordings
+import com.programmersbox.scrcpyviewer.agent.tools.AgentSessions
+import com.programmersbox.scrcpyviewer.agent.tools.PhoneDeps
+import com.programmersbox.scrcpyviewer.agent.tools.actionRunTools
+import com.programmersbox.scrcpyviewer.agent.tools.actionTools
+import com.programmersbox.scrcpyviewer.agent.tools.appControlTools
+import com.programmersbox.scrcpyviewer.agent.tools.appTools
+import com.programmersbox.scrcpyviewer.agent.tools.bugReportTools
+import com.programmersbox.scrcpyviewer.agent.tools.databaseTools
+import com.programmersbox.scrcpyviewer.agent.tools.deviceSettingTools
+import com.programmersbox.scrcpyviewer.agent.tools.deviceTools
+import com.programmersbox.scrcpyviewer.agent.tools.fileTools
+import com.programmersbox.scrcpyviewer.agent.tools.inputTools
+import com.programmersbox.scrcpyviewer.agent.tools.logTools
+import com.programmersbox.scrcpyviewer.agent.tools.parseWmSize
+import com.programmersbox.scrcpyviewer.agent.tools.pushTools
+import com.programmersbox.scrcpyviewer.agent.tools.recordingTools
+import com.programmersbox.scrcpyviewer.agent.tools.resolvePhoneSerial
+import com.programmersbox.scrcpyviewer.agent.tools.screenTools
+import com.programmersbox.scrcpyviewer.agent.tools.screenshotTools
+import com.programmersbox.scrcpyviewer.agent.tools.sessionTools
+import com.programmersbox.scrcpyviewer.agent.tools.sweepAgentDbCache
+import com.programmersbox.scrcpyviewer.agent.tools.sweepAgentPushCache
 import com.programmersbox.scrcpyviewer.capture.Kind
 import com.programmersbox.scrcpyviewer.capture.SessionState
 import com.programmersbox.scrcpyviewer.capture.protocol.CaptureMode
@@ -8,11 +32,14 @@ import com.programmersbox.scrcpyviewer.ui.mirror.network.CaptureRegistry
 import com.programmersbox.scrcpyviewer.ui.mirror.network.NetworkController
 import io.modelcontextprotocol.kotlin.sdk.server.Server
 import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
+import io.modelcontextprotocol.kotlin.sdk.types.ImageContent
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
 import io.modelcontextprotocol.kotlin.sdk.types.ToolAnnotations
 import io.modelcontextprotocol.kotlin.sdk.types.ToolSchema
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -32,12 +59,14 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.serializer
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
-import java.nio.file.StandardOpenOption
 import java.nio.file.Path
 import java.nio.file.Paths
+import java.nio.file.StandardOpenOption
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
 
 /** What a control tool reports: what happened in words, and the capture's status after it. */
 @Serializable
@@ -55,6 +84,28 @@ data class ClearDto(val removed: Int, val keptForOthers: Boolean, val message: S
 @Serializable
 data class SavedDto(val path: String, val entries: Int)
 
+/** A wrong argument: answered as an error naming it. */
+internal class BadArgs(message: String) : Exception(message)
+
+/** The phone the gate approved, or [stop] with the refusal (`change(…).serialOr { return@tool it }`). */
+internal inline fun AgentToolsImpl.Gated.serialOr(stop: (AgentToolsImpl.Reply) -> Nothing): String = when (this) {
+    is AgentToolsImpl.Gated.Go -> serial
+    is AgentToolsImpl.Gated.Stop -> stop(reply)
+}
+
+/** What the agent receives for [this] reply. */
+internal fun AgentToolsImpl.Reply.toCallToolResult(): CallToolResult = when (this) {
+    is AgentToolsImpl.Reply.Ok -> CallToolResult(content = listOf(TextContent(text = text)))
+    is AgentToolsImpl.Reply.Error -> CallToolResult(content = listOf(TextContent(text = message)), isError = true)
+    is AgentToolsImpl.Reply.Refused -> CallToolResult(content = listOf(TextContent(text = message)), isError = true)
+    is AgentToolsImpl.Reply.Image -> CallToolResult(
+        content = listOfNotNull(
+            ImageContent(Base64.getEncoder().encodeToString(bytes), mime),
+            caption?.let { TextContent(text = it) },
+        ),
+    )
+}
+
 /**
  * The MCP tools agents call (names are the contract): reading captures ([AgentCaptures]) at any time while the
  * server is on, and controlling them (start, stop, apps, mode) through [gate]; clearing and saving per "Clear and save
@@ -64,45 +115,114 @@ data class SavedDto(val path: String, val entries: Int)
 class AgentToolsImpl(
     private val captures: AgentCaptures,
     private val gate: PermissionGate,
-    private val registry: CaptureRegistry,
-    private val settings: () -> AgentSettings,
+    internal val registry: CaptureRegistry,
+    internal val settings: () -> AgentSettings,
     private val appVersion: String,
     private val downloads: () -> Path = { Paths.get(System.getProperty("user.home"), "Downloads") },
     private val now: () -> LocalDateTime = LocalDateTime::now,
     /** How long a start waits to say how it went (watching, failed, or waiting for the user). */
     private val settleMs: Long = SETTLE_MS,
+    /** What the phone tools (logcat, bug reports, screen, apps, device) read. */
+    internal val phone: PhoneDeps = PhoneDeps.None,
+    /** Where the user oversees each phone (mirror windows, background sessions): what a call did shows there. */
+    private val windows: DeviceWindows = registry,
+    /** The screen recordings agents started; null: one set for this server, shown in [windows]. */
+    recordings: AgentRecordings? = null,
+    /** The phones' scrcpy sessions `start_session` opens and `stop_session` ends. */
+    internal val sessions: AgentSessions = AgentSessions.None,
 ) : AgentTools {
+    internal val recordings: AgentRecordings = recordings ?: AgentRecordings(
+        phone.mirror, System::currentTimeMillis, CoroutineScope(SupervisorJob() + Dispatchers.IO), windows = windows,
+    )
+
+    /** The tool that started each phone's background session: only it may end it with `stop_session`. */
+    internal val sessionOwners = ConcurrentHashMap<String, String>()
+
+    /** Each phone's screen size from `wm size`, read once while its mirror window stays open. */
+    private val deviceSizes = ConcurrentHashMap<String, IntSize>()
+
+    init {
+        // A session ends (its window closed, or its background session ended): what was read of it goes too.
+        windows.onClosed {
+            deviceSizes.remove(it)
+            sessionOwners.remove(it)
+        }
+    }
+
+    /**
+     * [serial]'s screen size in device pixels, as `wm size` prints it (an override beats the physical size), the
+     * natural orientation. Read once and kept until the phone's mirror window closes.
+     */
+    internal suspend fun deviceSize(serial: String): IntSize = deviceSizes[serial] ?: withContext(Dispatchers.IO) {
+        parseWmSize(phone.adb.shell(serial, "wm size")) ?: throw IllegalStateException("Couldn't read the screen size of $serial.")
+    }.also { deviceSizes[serial] = it }
+
+    /** `db_query`'s private copies go with the server, as the Data tab's go with its window. */
+    override fun serverStopped() {
+        sweepAgentDbCache(phone.dbCacheDir())
+        sweepAgentPushCache(phone.pushCacheDir())
+    }
+
     override fun register(server: Server, session: AgentSessionContext) {
         val reg = Registrar(server, session)
         reg.readTools()
+        logTools(reg)
+        bugReportTools(reg)
+        screenTools(reg)
+        screenshotTools(reg)
+        recordingTools(reg)
+        inputTools(reg)
+        sessionTools(reg)
+        appTools(reg)
+        appControlTools(reg)
+        databaseTools(reg)
+        fileTools(reg)
+        pushTools(reg)
+        deviceSettingTools(reg)
+        deviceTools(reg)
+        actionTools(reg)
+        actionRunTools(reg)
         reg.controlTools()
         reg.clearAndSaveTools()
     }
 
     /** One tool call's outcome: the text the agent gets and the activity list's line. */
-    private sealed interface Reply {
+    internal sealed interface Reply {
         val summary: String
 
         class Ok(val text: String, override val summary: String) : Reply
 
         class Error(val message: String, override val summary: String) : Reply
 
+        /** A picture: [bytes] of [mime], then [caption] as text when given (what was cut or scaled). */
+        class Image(val bytes: ByteArray, val mime: String, override val summary: String, val caption: String? = null) : Reply
+
         class Refused(val message: String) : Reply {
             override val summary: String get() = "Refused: ${message.substringBefore('.').take(SUMMARY_CHARS)}"
         }
     }
 
-    /** A wrong argument: answered as an error naming it. */
-    private class BadArgs(message: String) : Exception(message)
+    /** What the gate decided for a change: go ahead on [Go.serial] (the phone it approved), or answer [Stop.reply]. */
+    internal sealed interface Gated {
+        class Go(val serial: String) : Gated
+
+        class Stop(val reply: Reply) : Gated
+    }
 
     /** A call's arguments and the calling tool. */
-    private inner class Call(val tool: String, private val args: JsonObject) {
+    internal inner class Call(val tool: String, private val args: JsonObject, internal val session: AgentSessionContext) {
         /** The device this call named ([serial]), for the mirror window's agent banner. */
         var device: String? = null
             private set
 
+        /** The agent chip's words for this call when they depend on it (`tapped “Save”`); else [ACTION_WORDS]. */
+        var actionWords: String? = null
+
         fun string(name: String): String? = (args[name] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.contentOrNull
             ?.trim()?.ifEmpty { null }
+
+        /** [name] exactly as sent (no trimming, empty kept): for content whose whitespace matters. */
+        fun rawString(name: String): String? = (args[name] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.contentOrNull
 
         fun long(name: String): Long? {
             val p = args[name] as? JsonPrimitive ?: return null
@@ -138,6 +258,87 @@ class AgentToolsImpl(
             return s.also { device = it }
         }
 
+        /**
+         * The phone for a phone tool: [serial]'s checks on a given serial, else the only mirrored or attached one;
+         * refuses unauthorized and offline phones.
+         */
+        fun phoneSerial(): String {
+            val given = string(SERIAL)
+            if (given != null) serial()
+            return resolvePhoneSerial(given, registry.controllers.value.keys, phone.devices()).also { device = it }
+        }
+
+        /**
+         * The checks before a change on the phone, in spec 6.3's order: [switch] on, then the phone ([serial] when
+         * the tool resolved it already, else [phoneSerial]), then the gate, which needs its mirror window open (even
+         * under Allow) and under Ask me asks "Let <tool> <[AgentSwitch.promptPhrase]> <device>?" for [action].
+         * [Gated.Go] carries the phone the gate approved: act on that one, never resolve the phone again.
+         */
+        suspend fun change(switch: AgentSwitch, action: String, serial: String? = null): Gated {
+            val phrase = changePhrase(switch)
+            if (!settings().isOn(switch)) return Gated.Stop(Reply.Refused(switchOff(switch)))
+            val phone = serial ?: phoneSerial()
+            return when (val g = gate.allowChange(tool, phone, action, null, phrase = phrase)) {
+                Gate.Allowed -> Gated.Go(phone)
+                is Gate.Refused -> Gated.Stop(Reply.Refused(sessionRefusal(switch, phone, g.message)))
+            }
+        }
+
+        /**
+         * [change] for a change the user wants asked about every time (a quick action marked confirm, or one an
+         * agent wrote): [switch] on, then the phone, then one prompt for this [action] alone, even under Allow or a
+         * grant. The ask checks the window and the Don't allow minute itself.
+         */
+        suspend fun confirmEveryTime(switch: AgentSwitch, action: String, serial: String? = null): Gated {
+            val phrase = changePhrase(switch)
+            if (!settings().isOn(switch)) return Gated.Stop(Reply.Refused(switchOff(switch)))
+            val phone = serial ?: phoneSerial()
+            return when (val g = gate.askEveryTime(tool, phone, action, phrase)) {
+                Gate.Allowed -> Gated.Go(phone)
+                is Gate.Refused -> Gated.Stop(Reply.Refused(sessionRefusal(switch, phone, g.message)))
+            }
+        }
+
+        /**
+         * The gate's refusal [message], with "no mirror window" said as "no session" for a phone change: those work in
+         * a window or a background session, and the agent asks the user which. Capture needs a window and keeps its own.
+         */
+        private fun sessionRefusal(switch: AgentSwitch, phone: String, message: String): String =
+            if (switch.group != AgentGroup.Capture && message == PermissionGate.noWindow(phone)) PermissionGate.noSession(phone) else message
+
+        /** The refusal [change] would give for [switch] on [serial] in this tool's Don't allow minute, else null; never asks. */
+        fun denied(switch: AgentSwitch, serial: String): Reply? =
+            gate.deniedChange(tool, serial, changePhrase(switch))?.let { Reply.Refused(it.message) }
+
+        /** This tool's Don't allow minute on [serial] outlives the session about to end ([PermissionGate.keepDenial]). */
+        fun keepDenial(serial: String) = gate.keepDenial(tool, serial)
+
+        private fun changePhrase(switch: AgentSwitch): String {
+            require(switch.kind == SwitchKind.Changes) { "${switch.id} isn't a Changes switch" }
+            return requireNotNull(switch.promptPhrase) { "${switch.id} has no prompt phrase" }
+        }
+
+        /**
+         * Why a change already under way on [serial] must stop, or null to go on: its session ended (its mirror window
+         * closed, or its background session ended), or (under Ask me) the user took back this tool's grant. Checked
+         * between the pieces of a long input.
+         */
+        fun interrupted(serial: String): String? = when {
+            !phone.mirror.isOpen(serial) || windows.window(serial) == null -> PermissionGate.closed(serial)
+            settings().changeMode == ChangeMode.Ask && !gate.granted(serial, tool) -> PermissionGate.takenBackChange(serial)
+            else -> null
+        }
+
+        /** [name] as an object of names to text (numbers and booleans as written); null when left out. */
+        fun stringMap(name: String): Map<String, String>? = when (val v = args[name]) {
+            null, JsonNull -> null
+            is JsonObject -> v.mapValues { (key, value) ->
+                (value as? JsonPrimitive)?.takeUnless { it is JsonNull }?.contentOrNull
+                    ?: throw BadArgs("$name.$key must be text, a number or true/false.")
+            }
+            else -> throw BadArgs("$name must be an object of names to values.")
+        }
+
         /** Package names to watch: Android package syntax only, at most [MAX_APPS] a call. */
         fun packages(name: String): List<String>? {
             val list = strings(name) ?: return null
@@ -171,12 +372,21 @@ class AgentToolsImpl(
         }
     }
 
-    private inner class Registrar(private val server: Server, private val session: AgentSessionContext) {
-        fun tool(name: String, description: String, schema: ToolSchema, readOnly: Boolean, block: suspend Call.() -> Reply) {
-            server.addTool(name, description, schema, null, null, ToolAnnotations(readOnlyHint = readOnly)) { request ->
-                val call = Call(session.toolName, request.arguments ?: JsonObject(emptyMap()))
+    internal inner class Registrar(private val server: Server, internal val session: AgentSessionContext) {
+        /**
+         * Adds a tool. The description ends with the switch's name: [describesSwitch], which is [switch] unless the
+         * tool checks its switches itself (then [switch] is null).
+         */
+        fun tool(
+            name: String, description: String, schema: ToolSchema, readOnly: Boolean, switch: AgentSwitch?,
+            describesSwitch: AgentSwitch? = switch,
+            block: suspend Call.() -> Reply,
+        ) {
+            val described = describesSwitch?.let { "$description ${switchLine(it)}" } ?: description
+            server.addTool(name, described, schema, null, null, ToolAnnotations(readOnlyHint = readOnly)) { request ->
+                val call = Call(session.toolName, request.arguments ?: JsonObject(emptyMap()), session)
                 val reply = try {
-                    call.block()
+                    if (switch != null && !settings().isOn(switch)) Reply.Refused(switchOff(switch)) else call.block()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: BadArgs) {
@@ -186,13 +396,10 @@ class AgentToolsImpl(
                     Reply.Error("Something went wrong in Scrcpy Vwr: ${e.message ?: e::class.simpleName}", "Failed")
                 }
                 session.record(name, reply.summary, refused = reply is Reply.Refused)
-                // The mirror window's banner: this tool read or controlled the device just now.
-                if (reply is Reply.Ok) call.device?.let { registry.controller(it)?.noteAgentCall(call.tool) }
-                when (reply) {
-                    is Reply.Ok -> CallToolResult(content = listOf(TextContent(text = reply.text)))
-                    is Reply.Error -> CallToolResult(content = listOf(TextContent(text = reply.message)), isError = true)
-                    is Reply.Refused -> CallToolResult(content = listOf(TextContent(text = reply.message)), isError = true)
-                }
+                // The mirror window's banner (or the background session's activity): this tool read or controlled the
+                // device just now.
+                if (reply is Reply.Ok || reply is Reply.Image) call.device?.let { windows.window(it)?.noteAgentCall(call.tool, call.actionWords ?: ACTION_WORDS[name] ?: name) }
+                reply.toCallToolResult()
             }
         }
 
@@ -200,8 +407,9 @@ class AgentToolsImpl(
             tool(
                 "list_devices",
                 "Lists the connected Android phones: serial, name, model, Android version, whether a mirror window is " +
-                    "open (capture needs one), capture state, mode, watched apps and companion status.",
-                schema(), readOnly = true,
+                    "open (capture needs one), its session (window, background, or left out with none), capture " +
+                    "state, mode, watched apps and companion status.",
+                schema(), readOnly = true, switch = null,
             ) {
                 val list = captures.listDevices()
                 ok(list, "${list.size} devices")
@@ -210,7 +418,7 @@ class AgentToolsImpl(
                 "capture_status",
                 "A phone's capture: state, mode, watched apps (and yours), requests stored per kind, and notices of " +
                     "anything the user must do.",
-                schema(SERIAL to serialProp), readOnly = true,
+                schema(SERIAL to serialProp), readOnly = true, switch = AgentSwitch.CaptureRead,
             ) {
                 val serial = serial()
                 result(captures.captureStatus(tool, serial)) { "$serial · ${it.state}" }
@@ -218,7 +426,7 @@ class AgentToolsImpl(
             tool(
                 "apps_seen",
                 "The apps with captured requests on a phone, most requests first: package, label, count, system app.",
-                schema(SERIAL to serialProp), readOnly = true,
+                schema(SERIAL to serialProp), readOnly = true, switch = AgentSwitch.CaptureRead,
             ) {
                 val serial = serial()
                 result(captures.appsSeen(serial)) { "$serial · ${it.size} apps" }
@@ -229,7 +437,7 @@ class AgentToolsImpl(
                     "Filters combine. Rows: id, time, app, kind, method, host, path/topic/name, status, duration, sizes.",
                 schema(SERIAL to serialProp, *filterProps, "limit" to int("Rows per page, 1 to 200 (default 50).", 1, 200),
                     "cursor" to str("next_cursor from the previous page.")),
-                readOnly = true,
+                readOnly = true, switch = AgentSwitch.CaptureRead,
             ) {
                 val serial = serial()
                 val page = captures.listRequests(tool, serial, filter(), limit = int("limit") ?: 50, cursor = string("cursor"))
@@ -245,7 +453,7 @@ class AgentToolsImpl(
                     "message_offset" to int("First websocket/MQTT message to return (next_message_offset).", 0),
                     required = listOf("id"),
                 ),
-                readOnly = true,
+                readOnly = true, switch = AgentSwitch.CaptureRead,
             ) {
                 val serial = serial()
                 val id = long("id") ?: throw BadArgs("Pass id: a request id from list_requests.")
@@ -260,7 +468,7 @@ class AgentToolsImpl(
                 "Waits for the first request after this call that matches the filters (or, with since/since_id, one " +
                     "already captured), up to timeout_s (max 120). A timeout is a normal result, not an error.",
                 schema(SERIAL to serialProp, *filterProps, "timeout_s" to int("Seconds to wait, 1 to 120 (default 30).", 1, 120)),
-                readOnly = true,
+                readOnly = true, switch = AgentSwitch.CaptureRead,
             ) {
                 val serial = serial()
                 val timeout = (int("timeout_s") ?: 30).coerceIn(1, AgentCaptures.MAX_WAIT_S)
@@ -281,7 +489,7 @@ class AgentToolsImpl(
                 "A cURL (bash) command that repeats an HTTP request, as the Copy menu makes it; secrets masked per " +
                     "the user's setting.",
                 schema(SERIAL to serialProp, "id" to int("The request's id."), required = listOf("id")),
-                readOnly = true,
+                readOnly = true, switch = AgentSwitch.Export,
             ) {
                 val serial = serial()
                 val id = long("id") ?: throw BadArgs("Pass id: a request id from list_requests.")
@@ -296,7 +504,7 @@ class AgentToolsImpl(
                     "packet_index" to int("The PUBLISH packet's index from get_request (default the last PUBLISH).", 0),
                     required = listOf("id"),
                 ),
-                readOnly = true,
+                readOnly = true, switch = AgentSwitch.Export,
             ) {
                 val serial = serial()
                 val id = long("id") ?: throw BadArgs("Pass id: a request id from list_requests.")
@@ -315,13 +523,13 @@ class AgentToolsImpl(
                     "apps" to strList("Package names to watch, e.g. [\"com.example.shop\"]."),
                     "mode" to str("\"picked\" (the apps given, default) or \"all\" (every app).", listOf("picked", "all")),
                 ),
-                readOnly = false,
+                readOnly = false, switch = AgentSwitch.CaptureControl,
             ) { start(this, string("mode")?.let { mode() }, packages("apps").orEmpty().toSet(), replace = false) }
             tool(
                 "stop_capture",
                 "Stops watching your apps on a phone and lets go of All apps. Capture keeps running if the user or " +
                     "another tool still watches something.",
-                schema(SERIAL to serialProp), readOnly = false,
+                schema(SERIAL to serialProp), readOnly = false, switch = null,
             ) {
                 // Releasing never asks and is never refused: the tool only lets go.
                 val serial = serial()
@@ -339,7 +547,7 @@ class AgentToolsImpl(
                 "Replaces your watch list on a phone with these apps (an empty list watches none). Starts capture if " +
                     "needed. May wait for the user to allow it.",
                 schema(SERIAL to serialProp, "apps" to strList("Package names to watch."), required = listOf("apps")),
-                readOnly = false,
+                readOnly = false, switch = null, describesSwitch = AgentSwitch.CaptureControl,
             ) {
                 val apps = packages("apps") ?: throw BadArgs("Pass apps: a list of package names (may be empty).")
                 start(this, null, apps.toSet(), replace = true)
@@ -353,7 +561,7 @@ class AgentToolsImpl(
                     "mode" to str("\"picked\" or \"all\".", listOf("picked", "all")),
                     required = listOf("mode"),
                 ),
-                readOnly = false,
+                readOnly = false, switch = null, describesSwitch = AgentSwitch.CaptureControl,
             ) {
                 val mode = mode() ?: throw BadArgs("Pass mode: \"picked\" or \"all\".")
                 if (mode == CaptureMode.All) return@tool start(this, CaptureMode.All, emptySet(), replace = false)
@@ -371,10 +579,9 @@ class AgentToolsImpl(
                 "Deletes the captured requests of your own apps on a phone (in All apps without a list: those captured " +
                     "since you switched). Requests of apps the user or another tool also watches stay for them; you " +
                     "stop seeing them.",
-                schema(SERIAL to serialProp), readOnly = false,
+                schema(SERIAL to serialProp), readOnly = false, switch = AgentSwitch.ClearSave,
             ) {
                 val serial = serial()
-                if (!settings().clearAndSave) return@tool Reply.Refused(CLEAR_OFF)
                 gate.blocked(tool, serial)?.let { return@tool Reply.Refused(it.message) }
                 val c = registry.controller(serial) ?: return@tool missing(serial)
                 val r = c.clearAgentRows(tool)
@@ -392,10 +599,9 @@ class AgentToolsImpl(
                 "save_har",
                 "Saves the captured requests (filtered like list_requests) as a HAR file in the user's Downloads " +
                     "folder and returns its path. Secrets are masked per the user's setting.",
-                schema(SERIAL to serialProp, *filterProps), readOnly = false,
+                schema(SERIAL to serialProp, *filterProps), readOnly = false, switch = AgentSwitch.ClearSave,
             ) {
                 val serial = serial()
-                if (!settings().clearAndSave) return@tool Reply.Refused(CLEAR_OFF)
                 val filter = filter()
                 gate.blocked(tool, serial)?.let { return@tool Reply.Refused(it.message) }
                 when (val r = captures.harExport(tool, serial, filter, appVersion)) {
@@ -423,13 +629,14 @@ class AgentToolsImpl(
         val before = c.agentState()
         val mine = before.agentApps[tool].orEmpty()
         if (replace && mode == null && apps.size < mine.size && mine.containsAll(apps)) {
-            // Only dropping apps: a release, never asked or refused (even under Off), never starting a capture.
+            // Only dropping apps: a release, never asked or refused (even with Start, stop and pick apps off), never starting a capture.
             c.setAgentApps(tool, apps, start = false)
             val names = apps.sorted().joinToString(", ")
             val message = if (apps.isEmpty()) "You watch no apps on $serial now." else "Watching $names on $serial."
             return control(message, tool, serial, "$serial · " + names.ifEmpty { "no apps" }.take(SUMMARY_CHARS))
         }
-        if (settings().control == AgentControl.Off) return Reply.Refused(PermissionGate.OFF)
+        if (!settings().isOn(AgentSwitch.CaptureControl)) return Reply.Refused(switchOff(AgentSwitch.CaptureControl))
+        if (mode == CaptureMode.All && !settings().isOn(AgentSwitch.AllApps)) return Reply.Refused(switchOff(AgentSwitch.AllApps))
         if (replace && mode == null && apps.isEmpty() && mine.isEmpty()) {
             // Nothing to let go of: no prompt for a no-op (a tool in its Don't allow minute is still refused).
             gate.blocked(tool, serial)?.let { return Reply.Refused(it.message) }
@@ -458,10 +665,17 @@ class AgentToolsImpl(
         } else {
             gated(tool, serial, verb, namesForPrompt((newApps - mine).ifEmpty { newApps }))?.let { return it }
         }
+        // The user may have turned a switch off while the prompt waited, then pressed Allow.
+        if (!settings().isOn(AgentSwitch.CaptureControl)) return Reply.Refused(switchOff(AgentSwitch.CaptureControl))
+        if (all && !settings().isOn(AgentSwitch.AllApps)) return Reply.Refused(switchOff(AgentSwitch.AllApps))
         // Also when unchanged but not empty: a stopped capture starts again.
         val applied = (!(newApps != mine || newApps.isNotEmpty()) || c.setAgentApps(tool, newApps, epoch = epoch)) &&
             (mode == null || c.setAgentMode(tool, mode, epoch = epoch))
-        if (!applied) return Reply.Refused(PermissionGate.takenBack(serial))
+        if (!applied) {
+            // The epoch's high half counts the user's Stops: if it moved, Stop dropped the call, else Take back did.
+            val stopped = c.userStops != (epoch ushr 32).toInt()
+            return Reply.Refused(if (stopped) PermissionGate.stopped(serial) else PermissionGate.takenBack(serial))
+        }
         val st = settle(c)
         companionProblem(st, serial)?.let {
             c.removeAgent(tool)
@@ -469,7 +683,7 @@ class AgentToolsImpl(
         }
         val message = when {
             st.otherVpn != null -> AgentCaptures.waitingOnOtherVpn(st.otherVpn) + " Call capture_status to see when it's watching."
-            st.session is SessionState.Failed -> "Capture didn't start: ${(st.session as SessionState.Failed).message}"
+            st.session is SessionState.Failed -> "Capture didn't start: ${st.session.message}"
             st.starting || st.session is SessionState.Starting -> "Capture is starting. Call capture_status to see when it's watching."
             mode == CaptureMode.Picked && st.mode == CaptureMode.All -> pickedMessage(st, tool)
             all -> "Watching every app on $serial."
@@ -485,7 +699,7 @@ class AgentToolsImpl(
 
     /** The gate's refusal for [tool] doing [verb] (on [app]) on [serial], or null when it may. */
     private suspend fun gated(tool: String, serial: String, verb: String, app: String? = null): Reply? =
-        (gate.allowControl(tool, serial, verb, app) as? Gate.Refused)?.let { Reply.Refused(it.message) }
+        (gate.allowChange(tool, serial, verb, app) as? Gate.Refused)?.let { Reply.Refused(it.message) }
 
     /** Up to [PROMPT_NAMES] package names for the prompt, then "and N more"; null when none. */
     private fun namesForPrompt(apps: Set<String>): String? {
@@ -567,22 +781,86 @@ class AgentToolsImpl(
         }
     }
 
-    private inline fun <reified T> ok(value: T, summary: String): Reply =
+    internal inline fun <reified T> ok(value: T, summary: String): Reply =
         Reply.Ok(json.encodeToString(serializer<T>(), value), summary)
 
-    private inline fun <reified T> result(r: AgentResult<T>, summary: (T) -> String): Reply = when (r) {
+    internal inline fun <reified T> result(r: AgentResult<T>, summary: (T) -> String): Reply = when (r) {
         is AgentError -> Reply.Error(r.message, r.message.substringBefore('.').take(SUMMARY_CHARS))
         is AgentResult.Ok -> ok(r.value, summary(r.value))
     }
 
     companion object {
-        const val CLEAR_OFF = "The user turned off \"Clear and save captures\" in Scrcpy Vwr Settings › AI"
+        /** A few words for the agent chip's "last action", per tool name. */
+        private val ACTION_WORDS: Map<String, String> = mapOf(
+            "list_devices" to "listed devices",
+            "capture_status" to "checked capture",
+            "apps_seen" to "listed apps",
+            "list_requests" to "read requests",
+            "get_request" to "read a request",
+            "wait_for_request" to "waited for a request",
+            "export_curl" to "exported curl",
+            "export_mosquitto_pub" to "exported mosquitto_pub",
+            "start_capture" to "started watching",
+            "stop_capture" to "stopped watching",
+            "set_apps" to "changed apps",
+            "set_mode" to "changed mode",
+            "clear_capture" to "cleared requests",
+            "save_har" to "saved a HAR",
+            "logcat_query" to "read logcat",
+            "logcat_wait_for" to "waited for a log line",
+            "bugreport_start" to "started a bug report",
+            "bugreport_status" to "checked a bug report",
+            "bugreport_summary" to "read a bug report",
+            "ui_tree" to "read the screen layout",
+            "screenshot" to "took a screenshot",
+            "recording_start" to "started recording",
+            "recording_stop" to "stopped recording",
+            "list_apps" to "listed apps",
+            "app_info" to "read an app",
+            "list_databases" to "listed databases",
+            "db_query" to "queried a database",
+            "list_dir" to "listed a folder",
+            "pull_file" to "copied a file",
+            "device_state" to "read device state",
+            "list_actions" to "listed quick actions",
+            "tap" to "tapped",
+            "swipe" to "swiped",
+            "type_text" to "typed text",
+            "press_key" to "pressed a key",
+            "launch_app" to "opened an app",
+            "stop_app" to "stopped an app",
+            "clear_app_data" to "cleared app data",
+            "set_permission" to "changed a permission",
+            "open_link" to "opened a link",
+            "push_file" to "copied a file to the phone",
+            "set_device_setting" to "changed a setting",
+            "run_action" to "ran a quick action",
+            "logcat_clear" to "cleared logcat",
+            "start_session" to "started a session",
+            "stop_session" to "ended its session",
+        )
+
+        /** The last line of a tool's description: the switch that governs it. */
+        fun switchLine(s: AgentSwitch): String = "Switch: ${s.title} (Settings › AI › ${s.group.tab.title})."
+
+        /** The refusal for a call whose switch [s] is off: names the switch and the tab to find it on. */
+        fun switchOff(s: AgentSwitch): String =
+            "\"${s.title}\" is off in Scrcpy Vwr Settings › AI › ${s.group.tab.title}. Ask the user to turn it on."
 
         /** The tool names: the contract with agents and the AI skill. */
         val TOOL_NAMES = listOf(
             "list_devices", "capture_status", "apps_seen", "list_requests", "get_request", "wait_for_request",
             "export_curl", "export_mosquitto_pub", "start_capture", "stop_capture", "set_apps", "set_mode",
             "clear_capture", "save_har",
+            "logcat_query", "logcat_wait_for",
+            "bugreport_start", "bugreport_status", "bugreport_summary",
+            "ui_tree", "screenshot", "recording_start", "recording_stop",
+            "list_apps", "app_info", "list_databases", "db_query",
+            "list_dir", "pull_file", "device_state", "list_actions",
+            "tap", "swipe", "type_text", "press_key",
+            "launch_app", "stop_app", "clear_app_data", "set_permission", "open_link",
+            "push_file", "set_device_setting", "run_action", "logcat_clear",
+            "start_session", "stop_session",
         )
 
         const val SETTLE_MS = 5_000L
@@ -601,10 +879,10 @@ class AgentToolsImpl(
         val PACKAGE = Regex("""^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$""")
         private const val MAX_SERIAL_CHARS = 128
         private const val SETTLE_POLL_MS = 50L
-        private const val SUMMARY_CHARS = 80
-        private const val SERIAL = "serial"
+        internal const val SUMMARY_CHARS = 80
+        internal const val SERIAL = "serial"
         private val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
-        private val json = Json { encodeDefaults = true; explicitNulls = false }
+        internal val json = Json { encodeDefaults = true; explicitNulls = false }
         private val log = System.getLogger("scrcpyviewer.AgentTools")
 
         private fun parseSince(s: String): Long = s.toLongOrNull() ?: try {
@@ -613,20 +891,20 @@ class AgentToolsImpl(
             throw BadArgs("since must be an ISO-8601 time (2026-12-01T10:00:00Z) or epoch milliseconds.")
         }
 
-        private fun str(description: String, enum: List<String>? = null) = buildJsonObject {
+        internal fun str(description: String, enum: List<String>? = null) = buildJsonObject {
             put("type", "string")
             put("description", description)
             enum?.let { put("enum", JsonArray(it.map(::JsonPrimitive))) }
         }
 
-        private fun int(description: String, min: Int? = null, max: Int? = null) = buildJsonObject {
+        internal fun int(description: String, min: Int? = null, max: Int? = null) = buildJsonObject {
             put("type", "integer")
             put("description", description)
             min?.let { put("minimum", it) }
             max?.let { put("maximum", it) }
         }
 
-        private fun bool(description: String) = buildJsonObject {
+        internal fun bool(description: String) = buildJsonObject {
             put("type", "boolean")
             put("description", description)
         }
@@ -637,7 +915,7 @@ class AgentToolsImpl(
             put("description", description)
         }
 
-        private val serialProp = str("The phone's serial from list_devices; may be left out when one mirror window is open.")
+        internal val serialProp = str("The phone's serial from list_devices; may be left out when one mirror window is open; phone tools also use the only attached phone.")
 
         private val filterProps: Array<Pair<String, JsonObject>> = arrayOf(
             "apps" to strList("Only these apps (package names)."),
@@ -651,7 +929,7 @@ class AgentToolsImpl(
             "since" to str("Only requests started at or after this time (ISO-8601 or epoch milliseconds)."),
         )
 
-        private fun schema(vararg props: Pair<String, JsonElement>, required: List<String> = emptyList()) =
+        internal fun schema(vararg props: Pair<String, JsonElement>, required: List<String> = emptyList()) =
             ToolSchema(properties = buildJsonObject { props.forEach { (k, v) -> put(k, v) } }, required = required)
     }
 }

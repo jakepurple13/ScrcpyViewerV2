@@ -77,6 +77,8 @@ private val GAP = 10.dp
  * - [arrange] (two or more mirror windows open, whatever the follow role): the Arrange button sits in the strip down to
  *   the Fit cutoff and goes into the overflow menu with Fit; the details, copy, Fit and the send button's words cutoffs
  *   move up by [ARRANGE_ROOM] so it has room. Without it the cutoffs are exactly the ones above.
+ * - [agent] (the agent chip's width and the gap before it, zero with no agent on the phone): every cutoff, zoom's
+ *   included, moves up by it, as for the chip of a follower.
  */
 fun stripRoom(
     width: Dp,
@@ -85,8 +87,9 @@ fun stripRoom(
     follow: FollowStrip?,
     chip: ChipWidths?,
     arrange: Boolean = false,
+    agent: Dp = 0.dp,
 ): StripRoom {
-    val a = if (arrange) ARRANGE_ROOM else 0.dp
+    val a = (if (arrange) ARRANGE_ROOM else 0.dp) + agent
     fun arrangePlace(fit: Boolean) = when {
         !arrange -> ArrangePlace.None
         fit -> ArrangePlace.Strip
@@ -102,7 +105,7 @@ fun stripRoom(
             details = hasDetails && width >= mins.details + extra + a,
             copy = width >= mins.copy + extra + a,
             fit = fit,
-            zoom = width >= mins.zoom + extra,
+            zoom = width >= mins.zoom + extra + agent,
             send = SendPlace.None,
             compactWarning = compact,
             arrange = arrangePlace(fit),
@@ -115,7 +118,7 @@ fun stripRoom(
             details = hasDetails && width >= mins.details + a,
             copy = width >= mins.copy + a,
             fit = fit,
-            zoom = width >= mins.zoom,
+            zoom = width >= mins.zoom + agent,
             send = SendPlace.None,
             compactWarning = false,
             arrange = arrangePlace(fit),
@@ -126,7 +129,7 @@ fun stripRoom(
         details = hasDetails && width >= mins.details + SEND_ROOM + a,
         copy = width >= mins.copy + SEND_ICON_ROOM + a,
         fit = fit,
-        zoom = width >= mins.zoom,
+        zoom = width >= mins.zoom + agent,
         send = when {
             !fit -> SendPlace.Overflow
             width >= SEND_WORDS_MIN + a -> SendPlace.Words

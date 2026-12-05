@@ -30,6 +30,7 @@ import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotSame
 import kotlin.test.assertNull
@@ -225,6 +226,212 @@ class MirrorControllerTest {
         } finally {
             muted.closeAll()
         }
+    }
+
+    @Test
+    fun `open without a window is background`() = runBlocking<Unit> {
+        controller.open("A", window = false)
+        assertTrue("A" in controller.open.value)
+        assertEquals(setOf("A"), controller.background.value)
+        assertTrue("no-audio-playback" in controller.open.value.getValue("A").values.entries)
+    }
+
+    @Test
+    fun `show window keeps the session`() = runBlocking<Unit> {
+        controller.open("A", window = false)
+        val session = controller.open.value.getValue("A")
+        controller.showWindow("A")
+        assertEquals(emptySet(), controller.background.value)
+        assertSame(session, controller.open.value.getValue("A"))
+    }
+
+    @Test
+    fun `open with a window while background shows it`() = runBlocking<Unit> {
+        controller.open("A", window = false)
+        val session = controller.open.value.getValue("A")
+        controller.open("A")
+        assertEquals(emptySet(), controller.background.value)
+        assertSame(session, controller.open.value.getValue("A"))
+        assertEquals(1, launchers.getValue("A").size) // no new session started
+    }
+
+    @Test
+    fun `show window asks the new window to the front once`() = runBlocking<Unit> {
+        controller.open("A", window = false)
+        assertFalse(controller.takeFrontRequest("A"))
+        controller.showWindow("A")
+        assertTrue(controller.takeFrontRequest("A"))
+        assertFalse(controller.takeFrontRequest("A")) // read and cleared
+    }
+
+    @Test
+    fun `open with a window while background asks the new window to the front`() = runBlocking<Unit> {
+        controller.open("A", window = false)
+        controller.open("A")
+        assertTrue(controller.takeFrontRequest("A"))
+    }
+
+    @Test
+    fun `a window opened as a window has no pending front request`() = runBlocking<Unit> {
+        controller.open("A")
+        assertFalse(controller.takeFrontRequest("A"))
+    }
+
+    @Test
+    fun `show window on a session with a window focuses it`() = runBlocking<Unit> {
+        controller.open("A")
+        val focus = scope.async { withTimeout(5_000) { controller.focusRequests.first() } }
+        delay(50) // let the focus collector subscribe
+        controller.showWindow("A")
+        assertEquals("A", focus.await())
+        assertFalse(controller.takeFrontRequest("A"))
+    }
+
+    @Test
+    fun `closing a background session drops its front request`() = runBlocking<Unit> {
+        controller.open("A", window = false)
+        controller.showWindow("A")
+        controller.close("A")
+        assertFalse(controller.takeFrontRequest("A"))
+    }
+
+    @Test
+    fun closingAShownWindowReturnsToTheBackground() = runBlocking<Unit> {
+        controller.open("A", window = false)
+        val session = controller.open.value.getValue("A")
+        controller.showWindow("A")
+        controller.closeWindow("A")
+        assertEquals(setOf("A"), controller.background.value)
+        assertSame(session, controller.open.value.getValue("A")) // no restart
+        assertEquals(1, launchers.getValue("A").size)
+        // Shown again later: a window again, brought to the front.
+        controller.showWindow("A")
+        assertEquals(emptySet(), controller.background.value)
+        assertTrue(controller.takeFrontRequest("A"))
+        assertSame(session, controller.open.value.getValue("A"))
+    }
+
+    @Test
+    fun `closing a shown window saves the user's recording and keeps the session in the background`() = runBlocking<Unit> {
+        val file = Files.createTempFile("controller-user", ".mp4")
+        controller.open("A", window = false)
+        val session = controller.open.value.getValue("A")
+        withTimeout(RECORDER_START_MILLIS) { session.status.first { it == SessionStatus.Running } }
+        controller.showWindow("A")
+        session.startRecording(file) // the window's record button
+        val event = scope.async { withTimeout(RECORDER_START_MILLIS + 10_000) { controller.recordingResults.first() } }
+        delay(50) // let the collector subscribe
+        controller.closeWindow("A")
+        val e = event.await()
+        assertEquals("A", e.serial)
+        assertEquals(file, e.result.file)
+        assertTrue(e.windowClosed) // the main window shows its save notice
+        assertNull(session.recording.value)
+        assertEquals(setOf("A"), controller.background.value)
+        assertSame(session, controller.open.value.getValue("A"))
+        Files.deleteIfExists(file)
+    }
+
+    @Test
+    fun `closing a shown window leaves an agent's recording running`() = runBlocking<Unit> {
+        val file = Files.createTempFile("controller-agent", ".mp4")
+        controller.open("A", window = false)
+        val session = controller.open.value.getValue("A")
+        withTimeout(RECORDER_START_MILLIS) { session.status.first { it == SessionStatus.Running } }
+        controller.startAgentRecording("A", file)
+        controller.showWindow("A")
+        controller.closeWindow("A")
+        delay(100)
+        assertEquals(file, session.recording.value?.file)
+        assertEquals(setOf("A"), controller.background.value)
+        session.stopRecording()
+        Files.deleteIfExists(file)
+    }
+
+    @Test
+    fun `a window shown from the background is listed until it closes or its session ends`() = runBlocking<Unit> {
+        controller.open("A", window = false)
+        controller.open("B")
+        assertEquals(emptySet(), controller.shownFromBackground.value, "nothing shown yet; B opened as a window")
+        controller.showWindow("A")
+        assertEquals(setOf("A"), controller.shownFromBackground.value)
+        controller.closeWindow("A")
+        assertEquals(emptySet(), controller.shownFromBackground.value, "back in the background")
+        controller.showWindow("A")
+        controller.close("A")
+        assertEquals(emptySet(), controller.shownFromBackground.value, "its session ended")
+    }
+
+    @Test
+    fun `closing a window opened as a window ends its session`() = runBlocking<Unit> {
+        controller.open("A")
+        controller.closeWindow("A")
+        assertTrue("A" !in controller.open.value)
+        assertEquals(emptySet(), controller.background.value)
+    }
+
+    @Test
+    fun `a session back in the background still ends when its device leaves`() = runBlocking<Unit> {
+        controller.open("A", window = false)
+        controller.showWindow("A")
+        controller.closeWindow("A")
+        devices.value = listOf(device("B"))
+        withTimeout(5_000) { controller.open.first { "A" !in it } }
+        assertEquals(emptySet(), controller.background.value)
+    }
+
+    @Test
+    fun `a window session never has no-audio-playback added`() = runBlocking<Unit> {
+        controller.open("A")
+        assertEquals(emptySet(), controller.background.value)
+        assertTrue("no-audio-playback" !in controller.open.value.getValue("A").values.entries)
+    }
+
+    @Test
+    fun `close ends a background session`() = runBlocking<Unit> {
+        controller.open("A", window = false)
+        val session = controller.open.value.getValue("A")
+        controller.close("A")
+        assertTrue("A" !in controller.open.value)
+        assertEquals(emptySet(), controller.background.value)
+        withTimeout(5_000) { session.status.first { it == SessionStatus.Disconnected } }
+    }
+
+    @Test
+    fun `a background session that ends is closed`() = runBlocking<Unit> {
+        controller.open("A", window = false)
+        val session = controller.open.value.getValue("A")
+        withTimeout(5_000) { session.status.first { it == SessionStatus.Running } }
+        launchers.getValue("A").single().device.await().video!!.close() // the device side goes away
+        withTimeout(5_000) { controller.background.first { it.isEmpty() } }
+        withTimeout(5_000) { controller.open.first { "A" !in it } }
+    }
+
+    @Test
+    fun `a background session whose device leaves is closed`() = runBlocking<Unit> {
+        controller.open("A", window = false)
+        controller.open("B", window = false)
+        devices.value = listOf(device("B"))
+        withTimeout(5_000) { controller.background.first { it == setOf("B") } }
+        withTimeout(5_000) { controller.open.first { "A" !in it } }
+        assertTrue("B" in controller.open.value)
+    }
+
+    @Test
+    fun `close all stops background recordings`() = runBlocking<Unit> {
+        val file = Files.createTempFile("controller-bg", ".mp4")
+        options = OptionValues(mapOf("record" to file.toString()))
+        val event = scope.async { withTimeout(RECORDER_START_MILLIS + 10_000) { controller.recordingResults.first() } }
+        delay(50) // let the collector subscribe
+        controller.open("A", window = false)
+        val session = controller.open.value.getValue("A")
+        withTimeout(RECORDER_START_MILLIS) { session.status.first { it == SessionStatus.Running } }
+        assertTrue(session.hasUnfinishedRecording)
+        controller.closeAll()
+        assertEquals("A", event.await().serial)
+        assertEquals(emptySet(), controller.background.value)
+        assertTrue(controller.open.value.isEmpty())
+        Files.deleteIfExists(file)
     }
 
     @Test

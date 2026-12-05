@@ -26,6 +26,8 @@ data class DeviceDto(
     /** The adb state: device, unauthorized, offline or other. */
     val adbState: String,
     val mirrorWindowOpen: Boolean,
+    /** How the phone's scrcpy session runs: window or background; null (left out) when it has none. */
+    val session: String? = null,
     /** idle, starting, watching, stopped or error; null without a mirror window. */
     val capture: String?,
     val captureMessage: String?,
@@ -37,6 +39,10 @@ data class DeviceDto(
     val tunnelAvailable: Boolean?,
     /** How the phone reaches this computer: remote (a linked device), wifi (adb over TCP) or usb. */
     val connection: String? = null,
+    /** Ids of the switches that are on (Settings › AI): what an agent may do. */
+    val capabilities: List<String>,
+    /** ask, window or background: where start_session runs a phone (Settings › AI). Ask the user only under ask. */
+    val sessionMode: String,
 )
 
 @Serializable

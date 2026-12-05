@@ -165,20 +165,6 @@ internal fun FactChips(facts: List<String>) {
     }
 }
 
-/** A box standing in for the timeline (Task 5 draws it). */
-@Composable
-internal fun TimelineSlot(facts: List<String>) {
-    Surface(
-        Modifier.fillMaxWidth(), shape = styledCorner(12.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(TimelineSlotText, style = MaterialTheme.typography.titleSmall)
-            FactChips(facts)
-        }
-    }
-}
-
 /** "1.2 of 14.4 MB". */
 internal fun megabytesOf(bytes: Long, total: Long): String =
     String.format(Locale.US, "%.1f of %.1f MB", bytes / 1e6, total / 1e6)
@@ -193,15 +179,6 @@ internal fun speedAndTimeLeft(bytes: Long, total: Long, bytesPerSecond: Long): S
     val left = if (seconds < 60) "about $seconds s left" else "about ${ceil(seconds / 60.0).toLong()} min left"
     return String.format(Locale.US, "%.1f MB/s · %s", bytesPerSecond / 1e6, left)
 }
-
-/** "10.2 s recorded", "2 min 5 s recorded". */
-internal fun recordedFor(durationNs: Long): String {
-    val s = durationNs / 1e9
-    return if (s < 60) String.format(Locale.US, "%.1f s recorded", s) else "${(s / 60).toLong()} min ${(s % 60).toLong()} s recorded"
-}
-
-/** "1 thread", "1,906 threads". */
-internal fun counted(n: Int, one: String, many: String): String = String.format(Locale.US, "%,d %s", n, if (n == 1) one else many)
 
 /** The title and body for a failed download (not Unsupported), shared by the Trace card and Settings › Tools. */
 internal fun downloadFailureText(reason: ToolFailure, bytes: Long): Pair<String, String> = when (reason) {
