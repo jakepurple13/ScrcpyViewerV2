@@ -56,13 +56,14 @@ fun sqlCountText(rows: Int, ms: Long): String =
  * The processor can't interrupt a statement, so a cancelled one keeps it busy until it ends, and every other tab and
  * window waits behind it. With [reloader], a cancel probes the processor (`SELECT 1`, [probeTimeout]); without an
  * answer, the trace is read again: [reloader] is asked at the cancel for the restart of the session that ran the query,
- * which runs when the probe times out, and [note] says so. A run while the probe waits goes after it, so it never
+ * which runs when the probe times out, and [note] says so. It answers null when no session is ready then (the trace is
+ * still loading): nothing is probed or restarted. A run while the probe waits goes after it, so it never
  * queues behind the cancelled statement on a session about to be restarted.
  */
 class SqlState(
     private val query: suspend (String) -> QueryRows,
     private val scope: CoroutineScope,
-    private val reloader: (() -> () -> Unit)? = null,
+    private val reloader: (() -> (() -> Unit)?)? = null,
     private val probeTimeout: Duration = StuckProbeTimeout,
 ) {
     private val _text = MutableStateFlow("")
@@ -150,6 +151,15 @@ class SqlState(
         }
     }
 
+    /**
+     * Stops the running query without probing: the view is going away (another trace, or none), so nothing waits on
+     * it any more. A probe already running after an earlier cancel goes on, so a stuck trace is still read again.
+     */
+    fun release() {
+        job?.cancel()
+        job = null
+    }
+
     /** Cancels the running query; true when one was running. */
     private fun stop(): Boolean {
         val running = job?.isActive == true
@@ -191,7 +201,8 @@ fun checkReadOnlySql(text: String): SqlCheck {
     val head = if (end < 0) tokens else tokens.subList(0, end)
     if (head.isEmpty()) return if (tokens.isEmpty()) SqlCheck.Empty else SqlCheck.Refused(ReadOnlyQueriesText)
     if (end >= 0 && tokens.subList(end, tokens.size).any { !it.semicolon }) return SqlCheck.Refused(OneStatementText)
-    val words = head.map { it.word }
+    // Keywords are bare words: a quoted "delete" is a column. Function names may be quoted ("create_function"(…)).
+    val words = head.map { if (it.quoted) "" else it.word }
     val first = words[0]
     val include = first == "INCLUDE" && words.getOrNull(1) == "PERFETTO" && words.getOrNull(2) == "MODULE"
     val perfetto = (first == "CREATE" || first == "DROP") && words.getOrNull(1) == "PERFETTO"
@@ -206,10 +217,11 @@ fun checkReadOnlySql(text: String): SqlCheck {
 }
 
 /**
- * A token outside comments: a [word] (upper-cased; "" for anything else: a string, a quoted name, a number's dot, an
- * operator), or a [semicolon], starting at [at] in the text.
+ * A token outside comments: a [word] (upper-cased; "" for anything else: a string, a number's dot, an operator), or a
+ * [semicolon], starting at [at] in the text. A quoted name (`"…"`, `` `…` ``, `[…]`) has its unquoted content as its
+ * word and is [quoted]: it can name a function, but it is never a keyword.
  */
-private class SqlToken(val word: String, val semicolon: Boolean, val at: Int)
+private class SqlToken(val word: String, val semicolon: Boolean, val at: Int, val quoted: Boolean = false)
 
 /** [text]'s tokens, skipping blanks and `--` and `/* */` comments; strings and quoted names are one token each. */
 private fun sqlTokens(text: String): List<SqlToken> {
@@ -233,7 +245,9 @@ private fun sqlTokens(text: String): List<SqlToken> {
                         j++
                     }
                 }
-                out += SqlToken("", false, i)
+                // A string ('…') is no name; a quoted name's word is its content, a doubled quote standing for one.
+                val name = if (c == '\'') "" else text.substring(i + 1, j.coerceAtMost(n)).let { if (close == ']') it else it.replace("$close$close", "$close") }
+                out += SqlToken(name.uppercase(Locale.ROOT), false, i, quoted = c != '\'')
                 i = (j + 1).coerceAtMost(n)
             }
             c == ';' -> {

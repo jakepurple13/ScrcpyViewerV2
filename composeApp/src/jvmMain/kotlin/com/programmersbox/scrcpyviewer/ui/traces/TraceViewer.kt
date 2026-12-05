@@ -36,15 +36,16 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -222,9 +223,15 @@ internal fun TraceViewer(
                 ((load as? TraceLoad.Ready)?.trace?.queries ?: throw QueryException("The trace isn't loaded")).query(q)
             },
             scope,
-            reloader = if (onReload == null) null else { { val stuck = current(); { if (stuck != null) reloadNow?.invoke(stuck) } } },
+            // No probe without a host reload or a ready session to restart: a cancel while the trace loads says nothing.
+            reloader = {
+                val stuck = current()
+                if (stuck == null || reloadNow == null) null else { { reloadNow?.invoke(stuck) } }
+            },
         )
     }
+    // A run on a trace this view no longer shows would wait on its handle for good: stop it (no probe, no reload).
+    DisposableEffect(sql) { onDispose { sql.release() } }
     BoxWithConstraints(modifier.fillMaxSize()) {
         val width = maxWidth
         Column(Modifier.fillMaxSize()) {

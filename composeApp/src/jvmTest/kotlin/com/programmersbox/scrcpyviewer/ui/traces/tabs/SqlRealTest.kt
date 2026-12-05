@@ -61,7 +61,11 @@ class SqlRealTest {
     @Test
     fun sessionChangesAreRefusedAndWouldChangeTheSession() = withSession { session ->
         val changes = listOf(
+            "SELECT import('android.frames.timeline')" to "SELECT COUNT(*) FROM android_frames",
             "SELECT create_function('vwr_f()', 'INT', 'SELECT 1')" to "SELECT vwr_f()",
+            "SELECT \"create_function\"('vwr_q()', 'INT', 'SELECT 7')" to "SELECT vwr_q()",
+            "SELECT [create_view_function]('vwr_w()', 'x INT', 'SELECT 3 AS x')" to "SELECT * FROM vwr_w()",
+            "SELECT run_metric('android/android_startup.sql')" to "SELECT COUNT(*) FROM android_startup_output",
             "SELECT create_view_function('vwr_v()', 'x INT', 'SELECT 1 AS x')" to "SELECT * FROM vwr_v()",
             "CREATE PERFETTO FUNCTION vwr_g() RETURNS INT AS SELECT 2" to "SELECT vwr_g()",
         )

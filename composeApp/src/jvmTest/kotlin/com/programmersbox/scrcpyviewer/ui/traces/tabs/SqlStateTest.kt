@@ -173,6 +173,11 @@ class SqlStateTest {
             "SELECT create_view_function ('v()', 'x INT', 'SELECT 1 AS x')",
             "SELECT import('android.frames.timeline')",
             "WITH a AS (SELECT 1) SELECT run_metric /* hi */ ('x') FROM a",
+            // Quoted names call the function too.
+            "SELECT \"create_function\"('vwr_f()','INT','SELECT 7')",
+            "SELECT [create_function]('vwr_f()','INT','SELECT 7')",
+            "SELECT `run_metric`('android/android_startup.sql')",
+            "SELECT \"Import\" ('android.frames.timeline')",
         )) {
             s.setText(sql)
             s.run()
@@ -237,6 +242,41 @@ class SqlStateTest {
         assertEquals(StuckReloadedText, s.note.value)
     }
 
+    /**
+     * A cancel while the trace isn't ready (the reloader has no session to restart) probes nothing, so no "reloaded"
+     * note appears after the probe's time.
+     */
+    @Test
+    fun cancelWhileNotReadySaysNothing() = runTest {
+        var asks = 0
+        val sent = mutableListOf<String>()
+        val s = SqlState({ sent += it; awaitCancellation() }, backgroundScope, reloader = { asks++; null })
+        s.setText("SELECT 1")
+        s.run()
+        runCurrent()
+        s.cancel()
+        advanceTimeBy(StuckProbeTimeout + 1.seconds)
+        runCurrent()
+        assertEquals(1, asks)
+        assertNull(s.note.value)
+        assertEquals(listOf("SELECT 1"), sent, "no probe sent")
+    }
+
+    /** Released (the view moved to another trace): the running query stops, and no probe follows. */
+    @Test
+    fun releaseStopsWithoutProbing() = runTest {
+        var asks = 0
+        val s = SqlState({ awaitCancellation() }, backgroundScope, reloader = { asks++; { } })
+        s.setText("SELECT 1")
+        s.run()
+        runCurrent()
+        s.release()
+        advanceTimeBy(StuckProbeTimeout + 1.seconds)
+        runCurrent()
+        assertEquals(0, asks)
+        assertNull(s.note.value)
+    }
+
     @Test
     fun refusesSecondStatement() = runTest {
         val s = SqlState(answer, backgroundScope)
@@ -265,6 +305,9 @@ class SqlStateTest {
             "include perfetto module android.frames.timeline" to "include perfetto module android.frames.timeline",
             // The session functions' names, not called: a string, a column.
             "SELECT 'run_metric(' AS s, import FROM t" to "SELECT 'run_metric(' AS s, import FROM t",
+            // Quoted columns, even ones named like a function or a keyword.
+            "SELECT \"import\" FROM t" to "SELECT \"import\" FROM t",
+            "SELECT [delete], `run_metric`, \"a\"\"b\" FROM t" to "SELECT [delete], `run_metric`, \"a\"\"b\" FROM t",
         )
         for ((sql, sent) in ok) {
             asked.clear()
