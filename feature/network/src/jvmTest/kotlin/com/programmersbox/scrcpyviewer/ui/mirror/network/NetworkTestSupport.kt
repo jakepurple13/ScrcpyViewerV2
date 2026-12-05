@@ -32,13 +32,13 @@ import kotlinx.coroutines.test.TestCoroutineScheduler
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.coroutines.EmptyCoroutineContext
 
-internal val NOTES = DeviceApp("com.example.notes", "Notes", false, "2.4.0", 24, debuggable = true)
-internal val CHROME = DeviceApp("com.android.chrome", "Chrome", true, "131", 677)
-internal val MAPS = DeviceApp("com.example.maps", "Maps", false, "1.0", 1)
+val NOTES = DeviceApp("com.example.notes", "Notes", false, "2.4.0", 24, debuggable = true)
+val CHROME = DeviceApp("com.android.chrome", "Chrome", true, "131", 677)
+val MAPS = DeviceApp("com.example.maps", "Maps", false, "1.0", 1)
 internal const val NOTES_UID = 10_001
 
 /** A [NetworkController] over the fakes, on a test scheduler that [advance] runs (it never runs on its own). */
-internal class NetRig(
+class NetRig(
     status: CompanionStatus = CompanionStatus.Current,
     vpn: String? = null,
     root: RootState = RootState.None,
@@ -177,7 +177,7 @@ internal fun pickerRig(): NetRig = NetRig(apps = listOf(NOTES, CHROME, MAPS)).al
 }
 
 /** The Network tab of [rig]'s controller in a window [width] wide (the panel takes all of it). */
-internal fun netScene(rig: NetRig, width: Int, height: Int = 700, motion: Boolean = false, content: (@Composable () -> Unit)? = null): SceneDriver =
+fun netScene(rig: NetRig, width: Int, height: Int = 700, motion: Boolean = false, content: (@Composable () -> Unit)? = null): SceneDriver =
     helpScene(width, height) {
         val info = object : WindowInfo {
             override val isWindowFocused = true

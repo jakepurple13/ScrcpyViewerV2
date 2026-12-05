@@ -711,7 +711,7 @@ class NetworkController(
     private var snapshotCache: List<StoredExchange>? = null
 
     /** How many times [snapshot] copied the store; for tests. */
-    internal var snapshotCopies = 0
+    var snapshotCopies = 0
         private set
 
     /** The stored exchanges (or their packages) changed: the next [snapshot] copies them again. */

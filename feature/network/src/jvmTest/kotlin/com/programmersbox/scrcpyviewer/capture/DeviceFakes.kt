@@ -7,13 +7,13 @@ import com.programmersbox.scrcpyviewer.adb.ShellRunner
 import java.util.concurrent.CopyOnWriteArrayList
 
 /** Every command the fakes saw, in order: `shell: <cmd>` for the runner, `adb <args>` for the adb binary. */
-internal class CommandLog {
+class CommandLog {
     val lines = CopyOnWriteArrayList<String>()
     override fun toString() = lines.joinToString("\n")
 }
 
 /** A runner that records each command and answers with [answer] (exit 0 and empty output when it returns null). */
-internal class FakeShell(
+class FakeShell(
     private val log: CommandLog = CommandLog(),
     private val answer: (String) -> ShellResult? = { null },
 ) : ShellRunner(FakeAdb(log), "serial") {
@@ -26,7 +26,7 @@ internal class FakeShell(
 }
 
 /** An adb client that never runs adb: it records each `exec` and answers with [answer] (exit 0 when null). */
-internal class FakeAdb(
+class FakeAdb(
     private val log: CommandLog = CommandLog(),
     private val answer: (List<String>) -> ProcessResult? = { null },
 ) : AdbClient(adbPath = { error("no adb") }) {

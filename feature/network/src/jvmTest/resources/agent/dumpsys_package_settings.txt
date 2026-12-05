@@ -1,0 +1,91 @@
+Activity Resolver Table:
+  Full MIME Types:
+      vnd.android.cursor.item/telephony-carrier:
+
+Packages:
+  Package [com.android.settings] (186c695):
+    userId=1000
+    sharedUser=SharedUserSetting{406f0ff android.uid.system/1000}
+    pkg=Package{b214fb0 com.android.settings}
+    codePath=/system/system_ext/priv-app/MtkSettings
+    resourcePath=/system/system_ext/priv-app/MtkSettings
+    legacyNativeLibraryDir=/system/system_ext/priv-app/MtkSettings/lib
+    extractNativeLibs=true
+    primaryCpuAbi=arm64-v8a
+    secondaryCpuAbi=null
+    cpuAbiOverride=null
+    versionCode=31 minSdk=31 targetSdk=31
+    minExtensionVersions=[]
+    versionName=12
+    usesNonSdkApi=true
+    splits=[base]
+    apkSigningVersion=3
+    applicationInfo=PackageImpl{b214fb0 com.android.settings}
+    flags=[ SYSTEM HAS_CODE ALLOW_CLEAR_USER_DATA ALLOW_BACKUP KILL_AFTER_RESTORE LARGE_HEAP ]
+    privateFlags=[ PRIVATE_FLAG_ACTIVITIES_RESIZE_MODE_RESIZEABLE_VIA_SDK_VERSION ALLOW_AUDIO_PLAYBACK_CAPTURE DEFAULT_TO_DEVICE_PROTECTED_STORAGE DIRECT_BOOT_AWARE PRIVILEGED SYSTEM_EXT PRIVATE_FLAG_ALLOW_NATIVE_HEAP_POINTER_TAGGING ]
+    forceQueryable=false
+    queriesPackages=[]
+    queriesIntents=[Intent { act=android.media.browse.MediaBrowserService }, Intent { act=android.media.browse.MediaBrowserService }, Intent { act=com.android.setupwizard.action.PARTNER_CUSTOMIZATION }, Intent { act=com.android.setupwizard.action.PARTNER_CUSTOMIZATION }]
+    dataDir=/data/user_de/0/com.android.settings
+    supportsScreens=[small, medium, large, xlarge, resizeable, anyDensity]
+    usesLibraries:
+      org.apache.http.legacy
+    usesLibraryFiles:
+      /system/framework/org.apache.http.legacy.jar
+    timeStamp=2008-12-31 17:00:00
+    firstInstallTime=2008-12-31 17:00:00
+    lastUpdateTime=2008-12-31 17:00:00
+    signatures=PackageSignatures{596be29 version:3, signatures:[c5fdcfb], past signatures:[]}
+    installPermissionsFixed=false
+    pkgFlags=[ SYSTEM HAS_CODE ALLOW_CLEAR_USER_DATA ALLOW_BACKUP KILL_AFTER_RESTORE LARGE_HEAP ]
+    declared permissions:
+      com.mediatek.settings.permission.billing_cycle_settings: prot=signature|privileged, INSTALLED
+      com.mediatek.permission.show.wfcsettings: prot=signature|privileged, INSTALLED
+      com.mediatek.permission.version.wfc: prot=signature|privileged, INSTALLED
+      com.mediatek.permission.inputmethod.VowKeyguardConfirm: prot=signature|privileged, INSTALLED
+    requested permissions:
+      android.permission.REQUEST_NETWORK_SCORES
+      android.permission.WRITE_MEDIA_STORAGE
+      android.permission.MANAGE_EXTERNAL_STORAGE
+      android.permission.WRITE_EXTERNAL_STORAGE
+      android.permission.READ_EXTERNAL_STORAGE
+      android.permission.WRITE_SETTINGS
+      android.permission.WRITE_SECURE_SETTINGS
+      android.permission.DEVICE_POWER
+      android.permission.CHANGE_CONFIGURATION
+      android.permission.MOUNT_UNMOUNT_FILESYSTEMS
+      android.permission.VIBRATE
+      android.permission.BLUETOOTH_ADVERTISE
+      android.permission.BLUETOOTH_CONNECT
+      android.permission.BLUETOOTH_SCAN
+      android.permission.BLUETOOTH_PRIVILEGED
+      android.permission.NFC
+      android.permission.HARDWARE_TEST
+      android.permission.CALL_PHONE
+      android.permission.MODIFY_AUDIO_SETTINGS
+      android.permission.MASTER_CLEAR
+      com.google.android.googleapps.permission.GOOGLE_AUTH
+      android.permission.ACCESS_DOWNLOAD_MANAGER
+      android.permission.READ_CONTACTS
+      android.permission.WRITE_CONTACTS
+      android.permission.ACCESS_NETWORK_STATE
+      android.permission.LOCAL_MAC_ADDRESS
+      android.permission.ACCESS_WIFI_STATE
+      com.android.certinstaller.INSTALL_AS_USER
+      android.permission.CHANGE_WIFI_STATE
+      android.permission.TETHER_PRIVILEGED
+    install permissions:
+      android.permission.REAL_GET_TASKS: granted=true
+      android.permission.BIND_INCALL_SERVICE: granted=true
+      android.permission.WRITE_SETTINGS: granted=true
+      android.permission.CONFIGURE_WIFI_DISPLAY: granted=true
+    User 0: ceDataInode=1491375 installed=true hidden=false suspended=false distractionFlags=0 stopped=false notLaunched=false enabled=0 instant=false virtual=false
+      gids=[1065, 3002]
+      runtime permissions:
+        android.permission.READ_CONTACTS: granted=false, flags=[ USER_SET]
+        android.permission.WRITE_CONTACTS: granted=false, flags=[ ]
+        android.permission.ACCESS_COARSE_LOCATION: granted=true, flags=[ GRANTED_BY_DEFAULT]
+        android.permission.CALL_PHONE: granted=true, flags=[ SYSTEM_FIXED|GRANTED_BY_DEFAULT]
+  system apps queryable: false
+
+SharedUser [android.uid.system] (406f0ff):

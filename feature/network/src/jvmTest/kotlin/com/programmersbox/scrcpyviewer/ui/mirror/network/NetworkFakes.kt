@@ -30,7 +30,7 @@ import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
 
 /** A capture that records what the controller asked; [start] goes straight to Watching, [stop] to Off. */
-internal class FakeCapture(val onExchange: (Exchange) -> Unit) : CaptureControl {
+class FakeCapture(val onExchange: (Exchange) -> Unit) : CaptureControl {
     override val state = MutableStateFlow<SessionState>(SessionState.Off())
     override val rootCaInstalled = MutableStateFlow(false)
     override val refused = MutableStateFlow(0)
@@ -86,7 +86,7 @@ internal class FakeCapture(val onExchange: (Exchange) -> Unit) : CaptureControl 
     }
 }
 
-internal class FakeInstaller(
+class FakeInstaller(
     @Volatile var current: CompanionStatus = CompanionStatus.Current,
     @Volatile var installResult: InstallResult = InstallResult.Ok,
     @Volatile var cleanup: RootCaCleanup = RootCaCleanup.NotNeeded,
@@ -121,7 +121,7 @@ internal class FakeInstaller(
     }
 }
 
-internal open class FakeSetup(
+open class FakeSetup(
     @Volatile var vpn: String? = null,
     @Volatile var uids: Map<Int, String> = mapOf(10_001 to "com.a", 10_002 to "com.b", 10_003 to "com.c"),
 ) : PhoneSetup(FakeShell(), "serial") {
@@ -161,7 +161,7 @@ internal open class FakeSetup(
     }
 }
 
-internal class FakeProbe(private val detected: RootState = RootState.None) : RootProbe(FakeShell()) {
+class FakeProbe(private val detected: RootState = RootState.None) : RootProbe(FakeShell()) {
     @Volatile var asks = 0
 
     override suspend fun detect(): RootState = detected
@@ -172,9 +172,9 @@ internal class FakeProbe(private val detected: RootState = RootState.None) : Roo
     }
 }
 
-internal fun app(pkg: String) = DeviceApp(pkg, pkg.substringAfterLast('.'), false, null, null)
+fun app(pkg: String) = DeviceApp(pkg, pkg.substringAfterLast('.'), false, null, null)
 
-internal fun exchange(
+fun exchange(
     id: Long,
     uid: Int,
     url: String = "https://api.example.com/v1/items",

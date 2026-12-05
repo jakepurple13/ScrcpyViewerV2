@@ -240,7 +240,7 @@ open class PhoneSetup(private val runner: ShellRunner, private val serial: Strin
         private fun appId(uid: Int) = uid % 100_000
 
         /** Owner uids of the connected VPN networks in `dumpsys connectivity` text. */
-        internal fun vpnOwnerUids(dumpsys: String): List<Int> =
+        fun vpnOwnerUids(dumpsys: String): List<Int> =
             dumpsys.split("NetworkAgentInfo{").drop(1)
                 .filter { "ni{VPN CONNECTED" in it }
                 .mapNotNull { OWNER_UID.find(it)?.groupValues?.get(1)?.toIntOrNull() }

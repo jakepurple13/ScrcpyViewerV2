@@ -681,9 +681,11 @@ class AgentToolsImpl(
             c.removeAgent(tool)
             return Reply.Error(it, "$serial · companion ${st.companion}")
         }
+        val otherVpn = st.otherVpn
+        val session = st.session
         val message = when {
-            st.otherVpn != null -> AgentCaptures.waitingOnOtherVpn(st.otherVpn) + " Call capture_status to see when it's watching."
-            st.session is SessionState.Failed -> "Capture didn't start: ${st.session.message}"
+            otherVpn != null -> AgentCaptures.waitingOnOtherVpn(otherVpn) + " Call capture_status to see when it's watching."
+            session is SessionState.Failed -> "Capture didn't start: ${session.message}"
             st.starting || st.session is SessionState.Starting -> "Capture is starting. Call capture_status to see when it's watching."
             mode == CaptureMode.Picked && st.mode == CaptureMode.All -> pickedMessage(st, tool)
             all -> "Watching every app on $serial."

@@ -80,7 +80,7 @@ internal const val SHOWN_CHARS = 256 * 1024
  * Plain (not gzip or deflate encoded) bodies up to this size are worked out in composition (well under a millisecond);
  * bigger or encoded ones off the UI thread: a 15 KB gzip body can decode to 150 KB or more.
  */
-internal const val SYNC_BODY_BYTES = 16 * 1024
+const val SYNC_BODY_BYTES = 16 * 1024
 
 /** Characters per [RenderedBody.chunks] piece (cut at a line break when there is one). */
 private const val CHUNK_CHARS = 4 * 1024
@@ -89,7 +89,7 @@ private const val CHUNK_CHARS = 4 * 1024
  * Where bodies are worked out off the UI thread, and a hook tests use to see which thread worked out each body (with
  * its decoded size), on either path. Only tests change them.
  */
-internal object BodyWork {
+object BodyWork {
     @Volatile var context: CoroutineContext = Dispatchers.Default
 
     @Volatile var observer: ((decodedSize: Int, thread: Thread) -> Unit)? = null

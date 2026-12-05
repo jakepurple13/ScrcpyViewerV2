@@ -40,7 +40,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 /** [text] as JSON, or null when it isn't (or is a bare value: only objects and arrays get a tree). */
-internal fun parseJsonOrNull(text: String): JsonElement? = try {
+fun parseJsonOrNull(text: String): JsonElement? = try {
     Json.parseToJsonElement(text.trim()).takeIf { it is JsonObject || it is JsonArray }
 } catch (_: Exception) {
     null
@@ -49,7 +49,7 @@ internal fun parseJsonOrNull(text: String): JsonElement? = try {
 private val pretty = Json { prettyPrint = true }
 
 /** [element] indented two spaces a level, as the Payload and Response views show it. */
-internal fun prettyJson(element: JsonElement): String = pretty.encodeToString(JsonElement.serializer(), element)
+fun prettyJson(element: JsonElement): String = pretty.encodeToString(JsonElement.serializer(), element)
 
 /** One line of a [JsonTree]: [path] identifies it for collapsing; a container's [summary] is "{3}" or "Array(2)". */
 internal data class JsonLine(val path: String, val depth: Int, val key: String?, val value: JsonElement, val container: Boolean)

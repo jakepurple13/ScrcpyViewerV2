@@ -84,6 +84,7 @@ kotlin {
             implementation(project(":feature:traces"))
             implementation(project(":feature:bugreport"))
             implementation(project(":feature:shots"))
+            implementation(project(":feature:network"))
             implementation(libs.nucleus.updater)
             implementation(libs.nucleus.application)
             implementation(libs.nucleus.share)
@@ -108,6 +109,7 @@ kotlin {
             implementation(project(":feature:traces", "testOutput"))
             implementation(project(":feature:bugreport", "testOutput"))
             implementation(project(":feature:shots", "testOutput"))
+            implementation(project(":feature:network", "testOutput"))
             implementation(libs.mcp.kotlin.sdk.client)
         }
     }
