@@ -11,10 +11,11 @@ object AndroidIroh {
     @Volatile private var installed = false
 
     /**
-     * ABIs the APK carries iroh for: every one the iroh-android AAR has (the editions' build.gradle.kts packaging).
-     * 32-bit ARM matters: many watches run a 32-bit userspace on a 64-bit CPU. Only old ARM (armeabi) and MIPS lack it.
+     * ABIs the APK carries iroh for (the editions' build.gradle.kts packaging). 32-bit ARM matters: many watches run a
+     * 32-bit userspace on a 64-bit CPU. 32-bit x86 is left out (only old emulator images use it; about 14 MB per APK),
+     * as are old ARM (armeabi) and MIPS, which the iroh-android AAR doesn't have.
      */
-    val ABIS = setOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+    val ABIS = setOf("arm64-v8a", "armeabi-v7a", "x86_64")
 
     /** Android installs the libraries of the device's first supported ABI that the APK has. */
     val available: Boolean get() = availableOn(Build.SUPPORTED_ABIS)

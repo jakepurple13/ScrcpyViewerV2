@@ -40,4 +40,4 @@ fun codeLinker(context: Context): CodeLinker? {
 }
 
 /** The message for a device that can't use remote access, as the setup socket words it. */
-const val REMOTE_UNAVAILABLE = "Remote access isn't available on this device: older ARM (armeabi) and MIPS processors aren't supported."
+const val REMOTE_UNAVAILABLE = "Remote access isn't available on this device: older ARM (armeabi), 32-bit x86 and MIPS processors aren't supported."
