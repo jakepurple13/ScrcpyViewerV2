@@ -383,7 +383,7 @@ class ScreenshotThumbnailState(
  * took it. [ticket] is [ScreenshotThumbnailState.begin]'s, taken when the frame was copied: a save that finishes after
  * a later screenshot's is kept on disk but not shown.
  */
-internal suspend fun finishScreenshot(
+suspend fun finishScreenshot(
     bitmap: ImageBitmap,
     mode: AfterScreenshot,
     thumbnail: ScreenshotThumbnailState,
@@ -436,7 +436,7 @@ internal suspend fun finishScreenshot(
  * recording gone by the time it is probed says "The recording is no longer at …"; one that can't be probed (no video,
  * FFmpeg missing) says "Recording saved to …" as before. [ticket] orders it with screenshots: a later one wins.
  */
-internal suspend fun finishRecording(
+suspend fun finishRecording(
     result: RecordResult,
     thumbnail: ScreenshotThumbnailState,
     probe: suspend (Path) -> RecordingProbe,

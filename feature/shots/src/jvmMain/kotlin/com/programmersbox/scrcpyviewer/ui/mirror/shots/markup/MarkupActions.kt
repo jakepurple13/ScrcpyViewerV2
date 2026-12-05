@@ -18,7 +18,7 @@ import kotlin.coroutines.CoroutineContext
  * encoded to a temp PNG and handed to [copyPng] on [io] (it blocks up to 5 s). The render is closed once [io] is done
  * with it, and the temp file deleted.
  */
-internal suspend fun copyMarked(
+suspend fun copyMarked(
     shot: Shot,
     marks: List<Mark>,
     copyPng: (Path) -> Result<Unit>,
@@ -75,7 +75,7 @@ internal suspend fun renderMarkedForShare(
  * true. On failure [failed] (default [notify]) says "Could not save: <reason>" and the result is false. A cancelled
  * save (the window closed) closes the render; the file is either fully written or not there (see [saveEdited]).
  */
-internal suspend fun saveMarkedShot(
+suspend fun saveMarkedShot(
     shot: Shot,
     marks: List<Mark>,
     thumbnail: ScreenshotThumbnailState,

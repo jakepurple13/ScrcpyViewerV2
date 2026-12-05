@@ -61,7 +61,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** An export that waits for the test to finish it ([gate]); it records its runs and whether it was cancelled. */
-internal class FakeExport {
+class FakeExport {
     val runs = mutableListOf<GifOptions>()
     var gate = CompletableDeferred<Result<Path>>()
     var progress: ((GifExporter.Phase, Float) -> Unit)? = null
@@ -79,7 +79,7 @@ internal class FakeExport {
 }
 
 /** The frames asked for: (start, end, count, width) per call. */
-internal class FakeFrames(private val pngs: (count: Int) -> List<ByteArray> = { emptyList() }) : GifFrameSource {
+class FakeFrames(private val pngs: (count: Int) -> List<ByteArray> = { emptyList() }) : GifFrameSource {
     val calls = mutableListOf<List<Number>>()
     override suspend fun frames(file: Path, startMs: Long, endMs: Long, count: Int, width: Int): List<ByteArray> {
         calls += listOf(startMs, endMs, count, width)
