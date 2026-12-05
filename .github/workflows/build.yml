@@ -38,7 +38,11 @@ jobs:
           distribution: temurin
           java-version: "21"
 
+      # Restores and saves Gradle's build cache (org.gradle.caching): a module whose inputs didn't change takes its
+      # compiled classes and test results from the cache instead of running again. Only main writes the cache.
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
       # :composeApp:jvmTest builds the :companion APK first (copyCompanionApk), so the tests need the Android SDK and NDK.
       - uses: ./.github/actions/setup-android-sdk
@@ -51,27 +55,37 @@ jobs:
 
       # Linux: run under a virtual display so any test that touches AWT/Skia has one.
       # The Kotlin compiler runs inside Gradle (no separate 4 GB daemon) and the test JVM is capped (CI=true, see
-      # build.gradle.kts): the runner died mid-tests, out of memory, after the real FFmpeg tests were added.
+      # build-logic/src/main/kotlin/ScrcpyJvmPlugin.kt): the runner died mid-tests, out of memory, after the real FFmpeg
+      # tests were added.
+      # jvmTest runs every module's tests; --continue runs the rest when one module fails, so the log shows them all.
+      # A release tag runs every test fresh, never from the build cache (TAG_FLAGS).
       - name: Test (Linux)
         if: runner.os == 'Linux'
         timeout-minutes: 25
         run: |
           # Diagnostics: memory and the biggest processes every 10 s, so a runner that dies mid-step shows why.
           ( while true; do echo "MEM $(free -m | awk 'NR==2{print "used="$3"M avail="$7"M"}') $(ps -eo rss=,comm= --sort=-rss | head -3 | awk '{printf "%s=%dM ", $2, $1/1024}')"; sleep 10; done ) &
-          xvfb-run --auto-servernum ./gradlew :composeApp:downloadBundledTools :composeApp:jvmTest --stacktrace -Pkotlin.compiler.execution.strategy=in-process
+          TAG_FLAGS=()
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then TAG_FLAGS+=(--no-build-cache); fi
+          xvfb-run --auto-servernum ./gradlew :composeApp:downloadBundledTools jvmTest --continue --stacktrace -Pkotlin.compiler.execution.strategy=in-process "${TAG_FLAGS[@]}"
 
       - name: Test
         if: runner.os != 'Linux'
         timeout-minutes: 25
         shell: bash
-        run: ./gradlew :composeApp:downloadBundledTools :composeApp:jvmTest --stacktrace
+        run: |
+          TAG_FLAGS=()
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then TAG_FLAGS+=(--no-build-cache); fi
+          ./gradlew :composeApp:downloadBundledTools jvmTest --continue --stacktrace "${TAG_FLAGS[@]}"
 
       - name: Upload test reports on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: test-reports-${{ matrix.os }}
-          path: composeApp/build/reports/tests/
+          path: |
+            **/build/reports/tests/**
+            **/build/test-results/**
           if-no-files-found: ignore
 
   # The Nucleus plugin packages through electron-builder: macOS DMG + ZIP (the ZIP is what the updater installs),
