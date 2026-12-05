@@ -50,12 +50,13 @@ fun isHttpsRelayUrl(url: String): Boolean {
  * [portalUrls]) and either echo counts. Redirects are never followed.
  */
 class RelayCheck(
-    private val client: HttpClient = HttpClient.newBuilder()
-        .connectTimeout(DEFAULT_TIMEOUT.toJavaDuration())
-        .followRedirects(HttpClient.Redirect.NEVER)
-        .build(),
+    // One shared client, built on the first check: every SettingsViewModel makes a RelayCheck, and each JDK
+    // HttpClient keeps a selector thread alive until it's collected.
+    private val clientOverride: HttpClient? = null,
     private val timeout: Duration = DEFAULT_TIMEOUT,
 ) {
+    private val client: HttpClient get() = clientOverride ?: sharedClient
+
     /** Refuses anything but `https://`, then probes the relay. */
     suspend fun check(url: String): RelayCheckResult =
         if (!isHttpsRelayUrl(url)) RelayCheckResult.NotHttps else probe(url)
@@ -138,6 +139,13 @@ class RelayCheck(
         val CHALLENGE_HEADERS = listOf("X-Iroh-Challenge", "X-Tailscale-Challenge")
         val RESPONSE_HEADERS = listOf("X-Iroh-Response", "X-Tailscale-Response")
         val DEFAULT_TIMEOUT = 5.seconds
+
+        private val sharedClient: HttpClient by lazy {
+            HttpClient.newBuilder()
+                .connectTimeout(DEFAULT_TIMEOUT.toJavaDuration())
+                .followRedirects(HttpClient.Redirect.NEVER)
+                .build()
+        }
 
         /**
          * Where [url]'s relay serves [PORTAL_PATH]. For `https://`: plain `http://<host>/generate_204` first (what a
