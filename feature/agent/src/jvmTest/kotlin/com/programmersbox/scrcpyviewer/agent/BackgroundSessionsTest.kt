@@ -267,6 +267,12 @@ class BackgroundSessionsTest {
     }
 
     @Test
+    @com.programmersbox.scrcpyviewer.Flaky(
+        reason = "On the Windows runner one of its 5 s 'eventually' waits after Show window timed out " +
+            "(TimeoutCancellationException; the log names no line), then passed on a rerun. Likely the same race " +
+            "as showCloseShowAgainKeepsWorking. CI run 47555848902 (PR #158).",
+        retries = 1,
+    )
     fun showWindowCarriesTheRecordingAndLastActionsToTheWindow() = runBlocking<Unit> {
         val session = openInBackground()
         grant("claude-code")

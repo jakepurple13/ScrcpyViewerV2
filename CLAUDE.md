@@ -43,7 +43,9 @@ which it shares with `:feature:network` and `:feature:agent`, sit outside the de
   class-level `@Provided` isn't seen across modules.
 - `internal` stops at the module. Make a declaration public only when another module uses it.
 - A test fake that a higher module's tests reuse stays in its feature's tests, made public; the higher module adds
-  `implementation(project(":feature:x", "testOutput"))` to its `jvmTest` dependencies. Only fakes that use nothing
+  `implementation(project(":feature:x", "testOutput"))` to its `jvmTest` dependencies; that jar brings `:feature:x`
+  and its own `jvmTest` dependencies along, so don't repeat them. Test resources live in the module whose tests
+  own them, and travel in the same jar. Only fakes that use nothing
   but the core modules go in `:core:testing`. Tests that start the app's Koin graph (`startAppKoin`) live in
   `composeApp`.
 

@@ -27,7 +27,6 @@ kotlin {
         }
         jvmTest.dependencies {
             implementation(project(":feature:traces", "testOutput"))
-            implementation(libs.sqlite.jdbc)
         }
     }
 }

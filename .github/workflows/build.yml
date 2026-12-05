@@ -40,10 +40,9 @@ jobs:
           java-version: "21"
 
       # Restores and saves Gradle's build cache (org.gradle.caching): a module whose inputs didn't change takes its
-      # compiled classes and test results from the cache instead of running again. Only main writes the cache.
+      # compiled classes and test results from the cache instead of running again. Only main (the default branch)
+      # writes the cache: setup-gradle's default is read-only on every other ref.
       - uses: gradle/actions/setup-gradle@v4
-        with:
-          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
       # :composeApp:jvmTest builds the :companion APK first (copyCompanionApk), so the tests need the Android SDK and NDK.
       - uses: ./.github/actions/setup-android-sdk
@@ -177,7 +176,7 @@ jobs:
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           for dir in artifacts/release-assets-*/; do
             if ! find "$dir" -type f -name "*-${VERSION}-*" | grep -q .; then
-              echo "::error::No ${VERSION} installer in $dir. Does appVersion in composeApp/build.gradle.kts match the tag?"
+              echo "::error::No ${VERSION} installer in $dir. Does appVersion in gradle.properties match the tag?"
               find "$dir" -type f
               exit 1
             fi

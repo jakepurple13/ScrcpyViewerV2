@@ -34,6 +34,7 @@ kotlin {
             implementation(project(":feature:bugreport", "testOutput"))
             implementation(project(":feature:network", "testOutput"))
             implementation(project(":feature:devices", "testOutput"))
+            // SheetTabSwitchPerfTest opens a SQLite database.
             implementation(libs.sqlite.jdbc)
         }
     }
