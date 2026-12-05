@@ -94,6 +94,10 @@ class CodeLinker(
                 // The scope ended without stop() (the screen went away): a code or prompt left up would be dead.
                 ended(coroutineContext[Job])
                 throw e
+            } catch (e: Throwable) {
+                // The screens' scope has no handler, so anything escaping would crash the app: a native library that
+                // won't load, a full disk, Argon2's 64 MiB on a small heap. The card shows the failure instead.
+                failed(coroutineContext[Job], e)
             }
         }
         job = started
@@ -106,6 +110,13 @@ class CodeLinker(
         job = null
         pending = null
         _state.value = CodeLinkState.Idle
+    }
+
+    @Synchronized
+    private fun failed(which: Job?, e: Throwable) {
+        if (job !== which) return
+        pending = null
+        _state.value = CodeLinkState.Unavailable("Couldn't start linking: ${e.message ?: e::class.simpleName}. Try again.")
     }
 
     /** The owner's answer to the Allow prompt; ignored unless [CodeLinkState.Asking]. */

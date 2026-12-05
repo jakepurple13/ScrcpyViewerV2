@@ -211,6 +211,50 @@ class CodeLinkerTest {
         assertEquals("Couldn't start linking: no network. Check the connection, then try again.", u.message)
     }
 
+    /** A scope like the screens' rememberCoroutineScope: what escapes it would crash the app, so it is recorded. */
+    private val crashes = java.util.Collections.synchronizedList(mutableListOf<Throwable>())
+    private val screenScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Default + kotlinx.coroutines.CoroutineExceptionHandler { _, e -> crashes += e },
+    )
+
+    @Test
+    fun nativeLoadFailureIsUnavailableNotACrash(): Unit = runBlocking {
+        val l = CodeLinker(
+            { throw UnsatisfiedLinkError("libiroh_ffi.so not found") }, { RelayConfig.Public }, { deviceHello },
+            onLinked = {}, codes = { PairingCode.parse("482913")!! }, clock = { 1_000L }, adbReady = { true },
+            lifetime = 10.seconds,
+        )
+        l.start(screenScope)
+        val u = assertIs<CodeLinkState.Unavailable>(l.awaitState { it is CodeLinkState.Unavailable })
+        assertEquals("Couldn't start linking: libiroh_ffi.so not found. Try again.", u.message)
+        assertEquals(emptyList(), crashes.toList())
+        screenScope.cancel()
+    }
+
+    @Test
+    fun aFailureAfterTheCodeShowsIsUnavailableNotACrash(): Unit = runBlocking {
+        val l = linker(onLinked = { throw IllegalStateException("disk full") }) { _, _ ->
+            OfferResult.Linked(studio, studioId)
+        }
+        l.start(screenScope)
+        val u = assertIs<CodeLinkState.Unavailable>(l.awaitState { it is CodeLinkState.Unavailable })
+        assertEquals("Couldn't start linking: disk full. Try again.", u.message)
+        assertEquals(emptyList(), crashes.toList())
+        screenScope.cancel()
+    }
+
+    @Test
+    fun outOfMemoryInTheKdfIsUnavailableNotACrash(): Unit = runBlocking {
+        val l = linker { _, _ -> throw OutOfMemoryError("Argon2") }
+        l.start(screenScope)
+        assertIs<CodeLinkState.Unavailable>(l.awaitState { it is CodeLinkState.Unavailable })
+        assertEquals(emptyList(), crashes.toList())
+        // Link a computer works again after a failure.
+        l.start(screenScope)
+        l.awaitState { it is CodeLinkState.Unavailable }
+        screenScope.cancel()
+    }
+
     @Test
     fun lostLinkAfterTheCodeShowsGivesNewCode(): Unit = runBlocking {
         val l = linker { _, _ -> if (next == 1) throw IOException("connection reset") else awaitCancellation() }
