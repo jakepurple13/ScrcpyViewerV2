@@ -118,6 +118,7 @@ import io.ktor.client.plugins.HttpTimeout
 import com.programmersbox.scrcpyviewer.adb.ShellRunner
 import com.programmersbox.scrcpyviewer.database.DeviceDatabases
 import com.programmersbox.scrcpyviewer.database.RootProbe
+import com.programmersbox.scrcpyviewer.ui.actions.ActionsModule
 import java.nio.file.Path
 import java.nio.file.Paths
 
@@ -130,8 +131,13 @@ fun interface AdbClientFactory {
     fun create(adbPath: () -> Path): AdbClient
 }
 
-/** Discovery root: the modules below, plus the `@KoinViewModel`s and `@Singleton`s under `ui`. */
-@Module(includes = [StorageModule::class, AdbModule::class, MirrorModule::class, UpdateModule::class, AgentModule::class])
+/** Discovery root: the modules below, each feature module's own, plus the `@KoinViewModel`s and `@Singleton`s still under `ui`. */
+@Module(
+    includes = [
+        StorageModule::class, AdbModule::class, MirrorModule::class, UpdateModule::class, AgentModule::class,
+        ActionsModule::class,
+    ],
+)
 @Configuration
 @ComponentScan("com.programmersbox.scrcpyviewer.ui")
 class AppModule
