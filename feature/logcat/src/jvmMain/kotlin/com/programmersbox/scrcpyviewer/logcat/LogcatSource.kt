@@ -6,7 +6,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import java.time.ZonedDateTime
 
-internal val sinceFormat = Regex("""^\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}$""")
+val sinceFormat = Regex("""^\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}$""")
 
 /**
  * Device shell command for a logcat stream: the last 1000 lines when [since] is null, otherwise

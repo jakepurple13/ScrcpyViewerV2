@@ -45,11 +45,10 @@ fun logcatKeyAction(event: KeyEvent, isMac: Boolean, inField: Boolean): LogcatKe
  * The field reads [selectAllRequests] and owns [requester].
  */
 @Stable
-internal class LogcatFilterFocus {
+class LogcatFilterFocus {
     val requester = FocusRequester()
     /** Written by the field, read by the tab's key handler (not by composition). */
     var focused = false
-        internal set
 
     /** Bumped by [focusAndSelectAll]; the field selects its text and takes focus on each bump. */
     var selectAllRequests by mutableIntStateOf(0)

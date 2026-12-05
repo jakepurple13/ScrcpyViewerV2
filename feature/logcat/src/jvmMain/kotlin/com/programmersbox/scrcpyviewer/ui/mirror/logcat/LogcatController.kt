@@ -147,7 +147,6 @@ class LogcatController(
      * disabled, in the sheet and in the own window. Pause still works.
      */
     var connected by mutableStateOf(true)
-        internal set
 
     /** Play can start or resume the stream now. */
     val canPlay: Boolean get() = source != null && connected
@@ -189,7 +188,7 @@ class LogcatController(
         private set
 
     /** Runs after every [dock]; the sheet sets it to show the Logcat tab again. */
-    internal var onDock: () -> Unit = {}
+    var onDock: () -> Unit = {}
 
     /**
      * Entries whose stack-trace fold the user flipped from the default (crashes unfolded, others folded), by entry
@@ -626,10 +625,10 @@ class LogcatController(
     internal fun isBacklog(entry: LogcatEntry): Boolean = entry.receivedAtMillis < backlogUntil
 
     /** Shows [message] as a toast: in the own window while it is up ([windowToast]), else through `notify`. */
-    internal fun toast(message: String) = (windowToast ?: notify)(message)
+    fun toast(message: String) = (windowToast ?: notify)(message)
 
     /** The own window's snackbar while that window is up; it shows the panel's toasts there. */
-    internal var windowToast: ((String) -> Unit)? = null
+    var windowToast: ((String) -> Unit)? = null
 
     /** Tags (with line counts), packages and processes seen in the list, for autocomplete. */
     override val suggestionContext: SuggestionContext get() = SuggestionContext(

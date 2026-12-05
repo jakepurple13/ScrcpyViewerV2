@@ -78,7 +78,7 @@ import kotlin.math.roundToInt
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 
 /** The log rows' font: monospace 12 sp, tabular digits. */
-internal val LogRowStyle = LogcatMono.copy(fontSize = 12.sp, lineHeight = 18.sp, fontFeatureSettings = "tnum")
+val LogRowStyle = LogcatMono.copy(fontSize = 12.sp, lineHeight = 18.sp, fontFeatureSettings = "tnum")
 
 // Mockup `--crash-bg`.
 private val CrashLight = Color(0xFFFDE8E5)
@@ -99,7 +99,7 @@ private val MIN_TRACE_WIDTH = 480.dp
  * its own first (a saved report's Logcat); by default it goes with [ids].
  */
 @Stable
-internal class LogcatColumns(
+class LogcatColumns(
     val compact: Boolean,
     private val ids: State<Float>,
     private val squeeze: State<Float>,
@@ -187,7 +187,7 @@ private fun Modifier.startBy(start: (Dp) -> Dp): Modifier = layout { measurable,
 
 /** The header over the list: column names for the [columns] shown. */
 @Composable
-internal fun LogcatHeader(columns: LogcatColumns) {
+fun LogcatHeader(columns: LogcatColumns) {
     // Two-line rows have no columns to name: the header folds up as they stack.
     if (!columns.headerShown) return
     val scheme = MaterialTheme.colorScheme
@@ -220,7 +220,7 @@ private fun HeaderCell(label: String, width: () -> Dp, style: TextStyle) =
 
 /** What a row's clicks do; one instance per list so rows skip. */
 @Stable
-internal class LogcatRowActions(
+class LogcatRowActions(
     /** Adds (or with alt, excludes) `key:value`. */
     val filter: (key: String, value: String, exclude: Boolean) -> Unit,
     /** Folds or unfolds the trace of the entry with this key. */
@@ -237,7 +237,7 @@ internal class LogcatRowActions(
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun LogcatLineRow(
+fun LogcatLineRow(
     item: LogcatItem.Line,
     columns: LogcatColumns,
     words: List<String>,
@@ -421,7 +421,7 @@ private fun FilterCell(text: String, color: Color, onClick: (exclude: Boolean) -
 
 /** The level letter (or [letter] in its place) on a rounded square, 18 × 17 dp. Also the trace viewer's Logcat tab's. */
 @Composable
-internal fun LevelBadge(level: LogLevel, letter: Char = level.letter) {
+fun LevelBadge(level: LogLevel, letter: Char = level.letter) {
     val (bg, fg) = LogcatColors.level(level)
     Box(Modifier.padding(top = 1.dp).size(18.dp, 17.dp).background(bg, BadgeShape), contentAlignment = Alignment.Center) {
         Text(letter.toString(), style = LogRowStyle.copy(fontSize = 11.sp, lineHeight = 11.sp), color = fg, fontWeight = FontWeight.SemiBold)

@@ -126,7 +126,7 @@ private class Shown(val items: List<Suggestion>, val start: Int, val keys: Boole
  * [filterFocus] reports the field's focus to the tab's keys and asks it to take focus with its text selected (⌘F).
  */
 @Composable
-internal fun LogcatFilterField(
+fun LogcatFilterField(
     controller: LogcatFilterSource,
     motion: Boolean,
     modifier: Modifier = Modifier,

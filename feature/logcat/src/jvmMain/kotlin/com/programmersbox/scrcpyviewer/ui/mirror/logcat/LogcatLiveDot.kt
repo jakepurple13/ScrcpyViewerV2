@@ -27,7 +27,7 @@ internal const val LIVE_BLINK_LOW = 0.35f
  * stays solid. The blink is held as State and read in the layer, so it redraws the dot without recomposing.
  */
 @Composable
-internal fun LogcatLiveDot(
+fun LogcatLiveDot(
     color: Color,
     size: Dp,
     blinking: Boolean,

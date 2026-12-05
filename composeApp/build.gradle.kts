@@ -83,6 +83,7 @@ kotlin {
             implementation(project(":core:ui"))
             implementation(project(":core:mirror-api"))
             implementation(project(":core:agent-api"))
+            implementation(project(":feature:logcat"))
             implementation(libs.nucleus.updater)
             implementation(libs.nucleus.application)
             implementation(libs.nucleus.share)

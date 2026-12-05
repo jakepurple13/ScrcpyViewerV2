@@ -43,10 +43,10 @@ class LogcatQuery private constructor(
     val isEmpty: Boolean get() = groups.isEmpty()
 
     /** The distinct `age:` limits in millis: the ages at which an entry's match can change as time passes. */
-    internal val ageLimits: List<Long> = groups.flatten().mapNotNull { it.ageMillis }.distinct()
+    val ageLimits: List<Long> = groups.flatten().mapNotNull { it.ageMillis }.distinct()
 
     /** True when a term reads the message or stack trace, so a caller holding lines on disk must load them. */
-    internal val needsText: Boolean = groups.flatten().any { it.key == "text" || it.key == "message" || it.key == "is" }
+    val needsText: Boolean = groups.flatten().any { it.key == "text" || it.key == "message" || it.key == "is" }
 
     /** Positive bare and `message:` words worth highlighting in the message text. */
     val highlightWords: List<String> = groups.flatten()
