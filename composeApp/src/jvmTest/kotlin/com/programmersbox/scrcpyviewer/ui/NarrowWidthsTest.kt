@@ -163,6 +163,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.test.fail
 import kotlin.test.Test
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
@@ -292,6 +293,34 @@ class NarrowWidthsTest {
         val node = assertNotNull(nodes().lastOrNull { SemanticsActions.OnClick in it.config && it.displayed(width) && it.has() }, "no $label to click")
         node.config[SemanticsActions.OnClick].action?.invoke()
         frames(150)
+    }
+
+    /**
+     * Clicks the trace viewer's [label] tab. The tab row scrolls sideways when narrow, so it first scrolls until the
+     * whole tab (its label and 16 dp padding, the click target) is inside [width]. Checking the label alone passes
+     * while the tab's padding still sticks out past the edge, as wider glyphs (DejaVu on Linux CI) bring about.
+     */
+    private fun SceneDriver.clickTraceTab(label: String, width: Int) {
+        fun SemanticsNode.has(): Boolean = label in texts() || children.any { it.has() }
+        repeat(80) {
+            val tab = assertNotNull(
+                nodes().firstOrNull { it.config.getOrNull(SemanticsProperties.Role) == Role.Tab && it.has() },
+                "no $label tab",
+            )
+            if (tab.displayed(width)) {
+                tab.config[SemanticsActions.OnClick].action?.invoke()
+                frames(150)
+                return
+            }
+            scene.sendPointerEvent(
+                PointerEventType.Scroll,
+                Offset(width / 2f, tab.boundsInRoot.center.y),
+                scrollDelta = Offset(5f, 0f),
+                type = androidx.compose.ui.input.pointer.PointerType.Mouse,
+            )
+            frames(5)
+        }
+        fail("the $label tab never came inside $width")
     }
 
     private fun check(scene: SceneDriver, label: String, width: Int, where: String) {
@@ -592,6 +621,123 @@ class NarrowWidthsTest {
         }
     }
 
+    // Agents.
+
+    private val agentsBoard = com.programmersbox.scrcpyviewer.agent.BoardState(
+        controlling = listOf(
+            com.programmersbox.scrcpyviewer.agent.ControlRow(
+                "R5CX12GDWPZ", "Galaxy A15", "claude-code", "Claude Code",
+                com.programmersbox.scrcpyviewer.agent.RunMode.Background, "tapped “Search”", recordingSince = MATRIX_TIME,
+            ),
+            com.programmersbox.scrcpyviewer.agent.ControlRow(
+                "39121FDJH004AB", "Pixel 8 Pro", "codex", "Codex",
+                com.programmersbox.scrcpyviewer.agent.RunMode.Window, "read logcat", recordingSince = null,
+            ),
+        ),
+        connected = listOf(
+            com.programmersbox.scrcpyviewer.agent.AgentSession("s1", "claude-code", java.time.Instant.ofEpochMilli(MATRIX_TIME), null),
+            com.programmersbox.scrcpyviewer.agent.AgentSession("s2", "codex", java.time.Instant.ofEpochMilli(MATRIX_TIME - 840_000), null),
+        ),
+    )
+
+    @Test
+    fun `Agents - Take back at every window width`() {
+        for (window in windows) onEdt {
+            val content = window - RAIL
+            val d = SceneDriver(ImageComposeScene(window, 800, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true) {
+                        Surface {
+                            Box(Modifier.width(content.dp).fillMaxHeight()) {
+                                com.programmersbox.scrcpyviewer.ui.agents.AgentsScreen(
+                                    agentsBoard, frames = { null },
+                                    actions = com.programmersbox.scrcpyviewer.ui.agents.AgentsActions({}, { _, _ -> }, {}),
+                                    panes = rememberListDetailPanes(),
+                                    now = { MATRIX_TIME + 42_000 },
+                                )
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                if (window < 840) d.clickText("Galaxy A15", content)
+                check(d, "Take back", content, "Agents at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
+    private fun agentsScene(window: Int, board: com.programmersbox.scrcpyviewer.agent.BoardState) =
+        SceneDriver(ImageComposeScene(window, 800, Density(1f)) {
+            ScrcpyViewerTheme(ThemeMode.Light) {
+                CompositionLocalProvider(LocalReduceMotion provides true) {
+                    Surface {
+                        Box(Modifier.width((window - RAIL).dp).fillMaxHeight()) {
+                            com.programmersbox.scrcpyviewer.ui.agents.AgentsScreen(
+                                board, frames = { null },
+                                actions = com.programmersbox.scrcpyviewer.ui.agents.AgentsActions({}, { _, _ -> }, {}),
+                                panes = rememberListDetailPanes(),
+                                now = { MATRIX_TIME + 42_000 },
+                            )
+                        }
+                    }
+                }
+            }
+        })
+
+    @Test
+    fun `Agents - Allow on a waiting phone at every window width`() {
+        val board = com.programmersbox.scrcpyviewer.agent.BoardState(
+            waiting = listOf(
+                com.programmersbox.scrcpyviewer.agent.ControlRow(
+                    "R5CX12GDWPZ", "Galaxy A15", "Claude Code", "Claude Code",
+                    com.programmersbox.scrcpyviewer.agent.RunMode.Background, null, null,
+                    com.programmersbox.scrcpyviewer.agent.RowKind.Asking,
+                ),
+            ),
+            controlling = agentsBoard.controlling.drop(1),
+            asking = setOf("R5CX12GDWPZ"),
+        )
+        for (window in windows) onEdt {
+            val content = window - RAIL
+            val d = agentsScene(window, board)
+            try {
+                d.frames(150)
+                // The list answers at every width; no click needed.
+                check(d, "Allow", content, "Agents waiting at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
+    @Test
+    fun `Agents - End session on a phone with no agent at every window width`() {
+        val board = com.programmersbox.scrcpyviewer.agent.BoardState(
+            idle = listOf(
+                com.programmersbox.scrcpyviewer.agent.ControlRow(
+                    "R5CX12GDWPZ", "Galaxy A15", "", "No agent",
+                    com.programmersbox.scrcpyviewer.agent.RunMode.Background, null, null,
+                    com.programmersbox.scrcpyviewer.agent.RowKind.NoAgent,
+                ),
+            ),
+        )
+        for (window in windows) onEdt {
+            val content = window - RAIL
+            val d = agentsScene(window, board)
+            try {
+                d.frames(150)
+                if (window < 840) d.clickText("Galaxy A15", content)
+                check(d, "End session", content, "Agents no agent at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
     // Settings: the sidebar is always there, so Appearance's Theme control shows beside it at every width.
 
     @Test
@@ -677,6 +823,465 @@ class NarrowWidthsTest {
             } finally {
                 d.scene.close()
             }
+        }
+    }
+
+    // Traces: a task screen beside the rail; Open file… at every width, with every group and a pushed or side viewer.
+
+    @Test
+    fun `Traces - Open file at every window width`() {
+        val f = com.programmersbox.scrcpyviewer.ui.traces.TracesFixture().standard()
+        try {
+            f.reload()
+            for (window in windows) onEdt {
+                val content = window - RAIL
+                val info = object : WindowInfo {
+                    override val isWindowFocused = true
+                    override val containerSize get() = IntSize(window, 800)
+                }
+                var state: com.programmersbox.scrcpyviewer.ui.traces.TracesState? = null
+                val d = SceneDriver(ImageComposeScene(1280, 800, Density(1f)) {
+                    ScrcpyViewerTheme(ThemeMode.Light) {
+                        CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                            Surface {
+                                Box(Modifier.width(content.dp).height(800.dp)) {
+                                    val scope = androidx.compose.runtime.rememberCoroutineScope()
+                                    val s = remember { com.programmersbox.scrcpyviewer.ui.traces.TracesState(f.library, f.sessions, scope).also { state = it } }
+                                    androidx.compose.runtime.DisposableEffect(s) { onDispose { s.dispose() } }
+                                    com.programmersbox.scrcpyviewer.ui.traces.TracesScreen(
+                                        s, f.library.entries.value, scanning = false, onOpenFile = {}, onOpenWindow = {},
+                                        perfetto = remember { com.programmersbox.scrcpyviewer.traces.PerfettoLauncher(scope) },
+                                        tool = f.tool, panes = rememberListDetailPanes(),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                })
+                try {
+                    d.frames(150)
+                    // The list pane before any click: Open file… inside the window, no text squeezed (check does both).
+                    check(d, com.programmersbox.scrcpyviewer.ui.traces.OpenTraceFileText, content, "Traces list at $window")
+                    // Record trace, the header's primary action, beside it (its label may drop to an icon).
+                    d.assertPrimary(com.programmersbox.scrcpyviewer.ui.traces.RecordTraceText, content, "Traces list at $window")
+                    d.assertPrimary("a15-startup", content, "Traces list at $window")
+                    d.clickText("a15-startup", content)
+                    // The viewer (pushed, or beside the list from 840): its primary action is inside the window.
+                    d.assertPrimary(com.programmersbox.scrcpyviewer.ui.traces.OpenInPerfettoText, content, "Traces viewer at $window")
+                    d.assertNoShortTexts("Traces viewer at $window")
+                    if (window >= 840) check(d, com.programmersbox.scrcpyviewer.ui.traces.OpenTraceFileText, content, "Traces two panes at $window")
+                } finally {
+                    d.scene.close()
+                }
+            }
+        } finally {
+            f.close()
+        }
+    }
+
+    // Trace window: its own window (no rail), only the viewer; Open in Perfetto UI at every width.
+
+    @Test
+    fun `Trace window - Open in Perfetto UI at every window width`() {
+        val f = com.programmersbox.scrcpyviewer.ui.traces.TracesFixture().standard()
+        try {
+            f.reload()
+            val key = f.key("a15-startup")
+            for (window in windows) onEdt {
+                val info = object : WindowInfo {
+                    override val isWindowFocused = true
+                    override val containerSize get() = IntSize(window, 700)
+                }
+                val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                    ScrcpyViewerTheme(ThemeMode.Light) {
+                        CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                            Surface {
+                                Box(Modifier.width(window.dp).height(700.dp)) {
+                                    com.programmersbox.scrcpyviewer.ui.traces.TraceWindowContent(
+                                        key = key, entry = f.library.entries.value.first { it.key == key },
+                                        sessions = f.sessions, library = f.library, tool = f.tool, onClose = {},
+                                    )
+                                }
+                            }
+                        }
+                    }
+                })
+                try {
+                    d.frames(150)
+                    check(d, com.programmersbox.scrcpyviewer.ui.traces.OpenInPerfettoText, window, "Trace window at $window")
+                } finally {
+                    d.scene.close()
+                }
+            }
+        } finally {
+            f.close()
+        }
+    }
+
+    // Trace viewer's Frames tab (in the trace window, no rail): the percentiles and the first janky frame's time (a
+    // click jumps to it) inside the window at every width; the table scrolls sideways rather than squeeze its columns.
+
+    @Test
+    fun `Trace viewer - Frames tab at every window width`() {
+        val ms = 1_000_000L
+        val frames = (0 until 40).map { i ->
+            com.programmersbox.scrcpyviewer.ui.traces.tabs.FakeFrame(i * 20 * ms, 9 * ms, if (i == 25) "App Deadline Missed" else "None")
+        }
+        val source = com.programmersbox.scrcpyviewer.ui.bugreport.FakeTimelineSource()
+        for (window in windows) {
+            val db = com.programmersbox.scrcpyviewer.ui.traces.tabs.FramesDb(frames, List(40) { 11_111_111L })
+            try {
+                onEdt {
+                    val info = object : WindowInfo {
+                        override val isWindowFocused = true
+                        override val containerSize get() = IntSize(window, 700)
+                    }
+                    val trace = com.programmersbox.scrcpyviewer.bugreport.trace.LoadedTrace(
+                        db, com.programmersbox.scrcpyviewer.bugreport.trace.TraceTimeline(db::query), source.bounds, source.cpuList,
+                        source.trackList, hasJank = true, com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceSummary(1_000 * ms, 2, 3, 2), "v59.1",
+                    )
+                    val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                        ScrcpyViewerTheme(ThemeMode.Light) {
+                            CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                                Surface {
+                                    Box(Modifier.width(window.dp).height(700.dp)) {
+                                        com.programmersbox.scrcpyviewer.ui.traces.ReadyViewer(
+                                            trace, com.programmersbox.scrcpyviewer.bugreport.trace.TraceKey.File(java.nio.file.Path.of("/tmp/a15.perfetto-trace")),
+                                            com.programmersbox.scrcpyviewer.ui.traces.TraceHeader("a15", "meta"), {}, true,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    })
+                    try {
+                        d.frames(150)
+                        d.clickTraceTab(com.programmersbox.scrcpyviewer.ui.traces.TraceTab.Frames.label, window)
+                        val where = "Frames tab at $window"
+                        check(d, "p99", window, where)
+                        d.assertPrimary(com.programmersbox.scrcpyviewer.bugreport.trace.formatSeconds(500 * ms), window, where)
+                    } finally {
+                        d.scene.close()
+                    }
+                }
+            } finally {
+                db.close()
+            }
+        }
+    }
+
+    // Trace viewer's CPU tab (in the trace window, no rail): the per-core bars and the busiest process inside the
+    // window at every width; the process table scrolls sideways rather than squeeze its columns.
+
+    @Test
+    fun `Trace viewer - CPU tab at every window width`() {
+        val ms = 1_000_000L
+        val source = com.programmersbox.scrcpyviewer.ui.bugreport.FakeTimelineSource()
+        for (window in windows) {
+            val db = com.programmersbox.scrcpyviewer.ui.traces.tabs.fakeCpuDb()
+            try {
+                onEdt {
+                    val info = object : WindowInfo {
+                        override val isWindowFocused = true
+                        override val containerSize get() = IntSize(window, 700)
+                    }
+                    val trace = com.programmersbox.scrcpyviewer.bugreport.trace.LoadedTrace(
+                        db, com.programmersbox.scrcpyviewer.bugreport.trace.TraceTimeline(db::query), source.bounds, source.cpuList,
+                        source.trackList, hasJank = false, com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceSummary(1_000 * ms, 2, 3, 2), "v59.1",
+                    )
+                    val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                        ScrcpyViewerTheme(ThemeMode.Light) {
+                            CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                                Surface {
+                                    Box(Modifier.width(window.dp).height(700.dp)) {
+                                        com.programmersbox.scrcpyviewer.ui.traces.ReadyViewer(
+                                            trace, com.programmersbox.scrcpyviewer.bugreport.trace.TraceKey.File(java.nio.file.Path.of("/tmp/a15.perfetto-trace")),
+                                            com.programmersbox.scrcpyviewer.ui.traces.TraceHeader("a15", "meta"), {}, true,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    })
+                    try {
+                        d.frames(150)
+                        d.clickTraceTab(com.programmersbox.scrcpyviewer.ui.traces.TraceTab.Cpu.label, window)
+                        val where = "CPU tab at $window"
+                        check(d, "CPU 3", window, where)
+                        d.assertPrimary("com.example.app", window, where)
+                    } finally {
+                        d.scene.close()
+                    }
+                }
+            } finally {
+                db.close()
+            }
+        }
+    }
+
+    // Trace viewer's Memory tab (in the trace window, no rail): the RSS chart's title and its biggest process in the
+    // legend inside the window at every width.
+
+    @Test
+    fun `Trace viewer - Memory tab at every window width`() {
+        val ms = 1_000_000L
+        val source = com.programmersbox.scrcpyviewer.ui.bugreport.FakeTimelineSource()
+        for (window in windows) {
+            val db = com.programmersbox.scrcpyviewer.ui.traces.tabs.fakeMemoryDb()
+            try {
+                onEdt {
+                    val info = object : WindowInfo {
+                        override val isWindowFocused = true
+                        override val containerSize get() = IntSize(window, 700)
+                    }
+                    val trace = com.programmersbox.scrcpyviewer.bugreport.trace.LoadedTrace(
+                        db, com.programmersbox.scrcpyviewer.bugreport.trace.TraceTimeline(db::query), source.bounds, source.cpuList,
+                        source.trackList, hasJank = false, com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceSummary(1_000 * ms, 2, 3, 2), "v59.1",
+                    )
+                    val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                        ScrcpyViewerTheme(ThemeMode.Light) {
+                            CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                                Surface {
+                                    Box(Modifier.width(window.dp).height(700.dp)) {
+                                        com.programmersbox.scrcpyviewer.ui.traces.ReadyViewer(
+                                            trace, com.programmersbox.scrcpyviewer.bugreport.trace.TraceKey.File(java.nio.file.Path.of("/tmp/a15.perfetto-trace")),
+                                            com.programmersbox.scrcpyviewer.ui.traces.TraceHeader("a15", "meta"), {}, true,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    })
+                    try {
+                        d.frames(150)
+                        val memory = com.programmersbox.scrcpyviewer.ui.traces.TraceTab.Memory.label
+                        d.clickTraceTab(memory, window)
+                        val where = "Memory tab at $window"
+                        check(d, com.programmersbox.scrcpyviewer.ui.traces.tabs.RssTitle, window, where)
+                        d.assertPrimary("com.example.app", window, where)
+                    } finally {
+                        d.scene.close()
+                    }
+                }
+            } finally {
+                db.close()
+            }
+        }
+    }
+
+    // Trace viewer's Power tab (in the trace window, no rail): the battery level chart's title and its legend inside
+    // the window at every width.
+
+    @Test
+    fun `Trace viewer - Power tab at every window width`() {
+        val ms = 1_000_000L
+        val source = com.programmersbox.scrcpyviewer.ui.bugreport.FakeTimelineSource()
+        for (window in windows) {
+            val db = com.programmersbox.scrcpyviewer.ui.traces.tabs.fakePowerDb()
+            try {
+                onEdt {
+                    val info = object : WindowInfo {
+                        override val isWindowFocused = true
+                        override val containerSize get() = IntSize(window, 700)
+                    }
+                    val trace = com.programmersbox.scrcpyviewer.bugreport.trace.LoadedTrace(
+                        db, com.programmersbox.scrcpyviewer.bugreport.trace.TraceTimeline(db::query), source.bounds, source.cpuList,
+                        source.trackList, hasJank = false, com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceSummary(1_000 * ms, 2, 3, 2), "v59.1",
+                    )
+                    val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                        ScrcpyViewerTheme(ThemeMode.Light) {
+                            CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                                Surface {
+                                    Box(Modifier.width(window.dp).height(700.dp)) {
+                                        com.programmersbox.scrcpyviewer.ui.traces.ReadyViewer(
+                                            trace, com.programmersbox.scrcpyviewer.bugreport.trace.TraceKey.File(java.nio.file.Path.of("/tmp/a15.perfetto-trace")),
+                                            com.programmersbox.scrcpyviewer.ui.traces.TraceHeader("a15", "meta"), {}, true,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    })
+                    try {
+                        d.frames(150)
+                        val power = com.programmersbox.scrcpyviewer.ui.traces.TraceTab.Power.label
+                        d.clickTraceTab(power, window)
+                        val where = "Power tab at $window"
+                        check(d, com.programmersbox.scrcpyviewer.ui.traces.tabs.LevelTitle, window, where)
+                        d.assertPrimary(com.programmersbox.scrcpyviewer.ui.traces.tabs.BatteryLevelLabel, window, where)
+                    } finally {
+                        d.scene.close()
+                    }
+                }
+            } finally {
+                db.close()
+            }
+        }
+    }
+
+    // Trace viewer's Logcat tab (in the trace window, no rail): the search field and a line's message inside the window
+    // at every width.
+
+    @Test
+    fun `Trace viewer - Logcat tab at every window width`() {
+        val ms = 1_000_000L
+        val source = com.programmersbox.scrcpyviewer.ui.bugreport.FakeTimelineSource()
+        for (window in windows) {
+            val db = com.programmersbox.scrcpyviewer.ui.traces.tabs.fakeLogDb()
+            try {
+                onEdt {
+                    val info = object : WindowInfo {
+                        override val isWindowFocused = true
+                        override val containerSize get() = IntSize(window, 700)
+                    }
+                    val trace = com.programmersbox.scrcpyviewer.bugreport.trace.LoadedTrace(
+                        db, com.programmersbox.scrcpyviewer.bugreport.trace.TraceTimeline(db::query), source.bounds, source.cpuList,
+                        source.trackList, hasJank = false, com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceSummary(1_000 * ms, 2, 3, 2), "v59.1",
+                    )
+                    val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                        ScrcpyViewerTheme(ThemeMode.Light) {
+                            CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                                Surface {
+                                    Box(Modifier.width(window.dp).height(700.dp)) {
+                                        com.programmersbox.scrcpyviewer.ui.traces.ReadyViewer(
+                                            trace, com.programmersbox.scrcpyviewer.bugreport.trace.TraceKey.File(java.nio.file.Path.of("/tmp/a15.perfetto-trace")),
+                                            com.programmersbox.scrcpyviewer.ui.traces.TraceHeader("a15", "meta"), {}, true,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    })
+                    try {
+                        d.frames(150)
+                        val logcat = com.programmersbox.scrcpyviewer.ui.traces.TraceTab.Logcat.label
+                        d.clickTraceTab(logcat, window)
+                        val where = "Logcat tab at $window"
+                        check(d, com.programmersbox.scrcpyviewer.ui.traces.tabs.LogSearchHint, window, where)
+                        d.assertPrimary("Sync failed: timeout", window, where)
+                    } finally {
+                        d.scene.close()
+                    }
+                }
+            } finally {
+                db.close()
+            }
+        }
+    }
+
+    // Trace viewer's SQL tab (in the trace window, no rail): Run inside the window at every width, and after a run the
+    // row count and a result cell.
+
+    @Test
+    fun `Trace viewer - SQL tab at every window width`() {
+        val ms = 1_000_000L
+        val source = com.programmersbox.scrcpyviewer.ui.bugreport.FakeTimelineSource()
+        for (window in windows) {
+            val db = com.programmersbox.scrcpyviewer.ui.traces.tabs.fakeLogDb()
+            try {
+                onEdt {
+                    val info = object : WindowInfo {
+                        override val isWindowFocused = true
+                        override val containerSize get() = IntSize(window, 700)
+                    }
+                    val trace = com.programmersbox.scrcpyviewer.bugreport.trace.LoadedTrace(
+                        db, com.programmersbox.scrcpyviewer.bugreport.trace.TraceTimeline(db::query), source.bounds, source.cpuList,
+                        source.trackList, hasJank = false, com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceSummary(1_000 * ms, 2, 3, 2), "v59.1",
+                    )
+                    val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                        ScrcpyViewerTheme(ThemeMode.Light) {
+                            CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                                Surface {
+                                    Box(Modifier.width(window.dp).height(700.dp)) {
+                                        com.programmersbox.scrcpyviewer.ui.traces.ReadyViewer(
+                                            trace, com.programmersbox.scrcpyviewer.bugreport.trace.TraceKey.File(java.nio.file.Path.of("/tmp/a15.perfetto-trace")),
+                                            com.programmersbox.scrcpyviewer.ui.traces.TraceHeader("a15", "meta"), {}, true,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    })
+                    try {
+                        d.frames(150)
+                        val sql = com.programmersbox.scrcpyviewer.ui.traces.TraceTab.Sql.label
+                        d.clickTraceTab(sql, window)
+                        val where = "SQL tab at $window"
+                        check(d, com.programmersbox.scrcpyviewer.ui.traces.tabs.RunText, window, where)
+                        d.nodes().single { it.config.getOrNull(SemanticsProperties.TestTag) == com.programmersbox.scrcpyviewer.ui.traces.tabs.SqlFieldTag }
+                            .config[SemanticsActions.SetText].action?.invoke(androidx.compose.ui.text.AnnotatedString("SELECT tag, msg FROM android_logs ORDER BY ts"))
+                        d.frames(5)
+                        d.clickText(com.programmersbox.scrcpyviewer.ui.traces.tabs.RunText, window)
+                        check(d, "SyncJob", window, where)
+                        d.assertPrimary(com.programmersbox.scrcpyviewer.ui.traces.tabs.CopyCsvText, window, where)
+                    } finally {
+                        d.scene.close()
+                    }
+                }
+            } finally {
+                db.close()
+            }
+        }
+    }
+
+    // Record trace dialog: the card over the window (no rail), Record in its sticky footer at every width.
+
+    @Test
+    fun `Record trace dialog - Record at every window width`() {
+        val tmp = kotlin.io.path.createTempDirectory("narrow-record")
+        val adb = com.programmersbox.scrcpyviewer.traces.record.FakeTraceAdb()
+        val appScope = com.programmersbox.scrcpyviewer.di.AppScope()
+        val settings = com.programmersbox.scrcpyviewer.state.AppSettings(tmp.resolve("settings.json"))
+        val jobs = com.programmersbox.scrcpyviewer.traces.record.TraceRecordJobs(
+            adb, { s -> com.programmersbox.scrcpyviewer.apps.DeviceApps(adb, s, { null }, "5.0") }, appScope,
+            com.programmersbox.scrcpyviewer.traces.TracesDir(tmp.resolve("Traces")), settings,
+        )
+        val android9 = Device("ANDROID9", DeviceState.Device, "device", "Moto_G7", null, 3, false, DeviceInfo("Moto G7", "9", 28))
+        val old = Device("OLD8", DeviceState.Device, "device", "Nexus_5X", null, 4, false, DeviceInfo("Nexus 5X", "8.1", 27))
+        try {
+            for (window in windows) for (picked in listOf(pixel.serial, android9.serial)) onEdt {
+                val height = 800
+                val info = object : WindowInfo {
+                    override val isWindowFocused = true
+                    override val containerSize get() = IntSize(window, height)
+                }
+                val form = com.programmersbox.scrcpyviewer.ui.traces.record.RecordFormState(
+                    settings, kotlinx.coroutines.flow.MutableStateFlow(listOf(pixel, android9, old)), picked,
+                )
+                form.pickPreset(com.programmersbox.scrcpyviewer.traces.record.TracePreset.AppStartup)
+                val d = SceneDriver(ImageComposeScene(window, height, Density(1f)) {
+                    ScrcpyViewerTheme(ThemeMode.Light) {
+                        CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                            Surface {
+                                Box(Modifier.width(window.dp).height(height.dp), contentAlignment = Alignment.Center) {
+                                    com.programmersbox.scrcpyviewer.ui.traces.record.RecordTraceCard(form, jobs, onClose = {}, onStarted = {})
+                                }
+                            }
+                        }
+                    }
+                })
+                try {
+                    d.frames(60)
+                    val where = "Record trace dialog ($picked) at $window"
+                    check(d, com.programmersbox.scrcpyviewer.ui.traces.record.RecordText, window, where)
+                    // Advanced may be scrolled below the fold at narrow widths: clicked by its action, not by place.
+                    fun SemanticsNode.hasAdvanced(): Boolean =
+                        com.programmersbox.scrcpyviewer.ui.traces.record.AdvancedText in texts() || children.any { it.hasAdvanced() }
+                    val advanced = assertNotNull(d.nodes().lastOrNull { SemanticsActions.OnClick in it.config && it.hasAdvanced() }, "$where: no Advanced")
+                    advanced.config[SemanticsActions.OnClick].action?.invoke()
+                    d.frames(60)
+                    // Opened Advanced makes the body taller than the window: Record stays in the footer.
+                    check(d, com.programmersbox.scrcpyviewer.ui.traces.record.RecordText, window, "$where, Advanced open")
+                    val record = d.text(com.programmersbox.scrcpyviewer.ui.traces.record.RecordText).filter { it.displayed(window) }
+                    assertTrue(record.all { it.unclipped().bottom <= height + 0.5f }, "$where: Record inside the window's height")
+                } finally {
+                    d.scene.close()
+                }
+            }
+        } finally {
+            jobs.shutdown()
+            appScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+            tmp.toFile().deleteRecursively()
         }
     }
 
@@ -1210,77 +1815,153 @@ class NarrowWidthsTest {
         }
     }
 
-    // Bug report window on Trace: Open in Perfetto UI inside at every width, the no-trace card's health link, and the
-    // built-in trace's Ask card with its Download and open.
+    // Bug report window on Trace: Open in Perfetto UI inside at every width, the no-trace card's health link, the
+    // shared viewer under the held trace's card (its Ask card's Download and open, and the Ready viewer's header), and
+    // several cards with one open.
+
+    private fun reportTraceScene(
+        window: Int,
+        data: com.programmersbox.scrcpyviewer.bugreport.sections.TraceData,
+        held: com.programmersbox.scrcpyviewer.bugreport.sections.TraceFile?,
+        load: com.programmersbox.scrcpyviewer.bugreport.trace.TraceLoad,
+        perfetto: com.programmersbox.scrcpyviewer.ui.bugreport.sections.PerfettoOpen =
+            com.programmersbox.scrcpyviewer.ui.bugreport.sections.PerfettoOpen.Idle(),
+        perfettoTrace: com.programmersbox.scrcpyviewer.bugreport.sections.TraceFile? = null,
+        block: SceneDriver.() -> Unit,
+    ) = onEdt {
+        val info = object : WindowInfo {
+            override val isWindowFocused = true
+            override val containerSize get() = IntSize(window, 700)
+        }
+        val handle = held?.let { com.programmersbox.scrcpyviewer.ui.bugreport.FakeReportHandle(it, load) }
+        val tool = com.programmersbox.scrcpyviewer.ui.bugreport.FakeTraceTool(
+            initial = com.programmersbox.scrcpyviewer.bugreport.trace.ToolState.NotDownloaded,
+        )
+        val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+            ScrcpyViewerTheme(ThemeMode.Light) {
+                CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                    Surface {
+                        Box(Modifier.width(window.dp).height(700.dp)) {
+                            com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindowContent(
+                                source = com.programmersbox.scrcpyviewer.bugreport.ReportSource.Imported,
+                                fileName = "dumpstate-2026-11-30-17-28-24.zip",
+                                selected = com.programmersbox.scrcpyviewer.bugreport.ReportSection.Trace,
+                                onSelect = {}, badges = emptyMap(), counts = emptyMap(),
+                                search = "", onSearch = {}, onEnter = {}, menu = emptyList(),
+                            ) {
+                                com.programmersbox.scrcpyviewer.ui.bugreport.sections.ReportTraceSection(
+                                    data, held, handle, tool, com.programmersbox.scrcpyviewer.ui.bugreport.rememberTestWait(tool),
+                                    perfetto, perfettoTrace,
+                                    onPick = {}, onOpenInPerfetto = {}, onOpenInNewWindow = {}, onReveal = {}, onShare = null,
+                                    onCloseTrace = {}, onRetry = {}, onReload = {}, onOpenHealth = {},
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        })
+        try {
+            d.frames(150)
+            d.block()
+        } finally {
+            d.scene.close()
+        }
+    }
 
     @Test
     fun `Report window - Trace at every window width`() {
         val trace = com.programmersbox.scrcpyviewer.bugreport.sections.TraceFile(
             "FS/data/misc/perfetto-traces/bugreport/systrace.pftrace", "systrace.pftrace", 48_200_000,
         )
-        val ask = com.programmersbox.scrcpyviewer.ui.bugreport.sections.InAppTraceUi(
-            trace, com.programmersbox.scrcpyviewer.ui.bugreport.sections.ToolCardView.Ask(14_376_168, "macOS arm64"),
-            onOpenHere = {}, actions = com.programmersbox.scrcpyviewer.ui.bugreport.sections.ToolCardActions(),
-        )
-        val timelineScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Unconfined)
-        val ready = com.programmersbox.scrcpyviewer.ui.bugreport.sections.InAppTraceUi(
-            trace,
-            com.programmersbox.scrcpyviewer.ui.bugreport.sections.ToolCardView.Ready(
-                "v59.1", com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceSummary(1_000_000_000, 2, 3, 2),
-                downloadedHere = false, timeline = com.programmersbox.scrcpyviewer.ui.bugreport.FakeTimelineSource().model(timelineScope),
-            ),
-            onOpenHere = {}, actions = com.programmersbox.scrcpyviewer.ui.bugreport.sections.ToolCardActions(),
-        )
-        val cases = listOf(
-            Triple(com.programmersbox.scrcpyviewer.bugreport.sections.TraceData(listOf(trace), null), "Open in Perfetto UI", null),
-            Triple(
+        val one = com.programmersbox.scrcpyviewer.bugreport.sections.TraceData(listOf(trace), null)
+        val waiting = com.programmersbox.scrcpyviewer.bugreport.trace.TraceLoad.WaitingForTool
+        val ready = com.programmersbox.scrcpyviewer.bugreport.trace.TraceLoad.Ready(com.programmersbox.scrcpyviewer.ui.bugreport.emptyLoadedTrace())
+        val perfetto = com.programmersbox.scrcpyviewer.ui.traces.OpenInPerfettoText
+        for (window in windows) {
+            // Nothing open: the card's own Open in Perfetto UI.
+            reportTraceScene(window, one, held = null, load = waiting) { check(this, perfetto, window, "Trace card at $window") }
+            reportTraceScene(
+                window,
                 com.programmersbox.scrcpyviewer.bugreport.sections.TraceData(
                     emptyList(), com.programmersbox.scrcpyviewer.bugreport.sections.NoTraceReason.SaveFailed,
                 ),
-                "See Report health", null,
-            ),
-            Triple(com.programmersbox.scrcpyviewer.bugreport.sections.TraceData(listOf(trace), null), "Download and open", ask),
-            // The built-in timeline: its zoom buttons (labels dropped under 700 dp) and lanes.
-            Triple(com.programmersbox.scrcpyviewer.bugreport.sections.TraceData(listOf(trace), null), "Zoom in", ready),
-        )
-        try {
-            for ((data, primary, inApp) in cases) for (window in windows) onEdt {
-                val info = object : WindowInfo {
-                    override val isWindowFocused = true
-                    override val containerSize get() = IntSize(window, 700)
-                }
-                val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
-                    ScrcpyViewerTheme(ThemeMode.Light) {
-                        CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
-                            Surface {
-                                Box(Modifier.width(window.dp).height(700.dp)) {
-                                    com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindowContent(
-                                        source = com.programmersbox.scrcpyviewer.bugreport.ReportSource.Imported,
-                                        fileName = "dumpstate-2026-11-30-17-28-24.zip",
-                                        selected = com.programmersbox.scrcpyviewer.bugreport.ReportSection.Trace,
-                                        onSelect = {}, badges = emptyMap(), counts = emptyMap(),
-                                        search = "", onSearch = {}, onEnter = {}, menu = emptyList(),
-                                    ) {
-                                        com.programmersbox.scrcpyviewer.ui.bugreport.sections.TraceScreen(
-                                            data, com.programmersbox.scrcpyviewer.ui.bugreport.sections.PerfettoOpen.Idle(),
-                                            onOpen = {}, onReveal = {}, onRevealPath = {}, onOpenSite = {}, onOpenHealth = {},
-                                            inApp = inApp,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                })
-                try {
-                    d.frames(150)
-                    check(d, primary, window, "Trace $primary at $window")
-                } finally {
-                    d.scene.close()
-                }
+                held = null, load = waiting,
+            ) { check(this, "See Report health", window, "No trace at $window") }
+            // The viewer's Ask card.
+            reportTraceScene(window, one, held = trace, load = waiting) {
+                check(this, "Download and open", window, "Trace Ask at $window")
+                assertPrimary(perfetto, window, "Trace Ask at $window")
             }
-        } finally {
-            timelineScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+            // The Ready viewer: its header's Open in Perfetto UI (a label, or an icon under 600 dp) and its tabs.
+            reportTraceScene(window, one, held = trace, load = ready) {
+                check(this, perfetto, window, "Trace viewer at $window")
+                assertPrimary(com.programmersbox.scrcpyviewer.ui.traces.TraceTab.Overview.label, window, "Trace viewer at $window")
+            }
+        }
+    }
+
+    @Test
+    fun `Report window - Trace with several traces at every window width`() {
+        val traces = listOf("systrace.pftrace", "startup.perfetto-trace", "old.perfetto-trace").mapIndexed { i, name ->
+            com.programmersbox.scrcpyviewer.bugreport.sections.TraceFile("FS/data/misc/perfetto-traces/$name", name, 3_100_000L * (i + 1))
+        }
+        val data = com.programmersbox.scrcpyviewer.bugreport.sections.TraceData(traces, null)
+        val waiting = com.programmersbox.scrcpyviewer.bugreport.trace.TraceLoad.WaitingForTool
+        for (window in windows) {
+            reportTraceScene(window, data, held = traces[0], load = waiting) {
+                check(this, "Download and open", window, "Several traces at $window")
+            }
+            reportTraceScene(window, data, held = null, load = waiting) {
+                check(this, com.programmersbox.scrcpyviewer.ui.bugreport.sections.OpenHereText, window, "Several traces, none open, at $window")
+            }
+        }
+    }
+
+    /**
+     * A [reveal] button inside [window] in the PortBusy status's buttons (between its note and the bottom of Open
+     * ui.perfetto.dev, which wraps under it when narrow), not a card's.
+     */
+    private fun SceneDriver.assertRevealInStatus(reveal: String, window: Int, where: String) {
+        val note = text(com.programmersbox.scrcpyviewer.ui.bugreport.sections.PortBusyText).single().boundsInRoot
+        val site = text(com.programmersbox.scrcpyviewer.ui.traces.OpenPerfettoSiteText).single().boundsInRoot
+        val own = (text(reveal) + described(reveal)).filter {
+            val b = it.boundsInRoot
+            it.displayed(window) && b.top >= note.bottom - 0.5f && b.bottom <= site.bottom + 0.5f
+        }
+        assertTrue(own.isNotEmpty(), "$where: the status's own \"$reveal\" is shown under its note")
+    }
+
+    @Test
+    fun `Report window - Trace PortBusy status at narrow widths`() {
+        val traces = listOf("systrace.pftrace", "old.perfetto-trace").mapIndexed { i, name ->
+            com.programmersbox.scrcpyviewer.bugreport.sections.TraceFile("FS/data/misc/perfetto-traces/$name", name, 3_100_000L * (i + 1))
+        }
+        val data = com.programmersbox.scrcpyviewer.bugreport.sections.TraceData(traces, null)
+        val waiting = com.programmersbox.scrcpyviewer.bugreport.trace.TraceLoad.WaitingForTool
+        val busy = com.programmersbox.scrcpyviewer.ui.bugreport.sections.PerfettoOpen.PortBusy(
+            java.nio.file.Path.of("/tmp/bugreport/systrace.pftrace"),
+        )
+        val reveal = com.programmersbox.scrcpyviewer.ui.common.revealLabel(com.programmersbox.scrcpyviewer.ui.common.OpenPlatform.current())
+        val site = com.programmersbox.scrcpyviewer.ui.traces.OpenPerfettoSiteText
+        // Each width is its own scene: the window info is read once.
+        for (window in listOf(360, 520)) {
+            // Under the open viewer's header, for its own trace.
+            reportTraceScene(window, data, held = traces[0], load = waiting, perfetto = busy, perfettoTrace = traces[0]) {
+                val where = "PortBusy under the header at $window"
+                assertPrimary(site, window, where)
+                assertPrimary(reveal, window, where)
+                assertRevealInStatus(reveal, window, where)
+                assertNoShortTexts(where)
+            }
+            // Under its card, with no viewer open.
+            reportTraceScene(window, data, held = null, load = waiting, perfetto = busy, perfettoTrace = traces[0]) {
+                val where = "PortBusy under the card at $window"
+                assertPrimary(site, window, where)
+                assertPrimary(reveal, window, where)
+                assertRevealInStatus(reveal, window, where)
+                assertNoShortTexts(where)
+            }
         }
     }
 
@@ -1406,9 +2087,57 @@ class NarrowWidthsTest {
             try {
                 d.frames(150)
                 check(d, AGENT_ACCESS_TITLE, content, "AI at $window")
-                for (label in listOf("Add to an AI tool…", "Apply", "New key", "Disconnect all", "Tools set up for 47321 need Update.")) {
+                for (label in listOf("Add to an AI tool…", "Disconnect all", "Tools set up for 47321 need Update.")) {
                     d.assertPrimary(label, content, "AI at $window")
                 }
+                d.openAgentTab("Phone", content)
+                check(d, "All Logs and bug reports tools", content, "AI › Phone at $window")
+                d.openAgentTab("Network", content)
+                check(d, "Hide secrets from agents", content, "AI › Network at $window")
+                d.openAgentTab("Connection", content)
+                check(d, "Apply", content, "AI › Connection at $window")
+                d.assertPrimary("New key", content, "AI › Connection at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
+    /** Opens a Settings › AI tab, found by its description (narrow tabs show only an icon). */
+    private fun SceneDriver.openAgentTab(label: String, width: Int) {
+        val tab = assertNotNull(
+            nodes().firstOrNull { it.config.getOrNull(SemanticsProperties.Role) == Role.Tab && it.described(label) && it.displayed(width) },
+            "no $label tab inside $width",
+        )
+        tab.config[SemanticsActions.OnClick].action?.invoke()
+        frames(150)
+    }
+
+    // Settings › AI with agent access off: the master switch is the page's primary action.
+
+    @Test
+    fun `Settings - AI master switch at every window width`() {
+        for (window in windows) onEdt {
+            val content = window - RAIL
+            val info = object : WindowInfo {
+                override val isWindowFocused = true
+                override val containerSize get() = IntSize(window, 800)
+            }
+            val d = SceneDriver(ImageComposeScene(1280, 800, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                        Surface {
+                            Box(Modifier.width(content.dp).height(800.dp)) {
+                                SettingsContent(SettingsUiState(settings = Settings()), UpdateUiState(), SettingsNav(selected = SettingsCategoryId.Ai), SettingsActions())
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                check(d, "Agent access", content, "AI master switch at $window")
+                d.assertPrimary(AGENT_ACCESS_TITLE, content, "AI master switch at $window")
             } finally {
                 d.scene.close()
             }
@@ -1566,7 +2295,7 @@ class NarrowWidthsTest {
 
     @Test
     fun `the rail shows its text labels in a wide window and none in a narrow one`() {
-        val labels = listOf("Devices", "Presets", "Actions", "Reports", "Settings")
+        val labels = listOf("Devices", "Presets", "Actions", "Reports", "Traces", "Settings")
         val wide = railTexts(1000)
         assertTrue(labels.all { it in wide }, "wide: $labels in $wide")
         val narrow = railTexts(360)

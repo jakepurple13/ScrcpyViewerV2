@@ -73,15 +73,18 @@ class ActionStore(file: Path) {
 
     /**
      * Applies AI-made [incoming] actions in one save. An id that existed before the call is updated in
-     * place (position and source kept). Anything else is appended as [ActionSource.Ai] with a unique name,
-     * keeping its id unless another action already has it.
+     * place, keeping its position; it keeps its source too, unless the update changes what runs (its command,
+     * on/off commands, variables, type, or confirm): then it becomes [ActionSource.Ai] until the user moves it back
+     * ([markAsUser]), so `run_action` asks before running it. Anything else is appended as [ActionSource.Ai] with
+     * a unique name, keeping its id unless another action already has it.
      */
     fun applyInbox(incoming: List<CustomAction>): List<InboxChange> = synchronized(lock) {
         val existingIds = _actions.value.map { it.id }.toSet()
         val changes = incoming.map { action ->
             if (action.id in existingIds) {
                 val existing = _actions.value.first { it.id == action.id }
-                _actions.value = _actions.value.map { if (it.id == action.id) action.withSource(existing.source) else it }
+                val source = if (runsTheSame(existing, action)) existing.source else ActionSource.Ai
+                _actions.value = _actions.value.map { if (it.id == action.id) action.withSource(source) else it }
                 InboxChange.Updated(action.name)
             } else {
                 val id = if (_actions.value.any { it.id == action.id }) UUID.randomUUID().toString() else action.id
@@ -92,6 +95,13 @@ class ActionStore(file: Path) {
         }
         save()
         changes
+    }
+
+    /** True when [a] and [b] run the same commands the same way (names, icons and output may differ). */
+    private fun runsTheSame(a: CustomAction, b: CustomAction): Boolean = when {
+        a is ToggleAction && b is ToggleAction -> a.on == b.on && a.off == b.off
+        a is RunOnceAction && b is RunOnceAction -> a.command == b.command && a.confirm == b.confirm && a.variables == b.variables
+        else -> false
     }
 
     fun replaceAll(actions: List<CustomAction>) = mutate { _actions.value = actions }

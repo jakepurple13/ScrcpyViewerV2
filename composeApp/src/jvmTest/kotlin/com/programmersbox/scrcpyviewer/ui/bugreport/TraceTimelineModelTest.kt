@@ -148,4 +148,19 @@ class TraceTimelineModelTest {
         model.zoomIn()
         assertTrue(source.calls.isEmpty())
     }
+
+    @Test
+    fun showRangeEasesToTheRangeAndPicksNothing() {
+        val model = source.model(scope)
+        model.pick(com.programmersbox.scrcpyviewer.ui.bugreport.sections.TimelinePick.Slice(source.doFrame, null))
+        model.showRange(250_000_000, 750_000_000)
+        assertEquals(TimeWindow(250_000_000, 750_000_000, glide = true), model.window.value)
+        assertEquals(null, model.picked.value)
+        // Past the trace's start: the same span, moved inside the trace.
+        model.showRange(-100_000_000, 400_000_000)
+        assertEquals(TimeWindow(0, 500_000_000, glide = true), model.window.value)
+        // Longer than the trace: the whole trace.
+        model.showRange(-1_000_000_000, 2_000_000_000)
+        assertEquals(TimeWindow(0, 1_000_000_000, glide = true), model.window.value)
+    }
 }

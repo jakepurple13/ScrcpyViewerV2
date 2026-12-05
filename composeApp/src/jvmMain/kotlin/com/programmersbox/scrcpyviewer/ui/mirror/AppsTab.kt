@@ -37,6 +37,7 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -130,6 +131,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.programmersbox.scrcpyviewer.apps.AppFilter
+import com.programmersbox.scrcpyviewer.apps.ApkInfo
 import com.programmersbox.scrcpyviewer.apps.DeviceApp
 import com.programmersbox.scrcpyviewer.database.RootState
 import com.programmersbox.scrcpyviewer.ui.common.CLOSE_MILLIS
@@ -138,6 +140,15 @@ import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.common.OPEN_MILLIS
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
+import com.programmersbox.scrcpyviewer.ui.common.rememberShareAnchor
+import com.programmersbox.scrcpyviewer.ui.common.rememberShareLauncher
+import com.programmersbox.scrcpyviewer.ui.common.revealInFolder
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DriveFileMove
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.programmersbox.scrcpyviewer.ui.theme.FilterChip
 import java.awt.datatransfer.StringSelection
 import kotlinx.coroutines.delay
@@ -202,7 +213,9 @@ fun AppsTabContent(state: AppsUiState, enabled: Boolean, onEvent: (AppsEvent) ->
 
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
-    val actions = remember(onEvent, clipboard) {
+    val shareLauncher = rememberShareLauncher(onFailed = { onEvent(AppsEvent.Notice(it)) })
+    val shareAnchor = rememberShareAnchor()
+    val actions = remember(onEvent, clipboard, shareLauncher, shareAnchor) {
         AppActions(
             launch = { onEvent(AppsEvent.Launch(it)) },
             forceStop = { onEvent(AppsEvent.ForceStop(it)) },
@@ -215,6 +228,18 @@ fun AppsTabContent(state: AppsUiState, enabled: Boolean, onEvent: (AppsEvent) ->
             uninstall = { onEvent(AppsEvent.Uninstall(it)) },
             showInLogcat = { onEvent(AppsEvent.ShowInLogcat(it)) },
             showDatabases = { onEvent(AppsEvent.ShowDatabases(it)) },
+            needApk = { onEvent(AppsEvent.NeedApk(it)) },
+            saveApk = { app, choose -> onEvent(AppsEvent.SaveApk(app, choose)) },
+            reveal = { path -> if (!revealInFolder(path)) onEvent(AppsEvent.Notice("Couldn't show ${path.fileName}")) },
+            share = { path ->
+                shareLauncher.share(shareAnchor) {
+                    title = path.fileName.toString()
+                    // A split app's folder shares its APKs, base first.
+                    val files = withContext(Dispatchers.IO) { apkFilesToShare(path) }
+                    files.forEach { file(it.toString(), APK_MIME) }
+                }
+            },
+            shareAnchor = shareAnchor.modifier,
         )
     }
 
@@ -265,8 +290,20 @@ fun AppsTabContent(state: AppsUiState, enabled: Boolean, onEvent: (AppsEvent) ->
             actions = actions,
             compact = optionsCompact,
             root = state.root,
+            apk = shown[0]?.let { state.apks[it.packageName] },
+            apkSave = shown[0]?.let { state.apkSaves[it.packageName] },
         )
     }
+}
+
+private const val APK_MIME = "application/vnd.android.package-archive"
+
+/** [path] itself, or the `.apk` files in the folder [path] (a split app's), `base.apk` first. */
+internal fun apkFilesToShare(path: Path): List<Path> {
+    if (!Files.isDirectory(path)) return listOf(path)
+    return Files.list(path).use { s ->
+        s.filter { it.fileName.toString().endsWith(".apk", ignoreCase = true) }.toList()
+    }.sortedWith(compareBy<Path> { it.fileName.toString() != "base.apk" }.thenBy { it.fileName.toString() })
 }
 
 /** An outline [width] wide, or none at 0 dp ([border] draws a hairline at 0 dp). */
@@ -281,6 +318,12 @@ private class AppActions(
     val uninstall: (DeviceApp) -> Unit,
     val showInLogcat: (DeviceApp) -> Unit,
     val showDatabases: (DeviceApp) -> Unit,
+    val needApk: (DeviceApp) -> Unit,
+    val saveApk: (DeviceApp, chooseFolder: Boolean) -> Unit,
+    val reveal: (Path) -> Unit,
+    val share: (Path) -> Unit,
+    /** Where the share sheet points: on the APK card. */
+    val shareAnchor: Modifier,
 )
 
 /**
@@ -510,7 +553,7 @@ private fun AppGrid(
                     app = app,
                     icon = icon,
                     selected = app.packageName == selected,
-                    busy = app.packageName in state.busy,
+                    busy = app.packageName in state.busy || state.apkSaves[app.packageName] is ApkSave.Saving,
                     logcat = app.packageName == state.logcatPackage,
                     appearDelay = remember {
                         val elapsed = System.currentTimeMillis() - shownAt
@@ -650,6 +693,16 @@ private fun AppMenu(expanded: Boolean, onDismiss: () -> Unit, app: DeviceApp, ac
             text = { Text("Copy package name") },
             leadingIcon = { Icon(Icons.Filled.ContentCopy, contentDescription = null) },
             onClick = { onDismiss(); actions.copy(app) },
+        )
+        DropdownMenuItem(
+            text = { Text("Save APK to Downloads") },
+            leadingIcon = { Icon(Icons.Filled.Download, contentDescription = null) },
+            onClick = { onDismiss(); actions.saveApk(app, false) },
+        )
+        DropdownMenuItem(
+            text = { Text("Save APK to…") },
+            leadingIcon = { Icon(Icons.Filled.DriveFileMove, contentDescription = null) },
+            onClick = { onDismiss(); actions.saveApk(app, true) },
         )
         DropdownMenuItem(
             text = { Text("Uninstall…", color = colors.error) },
@@ -808,6 +861,8 @@ private fun OptionsOverlay(
     actions: AppActions,
     compact: Boolean,
     root: RootState,
+    apk: ApkInfo?,
+    apkSave: ApkSave?,
 ) {
     Box(Modifier.fillMaxSize()) {
         AnimatedVisibility(visible, enter = fadeIn(tween(OPEN_MILLIS)), exit = fadeOut(tween(CLOSE_MILLIS))) {
@@ -822,7 +877,7 @@ private fun OptionsOverlay(
             enter = slideInVertically(tween(340, easing = EmphasizedDecelerate)) { it },
             exit = slideOutVertically(tween(CLOSE_MILLIS, easing = EmphasizedAccelerate)) { it },
         ) {
-            if (app != null) OptionsSheet(app, icon, confirm, onConfirmChange, onClose, actions, compact, root)
+            if (app != null) OptionsSheet(app, icon, confirm, onConfirmChange, onClose, actions, compact, root, apk, apkSave)
         }
     }
 }
@@ -846,13 +901,18 @@ private fun AnimatedVisibilityScope.OptionsSheet(
     actions: AppActions,
     compact: Boolean,
     root: RootState,
+    apk: ApkInfo?,
+    apkSave: ApkSave?,
 ) {
     val colors = MaterialTheme.colorScheme
     val reduceMotion = LocalReduceMotion.current
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    LaunchedEffect(app.packageName) { actions.needApk(app) }
     Column(
         Modifier.fillMaxWidth().clip(SheetShape).background(colors.surfaceContainerHighest)
+            // A short window: the sheet scrolls rather than clip its lower actions.
+            .verticalScroll(rememberScrollState())
             .focusRequester(focus).focusable()
             .onKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
@@ -916,18 +976,26 @@ private fun AnimatedVisibilityScope.OptionsSheet(
             if (confirming) {
                 ConfirmUninstall(app, onCancel = { onConfirmChange(false) }, onConfirm = { onClose(); actions.uninstall(app) })
             } else {
-                ActionButtons(app, actions, compact, reduceMotion, onClose, onAskUninstall = { onConfirmChange(true) }, root = root)
+                ActionButtons(app, actions, compact, reduceMotion, onClose, onAskUninstall = { onConfirmChange(true) }, root = root) {
+                    ApkCard(
+                        app, apk, apkSave,
+                        onSave = { choose -> actions.saveApk(app, choose) },
+                        onReveal = actions.reveal,
+                        onShare = actions.share,
+                        modifier = Modifier.padding(top = 8.dp).then(actions.shareAnchor),
+                    )
+                }
             }
         }
     }
 }
 
 /** A size change follows [layoutSpring]; none under reduced motion. */
-private fun resize(reduceMotion: Boolean): Modifier =
+internal fun resize(reduceMotion: Boolean): Modifier =
     if (reduceMotion) Modifier else Modifier.animateContentSize(layoutSpring())
 
 /** Position changes glide with [layoutSpring]; none under reduced motion. */
-private fun glide(scope: LookaheadScope, reduceMotion: Boolean): Modifier =
+internal fun glide(scope: LookaheadScope, reduceMotion: Boolean): Modifier =
     if (reduceMotion) Modifier else Modifier.animateBounds(scope, boundsTransform = { _, _ -> layoutSpring() })
 
 @Composable
@@ -952,6 +1020,7 @@ private fun ActionButtons(
     onClose: () -> Unit,
     onAskUninstall: () -> Unit,
     root: RootState,
+    apkCard: @Composable () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     var copied by remember { mutableStateOf(false) }
@@ -1007,6 +1076,7 @@ private fun ActionButtons(
                 actions.showDatabases(app)
             },
         )
+        apkCard()
     }
 }
 

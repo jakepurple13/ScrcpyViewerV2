@@ -1,9 +1,7 @@
 package com.programmersbox.scrcpyviewer.agent
 
 import com.programmersbox.scrcpyviewer.ui.mirror.network.AgentAnswer
-import com.programmersbox.scrcpyviewer.ui.mirror.network.CaptureRegistry
 import com.programmersbox.scrcpyviewer.ui.mirror.network.NetConfirm
-import com.programmersbox.scrcpyviewer.ui.mirror.network.NetworkController
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
@@ -52,35 +50,36 @@ object AgentLabels {
 }
 
 /**
- * Whether an agent may control capture ("Start, stop and pick apps" in Settings › AI) and watch every app.
+ * Whether an agent may change things on a device, per Ask me / Allow in Settings › AI. It never checks switches:
+ * each tool checks its own.
  *
- * Off refuses. Allow lets every call through. Ask me shows "Let <tool> control capture?" in the device's mirror
- * window ([NetworkController.askAgentControl]) on a tool's first control call: Allow grants that tool control of that
- * window until it closes (or the user takes it back, [takeBack]); Don't allow refuses this call and the tool's further
+ * Allow lets every call through while the device's window is open. Ask me shows "Let <tool> <phrase> <device>?" ("Let
+ * <tool> control capture?" for capture) in that window ([DeviceWindow.askAgentChange]) on a tool's first change: Allow
+ * grants that tool every change the user switched on, in that window until it closes (or the user takes it back,
+ * [takeBack]); Don't allow refuses this call and the tool's further
  * calls on that device for [DENY_MS] without asking again; no answer in [answerTimeoutMs] refuses with "No answer from
- * the user". A tool's calls on one device ask one at a time, so parallel calls never stack prompts.
+ * the user". A tool's calls on one device ask one at a time, so parallel calls never stack prompts. [askEveryTime]
+ * asks even under Allow or a grant (a quick action marked confirm).
  *
- * All apps also needs "Watch every app"; under Ask me the user's "Watch every app?" question shows too (under Allow it
+ * For All apps, under Ask me the user's "Watch every app?" question shows too (under Allow it
  * doesn't), with the same no-answer and Don't allow rules. A tool without a grant asking for All apps sees one prompt
  * naming the whole phone ([allowAllAppsControl]); its Allow answers both.
  *
  * Calls that only let go (stop_capture, set_mode picked, set_apps dropping apps) never come here: releasing is always
- * allowed, even under Off or in a Don't allow minute.
+ * allowed, even in a Don't allow minute.
  */
 class PermissionGate(
     private val settings: () -> AgentSettings,
-    private val registry: CaptureRegistry,
+    private val windows: DeviceWindows,
     private val clock: () -> Long = System::currentTimeMillis,
     private val answerTimeoutMs: Long = ANSWER_TIMEOUT_MS,
+    private val events: ControlEvents = ControlEvents.None,
 ) {
     private data class Key(val serial: String, val tool: String)
 
-    /**
-     * A tool's Allow: for this window's controller (a reopened window asks again) until the user presses Stop
-     * ([NetworkController.userStops] moves on).
-     */
-    private class Grant(val controller: WeakReference<NetworkController>, val userStops: Int) {
-        fun holds(c: NetworkController) = controller.get() === c && c.userStops == userStops
+    /** A tool's Allow: for this window (a reopened window asks again) until it closes or the user takes it back. */
+    private class Grant(val window: WeakReference<DeviceWindow>) {
+        fun holds(w: DeviceWindow) = window.get() === w
     }
 
     /** Tools allowed to control a mirror window. */
@@ -90,65 +89,128 @@ class PermissionGate(
     private val denied = ConcurrentHashMap<Key, Long>()
     private val deniedAll = ConcurrentHashMap<Key, Long>()
 
+    /** Don't allow minutes [keepDenial] kept past their window closing; [onWindowClosed] leaves them. */
+    private val keptDenied = ConcurrentHashMap<Key, Long>()
+
     private val locks = ConcurrentHashMap<Key, Mutex>()
+
+    /** Tools controlling a phone, from their first allowed change ([ControlEvents.started]) to its end. */
+    private val controlling = ConcurrentHashMap.newKeySet<Key>()
+
+    private fun start(key: Key, askedUser: Boolean) {
+        if (controlling.add(key)) events.started(key.serial, key.tool, askedUser)
+    }
+
+    private fun end(key: Key, why: ControlEnd) {
+        if (controlling.remove(key)) events.ended(key.serial, key.tool, why)
+    }
+
+    /**
+     * Bumped when control ends behind a tool's back ([toolLeft], [accessOff]); an Allow answered across a bump grants
+     * nothing, so a prompt open while access turned off can't leave a silent grant.
+     */
+    private val releases = java.util.concurrent.atomic.AtomicLong()
 
     /** True while [tool] holds an Ask me grant on [serial]'s open mirror window. */
     fun granted(serial: String, tool: String): Boolean {
-        val c = registry.controller(serial) ?: return false
-        return grants[Key(serial, tool)]?.holds(c) == true
+        val w = windows.window(serial) ?: return false
+        return holds(Key(serial, tool), w)
     }
 
-    /** May [tool] [action] (on [app]) on [serial]? Under Ask me this waits for the user's answer. */
-    suspend fun allowControl(tool: String, serial: String, action: String, app: String?): Gate {
-        val s = settings()
-        when (s.control) {
-            AgentControl.Off -> return Gate.Refused(OFF)
-            AgentControl.Allow -> return Gate.Allowed
-            AgentControl.Ask -> Unit
-        }
+    /**
+     * True when [key]'s grant is for [w], or for the place [w] took over with the same session (Show window on a
+     * background session): the grant moves to [w].
+     */
+    private fun holds(key: Key, w: DeviceWindow): Boolean {
+        val held = grants[key]?.window?.get() ?: return false
+        if (held === w) return true
+        if (!held.handedOff) return false
+        grants[key] = Grant(WeakReference(w))
+        return true
+    }
+
+    /** [c], or the mirror window its session moved to when that is open. */
+    private fun current(c: DeviceWindow): DeviceWindow = if (c.handedOff) windows.window(c.serial) ?: c else c
+
+    /**
+     * May [tool] [action] (on [app]) on [serial]? Under Ask me this waits for the user's answer; [phrase] names the
+     * change in the prompt's title ("tap and type"). The window must be open, even under Allow.
+     */
+    suspend fun allowChange(tool: String, serial: String, action: String, app: String?, phrase: String = CAPTURE_PHRASE): Gate {
+        val allow = settings().changeMode == ChangeMode.Allow
         val key = Key(serial, tool)
         return lock(key).withLock {
-            val c = registry.controller(serial) ?: return@withLock Gate.Refused(noWindow(serial))
-            if (grants[key]?.holds(c) == true) return@withLock Gate.Allowed
-            denied[key]?.let { until -> if (clock() < until) return@withLock Gate.Refused(deniedCopy(tool, serial)) }
-            askControl(key, c, tool, serial, action, app)
+            val c = windows.window(serial) ?: return@withLock Gate.Refused(noWindow(serial))
+            if (allow) return@withLock Gate.Allowed.also { start(key, askedUser = false) }
+            if (holds(key, c)) return@withLock Gate.Allowed
+            // Control taken under Allow mode holds no grant: once the mode is Ask me it is over.
+            end(key, ControlEnd.ModeChanged)
+            denied[key]?.let { until -> if (clock() < until) return@withLock Gate.Refused(deniedCopy(tool, serial, phrase)) }
+            askControl(key, c, tool, serial, action, app, phrase)
         }
     }
 
-    /** "Let <tool> control capture?" in [c]'s window; Allow grants, Don't allow refuses for [DENY_MS]. Under the lock. */
-    private suspend fun askControl(key: Key, c: NetworkController, tool: String, serial: String, action: String, app: String?): Gate {
-        val answer = withTimeoutOrNull(answerTimeoutMs) { c.askAgentControl(AgentLabels.label(tool), action, app) }
+    /**
+     * May [tool] [action] on [serial], asked for this change alone (a quick action marked confirm)? Always asks, even
+     * under Allow or with a grant, and its Allow grants nothing more. Still needs the window; the no-answer timeout
+     * and Don't allow's minute work as in [allowChange].
+     */
+    suspend fun askEveryTime(tool: String, serial: String, action: String, phrase: String): Gate {
+        val key = Key(serial, tool)
+        return lock(key).withLock {
+            val c = windows.window(serial) ?: return@withLock Gate.Refused(noWindow(serial))
+            denied[key]?.let { until -> if (clock() < until) return@withLock Gate.Refused(deniedCopy(tool, serial, phrase)) }
+            askControl(key, c, tool, serial, action, null, phrase, everyTime = true)
+        }
+    }
+
+    /**
+     * "Let <tool> <phrase> …?" in [c]'s window; Allow grants (unless [everyTime]), Don't allow refuses for [DENY_MS].
+     * Under the lock.
+     */
+    private suspend fun askControl(
+        key: Key, c: DeviceWindow, tool: String, serial: String, action: String, app: String?,
+        phrase: String = CAPTURE_PHRASE, everyTime: Boolean = false,
+    ): Gate {
+        val before = releases.get()
+        val answer = withTimeoutOrNull(answerTimeoutMs) { c.askAgentChange(AgentLabels.label(tool), action, app, phrase, everyTime) }
+        if (answer == AgentAnswer.Allowed && releases.get() != before) return Gate.Refused(RELEASED)
         return when (answer) {
             null, AgentAnswer.Closed -> unanswered(c, serial)
             AgentAnswer.Dismissed -> Gate.Refused(DISMISSED)
             AgentAnswer.Denied -> {
                 denied[key] = clock() + DENY_MS
-                Gate.Refused(deniedCopy(tool, serial))
+                Gate.Refused(deniedCopy(tool, serial, phrase))
             }
             AgentAnswer.Allowed -> {
                 denied.remove(key)
-                grants[key] = Grant(WeakReference(c), c.userStops)
-                c.noteAgentGranted(tool)
+                if (!everyTime) {
+                    // Show window while the question was open: the grant is the new window's.
+                    val w = current(c)
+                    grants[key] = Grant(WeakReference(w))
+                    w.noteAgentGranted(tool)
+                    start(key, askedUser = true)
+                }
                 Gate.Allowed
             }
         }
     }
 
     /**
-     * May [tool] take control of [serial] and switch it to All apps (start_capture or set_mode with mode all)? Off
-     * refuses, then "Watch every app" must be on; Allow lets it through. Under Ask me a tool holding a grant confirms
+     * May [tool] take control of [serial] and switch it to All apps (start_capture or set_mode with mode all)?
+     * Allow lets it through. Under Ask me a tool holding a
+     * grant confirms
      * "Watch every app?" ([allowAllApps]); one without asks once, "Let <tool> control capture?" naming the whole phone
      * ("wants to watch every app on <device>"), and that Allow grants control and All apps for this call.
      */
     suspend fun allowAllAppsControl(tool: String, serial: String): Gate {
-        val s = settings()
-        if (s.control == AgentControl.Off) return Gate.Refused(OFF)
-        if (!s.allApps) return Gate.Refused(ALL_APPS_OFF)
-        if (s.control == AgentControl.Allow) return Gate.Allowed
+        val allow = settings().changeMode == ChangeMode.Allow
         val key = Key(serial, tool)
         return lock(key).withLock {
-            val c = registry.controller(serial) ?: return@withLock Gate.Refused(noWindow(serial))
-            if (grants[key]?.holds(c) == true) return@withLock askWholePhone(key, c, serial)
+            val c = windows.window(serial) ?: return@withLock Gate.Refused(noWindow(serial))
+            if (allow) return@withLock Gate.Allowed.also { start(key, askedUser = false) }
+            if (holds(key, c)) return@withLock askWholePhone(key, c, serial)
+            end(key, ControlEnd.ModeChanged)
             denied[key]?.let { until -> if (clock() < until) return@withLock Gate.Refused(deniedCopy(tool, serial)) }
             deniedAll[key]?.let { until -> if (clock() < until) return@withLock Gate.Refused(ALL_DENIED) }
             askControl(key, c, tool, serial, WHOLE_PHONE_VERB, null)
@@ -156,23 +218,21 @@ class PermissionGate(
     }
 
     /**
-     * May [tool] switch [serial] to All apps? Needs "Watch every app"; under Ask me the user confirms "Watch every
-     * app?" each time (control itself is [allowControl]'s question).
+     * May [tool] switch [serial] to All apps? Under Ask me the user confirms "Watch every
+     * app?" each time (control itself is [allowChange]'s question).
      */
     suspend fun allowAllApps(tool: String, serial: String): Gate {
-        val s = settings()
-        if (s.control == AgentControl.Off) return Gate.Refused(OFF)
-        if (!s.allApps) return Gate.Refused(ALL_APPS_OFF)
-        if (s.control == AgentControl.Allow) return Gate.Allowed
+        val allow = settings().changeMode == ChangeMode.Allow
         val key = Key(serial, tool)
         return lock(key).withLock {
-            val c = registry.controller(serial) ?: return@withLock Gate.Refused(noWindow(serial))
+            val c = windows.window(serial) ?: return@withLock Gate.Refused(noWindow(serial))
+            if (allow) return@withLock Gate.Allowed
             askWholePhone(key, c, serial)
         }
     }
 
     /** "Watch every app?" in [c]'s window, unless refused in the last [DENY_MS]. Under the lock. */
-    private suspend fun askWholePhone(key: Key, c: NetworkController, serial: String): Gate {
+    private suspend fun askWholePhone(key: Key, c: DeviceWindow, serial: String): Gate {
         deniedAll[key]?.let { until -> if (clock() < until) return Gate.Refused(ALL_DENIED) }
         return when (withTimeoutOrNull(answerTimeoutMs) { c.askAgentWholePhone(AgentLabels.label(key.tool)) }) {
             null, AgentAnswer.Closed -> unanswered(c, serial)
@@ -185,9 +245,12 @@ class PermissionGate(
         }
     }
 
-    /** No answer came: the question timed out, or its window closed. */
-    private fun unanswered(c: NetworkController, serial: String): Gate.Refused =
-        if (registry.controller(serial) === c) Gate.Refused(NO_ANSWER) else Gate.Refused(closed(serial))
+    /**
+     * No answer came: the question timed out, or its window closed. While the phone's session still runs (in a window
+     * it moved to, or back in the background) that is no answer, not a session ending.
+     */
+    private fun unanswered(c: DeviceWindow, serial: String): Gate.Refused =
+        if (windows.window(serial) != null || c.handedOff) Gate.Refused(NO_ANSWER) else Gate.Refused(closed(serial))
 
     /**
      * The refusal while [tool] is in its Don't allow minute on [serial], else null. Never asks: clear and save follow
@@ -198,18 +261,80 @@ class PermissionGate(
         return if (clock() < until) Gate.Refused(deniedCopy(tool, serial)) else null
     }
 
+    /**
+     * [allowChange]'s refusal while [tool] is in its Don't allow minute on [serial] (or one [keepDenial] kept), else
+     * null; null under Allow, which never refuses for a denial. Never asks: a check before work that the answer
+     * would undo (opening a session only to close it).
+     */
+    fun deniedChange(tool: String, serial: String, phrase: String): Gate.Refused? {
+        if (settings().changeMode == ChangeMode.Allow) return null
+        val key = Key(serial, tool)
+        val until = maxOf(denied[key] ?: 0L, keptDenied[key] ?: 0L)
+        if (clock() < until) return Gate.Refused(deniedCopy(tool, serial, phrase))
+        keptDenied.remove(key)
+        return null
+    }
+
+    /**
+     * Keeps [tool]'s Don't allow minute on [serial] past its window or session closing (which clears [denied]): a
+     * background session the answer ended. The next [deniedChange] in the minute refuses before a new one opens.
+     */
+    fun keepDenial(tool: String, serial: String) {
+        val key = Key(serial, tool)
+        denied[key]?.let { keptDenied[key] = it }
+    }
+
     /** The banner's Take back: [tool] loses its grant on [serial] (its next control call asks again). */
     fun takeBack(serial: String, tool: String) {
         grants.remove(Key(serial, tool))
+        end(Key(serial, tool), ControlEnd.TakenBack)
+    }
+
+    /** The tools controlling [serial] now (from their first allowed change until their control ends). */
+    fun controllers(serial: String): List<String> = controlling.filter { it.serial == serial }.map { it.tool }
+
+    /** No session of [tool] is connected any more: its grants on every phone end (a new session asks again). */
+    fun toolLeft(tool: String) {
+        releases.incrementAndGet()
+        grants.keys.removeIf { it.tool == tool }
+        controlling.filter { it.tool == tool }.forEach { end(it, ControlEnd.AgentLeft) }
+    }
+
+    /** Agent access was turned off: every grant and every agent's control ends. */
+    fun accessOff() {
+        releases.incrementAndGet()
+        grants.clear()
+        controlling.toList().forEach { end(it, ControlEnd.AccessOff) }
     }
 
     init {
-        registry.onClosed(::onWindowClosed)
+        windows.onClosed(::onWindowClosed)
+        windows.onOpened(::onWindowOpened)
     }
 
-    /** [serial]'s mirror window closed: every grant and refusal on it ends, and its idle locks go. */
+    /**
+     * A window opened: what agents did in the session it continues (Show window) shows in its chip, the grants carried
+     * to it with their last actions and recording.
+     */
+    private suspend fun onWindowOpened(w: DeviceWindow) {
+        grants.keys.filter { it.serial == w.serial && holds(it, w) }.forEach { w.noteAgentGranted(it.tool) }
+        windows.handOver(w)
+    }
+
+    /**
+     * [serial]'s mirror window (or background session) closed: every grant and refusal on it ends, and its idle locks
+     * go. A window shown from a background session that went back there hands its grants back instead.
+     */
     fun onWindowClosed(serial: String) {
+        // Its session went back to the background (the window was shown from there): control goes on there.
+        windows.window(serial)?.let { back ->
+            val granted = grants.keys.filter { it.serial == serial }
+            granted.forEach { grants[it] = Grant(WeakReference(back)) }
+            windows.handBack(serial, granted.map { it.tool })
+            return
+        }
         grants.keys.removeIf { it.serial == serial }
+        controlling.filter { it.serial == serial }.forEach { end(it, ControlEnd.WindowClosed) }
         denied.keys.removeIf { it.serial == serial }
         deniedAll.keys.removeIf { it.serial == serial }
         locks.entries.removeIf { (key, lock) -> key.serial == serial && !lock.isLocked }
@@ -224,29 +349,49 @@ class PermissionGate(
         /** How long Don't allow refuses a tool without asking again. */
         const val DENY_MS = 60_000L
 
-        const val OFF = "The user turned off agent control in Scrcpy Vwr Settings › AI"
         const val NO_ANSWER = "No answer from the user"
+
+        /** Agent access turned off, or an agent's session ended, while the prompt was open. */
+        const val RELEASED = "Agent access changed while the user was being asked. Ask again."
 
         /** Esc or a click outside the prompt: this call only is refused. */
         const val DISMISSED = "The user dismissed the prompt"
 
-        /** A call in flight when the user pressed Take back (or Stop): its change is dropped. */
+        /** A call in flight when the user pressed Take back: its change is dropped. */
         fun takenBack(serial: String) = "The user took back control of capture on $serial."
+
+        /** A change under way (typing, a swipe) when the user pressed Take back: the rest is dropped. */
+        fun takenBackChange(serial: String) = "The user took back control of $serial, so the rest wasn't sent."
+
+        /** A call in flight when the user pressed Stop: its change is dropped. */
+        fun stopped(serial: String) = "The user stopped capture on $serial while this call was waiting."
 
         /** The control prompt's action when a tool asks for All apps: "<tool> wants to watch every app on <device>". */
         const val WHOLE_PHONE_VERB = NetConfirm.AgentControl.WHOLE_PHONE_VERB
-        const val ALL_APPS_OFF =
-            "Watching every app is off. The user can turn on \"Watch every app\" in Scrcpy Vwr Settings › AI; " +
-                "until then, watch named apps (mode \"picked\" with apps)."
+
+        /** Capture's title phrase: "Let <tool> control capture?". */
+        const val CAPTURE_PHRASE = NetConfirm.AgentControl.CAPTURE_PHRASE
         const val ALL_DENIED =
             "The user didn't allow watching every app. Don't ask again for a minute; watch named apps instead."
 
-        fun deniedCopy(tool: String, serial: String) =
-            "The user didn't allow ${AgentLabels.label(tool)} to control capture on $serial. Don't ask again for a " +
-                "minute; reading the capture still works."
+        /** The refusal after Don't allow, naming the change by its title [phrase] ("tap and type"). */
+        fun deniedCopy(tool: String, serial: String, phrase: String = CAPTURE_PHRASE): String =
+            if (phrase == CAPTURE_PHRASE) {
+                "The user didn't allow ${AgentLabels.label(tool)} to control capture on $serial. Don't ask again for a " +
+                    "minute; reading the capture still works."
+            } else {
+                "The user didn't allow ${AgentLabels.label(tool)} to ${NetConfirm.AgentControl.phraseOn(phrase, serial)}. " +
+                    "Don't ask again for a minute."
+            }
 
         fun noWindow(serial: String) = "No mirror window is open for $serial. Ask the user to open it."
 
-        fun closed(serial: String) = "The mirror window for $serial closed."
+        /** A change that needs a session (a mirror window or a background session) on a phone with neither. */
+        fun noSession(serial: String) =
+            "No session on $serial. Ask the user whether to run it in the background or open a window, then call start_session."
+
+        /** The phone's session (its mirror window or its background session) ended under a call. */
+        fun closed(serial: String) =
+            "The session on $serial ended (its mirror window closed or its background session ended)."
     }
 }

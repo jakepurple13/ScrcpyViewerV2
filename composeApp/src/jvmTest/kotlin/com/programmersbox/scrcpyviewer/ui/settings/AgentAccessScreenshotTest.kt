@@ -9,6 +9,13 @@ import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.WindowInfo
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -28,8 +35,12 @@ import java.nio.file.Files
 import java.nio.file.Paths
 import java.time.Instant
 import kotlin.test.Test
+import kotlin.test.assertEquals
 
-/** Settings › AI with agent access off and on, at 360, 700 and 1000 dp windows (`build/screenshots/agent-access-*`). */
+/**
+ * Settings › AI with agent access off, and on at each tab, at 360, 700 and 1000 dp windows
+ * (`build/screenshots/agent-access-*`).
+ */
 class AgentAccessScreenshotTest {
     private val outDir = Paths.get(System.getProperty("user.dir")).resolve("build/screenshots")
 
@@ -55,7 +66,17 @@ class AgentAccessScreenshotTest {
         ),
     )
 
-    private fun shot(name: String, window: Int, height: Int, state: SettingsUiState) = onEdt {
+    /** Opens Settings › AI's [label] tab, found by its description. */
+    private fun ImageComposeScene.openTab(label: String) {
+        fun walk(n: SemanticsNode): List<SemanticsNode> = listOf(n) + n.children.flatMap(::walk)
+        val tab = semanticsOwners.flatMap { walk(it.unmergedRootSemanticsNode) }.first { n ->
+            n.config.getOrNull(SemanticsProperties.Role) == Role.Tab &&
+                n.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(label) == true
+        }
+        tab.config[SemanticsActions.OnClick].action?.invoke()
+    }
+
+    private fun shot(name: String, window: Int, height: Int, state: SettingsUiState, tab: String? = null) = onEdt {
         val content = window - 61
         val info = object : WindowInfo {
             override val isWindowFocused = true
@@ -75,6 +96,10 @@ class AgentAccessScreenshotTest {
         try {
             var t = 0L
             repeat(120) { scene.render(t).close(); t += 16_000_000 }
+            if (tab != null) {
+                scene.openTab(tab)
+                repeat(120) { scene.render(t).close(); t += 16_000_000 }
+            }
             val image = scene.render(t)
             val out = outDir.resolve(name)
             Files.createDirectories(out.parent)
@@ -84,11 +109,64 @@ class AgentAccessScreenshotTest {
         }
     }
 
+    /**
+     * The group switch (off, mixed, on) beside the themed Switch (off, on) in each style, neon on so the glow shows
+     * (`build/screenshots/agent-mixed-switch-<style>.png`).
+     */
+    @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+    @Test
+    fun mixedSwitchInEveryStyle() {
+        for (style in com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle.entries) onEdt {
+            val theme = com.programmersbox.scrcpyviewer.ui.theme.AppTheme(mode = ThemeMode.Dark, style = style, neon = true)
+            val scene = ImageComposeScene(420, 80, Density(1f)) {
+                ScrcpyViewerTheme(theme) {
+                    CompositionLocalProvider(LocalReduceMotion provides true) {
+                        Surface {
+                            androidx.compose.foundation.layout.Row(
+                                Modifier.padding(16.dp),
+                                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(16.dp),
+                                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                            ) {
+                                for (s in listOf(ToggleableState.Off, ToggleableState.Indeterminate, ToggleableState.On)) {
+                                    MixedSwitch(s, rememberMixedSwitchLook(s), onClick = {})
+                                }
+                                com.programmersbox.scrcpyviewer.ui.theme.Switch(checked = false, onCheckedChange = null)
+                                com.programmersbox.scrcpyviewer.ui.theme.Switch(checked = true, onCheckedChange = null)
+                            }
+                        }
+                    }
+                }
+            }
+            try {
+                var t = 0L
+                repeat(30) { scene.render(t).close(); t += 16_000_000 }
+                val states = mutableListOf<ToggleableState>()
+                fun walk(node: SemanticsNode) {
+                    node.config.getOrNull(SemanticsProperties.ToggleableState)?.let { states += it }
+                    node.children.forEach(::walk)
+                }
+                scene.semanticsOwners.forEach { walk(it.unmergedRootSemanticsNode) }
+                assertEquals(
+                    listOf(ToggleableState.Off, ToggleableState.Indeterminate, ToggleableState.On),
+                    states.take(3), "$style: the group switch's three states",
+                )
+                val out = outDir.resolve("agent-mixed-switch-${style.name.lowercase()}.png")
+                Files.createDirectories(out.parent)
+                Files.write(out, scene.render(t).encodeToData(org.jetbrains.skia.EncodedImageFormat.PNG)!!.bytes)
+            } finally {
+                scene.close()
+            }
+        }
+    }
+
     @Test
     fun renders() {
-        for ((window, height) in listOf(360 to 4600, 700 to 2900, 1000 to 2200)) {
+        for ((window, height) in listOf(360 to 3200, 700 to 2000, 1000 to 1400)) {
             shot("agent-access-$window-off.png", window, 800, SettingsUiState())
             shot("agent-access-$window-on.png", window, height, on)
+            shot("agent-access-$window-phone.png", window, height, on, tab = "Phone")
+            shot("agent-access-$window-network.png", window, height, on, tab = "Network")
+            shot("agent-access-$window-connection.png", window, height, on, tab = "Connection")
         }
     }
 }

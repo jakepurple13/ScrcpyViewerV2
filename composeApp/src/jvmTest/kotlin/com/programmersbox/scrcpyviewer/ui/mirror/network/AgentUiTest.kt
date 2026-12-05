@@ -65,7 +65,7 @@ class AgentUiTest {
 
         /** [tool] asks for control and the user allows it (in the controller, not through the UI). */
         fun grant(tool: String) {
-            val call = rig.scope.async { gate!!.allowControl(tool, "serial", "start watching", null) }
+            val call = rig.scope.async { gate!!.allowChange(tool, "serial", "start watching", null) }
             rig.advance()
             controller.allowAgentControl(controller.confirm!!)
             rig.advance()
@@ -116,7 +116,7 @@ class AgentUiTest {
         val a = Agents()
         a.rig.watching()
         try {
-            val call = a.rig.scope.async { a.gate!!.allowControl(claude, "serial", "start watching", "com.example.shop") }
+            val call = a.rig.scope.async { a.gate!!.allowChange(claude, "serial", "start watching", "com.example.shop") }
             a.rig.advance()
             // The mirror window shows it whatever tab is open; the tab's own dialog host leaves it alone.
             val d = netScene(a.rig, 1000) {
@@ -127,8 +127,8 @@ class AgentUiTest {
             assertEquals(1, d.nodes().count { n -> n.texts().any { it == "Let Claude Code control capture?" } })
             assertNotNull(
                 d.nodeContaining(
-                    "Claude Code wants to start watching com.example.shop on serial. It can then start, stop and change " +
-                        "apps in this window until you close it.",
+                    "Claude Code wants to start watching com.example.shop on serial. Allow lets it make any change you've " +
+                        "switched on in Settings › AI until this window closes.",
                 ),
             )
             assertNotNull(d.node("Don't allow"))
@@ -138,7 +138,7 @@ class AgentUiTest {
             assertTrue(a.gate!!.granted("serial", claude))
             assertNull(d.node("Let Claude Code control capture?"))
 
-            val codex = a.rig.scope.async { a.gate!!.allowControl("codex", "serial", "start watching", null) }
+            val codex = a.rig.scope.async { a.gate!!.allowChange("codex", "serial", "start watching", null) }
             d.settle(a.rig)
             d.click("Don't allow")
             d.settle(a.rig)
@@ -152,7 +152,7 @@ class AgentUiTest {
 
     @Test
     fun `asking for All apps names the whole phone and carries its warnings`() = onEdt {
-        val a = Agents(AgentSettings(enabled = true, allApps = true))
+        val a = Agents(AgentSettings(enabled = true, switches = mapOf("all_apps" to true)))
         a.rig.watching()
         try {
             val call = a.rig.scope.async { a.gate!!.allowAllAppsControl(claude, "serial") }
@@ -182,13 +182,13 @@ class AgentUiTest {
         val a = Agents()
         a.rig.watching()
         try {
-            val call = a.rig.scope.async { a.gate!!.allowControl(claude, "serial", "start watching", null) }
+            val call = a.rig.scope.async { a.gate!!.allowChange(claude, "serial", "start watching", null) }
             a.rig.advance()
             a.controller.escapeConfirm(a.controller.confirm)
             a.rig.advance()
             assertEquals(Gate.Refused(PermissionGate.DISMISSED), call.getCompleted())
             // No minute's lock: the next call asks again.
-            a.rig.scope.async { a.gate!!.allowControl(claude, "serial", "start watching", null) }
+            a.rig.scope.async { a.gate!!.allowChange(claude, "serial", "start watching", null) }
             a.rig.advance()
             assertTrue(a.controller.confirm is NetConfirm.AgentControl)
         } finally {
@@ -229,7 +229,7 @@ class AgentUiTest {
             try {
                 a.agent {
                     setAgentApps(claude, setOf(CHROME.packageName))
-                    noteAgentCall(claude)
+                    noteAgentCall(claude, "read requests")
                 }
                 val frame = mutableStateOf<VideoFrame?>(null)
                 val d = netScene(a.rig, w, height = 760) {
@@ -258,7 +258,7 @@ class AgentUiTest {
             a.grant(claude)
             a.agent {
                 setAgentApps(claude, setOf(CHROME.packageName))
-                noteAgentCall(claude)
+                noteAgentCall(claude, "read requests")
             }
             val d = window(a, 1000)
             d.settle(a.rig)
@@ -334,23 +334,73 @@ class AgentUiTest {
     }
 
     @Test
-    fun `a reading-only banner goes 30 s after the last call`() = onEdt {
+    fun `an Allow mode agent that watches apps keeps the chip with no recent call`() = onEdt {
+        val a = Agents()
+        a.rig.watching()
+        try {
+            // Allow mode records no grant: only the watch list shows the agent can change the phone.
+            a.agent { setAgentApps(claude, setOf(CHROME.packageName)) }
+            a.rig.advance(61_000)
+            var seen: List<com.programmersbox.scrcpyviewer.ui.mirror.agent.AgentPresence>? = null
+            val d = netScene(a.rig, 700) {
+                seen = com.programmersbox.scrcpyviewer.ui.mirror.agent.rememberAgentStrip(a.controller, true)?.agents
+            }
+            d.settle(a.rig)
+            assertEquals(listOf<String>(), a.controller.agentRecent, "no recent call")
+            assertEquals(listOf<String>(), a.controller.agentsGranted, "no grant")
+            val agent = assertNotNull(seen?.singleOrNull(), "chip still lists the watching agent")
+            assertEquals(claude, agent.tool)
+            assertTrue(agent.granted, "listed as able to change the phone")
+            d.scene.close()
+        } finally {
+            a.rig.close()
+        }
+    }
+
+    @Test
+    fun `take back on the recording agent also stops its recording`() = onEdt {
+        val a = Agents()
+        a.rig.watching()
+        try {
+            a.agent { noteAgentCall(claude, "recording_start") }
+            a.agent { noteAgentCall("codex", "list_dir") }
+            a.agent { noteAgentRecording(claude, 0L) }
+            var stops = 0
+            var strip: com.programmersbox.scrcpyviewer.ui.mirror.agent.AgentStrip? = null
+            val d = netScene(a.rig, 700) {
+                strip = com.programmersbox.scrcpyviewer.ui.mirror.agent.rememberAgentStrip(a.controller, true) { stops++ }
+            }
+            d.settle(a.rig)
+            assertNotNull(strip).onTakeBack("codex")
+            d.settle(a.rig)
+            assertEquals(0, stops, "an agent that isn't recording leaves the recording alone")
+            assertNotNull(strip).onTakeBack(claude)
+            d.settle(a.rig)
+            assertEquals(1, stops, "taking back the recording agent stops its recording")
+            d.scene.close()
+        } finally {
+            a.rig.close()
+        }
+    }
+
+    @Test
+    fun `a reading-only banner goes a minute after the last call`() = onEdt {
         val a = Agents()
         a.rig.watching()
         try {
             val d = window(a, 1000)
-            a.agent { noteAgentCall(claude) }
+            a.agent { noteAgentCall(claude, "read requests") }
             d.frames(20)
             assertTrue(d.shownContaining("Claude Code is reading captures"), "banner for a reading tool")
-            a.rig.advance(20_000)
-            a.agent { noteAgentCall("codex") }
+            a.rig.advance(50_000)
+            a.agent { noteAgentCall("codex", "read requests") }
             d.frames(20)
             assertTrue(d.shownContaining("Codex is reading captures · 2 agents reading"), "two tools")
             a.rig.advance(10_100)
             d.frames(20)
             assertTrue(d.shownContaining("Codex is reading captures"), "Codex still recent")
-            assertFalse(d.shownContaining("2 agents reading"), "Claude Code's 30 s are over")
-            a.rig.advance(20_000)
+            assertFalse(d.shownContaining("2 agents reading"), "Claude Code's minute is over")
+            a.rig.advance(50_000)
             d.frames(20)
             assertEquals(listOf<String>(), a.controller.agentRecent)
             assertFalse(d.shownContaining("is reading captures"), "banner gone")
@@ -361,18 +411,36 @@ class AgentUiTest {
     }
 
     @Test
-    fun `the banner stays while an agent controls, past its 30 s`() = onEdt {
+    fun `a tool's last action goes with its recent timer unless it holds a grant, and on close`() = onEdt {
+        val a = Agents()
+        a.rig.watching()
+        try {
+            a.agent { noteAgentCall("codex", "read requests") }
+            a.grant(claude)
+            a.agent { noteAgentCall(claude, "set_apps Chrome") }
+            assertEquals(mapOf("codex" to "read requests", claude to "set_apps Chrome"), a.controller.agentLast)
+            a.rig.advance(61_000)
+            assertEquals(mapOf(claude to "set_apps Chrome"), a.controller.agentLast, "no grant: pruned; grant: kept")
+            a.controller.close()
+            assertEquals(emptyMap(), a.controller.agentLast)
+        } finally {
+            a.rig.close()
+        }
+    }
+
+    @Test
+    fun `the banner stays while an agent controls, past its minute`() = onEdt {
         val a = Agents()
         a.rig.watching()
         try {
             a.grant(claude)
             a.agent {
                 setAgentApps(claude, setOf(CHROME.packageName))
-                noteAgentCall(claude)
+                noteAgentCall(claude, "read requests")
             }
             val d = window(a, 1000)
             d.settle(a.rig)
-            a.rig.advance(31_000)
+            a.rig.advance(61_000)
             d.frames(20)
             assertTrue(d.shownContaining("Claude Code started watching Chrome"), "watching, no recent call")
             assertFalse(d.shownContaining("agents reading") || d.shownContaining("agent reading"), "nobody read lately")
@@ -389,7 +457,7 @@ class AgentUiTest {
 
             // All apps held by a tool with no grant (Allow) keeps it too.
             a.agent { setAgentMode("codex", CaptureMode.All) }
-            a.rig.advance(31_000)
+            a.rig.advance(61_000)
             d.frames(20)
             assertTrue(d.shownContaining("Codex started watching every app"), "holding All apps")
             d.scene.close()
@@ -405,7 +473,7 @@ class AgentUiTest {
         try {
             a.agent {
                 setAgentMode(claude, CaptureMode.All)
-                noteAgentCall(claude)
+                noteAgentCall(claude, "read requests")
             }
             val d = window(a, 1000)
             d.settle(a.rig)
@@ -450,7 +518,7 @@ class AgentUiTest {
             fun height() = d.node("Take back")?.boundsInRoot?.height ?: 0f
             a.agent {
                 setAgentApps(claude, setOf(CHROME.packageName))
-                noteAgentCall(claude)
+                noteAgentCall(claude, "read requests")
             }
             val seen = List(90) {
                 d.frame()
@@ -475,7 +543,7 @@ class AgentUiTest {
             val d = window(a, 1000, motion = false)
             d.settle(a.rig)
             fun height() = d.nodes().firstOrNull { n -> n.texts().any { "is reading" in it } }?.boundsInRoot?.height ?: 0f
-            a.agent { noteAgentCall(claude) }
+            a.agent { noteAgentCall(claude, "read requests") }
             d.frames(2)
             val first = height()
             d.frames(60)
@@ -496,8 +564,8 @@ class AgentUiTest {
                 a.agent {
                     setAgentApps(claude, linkedSetOf(MAPS.packageName, CHROME.packageName))
                     setAgentApps("codex", setOf(CHROME.packageName))
-                    noteAgentCall("codex")
-                    noteAgentCall(claude)
+                    noteAgentCall("codex", "read requests")
+                    noteAgentCall(claude, "read requests")
                 }
                 val d = window(a, w)
                 d.settle(a.rig)

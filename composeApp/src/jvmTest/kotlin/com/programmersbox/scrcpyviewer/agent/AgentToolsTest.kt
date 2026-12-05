@@ -1,5 +1,9 @@
 package com.programmersbox.scrcpyviewer.agent
 
+import androidx.compose.ui.unit.IntSize
+import com.programmersbox.scrcpyviewer.agent.tools.FakeAgentAdb
+import com.programmersbox.scrcpyviewer.agent.tools.LogcatBuffers
+import com.programmersbox.scrcpyviewer.agent.tools.PhoneDeps
 import com.programmersbox.scrcpyviewer.adb.Device
 import com.programmersbox.scrcpyviewer.adb.DeviceInfo
 import com.programmersbox.scrcpyviewer.adb.DeviceState
@@ -54,12 +58,14 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Instant
 import java.time.LocalDateTime
 import java.util.concurrent.Executors
 import kotlin.io.path.readText
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
@@ -70,112 +76,38 @@ import kotlin.test.assertTrue
  * fake capture. The controller lives on its own thread, as on the UI thread.
  */
 class AgentToolsTest {
-    private val key = AccessKey.generate()
-    private val activity = AgentActivity()
-    private val cleanup = mutableListOf<suspend () -> Unit>()
-    private val executor = Executors.newSingleThreadExecutor { Thread(it, "fake-ui") }
-    private val ui = executor.asCoroutineDispatcher()
-    private val scope = CoroutineScope(SupervisorJob() + ui)
-    private val registry = CaptureRegistry(scope)
-    private val downloads: Path = Files.createTempDirectory("agent-har")
-
-    @Volatile
-    private var settings = AgentSettings(enabled = true, key = key)
-
-    private lateinit var controller: NetworkController
-    private lateinit var agentServer: AgentServer
-    private val transports = HashMap<Client, StreamableHttpClientTransport>()
-    private lateinit var capture: FakeCapture
-    private val installer = FakeInstaller()
-    private val setup = FakeSetup()
-
-    private val phone = Device("serial", DeviceState.Device, "device", "SM_A156U1", "a15", 1, false, DeviceInfo("SM-A156U1", "14", 34))
+    private val h = AgentHarness()
+    private val activity get() = h.activity
+    private val downloads get() = h.downloads
+    private val controller get() = h.controller
+    private val agentServer get() = h.agentServer
+    private val transports get() = h.transports
+    private val capture get() = h.capture
+    private val installer get() = h.installer
+    private val setup get() = h.setup
+    private var settings: AgentSettings
+        get() = h.settings
+        set(value) {
+            h.settings = value
+        }
+    private val phone get() = h.phone
 
     @AfterTest
-    fun tearDown(): Unit = runBlocking {
-        cleanup.asReversed().forEach { runCatching { it() } }
-        scope.cancel()
-        executor.shutdownNow()
-        downloads.toFile().deleteRecursively()
-    }
+    fun tearDown() = h.close()
 
-    private fun openWindow() = runBlocking {
-        withContext(ui) {
-            controller = NetworkController(
-                serial = "serial", installer = installer, setup = setup,
-                sessionFactory = { sink -> FakeCapture(sink).also { capture = it } }, probe = FakeProbe(),
-                apps = { listOf(app("com.a"), app("com.b")) }, parentScope = scope, registry = registry, notify = {},
-                telemetry = FakeTelemetry(), autoStart = false, saveAutoStart = {}, computerName = { "Studio" },
-                deviceName = { "Galaxy A15" },
-            )
-        }
-    }
+    private fun openWindow() = h.openWindow()
 
-    private suspend fun startServer(): Int {
-        val captures = AgentCaptures(registry, { listOf(phone) }, { settings }, Dispatchers.IO)
-        val gate = PermissionGate({ settings }, registry)
-        val tools = AgentToolsImpl(
-            captures, gate, registry, { settings }, appVersion = "9.9.9", downloads = { downloads },
-            now = { LocalDateTime.of(2026, 12, 1, 10, 30, 5) },
-        )
-        val port = ServerSocket(0, 0, InetAddress.getLoopbackAddress()).use { it.localPort }
-        settings = settings.copy(port = port)
-        val flow = kotlinx.coroutines.flow.MutableStateFlow(settings)
-        val server = AgentServer(flow, tools, activity, appVersion = "9.9.9").also { agentServer = it }
-        cleanup += { server.stop() }
-        server.start()
-        return assertIs<ServerState.Listening>(server.state.value).port
-    }
+    private suspend fun startServer(): Int = h.start()
 
-    private suspend fun connect(port: Int, name: String): Client {
-        val http = HttpClient(CIO) { install(SSE) }
-        val client = Client(Implementation(name = name, version = "1.0"))
-        val transport = StreamableHttpClientTransport(http, "http://127.0.0.1:$port/mcp") {
-            header(HttpHeaders.Authorization, "Bearer $key")
-        }
-        cleanup += { runCatching { client.close() }; http.close() }
-        client.connect(transport)
-        transports[client] = transport
-        return client
-    }
+    private suspend fun connect(port: Int, name: String): Client = h.connect(port, name)
 
-    private suspend fun Client.call(name: String, vararg args: Pair<String, Any?>): CallToolResult {
-        val json = JsonObject(args.associate { (k, v) -> k to toJson(v) })
-        return callTool(CallToolRequest(CallToolRequestParams(name = name, arguments = json)))
-    }
+    private suspend fun until(cond: () -> Boolean) = h.until(cond)
 
-    private fun toJson(v: Any?): JsonElement = when (v) {
-        null -> kotlinx.serialization.json.JsonNull
-        is String -> JsonPrimitive(v)
-        is Number -> JsonPrimitive(v)
-        is Boolean -> JsonPrimitive(v)
-        is List<*> -> JsonArray(v.map(::toJson))
-        else -> error("unsupported $v")
-    }
+    private suspend fun <T> onUi(block: () -> T): T = h.onUi(block)
 
-    private val CallToolResult.text: String get() = (content.single() as TextContent).text
-    private val CallToolResult.obj: JsonObject get() = Json.parseToJsonElement(text).jsonObject
+    private suspend fun feed(vararg es: Exchange) = h.feed(*es)
 
-    private fun CallToolResult.ok(): CallToolResult = apply { assertTrue(isError != true, "expected success, got $text") }
-
-    private fun CallToolResult.error(): String {
-        assertEquals(true, isError, "expected an error, got $text")
-        return text
-    }
-
-    /** Polls [cond] (on the UI thread) until it holds; no fixed sleeps. */
-    private suspend fun until(cond: () -> Boolean) = withTimeout(10_000) {
-        while (!withContext(ui) { cond() }) delay(10)
-    }
-
-    private suspend fun <T> onUi(block: () -> T): T = withContext(ui) { block() }
-
-    private suspend fun feed(vararg es: Exchange) {
-        es.forEach(capture.onExchange)
-        until { es.all { controller.exchange(it.id) != null } }
-    }
-
-    private fun bg(): CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO).also { s -> cleanup += { s.cancel() } }
+    private fun bg(): CoroutineScope = h.bg()
 
     @Test
     fun listsEveryToolWithASchema(): Unit = runBlocking {
@@ -191,14 +123,14 @@ class AgentToolsTest {
 
     @Test
     fun offRefusesEveryControlToolWithTheOffCopy(): Unit = runBlocking {
-        settings = settings.copy(control = AgentControl.Off, allApps = true)
+        settings = settings.copy(changeMode = ChangeMode.Ask).withSwitch(AgentSwitch.AllApps, true).withSwitch(AgentSwitch.CaptureControl, false)
         openWindow()
         val client = connect(startServer(), "claude-code")
-        val off = "The user turned off agent control in Scrcpy Vwr Settings › AI"
+        val off = AgentToolsImpl.switchOff(AgentSwitch.CaptureControl)
         assertEquals(off, client.call("start_capture", "serial" to "serial", "apps" to listOf("com.a")).error())
         assertEquals(off, client.call("set_apps", "serial" to "serial", "apps" to listOf("com.a")).error())
         assertEquals(off, client.call("set_mode", "serial" to "serial", "mode" to "all").error())
-        // Letting go is always allowed, even under Off.
+        // Letting go is always allowed, even with Start, stop and pick apps off.
         client.call("stop_capture", "serial" to "serial").ok()
         client.call("set_mode", "serial" to "serial", "mode" to "picked").ok()
         // Reading still works.
@@ -206,6 +138,91 @@ class AgentToolsTest {
         assertTrue(onUi { controller.agentApps.value.isEmpty() })
         val refused = activity.events.value.filter { it.refused }
         assertTrue(refused.isNotEmpty() && refused.all { it.tool == "claude-code" })
+    }
+
+    @Test
+    fun aToolWithItsSwitchOffIsRefusedWithTheSwitchCopy(): Unit = runBlocking {
+        settings = settings.withSwitch(AgentSwitch.CaptureRead, false)
+        openWindow()
+        val client = connect(startServer(), "claude-code")
+        assertEquals(
+            "\"Read captures\" is off in Scrcpy Vwr Settings › AI › Network. Ask the user to turn it on.",
+            client.call("list_requests", "serial" to "serial").error(),
+        )
+    }
+
+    @Test
+    fun stopCaptureWorksWithStartStopAndPickAppsOff(): Unit = runBlocking {
+        settings = settings.withSwitch(AgentSwitch.CaptureControl, false)
+        openWindow()
+        val client = connect(startServer(), "claude-code")
+        onUi { controller.agentApps.value }.let { assertTrue(it.isEmpty()) }
+        // Hold an app while the switch is on, then turn it off: stop still lets go of it.
+        settings = settings.copy(changeMode = ChangeMode.Allow).withSwitch(AgentSwitch.CaptureControl, true)
+        client.call("start_capture", "serial" to "serial", "apps" to listOf("com.a")).ok()
+        assertEquals(setOf("com.a"), onUi { controller.agentApps.value["claude-code"] })
+        settings = settings.withSwitch(AgentSwitch.CaptureControl, false)
+        client.call("stop_capture", "serial" to "serial").ok()
+        assertTrue(onUi { controller.agentApps.value["claude-code"].orEmpty().isEmpty() })
+    }
+
+    @Test
+    fun setAppsOnlyDroppingAppsWorksWithStartStopAndPickAppsOff(): Unit = runBlocking {
+        settings = settings.copy(changeMode = ChangeMode.Allow).withSwitch(AgentSwitch.CaptureControl, true)
+        openWindow()
+        val client = connect(startServer(), "claude-code")
+        client.call("set_apps", "serial" to "serial", "apps" to listOf("com.a", "com.b")).ok()
+        settings = settings.withSwitch(AgentSwitch.CaptureControl, false)
+        client.call("set_apps", "serial" to "serial", "apps" to listOf("com.a")).ok()
+        assertEquals(setOf("com.a"), onUi { controller.agentApps.value["claude-code"] })
+        // Adding is refused with the switch copy.
+        assertEquals(
+            AgentToolsImpl.switchOff(AgentSwitch.CaptureControl),
+            client.call("set_apps", "serial" to "serial", "apps" to listOf("com.a", "com.b")).error(),
+        )
+        assertEquals(setOf("com.a"), onUi { controller.agentApps.value["claude-code"] })
+    }
+
+    @Test
+    fun allAppsRefusedWhenItsSwitchIsOff(): Unit = runBlocking {
+        settings = settings.copy(changeMode = ChangeMode.Allow).withSwitch(AgentSwitch.AllApps, false)
+        openWindow()
+        val client = connect(startServer(), "claude-code")
+        val copy = AgentToolsImpl.switchOff(AgentSwitch.AllApps)
+        assertEquals(copy, client.call("set_mode", "serial" to "serial", "mode" to "all").error())
+        assertEquals(copy, client.call("start_capture", "serial" to "serial", "mode" to "all").error())
+    }
+
+    @Test
+    fun listDevicesListsTheSwitchesThatAreOn(): Unit = runBlocking {
+        settings = settings.withSwitch(AgentSwitch.Export, false)
+        openWindow()
+        val client = connect(startServer(), "claude-code")
+        val caps = Json.parseToJsonElement(client.call("list_devices").ok().text).jsonArray.single()
+            .jsonObject["capabilities"]!!.jsonArray.map { it.jsonPrimitive.content }
+        assertFalse("export" in caps)
+        assertTrue("capture_read" in caps)
+    }
+
+    @Test
+    fun listDevicesSaysTheSessionMode(): Unit = runBlocking {
+        settings = settings.copy(sessionMode = SessionMode.Window)
+        openWindow()
+        val client = connect(startServer(), "claude-code")
+        val mode = Json.parseToJsonElement(client.call("list_devices").ok().text).jsonArray.single()
+            .jsonObject["sessionMode"]!!.jsonPrimitive.content
+        assertEquals("window", mode)
+    }
+
+    @Test
+    fun aRefusedCallIsInTheActivityList(): Unit = runBlocking {
+        settings = settings.withSwitch(AgentSwitch.CaptureRead, false)
+        openWindow()
+        val client = connect(startServer(), "claude-code")
+        client.call("list_requests", "serial" to "serial").error()
+        val e = activity.events.value.last()
+        assertTrue(e.refused)
+        assertTrue(e.summary.startsWith("Refused: \"Read captures\" is off"), e.summary)
     }
 
     @Test
@@ -230,6 +247,49 @@ class AgentToolsTest {
     }
 
     @Test
+    fun aSwitchTurnedOffWhileAskWaitsRefusesAfterAllow(): Unit = runBlocking {
+        openWindow()
+        val client = connect(startServer(), "claude-code")
+        settings = settings.copy(changeMode = ChangeMode.Ask).withSwitch(AgentSwitch.CaptureControl, true)
+        val pending = bg().async { client.call("start_capture", "serial" to "serial", "apps" to listOf("com.a")) }
+        until { controller.confirm is NetConfirm.AgentControl }
+        settings = settings.withSwitch(AgentSwitch.CaptureControl, false)
+        onUi { controller.allowAgentControl(controller.confirm!!) }
+        val refused = pending.await().error()
+        assertTrue("\"Start, stop and pick apps\" is off" in refused || "is off in Scrcpy Vwr Settings" in refused, refused)
+        assertTrue(onUi { controller.agentApps.value.isEmpty() })
+    }
+
+    @Test
+    fun allAppsTurnedOffWhileAskWaitsRefusesAfterAllow(): Unit = runBlocking {
+        openWindow()
+        val client = connect(startServer(), "claude-code")
+        settings = settings.copy(changeMode = ChangeMode.Ask).withSwitch(AgentSwitch.CaptureControl, true).withSwitch(AgentSwitch.AllApps, true)
+        val pending = bg().async { client.call("start_capture", "serial" to "serial", "mode" to "all") }
+        until { controller.confirm is NetConfirm.AgentControl }
+        settings = settings.withSwitch(AgentSwitch.AllApps, false)
+        onUi { controller.allowAgentControl(controller.confirm!!) }
+        val refused = pending.await().error()
+        assertTrue("is off in Scrcpy Vwr Settings" in refused, refused)
+        assertTrue(onUi { controller.agentsHoldingAll.isEmpty() })
+    }
+
+    @Test
+    fun stopWhileAskWaitsSaysStopNotTakeBack(): Unit = runBlocking {
+        openWindow()
+        val client = connect(startServer(), "claude-code")
+        settings = settings.copy(changeMode = ChangeMode.Ask).withSwitch(AgentSwitch.CaptureControl, true)
+        val pending = bg().async { client.call("start_capture", "serial" to "serial", "apps" to listOf("com.a")) }
+        until { controller.confirm is NetConfirm.AgentControl }
+        val prompt = onUi { controller.confirm as NetConfirm.AgentControl }
+        onUi { controller.stop() }
+        onUi { controller.allowAgentControl(prompt) }
+        val refused = pending.await().error()
+        assertTrue("stopped capture" in refused && "while this call was waiting" in refused, refused)
+        assertFalse("took back" in refused, refused)
+    }
+
+    @Test
     fun dontAllowRefusesAndASecondCallDoesNotAskAgain(): Unit = runBlocking {
         openWindow()
         val client = connect(startServer(), "claude-code")
@@ -246,15 +306,15 @@ class AgentToolsTest {
 
     @Test
     fun allAppsNeedsTheSettingAndAsksOnlyUnderAskMe(): Unit = runBlocking {
-        settings = settings.copy(control = AgentControl.Allow, allApps = false)
+        settings = settings.copy(changeMode = ChangeMode.Allow).withSwitch(AgentSwitch.AllApps, false).withSwitch(AgentSwitch.CaptureControl, true)
         openWindow()
         val client = connect(startServer(), "claude-code")
         val off = client.call("set_mode", "serial" to "serial", "mode" to "all").error()
-        assertTrue("\"Watch every app\"" in off && "Settings › AI" in off, off)
+        assertEquals(AgentToolsImpl.switchOff(AgentSwitch.AllApps), off)
         assertEquals(CaptureMode.Picked, onUi { controller.mode })
 
         // Allow + switch on: no click.
-        settings = settings.copy(allApps = true)
+        settings = settings.withSwitch(AgentSwitch.AllApps, true)
         val all = client.call("set_mode", "serial" to "serial", "mode" to "all").ok().obj
         assertEquals("Watching every app on serial.", all["message"]!!.jsonPrimitive.content)
         assertEquals(CaptureMode.All, onUi { controller.mode })
@@ -265,7 +325,7 @@ class AgentToolsTest {
         assertEquals(CaptureMode.Picked, onUi { controller.mode })
 
         // Ask me + switch on, no grant yet: one prompt naming the whole phone; its Allow covers both.
-        settings = settings.copy(control = AgentControl.Ask)
+        settings = settings.copy(changeMode = ChangeMode.Ask).withSwitch(AgentSwitch.CaptureControl, true)
         val pending = bg().async { client.call("start_capture", "serial" to "serial", "mode" to "all") }
         until { controller.confirm is NetConfirm.AgentControl }
         val prompt = onUi { controller.confirm as NetConfirm.AgentControl }
@@ -286,13 +346,13 @@ class AgentToolsTest {
 
     @Test
     fun releasingNeverAsksAndNeverStartsCapture(): Unit = runBlocking {
-        settings = settings.copy(control = AgentControl.Allow)
+        settings = settings.copy(changeMode = ChangeMode.Allow).withSwitch(AgentSwitch.CaptureControl, true)
         openWindow()
         val client = connect(startServer(), "claude-code")
         client.call("start_capture", "serial" to "serial", "apps" to listOf("com.a", "com.b")).ok()
         until { controller.session is com.programmersbox.scrcpyviewer.capture.SessionState.Watching }
         // Ask me without a grant (Allow grants nothing), in a Don't allow minute: letting go still goes through.
-        settings = settings.copy(control = AgentControl.Ask)
+        settings = settings.copy(changeMode = ChangeMode.Ask).withSwitch(AgentSwitch.CaptureControl, true)
         val pending = bg().async { client.call("start_capture", "serial" to "serial", "apps" to listOf("com.c")) }
         until { controller.confirm is NetConfirm.AgentControl }
         onUi { controller.denyAgentControl(controller.confirm!!) }
@@ -323,14 +383,14 @@ class AgentToolsTest {
         client.call("capture_status", "serial" to "serial").ok()
         assertEquals(listOf("claude-code"), onUi { controller.agentRecent })
         // A refused call doesn't count as reading.
-        settings = settings.copy(control = AgentControl.Off)
+        settings = settings.copy(changeMode = ChangeMode.Ask).withSwitch(AgentSwitch.CaptureControl, false)
         connect(port, "codex").call("start_capture", "serial" to "serial", "apps" to listOf("com.a")).error()
         assertEquals(listOf("claude-code"), onUi { controller.agentRecent })
     }
 
     @Test
     fun theUsersAllAppsStaysWhenAnAgentAsksForPicked(): Unit = runBlocking {
-        settings = settings.copy(control = AgentControl.Allow)
+        settings = settings.copy(changeMode = ChangeMode.Allow).withSwitch(AgentSwitch.CaptureControl, true)
         openWindow()
         val client = connect(startServer(), "claude-code")
         onUi { controller.requestMode(CaptureMode.All) }
@@ -342,10 +402,10 @@ class AgentToolsTest {
 
     @Test
     fun clearAndSaveRefusedWhenTheSwitchIsOff(): Unit = runBlocking {
-        settings = settings.copy(control = AgentControl.Allow, clearAndSave = false)
+        settings = settings.copy(changeMode = ChangeMode.Allow).withSwitch(AgentSwitch.ClearSave, false).withSwitch(AgentSwitch.CaptureControl, true)
         openWindow()
         val client = connect(startServer(), "claude-code")
-        val copy = "The user turned off \"Clear and save captures\" in Scrcpy Vwr Settings › AI"
+        val copy = AgentToolsImpl.switchOff(AgentSwitch.ClearSave)
         assertEquals(copy, client.call("clear_capture", "serial" to "serial").error())
         assertEquals(copy, client.call("save_har", "serial" to "serial").error())
         assertTrue(Files.list(downloads).use { it.count() } == 0L)
@@ -353,14 +413,14 @@ class AgentToolsTest {
 
     @Test
     fun clearAndSaveFollowOnlyTheirSwitchButHonourDontAllow(): Unit = runBlocking {
-        settings = settings.copy(control = AgentControl.Off, clearAndSave = true)
+        settings = settings.copy(changeMode = ChangeMode.Ask).withSwitch(AgentSwitch.ClearSave, true).withSwitch(AgentSwitch.CaptureControl, false)
         openWindow()
         val client = connect(startServer(), "claude-code")
-        // Control Off doesn't refuse them.
+        // Start, stop and pick apps off doesn't refuse them.
         client.call("clear_capture", "serial" to "serial").ok()
         client.call("save_har", "serial" to "serial").ok()
         // Ask me: no prompt for them.
-        settings = settings.copy(control = AgentControl.Ask)
+        settings = settings.copy(changeMode = ChangeMode.Ask).withSwitch(AgentSwitch.CaptureControl, true)
         client.call("clear_capture", "serial" to "serial").ok()
         client.call("save_har", "serial" to "serial").ok()
         assertNull(onUi { controller.confirm })
@@ -376,7 +436,7 @@ class AgentToolsTest {
 
     @Test
     fun twoToolsKeepTheirOwnWatchLists(): Unit = runBlocking {
-        settings = settings.copy(control = AgentControl.Allow)
+        settings = settings.copy(changeMode = ChangeMode.Allow).withSwitch(AgentSwitch.CaptureControl, true)
         openWindow()
         val port = startServer()
         val claude = connect(port, "claude-code")
@@ -398,7 +458,7 @@ class AgentToolsTest {
 
     @Test
     fun stopCaptureReportsTheStatusAfterTheStop(): Unit = runBlocking {
-        settings = settings.copy(control = AgentControl.Allow)
+        settings = settings.copy(changeMode = ChangeMode.Allow).withSwitch(AgentSwitch.CaptureControl, true)
         openWindow()
         val client = connect(startServer(), "claude-code")
         client.call("start_capture", "serial" to "serial", "apps" to listOf("com.a")).ok()
@@ -410,7 +470,7 @@ class AgentToolsTest {
 
     @Test
     fun stopCaptureSaysStoppingWhileThePhoneHasNotStoppedYet(): Unit = runBlocking {
-        settings = settings.copy(control = AgentControl.Allow)
+        settings = settings.copy(changeMode = ChangeMode.Allow).withSwitch(AgentSwitch.CaptureControl, true)
         openWindow()
         val client = connect(startServer(), "claude-code")
         client.call("start_capture", "serial" to "serial", "apps" to listOf("com.a")).ok()
@@ -422,7 +482,7 @@ class AgentToolsTest {
 
     @Test
     fun noMirrorWindowAnswersWithWhatTheUserMustDo(): Unit = runBlocking {
-        settings = settings.copy(control = AgentControl.Allow)
+        settings = settings.copy(changeMode = ChangeMode.Allow).withSwitch(AgentSwitch.CaptureControl, true)
         val client = connect(startServer(), "claude-code")
         val copy = "No mirror window is open for serial. Ask the user to open it."
         assertEquals(copy, client.call("start_capture", "serial" to "serial", "apps" to listOf("com.a")).error())
@@ -433,7 +493,7 @@ class AgentToolsTest {
 
     @Test
     fun aMissingCompanionIsTheUsersToInstall(): Unit = runBlocking {
-        settings = settings.copy(control = AgentControl.Allow)
+        settings = settings.copy(changeMode = ChangeMode.Allow).withSwitch(AgentSwitch.CaptureControl, true)
         installer.current = CompanionStatus.Missing
         openWindow()
         val client = connect(startServer(), "claude-code")
@@ -444,7 +504,7 @@ class AgentToolsTest {
 
     @Test
     fun aStartWaitingOnAnotherVpnSaysSo(): Unit = runBlocking {
-        settings = settings.copy(control = AgentControl.Allow)
+        settings = settings.copy(changeMode = ChangeMode.Allow).withSwitch(AgentSwitch.CaptureControl, true)
         setup.vpn = "WireGuard"
         openWindow()
         val client = connect(startServer(), "claude-code")
@@ -456,7 +516,7 @@ class AgentToolsTest {
 
     @Test
     fun clearDeletesOnlyRowsOfAppsNoOneElseWatches(): Unit = runBlocking {
-        settings = settings.copy(control = AgentControl.Allow)
+        settings = settings.copy(changeMode = ChangeMode.Allow).withSwitch(AgentSwitch.CaptureControl, true)
         openWindow()
         val client = connect(startServer(), "claude-code")
         client.call("start_capture", "serial" to "serial", "apps" to listOf("com.b")).ok()
@@ -470,7 +530,7 @@ class AgentToolsTest {
 
     @Test
     fun clearKeepsRowsAUserViewAlsoWatchesAndHidesThemFromTheAgent(): Unit = runBlocking {
-        settings = settings.copy(control = AgentControl.Allow)
+        settings = settings.copy(changeMode = ChangeMode.Allow).withSwitch(AgentSwitch.CaptureControl, true)
         openWindow()
         val client = connect(startServer(), "claude-code")
         onUi { controller.sheet.app = app("com.a") }
@@ -494,7 +554,7 @@ class AgentToolsTest {
 
     @Test
     fun saveHarWritesAMaskedFileToDownloads(): Unit = runBlocking {
-        settings = settings.copy(control = AgentControl.Allow)
+        settings = settings.copy(changeMode = ChangeMode.Allow).withSwitch(AgentSwitch.CaptureControl, true)
         openWindow()
         val client = connect(startServer(), "claude-code")
         client.call("start_capture", "serial" to "serial", "apps" to listOf("com.a")).ok()
@@ -517,7 +577,7 @@ class AgentToolsTest {
 
     @Test
     fun everyCallIsLoggedWithoutHeaderValuesOrBodies(): Unit = runBlocking {
-        settings = settings.copy(control = AgentControl.Allow)
+        settings = settings.copy(changeMode = ChangeMode.Allow).withSwitch(AgentSwitch.CaptureControl, true)
         openWindow()
         val client = connect(startServer(), "claude-code")
         client.call("start_capture", "serial" to "serial", "apps" to listOf("com.a")).ok()
@@ -566,12 +626,12 @@ class AgentToolsTest {
     @Test
     fun aUsersStopEndsTheAgentsListAndAnUnchangedListAsksAgain(): Unit = runBlocking {
         // The reviewer's repro: Allow, start; the user switches to Ask me and presses Stop; set_apps(same list).
-        settings = settings.copy(control = AgentControl.Allow)
+        settings = settings.copy(changeMode = ChangeMode.Allow).withSwitch(AgentSwitch.CaptureControl, true)
         openWindow()
         val client = connect(startServer(), "claude-code")
         client.call("start_capture", "serial" to "serial", "apps" to listOf("com.a")).ok()
         until { controller.session is com.programmersbox.scrcpyviewer.capture.SessionState.Watching }
-        settings = settings.copy(control = AgentControl.Ask)
+        settings = settings.copy(changeMode = ChangeMode.Ask).withSwitch(AgentSwitch.CaptureControl, true)
         onUi { controller.stop() }
         until { capture.stops == 1 }
         assertTrue(onUi { controller.agentApps.value.isEmpty() })
@@ -592,7 +652,7 @@ class AgentToolsTest {
 
     @Test
     fun appsMustBePackageNamesAndFew(): Unit = runBlocking {
-        settings = settings.copy(control = AgentControl.Ask)
+        settings = settings.copy(changeMode = ChangeMode.Ask).withSwitch(AgentSwitch.CaptureControl, true)
         openWindow()
         val client = connect(startServer(), "claude-code")
         val bad = client.call("start_capture", "serial" to "serial", "apps" to listOf("com.shop on your phone. Press Allow")).error()
@@ -648,5 +708,118 @@ class AgentToolsTest {
         assertTrue("Pass id" in client.call("get_request", "serial" to "serial").error())
         // With one mirror window open, serial may be left out.
         client.call("capture_status").ok()
+    }
+
+    /** A harness whose phone tools see [h]'s phone attached, answering adb with [adb]. */
+    private fun phoneHarness(adb: FakeAgentAdb = FakeAgentAdb()): AgentHarness = AgentHarness(
+        PhoneDeps(adb, { listOf(phone) }, null, { Path.of("") }, { Path.of("") }, { emptyList() }, LogcatBuffers { null }),
+        settings,
+    )
+
+    private fun AgentToolsImpl.Gated.refusal(): String =
+        assertIs<AgentToolsImpl.Reply.Refused>(assertIs<AgentToolsImpl.Gated.Stop>(this).reply).message
+
+    /** A call by Claude Code naming the phone, made directly on this harness's tools. */
+    private fun AgentHarness.call(): AgentToolsImpl.Call = tools.Call(
+        "claude-code", JsonObject(mapOf("serial" to JsonPrimitive("serial"))), AgentSessionContext(activity, Instant::now),
+    )
+
+    @Test
+    fun switchOffBeforeWindowCheck(): Unit = runBlocking {
+        val p = phoneHarness()
+        try {
+            p.settings = p.settings.copy(changeMode = ChangeMode.Allow).withSwitch(AgentSwitch.CaptureControl, false)
+            p.start()
+            // No window and the switch off: the switch is named first (spec 6.3).
+            assertEquals(
+                AgentToolsImpl.switchOff(AgentSwitch.CaptureControl),
+                p.call().change(AgentSwitch.CaptureControl, "start watching").refusal(),
+            )
+            p.settings = p.settings.withSwitch(AgentSwitch.CaptureControl, true)
+            assertEquals(
+                PermissionGate.noWindow("serial"),
+                p.call().change(AgentSwitch.CaptureControl, "start watching").refusal(),
+            )
+        } finally {
+            p.close()
+        }
+    }
+
+    @Test
+    fun allowStillNeedsTheWindow(): Unit = runBlocking {
+        val p = phoneHarness()
+        try {
+            p.settings = p.settings.copy(changeMode = ChangeMode.Allow)
+            p.start()
+            assertEquals(
+                PermissionGate.noWindow("serial"),
+                p.call().change(AgentSwitch.CaptureControl, "start watching").refusal(),
+            )
+            p.openWindow()
+            assertEquals("serial", assertIs<AgentToolsImpl.Gated.Go>(p.call().change(AgentSwitch.CaptureControl, "start watching")).serial)
+            assertNull(p.onUi { p.controller.confirm })
+        } finally {
+            p.close()
+        }
+    }
+
+    @Test
+    fun changeAsksWithTheSwitchsPhrase(): Unit = runBlocking {
+        val p = phoneHarness()
+        try {
+            p.start()
+            p.openWindow()
+            val ask = p.bg().async { p.call().change(AgentSwitch.CaptureControl, "start watching") }
+            p.until { p.controller.confirm is NetConfirm.AgentControl }
+            assertEquals("Let Claude Code control capture?", p.onUi { p.controller.confirm!!.title })
+            p.onUi { p.controller.allowAgentControl(p.controller.confirm!!) }
+            assertIs<AgentToolsImpl.Gated.Go>(withTimeout(10_000) { ask.await() })
+        } finally {
+            p.close()
+        }
+    }
+
+    @Test
+    fun onlyChangesSwitchesGoThroughTheGate(): Unit = runBlocking {
+        val p = phoneHarness()
+        try {
+            p.start()
+            p.openWindow()
+            assertFailsWith<IllegalArgumentException> { p.call().change(AgentSwitch.LogcatRead, "read") }
+            assertFailsWith<IllegalArgumentException> { p.call().confirmEveryTime(AgentSwitch.Screenshots, "look") }
+            assertNull(p.onUi { p.controller.confirm })
+        } finally {
+            p.close()
+        }
+    }
+
+    @Test
+    fun changeSwitchesHaveAPromptPhrase() {
+        for (s in AgentSwitch.entries) {
+            if (s.kind == SwitchKind.Changes) assertFalse(s.promptPhrase.isNullOrBlank(), s.name) else assertNull(s.promptPhrase, s.name)
+        }
+        assertEquals(PermissionGate.CAPTURE_PHRASE, AgentSwitch.CaptureControl.promptPhrase)
+        assertEquals(PermissionGate.CAPTURE_PHRASE, AgentSwitch.AllApps.promptPhrase)
+    }
+
+    @Test
+    fun deviceSizePrefersTheOverrideAndIsCached(): Unit = runBlocking {
+        val adb = FakeAgentAdb("wm size" to "Physical size: 1080x2340\nOverride size: 720x1560\n")
+        val p = phoneHarness(adb)
+        try {
+            p.start()
+            assertEquals(IntSize(720, 1560), p.tools.deviceSize("serial"))
+            assertEquals(IntSize(720, 1560), p.tools.deviceSize("serial"))
+            assertEquals(listOf("wm size"), adb.commands)
+        } finally {
+            p.close()
+        }
+        val q = phoneHarness(FakeAgentAdb("wm size" to "Physical size: 1080x2340\n"))
+        try {
+            q.start()
+            assertEquals(IntSize(1080, 2340), q.tools.deviceSize("serial"))
+        } finally {
+            q.close()
+        }
     }
 }

@@ -588,8 +588,8 @@ class LogcatController(
         if (error != null) toast("Logcat stopped: ${error.message ?: error}")
     }
 
-    /** Empties the list; the run state and query stay. */
-    fun clear() {
+    /** Empties the list; the run state and query stay. [deviceCleared]: the phone's log buffer was emptied too. */
+    fun clear(deviceCleared: Boolean = false) {
         setItems(emptyList())
         totalState = 0
         tagCounts.clear()
@@ -603,7 +603,7 @@ class LogcatController(
         pendingGap = null
         folder = TraceFolder()
         traceFlips.clear()
-        toast("Cleared. Older lines stay on the device buffer.")
+        toast(if (deviceCleared) "Log cleared on the phone." else "Cleared. Older lines stay on the device buffer.")
     }
 
     /** Makes [pkg] the picked app and adds `package:mine` to the query if missing. */

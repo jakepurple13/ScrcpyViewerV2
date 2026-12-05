@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import java.awt.Rectangle
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 
@@ -47,6 +48,16 @@ class MirrorWindows {
      * bar menu), or null when none has or it closed. The menu bar's "Focus the front window" puts it in the large area.
      */
     val lastFocused: StateFlow<String?> = _lastFocused.asStateFlow()
+
+    private val focusedNow = ConcurrentHashMap.newKeySet<String>()
+
+    /** [serial]'s window gained ([focused]) or lost the keyboard focus. */
+    fun focusChanged(serial: String, focused: Boolean) {
+        if (focused) focusedNow.add(serial) else focusedNow.remove(serial)
+    }
+
+    /** True while [serial]'s window has the keyboard focus (false while another app is in front). Any thread. */
+    fun isFocused(serial: String): Boolean = serial in focusedNow
 
     /** [serial]'s window gained the keyboard focus. */
     fun focused(serial: String) {

@@ -118,6 +118,10 @@ import com.programmersbox.scrcpyviewer.adb.optionsKey
 import com.programmersbox.scrcpyviewer.bugreport.BugReportJob
 import com.programmersbox.scrcpyviewer.ui.bugreport.TAKE_BUG_REPORT_LABEL
 import com.programmersbox.scrcpyviewer.ui.bugreport.TakeBugReportButton
+import com.programmersbox.scrcpyviewer.traces.record.TraceRecordJob
+import com.programmersbox.scrcpyviewer.ui.traces.record.RecordTraceButton
+import com.programmersbox.scrcpyviewer.ui.traces.record.canRecordTrace
+import com.programmersbox.scrcpyviewer.ui.traces.record.RECORD_TRACE_LABEL
 import com.programmersbox.scrcpyviewer.ui.bugreport.canTakeBugReport
 import com.programmersbox.scrcpyviewer.options.OptionCatalog
 import com.programmersbox.scrcpyviewer.options.OptionGroup
@@ -177,6 +181,8 @@ internal fun DevicesScreen(
     onInfoRetry: () -> Unit = {},
     reportJobs: Map<String, BugReportJob> = emptyMap(),
     onTakeBugReport: ((String) -> Unit)? = null,
+    traceJobs: Map<String, TraceRecordJob> = emptyMap(),
+    onRecordTrace: ((String) -> Unit)? = null,
 ) {
     val pageState by viewModel.state.collectAsStateWithLifecycle()
     val query by viewModel.query.collectAsStateWithLifecycle()
@@ -263,6 +269,8 @@ internal fun DevicesScreen(
         },
         reportJobs = reportJobs,
         onTakeBugReport = onTakeBugReport,
+        traceJobs = traceJobs,
+        onRecordTrace = onRecordTrace,
     )
     state.restartConfirm?.let { impact ->
         RestartAdbDialog(impact, onConfirm = viewModel::confirmRestartAdb, onDismiss = viewModel::cancelRestartAdb)
@@ -355,6 +363,10 @@ internal fun DevicesContent(
     /** The selected device's companion card; null shows none. */
     companion: CompanionCardState? = null,
     companionActions: CompanionActions = CompanionActions(),
+    /** Traces being recorded, by serial: the detail pane's Record trace button shows its device's. */
+    traceJobs: Map<String, TraceRecordJob> = emptyMap(),
+    /** Record trace on a serial (opens the record dialog for it); null shows no button. */
+    onRecordTrace: ((String) -> Unit)? = null,
 ) {
     val rowActions = RowActions(
         onOpen = onOpen, onConnectWifi = onConnectWifi, onDisconnect = onDisconnect, canMirror = canMirror,
@@ -429,6 +441,7 @@ internal fun DevicesContent(
                                         Footer(
                                             shown, onSave, onSaveAsNew, onMirror, onPreset, presetMenuOpen, onConnectWifi, motion,
                                             reportJob = shown.selectedSerial?.let(reportJobs::get), onTakeBugReport = onTakeBugReport,
+                                            traceJob = shown.selectedSerial?.let(traceJobs::get), onRecordTrace = onRecordTrace,
                                             onMirrorOver = onMirrorOver, onDisconnect = onDisconnect, arrowMotion = titleMotion, canMirror = canMirror,
                                             linkPreset = linkPreset,
                                         )
@@ -443,6 +456,8 @@ internal fun DevicesContent(
                                     titleMotion = titleMotion,
                                     reportJob = shown.selectedSerial?.let(reportJobs::get),
                                     onTakeBugReport = onTakeBugReport,
+                                    traceJob = shown.selectedSerial?.let(traceJobs::get),
+                                    onRecordTrace = onRecordTrace,
                                     onMirrorOver = onMirrorOver,
                                     onDisconnect = onDisconnect,
                                     canMirror = canMirror,
@@ -1152,6 +1167,8 @@ private fun Footer(
     motion: ViewSwitchMotion? = null,
     reportJob: BugReportJob? = null,
     onTakeBugReport: ((String) -> Unit)? = null,
+    traceJob: TraceRecordJob? = null,
+    onRecordTrace: ((String) -> Unit)? = null,
     onMirrorOver: (String) -> Unit = {},
     onDisconnect: (String) -> Unit = {},
     /** Animates Mirror's arrow in and out (false under reduce motion). */
@@ -1224,6 +1241,14 @@ private fun Footer(
                 val take = { onTakeBugReport(selected.serial) }
                 add(BarItem("bugreport", priority = 4, menuLabel = TAKE_BUG_REPORT_LABEL, onMenuClick = take.takeIf { reportJob != null || canTakeBugReport(selected) }) {
                     TakeBugReportButton(selected, reportJob, onClick = take, tooltip = !LocalBarProbe.current)
+                })
+            }
+            // Beside Take bug report; out of room it folds into More just before it (the same priority, later index).
+            // The dialog it opens lives outside the bar (App's record dialog host).
+            if (onRecordTrace != null && selected != null) {
+                val record = { onRecordTrace(selected.serial) }
+                add(BarItem("recordtrace", priority = 4, menuLabel = RECORD_TRACE_LABEL, onMenuClick = record.takeIf { traceJob != null || canRecordTrace(selected) }) {
+                    RecordTraceButton(selected, traceJob, onClick = record, tooltip = !LocalBarProbe.current)
                 })
             }
         }

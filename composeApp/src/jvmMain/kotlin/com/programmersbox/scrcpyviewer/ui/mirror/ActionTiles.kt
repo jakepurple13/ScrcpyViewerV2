@@ -10,6 +10,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.TooltipArea
 import androidx.compose.material.icons.outlined.BugReport
+import androidx.compose.material.icons.outlined.Timeline
+import com.programmersbox.scrcpyviewer.ui.traces.record.RECORD_TRACE_LABEL
 import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import androidx.compose.animation.fadeIn
@@ -146,6 +148,15 @@ fun ActionsTabContent(state: QuickActionsUiState, onEvent: (QuickActionEvent) ->
                     enabled = state.enabled && report.enabled && !report.running,
                     progress = report.progress, tooltip = report.tooltip,
                     onClick = { onEvent(QuickActionEvent.TakeBugReport) },
+                )
+            })
+            add(GridTile("record-trace") {
+                val trace = state.trace
+                ActionTile(
+                    icon = Icons.Outlined.Timeline, title = RECORD_TRACE_LABEL, stateLine = trace.stateLine,
+                    enabled = state.enabled && trace.enabled,
+                    progress = trace.progress, tooltip = trace.tooltip,
+                    onClick = { onEvent(QuickActionEvent.RecordTrace) },
                 )
             })
             add(GridTile("reboot") {

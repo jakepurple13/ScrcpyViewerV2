@@ -2,6 +2,7 @@ package com.programmersbox.scrcpyviewer.agent
 
 import com.programmersbox.scrcpyviewer.capture.protocol.CaptureMode
 import com.programmersbox.scrcpyviewer.telemetry.FakeTelemetry
+import com.programmersbox.scrcpyviewer.ui.mirror.network.AgentAnswer
 import com.programmersbox.scrcpyviewer.ui.mirror.network.CaptureRegistry
 import com.programmersbox.scrcpyviewer.ui.mirror.network.FakeCapture
 import com.programmersbox.scrcpyviewer.ui.mirror.network.FakeInstaller
@@ -64,21 +65,12 @@ class PermissionGateTest {
     }
 
     private fun TestScope.ask(r: Rig, tool: String = "claude-code") =
-        async { r.gate.allowControl(tool, "serial", "start watching", "com.a") }
-
-    @Test
-    fun offRefusesWithTheSettingsCopy() = runTest {
-        val r = rig(AgentSettings(enabled = true, control = AgentControl.Off, allApps = true))
-        assertEquals(Gate.Refused(PermissionGate.OFF), r.gate.allowControl("claude-code", "serial", "start watching", null))
-        assertEquals(Gate.Refused(PermissionGate.OFF), r.gate.allowAllApps("claude-code", "serial"))
-        assertEquals("The user turned off agent control in Scrcpy Vwr Settings › AI", PermissionGate.OFF)
-        assertNull(r.controller.confirm)
-    }
+        async { r.gate.allowChange(tool, "serial", "start watching", "com.a") }
 
     @Test
     fun allowNeedsNoPrompt() = runTest {
-        val r = rig(AgentSettings(enabled = true, control = AgentControl.Allow))
-        assertEquals(Gate.Allowed, r.gate.allowControl("claude-code", "serial", "start watching", "com.a"))
+        val r = rig(AgentSettings(enabled = true, changeMode = ChangeMode.Allow))
+        assertEquals(Gate.Allowed, r.gate.allowChange("claude-code", "serial", "start watching", "com.a"))
         assertNull(r.controller.confirm)
     }
 
@@ -189,7 +181,7 @@ class PermissionGateTest {
         r.controller.close()
         runCurrent()
         assertEquals(Gate.Refused(PermissionGate.closed("serial")), call.await())
-        assertEquals(Gate.Refused(PermissionGate.noWindow("serial")), r.gate.allowControl("claude-code", "serial", "x", null))
+        assertEquals(Gate.Refused(PermissionGate.noWindow("serial")), r.gate.allowChange("claude-code", "serial", "x", null))
     }
 
     @Test
@@ -224,22 +216,15 @@ class PermissionGateTest {
     }
 
     @Test
-    fun allAppsNeedsTheWatchEveryAppSwitch() = runTest {
-        val r = rig(AgentSettings(enabled = true, control = AgentControl.Allow, allApps = false))
-        val refused = assertIs<Gate.Refused>(r.gate.allowAllApps("claude-code", "serial"))
-        assertTrue("\"Watch every app\"" in refused.message && "Settings › AI" in refused.message, refused.message)
-    }
-
-    @Test
     fun allAppsUnderAllowNeedsNoClick() = runTest {
-        val r = rig(AgentSettings(enabled = true, control = AgentControl.Allow, allApps = true))
+        val r = rig(AgentSettings(enabled = true, changeMode = ChangeMode.Allow, switches = mapOf("all_apps" to true)))
         assertEquals(Gate.Allowed, r.gate.allowAllApps("claude-code", "serial"))
         assertNull(r.controller.confirm)
     }
 
     @Test
     fun allAppsUnderAskShowsTheWholePhoneConfirm() = runTest {
-        val r = rig(AgentSettings(enabled = true, control = AgentControl.Ask, allApps = true))
+        val r = rig(AgentSettings(enabled = true, changeMode = ChangeMode.Ask, switches = mapOf("all_apps" to true)))
         val call = async { r.gate.allowAllApps("claude-code", "serial") }
         runCurrent()
         val ask = assertIs<NetConfirm.WholePhone>(r.controller.confirm)
@@ -269,7 +254,7 @@ class PermissionGateTest {
 
     @Test
     fun askPlusAllAppsAsksOnceNamingTheWholePhone() = runTest {
-        val r = rig(AgentSettings(enabled = true, control = AgentControl.Ask, allApps = true))
+        val r = rig(AgentSettings(enabled = true, changeMode = ChangeMode.Ask, switches = mapOf("all_apps" to true)))
         val call = async { r.gate.allowAllAppsControl("claude-code", "serial") }
         runCurrent()
         val prompt = assertIs<NetConfirm.AgentControl>(r.controller.confirm)
@@ -298,7 +283,7 @@ class PermissionGateTest {
 
     @Test
     fun escOrAClickOutsideRefusesThisCallOnly() = runTest {
-        val r = rig(AgentSettings(enabled = true, control = AgentControl.Ask, allApps = true))
+        val r = rig(AgentSettings(enabled = true, changeMode = ChangeMode.Ask, switches = mapOf("all_apps" to true)))
         val first = ask(r)
         runCurrent()
         r.controller.escapeConfirm()
@@ -316,8 +301,33 @@ class PermissionGateTest {
     }
 
     @Test
+    fun deniedChangeIsTheGatesOwnRefusalAndAKeptOneOutlivesTheWindow() = runTest {
+        val r = rig()
+        assertNull(r.gate.deniedChange("claude-code", "serial", "tap and type"))
+        val tap = async { r.gate.allowChange("claude-code", "serial", "tap", null, phrase = "tap and type") }
+        runCurrent()
+        r.controller.denyAgentControl(r.controller.confirm!!)
+        runCurrent()
+        val refused = assertIs<Gate.Refused>(tap.await())
+        assertEquals(refused, r.gate.deniedChange("claude-code", "serial", "tap and type"))
+        assertNull(r.gate.deniedChange("codex", "serial", "tap and type"), "another tool isn't refused")
+
+        // Kept, the refusal survives the window closing (a background session ended after Don't allow).
+        r.gate.keepDenial("claude-code", "serial")
+        r.controller.close()
+        runCurrent()
+        assertEquals(refused, r.gate.deniedChange("claude-code", "serial", "tap and type"))
+        // Under Allow nothing is refused; after the minute neither is it.
+        r.settings = r.settings.copy(changeMode = ChangeMode.Allow)
+        assertNull(r.gate.deniedChange("claude-code", "serial", "tap and type"))
+        r.settings = r.settings.copy(changeMode = ChangeMode.Ask)
+        advanceTimeBy(PermissionGate.DENY_MS + 1)
+        assertNull(r.gate.deniedChange("claude-code", "serial", "tap and type"))
+    }
+
+    @Test
     fun askPlusAllAppsDontAllowRefusesControlForAMinute() = runTest {
-        val r = rig(AgentSettings(enabled = true, control = AgentControl.Ask, allApps = true))
+        val r = rig(AgentSettings(enabled = true, changeMode = ChangeMode.Ask, switches = mapOf("all_apps" to true)))
         val call = async { r.gate.allowAllAppsControl("claude-code", "serial") }
         runCurrent()
         r.controller.dismissConfirm()
@@ -325,19 +335,7 @@ class PermissionGateTest {
         val refused = assertIs<Gate.Refused>(call.await())
         assertTrue("didn't allow Claude Code" in refused.message, refused.message)
         assertEquals(refused, r.gate.allowAllAppsControl("claude-code", "serial"))
-        assertEquals(refused, r.gate.allowControl("claude-code", "serial", "start watching", "com.a"))
-        assertNull(r.controller.confirm)
-    }
-
-    @Test
-    fun allAppsControlFollowsOffAndTheWatchEveryAppSwitchFirst() = runTest {
-        val r = rig(AgentSettings(enabled = true, control = AgentControl.Off, allApps = true))
-        assertEquals(Gate.Refused(PermissionGate.OFF), r.gate.allowAllAppsControl("claude-code", "serial"))
-        r.settings = AgentSettings(enabled = true, control = AgentControl.Ask, allApps = false)
-        assertEquals(Gate.Refused(PermissionGate.ALL_APPS_OFF), r.gate.allowAllAppsControl("claude-code", "serial"))
-        assertNull(r.controller.confirm)
-        r.settings = AgentSettings(enabled = true, control = AgentControl.Allow, allApps = true)
-        assertEquals(Gate.Allowed, r.gate.allowAllAppsControl("claude-code", "serial"))
+        assertEquals(refused, r.gate.allowChange("claude-code", "serial", "start watching", "com.a"))
         assertNull(r.controller.confirm)
     }
 
@@ -368,7 +366,7 @@ class PermissionGateTest {
     }
 
     @Test
-    fun theUsersStopEndsEveryGrantAndAgentList() = runTest {
+    fun theUsersStopEndsTheAgentListButKeepsTheGrant() = runTest {
         val r = rig()
         val first = ask(r)
         runCurrent()
@@ -380,10 +378,10 @@ class PermissionGateTest {
         r.controller.stop()
         runCurrent()
         assertTrue(r.controller.agentApps.value.isEmpty())
-        assertFalse(r.gate.granted("serial", "claude-code"))
+        assertTrue(r.gate.granted("serial", "claude-code"))
         ask(r)
         runCurrent()
-        assertIs<NetConfirm.AgentControl>(r.controller.confirm)
+        assertNull(r.controller.confirm)
     }
 
     @Test
@@ -404,5 +402,199 @@ class PermissionGateTest {
         assertEquals("Codex", AgentLabels.label("codex"))
         assertEquals("Grok CLI", AgentLabels.label("grok"))
         assertEquals("my-agent", AgentLabels.label("my-agent"))
+    }
+
+    private class FakeDeviceWindow(override val serial: String) : DeviceWindow {
+        var asks = 0
+        var userStops = 0
+        val calls = mutableListOf<Pair<String, String>>()
+        val phrases = mutableListOf<String>()
+        val everyTime = mutableListOf<Boolean>()
+        override suspend fun askAgentChange(tool: String, action: String, app: String?, phrase: String, everyTime: Boolean): AgentAnswer {
+            asks++
+            phrases += phrase
+            this.everyTime += everyTime
+            return AgentAnswer.Allowed
+        }
+        override suspend fun askAgentWholePhone(tool: String): AgentAnswer = AgentAnswer.Allowed
+        override suspend fun noteAgentGranted(tool: String) = Unit
+        override suspend fun noteAgentCall(tool: String, action: String) {
+            calls += tool to action
+        }
+        fun userStop() {
+            userStops++
+        }
+    }
+
+    private class FakeDeviceWindows(vararg windows: DeviceWindow) : DeviceWindows {
+        private val open = windows.associateBy { it.serial }.toMutableMap()
+        private val listeners = mutableListOf<(String) -> Unit>()
+        override fun window(serial: String): DeviceWindow? = open[serial]
+        override fun onClosed(listener: (serial: String) -> Unit) {
+            listeners += listener
+        }
+        fun close(serial: String) {
+            open.remove(serial)
+            listeners.forEach { it(serial) }
+        }
+    }
+
+    @Test
+    fun aCaptureStopKeepsTheGrant() = runTest {
+        val window = FakeDeviceWindow("serial")
+        val gate = PermissionGate({ AgentSettings(enabled = true) }, FakeDeviceWindows(window), clock = { testScheduler.currentTime })
+        assertEquals(Gate.Allowed, gate.allowChange("claude-code", "serial", "start watching", null))
+        window.userStop()
+        assertEquals(Gate.Allowed, gate.allowChange("claude-code", "serial", "tap", null))
+        assertEquals(1, window.asks)
+    }
+
+    @Test
+    fun allowModeStillNeedsTheWindow() = runTest {
+        val windows = FakeDeviceWindows(FakeDeviceWindow("serial"))
+        val gate = PermissionGate({ AgentSettings(enabled = true, changeMode = ChangeMode.Allow) }, windows)
+        assertEquals(Gate.Allowed, gate.allowChange("claude-code", "serial", "tap", null))
+        windows.close("serial")
+        assertEquals(Gate.Refused(PermissionGate.noWindow("serial")), gate.allowChange("claude-code", "serial", "tap", null))
+    }
+
+    @Test
+    fun promptTitleNamesTheChange() = runTest {
+        val r = rig()
+        val tap = async { r.gate.allowChange("claude-code", "serial", "tap", null, phrase = "tap and type") }
+        runCurrent()
+        val prompt = assertIs<NetConfirm.AgentControl>(r.controller.confirm)
+        assertEquals("Let Claude Code tap and type on Galaxy A15?", prompt.title)
+        assertTrue(
+            prompt.message.endsWith("Allow lets it make any change you've switched on in Settings › AI until this window closes."),
+            prompt.message,
+        )
+        r.controller.allowAgentControl(prompt)
+        runCurrent()
+        assertEquals(Gate.Allowed, tap.await())
+
+        // A phrase that already ends with its preposition keeps it; capture keeps its own title.
+        assertEquals(
+            "Let Codex copy files to Pixel 8?",
+            NetConfirm.AgentControl("Codex", "copy a file", null, "Pixel 8", phrase = "copy files to").title,
+        )
+        assertEquals("Let Codex control capture?", NetConfirm.AgentControl("Codex", "start watching", null, "Pixel 8").title)
+        val capture = async { r.gate.allowChange("codex", "serial", "start watching", "com.a") }
+        runCurrent()
+        assertEquals("Let Codex control capture?", r.controller.confirm?.title)
+        r.controller.denyAgentControl(r.controller.confirm!!)
+        runCurrent()
+        assertIs<Gate.Refused>(capture.await())
+    }
+
+    @Test
+    fun aGrantFromOneChangeCoversTheOthers() = runTest {
+        val window = FakeDeviceWindow("serial")
+        val gate = PermissionGate({ AgentSettings(enabled = true) }, FakeDeviceWindows(window))
+        assertEquals(Gate.Allowed, gate.allowChange("claude-code", "serial", "start watching", null))
+        assertEquals(Gate.Allowed, gate.allowChange("claude-code", "serial", "tap", null, phrase = "tap and type"))
+        assertEquals(listOf(PermissionGate.CAPTURE_PHRASE), window.phrases)
+    }
+
+    @Test
+    fun askEveryTimeIgnoresGrants() = runTest {
+        val r = rig()
+        // A grant first.
+        val first = async { r.gate.allowChange("claude-code", "serial", "tap", null, phrase = "tap and type") }
+        runCurrent()
+        r.controller.allowAgentControl(r.controller.confirm!!)
+        runCurrent()
+        assertEquals(Gate.Allowed, first.await())
+        assertTrue(r.gate.granted("serial", "claude-code"))
+
+        // Still asks, and its own Allow grants nothing more.
+        val once = async { r.gate.askEveryTime("claude-code", "serial", "run Wipe cache", "run quick actions on") }
+        runCurrent()
+        val prompt = assertIs<NetConfirm.AgentControl>(r.controller.confirm)
+        assertEquals("Let Claude Code run quick actions on Galaxy A15?", prompt.title)
+        assertTrue("run Wipe cache on Galaxy A15" in prompt.message, prompt.message)
+        assertTrue(prompt.message.endsWith(NetConfirm.AgentControl.EVERY_TIME), prompt.message)
+        r.controller.allowAgentControl(prompt)
+        runCurrent()
+        assertEquals(Gate.Allowed, once.await())
+
+        // Again: asks again.
+        val twice = async { r.gate.askEveryTime("claude-code", "serial", "run Wipe cache", "run quick actions on") }
+        runCurrent()
+        assertIs<NetConfirm.AgentControl>(r.controller.confirm)
+        r.controller.denyAgentControl(r.controller.confirm!!)
+        runCurrent()
+        assertIs<Gate.Refused>(twice.await())
+
+        // Don't allow's minute: no prompt, refused.
+        val blocked = async { r.gate.askEveryTime("claude-code", "serial", "run Wipe cache", "run quick actions on") }
+        runCurrent()
+        assertNull(r.controller.confirm)
+        assertIs<Gate.Refused>(blocked.await())
+    }
+
+    @Test
+    fun askEveryTimeAllowWithoutAGrantGrantsNothing() = runTest {
+        val r = rig()
+        val once = async { r.gate.askEveryTime("claude-code", "serial", "run Wipe cache", "run quick actions on") }
+        runCurrent()
+        r.controller.allowAgentControl(assertIs<NetConfirm.AgentControl>(r.controller.confirm))
+        runCurrent()
+        assertEquals(Gate.Allowed, once.await())
+        assertFalse(r.gate.granted("serial", "claude-code"), "the every-time Allow is for that change alone")
+
+        // The next ordinary change still asks.
+        val next = async { r.gate.allowChange("claude-code", "serial", "tap", null, phrase = "tap and type") }
+        runCurrent()
+        val prompt = assertIs<NetConfirm.AgentControl>(r.controller.confirm)
+        assertFalse(prompt.everyTime)
+        r.controller.allowAgentControl(prompt)
+        runCurrent()
+        assertEquals(Gate.Allowed, next.await())
+        assertTrue(r.gate.granted("serial", "claude-code"))
+    }
+
+    @Test
+    fun askEveryTimeAsksUnderAllowAndNeedsTheWindow() = runTest {
+        val window = FakeDeviceWindow("serial")
+        val windows = FakeDeviceWindows(window)
+        val gate = PermissionGate({ AgentSettings(enabled = true, changeMode = ChangeMode.Allow) }, windows)
+        assertEquals(Gate.Allowed, gate.askEveryTime("claude-code", "serial", "run Wipe cache", "run quick actions on"))
+        assertEquals(Gate.Allowed, gate.askEveryTime("claude-code", "serial", "run Wipe cache", "run quick actions on"))
+        assertEquals(2, window.asks)
+        assertEquals(listOf(true, true), window.everyTime)
+        windows.close("serial")
+        assertEquals(
+            Gate.Refused(PermissionGate.noWindow("serial")),
+            gate.askEveryTime("claude-code", "serial", "run Wipe cache", "run quick actions on"),
+        )
+        assertEquals(2, window.asks)
+    }
+
+    @Test
+    fun aRefusalNamesTheChange() = runTest {
+        val r = rig()
+        val tap = async { r.gate.allowChange("claude-code", "serial", "tap", null, phrase = "tap and type") }
+        runCurrent()
+        r.controller.denyAgentControl(r.controller.confirm!!)
+        runCurrent()
+        assertEquals(
+            Gate.Refused(PermissionGate.deniedCopy("claude-code", "serial", "tap and type")),
+            tap.await(),
+        )
+        assertEquals(
+            "The user didn't allow Claude Code to tap and type on serial. Don't ask again for a minute.",
+            PermissionGate.deniedCopy("claude-code", "serial", "tap and type"),
+        )
+        assertTrue("control capture on serial" in PermissionGate.deniedCopy("claude-code", "serial"))
+    }
+
+    @Test
+    fun thePromptSaysItCoversEveryChange() {
+        assertTrue(
+            NetConfirm.AgentControl("Claude Code", "tap and type", null, "Pixel 8").message.endsWith(
+                "Allow lets it make any change you've switched on in Settings › AI until this window closes.",
+            ),
+        )
     }
 }

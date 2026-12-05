@@ -3,12 +3,15 @@ package com.programmersbox.scrcpyviewer.ui
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.platform.registerSkikoComposeImplementation
 import javax.swing.SwingUtilities
 
 /** Runs [block] on the Swing thread (Navigation 3 lifecycles require it) and rethrows its failure. */
@@ -22,6 +25,26 @@ fun onEdt(block: () -> Unit) {
         }
     }
     error?.let { throw it }
+}
+
+/**
+ * An [ImageBitmap] for a test that has no scene. `ImageBitmap(w, h)` needs Compose's graphics backend, which is
+ * registered when the first window or scene starts. Tests fork every 25 classes, so a bitmap-only class that runs
+ * first in its fork would fail with "No Compose UI graphics implementation is registered". Registering again is a no-op.
+ */
+fun testImageBitmap(width: Int, height: Int): ImageBitmap {
+    ensureComposeGraphics()
+    return ImageBitmap(width, height)
+}
+
+/**
+ * Registers Compose's Skiko graphics backend. Tests that build a low-level scene (`CanvasLayersComposeScene`) or an
+ * [ImageBitmap] without an `ImageComposeScene` or window must call this first, or they fail when they are the first
+ * Compose user in their fork. Calling it again is a no-op.
+ */
+@OptIn(InternalComposeUiApi::class)
+fun ensureComposeGraphics() {
+    registerSkikoComposeImplementation()
 }
 
 /** This rendered image's pixels, read onto the heap; the image and the bitmap copied from it are closed. */
@@ -52,6 +75,21 @@ class SceneDriver(val scene: ImageComposeScene) {
     fun snapshot(): androidx.compose.ui.graphics.PixelMap {
         time += 16_000_000
         return scene.render(time).pixelsAndClose()
+    }
+
+    /**
+     * The next frame's pixel at ([x], [y]), read alone: a test that samples many frames keeps one color per frame, not
+     * a whole pixel map (22 maps of a 700×800 scene ran the test JVM out of heap).
+     */
+    fun pixel(x: Int, y: Int): androidx.compose.ui.graphics.Color {
+        time += 16_000_000
+        return scene.render(time).use { image ->
+            org.jetbrains.skia.Bitmap().use { bitmap ->
+                bitmap.allocN32Pixels(1, 1)
+                check(image.readPixels(bitmap, x, y)) { "no pixel at ($x, $y)" }
+                androidx.compose.ui.graphics.Color(bitmap.getColor(0, 0))
+            }
+        }
     }
 
     fun drag(fromX: Float, toX: Float, y: Float = 300f) {

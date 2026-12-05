@@ -48,8 +48,8 @@ internal fun decodeTombstone(name: String, bytes: ByteArray, fallback: LocalDate
     val thread = t.threads[t.tid] ?: t.threads.values.firstOrNull()
     val trace = thread?.current_backtrace.orEmpty().mapIndexed { i, f -> frameLine(i, f, width) }
     val pkg = t.command_line.firstOrNull()?.takeIf { it.isNotBlank() } ?: "unknown"
-    val at = parseStamp(t.timestamp) ?: fallback
-    return CrashEvent(CrashType.Native, at, pkg, message, trace, CrashSource.ZipEntry(name))
+    val at = parseStamp(t.timestamp)
+    return CrashEvent(CrashType.Native, at ?: fallback, pkg, message, trace, CrashSource.ZipEntry(name), timed = at != null)
 }
 
 private fun pointerBytes(arch: Architecture): Int = when (arch) {
