@@ -164,6 +164,8 @@ private fun Project.configureJvmTest(test: Test) {
         test.outputs.upToDateWhen { false }
     }
     if (deviceTests) {
+        // Device tests in any module install the companion APK and push scrcpy-server from composeApp/bundled.
+        test.dependsOn(":composeApp:downloadBundledTools", ":composeApp:copyCompanionApk")
         test.systemProperty("scrcpyviewer.deviceTests", "true")
         // The bundled tools live in the app module, whichever module's tests drive the device.
         test.systemProperty("scrcpyviewer.bundledDir", rootProject.layout.projectDirectory.dir("composeApp/bundled").asFile.absolutePath)

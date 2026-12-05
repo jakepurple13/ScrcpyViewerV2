@@ -11,6 +11,7 @@ import org.koin.core.context.stopKoin
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.extension
+import kotlin.io.path.invariantSeparatorsPathString
 import kotlin.io.path.isDirectory
 import kotlin.io.path.readText
 import kotlin.io.path.walk
@@ -71,18 +72,64 @@ class FullGraphTest {
         for (name in viewModels) koin.get<Any>(Class.forName(name).kotlin)
     }
 
-    /** Fully qualified names of the `@KoinViewModel` classes in every module's main sources. */
-    private fun koinViewModelsInSources(): List<String> {
+    @Test
+    fun everyInjectionSiteResolves() {
+        // The modules without the Koin compiler plugin (scrcpy.koin) get no compile-time check of their call sites.
+        val sites = injectedTypesInSources()
+        assertTrue(sites.size >= 40, "found only $sites")
+        val failures = sites.mapNotNull { (type, where) ->
+            runCatching { koin.get<Any>(Class.forName(type).kotlin) }
+                .exceptionOrNull()
+                ?.let { "$type ($where): ${it::class.simpleName}: ${it.message}" }
+        }
+        assertEquals(emptyList(), failures)
+    }
+
+    /** Every module's main Kotlin files: path, text and package. */
+    private fun mainSources(): List<Triple<Path, String, String>> {
         // Gradle runs a module's tests in its project directory.
         val root = Path.of(System.getProperty("user.dir")).parent
-        val annotated = Regex("""@KoinViewModel\s+(?:public\s+)?class\s+(\w+)""")
+        val packageLine = Regex("""^package\s+([\w.]+)""", RegexOption.MULTILINE)
         return listOf("composeApp", "core", "feature").map(root::resolve).filter { it.isDirectory() }
-            .flatMap { dir -> dir.walk().filter { it.extension == "kt" && "/src/jvmMain/" in it.toString() }.toList() }
-            .flatMap { file ->
-                val text = file.readText()
-                val pkg = Regex("""^package\s+([\w.]+)""", RegexOption.MULTILINE).find(text)?.groupValues?.get(1)
-                annotated.findAll(text).map { "$pkg.${it.groupValues[1]}" }.toList()
+            .flatMap { dir ->
+                // Forward slashes on every OS: Windows paths use backslashes.
+                dir.walk().filter { it.extension == "kt" && "/src/jvmMain/" in it.invariantSeparatorsPathString }.toList()
             }
+            .map { file ->
+                val text = file.readText()
+                Triple(file, text, packageLine.find(text)?.groupValues?.get(1).orEmpty())
+            }
+    }
+
+    /** Fully qualified names of the `@KoinViewModel` classes in every module's main sources. */
+    private fun koinViewModelsInSources(): List<String> {
+        // Other annotations and modifiers may sit between the annotation and `class`.
+        val annotated = Regex("""@KoinViewModel(?:\s+@\w+(?:\([^)]*\))?)*\s+(?:\w+\s+)*class\s+(\w+)""")
+        return mainSources().flatMap { (_, text, pkg) -> annotated.findAll(text).map { "$pkg.${it.groupValues[1]}" }.toList() }
             .sorted()
+    }
+
+    /**
+     * The types `koinInject<T>()`, `x: T = koinInject()` and `koin.get<T>()` ask for in every module's main sources,
+     * fully qualified through the file's imports or its package, each with the file that asks.
+     */
+    private fun injectedTypesInSources(): Set<Pair<String, String>> {
+        val sites = listOf(
+            Regex("""koinInject<([\w.]+)"""),
+            Regex(""":\s*([\w.]+)(?:<[^=]*>)?\s*=\s*koinInject\("""),
+            Regex("""\bkoin\.get<([\w.]+)"""),
+        )
+        val importLine = Regex("""^import\s+([\w.]+)""", RegexOption.MULTILINE)
+        return mainSources().flatMap { (file, text, pkg) ->
+            val imports = importLine.findAll(text).associate { it.groupValues[1].substringAfterLast('.') to it.groupValues[1] }
+            sites.flatMap { site -> site.findAll(text).map { it.groupValues[1] }.toList() }.map { name ->
+                val type = when {
+                    '.' in name -> name
+                    name in imports -> imports.getValue(name)
+                    else -> "$pkg.$name"
+                }
+                type to file.fileName.toString()
+            }
+        }.toSet()
     }
 }
