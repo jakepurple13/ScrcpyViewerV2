@@ -80,6 +80,7 @@ kotlin {
             implementation(project(":capture-protocol"))
             implementation(project(":core:common"))
             implementation(project(":core:device"))
+            implementation(project(":core:ui"))
             implementation(libs.nucleus.updater)
             implementation(libs.nucleus.application)
             implementation(libs.nucleus.share)

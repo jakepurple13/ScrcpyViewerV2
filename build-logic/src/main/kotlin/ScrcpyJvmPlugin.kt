@@ -107,12 +107,13 @@ private fun Project.configureJvmTest(test: Test) {
     }
     // Runs only when every test passed in the end, so each test counted here failed and then passed on a retry.
     test.doLast { checkFlakyRetries(test, flakyFailures) }
+    // The same heap locally as on CI: Gradle's 512 MB default ran out in LogcatTabSceneTest and hung the whole run.
+    test.maxHeapSize = "2g"
     // On CI, log each test as it starts: when a job hangs and times out, the last STARTED line names the test.
     if (System.getenv("CI") == "true") {
         test.testLogging { events("started", "failed", "skipped") }
-        // A fixed heap instead of a quarter of the runner's memory: with Gradle, xvfb, native Skia surfaces and
-        // FFmpeg processes alongside, an uncapped test JVM ran the Linux runner out of memory.
-        test.maxHeapSize = "2g"
+        // A fixed heap instead of a quarter of the runner's memory (the 2g above): with Gradle, xvfb, native Skia
+        // surfaces and FFmpeg processes alongside, an uncapped test JVM ran the Linux runner out of memory.
         // The heap cap doesn't bound native memory (Skia surfaces, FFmpeg): one test JVM grew to 13 GB resident on
         // the 16 GB Linux runner and the runner died mid-step. A fresh JVM every 25 test classes (of about 220)
         // releases it. Most of that was tests not closing the images ImageComposeScene.render() returns (fixed in
