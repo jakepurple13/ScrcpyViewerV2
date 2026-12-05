@@ -94,9 +94,10 @@ class RemoteBridgeTest {
         backoff: List<kotlin.time.Duration> = listOf(1.seconds, 2.seconds),
         transport: RemoteTransport = this.transport,
         relay: RelayConfig = RelayConfig.Public,
+        oldEndpointCloseWait: kotlin.time.Duration = 10.seconds,
     ) = RemoteBridge(
         transport, SecretIdentity.generate(), scope, relay = { relay }, backoff = backoff, helloTimeout = 2.seconds,
-        pingEvery = 1.seconds,
+        pingEvery = 1.seconds, oldEndpointCloseWait = oldEndpointCloseWait,
     ).also { b -> closeables += AutoCloseable { b.close() } }
 
     /** [transport], recording the relay of every bind. */
@@ -362,6 +363,48 @@ class RemoteBridgeTest {
         // The in-memory transport refuses a second bind of the same id while the first is open.
         withTimeout(5.seconds) { b.endpoint() }
         assertEquals(listOf(RelayConfig.Public, custom), recording.binds.toList())
+    }
+
+    /** The first bind returns an endpoint whose close() never returns (until [release]); later binds use [transport]. */
+    private inner class HangingCloseTransport : RemoteTransport by transport {
+        val binds: MutableList<RelayConfig> = java.util.Collections.synchronizedList(ArrayList())
+        val closeCalled = java.util.concurrent.CountDownLatch(1)
+        private val release = java.util.concurrent.CountDownLatch(1)
+
+        fun release() = release.countDown()
+
+        override suspend fun bind(identity: SecretIdentity, relay: RelayConfig, alpn: String): RemoteEndpoint {
+            binds += relay
+            if (binds.size > 1) return transport.bind(identity, relay, alpn)
+            val id = transport.peerIdOf(identity)
+            return object : RemoteEndpoint {
+                override val id = id
+                override fun addressHints() = emptyList<String>()
+                override suspend fun connect(peer: PeerId, hints: List<String>, alpn: String?): RemoteLink =
+                    throw IOException("hanging endpoint")
+                override fun incoming() = kotlinx.coroutines.flow.emptyFlow<RemoteLink>()
+                override fun close() {
+                    closeCalled.countDown()
+                    release.await()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun oldEndpointCloseHangsStillRebinds(): Unit = runBlocking {
+        val hanging = HangingCloseTransport()
+        closeables += AutoCloseable { hanging.release() }
+        val b = bridge(transport = hanging, oldEndpointCloseWait = 300.milliseconds)
+        b.follow(MutableStateFlow(emptyList()))
+        b.endpoint()
+        val custom = RelayConfig.Custom(listOf("https://relay.example.com"))
+        b.setRelay(custom)
+        val started = System.nanoTime()
+        withTimeout(5.seconds) { b.endpoint() }
+        assertTrue(hanging.closeCalled.count == 0L, "the old endpoint was asked to close")
+        assertTrue((System.nanoTime() - started) / 1_000_000 >= 250, "waited for the close up to the cap")
+        assertEquals(listOf(RelayConfig.Public, custom), hanging.binds.toList())
     }
 
     @Test

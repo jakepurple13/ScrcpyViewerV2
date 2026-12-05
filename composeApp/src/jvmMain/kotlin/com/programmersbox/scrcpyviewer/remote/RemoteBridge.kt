@@ -68,6 +68,8 @@ class RemoteBridge(
     private val helloTimeout: Duration = 10.seconds,
     private val pingEvery: Duration = 5.seconds,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** How long a rebind waits for the old endpoint to close before it binds anyway. */
+    private val oldEndpointCloseWait: Duration = 10.seconds,
 ) {
     private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
     private val _status = MutableStateFlow<Map<PeerId, BridgeStatus>>(emptyMap())
@@ -95,7 +97,11 @@ class RemoteBridge(
 
     private fun lazyEndpoint(relay: () -> RelayConfig, after: Job?): Deferred<RemoteEndpoint> =
         scope.async(Dispatchers.IO, start = CoroutineStart.LAZY) {
-            after?.join()
+            // A close that hangs (iroh's shutdown never returning) must not leave every remote device unreachable
+            // until the app restarts: after the cap, bind anyway.
+            if (after != null && withTimeoutOrNull(oldEndpointCloseWait) { after.join() } == null) {
+                System.err.println("Old remote endpoint didn't close in $oldEndpointCloseWait; binding the new one anyway")
+            }
             val ep = transport.bind(identity, relay(), ALPN_REMOTE)
             // Replaced while binding: close it here, since its result is thrown away.
             if (!isActive) {
@@ -156,8 +162,8 @@ class RemoteBridge(
      * Moves this computer and its linked devices to [relay]. Every live device is sent SetRelay first (best effort,
      * at most 2 s each, all at once); a device saves it and restarts its own endpoint, so its link drops without
      * EndSession. Then, under [lock] so [reconcile] sees either the old workers or the new ones, the endpoint is
-     * swapped for a lazy one bound with [relay] (it binds only after the old one closes) and every worker is stopped
-     * and started again. Stopped workers never park ([Worker.park] checks its job), so devices redial, not park.
+     * swapped for a lazy one bound with [relay] (it binds once the old one closes, or after [oldEndpointCloseWait] if
+     * that close hangs) and every worker is stopped and started again. Stopped workers never park ([Worker.park] checks its job), so devices redial, not park.
      */
     suspend fun setRelay(relay: RelayConfig): Unit = rebind.withLock {
         val urls = relay.toUrls()
