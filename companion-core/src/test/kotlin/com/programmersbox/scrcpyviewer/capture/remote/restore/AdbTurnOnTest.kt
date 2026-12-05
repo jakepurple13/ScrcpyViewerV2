@@ -3,10 +3,12 @@ package com.programmersbox.scrcpyviewer.capture.remote.restore
 import com.programmersbox.scrcpyviewer.capture.remote.RemotePrefs
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import java.io.File
 import java.io.IOException
 import kotlin.io.path.createTempDirectory
@@ -17,6 +19,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import kotlin.coroutines.resume
+import kotlin.coroutines.suspendCoroutine
 import kotlin.time.Duration.Companion.seconds
 
 /** Scripted [SelfAdb]: records every call, in order. */
@@ -27,21 +31,30 @@ private class FakeAdb : SelfAdb {
     var connectPorts = mutableListOf<Int?>(40123)
     var pairingPortValue: Int? = 37001
     var goodCode = "123456"
-    /** When set, pair() waits for it before answering. */
+    /** When set, pair() waits for it before answering, ignoring cancellation (like blocking socket I/O). */
     var pairGate: CompletableDeferred<Unit>? = null
     /** What tcpip() does; by default adbd starts listening on 5555. */
-    var onTcpip: () -> Unit = { listening = true }
+    var onTcpip: suspend () -> Unit = { listening = true }
+    /** How many of the next calls to each probe throw an IOException. */
+    var connectThrows = 0
+    var pairingThrows = 0
+    var listeningThrows = 0
 
-    override suspend fun pairingPort(): Int? = pairingPortValue.also { calls += "pairingPort" }
+    override suspend fun pairingPort(): Int? {
+        calls += "pairingPort"
+        if (pairingThrows > 0) { pairingThrows--; throw IOException("nsd") }
+        return pairingPortValue
+    }
 
     override suspend fun connectPort(): Int? {
         calls += "connectPort"
+        if (connectThrows > 0) { connectThrows--; throw IOException("nsd") }
         return if (connectPorts.size > 1) connectPorts.removeAt(0) else connectPorts.first()
     }
 
     override suspend fun pair(port: Int, code: String): Boolean {
         calls += "pair($port,$code)"
-        pairGate?.await()
+        pairGate?.let { gate -> suspendCoroutine { c -> gate.invokeOnCompletion { c.resume(Unit) } } }
         return code == goodCode
     }
 
@@ -50,7 +63,10 @@ private class FakeAdb : SelfAdb {
         onTcpip()
     }
 
-    override suspend fun adbListening(): Boolean = listening
+    override suspend fun adbListening(): Boolean {
+        if (listeningThrows > 0) { listeningThrows--; throw IOException("ECONNRESET") }
+        return listening
+    }
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -189,6 +205,58 @@ class AdbTurnOnTest {
         runCurrent()
         assertEquals(TurnOnState.Failed(DIDNT_TURN_ON), t.state.value)
         assertTrue(prefs.adbPaired)
+    }
+
+    @Test fun probeThrowsKeepsPolling() = runTest {
+        adb.listeningThrows = 1
+        adb.connectThrows = 1
+        adb.pairingThrows = 1
+        val t = turnOn()
+        t.start()
+        runCurrent()
+        assertEquals(TurnOnState.WaitingForWirelessDebugging, t.state.value)
+        advanceTimeBy(2.seconds)
+        runCurrent()
+        assertEquals(TurnOnState.WaitingForCode(null), t.state.value)
+        t.code("123456") // pairingPort throws: counts as no pairing dialog
+        runCurrent()
+        assertEquals(TurnOnState.WaitingForCode(WRONG_CODE), t.state.value)
+        adb.onTcpip = { adb.listeningThrows = 1; adb.listening = true } // adbd restarting: one reset probe
+        t.code("123456")
+        runCurrent()
+        advanceTimeBy(2.seconds)
+        runCurrent()
+        assertEquals(TurnOnState.On, t.state.value)
+    }
+
+    @Test fun unexpectedThrowFails() = runTest {
+        val notADir = File(dir, "file").apply { writeText("x") }
+        val t = AdbTurnOn(adb, RemotePrefs(notADir), 34, backgroundScope) // saving adbPaired throws
+        t.start()
+        runCurrent()
+        t.code("123456")
+        runCurrent()
+        assertEquals(TurnOnState.Failed(DIDNT_TURN_ON), t.state.value)
+    }
+
+    @Test fun tcpipTimeoutIsAFailureNotSilence() = runTest {
+        prefs.adbPaired = true
+        adb.onTcpip = { withTimeout(1.seconds) { adb.listening = true; awaitCancellation() } }
+        val t = turnOn()
+        t.start()
+        advanceTimeBy(3.seconds)
+        runCurrent()
+        assertEquals(TurnOnState.On, t.state.value)
+    }
+
+    @Test fun tcpipTimeoutWithoutListeningFails() = runTest {
+        prefs.adbPaired = true
+        adb.onTcpip = { withTimeout(1.seconds) { awaitCancellation() } }
+        val t = turnOn()
+        t.start()
+        advanceTimeBy(12.seconds)
+        runCurrent()
+        assertEquals(TurnOnState.Failed(DIDNT_TURN_ON), t.state.value)
     }
 
     @Test fun givesUpWhenWirelessDebuggingNeverAppears() = runTest {

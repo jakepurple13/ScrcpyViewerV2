@@ -93,17 +93,21 @@ class AdbTurnOn(
     private val codes = Channel<String>(Channel.CONFLATED)
 
     /** Starts a run; a no-op while one is running. */
-    fun start() = synchronized(lock) {
-        if (job?.isActive == true) return
-        codes.tryReceive() // a code typed for an earlier run
-        job = scope.launch { run() }
+    fun start() {
+        synchronized(lock) {
+            if (job?.isActive == true) return
+            codes.tryReceive() // a code typed for an earlier run
+            job = scope.launch { runToEnd() }
+        }
     }
 
     /** Stops the run: no more polling, and no pref writes after this returns. */
-    fun cancel() = synchronized(lock) {
-        job?.cancel()
-        job = null
-        _state.value = TurnOnState.Idle
+    fun cancel() {
+        synchronized(lock) {
+            job?.cancel()
+            job = null
+            _state.value = TurnOnState.Idle
+        }
     }
 
     /** The pairing code the owner typed into the notification. Ignored unless a code is awaited. */
@@ -122,32 +126,41 @@ class AdbTurnOn(
 
     private suspend fun set(state: TurnOnState) = ifActive { _state.value = state }
 
+    /** [run], ending in Failed when anything unexpected throws, so the state never sticks mid-run. */
+    private suspend fun runToEnd() {
+        val failure = attempt { run() } ?: return
+        set(TurnOnState.Failed(TURN_ON_DIDNT_TURN_ON))
+    }
+
+    private suspend fun listening(): Boolean = probe(false) { adb.adbListening() }
+
     private suspend fun run() {
-        if (adb.adbListening()) return set(TurnOnState.On)
+        if (listening()) return set(TurnOnState.On)
         if (sdk < 30) return set(TurnOnState.Unsupported)
         set(TurnOnState.WaitingForWirelessDebugging)
         withTimeoutOrNull(giveUpAfter) {
-            while (adb.connectPort() == null) delay(poll)
+            while (probe(null) { adb.connectPort() } == null) delay(poll)
         } ?: return set(TurnOnState.Failed(TURN_ON_NO_WIRELESS_DEBUGGING))
         while (true) {
             if (!prefs.adbPaired && !pairByCode()) return
             set(TurnOnState.TurningOn)
             val failure = attempt { adb.tcpip(5555) }
-            if (failure is AdbNotPaired && !adb.adbListening()) {
+            if (failure is AdbNotPaired && !listening()) {
                 ifActive { prefs.adbPaired = false }
                 continue
             }
             // Never trust tcpip's reply (or its exception): only a listening 5555 counts.
             val listening = withTimeoutOrNull(listenFor) {
-                while (!adb.adbListening()) delay(poll)
+                while (!listening()) delay(poll)
                 true
-            } ?: adb.adbListening()
+            } ?: listening()
             return set(if (listening) TurnOnState.On else TurnOnState.Failed(TURN_ON_DIDNT_TURN_ON))
         }
     }
 
     /** Waits for codes until one pairs (true), or none comes within [codeGiveUpAfter] (false, run Failed). */
     private suspend fun pairByCode(): Boolean {
+        codes.tryReceive() // a code sent while the last one was being tried
         set(TurnOnState.WaitingForCode(null))
         while (true) {
             val code = withTimeoutOrNull(codeGiveUpAfter) { codes.receive() }?.trim()
@@ -155,7 +168,7 @@ class AdbTurnOn(
                 set(TurnOnState.Failed(TURN_ON_NO_CODE))
                 return false
             }
-            val port = if (code.isEmpty()) null else adb.pairingPort()
+            val port = if (code.isEmpty()) null else probe(null) { adb.pairingPort() }
             var paired = false
             if (port != null) attempt { paired = adb.pair(port, code) }
             codes.tryReceive() // a second tap of the same code
@@ -167,13 +180,25 @@ class AdbTurnOn(
         }
     }
 
-    /** Runs [block]; returns what it threw (null when it returned), letting cancellation through. */
+    /**
+     * Runs [block]; returns what it threw (null when it returned). Cancellation of this run (or of an enclosing
+     * timeout here) goes through; a foreign [CancellationException], such as a timeout inside a [SelfAdb] call, is an
+     * ordinary failure.
+     */
     private suspend fun attempt(block: suspend () -> Unit): Throwable? = try {
         block()
         null
     } catch (e: CancellationException) {
-        throw e
+        currentCoroutineContext().ensureActive()
+        e
     } catch (e: Exception) {
         e
+    }
+
+    /** A [SelfAdb] probe; a throw counts as no answer ([default]). */
+    private suspend fun <T> probe(default: T, block: suspend () -> T): T {
+        var answer = default
+        attempt { answer = block() }
+        return answer
     }
 }
