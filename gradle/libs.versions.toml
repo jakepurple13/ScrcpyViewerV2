@@ -30,6 +30,7 @@ mcp-kotlin-sdk = "0.16.0"
 # The :companion Android app (Scrcpy Vwr Capture).
 agp = "9.5.3"
 activity-compose = "1.13.0"
+core-splashscreen = "1.2.0"
 compose-bom = "2026.11.01"
 bouncycastle = "1.80"
 
@@ -75,6 +76,7 @@ mcp-kotlin-sdk-client = { module = "io.modelcontextprotocol:kotlin-sdk-client", 
 sqlite-jdbc = { module = "org.xerial:sqlite-jdbc", version.ref = "sqlite-jdbc" }
 wire-runtime = { module = "com.squareup.wire:wire-runtime", version.ref = "wire" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity-compose" }
+androidx-core-splashscreen = { module = "androidx.core:core-splashscreen", version.ref = "core-splashscreen" }
 androidx-compose-bom = { module = "androidx.compose:compose-bom", version.ref = "compose-bom" }
 bouncycastle-bcpkix = { module = "org.bouncycastle:bcpkix-jdk18on", version.ref = "bouncycastle" }
 kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }

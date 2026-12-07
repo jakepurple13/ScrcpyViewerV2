@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The app's window. Compose draws everything; the window background shows only before the first frame. -->
+    <style name="Theme.Capture" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/capture_background</item>
+    </style>
+
+    <!--
+      MainActivity's starting window (core-splashscreen). Its background follows light or dark mode and, on Android 12+,
+      the system's dynamic colors, like the app. splash_icon is animated on Android 12+ (drawable-v31), still before.
+    -->
+    <style name="Theme.Capture.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/capture_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_icon</item>
+        <item name="windowSplashScreenAnimationDuration">1000</item>
+        <item name="postSplashScreenTheme">@style/Theme.Capture</item>
+    </style>
+</resources>

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      The window and splash background. Android 10 and 11 have no system colors: CaptureTheme's teal Light.background.
+      values-night, values-v31 and values-v34 (and their night forms) override it, so it always matches the app.
+    -->
+    <color name="capture_background">#FFF4FBFA</color>
+</resources>

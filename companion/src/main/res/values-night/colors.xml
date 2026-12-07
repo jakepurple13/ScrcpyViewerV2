@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 10 and 11, dark mode: CaptureTheme's teal Dark.background. -->
+    <color name="capture_background">#FF0E1514</color>
+</resources>

@@ -3,7 +3,13 @@ package com.programmersbox.scrcpyviewer.capture
 import android.content.ContentValues
 import android.content.Intent
 import android.net.Uri
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ObjectAnimator
 import android.os.Bundle
+import android.os.SystemClock
+import android.view.View
+import android.view.animation.PathInterpolator
 import android.provider.MediaStore
 import android.provider.Settings
 import android.widget.Toast
@@ -40,6 +46,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.core.splashscreen.SplashScreenViewProvider
 import com.programmersbox.scrcpyviewer.capture.ui.CaptureHome
 import com.programmersbox.scrcpyviewer.capture.ui.CaptureTheme
 import com.programmersbox.scrcpyviewer.capture.ui.CertHelpScreen
@@ -57,6 +65,7 @@ class MainActivity : ComponentActivity() {
     private var certState by mutableStateOf(CertState.Missing)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen().setOnExitAnimationListener(::slideSplashUp)
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
@@ -104,6 +113,27 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         // The user may have just installed the certificate in Settings.
         certState = readCertState(File(getExternalFilesDir(null), CA_FILE))
+    }
+
+    /**
+     * Lets the icon's animation finish, then slides the splash up off the screen onto the app. The animator follows
+     * the system's animation scale, so with animations off the splash goes at once.
+     */
+    private fun slideSplashUp(provider: SplashScreenViewProvider) {
+        val view: View = provider.view
+        val iconDuration = provider.iconAnimationDurationMillis
+        val iconLeft = provider.iconAnimationStartMillis + iconDuration - SystemClock.uptimeMillis()
+        ObjectAnimator.ofFloat(view, View.TRANSLATION_Y, 0f, -view.height.toFloat()).apply {
+            // Capped: some phones (a Samsung on Android 16) report a start time far from uptimeMillis, and the splash
+            // then waited for ever.
+            startDelay = iconLeft.coerceIn(0, iconDuration)
+            duration = 400
+            interpolator = PathInterpolator(0.5f, 0f, 0.75f, 0f)
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) = provider.remove()
+            })
+            start()
+        }
     }
 
     private fun versionName(): String =
