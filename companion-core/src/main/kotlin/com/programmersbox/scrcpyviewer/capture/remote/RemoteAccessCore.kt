@@ -16,6 +16,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,6 +30,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.net.Socket
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 sealed interface RemoteState {
@@ -64,8 +66,20 @@ class RemoteAccessCore(
     private val recent: RecentSessions? = null,
     /** Where a computer's [RemoteControl.SetRelay] is saved; null ignores it. */
     private val prefs: RemotePrefs? = null,
+    /**
+     * How often a session re-reads [hello] to catch remote debugging turning on or off; a change is sent to the
+     * computer as a fresh Hello, so its row stops (or starts) asking to turn remote debugging on.
+     */
+    private val helloEvery: Duration = 5.seconds,
 ) {
-    private class Session(val computer: LinkedComputer, val link: RemoteLink, val control: ControlChannel, val start: Long) {
+    private class Session(
+        val computer: LinkedComputer,
+        val link: RemoteLink,
+        val control: ControlChannel,
+        val start: Long,
+        /** adbReady in the last Hello the computer got. */
+        var adbReady: Boolean,
+    ) {
         lateinit var job: Job
     }
 
@@ -112,14 +126,15 @@ class RemoteAccessCore(
         val computer = linked.find(link.peer) ?: return link.close("not linked")
         val control = withTimeoutOrNull(15.seconds) { link.acceptControl(scope) }
             ?: return link.close("no control stream")
-        runCatching { control.send(hello()) }
+        val greeting = withContext(Dispatchers.IO) { hello() }
+        runCatching { control.send(greeting) }
         val busyWith = lock.withLock {
             val current = session
             if (current != null && current.computer.id != computer.id && current.control.alive.value) {
                 current.computer.name
             } else {
                 current?.link?.close("replaced") // the same computer redialing, or a session already gone
-                begin(deviceId, Session(computer, link, control, clock()))
+                begin(deviceId, Session(computer, link, control, clock(), greeting.adbReady))
                 null
             }
         }
@@ -140,6 +155,14 @@ class RemoteAccessCore(
                 while (true) {
                     val stream = s.link.acceptStream() ?: break
                     launch(Dispatchers.IO) { toAdbd(stream) }
+                }
+            }
+            launch {
+                // Remote debugging can turn on (or off) while linked: tell the computer, once per change.
+                while (true) {
+                    delay(helloEvery)
+                    val now = withContext(Dispatchers.IO) { hello() }
+                    if (now.adbReady != s.adbReady && runCatching { s.control.send(now) }.isSuccess) s.adbReady = now.adbReady
                 }
             }
             launch {

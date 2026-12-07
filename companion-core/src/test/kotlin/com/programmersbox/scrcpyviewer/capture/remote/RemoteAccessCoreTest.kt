@@ -35,6 +35,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import kotlin.concurrent.thread
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.io.path.createTempDirectory
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -80,8 +81,11 @@ class RemoteAccessCoreTest {
         }
     }
     private val deviceIdentity = SecretIdentity.generate()
+    /** What adbd's network mode is in the device's Hello (5555 listening). */
+    @Volatile private var adbOn = true
     private val core = RemoteAccessCore(
-        recording, deviceIdentity, linked, { hello }, scope, recent = recent,
+        recording, deviceIdentity, linked, { hello.copy(adbReady = adbOn) }, scope, recent = recent,
+        helloEvery = 100.milliseconds,
         relay = { relayOf(prefs.relayUrls) }, prefs = prefs,
         adbd = { if (adbdUp) Socket(InetAddress.getLoopbackAddress(), adbd.localPort) else throw ConnectException("refused") },
     )
@@ -124,6 +128,23 @@ class RemoteAccessCoreTest {
         val d = desktop("Studio MacBook")
         assertEquals(hello, withTimeout(5.seconds) { d.control!!.messages.first() })
         until("in session") { (core.state.value as? RemoteState.InSession)?.computer?.id == d.endpoint.id }
+    }
+
+    @Test fun adbTurningOnMidSessionSendsAFreshHello(): Unit = runBlocking {
+        adbOn = false
+        val d = desktop("Studio MacBook")
+        val first = withTimeout(5.seconds) { d.control!!.messages.first() }
+        assertEquals(false, assertIs<RemoteControl.Hello>(first).adbReady)
+        adbOn = true
+        val next = withTimeout(5.seconds) { d.control!!.messages.first { it is RemoteControl.Hello } }
+        assertEquals(true, assertIs<RemoteControl.Hello>(next).adbReady)
+    }
+
+    @Test fun anUnchangedAdbStateSendsNoMoreHellos(): Unit = runBlocking {
+        val d = desktop("Studio MacBook")
+        assertEquals(hello, withTimeout(5.seconds) { d.control!!.messages.first() })
+        // Five checks pass with adb unchanged: nothing more is sent.
+        assertEquals(null, withTimeoutOrNull(500.milliseconds) { d.control!!.messages.first { it is RemoteControl.Hello } })
     }
 
     @Test fun streamsArePipedToAdbd(): Unit = runBlocking {
