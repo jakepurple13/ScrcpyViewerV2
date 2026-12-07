@@ -173,30 +173,6 @@ fun OnboardingDialog(
     }
 }
 
-private const val PIP_FADE_MILLIS = 150
-
-@Composable
-internal fun PageDots(page: Int, count: Int, modifier: Modifier = Modifier) {
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        val reduce = LocalReduceMotion.current
-        repeat(count) { i ->
-            val active = i == page
-            // The active pip widens with a spring (snaps under reduce motion); its color fades.
-            val width by animateDpAsState(
-                if (active) 20.dp else 8.dp,
-                if (reduce) snap() else layoutSpring(),
-                label = "pip width",
-            )
-            val color by animateColorAsState(
-                if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                tween(PIP_FADE_MILLIS),
-                label = "pip color",
-            )
-            Box(Modifier.size(width = width.coerceAtLeast(0.dp), height = 8.dp).background(color, CircleShape))
-        }
-    }
-}
-
 @Composable
 internal fun PageHeader(icon: @Composable () -> Unit, title: String, subtitle: String) {
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -205,16 +181,6 @@ internal fun PageHeader(icon: @Composable () -> Unit, title: String, subtitle: S
         Text(title, style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(6.dp))
         Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-@Composable
-internal fun IconBadge(icon: ImageVector) {
-    Box(
-        Modifier.size(64.dp).background(MaterialTheme.colorScheme.primaryContainer, styledCorner(20.dp)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(icon, null, Modifier.size(32.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
     }
 }
 

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="composeApp/src/jvmMain/resources/icon.png" width="128" alt="Scrcpy Vwr icon">
+  <img src="core/common/src/jvmMain/resources/icon.png" width="128" alt="Scrcpy Vwr icon">
 </p>
 
 <h1 align="center">Scrcpy Vwr</h1>
@@ -425,20 +425,20 @@ Packaging also needs Node.js (24 in CI): the Nucleus plugin builds the installer
 # Run the app (downloads scrcpy-server and adb into composeApp/bundled on first run)
 ./gradlew :composeApp:run
 
-# Run the unit tests
-./gradlew :composeApp:jvmTest
+# Run the unit tests of every module (one module: ./gradlew :feature:logcat:jvmTest)
+./gradlew jvmTest
 
 # Screenshot tests (slow, offscreen rendering)
-./gradlew :composeApp:jvmTest -Pscreenshots
+./gradlew jvmTest -Pscreenshots
 
 # Real-device tests (needs attached devices)
-./gradlew :composeApp:jvmTest -PdeviceTests -PdeviceSerials=<serial1,serial2>
+./gradlew jvmTest -PdeviceTests -PdeviceSerials=<serial1,serial2>
 
 # AI agent access end to end on one phone (maintainers: needs a probe app that is not in this repo; see AgentEndToEndTest)
-./gradlew :composeApp:jvmTest -PdeviceTests --tests '*AgentEndToEndTest' -PdeviceSerials=<serial> -PprobeDir=<dir>
+./gradlew :feature:agent:jvmTest -PdeviceTests --tests '*AgentEndToEndTest' -PdeviceSerials=<serial> -PprobeDir=<dir>
 
 # Frame-time benchmarks (*PerfTest, several minutes)
-./gradlew :composeApp:jvmTest -PperfTests
+./gradlew jvmTest -PperfTests
 
 # Build an installer for the current OS
 # (macOS: DMG + ZIP, Windows: NSIS .exe, Linux: .deb, each with latest-*.yml)

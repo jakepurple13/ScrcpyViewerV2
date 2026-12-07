@@ -24,7 +24,7 @@ aboutlibraries = "15.3.0"
 ktor = "3.6.1"
 # Local SQLite engine for the mirror sheet's Data tab (database/LocalDatabase.kt).
 sqlite-jdbc = "3.47.1.0"
-# Protobuf for the bug report viewer: the Gradle plugin generates Kotlin from composeApp/src/jvmMain/proto.
+# Protobuf for the bug report viewer: the Gradle plugin generates Kotlin from each module's src/jvmMain/proto (:feature:bugreport, :feature:traces).
 wire = "5.5.1"
 # The local MCP server for AI agents (agent/AgentServer.kt). 0.x: pinned; its Ktor resolves to ours (3.6.1).
 mcp-kotlin-sdk = "0.16.0"
@@ -49,6 +49,7 @@ kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-t
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
 androidx-navigation3-ui = { module = "org.jetbrains.androidx.navigation3:navigation3-ui", version.ref = "navigation3" }
 lifecycle-runtime-compose = { module = "org.jetbrains.androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycle" }
+lifecycle-viewmodel = { module = "org.jetbrains.androidx.lifecycle:lifecycle-viewmodel", version.ref = "lifecycle" }
 qrose = { module = "io.github.alexzhirkevich:qrose", version.ref = "qrose" }
 koin-bom = { module = "io.insert-koin:koin-bom", version.ref = "koin" }
 koin-core = { module = "io.insert-koin:koin-core" }

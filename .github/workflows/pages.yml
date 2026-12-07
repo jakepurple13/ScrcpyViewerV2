@@ -4,7 +4,7 @@ on:
   # Site changes on main.
   push:
     branches: ["main"]
-    paths: ["site/**", ".github/workflows/pages.yml", "composeApp/src/jvmMain/resources/icon.png"]
+    paths: ["site/**", ".github/workflows/pages.yml", "core/common/src/jvmMain/resources/icon.png"]
   # Pull requests build the site to catch errors, without deploying.
   pull_request:
     paths: ["site/**", ".github/workflows/pages.yml"]
