@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dark mode: the dark Material window, so system bars and the pre-Compose window read as dark. -->
+    <style name="Theme.Capture" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/capture_background</item>
+    </style>
+</resources>

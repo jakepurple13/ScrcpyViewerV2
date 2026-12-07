@@ -105,6 +105,8 @@ dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation("androidx.compose.material3:material3")
     implementation(libs.androidx.activity.compose)
+    // The starting window: animated icon on Android 12+, a still icon on the right background on 10 and 11.
+    implementation(libs.androidx.core.splashscreen)
     implementation(project(":capture-protocol"))
     implementation(libs.kotlinx.coroutines.core)
     // For SerializationException from readControl on a malformed line.

@@ -1,14 +1,18 @@
 package com.programmersbox.scrcpyviewer.capture.ui
 
+import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 
 // Teal palette from the approved mockup. Warning (the "Set up" tag) lives in tertiaryContainer.
 private val Light = lightColorScheme(
@@ -35,9 +39,23 @@ private val Dark = darkColorScheme(
     outlineVariant = Color(0xFF3F4948),
 )
 
+/**
+ * The system's dynamic colors on Android 12+ (as the splash's background, res/values-v31 and -v34), the teal palette
+ * before. The warning tag keeps the teal palette's amber: a dynamic tertiary can be any hue, and the tag must read as a
+ * warning.
+ */
 @Composable
 fun CaptureTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
-    val scheme: ColorScheme = if (dark) Dark else Light
+    val fixed = if (dark) Dark else Light
+    val scheme: ColorScheme = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val context = LocalContext.current
+        (if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)).copy(
+            tertiaryContainer = fixed.tertiaryContainer,
+            onTertiaryContainer = fixed.onTertiaryContainer,
+        )
+    } else {
+        fixed
+    }
     MaterialTheme(colorScheme = scheme) {
         // No Surface here, so text needs its default color set by hand.
         CompositionLocalProvider(LocalContentColor provides scheme.onBackground, content = content)
