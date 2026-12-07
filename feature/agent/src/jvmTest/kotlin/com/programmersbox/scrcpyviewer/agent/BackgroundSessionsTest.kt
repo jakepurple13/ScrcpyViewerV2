@@ -229,7 +229,13 @@ class BackgroundSessionsTest {
         repeat(30) { round ->
             val session = openInBackground()
             mirrors.showWindow("s")
-            withTimeout(5_000) { while ("s" in sessions.sessions.value) Thread.onSpinWait() }
+            // A plain spin, not a suspending wait (that could miss the gap), so it checks its own deadline:
+            // withTimeout can't stop a loop that never suspends.
+            val deadline = System.nanoTime() + 5_000_000_000L
+            while ("s" in sessions.sessions.value) {
+                assertTrue(System.nanoTime() < deadline, "round $round: still in sessions 5 s after Show window")
+                Thread.onSpinWait()
+            }
             assertTrue(session.handedOff, "round $round: gone from sessions before its hand-off")
             mirrors.close("s")
             eventually { "s" !in mirrors.open.value && "s" !in mirrors.background.value }
