@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  The animated splash icon (Android 12+), "screen wakes", 1000 ms: the front phone's outline draws (0-500), the phone
-  fills in (450-700), the back phone fades in (550-850), and a light sweeps down the front screen (600-1000). It ends
-  on the still drawable/splash_icon.xml. Same 768 viewport: the launcher's 512 art in the middle of the 288 dp icon.
+  The animated splash icon (Android 12+), "slide apart", 950 ms: the front phone pops in (0-550, a springy scale from
+  60%), then the back phone slides out from behind it into place (250-950). It ends on the still
+  drawable/splash_icon.xml. Same 768 viewport: the launcher's 512 art in the middle of the 288 dp icon.
 -->
 <animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt">
@@ -33,92 +33,86 @@
                     android:scaleX="0.75"
                     android:scaleY="0.75"
                     android:translateY="4">
-                    <path
+                    <!-- Starts behind the front phone (offset by the gap between the two) and slides to its place. -->
+                    <group
                         android:name="back"
-                        android:pathData="M234,128 H324 A30,30 0 0 1 354,158 V368 A30,30 0 0 1 324,398 H234 A30,30 0 0 1 204,368 V158 A30,30 0 0 1 234,128 Z"
-                        android:strokeWidth="14"
-                        android:strokeColor="#4CDADA"
-                        android:strokeAlpha="0" />
-                    <path
-                        android:name="outline"
-                        android:pathData="M188,104 H278 A30,30 0 0 1 308,134 V344 A30,30 0 0 1 278,374 H188 A30,30 0 0 1 158,344 V134 A30,30 0 0 1 188,104 Z"
-                        android:strokeWidth="8"
-                        android:strokeColor="#9CF1F0"
-                        android:trimPathEnd="0" />
-                    <path
+                        android:translateX="-46"
+                        android:translateY="-24">
+                        <path
+                            android:name="backOutline"
+                            android:pathData="M234,128 H324 A30,30 0 0 1 354,158 V368 A30,30 0 0 1 324,398 H234 A30,30 0 0 1 204,368 V158 A30,30 0 0 1 234,128 Z"
+                            android:strokeWidth="14"
+                            android:strokeColor="#4CDADA"
+                            android:strokeAlpha="0" />
+                    </group>
+                    <!-- Scales about the front phone's own center. -->
+                    <group
                         android:name="front"
-                        android:fillAlpha="0"
-                        android:pathData="M188,104 H278 A30,30 0 0 1 308,134 V344 A30,30 0 0 1 278,374 H188 A30,30 0 0 1 158,344 V134 A30,30 0 0 1 188,104 Z">
-                        <aapt:attr name="android:fillColor">
-                            <gradient
-                                android:type="linear"
-                                android:startX="0"
-                                android:startY="104"
-                                android:endX="0"
-                                android:endY="374"
-                                android:startColor="#9CF1F0"
-                                android:endColor="#4CDADA" />
-                        </aapt:attr>
-                    </path>
-                    <path
-                        android:name="screen"
-                        android:fillAlpha="0"
-                        android:fillColor="#004F4F"
-                        android:pathData="M190,128 H276 A14,14 0 0 1 290,142 V324 A14,14 0 0 1 276,338 H190 A14,14 0 0 1 176,324 V142 A14,14 0 0 1 190,128 Z" />
-                    <group>
-                        <!-- The sweep shows only on the screen; it starts above it and ends below it. -->
-                        <clip-path android:pathData="M190,128 H276 A14,14 0 0 1 290,142 V324 A14,14 0 0 1 276,338 H190 A14,14 0 0 1 176,324 V142 A14,14 0 0 1 190,128 Z" />
-                        <group
-                            android:name="sweep"
-                            android:translateY="-230">
-                            <path android:pathData="M176,128 H290 V208 H176 Z">
-                                <aapt:attr name="android:fillColor">
-                                    <gradient
-                                        android:type="linear"
-                                        android:startX="0"
-                                        android:startY="128"
-                                        android:endX="0"
-                                        android:endY="208"
-                                        android:startColor="#009CF1F0"
-                                        android:centerColor="#CC9CF1F0"
-                                        android:endColor="#009CF1F0" />
-                                </aapt:attr>
-                            </path>
-                        </group>
+                        android:pivotX="233"
+                        android:pivotY="239"
+                        android:scaleX="0.6"
+                        android:scaleY="0.6">
+                        <path
+                            android:name="frontBody"
+                            android:fillAlpha="0"
+                            android:pathData="M188,104 H278 A30,30 0 0 1 308,134 V344 A30,30 0 0 1 278,374 H188 A30,30 0 0 1 158,344 V134 A30,30 0 0 1 188,104 Z">
+                            <aapt:attr name="android:fillColor">
+                                <gradient
+                                    android:type="linear"
+                                    android:startX="0"
+                                    android:startY="104"
+                                    android:endX="0"
+                                    android:endY="374"
+                                    android:startColor="#9CF1F0"
+                                    android:endColor="#4CDADA" />
+                            </aapt:attr>
+                        </path>
+                        <path
+                            android:name="frontScreen"
+                            android:fillAlpha="0"
+                            android:fillColor="#004F4F"
+                            android:pathData="M190,128 H276 A14,14 0 0 1 290,142 V324 A14,14 0 0 1 276,338 H190 A14,14 0 0 1 176,324 V142 A14,14 0 0 1 190,128 Z" />
                     </group>
                 </group>
             </group>
         </vector>
     </aapt:attr>
 
-    <target android:name="outline">
-        <aapt:attr name="android:animation">
-            <objectAnimator
-                android:duration="500"
-                android:interpolator="@android:interpolator/fast_out_slow_in"
-                android:propertyName="trimPathEnd"
-                android:valueFrom="0"
-                android:valueTo="1"
-                android:valueType="floatType" />
-        </aapt:attr>
-    </target>
     <target android:name="front">
         <aapt:attr name="android:animation">
+            <set>
+                <objectAnimator
+                    android:duration="550"
+                    android:interpolator="@android:interpolator/overshoot"
+                    android:propertyName="scaleX"
+                    android:valueFrom="0.6"
+                    android:valueTo="1"
+                    android:valueType="floatType" />
+                <objectAnimator
+                    android:duration="550"
+                    android:interpolator="@android:interpolator/overshoot"
+                    android:propertyName="scaleY"
+                    android:valueFrom="0.6"
+                    android:valueTo="1"
+                    android:valueType="floatType" />
+            </set>
+        </aapt:attr>
+    </target>
+    <target android:name="frontBody">
+        <aapt:attr name="android:animation">
             <objectAnimator
-                android:duration="250"
+                android:duration="200"
                 android:propertyName="fillAlpha"
-                android:startOffset="450"
                 android:valueFrom="0"
                 android:valueTo="1"
                 android:valueType="floatType" />
         </aapt:attr>
     </target>
-    <target android:name="screen">
+    <target android:name="frontScreen">
         <aapt:attr name="android:animation">
             <objectAnimator
-                android:duration="250"
+                android:duration="200"
                 android:propertyName="fillAlpha"
-                android:startOffset="450"
                 android:valueFrom="0"
                 android:valueTo="1"
                 android:valueType="floatType" />
@@ -126,24 +120,34 @@
     </target>
     <target android:name="back">
         <aapt:attr name="android:animation">
-            <objectAnimator
-                android:duration="300"
-                android:propertyName="strokeAlpha"
-                android:startOffset="550"
-                android:valueFrom="0"
-                android:valueTo="0.55"
-                android:valueType="floatType" />
+            <set>
+                <objectAnimator
+                    android:duration="700"
+                    android:interpolator="@android:interpolator/overshoot"
+                    android:propertyName="translateX"
+                    android:startOffset="250"
+                    android:valueFrom="-46"
+                    android:valueTo="0"
+                    android:valueType="floatType" />
+                <objectAnimator
+                    android:duration="700"
+                    android:interpolator="@android:interpolator/overshoot"
+                    android:propertyName="translateY"
+                    android:startOffset="250"
+                    android:valueFrom="-24"
+                    android:valueTo="0"
+                    android:valueType="floatType" />
+            </set>
         </aapt:attr>
     </target>
-    <target android:name="sweep">
+    <target android:name="backOutline">
         <aapt:attr name="android:animation">
             <objectAnimator
-                android:duration="400"
-                android:interpolator="@android:interpolator/fast_out_slow_in"
-                android:propertyName="translateY"
-                android:startOffset="600"
-                android:valueFrom="-230"
-                android:valueTo="230"
+                android:duration="250"
+                android:propertyName="strokeAlpha"
+                android:startOffset="250"
+                android:valueFrom="0"
+                android:valueTo="0.55"
                 android:valueType="floatType" />
         </aapt:attr>
     </target>
