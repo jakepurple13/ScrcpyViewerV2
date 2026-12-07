@@ -212,6 +212,22 @@ class RemoteBridgeTest {
     }
 
     @Test
+    fun aLaterHelloUpdatesAdbReadyAndKeepsTheSession(): Unit = runBlocking {
+        // Remote debugging turned on while linked: the device says so in a fresh Hello on the same link.
+        val device = FakeDevice(adbReady = false, after = { _, control ->
+            delay(300)
+            control.send(RemoteControl.Hello(REMOTE_PROTOCOL_VERSION, DeviceKind.Phone, Edition.Phone, "Pixel", adbReady = true))
+        }).start()
+        val b = bridge()
+        b.follow(MutableStateFlow(listOf(device.record())))
+        val off = assertIs<BridgeStatus.Up>(b.awaitStatus(device.id) { it is BridgeStatus.Up })
+        assertEquals(false, off.adbReady)
+        val on = assertIs<BridgeStatus.Up>(b.awaitStatus(device.id) { (it as? BridgeStatus.Up)?.adbReady == true })
+        assertEquals(off.since, on.since)
+        assertEquals(1, device.dials.get())
+    }
+
+    @Test
     fun bridgeKeepsAdbReadyFromHello(): Unit = runBlocking {
         val off = FakeDevice(adbReady = false).start()
         val on = FakeDevice().start()
