@@ -136,7 +136,7 @@ class RemoteAccessCoreTest {
         val first = withTimeout(5.seconds) { d.control!!.messages.first() }
         assertEquals(false, assertIs<RemoteControl.Hello>(first).adbReady)
         adbOn = true
-        val next = withTimeout(5.seconds) { d.control.messages.first { it is RemoteControl.Hello } }
+        val next = withTimeout(5.seconds) { d.control!!.messages.first { it is RemoteControl.Hello } }
         assertEquals(true, assertIs<RemoteControl.Hello>(next).adbReady)
     }
 
@@ -144,7 +144,7 @@ class RemoteAccessCoreTest {
         val d = desktop("Studio MacBook")
         assertEquals(hello, withTimeout(5.seconds) { d.control!!.messages.first() })
         // Five checks pass with adb unchanged: nothing more is sent.
-        assertEquals(null, withTimeoutOrNull(500.milliseconds) { d.control.messages.first { it is RemoteControl.Hello } })
+        assertEquals(null, withTimeoutOrNull(500.milliseconds) { d.control!!.messages.first { it is RemoteControl.Hello } })
     }
 
     @Test fun streamsArePipedToAdbd(): Unit = runBlocking {
