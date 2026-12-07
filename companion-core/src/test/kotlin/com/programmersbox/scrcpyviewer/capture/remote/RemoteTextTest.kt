@@ -303,4 +303,19 @@ class RemoteTextTest {
         assertEquals("Relay: Custom (set by Studio MacBook)", relayLine(listOf("https://r.example"), "Studio MacBook"))
         assertEquals("Relay: Custom (set by your computer)", relayLine(listOf("https://r.example"), null))
     }
+
+    @Test fun hiddenSessionNotificationsAreNamedWhileOn() {
+        val notice = "Notifications are off, so you won't see when a computer connects."
+        fun hidden(state: RemoteState) = view(state, adbReady = true).copy(sessionNotificationsHidden = true)
+        val online = remoteCard(hidden(RemoteState.Online(id)), "phone", now).body
+        assertEquals("Your computer can connect over Wi-Fi or mobile data. $notice", online)
+        val session = RemoteState.InSession(id, studio, now)
+        assertEquals("It can see and control this phone. $notice", remoteCard(hidden(session), "phone", now).body)
+        assertEquals("Studio MacBook is connected. $notice", watchCard(hidden(session), now).body)
+        // Off: no computer can connect, so nothing to warn about.
+        assertEquals("Turn on to reach this phone from anywhere. Remote debugging stays on until this phone restarts.",
+            remoteCard(hidden(RemoteState.Off), "phone", now).body)
+        assertEquals("Reach this watch from your computer, anywhere. Remote debugging stays on until this watch restarts.",
+            watchCard(hidden(RemoteState.Off), now).body)
+    }
 }

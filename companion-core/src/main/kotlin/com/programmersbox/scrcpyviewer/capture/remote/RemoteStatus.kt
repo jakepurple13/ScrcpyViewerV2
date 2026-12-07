@@ -53,6 +53,8 @@ data class RemoteView(
     val adbPaired: Boolean = false,
     /** The pairing notification would be dropped ([pairNotificationsBlocked]): a run can't get its code. */
     val notificationsBlocked: Boolean = false,
+    /** The session notification would be hidden ([sessionNotificationsHidden]): the cards say so while on. */
+    val sessionNotificationsHidden: Boolean = false,
 )
 
 /** "Wi-Fi", "Mobile data" or "Ethernet" for the transports of the active network; Wi-Fi wins over cellular. */
@@ -114,14 +116,14 @@ object RemoteStatus {
                 probes(refresh, 5.seconds) {
                     Probe(
                         prefs.enabled, adbListening(), activeNetworkLabel(app), relayInUseLine(prefs, debuggable(app)),
-                        prefs.adbPaired, pairNotificationsBlocked(app),
+                        prefs.adbPaired, pairNotificationsBlocked(app), sessionNotificationsHidden(app),
                     )
                 }.flowOn(Dispatchers.IO)
             emitAll(
                 combine(state, probes, linked.all, recent.all, adbTurnOn(app).state) { st, p, computers, past, turnOn ->
                     RemoteView(
                         st, p.enabled, p.adbReady, p.network, computers, past, AndroidIroh.available, p.relay,
-                        turnOn, p.adbPaired, p.notificationsBlocked,
+                        turnOn, p.adbPaired, p.notificationsBlocked, p.sessionNotificationsHidden,
                     )
                 },
             )
@@ -138,6 +140,7 @@ private data class Probe(
     val relay: String,
     val adbPaired: Boolean,
     val notificationsBlocked: Boolean,
+    val sessionNotificationsHidden: Boolean,
 )
 
 /** What the screens show before the stores are read: [state] as it is, nothing linked or probed yet. */
@@ -219,3 +222,29 @@ object RemoteActions {
 fun needsNotificationPermission(context: Context): Boolean =
     android.os.Build.VERSION.SDK_INT >= 33 &&
         context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+
+/**
+ * Asks for POST_NOTIFICATIONS before Turn on and Link a computer (Android 13+), so the session notification can show.
+ * [then] runs the action at once when nothing needs asking ([needed] false); otherwise it calls [ask] and runs the
+ * action once the answer comes back ([answered]), granted or not: a denial still turns on or links, and the cards say
+ * notifications are off ([RemoteView.sessionNotificationsHidden]). A second tap while asking replaces the first.
+ */
+class NotificationAsk(private val needed: () -> Boolean, private val ask: () -> Unit) {
+    private var pending: (() -> Unit)? = null
+
+    fun then(action: () -> Unit) {
+        if (needed()) {
+            pending = action
+            ask()
+        } else {
+            action()
+        }
+    }
+
+    /** The permission dialog closed (or the system answered at once). */
+    fun answered() {
+        val action = pending ?: return
+        pending = null
+        action()
+    }
+}

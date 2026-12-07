@@ -115,12 +115,13 @@ class RemoteSetupFlowTest {
         val p = withTimeout(15.seconds) { flow().run(usb).toList() }
         assertEquals(listOf("run RemoteDebugging", "run Linking", "run Testing", "done"), steps(p))
         assertTrue(calls.any { it == "-s 3A28 tcpip 5555" }, "$calls")
-        assertTrue(calls.any { "pm grant com.programmersbox.scrcpyviewer.capture android.permission.WRITE_SECURE_SETTINGS" in it }, "$calls")
+        // The companion never gets WRITE_SECURE_SETTINGS: setup grants nothing a review hasn't seen.
+        assertTrue(calls.none { "WRITE_SECURE_SETTINGS" in it }, "$calls")
         assertTrue(calls.any { it.startsWith("-s 127.0.0.1:41000 shell") && "echo ok" in it }, "$calls")
     }
 
     @Test
-    fun noSecureSettingsGrantBelow30(): Unit = runBlocking {
+    fun noSecureSettingsGrantOnOldAndroidEither(): Unit = runBlocking {
         val old = usb.copy(info = info.copy(sdk = 29))
         devices.value = listOf(old)
         device(old.copy(transportId = 4L))

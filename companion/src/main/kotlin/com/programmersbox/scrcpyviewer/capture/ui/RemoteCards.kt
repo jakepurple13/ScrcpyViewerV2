@@ -75,6 +75,7 @@ import com.programmersbox.scrcpyviewer.capture.remote.PastSession
 import com.programmersbox.scrcpyviewer.capture.remote.RemoteAction
 import com.programmersbox.scrcpyviewer.capture.remote.OPEN_DEVELOPER_OPTIONS
 import com.programmersbox.scrcpyviewer.capture.remote.RemoteCard
+import com.programmersbox.scrcpyviewer.capture.remote.SESSION_NOTIFICATIONS_HIDDEN
 import com.programmersbox.scrcpyviewer.capture.remote.TURN_ON_STEPS_TITLE
 import com.programmersbox.scrcpyviewer.capture.remote.TurnOnLines
 import com.programmersbox.scrcpyviewer.capture.remote.turnOnSteps
@@ -132,7 +133,13 @@ fun RemoteStatusCard(
     onTurnOn: () -> Unit = {},
 ) {
     @Suppress("NAME_SHADOWING")
-    val card = if (turnOn != null) card.copy(body = turnOn.line) else card
+    val card = if (turnOn != null) {
+        // The turn-on line replaces the body, but a hidden-notifications notice stays.
+        val notice = SESSION_NOTIFICATIONS_HIDDEN.takeIf { card.body.endsWith(it) }
+        card.copy(body = listOfNotNull(turnOn.line, notice).joinToString(" "))
+    } else {
+        card
+    }
     val c = statusColors(card.primary)
     val bg by animateColorAsState(c.bg, tween(350), label = "remoteBg")
     val fg by animateColorAsState(c.fg, tween(350), label = "remoteFg")
@@ -381,10 +388,10 @@ fun RecentSessionsCard(recent: List<PastSession>, now: Long, limit: Int) {
 
 /** **Link a computer**, then the code with its countdown, the Allow prompt, and the result (spec 5.4). */
 @Composable
-fun LinkCodeCard(linker: CodeLinker?) {
+fun LinkCodeCard(linker: CodeLinker?, beforeLink: (start: () -> Unit) -> Unit = { it() }) {
     if (linker == null) return
     val scope = rememberCoroutineScope()
-    LinkCodeContent(linker.state, onStart = { linker.start(scope) }, onCancel = linker::stop, onAnswer = linker::answer)
+    LinkCodeContent(linker.state, onStart = { beforeLink { linker.start(scope) } }, onCancel = linker::stop, onAnswer = linker::answer)
 }
 
 @Composable

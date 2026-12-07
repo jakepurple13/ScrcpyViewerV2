@@ -27,10 +27,21 @@ fun RemoteAction.label(watch: Boolean = false): String = when (this) {
 /** What the status card shows. [toggleOn] is the switch position; [primary] null means no button (and no switch). */
 data class RemoteCard(val title: String, val body: String, val session: String?, val primary: RemoteAction?, val toggleOn: Boolean)
 
+/** Said on the card while remote access is on and the session notification would be hidden. */
+const val SESSION_NOTIFICATIONS_HIDDEN = "Notifications are off, so you won't see when a computer connects."
+
+/** [card] with [SESSION_NOTIFICATIONS_HIDDEN] after its body while on (not Off) and the notification would be hidden. */
+private fun withHiddenNotice(view: RemoteView, card: RemoteCard): RemoteCard =
+    if (view.sessionNotificationsHidden && view.state != RemoteState.Off) {
+        card.copy(body = listOf(card.body, SESSION_NOTIFICATIONS_HIDDEN).filter { it.isNotEmpty() }.joinToString(" "))
+    } else {
+        card
+    }
+
 /** Card for the phone and tablet; [kind] is "phone", "tablet" or "watch" (from deviceKind). */
 fun remoteCard(view: RemoteView, kind: String, now: Long): RemoteCard {
     if (!view.available) return RemoteCard("Remote access isn't available", REMOTE_UNAVAILABLE, null, null, false)
-    return when (val st = view.state) {
+    return withHiddenNotice(view, when (val st = view.state) {
         RemoteState.Off -> RemoteCard(
             "Off",
             "Turn on to reach this $kind from anywhere." +
@@ -50,13 +61,13 @@ fun remoteCard(view: RemoteView, kind: String, now: Long): RemoteCard {
             listOfNotNull(view.network, duration(now - st.since)).joinToString(" · "),
             RemoteAction.EndSession, true,
         )
-    }
+    })
 }
 
 /** Shorter copy for the watch, one primary button. */
 fun watchCard(view: RemoteView, now: Long): RemoteCard {
     if (!view.available) return RemoteCard("Remote access isn't available", REMOTE_UNAVAILABLE, null, null, false)
-    return when (val st = view.state) {
+    return withHiddenNotice(view, when (val st = view.state) {
         RemoteState.Off -> RemoteCard(
             "Remote access off",
             "Reach this watch from your computer, anywhere." +
@@ -74,7 +85,7 @@ fun watchCard(view: RemoteView, now: Long): RemoteCard {
             null, RemoteAction.TurnOff, true,
         )
         is RemoteState.InSession -> RemoteCard("Computer connected", "${st.computer.name} is connected.", null, RemoteAction.EndSession, true)
-    }
+    })
 }
 
 const val TURN_ON_OFF_LINE = "Remote debugging is off, so computers can link but can't mirror."

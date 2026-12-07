@@ -8,6 +8,8 @@ import com.programmersbox.scrcpyviewer.ui.mirror.MirrorController
 import com.programmersbox.scrcpyviewer.ui.mirror.network.CaptureRegistry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -25,7 +27,8 @@ import java.lang.management.ManagementFactory
  * call [request]. [run] then stops the AI agent server ([stopAgentServer], bounded by [agentTimeoutMs]), stops every network capture ([captures], bounded by [captureTimeoutMs]), closes every
  * mirror session, which waits for their recorders to write the trailer
  * (bounded by [timeoutMs]), waits for running FFmpeg exports to stop and delete their temp files (bounded by
- * [ffmpegTimeoutMs], then forced: [FfmpegRuns.forceCleanup]), stops running bug reports ([stopBugReports]), plays
+ * [ffmpegTimeoutMs], then forced: [FfmpegRuns.forceCleanup]), closes remote access ([stopRemote], bounded by
+ * [remoteTimeoutMs]), stops running bug reports ([stopBugReports]), plays
  * the main window's quit animation ([animateOut],
  * bounded by [animateTimeoutMs]), tracks `app_closed` and sends queued [telemetry] (bounded by [telemetryTimeoutMs]),
  * then runs [install] on [installDispatcher] and only then calls [exit]. While it waits, [state] says whether a
@@ -71,6 +74,14 @@ class AppShutdown(
     private val stopAgentServer: suspend () -> Unit = {},
     /** [stopAgentServer] is cut off after this long; the process exit closes the socket anyway. */
     private val agentTimeoutMs: Long = DEFAULT_AGENT_TIMEOUT_MS,
+    /**
+     * Closes the remote-access bridge and drops its `127.0.0.1:<port>` serials from adb
+     * ([com.programmersbox.scrcpyviewer.remote.closeRemoteAccess]). Runs on [installDispatcher] after the sessions close;
+     * null skips the step.
+     */
+    private val stopRemote: (suspend () -> Unit)? = null,
+    /** [stopRemote] is given up on after this long, even if it blocks; the process exit ends it anyway. */
+    private val remoteTimeoutMs: Long = DEFAULT_REMOTE_TIMEOUT_MS,
 ) {
     sealed interface State {
         data object Running : State
@@ -116,6 +127,21 @@ class AppShutdown(
             log.log(System.Logger.Level.WARNING, "FFmpeg still running after $ffmpegTimeoutMs ms, killing it")
             withContext(installDispatcher) { ffmpegRuns.forceCleanup() }
         }
+        // After the sessions, which reach remote devices through the bridge. It may block (an endpoint close, adb), so
+        // it runs apart and is left behind after remoteTimeoutMs.
+        if (stopRemote != null) {
+            val remote = CoroutineScope(installDispatcher).async { stopRemote.invoke() }
+            try {
+                if (withTimeoutOrNull(remoteTimeoutMs) { remote.await() } == null) {
+                    remote.cancel()
+                    log.log(System.Logger.Level.WARNING, "Remote access still closing after $remoteTimeoutMs ms, exiting anyway")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                log.log(System.Logger.Level.WARNING, "Closing remote access failed", t)
+            }
+        }
         // The app exits through System.exit, so a running bug report's own cleanup never runs: stop it here. It blocks
         // (about 2 s at most), so off the UI thread.
         withContext(installDispatcher) {
@@ -159,6 +185,9 @@ class AppShutdown(
 
         /** Stopping capture sends Stop and removes the tunnels and root CA: quick unless a phone stopped answering. */
         const val DEFAULT_CAPTURE_TIMEOUT_MS = 3_000L
+
+        /** Closing the bridge's endpoint and one `adb disconnect` per linked device: normally well under a second. */
+        const val DEFAULT_REMOTE_TIMEOUT_MS = 3_000L
 
         /** Closing agent sessions and the server's engine: normally milliseconds. */
         const val DEFAULT_AGENT_TIMEOUT_MS = 3_000L

@@ -79,8 +79,15 @@ class SocksServerLimitsTest {
         val t0 = System.nanoTime()
         assertEquals(-1, silent.getInputStream().read())
         assertTrue((System.nanoTime() - t0) / 1_000_000 < 3_000)
-        val ok = hello(srv.port)
-        assertTrue(inFlow.tryAcquire(1, 5, TimeUnit.SECONDS))
+        // The server frees the silent client's permit just after closing it, so a client that comes in between is
+        // refused: retry until one is let in, for up to 3 s.
+        val deadline = System.nanoTime() + 3_000_000_000
+        var ok = hello(srv.port)
+        while (!inFlow.tryAcquire(1, 200, TimeUnit.MILLISECONDS)) {
+            ok.close()
+            assertTrue(System.nanoTime() < deadline, "the silent client's permit never came back")
+            ok = hello(srv.port)
+        }
         silent.close()
         ok.close()
     }

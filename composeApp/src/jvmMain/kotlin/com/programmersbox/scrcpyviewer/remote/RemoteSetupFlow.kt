@@ -4,7 +4,6 @@ import com.programmersbox.scrcpyviewer.adb.AdbClient
 import com.programmersbox.scrcpyviewer.adb.Device
 import com.programmersbox.scrcpyviewer.adb.DeviceState
 import com.programmersbox.scrcpyviewer.adb.WirelessAdb
-import com.programmersbox.scrcpyviewer.capture.COMPANION_PACKAGE
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -33,10 +32,9 @@ private val Wlan = Regex("""inet (\d{1,3}(?:\.\d{1,3}){3})/""")
 
 /**
  * Sets up remote access on a plugged-in device or one on Wireless Debugging (spec 5.3).
- * 1. Turning on wireless debugging: `adb tcpip 5555` (adbd restarts listening on every interface), after granting the
- *    companion WRITE_SECURE_SETTINGS on API 30+ (spec 5.6 uses it later). Over Wireless Debugging the restart drops
- *    the connection, so the desktop reconnects to the device's Wi-Fi address on port 5555 (its key is already
- *    trusted).
+ * 1. Turning on wireless debugging: `adb tcpip 5555` (adbd restarts listening on every interface). Over Wireless
+ *    Debugging the restart drops the connection, so the desktop reconnects to the device's Wi-Fi address on port 5555
+ *    (its key is already trusted).
  * 2. Linking over the setup socket ([RemoteSetupClient.link]) once the device is back.
  * 3. Testing the connection: the bridge's link comes up, adb lists `127.0.0.1:<port>`, and `shell echo ok` answers.
  */
@@ -78,11 +76,6 @@ class RemoteSetupFlow(
                 SetupProgress.Failed(SetupStep.RemoteDebugging, "Couldn't find this device's Wi-Fi address. Connect it to Wi-Fi, then try again.", overWifi),
             )
         } else null
-        if ((device.info?.sdk ?: 0) >= 30) {
-            runCatching {
-                adb.execWithTimeout(ADB_TIMEOUT_MS, "-s", device.serial, "shell", "pm grant $COMPANION_PACKAGE android.permission.WRITE_SECURE_SETTINGS")
-            }
-        }
         // An entry already on ip:5555 (turning remote access on again) stays listed while adbd restarts: wait for a new one.
         val stale = ip?.let { address -> devices.value.firstOrNull { it.serial == "$address:5555" }?.transportId }
         val tcpip = adb.execWithTimeout(ADB_TIMEOUT_MS, "-s", device.serial, "tcpip", "5555")
