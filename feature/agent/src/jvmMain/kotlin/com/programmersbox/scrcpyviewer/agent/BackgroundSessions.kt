@@ -8,7 +8,6 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
@@ -227,7 +226,7 @@ class BackgroundSessions(
 
     init {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            combine(mirrors.background, mirrors.open) { _, _ -> }.collect { follow() }
+            mirrors.changes.collect { follow() }
         }
     }
 

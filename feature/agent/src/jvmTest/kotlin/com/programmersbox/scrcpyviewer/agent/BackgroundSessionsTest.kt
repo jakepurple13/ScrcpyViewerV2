@@ -412,13 +412,6 @@ class BackgroundSessionsTest {
     }
 
     @Test
-    @com.programmersbox.scrcpyviewer.Flaky(
-        reason = "On the macOS runner the session stayed in BackgroundSessions.sessions 5 s after Show window " +
-            "(line 'eventually { \"s\" !in sessions.sessions.value }'): BackgroundSessions.follow() didn't see " +
-            "MirrorController.background drop it. Passes locally every run; no leaked exception. CI run " +
-            "47545187701 (PR #155).",
-        retries = 1,
-    )
     fun showCloseShowAgainKeepsWorking() = runBlocking<Unit> {
         val session = openInBackground()
         grant("claude-code")
