@@ -342,7 +342,8 @@ class RemoteBridge(
                 control = c
                 step = 0
                 cameUp = true
-                status(BridgeStatus.Up(l.path.value, clock(), hello.adbReady))
+                val upSince = clock()
+                status(BridgeStatus.Up(l.path.value, upSince, hello.adbReady))
                 // Every session tells the device the relay, so one that was offline, busy or redialing during a
                 // relay change (or was code-linked) catches up. The device ignores an unchanged relay. Best effort.
                 runCatching { c.send(RemoteControl.SetRelay(currentRelay().toUrls())) }
@@ -351,6 +352,8 @@ class RemoteBridge(
                 var ended: String? = null
                 c.messages.collect { m ->
                     when (m) {
+                        // Remote debugging turned on or off on the device while linked (a device sends a fresh Hello).
+                        is RemoteControl.Hello -> status(BridgeStatus.Up(l.path.value, upSince, m.adbReady))
                         is RemoteControl.Busy -> {
                             busy = m.computerName
                             status(BridgeStatus.Busy(m.computerName))
