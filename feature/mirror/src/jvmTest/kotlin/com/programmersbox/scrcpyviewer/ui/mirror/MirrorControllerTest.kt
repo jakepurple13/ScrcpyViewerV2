@@ -245,6 +245,20 @@ class MirrorControllerTest {
         assertSame(session, controller.open.value.getValue("A"))
     }
 
+    /** Background goes {} to {A} and back to {}: equal values, so only [MirrorController.changes] tells a follower. */
+    @Test
+    fun `every open, show window and close bumps changes`() = runBlocking<Unit> {
+        val start = controller.changes.value
+        controller.open("A", window = false)
+        val opened = controller.changes.value
+        assertTrue(opened > start)
+        controller.showWindow("A")
+        val shown = controller.changes.value
+        assertTrue(shown > opened)
+        controller.close("A")
+        assertTrue(controller.changes.value > shown)
+    }
+
     @Test
     fun `open with a window while background shows it`() = runBlocking<Unit> {
         controller.open("A", window = false)

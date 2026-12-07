@@ -219,6 +219,29 @@ class BackgroundSessionsTest {
         assertTrue("s" !in mirrors.open.value)
     }
 
+    /**
+     * The session is handed off before it leaves [BackgroundSessions.sessions]: whoever sees it gone (the gate, the new
+     * window registering) finds the grant movable and the shown session to replay. Spins on the flow, so a gap between
+     * the two shows within a few rounds.
+     */
+    @Test
+    fun aSessionLeavingForItsWindowIsHandedOffFirst() = runBlocking<Unit> {
+        repeat(30) { round ->
+            val session = openInBackground()
+            mirrors.showWindow("s")
+            // A plain spin, not a suspending wait (that could miss the gap), so it checks its own deadline:
+            // withTimeout can't stop a loop that never suspends.
+            val deadline = System.nanoTime() + 5_000_000_000L
+            while ("s" in sessions.sessions.value) {
+                assertTrue(System.nanoTime() < deadline, "round $round: still in sessions 5 s after Show window")
+                Thread.onSpinWait()
+            }
+            assertTrue(session.handedOff, "round $round: gone from sessions before its hand-off")
+            mirrors.close("s")
+            eventually { "s" !in mirrors.open.value && "s" !in mirrors.background.value }
+        }
+    }
+
     @Test
     fun showWindowKeepsTheGrant() = runBlocking<Unit> {
         openInBackground()
@@ -267,12 +290,6 @@ class BackgroundSessionsTest {
     }
 
     @Test
-    @com.programmersbox.scrcpyviewer.Flaky(
-        reason = "On the Windows runner one of its 5 s 'eventually' waits after Show window timed out " +
-            "(TimeoutCancellationException; the log names no line), then passed on a rerun. Likely the same race " +
-            "as showCloseShowAgainKeepsWorking. CI run 47555848902 (PR #158).",
-        retries = 1,
-    )
     fun showWindowCarriesTheRecordingAndLastActionsToTheWindow() = runBlocking<Unit> {
         val session = openInBackground()
         grant("claude-code")
@@ -395,13 +412,6 @@ class BackgroundSessionsTest {
     }
 
     @Test
-    @com.programmersbox.scrcpyviewer.Flaky(
-        reason = "On the macOS runner the session stayed in BackgroundSessions.sessions 5 s after Show window " +
-            "(line 'eventually { \"s\" !in sessions.sessions.value }'): BackgroundSessions.follow() didn't see " +
-            "MirrorController.background drop it. Passes locally every run; no leaked exception. CI run " +
-            "47545187701 (PR #155).",
-        retries = 1,
-    )
     fun showCloseShowAgainKeepsWorking() = runBlocking<Unit> {
         val session = openInBackground()
         grant("claude-code")

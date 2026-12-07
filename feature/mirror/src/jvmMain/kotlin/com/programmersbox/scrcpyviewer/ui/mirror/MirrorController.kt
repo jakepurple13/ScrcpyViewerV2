@@ -83,6 +83,16 @@ class MirrorController(
     /** The serials in [open] whose session runs with no mirror window. */
     val background: StateFlow<Set<String>> = _background.asStateFlow()
 
+    private val _changes = MutableStateFlow(0L)
+    /**
+     * Bumped on every change to [open] or [background] (under [lock]). Follow this, not those two: a StateFlow collector
+     * skips a value equal to the last one it saw, so one that missed a brief change (background {} to {s} and back
+     * on close, reopen, Show window) never hears it was undone.
+     */
+    val changes: StateFlow<Long> = _changes.asStateFlow()
+
+    private fun changed() = _changes.update { it + 1 }
+
     /** Serials whose window, about to compose for a session that ran in the background, should come to the front. */
     private val frontPending = HashSet<String>()
 
@@ -176,6 +186,7 @@ class MirrorController(
         frontPending += serial
         _shownFromBackground.update { it + serial }
         _background.update { it - serial }
+        changed()
     }
 
     /** Asks [serial]'s mirror window to come to the front. Does nothing (opens nothing) when it is not open. */
@@ -205,6 +216,7 @@ class MirrorController(
                 _shownFromBackground.update { it - serial }
                 frontPending -= serial
                 _background.update { it + serial }
+                changed()
                 // Its watcher may have ended while the window showed (a disconnect shows the scrim there).
                 endInBackground(serial, session)
                 session
@@ -240,6 +252,7 @@ class MirrorController(
             val s = _open.value[serial] ?: return
             _open.update { it - serial }
             _background.update { it - serial }
+            changed()
             frontPending -= serial
             _shownFromBackground.update { it - serial }
             s
@@ -267,6 +280,7 @@ class MirrorController(
             val all = _open.value.values.toList()
             _open.value = emptyMap()
             _background.value = emptySet()
+            changed()
             frontPending.clear()
             _shownFromBackground.value = emptySet()
             all
@@ -286,6 +300,7 @@ class MirrorController(
         // In the background before it is open: Main.kt never sees it open without it, so never composes a window.
         if (background) _background.update { it + serial }
         _open.update { it + (serial to session) }
+        changed()
         if (background) endInBackground(serial, session)
         val connection = connectionOf(serial, isTcp = devices.value.firstOrNull { it.serial == serial }?.isTcp == true)
         telemetry.track(
@@ -347,6 +362,7 @@ class MirrorController(
                     if (it) {
                         _open.update { m -> m - serial }
                         _background.update { b -> b - serial }
+                        changed()
                         _shownFromBackground.update { it - serial }
                     }
                 }
