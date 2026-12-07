@@ -248,7 +248,7 @@ class BackgroundSessions(
             val background = mirrors.background.value
             val open = mirrors.open.value.keys
             val before = _sessions.value
-            _sessions.value = background.associateWith { serial -> before[serial] ?: backFromWindow(serial) ?: newSession(serial) }
+            val after = background.associateWith { serial -> before[serial] ?: backFromWindow(serial) ?: newSession(serial) }
             for ((serial, session) in before) {
                 if (serial in background) continue
                 if (serial in open) {
@@ -266,6 +266,9 @@ class BackgroundSessions(
                 shown.remove(serial)
                 endedSessions += session
             }
+            // Published last: a session gone from [sessions] is already handed off and in [shown], so the gate moves
+            // its grants and the new window gets its replay (published first, both raced the window registering).
+            _sessions.value = after
         }
         endedSessions.forEach { it.ended() }
         ended.forEach { serial -> listeners.forEach { it(serial) } }
