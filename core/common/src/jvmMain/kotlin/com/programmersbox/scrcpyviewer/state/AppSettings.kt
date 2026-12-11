@@ -123,6 +123,8 @@ data class Settings(
     val agent: AgentSettings = AgentSettings(),
     /** Soft wrap for log lines: shared by the live Logcat tab, a bug report's Logcat and its Kernel log. */
     val logcatWrap: Boolean = false,
+    /** Run on many runs on one phone after another instead of all at once. */
+    val runManyOneByOne: Boolean = false,
 )
 
 /** One AVD's launcher options. [lastBootMillis] is how long its last successful boot took (the progress estimate). */
