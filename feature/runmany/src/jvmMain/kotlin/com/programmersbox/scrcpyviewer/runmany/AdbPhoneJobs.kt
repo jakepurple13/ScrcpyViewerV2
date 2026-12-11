@@ -1,0 +1,155 @@
+package com.programmersbox.scrcpyviewer.runmany
+
+import com.programmersbox.scrcpyviewer.adb.AdbClient
+import com.programmersbox.scrcpyviewer.adb.ProcessResult
+import com.programmersbox.scrcpyviewer.adb.ShellEvent
+import com.programmersbox.scrcpyviewer.adb.ShellRunner
+import com.programmersbox.scrcpyviewer.files.adbErrorLine
+import com.programmersbox.scrcpyviewer.files.devicePath
+import com.programmersbox.scrcpyviewer.files.installArgs
+import com.programmersbox.scrcpyviewer.files.mediaScanCommand
+import com.programmersbox.scrcpyviewer.files.pushArgs
+import com.programmersbox.scrcpyviewer.files.shellQuote
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.trySendBlocking
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.nio.file.Files
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
+
+/** How long the output reader may run on after adb exited: an adb server it forked can hold the pipe open. */
+private const val DRAIN_MS = 1_000L
+
+private val INSTALL_FAILURE = Regex("""Failure \[""")
+
+/**
+ * [PhoneJobs] through adb. Shell commands and quick actions stream over the adb shell service; adb commands, installs
+ * and pushes run the adb binary as `adb -s <serial> …`, its merged output streamed as it arrives. A push of one file
+ * polls the file's size on the phone every [pollMs] for progress, and asks the media scanner to index it once done.
+ * Cancelling the collector destroys the adb process.
+ */
+class AdbPhoneJobs(private val adb: AdbClient, private val pollMs: Long = 500) : PhoneJobs {
+    override fun start(task: RunTask, serial: String): Flow<JobEvent> = when (task) {
+        is RunTask.Shell -> shell(serial, task.command)
+        is RunTask.Action -> shell(serial, task.command)
+        is RunTask.Adb -> process(listOf("-s", serial) + task.args) { code, output ->
+            when {
+                code == 0 -> JobEvent.Exit(0)
+                "Address already in use" in output -> JobEvent.Failure(
+                    adbErrorLine(ProcessResult(code, output, "")),
+                    if (task.args.firstOrNull() == "forward") Fix.PortTaken else null,
+                )
+                "error:" in output -> JobEvent.Failure(adbErrorLine(ProcessResult(code, output, "")))
+                else -> JobEvent.Exit(code)
+            }
+        }
+        is RunTask.Install -> process(installArgs(serial, task.apks, task.flags.map { it.arg }, task.split)) { code, output ->
+            // Older adb versions exit 0 on a failed install; the `Failure [...]` line still says so.
+            if (code == 0 && !INSTALL_FAILURE.containsMatchIn(output)) {
+                JobEvent.Exit(0)
+            } else {
+                val reason = adbErrorLine(ProcessResult(code, output, ""))
+                JobEvent.Failure(reason, if (reason.startsWith("INSTALL_FAILED_VERSION_DOWNGRADE")) Fix.Downgrade else null)
+            }
+        }
+        is RunTask.Push -> push(serial, task)
+    }
+
+    private fun shell(serial: String, command: String): Flow<JobEvent> = ShellRunner(adb, serial).stream(command).map {
+        when (it) {
+            is ShellEvent.Output -> JobEvent.Output(it.text)
+            is ShellEvent.Exit -> JobEvent.Exit(it.code)
+        }
+    }
+
+    private fun push(serial: String, task: RunTask.Push): Flow<JobEvent> {
+        val name = task.source.fileName?.toString() ?: task.source.toString()
+        val onPhone = devicePath(task.target, name)
+        // Folders show no byte count: summing a growing folder on the phone costs more than it tells.
+        val total = if (Files.isRegularFile(task.source)) runCatching { Files.size(task.source) }.getOrNull() else null
+        val sample: (suspend () -> Progress?)? = total?.let {
+            {
+                adb.shell(serial, "stat -c %s ${shellQuote(onPhone)}").trim().toLongOrNull()
+                    ?.let { bytes -> Progress(bytes.coerceAtMost(total), total) }
+            }
+        }
+        return process(pushArgs(serial, task.source, task.target), sample) { code, output ->
+            if (code == 0) {
+                try {
+                    adb.shell(serial, mediaScanCommand(onPhone))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // The file is there; a missed scan only delays it showing in the gallery.
+                }
+                JobEvent.Exit(0)
+            } else {
+                JobEvent.Failure(adbErrorLine(ProcessResult(code, output, "")))
+            }
+        }
+    }
+
+    /**
+     * Runs adb with [args], emitting its output as [JobEvent.Output] chunks and, while it runs, [sample]'s progress
+     * every [pollMs] (a failed sample is skipped). [end] turns the exit code and the whole output into the last event.
+     */
+    private fun process(
+        args: List<String>,
+        sample: (suspend () -> Progress?)? = null,
+        end: suspend (code: Int, output: String) -> JobEvent,
+    ): Flow<JobEvent> = channelFlow {
+        val process = withContext(Dispatchers.IO) { adb.startProcess(*args.toTypedArray()) }
+        try {
+            val output = StringBuffer()
+            val ended = AtomicBoolean(false)
+            // A plain thread, not a child coroutine: a read blocked on a pipe ignores cancellation, and channelFlow
+            // waits for its children.
+            val reader = thread(isDaemon = true, name = "run-many-adb-output") {
+                try {
+                    process.inputStream.reader(Charsets.UTF_8).use { r ->
+                        val buf = CharArray(8192)
+                        while (true) {
+                            val n = r.read(buf)
+                            if (n < 0) break
+                            val text = String(buf, 0, n)
+                            output.append(text)
+                            if (!ended.get()) trySendBlocking(JobEvent.Output(text))
+                        }
+                    }
+                } catch (_: IOException) {
+                    // The process was destroyed (a cancel) or its pipe closed.
+                }
+            }
+            val poller = sample?.let {
+                launch {
+                    while (true) {
+                        delay(pollMs)
+                        val progress = try {
+                            it()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            null
+                        } ?: continue
+                        send(JobEvent.Progressed(progress))
+                    }
+                }
+            }
+            val code = runInterruptible(Dispatchers.IO) { process.waitFor() }
+            poller?.cancel()
+            runInterruptible(Dispatchers.IO) { reader.join(DRAIN_MS) }
+            ended.set(true)
+            send(end(code, output.toString()))
+        } finally {
+            if (process.isAlive) process.destroyForcibly()
+        }
+    }
+}

@@ -122,6 +122,8 @@ import com.programmersbox.scrcpyviewer.database.DeviceDatabases
 import com.programmersbox.scrcpyviewer.database.RootProbe
 import com.programmersbox.scrcpyviewer.ui.actions.ActionsModule
 import com.programmersbox.scrcpyviewer.ui.devices.DevicesModule
+import com.programmersbox.scrcpyviewer.runmany.PhoneJobs
+import com.programmersbox.scrcpyviewer.runmany.RunManyEngine
 import com.programmersbox.scrcpyviewer.runmany.RunManyModule
 import java.nio.file.Path
 import java.nio.file.Paths
@@ -269,6 +271,14 @@ class AdbModule {
     @Singleton(binds = [SelectedDevice::class])
     fun deviceSelection(tracker: DeviceTracker, launcher: EmulatorLauncher, scope: AppScope): DeviceSelection =
         DeviceSelection(tracker.devices, tracker.connected, scope, hidden = launcher.bootingSerials)
+
+    /**
+     * Run on many's current run and picks; app-wide so leaving the screen neither stops a run nor forgets the picks.
+     * Leaves out emulators still booting, as the Devices screen does.
+     */
+    @Singleton
+    fun runManyEngine(tracker: DeviceTracker, launcher: EmulatorLauncher, jobs: PhoneJobs, scope: AppScope): RunManyEngine =
+        RunManyEngine(tracker.devices, launcher.bootingSerials, jobs, scope)
 
     /** Readers for the Devices screen's Info tab, one per selected device. */
     @Singleton

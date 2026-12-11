@@ -193,6 +193,38 @@ class FileTransferTest {
     }
 
     @Test
+    fun installMultipleForSplitFolder() = assertEquals(
+        listOf("-s", "S", "install-multiple", "-r", "-g", "/f/base.apk", "/f/split_a.apk"),
+        installArgs("S", listOf(Paths.get("/f/base.apk"), Paths.get("/f/split_a.apk")), listOf("-r", "-g"), split = true),
+    )
+
+    @Test
+    fun installOneApkWithFlags() = assertEquals(
+        listOf("-s", "S", "install", "-d", "/f/a.apk"),
+        installArgs("S", listOf(Paths.get("/f/a.apk")), listOf("-d"), split = false),
+    )
+
+    @Test
+    fun splitApksBaseFirst() {
+        val folder = tmp.resolve("split").also { java.nio.file.Files.createDirectories(it) }
+        listOf("split_b.apk", "base.apk", "split_a.apk", "notes.txt").forEach { java.nio.file.Files.writeString(folder.resolve(it), "x") }
+        assertEquals(listOf("base.apk", "split_a.apk", "split_b.apk"), splitApks(folder).map { it.fileName.toString() })
+    }
+
+    @Test
+    fun splitApksEmptyWithoutApks() {
+        val folder = tmp.resolve("none").also { java.nio.file.Files.createDirectories(it) }
+        java.nio.file.Files.writeString(folder.resolve("notes.txt"), "x")
+        assertEquals(emptyList(), splitApks(folder))
+    }
+
+    @Test
+    fun mediaScanCommandQuotesThePath() = assertEquals(
+        "am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d 'file:///sdcard/Download/it'\\''s.png'",
+        mediaScanCommand("/sdcard/Download/it's.png"),
+    )
+
+    @Test
     fun `error line extraction`() {
         assertEquals(
             "INSTALL_FAILED_VERSION_DOWNGRADE: Downgrade detected: Update version code 1 is older than current 2",
