@@ -101,6 +101,79 @@ class RunManyEngineTest {
     }
 
     @Test
+    fun onePhoneListedTwiceOverWifiIsOneRow() = runTest {
+        devices.value = listOf(
+            device("a"),
+            device("adb-A-xyz._adb-tls-connect._tcp", tcp = true, serialNo = "a"),
+            device("1.2.3.4:5555", tcp = true, serialNo = "a"),
+        )
+        val engine = RunManyEngine(devices, hidden, jobs, backgroundScope)
+        assertEquals(listOf("a"), engine.phones.value.map { it.key })
+        engine.open()
+        assertTrue(engine.start(RunTask.Shell("id"), "id", RunOrder.AllAtOnce))
+        runCurrent()
+        assertEquals(listOf("a"), jobs.startedSerials)
+    }
+
+    @Test
+    fun twoWifiOnlyEntriesOfOnePhoneRunOnce() = runTest {
+        devices.value = listOf(
+            device("adb-A-xyz._adb-tls-connect._tcp", tcp = true, serialNo = "a"),
+            device("1.2.3.4:5555", tcp = true, serialNo = "a"),
+        )
+        val engine = RunManyEngine(devices, hidden, jobs, backgroundScope)
+        assertEquals(1, engine.phones.value.size)
+        engine.open()
+        engine.start(RunTask.Shell("id"), "id", RunOrder.AllAtOnce)
+        runCurrent()
+        assertEquals(1, jobs.started.size)
+    }
+
+    @Test
+    fun wifiPhoneKeepsItsPickWhenItsInfoLoads() = runTest {
+        devices.value = listOf(device("1.2.3.4:5555", tcp = true))
+        val engine = RunManyEngine(devices, hidden, jobs, backgroundScope)
+        engine.open()
+        assertEquals(setOf("1.2.3.4:5555"), engine.picks.value)
+        devices.value = listOf(device("1.2.3.4:5555", tcp = true, serialNo = "HW1"))
+        runCurrent()
+        assertEquals(listOf("HW1"), engine.phones.value.map { it.key })
+        assertEquals(setOf("HW1"), engine.picks.value)
+        assertTrue(engine.gone.value.isEmpty())
+    }
+
+    @Test
+    fun retryFindsAPhoneWhoseKeyChanged() = runTest {
+        devices.value = listOf(device("1.2.3.4:5555", tcp = true))
+        val engine = RunManyEngine(devices, hidden, jobs, backgroundScope, clock = { testScheduler.currentTime })
+        engine.open()
+        engine.start(RunTask.Shell("id"), "id", RunOrder.AllAtOnce)
+        runCurrent()
+        jobs.send("1.2.3.4:5555", JobEvent.Exit(null))
+        settle()
+        devices.value = listOf(device("1.2.3.4:5555", tcp = true, serialNo = "HW1"))
+        runCurrent()
+        engine.retryFailed()
+        runCurrent()
+        assertEquals(listOf("1.2.3.4:5555", "1.2.3.4:5555"), jobs.startedSerials)
+        assertEquals("HW1", engine.run.value!!.phones.single().key)
+    }
+
+    @Test
+    fun aLineThatNeverEndsIsCutIntoBoundedLines() = runTest {
+        val engine = engine("a")
+        engine.open()
+        engine.start(RunTask.Shell("cat"), "cat", RunOrder.AllAtOnce)
+        runCurrent()
+        repeat(25) { jobs.send("a", JobEvent.Output("x".repeat(8_192))) } // 200 KB, no newline
+        jobs.send("a", JobEvent.Exit(0))
+        settle()
+        val lines = engine.run.value!!.phones.single().lines
+        assertTrue(lines.size >= 3, "${lines.size} lines")
+        assertTrue(lines.all { it.length <= 8_193 }, "longest ${lines.maxOf { it.length }}")
+    }
+
+    @Test
     fun newPhonesJoinUnticked() = runTest {
         val engine = engine("a")
         engine.open()

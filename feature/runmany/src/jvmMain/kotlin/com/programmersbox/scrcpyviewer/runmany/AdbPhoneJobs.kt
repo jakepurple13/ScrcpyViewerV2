@@ -28,6 +28,9 @@ import kotlin.concurrent.thread
 /** How long the output reader may run on after adb exited: an adb server it forked can hold the pipe open. */
 private const val DRAIN_MS = 1_000L
 
+/** How much of an adb command's output end() sees: its last chars. A long `adb logcat` must not fill memory. */
+private const val OUTPUT_TAIL = 64 * 1024
+
 private val INSTALL_FAILURE = Regex("""Failure \[""")
 
 /**
@@ -112,7 +115,7 @@ class AdbPhoneJobs(private val adb: AdbClient, private val pollMs: Long = 500) :
             // finally below must still see (and destroy) the process.
             withContext(Dispatchers.IO) { started = adb.startProcess(*args.toTypedArray()) }
             val process = started!!
-            val output = StringBuffer()
+            val output = StringBuffer() // only its last OUTPUT_TAIL chars: end() reads the end of the output
             val ended = AtomicBoolean(false)
             // A plain thread, not a child coroutine: a read blocked on a pipe ignores cancellation, and channelFlow
             // waits for its children.
@@ -124,7 +127,10 @@ class AdbPhoneJobs(private val adb: AdbClient, private val pollMs: Long = 500) :
                             val n = r.read(buf)
                             if (n < 0) break
                             val text = String(buf, 0, n)
-                            output.append(text)
+                            synchronized(output) {
+                                output.append(text)
+                                if (output.length > OUTPUT_TAIL * 2) output.delete(0, output.length - OUTPUT_TAIL)
+                            }
                             if (!ended.get()) trySendBlocking(JobEvent.Output(text))
                         }
                     }
@@ -151,7 +157,7 @@ class AdbPhoneJobs(private val adb: AdbClient, private val pollMs: Long = 500) :
             poller?.cancel()
             runInterruptible(Dispatchers.IO) { reader.join(DRAIN_MS) }
             ended.set(true)
-            send(end(code, output.toString()))
+            send(end(code, synchronized(output) { output.toString() }))
         } finally {
             started?.let { if (it.isAlive) it.destroyForcibly() }
         }

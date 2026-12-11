@@ -177,7 +177,9 @@ class RunManyEngine(
 
     private fun phoneList(devices: List<Device>, hidden: Set<String>): List<LinkedDevice> {
         val (ready, notReady) = linkDevices(devices.filter { it.serial !in hidden }).partition { it.ready }
-        return ready.sortedBy { it.group } + notReady // sortedBy is stable: adb order stays within a group
+        // sortedBy is stable: adb order stays within a group. One phone listed twice over Wi-Fi (mDNS plus ip:port)
+        // links to two entries with one key: keep the first, which is the ready one when there is one.
+        return (ready.sortedBy { it.group } + notReady).distinctBy { it.key }
     }
 
     /** The phone list's group: 0 USB (a USB + Wi-Fi phone too), 1 Wi-Fi only, 2 emulator. */
@@ -198,6 +200,16 @@ class RunManyEngine(
             val linked = phoneList(list, hidden)
             _phones.value = linked
             val keys = linked.mapTo(HashSet()) { it.key }
+            // A Wi-Fi phone's key changes when its info loads (ip:port, then its hardware serial): move the pick.
+            val renamed = HashMap<String, String>()
+            (_picks.value - keys).forEach { old ->
+                val oldPhone = before.firstOrNull { it.key == old } ?: return@forEach
+                val now = linked.firstOrNull { new -> oldPhone.serials.any { new.has(it) } } ?: return@forEach
+                renamed[old] = now.key
+            }
+            if (renamed.isNotEmpty()) {
+                _picks.update { picks -> picks.mapTo(LinkedHashSet()) { renamed[it] ?: it } }
+            }
             val lost = _picks.value - keys
             if (lost.isNotEmpty()) {
                 _picks.update { it - lost }
@@ -227,7 +239,10 @@ class RunManyEngine(
 
     /** Points [phone] at its phone's current ready link; false when that phone is not connected and ready. */
     private fun reconnect(phone: LivePhone): Boolean {
-        val link = _phones.value.firstOrNull { it.key == phone.key && it.ready } ?: return false
+        val link = _phones.value.firstOrNull { it.key == phone.key && it.ready }
+            ?: _phones.value.firstOrNull { it.ready && it.has(phone.serial) } // its key changed when its info loaded
+            ?: return false
+        phone.key = link.key
         phone.serial = link.primary.serial
         phone.name = deviceTitle(link.primary)
         return true
@@ -351,7 +366,7 @@ class RunManyEngine(
         val active: Boolean get() = phones.any { it.unfinished }
     }
 
-    private class LivePhone(val key: String, var serial: String, var name: String) {
+    private class LivePhone(var key: String, var serial: String, var name: String) {
         var status: PhoneStatus = PhoneStatus.Waiting
         var task: RunTask? = null // this phone's own task (a retry with downgrade), else the run's
         var attempt = 0
@@ -376,6 +391,8 @@ class RunManyEngine(
                 from = newline + 1
             }
             partial.append(text, from, text.length)
+            // A line that never ends (binary, \r-only progress) would grow without bound: cut it into lines.
+            if (partial.length > MAX_PARTIAL) addLine()
         }
 
         fun flush() {
@@ -383,7 +400,8 @@ class RunManyEngine(
         }
 
         private fun addLine() {
-            lines.addLast(partial.toString().removeSuffix("\r"))
+            val line = partial.toString().removeSuffix("\r")
+            lines.addLast(if (line.length > MAX_LINE) line.take(MAX_LINE) + "…" else line)
             partial.setLength(0)
             if (lines.size > MAX_LINES) {
                 lines.removeFirst()
@@ -402,5 +420,7 @@ class RunManyEngine(
     private companion object {
         /** Output lines kept per phone, as the mirror window's shell console. */
         const val MAX_LINES = 5_000
+        const val MAX_PARTIAL = 64 * 1024
+        const val MAX_LINE = 8_192
     }
 }

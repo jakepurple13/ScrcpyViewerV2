@@ -114,8 +114,8 @@ data class RunManyUiState(
     /** True while a phone of the latest run is waiting or running: the Run button is Stop. */
     val running: Boolean = run?.finished == false
 
-    /** The picked phone count Run names. */
-    val pickedCount: Int = picks.size
+    /** The picked phone count Run names: only phones that are ready and still connected can run. */
+    val pickedCount: Int = phones.count { it.ready && it.key in picks && it.key !in gone }
 
     /** The tile Quick action mode runs, when one is picked and still exists. */
     val tile: ActionTile? = tiles.firstOrNull { it.id == tileId }
@@ -129,7 +129,7 @@ data class RunManyUiState(
         RunMode.Action -> tile != null
     }
 
-    val canRun: Boolean = !running && picks.isNotEmpty() && hasCommand
+    val canRun: Boolean = !running && pickedCount > 0 && hasCommand
 
     /** Shell or adb text that changes or erases data: Run turns red and asks first. */
     val risky: Boolean = when (mode) {
@@ -139,7 +139,7 @@ data class RunManyUiState(
     }
 
     val runLabel: String = when {
-        picks.isEmpty() -> "Pick phones"
+        pickedCount == 0 -> "Pick phones"
         mode == RunMode.Install -> "Install on $pickedCount"
         mode == RunMode.Push -> "Push to $pickedCount"
         else -> "Run on $pickedCount"
@@ -271,8 +271,17 @@ class RunManyViewModel(
         val message: String? = null,
     )
 
-    /** A run waiting for its confirm dialog: what it runs, and what it remembers once started. */
-    private data class Planned(val task: RunTask, val label: String, val history: Pair<RunMode, String>? = null, val actionId: String? = null)
+    /**
+     * A run waiting for its confirm dialog: what it runs, and what it remembers once started. [picks] are the phones
+     * the dialog listed: the run starts only while they are still the picks.
+     */
+    private data class Planned(
+        val task: RunTask,
+        val label: String,
+        val history: Pair<RunMode, String>? = null,
+        val actionId: String? = null,
+        val picks: Set<String> = emptySet(),
+    )
 
     private val local = MutableStateFlow(Local(mode = store.data.value.lastMode))
     private val _state = MutableStateFlow(build())
@@ -334,7 +343,9 @@ class RunManyViewModel(
                 val p = planned
                 planned = null
                 local.update { it.copy(confirm = null) }
-                if (p != null) start(p)
+                if (p != null) {
+                    if (p.picks == engine.picks.value) start(p) else say(PICKS_CHANGED)
+                }
             }
             RunManyEvent.DismissConfirm -> {
                 planned = null
@@ -507,7 +518,7 @@ class RunManyViewModel(
         if (confirm == null) {
             start(p)
         } else {
-            planned = p
+            planned = p.copy(picks = engine.picks.value)
             local.update { it.copy(confirm = confirm) }
         }
     }
@@ -575,6 +586,7 @@ class RunManyViewModel(
 
     private companion object {
         const val PICKS_LOCKED = "Phones can't change during a run. Stop it first."
+        const val PICKS_CHANGED = "The picked phones changed. Press Run again."
         const val REQUEST_WAITS = "Finish or stop this run first"
         const val TOO_COMPLEX = "This action's command is too complex to fill in safely."
     }

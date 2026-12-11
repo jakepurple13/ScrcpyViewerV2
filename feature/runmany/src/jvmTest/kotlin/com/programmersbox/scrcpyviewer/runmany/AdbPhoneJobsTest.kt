@@ -130,6 +130,18 @@ class AdbPhoneJobsTest {
     }
 
     @Test
+    fun adbOnlyJudgesTheTailOfALongOutput() {
+        // An error long before the last 64 KB is forgotten: memory stays bounded, and the exit code decides.
+        val adb = ScriptedAdb(output = "adb: error: early\n" + "x".repeat(300_000) + "\n", code = 3)
+        val last = events(adb, RunTask.Adb(listOf("logcat"), "logcat")).last()
+        assertEquals(JobEvent.Exit(3), last)
+        val late = ScriptedAdb(output = "x".repeat(300_000) + "\nadb: error: boom\n", code = 1)
+        val failure = events(late, RunTask.Adb(listOf("logcat"), "logcat")).last()
+        assertIs<JobEvent.Failure>(failure)
+        assertEquals("boom", failure.reason)
+    }
+
+    @Test
     fun installFailureCarriesReason() {
         val adb = ScriptedAdb(
             output = "Performing Streamed Install\nadb: failed to install x.apk: Failure [INSTALL_FAILED_VERSION_DOWNGRADE: Downgrade detected]\n",

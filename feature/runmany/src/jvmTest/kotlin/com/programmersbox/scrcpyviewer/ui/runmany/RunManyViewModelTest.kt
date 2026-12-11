@@ -149,6 +149,38 @@ class RunManyViewModelTest {
     }
 
     @Test
+    fun confirmRefusesWhenPicksChangedUnderIt() = runTest(UnconfinedTestDispatcher()) {
+        val (vm, engine) = viewModel(device("A"), device("B"))
+        vm.on(RunManyEvent.ScreenShown)
+        vm.on(RunManyEvent.SetShell("reboot"))
+        vm.on(RunManyEvent.Run)
+        assertIs<Confirm.Risky>(vm.state.value.confirm)
+        nav.open(listOf("B"), null) // a drop or a Devices request replaces the picks
+        assertEquals(setOf("B"), engine.picks.value)
+        vm.on(RunManyEvent.ConfirmRun)
+        assertTrue(jobs.started.isEmpty())
+        assertNull(vm.state.value.confirm)
+        assertEquals("The picked phones changed. Press Run again.", vm.state.value.message)
+    }
+
+    @Test
+    fun pickedCountSkipsPhonesThatCannotRun() = runTest(UnconfinedTestDispatcher()) {
+        val (vm, _) = viewModel(device("A"), device("B"))
+        vm.on(RunManyEvent.ScreenShown)
+        vm.on(RunManyEvent.SetShell("id"))
+        assertEquals(2, vm.state.value.pickedCount)
+        assertEquals("Run on 2", vm.state.value.runLabel)
+        devices.value = listOf(device("A").copy(state = DeviceState.Offline), device("B"))
+        assertEquals(setOf("A", "B"), vm.state.value.picks)
+        assertEquals(1, vm.state.value.pickedCount)
+        assertEquals("Run on 1", vm.state.value.runLabel)
+        devices.value = listOf(device("A").copy(state = DeviceState.Offline), device("B").copy(state = DeviceState.Unauthorized))
+        assertEquals(0, vm.state.value.pickedCount)
+        assertFalse(vm.state.value.canRun)
+        assertEquals("Pick phones", vm.state.value.runLabel)
+    }
+
+    @Test
     fun cutsWifiAsksForWifiOnly() = runTest(UnconfinedTestDispatcher()) {
         val (vm, _) = viewModel(
             device("U", name = "Pixel 8"),
