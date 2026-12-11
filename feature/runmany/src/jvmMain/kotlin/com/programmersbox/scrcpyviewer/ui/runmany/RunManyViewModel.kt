@@ -193,6 +193,12 @@ sealed interface RunManyEvent {
     /** An APK file, or a folder of split APKs. */
     data class PickApk(val path: Path) : RunManyEvent
     data class PickPush(val path: Path) : RunManyEvent
+
+    /**
+     * A file dropped on the screen: switches to [mode] (Install or Push) and fills in [file]. The picks stay as they
+     * are and nothing runs. During a run the drop is refused with a message.
+     */
+    data class UseFile(val mode: RunMode, val file: Path) : RunManyEvent
     data class SetTarget(val target: String) : RunManyEvent
     data class ToggleFlag(val flag: InstallFlag) : RunManyEvent
     data class TileQuery(val text: String) : RunManyEvent
@@ -330,6 +336,7 @@ class RunManyViewModel(
             is RunManyEvent.SetAdb -> local.update { it.copy(adbText = e.text) }
             is RunManyEvent.PickApk -> pickApk(e.path)
             is RunManyEvent.PickPush -> local.update { it.copy(pushSource = e.path) }
+            is RunManyEvent.UseFile -> if (engine.running) say(REQUEST_WAITS) else apply(RunManyRequest(emptyList(), e.mode, e.file))
             is RunManyEvent.SetTarget -> store.setPushTarget(e.target)
             is RunManyEvent.ToggleFlag -> local.update { it.copy(flags = if (e.flag in it.flags) it.flags - e.flag else it.flags + e.flag) }
             is RunManyEvent.TileQuery -> local.update { it.copy(tileQuery = e.text) }

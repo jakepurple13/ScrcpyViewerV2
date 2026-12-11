@@ -182,13 +182,12 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.material.icons.filled.LibraryAdd
-import com.programmersbox.scrcpyviewer.adb.DeviceState
 import com.programmersbox.scrcpyviewer.ui.bugreport.OtherFilesDrop
 import com.programmersbox.scrcpyviewer.ui.bugreport.ReportZipDropTarget
 import com.programmersbox.scrcpyviewer.ui.devices.DevicesEvent
-import com.programmersbox.scrcpyviewer.ui.devices.linkDevices
 import com.programmersbox.scrcpyviewer.ui.navigation.RunManyNavigation
 import com.programmersbox.scrcpyviewer.ui.runmany.RunManyRoute
+import com.programmersbox.scrcpyviewer.ui.runmany.RunManyEvent
 import com.programmersbox.scrcpyviewer.ui.runmany.RunManyViewModel
 
 private val TopLevelRoute.label: String
@@ -650,22 +649,12 @@ fun App(
     // A report .zip dropped anywhere on the window opens it; a trace file opens in Traces.
     // The drop target lives across recompositions; it calls the latest openTraces, not the first.
     val latestOpenTraces by rememberUpdatedState(openTraces)
-    // Any other file dropped on Devices or Run on many: Run on many in Install (an APK or split folder) or Push.
-    val runManyDrop = remember(navigator, devicesViewModel, runManyNavigation) {
+    // Any other file dropped on the Many screen: its command card switches to Install (an APK or split folder) or Push.
+    val runManyDrop = remember(navigator, runManyViewModel) {
         RunManyDrop(
-            active = { navigator.current == TopLevelRoute.Devices || navigator.current == TopLevelRoute.RunMany },
-            selected = { devicesViewModel.state.value.selection?.size ?: 0 },
-            phones = { linkDevices(devicesViewModel.state.value.devices) },
-            onDrop = { zone, mode, file ->
-                when (zone) {
-                    DropZone.Selected -> devicesViewModel.on(DevicesEvent.RunOn(mode, file))
-                    DropZone.All -> {
-                        devicesViewModel.on(DevicesEvent.EndSelect)
-                        val ready = linkDevices(devicesViewModel.state.value.devices).filter { it.primary.state == DeviceState.Device }
-                        runManyNavigation.open(ready.map { it.primary.serial }, mode, file)
-                    }
-                }
-            },
+            active = { navigator.current == TopLevelRoute.RunMany },
+            picked = { runManyViewModel.state.value.pickedCount },
+            onDrop = { mode, file -> runManyViewModel.on(RunManyEvent.UseFile(mode, file)) },
         )
     }
     val reportDrop = remember(bugReportWindows, runManyDrop) {

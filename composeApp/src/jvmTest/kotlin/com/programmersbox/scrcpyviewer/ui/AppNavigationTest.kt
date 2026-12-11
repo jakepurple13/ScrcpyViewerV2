@@ -270,7 +270,47 @@ class AppNavigationTest {
     }
 
     @Test
-    fun `dropping an apk on Devices opens Run on many in Install with the file`() = withFakeAppKoin { koin ->
+    fun `dropping an apk on Many fills Install with the file and keeps the picks`() = withFakeAppKoin { koin ->
+        val navigator = TopLevelNavigator(TopLevelRoute.RunMany)
+        val vm = runManyViewModel(koin)
+        val dir = Files.createTempDirectory("drop")
+        val apk = dir.resolve("app-debug.apk").also { Files.write(it, byteArrayOf(1)) }
+        var target: ReportZipDropTarget? = null
+        lateinit var driver: SceneDriver
+        onEdt {
+            driver = SceneDriver(ImageComposeScene(1280, 800, Density(1f)) {
+                App(
+                    navigator = navigator, runManyViewModel = vm,
+                    dropTarget = { zips, traces, others ->
+                        ReportZipDropTarget(zips, traces, others) { filesOf(apk) }.also { target = it }
+                    },
+                )
+            })
+        }
+        try {
+            awaitTrue(driver, "phones are picked") { vm.state.value.picks.isNotEmpty() }
+            val picks = vm.state.value.picks
+            onEdt {
+                driver.frames(10)
+                val drop = assertNotNull(target, "the window's drop target")
+                drop.onEntered(dragAt(Offset(640f, 400f)))
+                driver.frames(40)
+                assertTrue(driver.texts().any { it.startsWith("Drop to install on ") }, "the overlay offers to install: ${driver.texts()}")
+                assertTrue(drop.onDrop(dragAt(Offset(640f, 400f))), "the drop is taken")
+                driver.frames(40)
+            }
+            val state = runBlocking { withTimeout(5_000) { vm.state.first { it.mode == RunMode.Install && it.apks.isNotEmpty() } } }
+            assertEquals(listOf(apk), state.apks)
+            assertEquals(picks, state.picks, "the picks stay")
+            assertTrue(state.run == null, "nothing runs until Run is pressed")
+        } finally {
+            onEdt { driver.scene.close() }
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `dropping an apk on Devices does nothing`() = withFakeAppKoin { koin ->
         val navigator = TopLevelNavigator()
         val vm = runManyViewModel(koin)
         val dir = Files.createTempDirectory("drop")
@@ -293,19 +333,12 @@ class AppNavigationTest {
                 val drop = assertNotNull(target, "the window's drop target")
                 drop.onEntered(dragAt(Offset(640f, 400f)))
                 driver.frames(40)
-                assertTrue("Drop to install" in driver.texts(), "the overlay offers to install: ${driver.texts()}")
-                val all = assertNotNull(driver.textNodes("On all connected").firstOrNull(), "the all-connected zone").boundsInRoot.center
-                drop.onMoved(dragAt(all))
-                driver.frames(10)
-                assertTrue(drop.onDrop(dragAt(all)), "the drop is taken")
+                assertTrue(driver.texts().none { it.startsWith("Drop to install") }, "no overlay on Devices: ${driver.texts()}")
+                drop.onDrop(dragAt(Offset(640f, 400f)))
                 driver.frames(40)
-                assertTrue("Drop to install" !in driver.texts() || navigator.current == TopLevelRoute.RunMany)
+                assertEquals(TopLevelRoute.Devices, navigator.current)
+                assertTrue(vm.state.value.apks.isEmpty(), "no file reached Many")
             }
-            awaitTrue(driver, "Run on many shows") { navigator.current == TopLevelRoute.RunMany }
-            val state = runBlocking { withTimeout(5_000) { vm.state.first { it.mode == RunMode.Install && it.apks.isNotEmpty() } } }
-            assertEquals(listOf(apk), state.apks)
-            assertTrue(state.picks.isNotEmpty(), "the connected phones are picked")
-            assertTrue(state.run == null, "nothing runs until Run is pressed")
         } finally {
             onEdt { driver.scene.close() }
             dir.toFile().deleteRecursively()

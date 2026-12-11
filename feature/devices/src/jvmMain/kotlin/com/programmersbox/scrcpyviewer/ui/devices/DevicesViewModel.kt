@@ -44,7 +44,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
 import com.programmersbox.scrcpyviewer.ui.navigation.RunManyNavigation
 import com.programmersbox.scrcpyviewer.ui.navigation.RunMode
-import java.nio.file.Path
 import kotlinx.coroutines.flow.stateIn
 
 data class DevicesUiState(
@@ -102,10 +101,9 @@ sealed interface DevicesEvent {
     data object EndSelect : DevicesEvent
 
     /**
-     * The selection bar (or a file dropped on the selected phones): opens Run on many with the ticked phones, on [mode]
-     * when not null and with [file] filled in, and ends select mode.
+     * The selection bar: opens Run on many with the ticked phones, on [mode] when not null, and ends select mode.
      */
-    data class RunOn(val mode: RunMode? = null, val file: Path? = null) : DevicesEvent
+    data class RunOn(val mode: RunMode? = null) : DevicesEvent
 }
 
 /** What restarting the adb server would end: open mirror windows and Wi-Fi connections, by device name. */
@@ -277,7 +275,7 @@ class DevicesViewModel(
                 val picked = state.value.selection ?: return
                 val serials = linkDevices(selection.state.value.devices).filter { it.key in picked }.map { it.primary.serial }
                 selecting.value = null
-                if (serials.isNotEmpty()) runMany.open(serials, e.mode, e.file)
+                if (serials.isNotEmpty()) runMany.open(serials, e.mode)
             }
         }
     }

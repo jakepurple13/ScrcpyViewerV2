@@ -99,6 +99,40 @@ class RunManyViewModelTest {
     }
 
     @Test
+    fun useFileSwitchesModeAndFillsTheFileWithoutTouchingPicks() = runTest(UnconfinedTestDispatcher()) {
+        val (vm, _) = viewModel(device("A"), device("B"))
+        vm.on(RunManyEvent.ScreenShown)
+        val picks = vm.state.value.picks
+        val apk = java.nio.file.Files.createTempFile("app", ".apk")
+        val file = java.nio.file.Files.createTempFile("note", ".txt")
+        try {
+            vm.on(RunManyEvent.UseFile(RunMode.Install, apk))
+            assertEquals(RunMode.Install, vm.state.value.mode)
+            assertEquals(listOf(apk), vm.state.value.apks)
+            vm.on(RunManyEvent.UseFile(RunMode.Push, file))
+            assertEquals(RunMode.Push, vm.state.value.mode)
+            assertEquals(file, vm.state.value.pushSource)
+            assertEquals(picks, vm.state.value.picks, "picks stay as they were")
+            assertEquals(null, vm.state.value.run, "nothing runs")
+        } finally {
+            java.nio.file.Files.delete(apk)
+            java.nio.file.Files.delete(file)
+        }
+    }
+
+    @Test
+    fun useFileDuringARunIsIgnoredWithAMessage() = runTest(UnconfinedTestDispatcher()) {
+        val (vm, _) = viewModel(device("A"))
+        vm.on(RunManyEvent.ScreenShown)
+        vm.shell("id")
+        settle()
+        vm.on(RunManyEvent.UseFile(RunMode.Install, java.nio.file.Paths.get("/tmp/app.apk")))
+        assertEquals("Finish or stop this run first", vm.state.value.message)
+        assertEquals(RunMode.Shell, vm.state.value.mode)
+        assertTrue(vm.state.value.apks.isEmpty())
+    }
+
+    @Test
     fun newPhonesJoinUnticked() = runTest(UnconfinedTestDispatcher()) {
         val (vm, _) = viewModel(device("A"))
         vm.on(RunManyEvent.ScreenShown)

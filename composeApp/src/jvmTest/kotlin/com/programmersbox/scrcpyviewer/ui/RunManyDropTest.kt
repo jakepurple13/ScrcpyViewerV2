@@ -5,11 +5,7 @@ import androidx.compose.ui.draganddrop.DragAndDropEvent
 import androidx.compose.ui.draganddrop.DragAndDropTransferAction
 import androidx.compose.ui.draganddrop.DragData
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import com.programmersbox.scrcpyviewer.adb.Device
-import com.programmersbox.scrcpyviewer.adb.DeviceState
 import com.programmersbox.scrcpyviewer.ui.bugreport.ReportZipDropTarget
-import com.programmersbox.scrcpyviewer.ui.devices.linkDevices
 import com.programmersbox.scrcpyviewer.ui.navigation.RunMode
 import java.nio.file.Path
 import java.nio.file.Paths
@@ -19,14 +15,14 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** Where a file dropped on Devices or Run on many goes, without the overlay's layout. */
+/** Where a file dropped on the Many screen goes, without the overlay's layout. */
 @OptIn(ExperimentalComposeUiApi::class)
 class RunManyDropTest {
-    private val phones = linkDevices(listOf(Device("R1", DeviceState.Device, "device", null, null, null, false)))
     private val apk = Paths.get("/tmp/app-debug.apk").toAbsolutePath()
-    private val drops = mutableListOf<Triple<DropZone, RunMode, Path>>()
-    private var ticked = 0
-    private val drop = RunManyDrop(active = { true }, selected = { ticked }, phones = { phones }) { z, m, f -> drops += Triple(z, m, f) }
+    private val drops = mutableListOf<Pair<RunMode, Path>>()
+    private var active = true
+    private var picked = 3
+    private val drop = RunManyDrop(active = { active }, picked = { picked }) { m, f -> drops += m to f }
 
     private fun at(x: Float) = DragAndDropEvent(DragAndDropTransferAction.Copy, null, Offset(x, 10f))
 
@@ -35,45 +31,42 @@ class RunManyDropTest {
     }
 
     @Test
-    fun filesKnownOnlyAtTheDropStillOpenRunOnMany() {
-        // The platform tells the files only at the drop: the drag shows the report overlay, no zones are laid out.
+    fun filesKnownOnlyAtTheDropStillFillTheCommand() {
+        // The platform tells the files only at the drop: the drag shows the report overlay, no Many overlay.
         var dropped = false
         val target = ReportZipDropTarget({}, {}, drop) { if (dropped) files(apk) else null }
         target.onEntered(at(50f))
-        assertNull(drop.hint, "the Run on many overlay never showed")
+        assertNull(drop.hint, "the Many overlay never showed")
         dropped = true
         assertTrue(target.onDrop(at(50f)), "the drop is taken")
-        assertEquals(listOf(Triple(DropZone.All, RunMode.Install, apk)), drops, "all connected, as nothing is ticked")
-
-        // With phones ticked in Devices, the same drop goes to them.
-        ticked = 1
-        dropped = false
-        target.onEntered(at(50f))
-        dropped = true
-        assertTrue(target.onDrop(at(50f)))
-        assertEquals(DropZone.Selected, drops.last().first)
+        assertEquals(listOf(RunMode.Install to apk), drops)
     }
 
     @Test
-    fun zonesAreForgottenWhenTheOverlayHides() {
+    fun theOverlayCountsThePickedPhones() {
         assertTrue(drop.track(listOf(apk), Offset(50f, 10f)))
-        drop.placeZone(DropZone.All, Rect(0f, 0f, 100f, 100f))
-        drop.placeZone(DropZone.Selected, Rect(200f, 0f, 300f, 100f))
-        drop.track(listOf(apk), Offset(50f, 10f))
-        assertEquals(DropZone.All, drop.hint?.hover, "the zone under the pointer")
+        assertEquals(RunManyDropHint(apk, RunMode.Install, 3), drop.hint)
+        assertEquals("Drop to install on 3 phones", dropTitle(RunMode.Install, 3))
+        assertEquals("Drop to push to 1 phone", dropTitle(RunMode.Push, 1))
+        assertEquals("Drop to install", dropTitle(RunMode.Install, 0))
+        assertEquals("Drop to push", dropTitle(RunMode.Push, 0))
         drop.clear()
-        assertTrue(drop.zones.isEmpty(), "cleared with the overlay")
-        // A late layout pass of the hiding overlay doesn't bring them back.
-        drop.placeZone(DropZone.All, Rect(0f, 0f, 100f, 100f))
-        assertTrue(drop.zones.isEmpty())
+        assertNull(drop.hint)
     }
 
     @Test
-    fun aDropOutsideTheShownZonesDoesNothing() {
-        drop.track(listOf(apk), Offset(50f, 10f))
-        drop.placeZone(DropZone.All, Rect(0f, 0f, 100f, 100f))
-        assertFalse(drop.drop(listOf(apk), Offset(500f, 500f)))
+    fun otherFilesPush() {
+        val txt = Paths.get("/tmp/notes.txt").toAbsolutePath()
+        assertTrue(drop.drop(listOf(txt), null))
+        assertEquals(listOf(RunMode.Push to txt), drops)
+    }
+
+    @Test
+    fun nothingHappensOffTheManyScreen() {
+        active = false
+        assertFalse(drop.track(listOf(apk), Offset(50f, 10f)))
+        assertNull(drop.hint)
+        assertFalse(drop.drop(listOf(apk), Offset(50f, 10f)))
         assertTrue(drops.isEmpty())
-        assertTrue(drop.zones.isEmpty())
     }
 }
