@@ -101,7 +101,7 @@ class RunManyDrop(
     var hint by mutableStateOf<RunManyDropHint?>(null)
         private set
 
-    /** Each zone's bounds in the window's root coordinates, as last laid out. */
+    /** Each zone's bounds in the window's root coordinates, while the overlay shows; empty otherwise. */
     internal val zones = HashMap<DropZone, Rect>()
 
     // The mode is read once per dragged file (a folder is listed).
@@ -116,29 +116,41 @@ class RunManyDrop(
         val links = phones()
         val (ready, notReady) = links.partition { it.primary.state == DeviceState.Device }
         val count = selected()
-        hint = RunManyDropHint(file, mode(file), count, ready.size, notReady.map { deviceTitle(it.primary) }, position?.let { zoneAt(it, count) })
+        hint = RunManyDropHint(file, mode(file), count, ready.size, notReady.map { deviceTitle(it.primary) }, position?.let { zoneAt(it, count, zones) })
         return true
     }
 
     override fun clear() {
         hint = null
+        zones.clear()
     }
 
     override fun drop(paths: List<Path>, position: Offset?): Boolean {
-        hint = null
+        // The zones the user saw, if the overlay showed at all: some platforms tell the files only at the drop.
+        val shown = HashMap(zones)
+        clear()
         val file = paths.firstOrNull() ?: return false
         if (!active()) return false
         val count = selected()
-        // Where the pointer is can't always be read: then the ticked phones, or all of them.
-        val zone = if (position == null) (if (count > 0) DropZone.Selected else DropZone.All) else zoneAt(position, count) ?: return false
+        // No zones to aim at, or no pointer position: the ticked phones, or all of them.
+        val zone = if (position == null || shown.isEmpty()) {
+            if (count > 0) DropZone.Selected else DropZone.All
+        } else {
+            zoneAt(position, count, shown) ?: return false
+        }
         onDrop(zone, mode(file), file)
         return true
     }
 
-    private fun zoneAt(position: Offset, selectedCount: Int): DropZone? =
+    private fun zoneAt(position: Offset, selectedCount: Int, bounds: Map<DropZone, Rect>): DropZone? =
         DropZone.entries.firstOrNull { zone ->
-            (zone != DropZone.Selected || selectedCount > 0) && zones[zone]?.contains(position) == true
+            (zone != DropZone.Selected || selectedCount > 0) && bounds[zone]?.contains(position) == true
         }
+
+    /** The overlay laid out [zone] at [bounds]; ignored once it is hiding, so a later drop never aims at it. */
+    internal fun placeZone(zone: DropZone, bounds: Rect) {
+        if (hint != null) zones[zone] = bounds
+    }
 
     private fun mode(file: Path): RunMode =
         modeOf?.takeIf { it.first == file }?.second ?: dropMode(file).also { modeOf = file to it }
@@ -222,7 +234,7 @@ fun RunManyDropOverlay(drop: RunManyDrop, modifier: Modifier = Modifier) {
                         enabled = z != DropZone.Selected || shown.selected > 0,
                         hovered = shown.hover == z,
                         reduceMotion = reduceMotion,
-                        modifier = zoneModifier.onGloballyPositioned { drop.zones[z] = it.boundsInRoot() },
+                        modifier = zoneModifier.onGloballyPositioned { drop.placeZone(z, it.boundsInRoot()) },
                     )
                 }
                 if (side) {
