@@ -151,7 +151,7 @@ class AdbPhoneJobsTest {
         assertIs<JobEvent.Failure>(last)
         assertTrue(last.reason.startsWith("INSTALL_FAILED_VERSION_DOWNGRADE"), last.reason)
         assertEquals(Fix.Downgrade, last.fix)
-        assertEquals(listOf("-s", "S", "install", "-r", "/f/x.apk"), adb.calls.single())
+        assertEquals(listOf("-s", "S", "install", "-r", Path("/f/x.apk").toString()), adb.calls.single()) // "\\f\\x.apk" on Windows
     }
 
     @Test

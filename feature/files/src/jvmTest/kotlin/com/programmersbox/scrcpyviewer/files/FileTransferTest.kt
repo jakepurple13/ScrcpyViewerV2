@@ -192,17 +192,22 @@ class FileTransferTest {
         assertEquals(listOf("-s", "SER", "push", p.toString(), "/sdcard/Download/"), pushArgs("SER", p, "/sdcard/Download/"))
     }
 
+    // Paths as the host prints them: "/f/a.apk" reads "\\f\\a.apk" on Windows.
     @Test
-    fun installMultipleForSplitFolder() = assertEquals(
-        listOf("-s", "S", "install-multiple", "-r", "-g", "/f/base.apk", "/f/split_a.apk"),
-        installArgs("S", listOf(Paths.get("/f/base.apk"), Paths.get("/f/split_a.apk")), listOf("-r", "-g"), split = true),
-    )
+    fun installMultipleForSplitFolder() {
+        val base = Paths.get("/f/base.apk")
+        val split = Paths.get("/f/split_a.apk")
+        assertEquals(
+            listOf("-s", "S", "install-multiple", "-r", "-g", base.toString(), split.toString()),
+            installArgs("S", listOf(base, split), listOf("-r", "-g"), split = true),
+        )
+    }
 
     @Test
-    fun installOneApkWithFlags() = assertEquals(
-        listOf("-s", "S", "install", "-d", "/f/a.apk"),
-        installArgs("S", listOf(Paths.get("/f/a.apk")), listOf("-d"), split = false),
-    )
+    fun installOneApkWithFlags() {
+        val apk = Paths.get("/f/a.apk")
+        assertEquals(listOf("-s", "S", "install", "-d", apk.toString()), installArgs("S", listOf(apk), listOf("-d"), split = false))
+    }
 
     @Test
     fun splitApksBaseFirst() {
