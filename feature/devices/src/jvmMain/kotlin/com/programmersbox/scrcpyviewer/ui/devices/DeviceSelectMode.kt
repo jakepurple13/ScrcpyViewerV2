@@ -229,7 +229,7 @@ internal val RunMode.icon: ImageVector
     }
 
 /**
- * The dark bar that slides up from the list's foot while phones are ticked ([shown]): a wide Run on N phones button and
+ * The raised bar that slides up from the list's foot while phones are ticked ([shown]): a wide Run on N phones button and
  * one icon per mode. The icons go under the button when the list is too narrow for both on one line.
  */
 @Composable
@@ -245,13 +245,13 @@ internal fun SelectionBar(count: Int, shown: Boolean, onRun: (RunMode?) -> Unit,
     ) {
         val label = runOnLabel(last[0])
         val colors = MaterialTheme.colorScheme
-        Surface(shape = styledCorner(22.dp), color = colors.inverseSurface, contentColor = colors.inverseOnSurface, shadowElevation = 6.dp) {
+        Surface(shape = styledCorner(22.dp), color = colors.surfaceContainerHigh, contentColor = colors.onSurface, shadowElevation = 6.dp) {
             AdaptiveRow(
                 text = {
                     Button(
                         { onRun(null) },
                         Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = colors.primaryContainer, contentColor = colors.onPrimaryContainer),
+                        colors = ButtonDefaults.buttonColors(containerColor = colors.primary, contentColor = colors.onPrimary),
                         contentPadding = PaddingValues(horizontal = 12.dp),
                     ) {
                         Icon(Icons.Filled.LibraryAdd, contentDescription = null, Modifier.size(18.dp))
@@ -283,7 +283,7 @@ private fun ModeIcon(mode: RunMode, label: String, onRun: (RunMode?) -> Unit) {
         IconButton(
             { onRun(mode) },
             Modifier.size(36.dp).semantics { contentDescription = "$label: ${mode.label}" },
-            colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.inverseOnSurface),
+            colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
         ) {
             Icon(mode.icon, contentDescription = null, Modifier.size(20.dp))
         }
