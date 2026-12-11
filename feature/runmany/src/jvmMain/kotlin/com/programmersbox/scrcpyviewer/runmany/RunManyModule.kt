@@ -2,6 +2,8 @@ package com.programmersbox.scrcpyviewer.runmany
 
 import com.programmersbox.scrcpyviewer.adb.AdbClient
 import com.programmersbox.scrcpyviewer.di.DataDir
+import com.programmersbox.scrcpyviewer.ui.mirror.DeviceQuickActions
+import com.programmersbox.scrcpyviewer.ui.runmany.PhonePackages
 import org.koin.core.annotation.ComponentScan
 import org.koin.core.annotation.Module
 import org.koin.core.annotation.Provided
@@ -18,4 +20,11 @@ class RunManyModule {
     /** Runs each phone's part of a run through adb; the app's `RunManyEngine` uses it. */
     @Singleton
     fun phoneJobs(adb: AdbClient): PhoneJobs = AdbPhoneJobs(adb)
+
+    /** The App variable's package list, read as the mirror's quick actions read it. */
+    @Singleton
+    fun phonePackages(adb: AdbClient): PhonePackages = object : PhonePackages {
+        override suspend fun list(serial: String, includeSystem: Boolean): List<String> =
+            DeviceQuickActions(adb, serial).packages(includeSystem)
+    }
 }
