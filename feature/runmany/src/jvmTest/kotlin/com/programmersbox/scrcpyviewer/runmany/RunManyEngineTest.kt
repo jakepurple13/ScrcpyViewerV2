@@ -60,6 +60,28 @@ class RunManyEngineTest {
     }
 
     @Test
+    fun readyPhonesListByGroupAndRunInThatOrder() = runTest {
+        devices.value = listOf(
+            device("1.2.3.4:5555", tcp = true),
+            device("emulator-5554"),
+            device("a"),
+            device("c", DeviceState.Unauthorized),
+            device("b"),
+            device("5.6.7.8:5555", tcp = true, serialNo = "b"),
+        )
+        val engine = RunManyEngine(devices, hidden, jobs, backgroundScope)
+        assertEquals(listOf("a", "b", "1.2.3.4:5555", "emulator-5554", "c"), engine.phones.value.map { it.key })
+        engine.open()
+        engine.start(RunTask.Shell("id"), "id", RunOrder.OneByOne)
+        runCurrent()
+        assertEquals(listOf("a", "b", "1.2.3.4:5555", "emulator-5554"), engine.run.value!!.phones.map { it.key })
+        assertEquals(listOf("a"), jobs.startedSerials)
+        jobs.send("a", JobEvent.Exit(0))
+        runCurrent()
+        assertEquals(listOf("a", "b"), jobs.startedSerials)
+    }
+
+    @Test
     fun hiddenPhonesLeftOut() = runTest {
         val engine = engine("a", "emulator-5554")
         hidden.value = setOf("emulator-5554")
@@ -273,7 +295,8 @@ class RunManyEngineTest {
         engine.open()
         devices.value = listOf(device("a"))
         runCurrent()
-        assertEquals(setOf("b"), engine.gone.value)
+        assertEquals(setOf("b"), engine.gone.value.keys)
+        assertEquals("b", engine.gone.value.getValue("b").primary.serial)
         assertEquals(setOf("a"), engine.picks.value)
         devices.value = listOf(device("a"), device("b"))
         runCurrent()

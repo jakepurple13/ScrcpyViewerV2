@@ -4,6 +4,7 @@ import com.programmersbox.scrcpyviewer.adb.Device
 import com.programmersbox.scrcpyviewer.adb.DeviceState
 import com.programmersbox.scrcpyviewer.ui.devices.LinkedDevice
 import com.programmersbox.scrcpyviewer.ui.devices.deviceTitle
+import com.programmersbox.scrcpyviewer.ui.devices.isEmulatorSerial
 import com.programmersbox.scrcpyviewer.ui.devices.linkDevices
 import com.programmersbox.scrcpyviewer.ui.navigation.RunManyRequest
 import kotlinx.coroutines.CancellationException
@@ -41,7 +42,10 @@ class RunManyEngine(
 
     private val _phones = MutableStateFlow(phoneList(devices.value, hidden.value))
 
-    /** One entry per phone (USB and Wi-Fi of one phone joined), booting emulators left out, ready phones first. */
+    /**
+     * One entry per phone (USB and Wi-Fi of one phone joined), booting emulators left out. Ready phones by group (USB,
+     * Wi-Fi, emulators), adb order within a group, then the phones that are not ready. One by one runs in this order.
+     */
     val phones: StateFlow<List<LinkedDevice>> = _phones.asStateFlow()
 
     private val _picks = MutableStateFlow(emptySet<String>())
@@ -49,10 +53,13 @@ class RunManyEngine(
     /** The picked phones' [LinkedDevice.key]s. */
     val picks: StateFlow<Set<String>> = _picks.asStateFlow()
 
-    private val _gone = MutableStateFlow(emptySet<String>())
+    private val _gone = MutableStateFlow(emptyMap<String, LinkedDevice>())
 
-    /** Keys of picked phones that disconnected: shown dimmed and unticked until [close] or they come back. */
-    val gone: StateFlow<Set<String>> = _gone.asStateFlow()
+    /**
+     * Picked phones that disconnected, by key, as last seen: shown dimmed and unticked until [close] or they come
+     * back.
+     */
+    val gone: StateFlow<Map<String, LinkedDevice>> = _gone.asStateFlow()
 
     private val _run = MutableStateFlow<RunState?>(null)
 
@@ -82,7 +89,7 @@ class RunManyEngine(
 
     /** The screen left: disconnected picks are forgotten. */
     fun close() {
-        _gone.value = emptySet()
+        _gone.value = emptyMap()
     }
 
     /** Picks [keys] (ready phones only). False, changing nothing, while a run is in progress. */
@@ -170,8 +177,15 @@ class RunManyEngine(
 
     private fun phoneList(devices: List<Device>, hidden: Set<String>): List<LinkedDevice> {
         val (ready, notReady) = linkDevices(devices.filter { it.serial !in hidden }).partition { it.ready }
-        return ready + notReady
+        return ready.sortedBy { it.group } + notReady // sortedBy is stable: adb order stays within a group
     }
+
+    /** The phone list's group: 0 USB (a USB + Wi-Fi phone too), 1 Wi-Fi only, 2 emulator. */
+    private val LinkedDevice.group: Int
+        get() {
+            val usb = usb ?: return 1
+            return if (isEmulatorSerial(usb.serial)) 2 else 0
+        }
 
     private fun apply(r: RunManyRequest) {
         _picks.value = _phones.value.filter { phone -> phone.ready && r.serials.any { phone.has(it) } }.mapTo(LinkedHashSet()) { it.key }
@@ -180,17 +194,17 @@ class RunManyEngine(
 
     private fun onDevices(list: List<Device>, hidden: Set<String>) {
         synchronized(lock) {
+            val before = _phones.value
             val linked = phoneList(list, hidden)
             _phones.value = linked
             val keys = linked.mapTo(HashSet()) { it.key }
             val lost = _picks.value - keys
             if (lost.isNotEmpty()) {
                 _picks.update { it - lost }
-                _gone.update { it + lost }
+                _gone.update { gone -> gone + before.filter { it.key in lost }.associateBy { it.key } }
             }
-            val back = _gone.value intersect keys
-            if (back.isNotEmpty()) _gone.update { it - back }
-    
+            if (_gone.value.keys.any { it in keys }) _gone.update { gone -> gone.filterKeys { it !in keys } }
+
             val live = current ?: return
             val serials = list.mapTo(HashSet()) { it.serial }
             val dropped = live.phones.filter { it.unfinished && it.serial !in serials }
