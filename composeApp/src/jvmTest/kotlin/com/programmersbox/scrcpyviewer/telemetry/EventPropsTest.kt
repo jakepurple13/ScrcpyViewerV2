@@ -3,9 +3,11 @@ package com.programmersbox.scrcpyviewer.telemetry
 import com.programmersbox.scrcpyviewer.bugreport.ReportOrigin
 import com.programmersbox.scrcpyviewer.bugreport.ReportSource
 import com.programmersbox.scrcpyviewer.presets.ConflictChoice
+import com.programmersbox.scrcpyviewer.runmany.RunOrder
 import com.programmersbox.scrcpyviewer.ui.mirror.QuickToggle
 import com.programmersbox.scrcpyviewer.ui.mirror.SheetTab
 import com.programmersbox.scrcpyviewer.ui.mirror.arrange.ArrangeLayout
+import com.programmersbox.scrcpyviewer.ui.navigation.RunMode
 import com.programmersbox.scrcpyviewer.ui.settings.SettingsCategoryId
 import com.programmersbox.scrcpyviewer.ui.theme.ThemeMode
 import com.programmersbox.scrcpyviewer.ui.theme.ThemePalette
@@ -47,6 +49,8 @@ class EventPropsTest {
         TelemetryEvent.BugReportOpened(ReportSource.FromDevice.name) to setOf("source"),
         TelemetryEvent.NetworkCaptureStarted(true, 3) to setOf("rooted", "apps_watched"),
         TelemetryEvent.NetworkCaptureStopped(12, "WindowClosed") to setOf("minutes", "reason"),
+        TelemetryEvent.RunMany(RunMode.Install.name, 4, RunOrder.OneByOne.name, 3, 1, 0) to
+            setOf("mode", "phones", "order", "ok", "failed", "non_zero"),
     )
 
     /** error_class is a Java class's simple name, sent as it is so it matches the stack trace. */
@@ -88,6 +92,7 @@ class EventPropsTest {
         assertEquals("tray", TelemetryEvent.BugReportTaken("saved", ReportOrigin.Tray.name).props()["origin"])
         assertEquals("from_device", TelemetryEvent.BugReportOpened(ReportSource.FromDevice.name).props()["source"])
         assertEquals("imported", TelemetryEvent.BugReportOpened(ReportSource.Imported.name).props()["source"])
+        assertEquals("one_by_one", TelemetryEvent.RunMany("Adb", 2, RunOrder.OneByOne.name, 2, 0, 0).props()["order"])
     }
 
     @Test fun snakeCaseRules() {

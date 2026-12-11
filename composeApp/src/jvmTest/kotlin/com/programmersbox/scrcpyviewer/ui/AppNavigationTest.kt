@@ -46,8 +46,19 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.draganddrop.DragAndDropEvent
+import androidx.compose.ui.draganddrop.DragAndDropTransferAction
+import androidx.compose.ui.draganddrop.DragData
+import androidx.compose.ui.geometry.Offset
+import com.programmersbox.scrcpyviewer.ui.bugreport.ReportZipDropTarget
+import com.programmersbox.scrcpyviewer.ui.devices.DevicesEvent
+import com.programmersbox.scrcpyviewer.ui.navigation.RunManyNavigation
+import com.programmersbox.scrcpyviewer.ui.navigation.RunMode
+import com.programmersbox.scrcpyviewer.ui.runmany.RunManyViewModel
 
 /** The whole App on a fake adb: switching rail tabs keeps the device selection, the ViewModel and the dragged divider. */
+@OptIn(ExperimentalComposeUiApi::class)
 class AppNavigationTest {
     @Test
     fun `selection and divider survive switching to Presets and back`() = withFakeAppKoin {
@@ -173,7 +184,8 @@ class AppNavigationTest {
     fun `the Reports rail item sits between Actions and Traces and shows the Bug reports screen`() = withFakeAppKoin {
         assertEquals(
             listOf(
-                TopLevelRoute.Devices, TopLevelRoute.Presets, TopLevelRoute.Actions, TopLevelRoute.Agents, TopLevelRoute.Reports,
+                TopLevelRoute.Devices, TopLevelRoute.Presets, TopLevelRoute.Actions, TopLevelRoute.RunMany, TopLevelRoute.Agents,
+                TopLevelRoute.Reports,
                 TopLevelRoute.Traces,
                 TopLevelRoute.Settings,
             ),
@@ -195,6 +207,177 @@ class AppNavigationTest {
                 driver.scene.close()
             }
         }
+    }
+
+    /** A Run on many view model on [koin]'s graph; built here, as the test window's ViewModelStore outlives a graph. */
+    private fun runManyViewModel(koin: org.koin.core.Koin) = RunManyViewModel(
+        koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), koin.get(),
+    )
+
+    @Test
+    fun `the Run on many rail item sits after Actions and shows the Run on many screen`() = withFakeAppKoin { koin ->
+        assertEquals(TopLevelRoute.all.indexOf(TopLevelRoute.Actions) + 1, TopLevelRoute.all.indexOf(TopLevelRoute.RunMany))
+        val navigator = TopLevelNavigator()
+        val vm = runManyViewModel(koin)
+        lateinit var driver: SceneDriver
+        onEdt {
+            driver = SceneDriver(ImageComposeScene(1280, 800, Density(1f)) { App(navigator = navigator, runManyViewModel = vm) })
+        }
+        try {
+            onEdt {
+                driver.frames(10)
+                val actions = assertNotNull(driver.described("Actions").firstOrNull(), "the Actions item").boundsInRoot
+                val runMany = assertNotNull(driver.described("Many").firstOrNull(), "the Run on many item").boundsInRoot
+                assertTrue(runMany.top > actions.top, "Run on many under Actions: $actions, $runMany")
+                driver.clickDescribed("Many")
+                driver.frames(40)
+                assertEquals(TopLevelRoute.RunMany, navigator.current)
+            }
+            // The first open picks every ready phone of the fake adb.
+            awaitTrue(driver, "the Run button names the phones") { driver.texts().any { it.startsWith("Run on ") } }
+        } finally {
+            onEdt { driver.scene.close() }
+        }
+    }
+
+    @Test
+    fun `phones sent from Devices select mode open Run on many, and the rail badge counts them while ticked`() = withFakeAppKoin { koin ->
+        val navigator = TopLevelNavigator()
+        val vm = runManyViewModel(koin)
+        val nav = koin.get<RunManyNavigation>()
+        // Built here too: a view model the test window kept from an earlier test would talk to that test's graph.
+        val devicesVm = DevicesViewModel(koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), nav)
+        lateinit var driver: SceneDriver
+        onEdt {
+            driver = SceneDriver(ImageComposeScene(1280, 800, Density(1f)) {
+                App(navigator = navigator, devicesViewModel = devicesVm, runManyViewModel = vm, runManyNavigation = nav)
+            })
+            driver.frames(10)
+        }
+        try {
+            onEdt {
+                devicesVm.on(DevicesEvent.StartSelect)
+                devicesVm.on(DevicesEvent.SelectAll)
+            }
+            awaitTrue(driver, "the badge") { driver.described("phones selected").isNotEmpty() || driver.described("phone selected").isNotEmpty() }
+            onEdt { devicesVm.on(DevicesEvent.RunOn(RunMode.Shell)) }
+            awaitTrue(driver, "Run on many shows") { navigator.current == TopLevelRoute.RunMany }
+            awaitTrue(driver, "the badge gone") { driver.described("selected").isEmpty() }
+            runBlocking { withTimeout(5_000) { vm.state.first { it.mode == RunMode.Shell && it.picks.isNotEmpty() } } }
+        } finally {
+            onEdt { driver.scene.close() }
+        }
+    }
+
+    @Test
+    fun `dropping an apk on Many fills Install with the file and keeps the picks`() = withFakeAppKoin { koin ->
+        val navigator = TopLevelNavigator(TopLevelRoute.RunMany)
+        val vm = runManyViewModel(koin)
+        val dir = Files.createTempDirectory("drop")
+        val apk = dir.resolve("app-debug.apk").also { Files.write(it, byteArrayOf(1)) }
+        var target: ReportZipDropTarget? = null
+        lateinit var driver: SceneDriver
+        onEdt {
+            driver = SceneDriver(ImageComposeScene(1280, 800, Density(1f)) {
+                App(
+                    navigator = navigator, runManyViewModel = vm,
+                    dropTarget = { zips, traces, others ->
+                        ReportZipDropTarget(zips, traces, others) { filesOf(apk) }.also { target = it }
+                    },
+                )
+            })
+        }
+        try {
+            awaitTrue(driver, "phones are picked") { vm.state.value.picks.isNotEmpty() }
+            val picks = vm.state.value.picks
+            onEdt {
+                driver.frames(10)
+                val drop = assertNotNull(target, "the window's drop target")
+                drop.onEntered(dragAt(Offset(640f, 400f)))
+                driver.frames(40)
+                assertTrue(driver.texts().any { it.startsWith("Drop to install on ") }, "the overlay offers to install: ${driver.texts()}")
+                assertTrue(drop.onDrop(dragAt(Offset(640f, 400f))), "the drop is taken")
+                driver.frames(40)
+            }
+            val state = runBlocking { withTimeout(5_000) { vm.state.first { it.mode == RunMode.Install && it.apks.isNotEmpty() } } }
+            assertEquals(listOf(apk), state.apks)
+            assertEquals(picks, state.picks, "the picks stay")
+            assertTrue(state.run == null, "nothing runs until Run is pressed")
+        } finally {
+            onEdt { driver.scene.close() }
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `dropping an apk on Devices does nothing`() = withFakeAppKoin { koin ->
+        val navigator = TopLevelNavigator()
+        val vm = runManyViewModel(koin)
+        val dir = Files.createTempDirectory("drop")
+        val apk = dir.resolve("app-debug.apk").also { Files.write(it, byteArrayOf(1)) }
+        var target: ReportZipDropTarget? = null
+        lateinit var driver: SceneDriver
+        onEdt {
+            driver = SceneDriver(ImageComposeScene(1280, 800, Density(1f)) {
+                App(
+                    navigator = navigator, runManyViewModel = vm,
+                    dropTarget = { zips, traces, others ->
+                        ReportZipDropTarget(zips, traces, others) { filesOf(apk) }.also { target = it }
+                    },
+                )
+            })
+        }
+        try {
+            onEdt {
+                driver.frames(10)
+                val drop = assertNotNull(target, "the window's drop target")
+                drop.onEntered(dragAt(Offset(640f, 400f)))
+                driver.frames(40)
+                assertTrue(driver.texts().none { it.startsWith("Drop to install") }, "no overlay on Devices: ${driver.texts()}")
+                drop.onDrop(dragAt(Offset(640f, 400f)))
+                driver.frames(40)
+                assertEquals(TopLevelRoute.Devices, navigator.current)
+                assertTrue(vm.state.value.apks.isEmpty(), "no file reached Many")
+            }
+        } finally {
+            onEdt { driver.scene.close() }
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    private fun dragAt(position: Offset) = DragAndDropEvent(DragAndDropTransferAction.Copy, null, position)
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    private fun filesOf(vararg paths: Path): DragData = object : DragData.FilesList {
+        override fun readFiles() = paths.map { it.toUri().toString() }
+    }
+
+    @OptIn(InternalComposeUiApi::class)
+    private fun SceneDriver.textNodes(label: String): List<SemanticsNode> {
+        val out = mutableListOf<SemanticsNode>()
+        fun walk(node: SemanticsNode) {
+            if (node.layoutInfo.isPlaced && node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == label } == true) out += node
+            node.children.forEach(::walk)
+        }
+        scene.semanticsOwners.forEach { walk(it.unmergedRootSemanticsNode) }
+        return out
+    }
+
+    @OptIn(InternalComposeUiApi::class)
+    private fun SceneDriver.clickDescribed(label: String) {
+        fun SemanticsNode.has(): Boolean = config.getOrNull(SemanticsProperties.ContentDescription)?.contains(label) == true || children.any { it.has() }
+        val nodes = mutableListOf<SemanticsNode>()
+        fun walk(node: SemanticsNode) {
+            nodes += node
+            node.children.forEach(::walk)
+        }
+        scene.semanticsOwners.forEach { walk(it.unmergedRootSemanticsNode) }
+        val node = assertNotNull(
+            nodes.lastOrNull { it.layoutInfo.isPlaced && androidx.compose.ui.semantics.SemanticsActions.OnClick in it.config && it.has() },
+            "no $label to click",
+        )
+        node.config[androidx.compose.ui.semantics.SemanticsActions.OnClick].action?.invoke()
     }
 
     @Test

@@ -84,6 +84,7 @@ kotlin {
             implementation(project(":feature:devices"))
             implementation(project(":feature:mirror"))
             implementation(project(":feature:agent"))
+            implementation(project(":feature:runmany"))
             implementation(libs.nucleus.updater)
             implementation(libs.nucleus.application)
             implementation(libs.nucleus.window.runtime)
@@ -109,6 +110,7 @@ kotlin {
             implementation(project(":feature:devices", "testOutput"))
             implementation(project(":feature:mirror", "testOutput"))
             implementation(project(":feature:agent", "testOutput"))
+            implementation(project(":feature:runmany", "testOutput"))
         }
     }
 }

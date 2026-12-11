@@ -161,6 +161,28 @@ fun pushTarget(values: OptionValues): String =
 /** `sc_adb_install()` in v5.0 `app/src/adb/adb.c`. */
 fun installArgs(serial: String, path: Path): List<String> = listOf("-s", serial, "install", "-r", path.toString())
 
+/**
+ * `adb install` of one APK with [flags] (`-r`, `-g`, `-d`), or, when [split], `adb install-multiple` of every APK in
+ * [apks] (base first, as [splitApks] orders them).
+ */
+fun installArgs(serial: String, apks: List<Path>, flags: List<String>, split: Boolean): List<String> =
+    listOf("-s", serial, if (split) "install-multiple" else "install") + flags + apks.map { it.toString() }
+
+/** Every `*.apk` in [folder] (a split APK as Pull APK saves it): `base.apk` first, the rest by name. Empty when none. */
+fun splitApks(folder: Path): List<Path> {
+    val apks = runCatching {
+        Files.list(folder).use { s -> s.filter { Files.isRegularFile(it) && it.fileName.toString().endsWith(".apk", ignoreCase = true) }.toList() }
+    }.getOrDefault(emptyList())
+    return apks.sortedWith(compareBy<Path> { !it.fileName.toString().equals("base.apk", ignoreCase = true) }.thenBy { it.fileName.toString() })
+}
+
+/**
+ * A shell command that asks the device's media scanner to index [path] (a file or folder), so pushed pictures and
+ * videos show in the gallery. For pushes without a mirror session, which scans through the scrcpy server instead.
+ */
+fun mediaScanCommand(path: String): String =
+    "am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d ${shellQuote("file://$path")}"
+
 /** `sc_adb_push()` in v5.0 `app/src/adb/adb.c`. */
 fun pushArgs(serial: String, path: Path, target: String): List<String> = listOf("-s", serial, "push", path.toString(), target)
 

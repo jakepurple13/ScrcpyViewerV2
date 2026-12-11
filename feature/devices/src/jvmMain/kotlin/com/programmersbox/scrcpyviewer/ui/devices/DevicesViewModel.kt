@@ -41,6 +41,9 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import com.programmersbox.scrcpyviewer.ui.navigation.RunManyNavigation
+import com.programmersbox.scrcpyviewer.ui.navigation.RunMode
 import kotlinx.coroutines.flow.stateIn
 
 data class DevicesUiState(
@@ -76,7 +79,32 @@ data class DevicesUiState(
     val restartConfirm: RestartAdbImpact? = null,
     /** True when the detail pane shows every option; false for the simple pane (preset, Mirror, Wi-Fi). Saved. */
     val advanced: Boolean = false,
+    /**
+     * The phones ticked for Run on many, by [LinkedDevice.key] (connected and ready ones only); null when the list
+     * is not in select mode.
+     */
+    val selection: Set<String>? = null,
 )
+
+/** The Devices list's select mode, which picks phones for Run on many. */
+sealed interface DevicesEvent {
+    /** The header's Select: rows get checkboxes, and a click ticks a row instead of opening it. */
+    data object StartSelect : DevicesEvent
+
+    /** Ticks or unticks the phone [key] ([LinkedDevice.key]); a phone that is not ready can't be ticked. */
+    data class ToggleSelect(val key: String) : DevicesEvent
+
+    /** Ticks every ready phone, or unticks them all when every one is ticked. */
+    data object SelectAll : DevicesEvent
+
+    /** ✕ or Esc: leaves select mode and clears the ticks. */
+    data object EndSelect : DevicesEvent
+
+    /**
+     * The selection bar: opens Run on many with the ticked phones, on [mode] when not null, and ends select mode.
+     */
+    data class RunOn(val mode: RunMode? = null) : DevicesEvent
+}
 
 /** What restarting the adb server would end: open mirror windows and Wi-Fi connections, by device name. */
 data class RestartAdbImpact(val mirrors: List<String>, val wifiDevices: List<String>) {
@@ -101,6 +129,7 @@ const val RESTART_ADB_HINT = "adb was started by another app, so macOS blocks it
 
 private data class Filters(
     val query: String,
+    val selecting: Set<String>?,
     val group: OptionGroup?,
     val switching: Set<String>,
     val restart: RestartUi,
@@ -120,6 +149,8 @@ class DevicesViewModel(
     private val settings: AppSettings,
     /** Gets adb restarts as `adb_restarted` events, and their failures as handled exceptions. */
     private val telemetry: Telemetry,
+    /** Where select mode sends its phones, and the rail badge's count. */
+    private val runMany: RunManyNavigation,
     scope: CoroutineScope = defaultViewModelScope(),
 ) : ViewModel(scope) {
     private val switching = MutableStateFlow<Set<String>>(emptySet())
@@ -137,6 +168,9 @@ class DevicesViewModel(
      */
     val query: StateFlow<String> get() = _query
     private val group = MutableStateFlow<OptionGroup?>(null)
+
+    /** The ticked phone keys while selecting for Run on many; null otherwise. */
+    private val selecting = MutableStateFlow<Set<String>?>(null)
 
     /** The serial shown as selected: the user's choice while it is connected, else the first ready device. */
     val selectedSerial: StateFlow<String?> get() = selection.selectedSerial
@@ -157,8 +191,8 @@ class DevicesViewModel(
 
     val state: StateFlow<DevicesUiState> = combine(
         selectionValues,
-        combine(_query, group, switching, restart, settings.settings) { q, g, busy, r, s ->
-            Filters(q, g, busy, r, s.advancedDeviceOptions)
+        combine(combine(_query, selecting, ::Pair), group, switching, restart, settings.settings) { (q, picked), g, busy, r, s ->
+            Filters(q, picked, g, busy, r, s.advancedDeviceOptions)
         },
         presets.presets,
         options.persistenceError,
@@ -169,7 +203,7 @@ class DevicesViewModel(
         // Built now, so the first frame after the screen creates this ViewModel already shows the options.
         selection.state.value.let { sel ->
             uiState(
-                sel, Filters(_query.value, group.value, switching.value, restart.value, settings.settings.value.advancedDeviceOptions),
+                sel, Filters(_query.value, selecting.value, group.value, switching.value, restart.value, settings.settings.value.advancedDeviceOptions),
                 sel.key?.let { options.workingSet(it).value.values }, presets.presets.value, options.persistenceError.value,
             )
         },
@@ -208,7 +242,42 @@ class DevicesViewModel(
             restartSucceeded = filters.restart.succeeded,
             restartConfirm = filters.restart.confirm,
             advanced = filters.advanced,
+            selection = filters.selecting?.let { picked -> readyKeys(sel.devices).filterTo(LinkedHashSet()) { it in picked } },
         )
+    }
+
+    init {
+        // The rail badge counts the ticked phones while the list selects.
+        viewModelScope.launch {
+            state.map { it.selection?.size ?: 0 }.distinctUntilChanged().collect(runMany::setSelectingCount)
+        }
+    }
+
+    /** Select mode's events. */
+    fun on(e: DevicesEvent) {
+        when (e) {
+            DevicesEvent.StartSelect -> selecting.update { it ?: emptySet() }
+            is DevicesEvent.ToggleSelect -> selecting.update { picked ->
+                when {
+                    picked == null -> null
+                    e.key in picked -> picked - e.key
+                    e.key in readyKeys(selection.state.value.devices) -> picked + e.key
+                    else -> picked
+                }
+            }
+            DevicesEvent.SelectAll -> selecting.update { picked ->
+                if (picked == null) return@update null
+                val ready = readyKeys(selection.state.value.devices)
+                if (ready.all { it in picked }) emptySet() else ready.toSet()
+            }
+            DevicesEvent.EndSelect -> selecting.value = null
+            is DevicesEvent.RunOn -> {
+                val picked = state.value.selection ?: return
+                val serials = linkDevices(selection.state.value.devices).filter { it.key in picked }.map { it.primary.serial }
+                selecting.value = null
+                if (serials.isNotEmpty()) runMany.open(serials, e.mode)
+            }
+        }
     }
 
     fun select(serial: String) {
@@ -403,6 +472,10 @@ class DevicesViewModel(
         }
     }
 }
+
+/** The keys of the phones in [devices] that are connected and ready, in list order. */
+private fun readyKeys(devices: List<Device>): List<String> =
+    linkDevices(devices).filter { it.primary.state == DeviceState.Device }.map { it.key }
 
 /** True when [device] is a USB device that also has a Wi-Fi connection in [devices]. */
 fun isOnWifi(device: Device, devices: List<Device>): Boolean =

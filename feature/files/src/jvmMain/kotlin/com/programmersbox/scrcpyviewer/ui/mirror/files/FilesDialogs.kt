@@ -10,6 +10,8 @@ import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.unit.Constraints
+import com.programmersbox.scrcpyviewer.ui.common.DialogButton
+import com.programmersbox.scrcpyviewer.ui.common.DialogButtonView
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import androidx.compose.animation.EnterTransition
@@ -33,7 +35,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -60,8 +61,6 @@ import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
 import com.programmersbox.scrcpyviewer.ui.common.OPEN_MILLIS
 import com.programmersbox.scrcpyviewer.ui.common.layoutFraction
 import com.programmersbox.scrcpyviewer.ui.common.layoutDp
-import com.programmersbox.scrcpyviewer.ui.theme.Button
-import com.programmersbox.scrcpyviewer.ui.theme.TextButton
 import com.programmersbox.scrcpyviewer.ui.theme.styledCorner
 
 /** Dialogs scale from this and rise [DIALOG_RISE] as they open; out in [DIALOG_OUT_MILLIS]. */
@@ -185,8 +184,6 @@ private fun Names(lines: List<String>) {
     }
 }
 
-private class DialogButton(val label: String, val danger: Boolean = false, val initialFocus: Boolean = false, val onClick: () -> Unit)
-
 /**
  * A card with [title], [body] and [buttons] at its end; focus starts on the button marked for it and stays inside.
  * Narrow ([FilesLayout.dialogButtonsStacked]) the buttons stack at full width, the filled one on top, and the card
@@ -232,14 +229,7 @@ private fun DialogCard(title: String, buttons: List<DialogButton>, motion: Boole
                     val m = Modifier.focusRequester(requesters[i]).onFocusChanged {
                         if (it.isFocused) focused[0] = i else if (focused[0] == i) focused[0] = -1
                     }
-                    if (b.danger) {
-                        Button(
-                            onClick = b.onClick, modifier = m,
-                            colors = ButtonDefaults.buttonColors(containerColor = colors.error, contentColor = colors.onError),
-                        ) { Text(b.label) }
-                    } else {
-                        TextButton(onClick = b.onClick, modifier = m) { Text(b.label) }
-                    }
+                    DialogButtonView(b, m)
                 } },
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             ) { measurables, constraints ->

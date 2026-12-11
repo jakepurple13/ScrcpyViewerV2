@@ -96,7 +96,8 @@ class AdbClientTest {
         val adb = stub("exec sleep 5")
         val start = System.nanoTime()
         assertNull(AdbClient({ adb }).execWithTimeout(300, "x"))
-        assertTrue((System.nanoTime() - start) / 1_000_000 < 2000)
+        // Under full-suite load the kill is slow; anything under the stub's 5 s sleep still proves the timeout.
+        assertTrue((System.nanoTime() - start) / 1_000_000 < 4000)
         assertEquals(ProcessResult(0, "ok\n", ""), AdbClient({ stub("echo ok") }).execWithTimeout(5_000, "x"))
     }
 

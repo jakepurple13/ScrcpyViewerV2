@@ -192,6 +192,43 @@ class FileTransferTest {
         assertEquals(listOf("-s", "SER", "push", p.toString(), "/sdcard/Download/"), pushArgs("SER", p, "/sdcard/Download/"))
     }
 
+    // Paths as the host prints them: "/f/a.apk" reads "\\f\\a.apk" on Windows.
+    @Test
+    fun installMultipleForSplitFolder() {
+        val base = Paths.get("/f/base.apk")
+        val split = Paths.get("/f/split_a.apk")
+        assertEquals(
+            listOf("-s", "S", "install-multiple", "-r", "-g", base.toString(), split.toString()),
+            installArgs("S", listOf(base, split), listOf("-r", "-g"), split = true),
+        )
+    }
+
+    @Test
+    fun installOneApkWithFlags() {
+        val apk = Paths.get("/f/a.apk")
+        assertEquals(listOf("-s", "S", "install", "-d", apk.toString()), installArgs("S", listOf(apk), listOf("-d"), split = false))
+    }
+
+    @Test
+    fun splitApksBaseFirst() {
+        val folder = tmp.resolve("split").also { java.nio.file.Files.createDirectories(it) }
+        listOf("split_b.apk", "base.apk", "split_a.apk", "notes.txt").forEach { java.nio.file.Files.writeString(folder.resolve(it), "x") }
+        assertEquals(listOf("base.apk", "split_a.apk", "split_b.apk"), splitApks(folder).map { it.fileName.toString() })
+    }
+
+    @Test
+    fun splitApksEmptyWithoutApks() {
+        val folder = tmp.resolve("none").also { java.nio.file.Files.createDirectories(it) }
+        java.nio.file.Files.writeString(folder.resolve("notes.txt"), "x")
+        assertEquals(emptyList(), splitApks(folder))
+    }
+
+    @Test
+    fun mediaScanCommandQuotesThePath() = assertEquals(
+        "am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d 'file:///sdcard/Download/it'\\''s.png'",
+        mediaScanCommand("/sdcard/Download/it's.png"),
+    )
+
     @Test
     fun `error line extraction`() {
         assertEquals(

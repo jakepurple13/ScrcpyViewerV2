@@ -15,6 +15,7 @@ import androidx.compose.ui.draganddrop.DragAndDropEvent
 import androidx.compose.ui.draganddrop.DragAndDropTransferAction
 import androidx.compose.ui.draganddrop.DragData
 import androidx.compose.ui.geometry.Offset
+import com.programmersbox.scrcpyviewer.ui.bugreport.OtherFilesDrop
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
@@ -461,6 +462,36 @@ class EntryPointsSceneTest {
         neither.onEntered(dropEvent())
         assertEquals(ReportDropHint(DROP_NOT_A_REPORT_OR_TRACE_LABEL, allowed = false), neither.hint)
         assertFalse(neither.onDrop(dropEvent()))
+    }
+
+    @Test
+    fun `files that are neither a report nor a trace go to the other drop, which shows its own overlay`() {
+        val zips = mutableListOf<Path>()
+        val taken = mutableListOf<List<Path>>()
+        var tracked = 0
+        var cleared = 0
+        val others = object : OtherFilesDrop {
+            override fun track(paths: List<Path>, position: Offset?): Boolean { tracked++; return true }
+            override fun clear() { cleared++ }
+            override fun drop(paths: List<Path>, position: Offset?): Boolean { taken += paths; return true }
+        }
+        val apk = Paths.get("/tmp/app.apk").toAbsolutePath()
+        val target = ReportZipDropTarget({ zips += it }, {}, others) { filesOf(apk) }
+        target.onEntered(dropEvent())
+        assertNull(target.hint, "no report overlay over the other one")
+        target.onMoved(dropEvent())
+        assertEquals(2, tracked, "moves follow the pointer")
+        assertTrue(target.onDrop(dropEvent()))
+        assertEquals(listOf(listOf(apk)), taken)
+        // A report .zip still opens as a report.
+        val zip = Paths.get("/tmp/x.zip").toAbsolutePath()
+        val withZip = ReportZipDropTarget({ zips += it }, {}, others) { filesOf(zip, apk) }
+        withZip.onEntered(dropEvent())
+        assertEquals(ReportDropHint(DROP_REPORT_LABEL, allowed = true), withZip.hint)
+        assertTrue(withZip.onDrop(dropEvent()))
+        assertEquals(listOf(zip), zips)
+        assertEquals(1, taken.size, "the other drop got nothing more")
+        assertTrue(cleared > 0)
     }
 
     // D. Record trace: the device detail, the ⋮ menu, the mirror Actions tile and its status line.

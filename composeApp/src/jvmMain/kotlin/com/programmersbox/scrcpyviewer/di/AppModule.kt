@@ -79,6 +79,7 @@ import com.programmersbox.scrcpyviewer.ui.devices.DeviceSelection
 import com.programmersbox.scrcpyviewer.ui.devices.SelectedDevice
 import com.programmersbox.scrcpyviewer.ui.devices.info.DeviceInfoReaderFactory
 import com.programmersbox.scrcpyviewer.ui.actions.ActionsNavigation
+import com.programmersbox.scrcpyviewer.ui.navigation.RunManyNavigation
 import com.programmersbox.scrcpyviewer.ui.mirror.MirrorController
 import com.programmersbox.scrcpyviewer.ui.mirror.arrange.MirrorWindows
 import com.programmersbox.scrcpyviewer.ui.mirror.network.CaptureRegistry
@@ -121,6 +122,9 @@ import com.programmersbox.scrcpyviewer.database.DeviceDatabases
 import com.programmersbox.scrcpyviewer.database.RootProbe
 import com.programmersbox.scrcpyviewer.ui.actions.ActionsModule
 import com.programmersbox.scrcpyviewer.ui.devices.DevicesModule
+import com.programmersbox.scrcpyviewer.runmany.PhoneJobs
+import com.programmersbox.scrcpyviewer.runmany.RunManyEngine
+import com.programmersbox.scrcpyviewer.runmany.RunManyModule
 import java.nio.file.Path
 import java.nio.file.Paths
 
@@ -137,7 +141,7 @@ fun interface AdbClientFactory {
 @Module(
     includes = [
         StorageModule::class, AdbModule::class, MirrorModule::class, UpdateModule::class, AgentModule::class,
-        ActionsModule::class, DevicesModule::class,
+        ActionsModule::class, DevicesModule::class, RunManyModule::class,
     ],
 )
 @Configuration
@@ -268,6 +272,14 @@ class AdbModule {
     fun deviceSelection(tracker: DeviceTracker, launcher: EmulatorLauncher, scope: AppScope): DeviceSelection =
         DeviceSelection(tracker.devices, tracker.connected, scope, hidden = launcher.bootingSerials)
 
+    /**
+     * Run on many's current run and picks; app-wide so leaving the screen neither stops a run nor forgets the picks.
+     * Leaves out emulators still booting, as the Devices screen does.
+     */
+    @Singleton
+    fun runManyEngine(tracker: DeviceTracker, launcher: EmulatorLauncher, jobs: PhoneJobs, scope: AppScope): RunManyEngine =
+        RunManyEngine(tracker.devices, launcher.bootingSerials, jobs, scope)
+
     /** Readers for the Devices screen's Info tab, one per selected device. */
     @Singleton
     fun deviceInfoReaderFactory(client: AdbClient): DeviceInfoReaderFactory =
@@ -342,6 +354,10 @@ class MirrorModule {
     /** Mirror windows ask the main window to open the Actions screen through this. */
     @Singleton
     fun actionsNavigation(): ActionsNavigation = ActionsNavigation()
+
+    /** Devices and other screens ask the main window to open Run on many through this. */
+    @Singleton
+    fun runManyNavigation(): RunManyNavigation = RunManyNavigation()
 
     /** The tray menu asks for the main window (and a rail destination) through this. */
     @Singleton

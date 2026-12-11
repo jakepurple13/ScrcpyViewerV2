@@ -180,6 +180,28 @@ sealed class TelemetryEvent(val name: String) {
         override fun props() = mapOf("result" to result.snakeCase(), "origin" to origin.snakeCase())
     }
 
+    /**
+     * One finished Run on many run. [mode]: shell, adb, install, push or action. [order]: all_at_once or one_by_one.
+     * Phone and result counts are bucketed. Never the command, file names or serials.
+     */
+    data class RunMany(
+        val mode: String,
+        val phones: Int,
+        val order: String,
+        val ok: Int,
+        val failed: Int,
+        val nonZero: Int,
+    ) : TelemetryEvent("run_many") {
+        override fun props() = mapOf(
+            "mode" to mode.snakeCase(),
+            "phones" to bucket(phones.toLong(), PHONE_COUNT_EDGES),
+            "order" to order.snakeCase(),
+            "ok" to bucket(ok.toLong(), PHONE_COUNT_EDGES),
+            "failed" to bucket(failed.toLong(), PHONE_COUNT_EDGES),
+            "non_zero" to bucket(nonZero.toLong(), PHONE_COUNT_EDGES),
+        )
+    }
+
     /** [source]: from_device or imported. Nothing about the report or its file. */
     data class BugReportOpened(val source: String) : TelemetryEvent("bugreport_opened") {
         override fun props() = mapOf("source" to source.snakeCase())

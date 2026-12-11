@@ -25,4 +25,13 @@ class RailDirectionTest {
         TopLevelRoute.all.forEachIndexed { i, route -> assertEquals(i, railIndexOf(railContentKey(route))) }
         assertEquals(-1, railIndexOf("not a route"))
     }
+
+    @Test
+    fun `Run on many sits after Actions, so moving there from Devices plays forward`() {
+        val actions = railIndexOf(railContentKey(TopLevelRoute.Actions))
+        val runMany = railIndexOf(railContentKey(TopLevelRoute.RunMany))
+        assertEquals(actions + 1, runMany)
+        assertEquals(1, railDirection(railIndexOf(railContentKey(TopLevelRoute.Devices)), runMany))
+        assertEquals(-1, railDirection(runMany, actions))
+    }
 }

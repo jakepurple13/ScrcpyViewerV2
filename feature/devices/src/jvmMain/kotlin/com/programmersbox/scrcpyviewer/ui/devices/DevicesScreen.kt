@@ -162,6 +162,19 @@ import com.programmersbox.scrcpyviewer.ui.common.rememberPickerGuard
 import androidx.compose.runtime.rememberCoroutineScope
 import java.nio.file.Path
 import com.programmersbox.scrcpyviewer.ui.common.animateHeight
+import com.programmersbox.scrcpyviewer.ui.common.layoutDp
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 
 @Composable
 fun DevicesScreen(
@@ -248,6 +261,7 @@ fun DevicesScreen(
         onTakeBugReport = onTakeBugReport,
         traceJobs = traceJobs,
         onRecordTrace = onRecordTrace,
+        onSelectEvent = viewModel::on,
     )
     state.restartConfirm?.let { impact ->
         RestartAdbDialog(impact, onConfirm = viewModel::confirmRestartAdb, onDismiss = viewModel::cancelRestartAdb)
@@ -331,6 +345,8 @@ fun DevicesContent(
     traceJobs: Map<String, TraceRecordJob> = emptyMap(),
     /** Record trace on a serial (opens the record dialog for it); null shows no button. */
     onRecordTrace: ((String) -> Unit)? = null,
+    /** Select mode's events: the header's Select, row ticks, the selection bar ([DevicesUiState.selection] is its state). */
+    onSelectEvent: (DevicesEvent) -> Unit = {},
 ) {
     val rowActions = RowActions(onOpen = onOpen, onConnectWifi = onConnectWifi, onDisconnect = onDisconnect, canMirror = canMirror)
     // The detail pane's view switch has a motion of its own; an emulator's title change follows this one.
@@ -358,7 +374,7 @@ fun DevicesContent(
                     },
                     onSelect, rowActions, onPairWifi,
                     contextMenuSerial, onRestartAdb, restartSucceeded, pairAnchor,
-                    emulators, onEmulator, onChooseSdk, motion, emulatorNow,
+                    emulators, onEmulator, onChooseSdk, motion, emulatorNow, onSelectEvent,
                 )
             },
             detail = { onBack ->
@@ -474,27 +490,46 @@ private fun DeviceColumn(
     onChooseSdk: () -> Unit,
     motion: Boolean,
     emulatorNow: () -> Long,
+    onSelectEvent: (DevicesEvent) -> Unit,
 ) {
     val live = state.adbConnected && !state.restartingAdb
+    val ticked = state.selection
+    val selecting = ticked != null
+    // Esc leaves select mode: the list takes keyboard focus while it selects.
+    val selectFocus = remember { FocusRequester() }
+    LaunchedEffect(selecting) { if (selecting) runCatching { selectFocus.requestFocus() } }
+    // The selection bar's height, so the last rows can scroll out from under it.
+    var barHeight by remember { mutableIntStateOf(0) }
+    val barShown = selecting && ticked.isNotEmpty()
+    val density = LocalDensity.current
+    val barRoom by layoutDp(if (barShown) with(density) { barHeight.toDp() } else 0.dp, motion)
     // Emulators still booting are left out until they are ready; they then arrive like any new device.
     val hidden = emulators?.hiddenSerials.orEmpty()
     val devices = remember(state.devices, hidden) { connectedRows(state.devices, hidden) }
     val list = rememberDeviceEntries(devices, live)
     val entries = list.entries
     val highlight = rememberRowHighlight()
+    Box(
+        Modifier.fillMaxSize()
+            .onKeyEvent { event ->
+                val esc = selecting && event.type == KeyEventType.KeyDown && event.key == Key.Escape
+                if (esc) onSelectEvent(DevicesEvent.EndSelect)
+                esc
+            }
+            .focusRequester(selectFocus)
+            .focusable(enabled = selecting),
+    ) {
     Column(
         Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerLow).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                if (state.adbConnected && !state.restartingAdb) deviceSummary(devices) else "Devices",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).padding(start = 4.dp),
-            )
+        SelectHeader(
+            summary = if (state.adbConnected && !state.restartingAdb) deviceSummary(devices) else "Devices",
+            ticked = ticked,
+            canSelect = live,
+            onEvent = onSelectEvent,
+            motion = motion,
+        ) {
             RestartAdbButton(restarting = state.restartingAdb, onClick = onRestartAdb, succeeded = restartSucceeded)
         }
         // The device rows (or what stands in for them) and the Emulators section scroll together.
@@ -528,7 +563,8 @@ private fun DeviceColumn(
                         val device = link.primary
                         DeviceRow(
                             device = device,
-                            selected = link.has(state.selectedSerial),
+                            // Select mode ticks rows instead: the open row is not marked while it lasts.
+                            selected = !selecting && link.has(state.selectedSerial),
                             onClick = { onSelect(device.serial) },
                             onSecondaryClick = { onHighlight(device.serial) },
                             menu = { onDismiss -> DeviceMenu(link, state, actions, onDismiss) },
@@ -545,6 +581,12 @@ private fun DeviceColumn(
                             // Icon unfold's launch: the rows fade up in a stagger as the window appears.
                             modifier = Modifier.padding(bottom = 6.dp),
                             entrance = Modifier.launchEntrance(index),
+                            pick = RowPick(
+                                selecting = selecting,
+                                ticked = ticked?.contains(link.key) == true,
+                                tickable = device.state == DeviceState.Device,
+                                onToggle = { onSelectEvent(DevicesEvent.ToggleSelect(link.key)) },
+                            ),
                         )
                     }
                 }
@@ -555,6 +597,9 @@ private fun DeviceColumn(
                     modifier = Modifier.padding(top = 4.dp, bottom = 6.dp), motion = motion, now = emulatorNow,
                 )
             }
+            // Room under the last rows for the selection bar, which covers the list's foot (the Pair button below
+            // gives some of it back).
+            Spacer(Modifier.height((barRoom - PairButtonRoom).coerceAtLeast(0.dp)))
         }
         val pairOrigin = rememberPairOrigin(pairAnchor)
         FilledTonalButton(
@@ -569,7 +614,18 @@ private fun DeviceColumn(
             Text("Pair over Wi-Fi")
         }
     }
+    SelectionBar(
+        count = ticked?.size ?: 0,
+        shown = barShown,
+        onRun = { mode -> onSelectEvent(DevicesEvent.RunOn(mode)) },
+        motion = motion,
+        modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp).onSizeChanged { barHeight = it.height },
+    )
+    }
 }
+
+/** What the Pair over Wi-Fi button and its gap take at the list's foot, under the selection bar. */
+private val PairButtonRoom = 46.dp
 
 /** A device row's status dot: ready, waiting for approval, or a problem. */
 @Composable
@@ -691,6 +747,8 @@ private fun DeviceRow(
     /** An emulator's AVD display name once the launcher knows it: its title instead of the system model. */
     avdName: String? = null,
     motion: Boolean = true,
+    /** Select mode: the row's checkbox, and a click that ticks it. */
+    pick: RowPick = RowPick(),
 ) {
     var menuAt by remember { mutableStateOf(if (menuInitiallyOpen) Offset(120f, 40f) else null) }
     val shape = styledCorner(12.dp)
@@ -708,7 +766,7 @@ private fun DeviceRow(
         Modifier
             .fillMaxWidth()
             .onPointerEvent(PointerEventType.Press) { event ->
-                if (interactive && event.buttons.isSecondaryPressed) {
+                if (interactive && !pick.selecting && event.buttons.isSecondaryPressed) {
                     onSecondaryClick()
                     menuAt = event.changes.first().position
                 }
@@ -717,12 +775,20 @@ private fun DeviceRow(
             .arrivalGlow(glow, MaterialTheme.colorScheme.surface)
             // Material: the sliding highlight, over this row's surface. The other styles keep their own selected look.
             .then(if (material) Modifier.highlightPart(highlight, shape, origin) else if (selected) Modifier.selectedRow(shape) else Modifier)
-            .combinedClickable(enabled = interactive, onClick = onClick, onDoubleClick = onDoubleClick)
+            .tickTint(pick.selecting && pick.ticked)
+            .then(
+                if (pick.selecting) {
+                    Modifier.toggleable(pick.ticked, enabled = interactive && pick.tickable, role = Role.Checkbox) { pick.onToggle() }
+                } else {
+                    Modifier.combinedClickable(enabled = interactive, onClick = onClick, onDoubleClick = onDoubleClick)
+                },
+            )
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        PickSlot(pick, motion)
         Box(Modifier.size(10.dp).clip(CircleShape).background(dot))
+        Spacer(Modifier.width(10.dp))
         Column(
             Modifier.weight(1f).then(
                 // An emulator's title can change while it shows (its AVD is matched): the row's height follows on the layout
