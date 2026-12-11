@@ -69,7 +69,7 @@ sealed interface JobEvent {
     data class Output(val text: String) : JobEvent
     data class Progressed(val progress: Progress) : JobEvent
 
-    /** The job ended with [code]; null when it was stopped. */
+    /** The job ended with [code]; null when it ended without one (stopped, killed or the phone went away). */
     data class Exit(val code: Int?) : JobEvent
     data class Failure(val reason: String, val fix: Fix? = null) : JobEvent
 }

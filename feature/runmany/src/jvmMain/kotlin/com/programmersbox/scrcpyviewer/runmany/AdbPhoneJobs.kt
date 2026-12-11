@@ -106,8 +106,12 @@ class AdbPhoneJobs(private val adb: AdbClient, private val pollMs: Long = 500) :
         sample: (suspend () -> Progress?)? = null,
         end: suspend (code: Int, output: String) -> JobEvent,
     ): Flow<JobEvent> = channelFlow {
-        val process = withContext(Dispatchers.IO) { adb.startProcess(*args.toTypedArray()) }
+        var started: Process? = null
         try {
+            // Assigned inside the block: a cancel while adb starts throws only once withContext returns, and the
+            // finally below must still see (and destroy) the process.
+            withContext(Dispatchers.IO) { started = adb.startProcess(*args.toTypedArray()) }
+            val process = started!!
             val output = StringBuffer()
             val ended = AtomicBoolean(false)
             // A plain thread, not a child coroutine: a read blocked on a pipe ignores cancellation, and channelFlow
@@ -149,7 +153,7 @@ class AdbPhoneJobs(private val adb: AdbClient, private val pollMs: Long = 500) :
             ended.set(true)
             send(end(code, output.toString()))
         } finally {
-            if (process.isAlive) process.destroyForcibly()
+            started?.let { if (it.isAlive) it.destroyForcibly() }
         }
     }
 }

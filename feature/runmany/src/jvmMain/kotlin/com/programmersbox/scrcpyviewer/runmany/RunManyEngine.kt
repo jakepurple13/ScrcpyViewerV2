@@ -31,7 +31,7 @@ import kotlinx.coroutines.launch
  * while output streams in, so 20+ chatty phones don't flood the UI.
  */
 class RunManyEngine(
-    devices: StateFlow<List<Device>>,
+    private val devices: StateFlow<List<Device>>,
     hidden: StateFlow<Set<String>>,
     private val jobs: PhoneJobs,
     private val scope: CoroutineScope,
@@ -218,6 +218,13 @@ class RunManyEngine(
         }
     }
 
+    /** True while adb lists any of [phone]'s serials (its USB or Wi-Fi link), whatever their state. */
+    private fun connected(phone: LivePhone): Boolean {
+        val link = _phones.value.firstOrNull { it.key == phone.key }
+        val serials = setOfNotNull(phone.serial, link?.usb?.serial, link?.wifi?.serial)
+        return devices.value.any { it.serial in serials }
+    }
+
     /** Points [phone] at its phone's current ready link; false when that phone is not connected and ready. */
     private fun reconnect(phone: LivePhone): Boolean {
         val link = _phones.value.firstOrNull { it.key == phone.key && it.ready } ?: return false
@@ -282,7 +289,9 @@ class RunManyEngine(
             is JobEvent.Exit -> finish(
                 live, phone,
                 when (event.code) {
-                    null -> PhoneStatus.Stopped
+                    // A user's Stop ends the phone before its job does, so a job ending with no code was not stopped:
+                    // the phone went away, or the command ended the shell itself (`exit 3`).
+                    null -> PhoneStatus.Failed(if (connected(phone)) "Ended without an exit code" else "Disconnected")
                     0 -> PhoneStatus.Ok
                     else -> PhoneStatus.ExitNonZero(event.code)
                 },

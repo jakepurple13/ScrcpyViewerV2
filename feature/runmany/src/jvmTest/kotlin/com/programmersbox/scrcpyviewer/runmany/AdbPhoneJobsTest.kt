@@ -3,12 +3,14 @@ package com.programmersbox.scrcpyviewer.runmany
 import com.programmersbox.scrcpyviewer.adb.AdbClient
 import com.programmersbox.scrcpyviewer.adb.ShellRunner
 import com.programmersbox.scrcpyviewer.files.mediaScanCommand
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withTimeout
 import java.io.ByteArrayInputStream
 import java.io.InputStream
@@ -71,12 +73,17 @@ class AdbPhoneJobsTest {
         private val exitAfterMs: Long? = 0,
         private val shellAnswer: (String) -> String = { "" },
         private val streamed: List<String> = emptyList(),
+        /** When set, [startProcess] waits for it after [starting] is counted down: an adb slow to start. */
+        private val startGate: CountDownLatch? = null,
     ) : AdbClient(adbPath = { error("no real adb in tests") }) {
         val calls: MutableList<List<String>> = Collections.synchronizedList(mutableListOf())
         val processes: MutableList<ScriptedProcess> = Collections.synchronizedList(mutableListOf())
+        val starting = CountDownLatch(1)
 
         override fun startProcess(vararg args: String): Process {
             calls += args.toList()
+            starting.countDown()
+            startGate?.await()
             return ScriptedProcess(output, code, exitAfterMs).also {
                 processes += it
             }
@@ -179,6 +186,18 @@ class AdbPhoneJobsTest {
         val job = launch { AdbPhoneJobs(adb).start(RunTask.Adb(listOf("logcat"), "logcat"), "S").first() }
         withTimeout(5_000) { while (adb.processes.isEmpty()) kotlinx.coroutines.delay(5) }
         job.cancel()
+        withTimeout(5_000) { job.join() }
+        assertTrue(adb.processes.single().destroyed)
+    }
+
+    @Test
+    fun cancelWhileStartingDestroysProcess() = runBlocking {
+        val gate = CountDownLatch(1)
+        val adb = ScriptedAdb(exitAfterMs = null, startGate = gate)
+        val job = launch { AdbPhoneJobs(adb).start(RunTask.Adb(listOf("logcat"), "logcat"), "S").first() }
+        assertTrue(runInterruptible(Dispatchers.IO) { adb.starting.await(5, TimeUnit.SECONDS) })
+        job.cancel()
+        gate.countDown()
         withTimeout(5_000) { job.join() }
         assertTrue(adb.processes.single().destroyed)
     }

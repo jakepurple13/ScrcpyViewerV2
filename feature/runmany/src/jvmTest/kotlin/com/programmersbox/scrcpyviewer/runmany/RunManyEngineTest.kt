@@ -148,7 +148,7 @@ class RunManyEngineTest {
         assertEquals(PhoneStatus.Ok, engine.status("a"))
         assertEquals(PhoneStatus.ExitNonZero(2), engine.status("b"))
         assertEquals(PhoneStatus.Failed("x"), engine.status("c"))
-        assertEquals(PhoneStatus.Stopped, engine.status("d"))
+        assertEquals(PhoneStatus.Failed("Ended without an exit code"), engine.status("d"))
         assertFalse(engine.running)
         assertTrue(engine.run.value!!.finished)
     }
@@ -203,6 +203,32 @@ class RunManyEngineTest {
         assertEquals("b", serial)
         assertEquals(setOf(InstallFlag.Replace, InstallFlag.Downgrade), (task as RunTask.Install).flags)
         assertEquals(3, jobs.started.size)
+    }
+
+    @Test
+    fun exitWithoutCodeFromAGonePhoneIsDisconnected() = runTest {
+        val engine = engine("a", "b")
+        engine.open()
+        engine.start(RunTask.Shell("logcat"), "logcat", RunOrder.AllAtOnce)
+        runCurrent()
+        // The job sees the link drop before the device list's update reaches the engine.
+        jobs.send("b", JobEvent.Exit(null))
+        devices.value = listOf(device("a"))
+        settle()
+        assertEquals(PhoneStatus.Failed("Disconnected"), engine.status("b"))
+        assertTrue(engine.status("a") is PhoneStatus.Running)
+    }
+
+    @Test
+    fun exitWithoutCodeFromAListedPhoneEndedWithoutCode() = runTest {
+        val engine = engine("a")
+        engine.open()
+        engine.start(RunTask.Shell("exit 3"), "exit 3", RunOrder.AllAtOnce)
+        runCurrent()
+        jobs.send("a", JobEvent.Exit(null))
+        settle()
+        assertEquals(PhoneStatus.Failed("Ended without an exit code"), engine.status("a"))
+        assertFalse(engine.running)
     }
 
     @Test
