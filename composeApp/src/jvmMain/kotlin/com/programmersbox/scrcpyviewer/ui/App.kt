@@ -196,7 +196,7 @@ private val TopLevelRoute.label: String
         TopLevelRoute.Devices -> "Devices"
         TopLevelRoute.Presets -> "Presets"
         TopLevelRoute.Actions -> "Actions"
-        TopLevelRoute.RunMany -> "Run on many"
+        TopLevelRoute.RunMany -> "Many"
         TopLevelRoute.Agents -> "Agents"
         TopLevelRoute.Reports -> "Reports"
         TopLevelRoute.Traces -> "Traces"

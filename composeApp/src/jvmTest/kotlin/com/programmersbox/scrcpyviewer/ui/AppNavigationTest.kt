@@ -227,9 +227,9 @@ class AppNavigationTest {
             onEdt {
                 driver.frames(10)
                 val actions = assertNotNull(driver.described("Actions").firstOrNull(), "the Actions item").boundsInRoot
-                val runMany = assertNotNull(driver.described("Run on many").firstOrNull(), "the Run on many item").boundsInRoot
+                val runMany = assertNotNull(driver.described("Many").firstOrNull(), "the Run on many item").boundsInRoot
                 assertTrue(runMany.top > actions.top, "Run on many under Actions: $actions, $runMany")
-                driver.clickDescribed("Run on many")
+                driver.clickDescribed("Many")
                 driver.frames(40)
                 assertEquals(TopLevelRoute.RunMany, navigator.current)
             }
