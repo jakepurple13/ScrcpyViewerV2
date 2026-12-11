@@ -3,7 +3,15 @@ package com.programmersbox.scrcpyviewer.ui.runmany
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import com.programmersbox.scrcpyviewer.ui.navigation.RunMode
 import com.programmersbox.scrcpyviewer.ui.onEdt
+import java.nio.file.Path
+import kotlin.test.assertEquals
 import kotlin.test.Test
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -83,6 +91,81 @@ class RunManyNarrowTest {
             val card = tagged(CardTag).boundsInRoot
             assertTrue(console.top < card.top, "console above the card at $w: $console, $card")
             assertTrue(console.height >= ConsoleMinHeight.value - 0.5f, "console at least 150 dp at $w: $console")
+        }
+    }
+
+    /** 25 phones, 24 picked, Install with a file: the chip reads "24 phones" and Run "Install on 24". */
+    private fun installOn24(): RunManyUiState {
+        val all = pickedState(25)
+        val left = all.phones.last().key
+        return all.copy(picks = all.picks - left, mode = RunMode.Install, apks = listOf(Path.of("app.apk")))
+    }
+
+    /** The clickable node around [label] (a text or a description), in root coordinates. */
+    private fun RunManyScene.control(label: String): Rect {
+        fun SemanticsNode.has(): Boolean = label in texts(this) ||
+            config.getOrNull(SemanticsProperties.ContentDescription)?.contains(label) == true || children.any { it.has() }
+        val card = tagged(CardTag).boundsInRoot
+        val node = nodes().last { SemanticsActions.OnClick in it.config && it.has() && card.contains(it.boundsInRoot.center) }
+        return unclipped(node)
+    }
+
+    @Test
+    fun footerNeverOverlaps() {
+        // Card widths 430 and 460 (narrow: 12 dp margins) and 780 (wide: 20 dp margins and the 264 dp phone column).
+        for ((screen, card) in listOf(454 to 430, 484 to 460, 1084 to 780)) onEdt {
+            val scene = runManyScene(screen, installOn24())
+            try {
+                scene.driver.frames(90)
+                with(scene) {
+                    assertEquals(card.toFloat(), tagged(CardTag).boundsInRoot.width, 1f, "card width at $screen")
+                    val parts = buildList {
+                        if (screen < 760) add("24 phones" to control("24 phones"))
+                        add("All at once" to control("All at once"))
+                        add("One by one" to control("One by one"))
+                        add("Install on 24" to control("Install on 24"))
+                    }
+                    val cardBounds = tagged(CardTag).boundsInRoot
+                    for ((name, r) in parts) {
+                        assertTrue(r.left >= cardBounds.left - 0.5f && r.right <= cardBounds.right + 0.5f, "$name inside the card at card $card: $r in $cardBounds")
+                    }
+                    for (i in parts.indices) for (j in i + 1 until parts.size) {
+                        val a = parts[i].second
+                        val b = parts[j].second
+                        val overlap = a.intersect(b)
+                        assertTrue(overlap.width <= 1f || overlap.height <= 1f, "${parts[i].first} $a overlaps ${parts[j].first} $b at card $card")
+                    }
+                    assertTrue(squeezedTexts().isEmpty(), "squeezed at card $card: ${squeezedTexts()}")
+                }
+            } finally {
+                scene.close()
+            }
+        }
+    }
+
+    @Test
+    fun narrowMenuShowsAndClearsTheConnectionFilter() = onEdt {
+        val start = pickedState(25).copy(linkFilter = setOf(Connection.Usb))
+        val scene = runManyScene(520, start) { e ->
+            if (e is RunManyEvent.ToggleLink) {
+                val f = state.value.linkFilter
+                state.value = state.value.copy(linkFilter = if (e.connection in f) f - e.connection else f + e.connection)
+            }
+        }
+        try {
+            with(scene) {
+                driver.frames(60)
+                click("Pick phones")
+                driver.frames(60)
+                assertTrue(text("All shown").isNotEmpty(), "the menu says the filter is on")
+                assertTrue(text("moto g play").isEmpty(), "the Wi-Fi phone is filtered out")
+                click("USB 23")
+                driver.frames(60)
+                assertTrue(text("All connected").isNotEmpty(), "the filter is cleared from the menu")
+                assertTrue(text("moto g play").isNotEmpty(), "the Wi-Fi phone is back")
+            }
+        } finally {
+            scene.close()
         }
     }
 }

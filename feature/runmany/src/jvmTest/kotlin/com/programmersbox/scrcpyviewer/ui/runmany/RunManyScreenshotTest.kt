@@ -100,4 +100,17 @@ class RunManyScreenshotTest {
         shot("install", pickedState().copy(mode = RunMode.Install), listOf(360, 1000))
         shot("push", pickedState().copy(mode = RunMode.Push, pushTarget = "/sdcard/Download/"), listOf(360, 1000))
     }
+
+    @Test
+    fun longFooter() {
+        val all = pickedState(25)
+        val s = all.copy(picks = all.picks - all.phones.last().key, mode = RunMode.Install, apks = listOf(Paths.get("app.apk")))
+        shot("footer", s, listOf(454, 484, 1084))
+    }
+
+    @Test
+    fun phonesMenu() {
+        // The menu opens on a click, which a still render can't do: the chip and filtered list column are shown instead.
+        shot("filtered", pickedState(25).copy(linkFilter = setOf(Connection.Usb)), listOf(1000))
+    }
 }

@@ -50,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
@@ -135,6 +136,14 @@ internal fun ActionGrid(state: RunManyUiState, onEvent: (RunManyEvent) -> Unit, 
                 }
             }
         }
+        // Tiles a filter or find change brings into view pop in; the first ones, and tiles scrolled to, do not.
+        val ids = shown.map { it.id }
+        val lastIds = remember { arrayOfNulls<Set<String>>(1) }
+        val fresh = remember(ids) {
+            val before = lastIds[0]
+            lastIds[0] = ids.toSet()
+            if (before == null) emptySet() else ids.toSet() - before
+        }
         if (shown.isEmpty()) {
             FlowRow(itemVerticalAlignment = Alignment.CenterVertically) {
                 val what = if (query.isNotBlank()) "No quick action matches “${query.trim()}”." else "No quick action here."
@@ -155,7 +164,7 @@ internal fun ActionGrid(state: RunManyUiState, onEvent: (RunManyEvent) -> Unit, 
                     items(shown, key = { it.id }) { tile ->
                         Tile(
                             tile, tile.id == state.tileId, tile.id in state.favorites, motion,
-                            Modifier.animateItem(
+                            Modifier.popIn(motion && tile.id in fresh).animateItem(
                                 fadeInSpec = if (motion) tween(260) else null,
                                 placementSpec = placement,
                                 fadeOutSpec = if (motion) tween(150) else null,
@@ -236,5 +245,17 @@ private fun Star(on: Boolean, motion: Boolean, onClick: () -> Unit) {
             Modifier.size(18.dp).scale(scale.value),
             tint = if (on) warnColor() else MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+/** Scales in from 75 % on the layout spring when [pop] (set when the tile first shows); otherwise nothing. */
+@Composable
+private fun Modifier.popIn(pop: Boolean): Modifier {
+    val scale = remember { Animatable(if (pop) 0.75f else 1f) }
+    LaunchedEffect(Unit) { if (scale.value < 1f) scale.animateTo(1f, layoutSpring()) }
+    return graphicsLayer {
+        val s = scale.value.coerceAtLeast(0f)
+        scaleX = s
+        scaleY = s
     }
 }

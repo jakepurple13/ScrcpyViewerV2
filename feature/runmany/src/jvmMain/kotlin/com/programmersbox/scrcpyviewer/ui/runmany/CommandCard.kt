@@ -60,6 +60,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -110,12 +113,6 @@ private val Mono = FontFamily.Monospace
 private val ShellStarters = listOf("getprop ro.build.version.release", "pm list packages", "settings get global window_animation_scale")
 private val AdbStarters = listOf("reverse tcp:8081 tcp:8081", "logcat -c", "root")
 private val PushTargets = listOf("/sdcard/Download/", "/sdcard/DCIM/", "/data/local/tmp/")
-
-/** Below this card width the narrow footer puts the Run button on its own line. */
-private val FooterTwoRowsBelow = 430.dp
-
-/** From this card width the narrow footer keeps the order choice's labels. */
-private val FooterOrderLabelsFrom = 600.dp
 
 private fun InstallFlag.label(): String = when (this) {
     InstallFlag.Replace -> "Replace"
@@ -175,11 +172,7 @@ internal fun CommandCard(
                     body(state.mode)
                 }
             }
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val twoRows = narrow && maxWidth < FooterTwoRowsBelow
-                val orderSize = if (!narrow || maxWidth >= FooterOrderLabelsFrom) ControlSize.Full else ControlSize.Icons
-                Footer(state, onEvent, narrow, twoRows, orderSize, motion)
-            }
+            Footer(state, onEvent, narrow, motion)
         }
     }
 }
@@ -259,7 +252,7 @@ private fun ModeBody(
             onChange = { onEvent(RunManyEvent.SetAdb(it)) }, onRun = { onEvent(RunManyEvent.Run) },
         )
         RunMode.Install -> InstallBody(state, onEvent, motion, onChooseFile)
-        RunMode.Push -> PushBody(state, onEvent, onChooseFile)
+        RunMode.Push -> PushBody(state, onEvent, motion, onChooseFile)
         RunMode.Action -> ActionGrid(state, onEvent, motion, onOpenActions)
     }
 }
@@ -420,7 +413,7 @@ private fun InstallBody(state: RunManyUiState, onEvent: (RunManyEvent) -> Unit, 
 }
 
 @Composable
-private fun PushBody(state: RunManyUiState, onEvent: (RunManyEvent) -> Unit, onChooseFile: (folder: Boolean) -> Unit) {
+private fun PushBody(state: RunManyUiState, onEvent: (RunManyEvent) -> Unit, motion: Boolean, onChooseFile: (folder: Boolean) -> Unit) {
     val source: Path? = state.pushSource
     val size = remember(source) { source?.takeIf { !it.isDirectory() }?.let { runCatching { Files.size(it) }.getOrNull() } }
     Column {
@@ -438,7 +431,7 @@ private fun PushBody(state: RunManyUiState, onEvent: (RunManyEvent) -> Unit, onC
         Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("To", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.width(8.dp))
-            CommandField(state.pushTarget, { onEvent(RunManyEvent.SetTarget(it)) }, { onEvent(RunManyEvent.Run) }, "/sdcard/Download/", motion = true, modifier = Modifier.weight(1f))
+            CommandField(state.pushTarget, { onEvent(RunManyEvent.SetTarget(it)) }, { onEvent(RunManyEvent.Run) }, "/sdcard/Download/", motion = motion, modifier = Modifier.weight(1f))
         }
         Row(Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             PushTargets.forEach { t -> Suggestion(t) { onEvent(RunManyEvent.SetTarget(t)) } }
@@ -446,13 +439,84 @@ private fun PushBody(state: RunManyUiState, onEvent: (RunManyEvent) -> Unit, onC
     }
 }
 
+/** How the footer fits: Run on the chip's line or on its own line under it, and the order choice's form. */
+internal data class FooterFit(val twoRows: Boolean, val order: ControlSize)
+
 /**
- * The footer: the phones chip (narrow, sliding in), the order choice, and Run at the end. [twoRows] puts Run on its
- * own full-width line under the other two; the change glides.
+ * The widest footer that fits [available] px, from measured widths ([chip] 0 when there is no chip): one line with
+ * the order choice in full, then with icons only; else Run on its own line under the chip and the order choice, in
+ * full, with icons, or as a menu.
+ */
+internal fun footerFit(available: Int, chip: Int, gap: Int, orderFull: Int, orderIcons: Int, run: Int): FooterFit {
+    val lead = if (chip > 0) chip + gap else 0
+    return when {
+        lead + orderFull + gap + run <= available -> FooterFit(twoRows = false, order = ControlSize.Full)
+        lead + orderIcons + gap + run <= available -> FooterFit(twoRows = false, order = ControlSize.Icons)
+        lead + orderFull <= available -> FooterFit(twoRows = true, order = ControlSize.Full)
+        lead + orderIcons <= available -> FooterFit(twoRows = true, order = ControlSize.Icons)
+        else -> FooterFit(twoRows = true, order = ControlSize.Menu)
+    }
+}
+
+private val FooterGap = 8.dp
+
+private val OrderOptions = listOf(
+    SegmentOption(RunOrder.AllAtOnce, "All at once", Icons.AutoMirrored.Filled.CallSplit),
+    SegmentOption(RunOrder.OneByOne, "One by one", Icons.Filled.FormatListNumbered),
+)
+
+/**
+ * The footer: the phones chip ([narrow] only, sliding in), the order choice, and Run at the end. Its shape comes from
+ * the measured widths of the three ([footerFit]), so they never overlap: the order choice drops its labels first, then
+ * Run moves to its own full-width line. Shape changes glide with [layoutSpring] (at once without [motion]); a window
+ * drag inside one shape lays out at once.
  */
 @Composable
-private fun Footer(state: RunManyUiState, onEvent: (RunManyEvent) -> Unit, narrow: Boolean, twoRows: Boolean, orderSize: ControlSize, motion: Boolean) {
-    val stack = layoutFraction(twoRows, motion)
+private fun Footer(state: RunManyUiState, onEvent: (RunManyEvent) -> Unit, narrow: Boolean, motion: Boolean) {
+    val current = rememberUpdatedState(state)
+    val events = rememberUpdatedState(onEvent)
+    // Measuring copies, composed only to read their widths: no effects, no semantics.
+    val probes = remember {
+        mapOf(
+            "chip" to @Composable { Box(Modifier.clearAndSetSemantics { }) { PhonesChipFace(current.value, onClick = {}) } },
+            "full" to @Composable {
+                Box(Modifier.clearAndSetSemantics { }) {
+                    AdaptiveSegmentedButtons(OrderOptions, current.value.order, {}, ControlSize.Full, wholeLabels = true)
+                }
+            },
+            "icons" to @Composable {
+                Box(Modifier.clearAndSetSemantics { }) {
+                    AdaptiveSegmentedButtons(OrderOptions, current.value.order, {}, ControlSize.Icons, wholeLabels = true)
+                }
+            },
+            "run" to @Composable { Box(Modifier.clearAndSetSemantics { }) { RunButtonFace(current.value, {}, motion = false, tagged = false) } },
+        )
+    }
+    val contents = remember(narrow, motion) { HashMap<FooterFit, @Composable () -> Unit>() }
+    SubcomposeLayout(Modifier.fillMaxWidth().padding(start = 16.dp, end = 10.dp, top = 8.dp, bottom = 10.dp)) { constraints ->
+        fun widthOf(key: String) = subcompose(key, probes.getValue(key)).maxOfOrNull { it.maxIntrinsicWidth(Constraints.Infinity) } ?: 0
+        val gap = FooterGap.roundToPx()
+        val fit = footerFit(
+            available = constraints.maxWidth,
+            chip = if (narrow) widthOf("chip") else 0,
+            gap = gap,
+            orderFull = widthOf("full"),
+            orderIcons = widthOf("icons"),
+            run = widthOf("run"),
+        )
+        val content = contents.getOrPut(fit) {
+            @Composable { FooterContent(fit, current.value, { events.value(it) }, narrow, motion) }
+        }
+        val placeables = subcompose("content", content).map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
+        val height = placeables.maxOfOrNull { it.height } ?: 0
+        layout(constraints.maxWidth, height) { placeables.forEach { it.place(0, 0) } }
+    }
+}
+
+/** The footer at [fit]; the two-line share springs when the fit flips, and every frame lays out between the two. */
+@Composable
+private fun FooterContent(fit: FooterFit, state: RunManyUiState, onEvent: (RunManyEvent) -> Unit, narrow: Boolean, motion: Boolean) {
+    val stack = layoutFraction(fit.twoRows, motion)
     Layout(
         content = {
             // In a box: hidden, AnimatedVisibility emits nothing, and the layout counts on three slots.
@@ -462,36 +526,27 @@ private fun Footer(state: RunManyUiState, onEvent: (RunManyEvent) -> Unit, narro
                     enter = if (motion) expandHorizontally(layoutSpring()) + fadeIn(tween(200)) else EnterTransition.None,
                     exit = if (motion) shrinkHorizontally(layoutSpring()) + fadeOut(tween(150)) else ExitTransition.None,
                 ) {
-                    PhonesChip(state, onEvent, Modifier.padding(end = 8.dp))
+                    PhonesChip(state, onEvent, motion, Modifier.padding(end = FooterGap))
                 }
             }
-            AdaptiveSegmentedButtons(
-                listOf(
-                    SegmentOption(RunOrder.AllAtOnce, "All at once", Icons.AutoMirrored.Filled.CallSplit),
-                    SegmentOption(RunOrder.OneByOne, "One by one", Icons.Filled.FormatListNumbered),
-                ),
-                selected = state.order,
-                onSelect = { onEvent(RunManyEvent.SetOrder(it)) },
-                size = orderSize,
-                wholeLabels = true,
-            )
+            AdaptiveSegmentedButtons(OrderOptions, state.order, { onEvent(RunManyEvent.SetOrder(it)) }, fit.order, wholeLabels = true)
             RunButton(state, onEvent, motion)
         },
-        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 10.dp, top = 8.dp, bottom = 10.dp),
+        modifier = Modifier.fillMaxWidth(),
     ) { measurables, constraints ->
         val s = stack.value.coerceIn(0f, 1f)
         val width = constraints.maxWidth
-        val gap = 8.dp.roundToPx()
+        val gap = FooterGap.roundToPx()
         fun lerp(a: Int, b: Int) = (a + (b - a) * s).roundToInt()
         val loose = Constraints(maxWidth = width)
         val chip = measurables[0].measure(loose)
         val order = measurables[1].measure(Constraints(maxWidth = (width - chip.width).coerceAtLeast(0)))
         val runNatural = measurables[2].maxIntrinsicWidth(constraints.maxHeight).coerceAtMost(width)
-        val runWidth = lerp(runNatural, width)
+        val runWidth = lerp(runNatural, width).coerceAtLeast(0)
         val run = measurables[2].measure(Constraints.fixedWidth(runWidth))
         val line = max(chip.height, order.height)
         val single = max(line, run.height)
-        val height = lerp(single, line + gap + run.height)
+        val height = lerp(single, line + gap + run.height).coerceAtLeast(0)
         layout(width, height) {
             val lineTop = lerp((single - line) / 2, 0)
             chip.place(0, lineTop + (line - chip.height) / 2)
@@ -504,10 +559,6 @@ private fun Footer(state: RunManyUiState, onEvent: (RunManyEvent) -> Unit, narro
 /** Run (Install on N, Push to N), red with a color tween for a risky command; Stop while running, cross-faded. */
 @Composable
 private fun RunButton(state: RunManyUiState, onEvent: (RunManyEvent) -> Unit, motion: Boolean) {
-    val colors = MaterialTheme.colorScheme
-    val spec = if (motion) tween<Color>(250) else snap()
-    val container by animateColorAsState(if (state.risky) colors.error else colors.primary, spec, label = "runColor")
-    val content by animateColorAsState(if (state.risky) colors.onError else colors.onPrimary, spec, label = "runContent")
     AnimatedContent(
         state.running,
         transitionSpec = {
@@ -516,27 +567,35 @@ private fun RunButton(state: RunManyUiState, onEvent: (RunManyEvent) -> Unit, mo
         },
         contentAlignment = Alignment.Center,
         label = "runStop",
-    ) { running ->
-        if (running) {
-            Button(
-                onClick = { onEvent(RunManyEvent.Stop) },
-                colors = ButtonDefaults.buttonColors(containerColor = colors.secondaryContainer, contentColor = colors.onSecondaryContainer),
-            ) {
-                Icon(Icons.Filled.Stop, contentDescription = null, Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Stop", maxLines = 1)
-            }
-        } else {
-            Button(
-                onClick = { onEvent(RunManyEvent.Run) },
-                modifier = Modifier.testTag(RunButtonTag),
-                enabled = state.canRun,
-                colors = ButtonDefaults.buttonColors(containerColor = container, contentColor = content),
-            ) {
-                Icon(Icons.Filled.PlayArrow, contentDescription = null, Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(state.runLabel, maxLines = 1)
-            }
+    ) { running -> RunButtonFace(state, onEvent, motion, tagged = true, running = running) }
+}
+
+/** The Run button, or Stop when [running]; [tagged] marks Run for tests (the footer's measuring copy is not). */
+@Composable
+private fun RunButtonFace(state: RunManyUiState, onEvent: (RunManyEvent) -> Unit, motion: Boolean, tagged: Boolean, running: Boolean = state.running) {
+    val colors = MaterialTheme.colorScheme
+    val spec = if (motion) tween<Color>(250) else snap()
+    val container by animateColorAsState(if (state.risky) colors.error else colors.primary, spec, label = "runColor")
+    val content by animateColorAsState(if (state.risky) colors.onError else colors.onPrimary, spec, label = "runContent")
+    if (running) {
+        Button(
+            onClick = { onEvent(RunManyEvent.Stop) },
+            colors = ButtonDefaults.buttonColors(containerColor = colors.secondaryContainer, contentColor = colors.onSecondaryContainer),
+        ) {
+            Icon(Icons.Filled.Stop, contentDescription = null, Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Stop", maxLines = 1)
+        }
+    } else {
+        Button(
+            onClick = { onEvent(RunManyEvent.Run) },
+            modifier = if (tagged) Modifier.testTag(RunButtonTag) else Modifier,
+            enabled = state.canRun,
+            colors = ButtonDefaults.buttonColors(containerColor = container, contentColor = content),
+        ) {
+            Icon(Icons.Filled.PlayArrow, contentDescription = null, Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(state.runLabel, maxLines = 1, softWrap = false)
         }
     }
 }

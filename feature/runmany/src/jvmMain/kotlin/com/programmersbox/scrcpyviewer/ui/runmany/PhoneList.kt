@@ -1,6 +1,22 @@
 package com.programmersbox.scrcpyviewer.ui.runmany
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.MutableState
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
+import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -41,7 +57,6 @@ import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
@@ -156,22 +171,12 @@ internal fun PhoneList(state: RunManyUiState, onEvent: (RunManyEvent) -> Unit, m
                 BumpText(label, motion)
             }
         }
-        if (state.phones.size > FIND_PAST) {
+        if (state.phones.size > FIND_PAST || state.showsLinkChips) {
             Column(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 6.dp)) {
-                SearchField(state.find, { onEvent(RunManyEvent.Find(it)) }, "Find a phone or serial", Modifier.fillMaxWidth().height(34.dp))
-                FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Connection.entries.forEach { c ->
-                        val count = state.phones.count { it.connection == c }
-                        if (count > 0 || c in state.linkFilter) {
-                            FilterChip(
-                                selected = c in state.linkFilter,
-                                onClick = { onEvent(RunManyEvent.ToggleLink(c)) },
-                                label = { Text("${c.label()} $count", fontSize = 12.sp) },
-                                motion = motion,
-                            )
-                        }
-                    }
+                if (state.phones.size > FIND_PAST) {
+                    SearchField(state.find, { onEvent(RunManyEvent.Find(it)) }, "Find a phone or serial", Modifier.fillMaxWidth().height(34.dp))
                 }
+                LinkChips(state, onEvent, motion, Modifier.padding(top = 8.dp))
             }
         }
         val shown = remember(state.shown) { state.shown.mapTo(HashSet()) { it.key } }
@@ -337,69 +342,152 @@ internal fun BumpText(
     ) { Text(it, color = color, fontSize = fontSize, fontWeight = fontWeight, maxLines = 1) }
 }
 
-/**
- * The narrow footer's phones chip: the picked phones' icons stacked, "All phones" / "N phones", and a menu with a find
- * box (past [FIND_PAST] phones), All connected, and every phone with a tick. The menu opens above or below, where it
- * fits, scaling and fading from the chip.
- */
-@OptIn(ExperimentalFoundationApi::class)
+/** True when the connection chips show: past [FIND_PAST] phones, or while one is on (so it can be turned off). */
+internal val RunManyUiState.showsLinkChips: Boolean get() = phones.size > FIND_PAST || linkFilter.isNotEmpty()
+
+/** The connection filter chips with counts; the phone list column and the narrow menu share them. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun PhonesChip(state: RunManyUiState, onEvent: (RunManyEvent) -> Unit, modifier: Modifier = Modifier) {
-    val colors = MaterialTheme.colorScheme
-    var open by remember { mutableStateOf(false) }
-    val ready = state.readyPhones
-    val picked = ready.filter { it.key in state.picks }
-    val label = when {
-        picked.isNotEmpty() && picked.size == ready.size -> "All phones"
-        picked.size == 1 -> "1 phone"
-        picked.isNotEmpty() -> "${picked.size} phones"
-        else -> "No phones"
-    }
-    Box(modifier) {
-        Surface(onClick = { open = true }, shape = RoundedCornerShape(10.dp), color = colors.surfaceContainerHigh) {
-            Row(Modifier.height(32.dp).padding(start = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                // Up to three picked phones' icons, each overlapping the one before by 6 dp.
-                val stack = picked.take(3).ifEmpty { ready.take(1) }
-                if (stack.isNotEmpty()) {
-                    Box(Modifier.width(20.dp + 14.dp * stack.lastIndex).height(20.dp)) {
-                        stack.forEachIndexed { i, phone ->
-                            Box(
-                                Modifier.offset(x = 14.dp * i).size(20.dp)
-                                    .border(2.dp, colors.surfaceContainerHigh, RoundedCornerShape(7.dp))
-                                    .background(colors.surfaceContainerLowest, RoundedCornerShape(7.dp)),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(phone.icon(), contentDescription = null, Modifier.size(13.dp), tint = colors.secondary)
-                            }
-                        }
-                    }
-                    Spacer(Modifier.width(6.dp))
-                }
-                Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                Icon(Icons.Filled.ArrowDropDown, contentDescription = "Pick phones", Modifier.size(20.dp))
+internal fun LinkChips(state: RunManyUiState, onEvent: (RunManyEvent) -> Unit, motion: Boolean, modifier: Modifier = Modifier) {
+    FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Connection.entries.forEach { c ->
+            val count = state.phones.count { it.connection == c }
+            if (count > 0 || c in state.linkFilter) {
+                FilterChip(
+                    selected = c in state.linkFilter,
+                    onClick = { onEvent(RunManyEvent.ToggleLink(c)) },
+                    label = { Text("${c.label()} $count", fontSize = 12.sp) },
+                    motion = motion,
+                )
             }
         }
-        DropdownMenu(open, onDismissRequest = { open = false }, shape = RoundedCornerShape(16.dp)) {
-            if (state.phones.size > FIND_PAST) {
-                SearchField(state.find, { onEvent(RunManyEvent.Find(it)) }, "Find a phone", Modifier.padding(horizontal = 8.dp, vertical = 4.dp).width(240.dp).height(34.dp))
+    }
+}
+
+/** The phones chip's label: "All phones", "N phones" or "No phones". */
+private fun RunManyUiState.chipLabel(): String {
+    val ready = readyPhones
+    val picked = ready.count { it.key in picks }
+    return when {
+        picked > 0 && picked == ready.size -> "All phones"
+        picked == 1 -> "1 phone"
+        picked > 0 -> "$picked phones"
+        else -> "No phones"
+    }
+}
+
+/**
+ * The phones chip's face: up to three picked phones' icons, overlapping, the label and a caret. Free of effects and
+ * state, so the footer can also compose it to measure it.
+ */
+@Composable
+internal fun PhonesChipFace(state: RunManyUiState, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val ready = state.readyPhones
+    val picked = ready.filter { it.key in state.picks }
+    Surface(onClick = onClick, modifier = modifier, shape = RoundedCornerShape(10.dp), color = colors.surfaceContainerHigh) {
+        Row(Modifier.height(32.dp).padding(start = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            val stack = picked.take(3).ifEmpty { ready.take(1) }
+            if (stack.isNotEmpty()) {
+                Box(Modifier.width(20.dp + 14.dp * stack.lastIndex).height(20.dp)) {
+                    stack.forEachIndexed { i, phone ->
+                        Box(
+                            Modifier.offset(x = 14.dp * i).size(20.dp)
+                                .border(2.dp, colors.surfaceContainerHigh, RoundedCornerShape(7.dp))
+                                .background(colors.surfaceContainerLowest, RoundedCornerShape(7.dp)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(phone.icon(), contentDescription = null, Modifier.size(13.dp), tint = colors.secondary)
+                        }
+                    }
+                }
+                Spacer(Modifier.width(6.dp))
             }
-            val filtered = state.find.isNotBlank()
-            val shownReady = state.shown.filter { state.canPick(it) }
+            Text(state.chipLabel(), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+            Icon(Icons.Filled.ArrowDropDown, contentDescription = "Pick phones", Modifier.size(20.dp))
+        }
+    }
+}
+
+/** Places the menu at the chip's start, below it when it fits there, else above; [above] tells which. */
+private class ChipMenuPosition(private val gap: Int, private val above: MutableState<Boolean>) : PopupPositionProvider {
+    override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
+        val x = anchorBounds.left.coerceAtMost(windowSize.width - popupContentSize.width).coerceAtLeast(0)
+        val below = anchorBounds.bottom + gap
+        val fitsBelow = below + popupContentSize.height <= windowSize.height
+        val roomAbove = anchorBounds.top - gap
+        val up = !fitsBelow && roomAbove >= windowSize.height - below
+        if (above.value != up) above.value = up
+        val y = if (up) (anchorBounds.top - gap - popupContentSize.height).coerceAtLeast(0) else below
+        return IntOffset(x, y)
+    }
+}
+
+/**
+ * The narrow footer's phones chip and its menu: a find box (past [FIND_PAST] phones), the connection chips (the same
+ * filter the wide list column applies, so it can be seen and cleared here too), All connected (All shown while
+ * filtered) and every phone with a tick. The menu opens below the chip or above it, where it fits, scaling and fading
+ * from the chip; under reduce motion it only fades.
+ */
+@Composable
+internal fun PhonesChip(state: RunManyUiState, onEvent: (RunManyEvent) -> Unit, motion: Boolean, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val open = remember { MutableTransitionState(false) }
+    val above = remember { mutableStateOf(false) }
+    val gap = with(LocalDensity.current) { 6.dp.roundToPx() }
+    Box(modifier) {
+        PhonesChipFace(state, onClick = { open.targetState = !open.targetState })
+        if (open.currentState || open.targetState) {
+            Popup(
+                popupPositionProvider = remember(gap) { ChipMenuPosition(gap, above) },
+                onDismissRequest = { open.targetState = false },
+                properties = PopupProperties(focusable = true),
+            ) {
+                val origin = TransformOrigin(0f, if (above.value) 1f else 0f)
+                AnimatedVisibility(
+                    visibleState = open,
+                    enter = if (motion) scaleIn(tween(220, easing = EmphasizedDecelerate), initialScale = 0.92f, transformOrigin = origin) + fadeIn(tween(180)) else fadeIn(tween(120)),
+                    exit = if (motion) scaleOut(tween(150), targetScale = 0.92f, transformOrigin = origin) + fadeOut(tween(150)) else fadeOut(tween(100)),
+                ) {
+                    Surface(
+                        Modifier.width(280.dp).heightIn(max = 400.dp),
+                        shape = RoundedCornerShape(16.dp), color = colors.surfaceContainerLowest, shadowElevation = 8.dp, tonalElevation = 2.dp,
+                    ) {
+                        ChipMenu(state, onEvent, motion)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChipMenu(state: RunManyUiState, onEvent: (RunManyEvent) -> Unit, motion: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.padding(vertical = 6.dp).verticalScroll(rememberScrollState())) {
+        if (state.phones.size > FIND_PAST) {
+            SearchField(state.find, { onEvent(RunManyEvent.Find(it)) }, "Find a phone", Modifier.padding(horizontal = 10.dp, vertical = 4.dp).fillMaxWidth().height(34.dp))
+        }
+        if (state.showsLinkChips) LinkChips(state, onEvent, motion, Modifier.padding(horizontal = 10.dp, vertical = 2.dp))
+        val filtered = state.find.isNotBlank() || state.linkFilter.isNotEmpty()
+        val shownReady = state.shown.filter { state.canPick(it) }
+        MenuRow(
+            checked = shownReady.isNotEmpty() && state.picks.containsAll(shownReady.map { it.key }),
+            title = if (filtered) "All shown" else "All connected",
+            subtitle = if (filtered) "${shownReady.size} of ${state.readyPhones.size} ready" else "${state.readyPhones.size} ready",
+            enabled = shownReady.isNotEmpty(),
+        ) { onEvent(RunManyEvent.ToggleAllShown) }
+        HorizontalDivider(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), color = colors.outlineVariant)
+        state.shown.forEach { phone ->
             MenuRow(
-                checked = shownReady.isNotEmpty() && state.picks.containsAll(shownReady.map { it.key }),
-                title = if (filtered) "All shown" else "All connected",
-                subtitle = "${ready.size} ready",
-                enabled = shownReady.isNotEmpty(),
-            ) { onEvent(RunManyEvent.ToggleAllShown) }
-            HorizontalDivider(Modifier.padding(horizontal = 6.dp, vertical = 4.dp), color = colors.outlineVariant)
-            state.shown.forEach { phone ->
-                MenuRow(
-                    checked = phone.key in state.picks,
-                    title = deviceTitle(phone.primary),
-                    subtitle = state.subtitle(phone),
-                    enabled = state.canPick(phone),
-                ) { onEvent(RunManyEvent.TogglePhone(phone.key)) }
-            }
+                checked = phone.key in state.picks,
+                title = deviceTitle(phone.primary),
+                subtitle = state.subtitle(phone),
+                enabled = state.canPick(phone),
+            ) { onEvent(RunManyEvent.TogglePhone(phone.key)) }
+        }
+        if (state.phones.isNotEmpty() && state.shown.isEmpty()) {
+            Text("No phone matches.", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), fontSize = 13.sp, color = colors.onSurfaceVariant)
         }
     }
 }
@@ -408,7 +496,7 @@ internal fun PhonesChip(state: RunManyUiState, onEvent: (RunManyEvent) -> Unit, 
 private fun MenuRow(checked: Boolean, title: String, subtitle: String, enabled: Boolean, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Row(
-        Modifier.width(260.dp).padding(horizontal = 6.dp).clip(RoundedCornerShape(10.dp))
+        Modifier.fillMaxWidth().padding(horizontal = 6.dp).clip(RoundedCornerShape(10.dp))
             .clickable(enabled = enabled, onClick = onClick).alpha(if (enabled) 1f else 0.45f)
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
