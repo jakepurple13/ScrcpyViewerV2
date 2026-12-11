@@ -79,6 +79,7 @@ import com.programmersbox.scrcpyviewer.ui.devices.DeviceSelection
 import com.programmersbox.scrcpyviewer.ui.devices.SelectedDevice
 import com.programmersbox.scrcpyviewer.ui.devices.info.DeviceInfoReaderFactory
 import com.programmersbox.scrcpyviewer.ui.actions.ActionsNavigation
+import com.programmersbox.scrcpyviewer.ui.navigation.RunManyNavigation
 import com.programmersbox.scrcpyviewer.ui.mirror.MirrorController
 import com.programmersbox.scrcpyviewer.ui.mirror.arrange.MirrorWindows
 import com.programmersbox.scrcpyviewer.ui.mirror.network.CaptureRegistry
@@ -342,6 +343,10 @@ class MirrorModule {
     /** Mirror windows ask the main window to open the Actions screen through this. */
     @Singleton
     fun actionsNavigation(): ActionsNavigation = ActionsNavigation()
+
+    /** Devices and other screens ask the main window to open Run on many through this. */
+    @Singleton
+    fun runManyNavigation(): RunManyNavigation = RunManyNavigation()
 
     /** The tray menu asks for the main window (and a rail destination) through this. */
     @Singleton

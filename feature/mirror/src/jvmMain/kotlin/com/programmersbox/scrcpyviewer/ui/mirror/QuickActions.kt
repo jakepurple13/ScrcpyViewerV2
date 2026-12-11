@@ -16,6 +16,8 @@ import com.programmersbox.scrcpyviewer.actions.ActionTemplate
 import com.programmersbox.scrcpyviewer.actions.CommandTemplate
 import com.programmersbox.scrcpyviewer.actions.CustomAction
 import com.programmersbox.scrcpyviewer.actions.OutputTarget
+import com.programmersbox.scrcpyviewer.actions.PendingRun
+import com.programmersbox.scrcpyviewer.actions.prepareRun
 import com.programmersbox.scrcpyviewer.actions.RunOnceAction
 import com.programmersbox.scrcpyviewer.actions.ToggleAction
 import com.programmersbox.scrcpyviewer.adb.AdbClient
@@ -73,12 +75,6 @@ import org.koin.core.Koin
 
 /** The tab's name on its segment: "Data" for [SheetTab.Database] (it fits), the enum name for the rest. */
 fun SheetTab.label(): String = if (this == SheetTab.Database) "Data" else name
-
-/**
- * A run-once action waiting for the user: the variable prompt while [needsValues], then the confirm dialog while
- * [needsConfirm]. [values] prefill the prompt and, once entered, are what runs.
- */
-data class PendingRun(val action: RunOnceAction, val needsValues: Boolean, val needsConfirm: Boolean, val values: Map<String, String>)
 
 /** What the sheet shows. */
 data class QuickActionsUiState(
@@ -655,11 +651,8 @@ class QuickActions internal constructor(
         }
         if (!toConsole && id in customPending) return
         ran("custom")
-        val names = CommandTemplate.variables(action.command)
-        val values = names.associateWith { name ->
-            memory.value(serial, id, name) ?: action.variables[name]?.default.orEmpty()
-        }
-        val pendingRun = PendingRun(action, needsValues = names.isNotEmpty(), needsConfirm = action.confirm, values = values)
+        // The mirror confirms only actions marked to (not every AI-made one, as Run on many does).
+        val pendingRun = prepareRun(action) { name -> memory.value(serial, id, name) }.copy(needsConfirm = action.confirm)
         promptToConsole = toConsole
         if (pendingRun.needsValues) {
             // Each prompt asks the device again: apps change, and an earlier load may have failed.
