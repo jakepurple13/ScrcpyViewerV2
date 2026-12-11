@@ -160,6 +160,26 @@ class RunManyEngineTest {
     }
 
     @Test
+    fun retryNeverGivesTwoRunRowsOneKey() = runTest {
+        // The Wi-Fi entry had no info when the run started, so the phone ran as two rows.
+        devices.value = listOf(device("HW1"), device("1.2.3.4:5555", tcp = true))
+        val engine = RunManyEngine(devices, hidden, jobs, backgroundScope, clock = { testScheduler.currentTime })
+        engine.open()
+        engine.start(RunTask.Shell("id"), "id", RunOrder.AllAtOnce)
+        runCurrent()
+        jobs.send("HW1", JobEvent.Exit(0))
+        jobs.send("1.2.3.4:5555", JobEvent.Failure("boom"))
+        settle()
+        devices.value = listOf(device("HW1"), device("1.2.3.4:5555", tcp = true, serialNo = "HW1"))
+        runCurrent()
+        engine.retryFailed()
+        runCurrent()
+        assertEquals(listOf("HW1", "1.2.3.4:5555"), jobs.startedSerials)
+        val keys = engine.run.value!!.phones.map { it.key }
+        assertEquals(keys.distinct(), keys)
+    }
+
+    @Test
     fun aLineThatNeverEndsIsCutIntoBoundedLines() = runTest {
         val engine = engine("a")
         engine.open()

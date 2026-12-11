@@ -242,6 +242,8 @@ class RunManyEngine(
         val link = _phones.value.firstOrNull { it.key == phone.key && it.ready }
             ?: _phones.value.firstOrNull { it.ready && it.has(phone.serial) } // its key changed when its info loaded
             ?: return false
+        // Another row of this run already holds that key (the phone ran as two rows): never make a duplicate.
+        if (link.key != phone.key && current?.phones?.any { it !== phone && it.key == link.key } == true) return false
         phone.key = link.key
         phone.serial = link.primary.serial
         phone.name = deviceTitle(link.primary)
