@@ -15,6 +15,10 @@ sealed interface TopLevelRoute : NavKey {
     @Serializable
     data object Actions : TopLevelRoute
 
+    /** One command, install, push or quick action on several phones at once. */
+    @Serializable
+    data object RunMany : TopLevelRoute
+
     /** Every phone an agent controls, in a window or in the background; on the rail only while agent access is on. */
     @Serializable
     data object Agents : TopLevelRoute
@@ -30,6 +34,6 @@ sealed interface TopLevelRoute : NavKey {
 
     companion object {
         /** Rail order. */
-        val all: List<TopLevelRoute> get() = listOf(Devices, Presets, Actions, Agents, Reports, Traces, Settings)
+        val all: List<TopLevelRoute> get() = listOf(Devices, Presets, Actions, RunMany, Agents, Reports, Traces, Settings)
     }
 }

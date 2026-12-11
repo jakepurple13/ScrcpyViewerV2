@@ -178,12 +178,25 @@ import com.programmersbox.scrcpyviewer.ui.traces.record.mainWindowFailures
 import com.programmersbox.scrcpyviewer.ui.traces.record.showRecordFailures
 import java.nio.file.Path
 import com.programmersbox.scrcpyviewer.ui.common.rememberPickerGuard
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.material.icons.filled.LibraryAdd
+import com.programmersbox.scrcpyviewer.adb.DeviceState
+import com.programmersbox.scrcpyviewer.ui.bugreport.OtherFilesDrop
+import com.programmersbox.scrcpyviewer.ui.bugreport.ReportZipDropTarget
+import com.programmersbox.scrcpyviewer.ui.devices.DevicesEvent
+import com.programmersbox.scrcpyviewer.ui.devices.linkDevices
+import com.programmersbox.scrcpyviewer.ui.navigation.RunManyNavigation
+import com.programmersbox.scrcpyviewer.ui.runmany.RunManyRoute
+import com.programmersbox.scrcpyviewer.ui.runmany.RunManyViewModel
 
 private val TopLevelRoute.label: String
     get() = when (this) {
         TopLevelRoute.Devices -> "Devices"
         TopLevelRoute.Presets -> "Presets"
         TopLevelRoute.Actions -> "Actions"
+        TopLevelRoute.RunMany -> "Run on many"
         TopLevelRoute.Agents -> "Agents"
         TopLevelRoute.Reports -> "Reports"
         TopLevelRoute.Traces -> "Traces"
@@ -195,6 +208,7 @@ private val TopLevelRoute.icon: ImageVector
         TopLevelRoute.Devices -> Icons.Filled.PhoneAndroid
         TopLevelRoute.Presets -> Icons.Filled.Tune
         TopLevelRoute.Actions -> Icons.Filled.Bolt
+        TopLevelRoute.RunMany -> Icons.Filled.LibraryAdd
         TopLevelRoute.Agents -> Icons.Filled.AutoAwesome
         TopLevelRoute.Reports -> Icons.Filled.BugReport
         TopLevelRoute.Traces -> Icons.Outlined.Timeline
@@ -252,6 +266,38 @@ private fun SettingsBadge(
 private const val BADGE_PULSE_MILLIS = 700
 
 /**
+ * The Run on many badge: how many phones the Devices list has ticked while it selects. It pops in, bumps when the count
+ * changes (not under reduce motion), and scales out at 0.
+ */
+@Composable
+private fun RunManyBadge(count: Int) {
+    // The count it had, kept for its exit.
+    val last = remember { intArrayOf(count) }
+    if (count > 0) last[0] = count
+    val bump = remember { Animatable(1f) }
+    val reduceMotion = LocalReduceMotion.current
+    val seen = remember { intArrayOf(count) }
+    LaunchedEffect(count) {
+        val grew = seen[0] > 0 && count > 0 && seen[0] != count
+        seen[0] = count
+        if (!grew || reduceMotion) return@LaunchedEffect
+        bump.snapTo(1.3f)
+        bump.animateTo(1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium))
+    }
+    SettingsBadge(count > 0, pulse = false) { modifier ->
+        Badge(
+            modifier.graphicsLayer {
+                scaleX = bump.value
+                scaleY = bump.value
+            }.semantics { contentDescription = runManyBadgeDescription(last[0]) },
+        ) { Text("${last[0]}") }
+    }
+}
+
+/** The Run on many badge's description, for [count] ticked phones. */
+internal fun runManyBadgeDescription(count: Int): String = if (count == 1) "1 phone selected" else "$count phones selected"
+
+/**
  * [reportsRunning]: a bug report is being taken, so the Reports item shows a ring at [reportsProgress] (spinning when
  * null). [onReportsBounds] gets the Reports icon's window bounds, for the take-report dialog to shrink into.
  */
@@ -266,6 +312,10 @@ internal fun Rail(
     onReportsBounds: (Rect) -> Unit = {},
     agentsShown: Boolean = false,
     agentsWaiting: Int = 0,
+    /** Phones ticked in the Devices list's select mode: the Run on many item's badge. */
+    runManySelecting: Int = 0,
+    /** A rail item's click; by default it shows that destination. */
+    onSelect: (TopLevelRoute) -> Unit = navigator::select,
 ) {
     val showLabels = railShowsLabels(windowWidth)
     val reduceMotion = LocalReduceMotion.current
@@ -322,7 +372,7 @@ internal fun Rail(
                 }
                 NavigationRailItem(
                     selected = route == selected,
-                    onClick = { navigator.select(route) },
+                    onClick = { onSelect(route) },
                     // The item clears its icon's semantics, so the ring's progress is told on the item itself.
                     modifier = if (route == TopLevelRoute.Reports && reportsRunning) {
                         Modifier.semantics {
@@ -346,6 +396,10 @@ internal fun Rail(
                             }
                         } else if (route == TopLevelRoute.Agents) {
                             BadgedBox(badge = { AgentsBadge(agentsWaiting) }) {
+                                Icon(route.icon, contentDescription = route.label, modifier = icon)
+                            }
+                        } else if (route == TopLevelRoute.RunMany) {
+                            BadgedBox(badge = { RunManyBadge(runManySelecting) }) {
                                 Icon(route.icon, contentDescription = route.label, modifier = icon)
                             }
                         } else {
@@ -405,6 +459,12 @@ fun App(
     settingsViewModel: SettingsViewModel = koinViewModel(),
     updateViewModel: UpdateViewModel = koinViewModel(),
     actionsViewModel: ActionsViewModel = koinViewModel(),
+    // Made here, not by its screen: it must listen before Devices sends a request, and requests aren't replayed.
+    runManyViewModel: RunManyViewModel = koinViewModel(),
+    runManyNavigation: RunManyNavigation = koinInject(),
+    /** Builds the window's drop target (tests read their own drag data). */
+    dropTarget: (onZips: (List<Path>) -> Unit, onTraces: (List<Path>) -> Unit, others: OtherFilesDrop) -> ReportZipDropTarget =
+        ::mainWindowDropTarget,
     mirrorController: MirrorController = koinInject(),
     appSettings: AppSettings = koinInject(),
     actionsNavigation: ActionsNavigation = koinInject(),
@@ -470,6 +530,11 @@ fun App(
             if (request.new || request.actionId != null) actionsPanes.push()
         }
     }
+    // Devices (its selection bar, a dropped file) opened Run on many: show it. The view model applies the request itself.
+    LaunchedEffect(runManyNavigation, navigator) {
+        runManyNavigation.requests.collect { navigator.select(TopLevelRoute.RunMany) }
+    }
+    val runManySelecting by runManyNavigation.selectingCount.collectAsStateWithLifecycle()
     // The tray menu's Settings… (or a device it can't mirror): show that destination. Main.kt raises the window.
     LaunchedEffect(mainWindowRequests, navigator) {
         mainWindowRequests.requests.collect { request ->
@@ -585,8 +650,26 @@ fun App(
     // A report .zip dropped anywhere on the window opens it; a trace file opens in Traces.
     // The drop target lives across recompositions; it calls the latest openTraces, not the first.
     val latestOpenTraces by rememberUpdatedState(openTraces)
-    val reportDrop = remember(bugReportWindows) {
-        mainWindowDropTarget({ zips -> zips.forEach { bugReportWindows.open(it) } }, { latestOpenTraces(it) })
+    // Any other file dropped on Devices or Run on many: Run on many in Install (an APK or split folder) or Push.
+    val runManyDrop = remember(navigator, devicesViewModel, runManyNavigation) {
+        RunManyDrop(
+            active = { navigator.current == TopLevelRoute.Devices || navigator.current == TopLevelRoute.RunMany },
+            selected = { devicesViewModel.state.value.selection?.size ?: 0 },
+            phones = { linkDevices(devicesViewModel.state.value.devices) },
+            onDrop = { zone, mode, file ->
+                when (zone) {
+                    DropZone.Selected -> devicesViewModel.on(DevicesEvent.RunOn(mode, file))
+                    DropZone.All -> {
+                        devicesViewModel.on(DevicesEvent.EndSelect)
+                        val ready = linkDevices(devicesViewModel.state.value.devices).filter { it.primary.state == DeviceState.Device }
+                        runManyNavigation.open(ready.map { it.primary.serial }, mode, file)
+                    }
+                }
+            },
+        )
+    }
+    val reportDrop = remember(bugReportWindows, runManyDrop) {
+        dropTarget({ zips -> zips.forEach { bugReportWindows.open(it) } }, { latestOpenTraces(it) }, runManyDrop)
     }
     // A file that isn't a report, or a job that ended: said in this window whichever screen is up.
     LaunchedEffect(bugReportWindows) { bugReportWindows.errors.collect { snackbar.showSnackbar(it) } }
@@ -643,6 +726,15 @@ fun App(
                         onReportsBounds = { reportDialog.railBounds = it },
                         agentsShown = agentsOn,
                         agentsWaiting = agentBoard.asking.size,
+                        runManySelecting = runManySelecting,
+                        // With phones ticked in Devices, Run on many opens on them.
+                        onSelect = { route ->
+                            if (route == TopLevelRoute.RunMany && runManySelecting > 0) {
+                                devicesViewModel.on(DevicesEvent.RunOn())
+                            } else {
+                                navigator.select(route)
+                            }
+                        },
                     )
                     Box(Modifier.fillMaxSize()) {
                         TopLevelNavDisplay(navigator) { route ->
@@ -677,6 +769,8 @@ fun App(
                                     onIntroSeen = settingsViewModel::finishActionsIntro,
                                     panes = actionsPanes
                                 )
+
+                                TopLevelRoute.RunMany -> RunManyRoute(runManyViewModel)
 
                                 TopLevelRoute.Agents -> {
                                     val sessions by mirrorController.open.collectAsStateWithLifecycle()
@@ -732,6 +826,7 @@ fun App(
                     }
                 }
                 ReportDropOverlay(reportDrop)
+                RunManyDropOverlay(runManyDrop)
                 TakeReportDialogHost(reportDialog, reportJobs, onCancel = cancelReport)
                 RecordTraceDialogHost(
                     recordDialog, traceRecordJobs, onDone = landTrace, onShowing = tracesState::showingRecording,

@@ -9,6 +9,7 @@ import com.programmersbox.scrcpyviewer.adb.SwitchResult
 import com.programmersbox.scrcpyviewer.adb.WirelessAdb
 import com.programmersbox.scrcpyviewer.ui.mirror.MirrorRequests
 import com.programmersbox.scrcpyviewer.ui.mirror.OpenMirrors
+import com.programmersbox.scrcpyviewer.ui.navigation.RunManyNavigation
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -63,7 +64,7 @@ class DevicesViewModelTest {
     private fun vm(options: DeviceOptionsStore = this.options, wireless: WirelessAdb = this.wireless) =
         DevicesViewModel(
             DeviceSelection(devices, connected, scope), options, presets, MirrorRequests(mirrorRequests), wireless,
-            OpenMirrors { openMirrors }, settings, telemetry, scope,
+            OpenMirrors { openMirrors }, settings, telemetry, RunManyNavigation(), scope,
         )
 
     private val pixel = device("R1", info = DeviceInfo("Pixel 8 Pro", "15", 35, "R1"))

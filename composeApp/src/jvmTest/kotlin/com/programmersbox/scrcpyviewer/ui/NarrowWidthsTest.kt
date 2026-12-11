@@ -469,6 +469,72 @@ class NarrowWidthsTest {
         }
     }
 
+    // Run on many.
+
+    private val runManyPhones = com.programmersbox.scrcpyviewer.ui.devices.linkDevices(
+        listOf(
+            Device("R5CX12", DeviceState.Device, "device", "Pixel_8_Pro", null, 1, false, DeviceInfo("Pixel 8 Pro", "15", 35, "R5CX12")),
+            Device("R5CX34", DeviceState.Device, "device", "Galaxy_A15", null, 2, false, DeviceInfo("Galaxy A15 5G", "14", 34, "R5CX34")),
+            Device("192.168.1.7:5555", DeviceState.Device, "device", "moto_g_play", null, 3, true, DeviceInfo("moto g play", "13", 33, "ZY22")),
+        ),
+    )
+
+    @Test
+    fun `Run on many - Run at every window width`() {
+        for (window in windows) onEdt {
+            val content = window - RAIL
+            val state = com.programmersbox.scrcpyviewer.ui.runmany.RunManyUiState(
+                phones = runManyPhones, picks = runManyPhones.mapTo(HashSet()) { it.key }, shellText = "getprop ro.build.version.release",
+            )
+            val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true) {
+                        Surface {
+                            Box(Modifier.width(content.dp).fillMaxHeight()) {
+                                com.programmersbox.scrcpyviewer.ui.runmany.RunManyScreen(state, onEvent = {})
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                check(d, "Run on 3", content, "Run on many at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
+    @Test
+    fun `Devices select mode - Run on phones at every window width`() {
+        val ticked = devices.copy(selection = linkDevices(listOf(pixel, tablet)).mapTo(LinkedHashSet()) { it.key })
+        for (window in windows) onEdt {
+            val content = window - RAIL
+            val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true) {
+                        Surface {
+                            Box(Modifier.width(content.dp).fillMaxHeight()) {
+                                DevicesContent(
+                                    ticked, onSelect = {}, onOpen = {}, onQuery = {}, onGroup = {}, onToggle = { _, _ -> }, onValue = { _, _ -> },
+                                    onSave = {}, onSaveAsNew = {}, onMirror = {}, panes = rememberListDetailPanes(), motion = false,
+                                )
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                check(d, "Run on 2 phones", content, "Devices select mode at $window")
+                assertTrue(d.text("2 selected").any { it.displayed(content) }, "Devices select mode at $window: the count shows")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
     // Agents.
 
     private val agentsBoard = com.programmersbox.scrcpyviewer.agent.BoardState(

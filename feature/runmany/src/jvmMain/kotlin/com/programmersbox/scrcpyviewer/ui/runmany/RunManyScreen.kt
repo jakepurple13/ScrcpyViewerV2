@@ -91,8 +91,14 @@ internal val RunMode.icon: ImageVector
  * text on the clipboard, messages as snackbars, the file pickers and the link to the Actions screen.
  */
 @Composable
-fun RunManyRoute(modifier: Modifier = Modifier) {
-    val vm = koinViewModel<RunManyViewModel>()
+fun RunManyRoute(modifier: Modifier = Modifier) = RunManyRoute(koinViewModel<RunManyViewModel>(), modifier)
+
+/**
+ * [RunManyRoute] on a view model the caller holds: the main window makes it before Devices can send a request, since
+ * requests aren't replayed.
+ */
+@Composable
+fun RunManyRoute(vm: RunManyViewModel, modifier: Modifier = Modifier) {
     val state by vm.state.collectAsStateWithLifecycle()
     val actionsNavigation = koinInject<ActionsNavigation>()
     DisposableEffect(vm) {

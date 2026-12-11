@@ -72,6 +72,8 @@ import com.programmersbox.scrcpyviewer.ui.mirror.DropOverlay
 import com.programmersbox.scrcpyviewer.ui.mirror.acceptAsCopy
 import com.programmersbox.scrcpyviewer.ui.mirror.dropPaths
 import com.programmersbox.scrcpyviewer.ui.mirror.readDragData
+import com.programmersbox.scrcpyviewer.ui.mirror.rootPosition
+import androidx.compose.ui.geometry.Offset
 import com.programmersbox.scrcpyviewer.ui.mirror.files.shortcutLabel
 import com.programmersbox.scrcpyviewer.ui.theme.OutlinedButton
 import java.nio.file.Path
@@ -279,19 +281,39 @@ fun tracesIn(paths: List<Path>): List<Path> =
     paths.filter { p -> val n = p.fileName?.toString()?.lowercase().orEmpty(); traceExtensions.any { n.endsWith(it) } }
 
 /**
+ * Files the main window's drop target doesn't open itself (a drag with no report .zip and no trace): another screen's
+ * drop, which shows its own overlay. Runs on the UI thread.
+ */
+interface OtherFilesDrop {
+    /** [paths] are dragged over the window at [position] (root coordinates, null when unknown): true when it takes them. */
+    fun track(paths: List<Path>, position: Offset?): Boolean
+
+    /** The drag left the window, ended, or holds files it doesn't take. */
+    fun clear()
+
+    /** [paths] were dropped at [position]: true when it took them. */
+    fun drop(paths: List<Path>, position: Offset?): Boolean
+}
+
+/**
  * A window's drop target for report files (the main window, report windows): files dragged over it show [hint];
  * a drop of any `.zip` gives them to [onZips], copying (never moving) them. With [onTraces] (the main window), the
- * drop's trace files go there too. Runs on the UI thread.
+ * drop's trace files go there too. A drag with neither goes to [others] when it takes it (no [hint] then). Runs on the
+ * UI thread.
  */
 @Stable
 @OptIn(ExperimentalComposeUiApi::class)
 class ReportZipDropTarget(
     private val onZips: (List<Path>) -> Unit,
     private val onTraces: ((List<Path>) -> Unit)? = null,
+    private val others: OtherFilesDrop? = null,
     /** Reads the drag's data (tests pass their own). */
     private val read: (DragAndDropEvent) -> DragData?,
 ) : DragAndDropTarget {
-    constructor(onZips: (List<Path>) -> Unit) : this(onZips, null, ::readDragData)
+    constructor(onZips: (List<Path>) -> Unit) : this(onZips, null, null, ::readDragData)
+
+    /** The dragged files that [others] took, while it shows its overlay: moves update its position. */
+    private var otherPaths: List<Path>? = null
 
     /** The overlay to show; null when nothing is dragged over the window. */
     var hint by mutableStateOf<ReportDropHint?>(null)
@@ -304,29 +326,57 @@ class ReportZipDropTarget(
 
     override fun onEntered(event: DragAndDropEvent) = track(event)
 
+    override fun onMoved(event: DragAndDropEvent) {
+        val paths = otherPaths ?: return
+        others?.track(paths, event.rootPosition())
+    }
+
     override fun onExited(event: DragAndDropEvent) {
         hint = null
+        clearOthers()
     }
 
     override fun onEnded(event: DragAndDropEvent) {
         hint = null
+        clearOthers()
     }
 
     override fun onDrop(event: DragAndDropEvent): Boolean {
         hint = null
+        otherPaths = null
         val paths = dropPaths(event, read).orEmpty()
         val zips = zipsIn(paths)
         val traces = if (onTraces != null) tracesIn(paths) else emptyList()
-        if (zips.isEmpty() && traces.isEmpty()) return false
+        if (zips.isEmpty() && traces.isEmpty()) {
+            val taken = paths.isNotEmpty() && others?.drop(paths, event.rootPosition()) == true
+            others?.clear()
+            if (taken) event.acceptAsCopy()
+            return taken
+        }
+        others?.clear()
         event.acceptAsCopy()
         if (zips.isNotEmpty()) onZips(zips)
         if (traces.isNotEmpty()) onTraces?.invoke(traces)
         return true
     }
 
+    private fun clearOthers() {
+        if (otherPaths != null) others?.clear()
+        otherPaths = null
+    }
+
     private fun track(event: DragAndDropEvent) {
         // Some platforms tell the files only at the drop: then the overlay offers it.
         val paths = dropPaths(event, read)
+        // Neither a report nor a trace: another screen's drop may take it, with its own overlay.
+        if (paths != null && paths.isNotEmpty() && zipsIn(paths).isEmpty() && (onTraces == null || tracesIn(paths).isEmpty()) &&
+            others?.track(paths, event.rootPosition()) == true
+        ) {
+            otherPaths = paths
+            hint = null
+            return
+        }
+        clearOthers()
         hint = when {
             paths == null || zipsIn(paths).isNotEmpty() -> ReportDropHint(DROP_REPORT_LABEL, allowed = true)
             onTraces == null -> ReportDropHint(DROP_NOT_A_REPORT_LABEL, allowed = false)
@@ -336,10 +386,13 @@ class ReportZipDropTarget(
     }
 }
 
-/** The main window's drop target: report zips go to [onZips], trace files to [onTraces]. */
+/** The main window's drop target: report zips go to [onZips], trace files to [onTraces], other files to [others]. */
 @OptIn(ExperimentalComposeUiApi::class)
-fun mainWindowDropTarget(onZips: (List<Path>) -> Unit, onTraces: (List<Path>) -> Unit): ReportZipDropTarget =
-    ReportZipDropTarget(onZips, onTraces, ::readDragData)
+fun mainWindowDropTarget(
+    onZips: (List<Path>) -> Unit,
+    onTraces: (List<Path>) -> Unit,
+    others: OtherFilesDrop? = null,
+): ReportZipDropTarget = ReportZipDropTarget(onZips, onTraces, others, ::readDragData)
 
 /** Makes this a drop target for report files through [target]; show [ReportDropOverlay] over the same area. */
 fun Modifier.reportZipDrop(target: ReportZipDropTarget): Modifier =
