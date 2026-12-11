@@ -232,7 +232,7 @@ internal fun wifiButtonState(device: Device, state: DevicesUiState): WifiButtonS
     return when {
         !device.isTcp && link?.wifi != null -> WifiButtonState(
             "Disconnect Wi-Fi", enabled = true, hint = "Unplug the cable and this device stays connected over Wi-Fi.",
-            disconnect = link.wifi.serial,
+            disconnect = link.wifi!!.serial,
         )
         device.isTcp || isOnWifi(device, state.devices) ->
             WifiButtonState("Connected over Wi-Fi", enabled = false, hint = "This device is already on Wi-Fi.")
