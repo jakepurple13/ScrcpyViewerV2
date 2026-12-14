@@ -32,7 +32,7 @@ class PresetCodecTest {
         val root = Json.parseToJsonElement(PresetCodec.encode(sample)).jsonObject
         assertEquals("scrcpyviewer-presets", root["format"]!!.jsonPrimitive.content)
         assertEquals(1, root["version"]!!.jsonPrimitive.int)
-        assertEquals("5.0", root["scrcpyVersion"]!!.jsonPrimitive.content)
+        assertEquals(com.programmersbox.scrcpyviewer.BuildInfo.SCRCPY_SERVER_VERSION, root["scrcpyVersion"]!!.jsonPrimitive.content)
         val first = root["presets"]!!.jsonArray[0].jsonObject
         assertTrue(first["options"]!!.jsonObject["no-audio"]!!.jsonPrimitive.boolean)
         assertEquals("1024", first["options"]!!.jsonObject["max-size"]!!.jsonPrimitive.content)

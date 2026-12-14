@@ -20,7 +20,7 @@ import com.programmersbox.scrcpyviewer.options.OptionType.Size
 import com.programmersbox.scrcpyviewer.options.OptionType.Text
 
 /**
- * Every non-hidden scrcpy 5.0 option, transcribed from `scrcpy --help` and `app/src/cli.c` (tag v5.0).
+ * Every non-hidden scrcpy 5.1 option, transcribed from `scrcpy --help` and `app/src/cli.c` (tag v5.1).
  *
  * The list order is the display order and the order used by [CommandLine] and [ServerArgs].
  * Server mappings follow `execute_server()` in `app/src/server.c`: a key is only sent when the value differs from the
@@ -299,6 +299,11 @@ object OptionCatalog {
             "Disable virtual display system decorations.") {
             listOf("vd_system_decorations" to "false")
         },
+        server("vd-name", "Display name", VirtualDisplay,
+            Formatted("a name without spaces or shell characters", "mydisplay", ::isServerSafe),
+            "Set the name of the virtual display created by scrcpy. Default is \"scrcpy\". Display video source only.") {
+            listOf("vd_name" to it!!)
+        },
 
         // ---- Connection ----
         // These shape the adb tunnel; the caller passes the resulting tunnel mode to ServerArgs.build.
@@ -322,6 +327,11 @@ object OptionCatalog {
 /** `parse_mouse_bindings()` in cli.c: "xxxx" or "xxxx:xxxx", each x in + - b h s n. */
 private val MOUSE_BIND = Regex("""^[-+bhsn]{4}(:[-+bhsn]{4})?$""")
 private val HEX_COLOR = Regex("""^#?([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$""")
+/** `validate_string()` in `app/src/server.c`: server values go unescaped on the adb command line. */
+private val SHELL_SPECIAL = " ;'\"*$?&`#\\|<>[]{}()!~\r\n"
+
+private fun isServerSafe(value: String): Boolean = value.none { it in SHELL_SPECIAL }
+
 private val IPV4 = Regex("""^((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$""")
 
 private fun server(

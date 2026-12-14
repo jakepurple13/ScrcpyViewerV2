@@ -27,7 +27,7 @@ enum class Target {
 
 /**
  * The value shape of an option. [validate] returns a user-facing error message, or `null` when the value is valid.
- * The rules follow the `parse_*` functions in scrcpy v5.0 `app/src/cli.c` and the server's `Options.java`.
+ * The rules follow the `parse_*` functions in scrcpy v5.1 `app/src/cli.c` and the server's `Options.java`.
  */
 sealed interface OptionType {
     fun validate(value: String?): String?

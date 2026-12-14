@@ -20,7 +20,7 @@ class OptionCatalogTest {
         "no-terminal-title", "kill-adb-on-close", "gamepad",
     )
 
-    /** Every `.longopt` in scrcpy v5.0 app/src/cli.c, in table order. */
+    /** Every `.longopt` in scrcpy v5.1 app/src/cli.c, in table order. */
     private val cliLongOptions = listOf(
         "always-on-top", "angle", "audio-bit-rate", "audio-buffer", "audio-codec",
         "audio-codec-options", "audio-dup", "audio-encoder", "audio-source", "audio-output-buffer",
@@ -40,7 +40,7 @@ class OptionCatalogTest {
         "record", "raw-key-events", "record-format", "record-orientation", "render-driver",
         "render-fit", "require-audio", "serial", "turn-screen-off", "screen-off-timeout",
         "shortcut-mod", "start-app", "show-touches", "tcpip", "time-limit", "tunnel-host",
-        "tunnel-port", "version", "verbosity", "v4l2-sink", "v4l2-buffer", "video-buffer",
+        "tunnel-port", "version", "verbosity", "v4l2-sink", "v4l2-buffer", "vd-name", "video-buffer",
         "video-codec", "video-codec-options", "video-encoder", "video-source", "stay-awake",
         "window-borderless", "window-title", "window-x", "window-y", "window-width",
         "window-height", "flex-display",
@@ -127,6 +127,16 @@ class OptionCatalogTest {
         val type = assertNotNull(OptionCatalog.byFlag("mouse-bind")).type
         for (ok in listOf("bhsn:++++", "++++:bhsn", "++++", "-b-h", "nshb:----")) assertNull(type.validate(ok), ok)
         for (bad in listOf("bhs", "bhsn:", "bhsn:+++", "bhsnn", "bhsx", "bhsn-++++", "BHSN")) assertNotNull(type.validate(bad), bad)
+    }
+
+    @Test
+    fun `vd-name maps to vd_name and rejects what server c validate_string rejects`() {
+        val spec = assertNotNull(OptionCatalog.byFlag("vd-name"))
+        assertEquals(Target.Server, spec.target)
+        assertEquals(listOf("vd_name" to "my_display-2"), spec.toServer("my_display-2"))
+        assertNull(spec.type.validate("my_display-2"))
+        for (bad in listOf("", " ", "my display", "a;b", "a'b", "a\"b", "\$x", "a|b", "a\\b", "a(b)"))
+            assertNotNull(spec.type.validate(bad), "must reject [$bad]")
     }
 
     @Test

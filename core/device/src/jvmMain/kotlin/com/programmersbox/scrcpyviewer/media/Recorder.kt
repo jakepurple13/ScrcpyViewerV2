@@ -46,8 +46,8 @@ sealed interface RecordResult {
  * - pts are relative to the first packet (the smaller of the first video and audio pts) and rescaled from
  *   microseconds to the stream time base; non-monotonic pts are bumped by one tick;
  * - a video packet is written once the next one arrived, so its duration is known; the last one gets 100 ms;
- * - later config packets are not written; for H.264/H.265 they are prepended to the next media packet
- *   (`packet_merger.c`), as is the first one;
+ * - later config packets are not written; for H.264/H.265 the last one is prepended to every key frame
+ *   (v5.1 `packet_merger.c`), so seeking decodes with the right parameters after a mid-stream change;
  * - a session change (mid-stream resize) is not handled: the stream keeps its initial size.
  *
  * Unlike v5.0, which always starts with the session, a recorder may start mid-stream: video packets before the first
@@ -244,7 +244,7 @@ class Recorder(
     private fun mustWaitForConfigPackets(): Boolean =
         (videoExpectsConfig && videoQueue.isEmpty()) || (audioExpectsConfig && audioQueue.isEmpty())
 
-    /** The config packet to prepend to the next H.26x media packet (`packet_merger.c`). */
+    /** The last config packet, prepended to every H.26x key frame (v5.1 `packet_merger.c`). */
     private var pendingConfig: ByteArray? = null
 
     private class PendingVideo(val pts: Long, val data: ByteArray, val key: Boolean)
@@ -273,7 +273,7 @@ class Recorder(
                 }
                 if (stoppedNow && videoPkt == null && audioPkt == null) break
 
-                // Further config packets are not written; for H.26x the next media packet carries it.
+                // Further config packets are not written; for H.26x every following key frame carries the last one.
                 videoPkt?.let { if (it.isConfig) { if (mergeConfig) pendingConfig = it.data; videoPkt = null } }
                 audioPkt?.let { if (it.isConfig) audioPkt = null }
 
@@ -294,8 +294,7 @@ class Recorder(
                 videoPkt?.let { v ->
                     val pts = v.ptsUs - origin
                     val config = pendingConfig
-                    val data = if (mergeConfig && config != null) config + v.data else v.data
-                    pendingConfig = null
+                    val data = if (mergeConfig && config != null && v.isKeyFrame) config + v.data else v.data
                     previous?.let { prev ->
                         if (!writeVideo(ctx, packet, prev, duration = pts - prev.pts)) return "Could not record video packet"
                     }

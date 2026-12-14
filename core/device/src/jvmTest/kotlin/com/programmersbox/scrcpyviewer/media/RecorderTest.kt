@@ -281,6 +281,44 @@ class RecorderTest {
         assertTrue(abs(probe(file).durationSeconds - 0.5) < 0.05)
     }
 
+    @Test
+    fun `prepends the last config to every key frame`() {
+        val s = loadH264Sample()
+        val file = dir.resolve("keys.mkv")
+        val result = record(file, "mkv", meta, null) {
+            feedVideo(s)
+            // A second GOP: its key frame must carry the config too, so seeking to it decodes (v5.1 #7129).
+            s.frames.forEachIndexed { n, f ->
+                onVideo(MediaPacket(1_000_000 + n * 100_000L, isConfig = false, isKeyFrame = n == 0, data = f))
+            }
+        }
+        assertEquals(RecordResult.Saved(file), result)
+
+        // The SPS payload, between the first two Annex B start codes of the config packet.
+        val c = s.config
+        val starts = (0..c.size - 4).filter { c[it] == 0.toByte() && c[it + 1] == 0.toByte() && c[it + 2] == 0.toByte() && c[it + 3] == 1.toByte() }
+        val sps = c.copyOfRange(starts[0] + 4, starts.getOrElse(1) { c.size })
+        fun ByteArray.contains(sub: ByteArray) = (0..size - sub.size).any { i -> sub.indices.all { this[i + it] == sub[it] } }
+
+        val fmt = AVFormatContext(null)
+        check(avformat.avformat_open_input(fmt, file.toString(), null, null) >= 0)
+        val packets = mutableListOf<Pair<Boolean, ByteArray>>()
+        try {
+            val pkt = AVPacket()
+            while (avformat.av_read_frame(fmt, pkt) >= 0) {
+                packets += (pkt.flags() and avcodec.AV_PKT_FLAG_KEY != 0) to ByteArray(pkt.size()).also { pkt.data().get(it) }
+                avcodec.av_packet_unref(pkt)
+            }
+        } finally {
+            avformat.avformat_close_input(fmt)
+        }
+        assertEquals(10, packets.size)
+        val keys = packets.filter { it.first }
+        assertEquals(2, keys.size, "two key frames")
+        for ((_, data) in keys) assertTrue(data.contains(sps), "every key frame carries the SPS")
+        for ((_, data) in packets.filterNot { it.first }) assertFalse(data.contains(sps), "non-key frames carry no SPS")
+    }
+
     // ---- Through the session ----
 
     private fun session(launcher: LocalPairLauncher, values: Map<String, String?>) = ScrcpySession(

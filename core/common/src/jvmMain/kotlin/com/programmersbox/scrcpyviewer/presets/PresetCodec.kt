@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.presets
 
+import com.programmersbox.scrcpyviewer.BuildInfo
 import com.programmersbox.scrcpyviewer.options.OptionCatalog
 import com.programmersbox.scrcpyviewer.options.OptionValues
 import kotlinx.serialization.json.Json
@@ -19,7 +20,7 @@ data class DecodedFile(val presets: List<Preset>, val unknownOptions: Map<String
 object PresetCodec {
     const val FORMAT = "scrcpyviewer-presets"
     const val VERSION = 1
-    const val SCRCPY_VERSION = "5.0"
+    const val SCRCPY_VERSION = BuildInfo.SCRCPY_SERVER_VERSION
 
     private val pretty = Json { prettyPrint = true }
 
