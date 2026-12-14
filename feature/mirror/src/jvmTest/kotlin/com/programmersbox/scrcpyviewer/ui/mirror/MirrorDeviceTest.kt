@@ -115,7 +115,7 @@ class MirrorDeviceTest {
         s.send(ControlMessage.InjectKeycode(InputMapper.KEY_ACTION_DOWN, InputMapper.KEYCODE_HOME, 0, 0))
         s.send(ControlMessage.InjectKeycode(InputMapper.KEY_ACTION_UP, InputMapper.KEYCODE_HOME, 0, 0))
         delay(1500)
-        val resumed = adbLines("-s", primary, "shell", "dumpsys activity activities | grep -m1 mResumedActivity").joinToString(" ")
+        val resumed = adbLines("-s", primary, "shell", "dumpsys activity activities | grep -m1 -E 'mResumedActivity|ResumedActivity:'").joinToString(" ")
         println("[device] home activity: $home")
         println("[device] after HOME: $resumed")
         assertTrue(resumed.contains(home.substringBefore('/')), "launcher ${home} should be resumed: $resumed")
@@ -262,7 +262,9 @@ class MirrorDeviceTest {
         delay(500)
         val id = uhidDevices().single().substringAfter("Device ").substringBefore(':')
         // KEYCODE_A is 29; the dispatcher's recent queue lists the HID device's events by its input device id.
-        val keys = recentEvents("KeyEvent(").filter { it.contains("deviceId=$id,") && it.contains("keyCode=29,") }
+        // Android 14+ prints the key code as "keyCode=A(29)", older releases as "keyCode=29,".
+        val keyA = Regex("""keyCode=(29,|A\(29\))""")
+        val keys = recentEvents("KeyEvent(").filter { it.contains("deviceId=$id,") && keyA.containsMatchIn(it) }
         println("[device] KeyEvents from UHID device $id: $keys")
         assertTrue(keys.any { it.contains("action=DOWN") } && keys.any { it.contains("action=UP") }, "HID 'a' press and release reach Android")
         println("[device] UHID output reports: ${synchronized(outputs) { outputs.toList() }}")
