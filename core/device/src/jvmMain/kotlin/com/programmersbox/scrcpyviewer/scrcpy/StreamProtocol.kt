@@ -30,6 +30,9 @@ object StreamProtocol {
     const val DEVICE_NAME_FIELD_LENGTH = 64
     const val PACKET_HEADER_SIZE = 12
 
+    /** v5.1 `demuxer.c`: a longer packet is a corrupt stream, not a frame to allocate. */
+    const val PACKET_MAX_SIZE = 64 * 1024 * 1024
+
     const val CODEC_H264 = 0x68323634
     const val CODEC_H265 = 0x68323635
     const val CODEC_AV1 = 0x00617631
@@ -96,7 +99,7 @@ fun readStreamItem(input: DataInputStream): StreamItem? {
         )
     }
     val length = view.getInt(8)
-    if (length <= 0) throw IOException("Invalid packet length: $length")
+    if (length <= 0 || length > StreamProtocol.PACKET_MAX_SIZE) throw IOException("Invalid packet length: $length")
     val data = ByteArray(length)
     try {
         input.readFully(data)

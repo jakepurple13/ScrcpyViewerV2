@@ -48,7 +48,7 @@ class ServerLauncherTest {
                 cmd.take(6),
             )
             val line = cmd.joinToString(" ")
-            assertTrue("com.genymobile.scrcpy.Server 5.0 scid=" in line, line)
+            assertTrue("com.genymobile.scrcpy.Server ${com.programmersbox.scrcpyviewer.BuildInfo.SCRCPY_SERVER_VERSION} scid=" in line, line)
             assertTrue("scid=${socketName.removePrefix("localabstract:scrcpy_")}" in line, line)
             assertTrue("tunnel_forward=false" in line, line)
 

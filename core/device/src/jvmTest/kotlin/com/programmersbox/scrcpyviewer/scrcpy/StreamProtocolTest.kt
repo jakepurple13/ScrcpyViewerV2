@@ -7,6 +7,7 @@ import java.io.DataOutputStream
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
@@ -41,6 +42,14 @@ class StreamProtocolTest {
         assertFalse(p.isConfig)
         assertFalse(p.isKeyFrame)
         assertEquals(42L, p.ptsUs)
+    }
+
+    @Test
+    fun `readPacket rejects a length over the v5_1 maximum before allocating`() {
+        val e = assertFailsWith<java.io.IOException> {
+            readPacket(stream(bytes { writeLong(0); writeInt(StreamProtocol.PACKET_MAX_SIZE + 1) }))
+        }
+        assertTrue("Invalid packet length" in e.message.orEmpty(), e.message)
     }
 
     @Test

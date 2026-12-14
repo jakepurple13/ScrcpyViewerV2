@@ -1,9 +1,9 @@
 package com.programmersbox.scrcpyviewer.options
 
-/** Builds the `key=value` arguments that follow `com.genymobile.scrcpy.Server 5.0` on the `app_process` command line. */
+/** Builds the `key=value` arguments that follow `com.genymobile.scrcpy.Server 5.1` on the `app_process` command line. */
 object ServerArgs {
     /**
-     * Stream metadata the client protocol needs. The scrcpy 5.0 server spells the codec/session header switch
+     * Stream metadata the client protocol needs. The scrcpy 5.1 server spells the codec/session header switch
      * `send_stream_meta` (Options.java); there is no `send_codec_meta` key.
      */
     private val metaDefaults = listOf(
@@ -42,7 +42,7 @@ object ServerArgs {
         }
     }
 
-    /** Applies the `parse_args_with_getopt()` post-processing from scrcpy v5.0 `app/src/cli.c` that affects the server. */
+    /** Applies the `parse_args_with_getopt()` post-processing from scrcpy v5.1 `app/src/cli.c` that affects the server. */
     private fun resolve(entries: Map<String, String?>): Map<String, String?> {
         val e = entries.toMutableMap()
         val recording = "record" in e

@@ -83,7 +83,7 @@ class BundledToolsTest {
         try {
             val tools = BundledTools(null, Files.createTempDirectory("data"))
             assertEquals(bundled.resolve("common/scrcpy-server"), tools.serverJar)
-            assertEquals("5.0", tools.serverVersion)
+            assertEquals(com.programmersbox.scrcpyviewer.BuildInfo.SCRCPY_SERVER_VERSION, tools.serverVersion)
         } finally {
             System.clearProperty("scrcpyviewer.bundledDir")
         }

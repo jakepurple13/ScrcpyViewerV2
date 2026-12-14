@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.tools
 
+import com.programmersbox.scrcpyviewer.BuildInfo
 import com.programmersbox.scrcpyviewer.Os
 import java.nio.file.Files
 import java.nio.file.Path
@@ -19,7 +20,7 @@ class BundledTools(
     private val dataDir: Path,
     workingDir: Path = Paths.get(System.getProperty("user.dir")),
 ) {
-    val serverVersion: String = "5.0"
+    val serverVersion: String = BuildInfo.SCRCPY_SERVER_VERSION
 
     private val searchDirs: List<Path> = buildList {
         resourcesDir?.let { add(it) }
