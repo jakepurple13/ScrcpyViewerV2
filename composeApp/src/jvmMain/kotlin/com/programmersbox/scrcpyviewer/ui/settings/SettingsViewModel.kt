@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.settings
 
+import com.programmersbox.scrcpyviewer.skins.BuiltinSkins
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.programmersbox.scrcpyviewer.actions.AiSkillInstaller
@@ -447,7 +448,11 @@ class SettingsViewModel(
     /** Like [setCustomPalette], called on slider release. */
     fun setCustomNeon(custom: CustomNeon) = appSettings.update { it.copy(customNeon = custom) }
 
-    fun setStyle(style: ThemeStyle) = themeChange { it.copy(themeStyle = style.name) }
+    /** Picking Custom for the first time (no skin chosen yet) also picks the first sample skin. */
+    fun setStyle(style: ThemeStyle) = themeChange {
+        val skin = if (style == ThemeStyle.Custom && it.customSkin == null) BuiltinSkins.first.value else it.customSkin
+        it.copy(themeStyle = style.name, customSkin = skin)
+    }
 
     fun setRetroPalette(value: Boolean) = appSettings.update { it.copy(retroPalette = value) }
 
