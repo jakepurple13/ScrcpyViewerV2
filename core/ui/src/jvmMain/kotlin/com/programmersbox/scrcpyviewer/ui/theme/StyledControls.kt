@@ -1,5 +1,13 @@
 package com.programmersbox.scrcpyviewer.ui.theme
 
+import com.programmersbox.scrcpyviewer.skins.BorderKind
+import com.programmersbox.scrcpyviewer.skins.SkinBorder
+import com.programmersbox.scrcpyviewer.skins.SkinSlot
+import com.programmersbox.scrcpyviewer.ui.theme.skin.skinPart
+import com.programmersbox.scrcpyviewer.ui.theme.skin.skinShape
+import com.programmersbox.scrcpyviewer.ui.theme.skin.skinStates
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -142,6 +150,15 @@ fun Button(
     val scheme = MaterialTheme.colorScheme
     // A caller's own colors (e.g. a destructive red button) keep their meaning as the text color.
     val custom = colors != ButtonDefaults.buttonColors()
+    if (style == ThemeStyle.Custom && skinHas(SkinSlot.Button)) {
+        Styled {
+            SkinnedButton(
+                SkinSlot.Button, onClick, modifier, enabled, shape, contentPadding, source,
+                defaultFill = scheme.primary, defaultText = scheme.onPrimary, callerColors = if (custom) colors.containerColor to colors.contentColor else null, content = content,
+            )
+        }
+        return
+    }
     Styled {
         when (style) {
             ThemeStyle.Material, ThemeStyle.Custom, ThemeStyle.Glass -> androidx.compose.material3.Button(
@@ -190,6 +207,15 @@ fun OutlinedButton(
     val source = interactionSource ?: remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val scheme = MaterialTheme.colorScheme
+    if (style == ThemeStyle.Custom && skinHas(SkinSlot.OutlinedButton)) {
+        Styled {
+            SkinnedButton(
+                SkinSlot.OutlinedButton, onClick, modifier, enabled, shape, contentPadding, source,
+                defaultFill = null, defaultText = scheme.primary, callerColors = null, content = content,
+            )
+        }
+        return
+    }
     Styled {
         when (style) {
             ThemeStyle.Material, ThemeStyle.Custom -> androidx.compose.material3.OutlinedButton(
@@ -227,6 +253,15 @@ fun FilledTonalButton(
     val source = interactionSource ?: remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val scheme = MaterialTheme.colorScheme
+    if (style == ThemeStyle.Custom && skinHas(SkinSlot.TonalButton)) {
+        Styled {
+            SkinnedButton(
+                SkinSlot.TonalButton, onClick, modifier, enabled, shape, contentPadding, source,
+                defaultFill = scheme.secondaryContainer, defaultText = scheme.onSecondaryContainer, callerColors = null, content = content,
+            )
+        }
+        return
+    }
     Styled {
         when (style) {
             ThemeStyle.Material, ThemeStyle.Custom -> androidx.compose.material3.FilledTonalButton(
@@ -264,7 +299,14 @@ fun TextButton(
     content: @Composable RowScope.() -> Unit,
 ) {
     val source = interactionSource ?: remember { MutableInteractionSource() }
-    if (currentStyle == ThemeStyle.Retro) {
+    if (currentStyle == ThemeStyle.Custom && skinHas(SkinSlot.TextButton)) {
+        Styled {
+            SkinnedButton(
+                SkinSlot.TextButton, onClick, modifier, enabled, shape, contentPadding, source,
+                defaultFill = null, defaultText = MaterialTheme.colorScheme.primary, callerColors = null, content = content,
+            )
+        }
+    } else if (currentStyle == ThemeStyle.Retro) {
         val pressed by source.collectIsPressedAsState()
         Styled { RetroButton(onClick, modifier, enabled, isDefault = false, source, pressed, content) }
     } else {
@@ -335,6 +377,8 @@ fun Switch(
     val scheme = MaterialTheme.colorScheme
     Styled {
         when (currentStyle) {
+            ThemeStyle.Custom if skinHas(SkinSlot.SwitchTrack) || skinHas(SkinSlot.SwitchThumb) ->
+                SkinnedSwitch(checked, onCheckedChange, modifier, thumbContent, enabled, interactionSource)
             ThemeStyle.Retro -> RetroCheck(checked, onCheckedChange, enabled, modifier)
             ThemeStyle.Soft -> androidx.compose.material3.Switch(
                 checked = checked,
@@ -377,6 +421,8 @@ fun Checkbox(
     val scheme = MaterialTheme.colorScheme
     Styled {
         when (currentStyle) {
+            ThemeStyle.Custom if skinHas(SkinSlot.Checkbox) ->
+                SkinnedCheckbox(checked, onCheckedChange, modifier, enabled, interactionSource)
             ThemeStyle.Retro -> RetroCheck(checked, onCheckedChange, enabled, modifier)
             ThemeStyle.Soft -> androidx.compose.material3.Checkbox(
                 checked, onCheckedChange, modifier.styleSunken(RoundedCornerShape(5.dp)), enabled,
@@ -446,6 +492,14 @@ fun OutlinedTextField(
     shape: Shape = OutlinedTextFieldDefaults.shape,
     colors: TextFieldColors? = null,
 ) {
+    if (currentStyle == ThemeStyle.Custom && colors == null && skinHas(SkinSlot.Field)) {
+        SkinnedTextField(
+            value, onValueChange, modifier, enabled, readOnly, textStyle, label, placeholder, leadingIcon,
+            trailingIcon, supportingText, isError, visualTransformation, keyboardOptions, keyboardActions,
+            singleLine, maxLines, minLines, shape,
+        )
+        return
+    }
     androidx.compose.material3.OutlinedTextField(
         value = value, onValueChange = onValueChange, modifier = modifier, enabled = enabled, readOnly = readOnly,
         textStyle = textStyle, label = label, placeholder = placeholder, leadingIcon = leadingIcon,
@@ -500,6 +554,19 @@ fun AlertDialog(
     properties: DialogProperties = DialogProperties(),
 ) {
     val style = currentStyle
+    if (style == ThemeStyle.Custom && skinHas(SkinSlot.Dialog)) {
+        val (look, _) = skinLook(SkinSlot.Dialog, emptySet())
+        val shape = look.corner?.let(::skinShape) ?: MaterialTheme.shapes.extraLarge
+        val ink = look.text ?: MaterialTheme.colorScheme.onSurface
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = onDismissRequest, confirmButton = confirmButton,
+            modifier = modifier.skinPart(look, shape, MaterialTheme.colorScheme.surfaceContainerHigh),
+            dismissButton = dismissButton, icon = icon, title = title, text = text, shape = shape,
+            containerColor = Color.Transparent, titleContentColor = ink, textContentColor = ink,
+            tonalElevation = 0.dp, properties = properties,
+        )
+        return
+    }
     val shape = if (style == ThemeStyle.Retro) RectangleShape else MaterialTheme.shapes.extraLarge
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismissRequest,
@@ -546,7 +613,7 @@ fun FilterChip(
     motion: Boolean = !LocalReduceMotion.current,
 ) {
     val badge: @Composable () -> Unit = { ChipTrailingBadge(trailing, motion) }
-    if (currentStyle == ThemeStyle.Material) {
+    if (currentStyle == ThemeStyle.Material || (currentStyle == ThemeStyle.Custom && !skinHas(SkinSlot.Chip))) {
         val scheme = MaterialTheme.colorScheme
         val spec = chipColorSpec(motion)
         val container by animateColorAsState(if (selected) scheme.secondaryContainer else scheme.secondaryContainer.copy(alpha = 0f), spec)
@@ -598,7 +665,7 @@ fun AssistChip(
     trailingIcon: (@Composable () -> Unit)? = null,
     motion: Boolean = !LocalReduceMotion.current,
 ) {
-    if (currentStyle == ThemeStyle.Material) {
+    if (currentStyle == ThemeStyle.Material || (currentStyle == ThemeStyle.Custom && !skinHas(SkinSlot.Chip))) {
         androidx.compose.material3.AssistChip(
             onClick, label, modifier, enabled, leadingIcon = leadingIcon, trailingIcon = trailingIcon,
         )
@@ -640,11 +707,15 @@ private fun StyledChip(
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val focused by source.collectIsFocusedAsState()
+    val hovered by source.collectIsHoveredAsState()
     val down = enabled && pressed
     val retro = style == ThemeStyle.Retro
+    val skinned = style == ThemeStyle.Custom
+    val chipLook = if (skinned) skinLook(SkinSlot.Chip, skinStates(enabled, hovered, down, focused, selected = on)).first else null
     val shape = when (style) {
         ThemeStyle.Glass -> RoundedCornerShape(10.dp)
         ThemeStyle.Soft -> RoundedCornerShape(12.dp)
+        ThemeStyle.Custom -> chipLook?.corner?.let(::skinShape) ?: RoundedCornerShape(8.dp)
         else -> RectangleShape
     }
     val colorSpec = chipColorSpec(motion)
@@ -652,8 +723,10 @@ private fun StyledChip(
     val retroSpec: AnimationSpec<Float> = if (motion) tween(70, easing = LinearEasing) else snap()
     val content by animateColorAsState(
         when {
-            !enabled -> if (retro) scheme.outline else scheme.onSurface.copy(alpha = 0.38f)
+            !enabled -> if (retro) scheme.outline else (chipLook?.text ?: scheme.onSurface).copy(alpha = 0.38f)
             retro -> scheme.onSurface
+            chipLook?.text != null -> chipLook.text
+            skinned -> if (on) scheme.onSecondaryContainer else scheme.onSurfaceVariant
             on && style == ThemeStyle.Glass -> scheme.onPrimaryContainer
             on -> scheme.primary
             else -> scheme.onSurfaceVariant
@@ -661,6 +734,12 @@ private fun StyledChip(
         colorSpec,
     )
     val decoration: Modifier = when (style) {
+        ThemeStyle.Custom -> {
+            val look = chipLook!!.let { l ->
+                if (l.border == null && !on) l.copy(border = SkinBorder(BorderKind.Outline, 1f), borderColor = scheme.outlineVariant) else l
+            }
+            Modifier.skinPart(look, shape, if (on) scheme.secondaryContainer else null)
+        }
         ThemeStyle.Glass -> {
             val fill by animateColorAsState(
                 when {
