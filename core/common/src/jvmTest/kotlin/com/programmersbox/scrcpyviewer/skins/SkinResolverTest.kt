@@ -40,7 +40,7 @@ class SkinResolverTest {
     @Test
     fun `dark block wins in dark`() {
         assertEquals(0xFFFF8AB8, resolve(sample("candy"), dark = true).colors["primary"])
-        assertEquals(0xFFE8357A, resolve(sample("candy"), dark = false).colors["primary"])
+        assertEquals(0xFFC81D63, resolve(sample("candy"), dark = false).colors["primary"])
         assertFalse(resolve(sample("candy"), dark = true).oneLook)
     }
 

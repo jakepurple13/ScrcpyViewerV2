@@ -9,7 +9,7 @@
     "surfaceContainerHigh": "#ffdbe8",
     "onSurface": "#4a2236",
     "onSurfaceVariant": "#80506a",
-    "primary": "#e8357a",
+    "primary": "#c81d63",
     "onPrimary": "#ffffff",
     "secondaryContainer": "#c9f5e3",
     "onSecondaryContainer": "#0f5a40",
@@ -98,8 +98,8 @@
     "button": {
       "fill": {
         "gradient": [
-          "#ff7fb0",
-          "#e8357a"
+          "#e8357a",
+          "#c81d63"
         ],
         "angle": 160
       },
