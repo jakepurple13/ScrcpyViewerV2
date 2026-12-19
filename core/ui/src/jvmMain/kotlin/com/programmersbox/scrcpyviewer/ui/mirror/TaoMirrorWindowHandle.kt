@@ -53,8 +53,21 @@ class TaoMirrorWindowHandle(private val window: NucleusWindow, private val geome
         set(value) {
             val t = tao ?: return
             t.setOuterPosition(value.x.toDouble(), value.y.toDouble())
-            t.setInnerSize(value.width.toDouble(), value.height.toDouble())
+            // The getter reads the outer bounds, but Tao sets the inner size. On macOS the two match; on Windows the
+            // outer bounds add the invisible resize borders, so writing back the bounds read grew the window by them
+            // every time (the quick actions sheet does so every frame: the window grew taller without end).
+            val (width, height) = innerSizeFor(value, frameInset())
+            t.setInnerSize(width, height)
         }
+
+    /** What the native frame adds around the client area (window units); nothing off Windows. */
+    private fun frameInset(): Pair<Double, Double> {
+        val t = tao ?: return 0.0 to 0.0
+        val hwnd = hwnd ?: return 0.0 to 0.0
+        val outer = t.outerBoundsPx()?.takeIf { it.size == 4 } ?: return 0.0 to 0.0
+        val client = windowsClientSizePx(hwnd) ?: return 0.0 to 0.0
+        return frameInset(IntSize(outer[2].toInt(), outer[3].toInt()), client, t.scaleFactor)
+    }
 
     override val size: IntSize get() = bounds.let { IntSize(it.width, it.height) }
 
