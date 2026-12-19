@@ -1,0 +1,174 @@
+{
+  "format": 1,
+  "name": "Mainframe",
+  "author": "Scrcpy Vwr",
+  "colors": {
+    "background": "#0a1f8f",
+    "surface": "#0a1f8f",
+    "surfaceContainer": "#0a1f8f",
+    "surfaceContainerHigh": "#1530b0",
+    "onSurface": "#ffffff",
+    "onSurfaceVariant": "#aab8ff",
+    "primary": "#ffff55",
+    "onPrimary": "#0a1f8f",
+    "secondaryContainer": "#00aaaa",
+    "onSecondaryContainer": "#000000",
+    "outline": "#aab8ff"
+  },
+  "type": {
+    "font": "IBM Plex Mono",
+    "display": "IBM Plex Mono",
+    "titleWeight": 600,
+    "scale": 0.95
+  },
+  "shape": {
+    "corner": 0
+  },
+  "components": {
+    "titleBar": {
+      "fill": "#00aaaa",
+      "text": "#000000"
+    },
+    "rail": {
+      "border": {
+        "kind": "outline",
+        "color": "$outline",
+        "width": 3,
+        "style": "double"
+      }
+    },
+    "railItem": {
+      "corner": 0,
+      "states": {
+        "selected": {
+          "fill": "$primary",
+          "text": "$onPrimary"
+        }
+      }
+    },
+    "panel": {
+      "corner": 0,
+      "border": {
+        "kind": "outline",
+        "color": "$outline",
+        "width": 3,
+        "style": "double"
+      }
+    },
+    "card": {
+      "fill": "#000000",
+      "text": "#55ff55",
+      "corner": 0
+    },
+    "listRow": {
+      "corner": 0,
+      "states": {
+        "hover": {
+          "fill": "$surfaceContainerHigh"
+        },
+        "selected": {
+          "fill": "$secondaryContainer",
+          "text": "$onSecondaryContainer"
+        }
+      }
+    },
+    "button": {
+      "fill": "$primary",
+      "text": "$onPrimary",
+      "corner": 0,
+      "states": {
+        "pressed": {
+          "fill": "#ffffff"
+        },
+        "disabled": {
+          "fill": "$surfaceContainerHigh",
+          "text": "$outline"
+        }
+      }
+    },
+    "outlinedButton": {
+      "text": "$primary",
+      "corner": 0,
+      "border": {
+        "kind": "outline",
+        "color": "$primary",
+        "style": "dashed"
+      },
+      "states": {
+        "hover": {
+          "fill": "$surfaceContainerHigh"
+        },
+        "disabled": {
+          "text": "$outline",
+          "border": {
+            "kind": "outline",
+            "color": "$outline",
+            "style": "dashed"
+          }
+        }
+      }
+    },
+    "tonalButton": {
+      "fill": "$secondaryContainer",
+      "text": "$onSecondaryContainer",
+      "corner": 0
+    },
+    "chip": {
+      "corner": 0,
+      "border": {
+        "kind": "outline",
+        "color": "$outline"
+      },
+      "states": {
+        "selected": {
+          "fill": "$onSurface",
+          "text": "$surface"
+        }
+      }
+    },
+    "switchTrack": {
+      "fill": "#000000",
+      "corner": 0,
+      "border": {
+        "kind": "outline",
+        "color": "$outline"
+      },
+      "states": {
+        "checked": {
+          "fill": "#000000",
+          "border": {
+            "kind": "outline",
+            "color": "$primary"
+          }
+        }
+      }
+    },
+    "switchThumb": {
+      "fill": "$outline",
+      "corner": 0,
+      "states": {
+        "checked": {
+          "fill": "$primary"
+        }
+      }
+    },
+    "field": {
+      "fill": "#000000",
+      "text": "$primary",
+      "corner": 0,
+      "border": {
+        "kind": "outline",
+        "color": "$outline"
+      },
+      "states": {
+        "focus": {
+          "border": {
+            "kind": "outline",
+            "color": "$primary",
+            "width": 2
+          }
+        }
+      }
+    }
+  }
+}

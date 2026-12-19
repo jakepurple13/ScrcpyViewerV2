@@ -1,0 +1,222 @@
+{
+  "format": 1,
+  "name": "Candy",
+  "author": "Scrcpy Vwr",
+  "colors": {
+    "background": "#ffe9f1",
+    "surface": "#ffe9f1",
+    "surfaceContainer": "#ffe9f1",
+    "surfaceContainerHigh": "#ffdbe8",
+    "onSurface": "#4a2236",
+    "onSurfaceVariant": "#80506a",
+    "primary": "#e8357a",
+    "onPrimary": "#ffffff",
+    "secondaryContainer": "#c9f5e3",
+    "onSecondaryContainer": "#0f5a40",
+    "outline": "#e8a9c1",
+    "softLight": "#fffafc",
+    "softDark": "#e6b3c6"
+  },
+  "dark": {
+    "colors": {
+      "background": "#3a2230",
+      "surface": "#3a2230",
+      "surfaceContainer": "#3a2230",
+      "surfaceContainerHigh": "#452a39",
+      "onSurface": "#ffd9e7",
+      "onSurfaceVariant": "#e2adc2",
+      "primary": "#ff8ab8",
+      "onPrimary": "#3a0019",
+      "secondaryContainer": "#1d4a3a",
+      "onSecondaryContainer": "#c9f5e3",
+      "outline": "#a8708a",
+      "softLight": "#4d2e40",
+      "softDark": "#251520"
+    }
+  },
+  "type": {
+    "font": "Nunito",
+    "display": "Nunito",
+    "titleWeight": 800,
+    "scale": 1.04
+  },
+  "shape": {
+    "corner": 22
+  },
+  "components": {
+    "titleBar": {
+      "fill": "$surface",
+      "text": "$onSurfaceVariant"
+    },
+    "rail": {
+      "fill": "$surface",
+      "corner": 24,
+      "border": {
+        "kind": "soft"
+      }
+    },
+    "railItem": {
+      "corner": 18,
+      "states": {
+        "hover": {
+          "fill": "$surfaceContainerHigh"
+        },
+        "selected": {
+          "fill": "$surface",
+          "text": "$primary",
+          "border": {
+            "kind": "softIn"
+          }
+        }
+      }
+    },
+    "panel": {
+      "corner": 26,
+      "border": {
+        "kind": "soft"
+      }
+    },
+    "card": {
+      "fill": "$surface",
+      "corner": 20,
+      "border": {
+        "kind": "softIn"
+      }
+    },
+    "listRow": {
+      "corner": 18,
+      "states": {
+        "selected": {
+          "fill": "$surface",
+          "text": "$primary",
+          "border": {
+            "kind": "softIn"
+          }
+        }
+      }
+    },
+    "button": {
+      "fill": {
+        "gradient": [
+          "#ff7fb0",
+          "#e8357a"
+        ],
+        "angle": 160
+      },
+      "text": "$onPrimary",
+      "corner": 999,
+      "border": {
+        "kind": "soft"
+      },
+      "states": {
+        "hover": {
+          "brightness": 1.06
+        },
+        "pressed": {
+          "border": {
+            "kind": "softIn"
+          },
+          "brightness": 0.95
+        },
+        "disabled": {
+          "fill": "$surface",
+          "text": "$outline"
+        }
+      }
+    },
+    "outlinedButton": {
+      "fill": "$surface",
+      "text": "$primary",
+      "corner": 999,
+      "border": {
+        "kind": "soft"
+      },
+      "states": {
+        "pressed": {
+          "border": {
+            "kind": "softIn"
+          }
+        },
+        "disabled": {
+          "text": "$outline",
+          "border": {
+            "kind": "none"
+          }
+        }
+      }
+    },
+    "tonalButton": {
+      "fill": "$secondaryContainer",
+      "text": "$onSecondaryContainer",
+      "corner": 999,
+      "border": {
+        "kind": "soft"
+      },
+      "states": {
+        "pressed": {
+          "border": {
+            "kind": "softIn"
+          }
+        }
+      }
+    },
+    "chip": {
+      "fill": "$surface",
+      "corner": 999,
+      "border": {
+        "kind": "soft"
+      },
+      "states": {
+        "selected": {
+          "text": "$primary",
+          "border": {
+            "kind": "softIn"
+          }
+        }
+      }
+    },
+    "switchTrack": {
+      "fill": "$surface",
+      "corner": 999,
+      "border": {
+        "kind": "softIn"
+      },
+      "states": {
+        "checked": {
+          "fill": "$secondaryContainer",
+          "border": {
+            "kind": "softIn"
+          }
+        }
+      }
+    },
+    "switchThumb": {
+      "fill": "$outline",
+      "corner": 999,
+      "states": {
+        "checked": {
+          "fill": "$primary"
+        }
+      }
+    },
+    "field": {
+      "fill": "$surface",
+      "corner": 999,
+      "border": {
+        "kind": "softIn"
+      },
+      "states": {
+        "focus": {
+          "border": {
+            "kind": "softIn"
+          },
+          "shadow": {
+            "blur": 0,
+            "spread": 2,
+            "color": "$primary/50"
+          }
+        }
+      }
+    }
+  }
+}
