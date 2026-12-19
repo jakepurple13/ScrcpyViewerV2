@@ -60,11 +60,19 @@ object SkinParser {
         return null
     }
 
-    private fun jsonMessage(e: Exception): String =
-        "Not valid JSON: " + (e.message?.lineSequence()?.firstOrNull()?.substringAfter(": ")?.trim() ?: "unreadable")
+    private fun jsonMessage(e: Exception): String {
+        val first = e.message?.lineSequence()?.firstOrNull().orEmpty()
+            .replace(Regex("^Unexpected JSON token at offset \\d+: "), "")
+            .substringBefore(" at path")
+            .trim()
+        return "Not valid JSON: " + first.ifEmpty { "unreadable" }
+    }
 
+    /** The 1-based line kotlinx points at; the file's last line when the text ends too soon. */
     private fun lineOf(text: String, e: Exception): Int? {
-        val offset = e.message?.let { Offset.find(it) }?.groupValues?.get(1)?.toIntOrNull() ?: return null
+        val message = e.message.orEmpty()
+        val offset = Offset.find(message)?.groupValues?.get(1)?.toIntOrNull()
+            ?: if ("end of the input" in message || "EOF" in message) text.length else return null
         return text.take(offset.coerceAtMost(text.length)).count { it == '\n' } + 1
     }
 

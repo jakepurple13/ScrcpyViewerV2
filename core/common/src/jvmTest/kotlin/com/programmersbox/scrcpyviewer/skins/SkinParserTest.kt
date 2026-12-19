@@ -85,6 +85,12 @@ class SkinParserTest {
     }
 
     @Test
+    fun `truncated JSON reports the last line`() {
+        val f = failed("{\n  \"format\": 1,\n  \"name\": ")
+        assertEquals(3, f.line, f.message)
+    }
+
+    @Test
     fun `BOM and CRLF files parse`() {
         assertEquals("X", ok("\uFEFF{\r\n\"format\": 1,\r\n\"name\": \"X\"\r\n}").file.name)
     }
