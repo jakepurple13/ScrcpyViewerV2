@@ -738,7 +738,8 @@ private fun StyledChip(
             val look = chipLook!!.let { l ->
                 if (l.border == null && !on) l.copy(border = SkinBorder(BorderKind.Outline, 1f), borderColor = scheme.outlineVariant) else l
             }
-            Modifier.skinPart(look, shape, if (on) scheme.secondaryContainer else null)
+            val fallback by animateColorAsState(if (on) scheme.secondaryContainer else scheme.secondaryContainer.copy(alpha = 0f), colorSpec)
+            Modifier.skinPart(animatedLook(look)!!, shape, fallback)
         }
         ThemeStyle.Glass -> {
             val fill by animateColorAsState(

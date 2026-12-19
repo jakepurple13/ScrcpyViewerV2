@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.theme.skin
 
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
@@ -145,8 +146,9 @@ internal fun skinTokens(skin: ResolvedSkin, scheme: ColorScheme, dark: Boolean):
         softLight = r("softLight", Color.White),
         softDark = r("softDark", Color.Black.copy(alpha = 0.2f)),
         bevel = Bevel(r("bevelHi", Color.White), r("bevelLight", Color.LightGray), r("bevelShadow", Color.Gray), r("bevelDark", Color.Black)),
-        titleStart = start.copy(alpha = 1f),
-        titleEnd = end.copy(alpha = 1f),
+        // A translucent bar fill sits on the window: composite it over the background, never just drop its alpha.
+        titleStart = start.compositeOver(scheme.background).copy(alpha = 1f),
+        titleEnd = end.compositeOver(scheme.background).copy(alpha = 1f),
         onTitle = bar?.text ?: scheme.onSurface,
     )
 }

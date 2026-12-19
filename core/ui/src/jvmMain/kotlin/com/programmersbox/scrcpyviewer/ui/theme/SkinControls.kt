@@ -1,5 +1,10 @@
 package com.programmersbox.scrcpyviewer.ui.theme
 
+import com.programmersbox.scrcpyviewer.ui.theme.skin.PartFill
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.border
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.snap
@@ -64,6 +69,38 @@ internal fun skinLook(slot: SkinSlot, states: Set<SkinState>): Pair<PartLook, Bo
     return skin.look(slot, states)!! to dimmed
 }
 
+/** Whether the skin's [slot] recipe has its own [state]; when it doesn't, focus falls back to a primary ring. */
+@Composable
+internal fun skinHasState(slot: SkinSlot, state: SkinState): Boolean =
+    LocalSkin.current?.spec?.recipes?.get(slot)?.states?.containsKey(state) == true
+
+/** A 2 dp primary ring while [focused] and [slot]'s recipe draws no focus of its own, so keyboard focus always shows. */
+@Composable
+internal fun Modifier.skinFocusRing(slot: SkinSlot, focused: Boolean, shape: Shape): Modifier =
+    if (focused && !skinHasState(slot, SkinState.Focus)) border(2.dp, MaterialTheme.colorScheme.primary, shape) else this
+
+/** How long a skinned part's solid fill, text and brightness take to change state. */
+private const val SkinStateMillis = 200
+
+/**
+ * [look] with its solid fill, text and brightness animated from state to state (a short tween; a snap under reduce
+ * motion). Gradients and patterns change at once. Null stays null, through the same calls.
+ */
+@Composable
+internal fun animatedLook(look: PartLook?): PartLook? {
+    val reduce = LocalReduceMotion.current
+    val solid = (look?.fill as? PartFill.Solid)?.color
+    val fill by animateColorAsState(solid ?: Color.Transparent, if (reduce) snap() else tween(SkinStateMillis))
+    val text by animateColorAsState(look?.text ?: Color.Transparent, if (reduce) snap() else tween(SkinStateMillis))
+    val brightness by animateFloatAsState(look?.brightness ?: 1f, if (reduce) snap() else tween(SkinStateMillis))
+    if (look == null) return null
+    return look.copy(
+        fill = if (solid != null) PartFill.Solid(fill) else look.fill,
+        text = if (look.text != null) text else null,
+        brightness = brightness,
+    )
+}
+
 /**
  * A button drawn from [slot]'s recipe: the skin's part behind Material's button, which keeps the ripple, padding,
  * semantics and content. The offset moves the whole button, drawn only; brightness and dimming touch the part only.
@@ -86,7 +123,8 @@ internal fun SkinnedButton(
     val hovered by source.collectIsHoveredAsState()
     val pressed by source.collectIsPressedAsState()
     val focused by source.collectIsFocusedAsState()
-    val (base, dimmed) = skinLook(slot, skinStates(enabled, hovered, pressed, focused))
+    val (raw, dimmed) = skinLook(slot, skinStates(enabled, hovered, pressed, focused))
+    val base = animatedLook(raw)!!
     val look = if (callerColors != null) base.copy(fill = null) else base
     val partShape = look.corner?.let(::skinShape) ?: shape
     val text = (callerColors?.second ?: look.text ?: defaultText).let { if (dimmed) it.copy(alpha = DisabledContent) else it }
@@ -138,8 +176,8 @@ internal fun SkinnedSwitch(
     val focused by source.collectIsFocusedAsState()
     val states = skinStates(enabled, hovered, pressed = false, focused, checked = checked)
     val skin = LocalSkin.current!!
-    val track = skin.look(SkinSlot.SwitchTrack, states)
-    val thumb = skin.look(SkinSlot.SwitchThumb, states)
+    val track = animatedLook(skin.look(SkinSlot.SwitchTrack, states))
+    val thumb = animatedLook(skin.look(SkinSlot.SwitchThumb, states))
     val dimmed = !enabled
     val reduce = LocalReduceMotion.current
     val x by animateDpAsState(if (checked) 20.dp else 0.dp, if (reduce) snap() else spring())
@@ -150,8 +188,15 @@ internal fun SkinnedSwitch(
     }
     Box(modifier.then(toggle).size(52.dp, 32.dp).graphicsLayer { alpha = if (dimmed) 0.5f else 1f }) {
         val trackShape = track?.corner?.let(::skinShape) ?: skinShape(999.dp)
-        val trackFill = if (checked) scheme.primary else scheme.surfaceContainerHighest
-        Box(Modifier.matchParentSize().then(track?.let { Modifier.skinPart(it, trackShape, trackFill) } ?: Modifier.skinPart(EmptyLook, trackShape, trackFill)))
+        val trackFill by animateColorAsState(
+            if (checked) scheme.primary else scheme.surfaceContainerHighest,
+            if (reduce) snap() else tween(SkinStateMillis),
+        )
+        Box(
+            Modifier.matchParentSize()
+                .then(track?.let { Modifier.skinPart(it, trackShape, trackFill) } ?: Modifier.skinPart(EmptyLook, trackShape, trackFill))
+                .skinFocusRing(SkinSlot.SwitchTrack, focused, trackShape),
+        )
         val thumbShape = thumb?.corner?.let(::skinShape) ?: skinShape(999.dp)
         val thumbFill = if (checked) scheme.onPrimary else scheme.outline
         Box(
@@ -177,7 +222,8 @@ internal fun SkinnedCheckbox(
     val source = interactionSource ?: remember { MutableInteractionSource() }
     val hovered by source.collectIsHoveredAsState()
     val focused by source.collectIsFocusedAsState()
-    val (look, dimmed) = skinLook(SkinSlot.Checkbox, skinStates(enabled, hovered, pressed = false, focused, checked = checked))
+    val (raw, dimmed) = skinLook(SkinSlot.Checkbox, skinStates(enabled, hovered, pressed = false, focused, checked = checked))
+    val look = animatedLook(raw)!!
     val reduce = LocalReduceMotion.current
     val tick by animateColorAsState(
         if (checked) (look.text ?: scheme.onPrimary) else Color.Transparent,
@@ -198,7 +244,8 @@ internal fun SkinnedCheckbox(
     Box(
         modifier.then(toggle).padding(3.dp).size(18.dp)
             .graphicsLayer { alpha = if (dimmed) DisabledContent else 1f }
-            .skinPart(framed, shape, if (checked) scheme.primary else null),
+            .skinPart(framed, shape, if (checked) scheme.primary else null)
+            .skinFocusRing(SkinSlot.Checkbox, focused, shape),
     ) {
         Canvas(Modifier.size(18.dp)) {
             val w = size.width
@@ -215,7 +262,11 @@ private val EmptyLook = PartLook(
     offset = androidx.compose.ui.unit.DpOffset.Zero, brightness = 1f, font = null,
 )
 
-/** The outlined text field drawn from the `field` recipe: the skin's part behind a borderless Material field. */
+/**
+ * The outlined text field drawn from the `field` recipe. The skin's part is the outlined box only (Material's
+ * container slot), so the label's inset and the supporting text stay on the backdrop. An error, or focus the recipe
+ * doesn't draw, adds a 2 dp ring on the same box.
+ */
 @Composable
 internal fun SkinnedTextField(
     value: String,
@@ -242,27 +293,69 @@ internal fun SkinnedTextField(
     val source = remember { MutableInteractionSource() }
     val hovered by source.collectIsHoveredAsState()
     val focused by source.collectIsFocusedAsState()
-    val (look, dimmed) = skinLook(SkinSlot.Field, skinStates(enabled, hovered, pressed = false, focused))
+    val (raw, dimmed) = skinLook(SkinSlot.Field, skinStates(enabled, hovered, pressed = false, focused))
+    val look = animatedLook(raw)!!
     val partShape = look.corner?.let(::skinShape) ?: shape
     val ink = (look.text ?: scheme.onSurface).let { if (dimmed) it.copy(alpha = DisabledContent) else it }
     val clear = Color.Transparent
-    androidx.compose.material3.OutlinedTextField(
-        value = value, onValueChange = onValueChange,
-        modifier = modifier.skinPart(look, partShape, scheme.surface),
-        enabled = enabled, readOnly = readOnly,
-        textStyle = textStyle.let { s -> look.font?.let { s.copy(fontFamily = it) } ?: s },
-        label = label, placeholder = placeholder, leadingIcon = leadingIcon, trailingIcon = trailingIcon,
-        supportingText = supportingText, isError = isError, visualTransformation = visualTransformation,
-        keyboardOptions = keyboardOptions, keyboardActions = keyboardActions, singleLine = singleLine,
-        maxLines = maxLines, minLines = minLines, interactionSource = source, shape = partShape,
-        colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = clear, unfocusedContainerColor = clear, disabledContainerColor = clear,
-            errorContainerColor = clear,
-            focusedBorderColor = clear, unfocusedBorderColor = clear, disabledBorderColor = clear,
-            errorBorderColor = scheme.error,
-            focusedTextColor = ink, unfocusedTextColor = ink, disabledTextColor = ink, cursorColor = ink,
-            focusedLabelColor = ink, unfocusedLabelColor = ink.copy(alpha = ink.alpha * 0.7f),
-        ),
+    val colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+        focusedContainerColor = clear, unfocusedContainerColor = clear, disabledContainerColor = clear,
+        errorContainerColor = clear,
+        focusedBorderColor = clear, unfocusedBorderColor = clear, disabledBorderColor = clear, errorBorderColor = clear,
+        focusedTextColor = ink, unfocusedTextColor = ink, disabledTextColor = ink, cursorColor = ink,
+        focusedLabelColor = ink, unfocusedLabelColor = ink.copy(alpha = ink.alpha * 0.7f),
+    )
+    val style = textStyle.merge(androidx.compose.ui.text.TextStyle(color = ink))
+        .let { s -> look.font?.let { s.copy(fontFamily = it) } ?: s }
+    androidx.compose.foundation.text.BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        // Material's outlined field leaves room above the box for its floating label.
+        modifier = modifier.then(if (label != null) Modifier.padding(top = 8.dp) else Modifier)
+            .defaultMinSize(
+                androidx.compose.material3.OutlinedTextFieldDefaults.MinWidth,
+                androidx.compose.material3.OutlinedTextFieldDefaults.MinHeight,
+            ),
+        enabled = enabled,
+        readOnly = readOnly,
+        textStyle = style,
+        keyboardOptions = keyboardOptions,
+        keyboardActions = keyboardActions,
+        singleLine = singleLine,
+        maxLines = maxLines,
+        minLines = minLines,
+        visualTransformation = visualTransformation,
+        interactionSource = source,
+        cursorBrush = androidx.compose.ui.graphics.SolidColor(if (isError) scheme.error else ink),
+        decorationBox = { inner ->
+            androidx.compose.material3.OutlinedTextFieldDefaults.DecorationBox(
+                value = value,
+                innerTextField = inner,
+                enabled = enabled,
+                singleLine = singleLine,
+                visualTransformation = visualTransformation,
+                interactionSource = source,
+                isError = isError,
+                label = label,
+                placeholder = placeholder,
+                leadingIcon = leadingIcon,
+                trailingIcon = trailingIcon,
+                supportingText = supportingText,
+                colors = colors,
+                container = {
+                    val ring = when {
+                        isError -> Modifier.border(2.dp, scheme.error, partShape)
+                        else -> Modifier.skinFocusRing(SkinSlot.Field, focused, partShape)
+                    }
+                    Box(
+                        Modifier.fillMaxSize()
+                            .graphicsLayer { alpha = if (dimmed) DisabledContainer / DisabledContent else 1f }
+                            .skinPart(look, partShape, scheme.surface)
+                            .then(ring),
+                    )
+                },
+            )
+        },
     )
 }
 
