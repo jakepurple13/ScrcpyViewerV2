@@ -1,5 +1,9 @@
 package com.programmersbox.scrcpyviewer.ui
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineScope
+import com.programmersbox.scrcpyviewer.skins.withSkin
+import com.programmersbox.scrcpyviewer.skins.SkinRepository
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -72,24 +76,37 @@ class StylesScreenshotTest {
         advanced = false,
     )
 
-    private fun settings(style: ThemeStyle, mode: ThemeMode, retroPalette: Boolean) = Settings(
+    private fun settings(style: ThemeStyle, mode: ThemeMode, retroPalette: Boolean, skin: String? = null) = Settings(
         themeMode = mode, themePalette = ThemePalette.Indigo.name, themeStyle = style.name, retroPalette = retroPalette,
+        customSkin = skin,
     )
+
+    /** The sample skins, from a repository on an empty folder. */
+    private val skins by lazy {
+        SkinRepository(Files.createTempDirectory("skins"), CoroutineScope(Dispatchers.Unconfined)) { emptySet() }.also { it.rescan() }
+    }
+
+    /** File-name part for a sample [skin] id (`builtin:candy` → `-candy`). */
+    private fun skinPart(skin: String?) = skin?.let { "-" + it.substringAfter(':') } ?: ""
 
     @androidx.compose.runtime.Composable
     private fun shell(s: Settings, content: @androidx.compose.runtime.Composable () -> Unit) {
-        ScrcpyViewerTheme(s.appTheme) {
+        ScrcpyViewerTheme(s.appTheme.withSkin(skins, s.customSkin)) {
             Box(Modifier.fillMaxSize().styleBackdrop()) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) { content() }
             }
         }
     }
 
-    private fun devices(style: ThemeStyle, mode: ThemeMode, retroPalette: Boolean = false, advanced: Boolean = false) {
-        val name = "styles-devices-${style.name.lowercase()}${if (retroPalette) "-palette" else ""}${if (advanced) "-advanced" else ""}-${mode.name.lowercase()}.png"
+    private fun devices(
+        style: ThemeStyle, mode: ThemeMode, retroPalette: Boolean = false, advanced: Boolean = false,
+        skin: String? = null, width: Int = 1280,
+    ) {
+        val narrow = if (width < 1280) "-$width" else ""
+        val name = "styles-devices-${style.name.lowercase()}${skinPart(skin)}${if (retroPalette) "-palette" else ""}${if (advanced) "-advanced" else ""}$narrow-${mode.name.lowercase()}.png"
         val out = outDir.resolve(name)
-        renderToPng(1280, 760, out, settleMillis = 1_000) {
-            shell(settings(style, mode, retroPalette)) {
+        renderToPng(width, 760, out, settleMillis = 1_000) {
+            shell(settings(style, mode, retroPalette, skin)) {
                 DevicesContent(
                     devices.copy(advanced = advanced), {}, {}, {}, {}, { _, _ -> }, { _, _ -> }, {}, {}, {},
                     panes = screenshotPanes(),
@@ -99,10 +116,10 @@ class StylesScreenshotTest {
         assertTrue(Files.size(out) > 10_000, "$name should not be blank")
     }
 
-    private fun appearance(style: ThemeStyle, mode: ThemeMode, retroPalette: Boolean = false) {
-        val name = "styles-settings-${style.name.lowercase()}${if (retroPalette) "-palette" else ""}-${mode.name.lowercase()}.png"
+    private fun appearance(style: ThemeStyle, mode: ThemeMode, retroPalette: Boolean = false, skin: String? = null) {
+        val name = "styles-settings-${style.name.lowercase()}${skinPart(skin)}${if (retroPalette) "-palette" else ""}-${mode.name.lowercase()}.png"
         val out = outDir.resolve(name)
-        val s = settings(style, mode, retroPalette)
+        val s = settings(style, mode, retroPalette, skin)
         renderToPng(1280, 900, out, settleMillis = 1_000) {
             shell(s) {
                 SettingsContent(
@@ -166,4 +183,20 @@ class StylesScreenshotTest {
     @Test fun `soft chips dark`() = chips(ThemeStyle.Soft, ThemeMode.Dark)
     @Test fun `retro chips light`() = chips(ThemeStyle.Retro, ThemeMode.Light)
     @Test fun `retro chips dark`() = chips(ThemeStyle.Retro, ThemeMode.Dark)
+
+    @Test fun `equalizer devices light`() = devices(ThemeStyle.Custom, ThemeMode.Light, skin = "builtin:equalizer")
+    @Test fun `equalizer devices dark`() = devices(ThemeStyle.Custom, ThemeMode.Dark, skin = "builtin:equalizer")
+    @Test fun `equalizer devices narrow light`() = devices(ThemeStyle.Custom, ThemeMode.Light, skin = "builtin:equalizer", width = 360)
+    @Test fun `brutal devices light`() = devices(ThemeStyle.Custom, ThemeMode.Light, skin = "builtin:brutal")
+    @Test fun `brutal devices dark`() = devices(ThemeStyle.Custom, ThemeMode.Dark, skin = "builtin:brutal")
+    @Test fun `candy devices light`() = devices(ThemeStyle.Custom, ThemeMode.Light, skin = "builtin:candy")
+    @Test fun `candy devices dark`() = devices(ThemeStyle.Custom, ThemeMode.Dark, skin = "builtin:candy")
+    @Test fun `mainframe devices`() = devices(ThemeStyle.Custom, ThemeMode.Dark, skin = "builtin:mainframe")
+    @Test fun `equalizer settings light`() = appearance(ThemeStyle.Custom, ThemeMode.Light, skin = "builtin:equalizer")
+    @Test fun `equalizer settings dark`() = appearance(ThemeStyle.Custom, ThemeMode.Dark, skin = "builtin:equalizer")
+    @Test fun `brutal settings light`() = appearance(ThemeStyle.Custom, ThemeMode.Light, skin = "builtin:brutal")
+    @Test fun `brutal settings dark`() = appearance(ThemeStyle.Custom, ThemeMode.Dark, skin = "builtin:brutal")
+    @Test fun `candy settings light`() = appearance(ThemeStyle.Custom, ThemeMode.Light, skin = "builtin:candy")
+    @Test fun `candy settings dark`() = appearance(ThemeStyle.Custom, ThemeMode.Dark, skin = "builtin:candy")
+    @Test fun `mainframe settings`() = appearance(ThemeStyle.Custom, ThemeMode.Dark, skin = "builtin:mainframe")
 }
