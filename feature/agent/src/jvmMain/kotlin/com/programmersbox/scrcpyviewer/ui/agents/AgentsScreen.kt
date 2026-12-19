@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.agents
 
+import com.programmersbox.scrcpyviewer.ui.theme.materialRows
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -289,7 +290,7 @@ fun AgentsScreen(
 @Composable
 private fun AgentList(state: BoardState, selected: AgentRowKey?, actions: AgentsActions, onSelect: (ControlRow) -> Unit) {
     val reduceMotion = LocalReduceMotion.current
-    val material = currentStyle == ThemeStyle.Material
+    val material = materialRows
     val highlight = rememberRowHighlight()
     Column(
         Modifier.fillMaxSize()
@@ -381,7 +382,7 @@ private fun <T> ExpandingRows(
 @Composable
 private fun ControlRowItem(row: ControlRow, selected: Boolean, highlight: RowHighlight, actions: AgentsActions, onClick: () -> Unit) {
     val shape = styledCorner(12.dp)
-    val material = currentStyle == ThemeStyle.Material
+    val material = materialRows
     val origin = remember { RowOrigin() }
     Column(
         Modifier

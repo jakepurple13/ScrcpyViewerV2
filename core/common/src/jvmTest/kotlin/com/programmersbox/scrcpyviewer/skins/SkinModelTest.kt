@@ -26,6 +26,28 @@ class SkinModelTest {
     }
 
     @Test
+    fun `forStates layers selected under hover under pressed`() {
+        val a = SkinFill.Solid(SkinColor.Hex(0xFFAAAAAA))
+        val b = SkinFill.Solid(SkinColor.Hex(0xFFBBBBBB))
+        val r = Recipe(
+            corner = 2f,
+            states = mapOf(
+                SkinState.Selected to Recipe(fill = a),
+                SkinState.Hover to Recipe(fill = b),
+                SkinState.Pressed to Recipe(offset = SkinOffset(1f, 1f)),
+                SkinState.Disabled to Recipe(brightness = 0.8f),
+            ),
+        )
+        assertEquals(
+            Recipe(fill = b, corner = 2f, offset = SkinOffset(1f, 1f)),
+            r.forStates(setOf(SkinState.Selected, SkinState.Hover, SkinState.Pressed)),
+        )
+        assertEquals(Recipe(fill = a, corner = 2f), r.forStates(setOf(SkinState.Selected)))
+        assertEquals(r.forState(SkinState.Disabled), r.forStates(setOf(SkinState.Disabled, SkinState.Pressed)))
+        assertEquals(Recipe(corner = 2f), r.forStates(emptySet()))
+    }
+
+    @Test
     fun `slots match the spec`() {
         assertEquals(29, SkinSlot.entries.size)
         assertEquals(emptySet(), SkinSlot.Window.states)

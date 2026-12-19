@@ -1,5 +1,7 @@
 package com.programmersbox.scrcpyviewer.ui.devices
 
+import com.programmersbox.scrcpyviewer.skins.SkinSlot
+import com.programmersbox.scrcpyviewer.ui.theme.skinHas
 import com.programmersbox.scrcpyviewer.ui.mirror.mirrorOrigin
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -486,6 +488,7 @@ private fun Modifier.presetField(shape: androidx.compose.ui.graphics.Shape): Mod
     val scheme = MaterialTheme.colorScheme
     return when (currentStyle) {
         ThemeStyle.Material -> clip(shape).border(1.dp, scheme.outline, shape)
+        ThemeStyle.Custom if !skinHas(SkinSlot.Field) -> clip(shape).border(1.dp, scheme.outline, shape)
         ThemeStyle.Retro -> background(scheme.surfaceContainerLowest).styleSunken(shape).clip(shape)
         else -> styleSunken(shape).clip(shape).background(styledFieldColors().unfocusedContainerColor)
     }

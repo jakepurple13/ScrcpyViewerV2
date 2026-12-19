@@ -78,6 +78,8 @@ data class Settings(
     val customNeon: CustomNeon = CustomNeon(),
     /** A [ThemeStyle] name; unknown or missing names fall back to Material. */
     val themeStyle: String = ThemeStyle.Material.name,
+    /** The skin Custom draws, a skin id (`builtin:equalizer` or a file name in the skins folder); null until picked. */
+    val customSkin: String? = null,
     /** Retro 95 follows the palette instead of the classic gray and navy. */
     val retroPalette: Boolean = false,
     /** Glass shows the blurred desktop behind windows (macOS). */

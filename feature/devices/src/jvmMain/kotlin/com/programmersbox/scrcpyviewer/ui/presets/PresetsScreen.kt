@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.presets
 
+import com.programmersbox.scrcpyviewer.ui.theme.materialRows
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.animateBounds
@@ -306,7 +307,7 @@ private fun PresetList(
         val highlight = rememberRowHighlight()
         Column(
             Modifier.verticalScroll(rememberScrollState()).then(
-                if (currentStyle == ThemeStyle.Material) Modifier.highlightContainer(highlight) else Modifier,
+                if (materialRows) Modifier.highlightContainer(highlight) else Modifier,
             ),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -336,7 +337,7 @@ private fun PresetRow(
 ) {
     val shape = styledCorner(12.dp)
     val n = preset.options.entries.size
-    val material = currentStyle == ThemeStyle.Material
+    val material = materialRows
     val origin = remember { RowOrigin() }
     Row(
         Modifier

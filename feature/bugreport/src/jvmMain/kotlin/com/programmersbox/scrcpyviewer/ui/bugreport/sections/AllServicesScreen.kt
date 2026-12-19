@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.bugreport.sections
 
+import com.programmersbox.scrcpyviewer.ui.theme.materialRows
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -189,7 +190,7 @@ private fun KindChips(counts: Map<EntryKind, Int>, hidden: Set<EntryKind>, onTog
 private fun EntryList(entries: List<ReportEntry>, selected: ReportEntry?, query: String, onPick: (ReportEntry) -> Unit) {
     val reduce = LocalReduceMotion.current
     val match = matchBackground()
-    val material = currentStyle == ThemeStyle.Material
+    val material = materialRows
     val highlight = rememberSelectionHighlight()
     val shape = styledCorner(8.dp)
     val groups = remember(entries) { entries.groupBy { it.kind } }

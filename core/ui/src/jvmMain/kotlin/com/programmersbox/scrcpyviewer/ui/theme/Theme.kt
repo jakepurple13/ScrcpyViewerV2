@@ -1,5 +1,13 @@
 package com.programmersbox.scrcpyviewer.ui.theme
 
+import com.programmersbox.scrcpyviewer.skins.SkinLooks
+import com.programmersbox.scrcpyviewer.ui.theme.skin.LocalSkin
+import com.programmersbox.scrcpyviewer.ui.theme.skin.ResolvedSkin
+import com.programmersbox.scrcpyviewer.ui.theme.skin.fromSkin
+import com.programmersbox.scrcpyviewer.ui.theme.skin.skinShapes
+import com.programmersbox.scrcpyviewer.ui.theme.skin.skinTokens
+import com.programmersbox.scrcpyviewer.ui.theme.skin.skinTypography
+
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -34,6 +42,11 @@ val LocalAppTheme = staticCompositionLocalOf<AppTheme?> { null }
 @Composable
 fun ScrcpyViewerTheme(theme: AppTheme, content: @Composable () -> Unit) {
     val dark = theme.mode.isDark()
+    val looks = theme.skin.takeIf { theme.style == ThemeStyle.Custom }
+    if (looks != null) {
+        SkinTheme(theme, looks, dark, content)
+        return
+    }
     val scheme = remember(theme, dark) { colorSchemeFor(theme, dark) }
     val tokens = remember(theme, scheme, dark) { styleTokens(theme, scheme, dark) }
     // Light mode keeps the neon colors with a softer glow. Retro never glows.
@@ -41,11 +54,35 @@ fun ScrcpyViewerTheme(theme: AppTheme, content: @Composable () -> Unit) {
         ?.let { NeonGlow(scheme.primary, if (dark) it else it * 0.6f) }
     CompositionLocalProvider(
         LocalAppTheme provides theme, LocalNeonGlow provides glow, LocalStyleTokens provides tokens,
+        LocalSkin provides null,
     ) {
         MaterialTheme(
             colorScheme = scheme,
             shapes = remember(theme.style) { shapesFor(theme.style) },
             typography = remember(theme.style) { typographyFor(theme.style) },
+            content = content,
+        )
+    }
+}
+
+/**
+ * Custom with a skin: Material's Teal scheme for the skin's mode (a one-look skin always uses light) under the
+ * skin's colors, its type and corners. Pure black, Neon and the palette don't apply.
+ */
+@Composable
+private fun SkinTheme(theme: AppTheme, looks: SkinLooks, dark: Boolean, content: @Composable () -> Unit) {
+    val skinDark = dark && !looks.dark.oneLook
+    val skin = remember(looks, skinDark) { ResolvedSkin(if (skinDark) looks.dark else looks.light) }
+    val scheme = remember(skin, skinDark) { colorSchemeFor(AppTheme(), skinDark).fromSkin(skin.spec) }
+    val tokens = remember(skin, scheme, dark) { skinTokens(skin, scheme, dark) }
+    CompositionLocalProvider(
+        LocalAppTheme provides theme, LocalNeonGlow provides null, LocalStyleTokens provides tokens,
+        LocalSkin provides skin,
+    ) {
+        MaterialTheme(
+            colorScheme = scheme,
+            shapes = remember(skin) { skinShapes(skin.corner) },
+            typography = remember(skin) { skinTypography(skin) },
             content = content,
         )
     }

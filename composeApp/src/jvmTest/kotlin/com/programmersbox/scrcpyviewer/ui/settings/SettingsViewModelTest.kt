@@ -81,6 +81,18 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun `picking Custom the first time picks Equalizer`() {
+        val vm = vm()
+        vm.setStyle(com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle.Custom)
+        assertEquals("Custom", settings.settings.value.themeStyle)
+        assertEquals("builtin:equalizer", settings.settings.value.customSkin)
+        settings.update { it.copy(customSkin = "x.json") }
+        vm.setStyle(com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle.Retro)
+        vm.setStyle(com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle.Custom)
+        assertEquals("x.json", settings.settings.value.customSkin)
+    }
+
+    @Test
     fun `launch quit animation choice is saved`() {
         val vm = vm()
         vm.setLaunchQuitAnimation(com.programmersbox.scrcpyviewer.state.LaunchQuitAnimation.Off)

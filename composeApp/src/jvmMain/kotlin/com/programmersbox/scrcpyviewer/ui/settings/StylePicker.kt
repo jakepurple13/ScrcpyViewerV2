@@ -1,5 +1,11 @@
 package com.programmersbox.scrcpyviewer.ui.settings
 
+import androidx.compose.runtime.collectAsState
+import org.koin.mp.KoinPlatform
+import com.programmersbox.scrcpyviewer.ui.theme.AppTheme
+import com.programmersbox.scrcpyviewer.skins.withSkin
+import com.programmersbox.scrcpyviewer.skins.SkinRepository
+import com.programmersbox.scrcpyviewer.skins.BuiltinSkins
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -87,7 +93,7 @@ internal fun StyleControl(b: SettingsBindings) {
                             source.mark(origin)
                             b.actions.onStyle(style)
                         },
-                        preview = { ScrcpyViewerTheme(theme.copy(style = style)) { StylePreview() } },
+                        preview = { ScrcpyViewerTheme(previewTheme(theme, style, b.state.settings.customSkin)) { StylePreview() } },
                         modifier = Modifier.glideOnWrap(this@LookaheadScope).then(source.modifier),
                     )
                 }
@@ -171,6 +177,20 @@ private fun StyleTile(
     }
 }
 
+/**
+ * [theme] in [style] for its tile. Custom shows the picked skin, or the first sample before one is picked; without the
+ * app's skins (scene tests with no Koin) it shows Material.
+ */
+@Composable
+private fun previewTheme(theme: AppTheme, style: ThemeStyle, customSkin: String?): AppTheme {
+    if (style != ThemeStyle.Custom) return theme.copy(style = style, skin = null)
+    val skins = remember { KoinPlatform.getKoinOrNull()?.getOrNull<SkinRepository>() } ?: return theme.copy(style = style)
+    val entries by skins.entries.collectAsState()
+    return remember(theme, customSkin, entries) {
+        theme.copy(style = ThemeStyle.Custom).withSkin(skins, customSkin ?: BuiltinSkins.first.value)
+    }
+}
+
 /** A card with a pressed-in field and a raised button, drawn with the enclosing theme's style. */
 @Composable
 private fun StylePreview() {
@@ -207,7 +227,7 @@ private fun StylePreview() {
                         .clip(pill)
                         .background(
                             when (tokens.style) {
-                                ThemeStyle.Material, ThemeStyle.Glass -> scheme.primary
+                                ThemeStyle.Material, ThemeStyle.Glass, ThemeStyle.Custom -> scheme.primary
                                 ThemeStyle.Soft, ThemeStyle.Retro -> scheme.surface
                             },
                         ),

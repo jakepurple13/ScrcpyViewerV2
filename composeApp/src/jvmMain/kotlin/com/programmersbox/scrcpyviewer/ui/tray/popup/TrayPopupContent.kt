@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.tray.popup
 
+import com.programmersbox.scrcpyviewer.ui.theme.materialRows
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -483,7 +484,7 @@ private fun attentionText(device: PopupDevice): String = when (device.status) {
 private fun Strip(state: TrayPopupUiState, onEvent: (PopupEvent) -> Unit) {
     val reduce = LocalReduceMotion.current
     val shape = RoundedCornerShape(12.dp)
-    val material = currentStyle == ThemeStyle.Material
+    val material = materialRows
     val highlight = rememberSelectionHighlight()
     // Devices already listed when the strip appears do not grow in; later arrivals do.
     val initial = remember { state.devices.mapTo(HashSet()) { it.serial } }

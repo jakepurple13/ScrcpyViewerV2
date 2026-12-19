@@ -139,6 +139,20 @@ fun Recipe.forState(state: SkinState?): Recipe {
     return base.overlay(over.copy(states = emptyMap()))
 }
 
+/** The order states are laid over the normal recipe; later ones win. */
+private val LayerOrder = listOf(SkinState.Selected, SkinState.Checked, SkinState.Hover, SkinState.Focus, SkinState.Pressed)
+
+/**
+ * The recipe to draw while every state in [active] holds: [SkinState.Disabled] alone when present, otherwise the
+ * normal recipe with selected, checked, hover, focus and pressed laid over it in that order. No states are left.
+ */
+fun Recipe.forStates(active: Set<SkinState>): Recipe {
+    if (SkinState.Disabled in active) return forState(SkinState.Disabled)
+    return LayerOrder.filter { it in active }.fold(copy(states = emptyMap())) { acc, s ->
+        states[s]?.let { acc.overlay(it.copy(states = emptyMap())) } ?: acc
+    }
+}
+
 private val Pressable = setOf(SkinState.Hover, SkinState.Pressed, SkinState.Focus, SkinState.Disabled)
 private val Selectable = Pressable + SkinState.Selected
 private val Checkable = setOf(SkinState.Hover, SkinState.Checked, SkinState.Focus, SkinState.Disabled)

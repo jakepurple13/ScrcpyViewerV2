@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.di
 
+import com.programmersbox.scrcpyviewer.skins.SkinRepository
 import com.programmersbox.scrcpyviewer.APP_VERSION
 import com.programmersbox.scrcpyviewer.AppDataDir
 import com.programmersbox.scrcpyviewer.Os
@@ -156,6 +157,11 @@ class StorageModule {
 
     @Singleton
     fun appSettings(@Provided dataDir: DataDir): AppSettings = AppSettings(dataDir.path.resolve("settings.json"))
+
+    /** The user's skins folder and the sample skins; Main starts its watcher. */
+    @Singleton
+    fun skinRepository(@Provided dataDir: DataDir, scope: AppScope): SkinRepository =
+        SkinRepository(dataDir.path.resolve("skins"), scope)
 
     /** One wrap switch for the whole app, so every window's logcat views share and save it. */
     @Singleton

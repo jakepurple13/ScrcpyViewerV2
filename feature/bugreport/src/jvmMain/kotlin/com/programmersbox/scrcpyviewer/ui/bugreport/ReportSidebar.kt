@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.bugreport
 
+import com.programmersbox.scrcpyviewer.ui.theme.materialRows
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloat
@@ -206,7 +207,7 @@ private fun SectionList(
     onSelect: (ReportSection) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val material = currentStyle == ThemeStyle.Material
+    val material = materialRows
     val highlight = rememberSelectionHighlight()
     val shape = styledCorner(18.dp)
     // Scrolls, so a short window keeps every section reachable.
@@ -260,7 +261,7 @@ private fun SectionIcons(
     onSelect: (ReportSection) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val material = currentStyle == ThemeStyle.Material
+    val material = materialRows
     val highlight = rememberSelectionHighlight()
     val shape = styledCorner(12.dp)
     Column(

@@ -77,6 +77,15 @@ class SkinResolverTest {
     }
 
     @Test
+    fun `setRoles names what the chain set for the mode`() {
+        val parent = skin("""{"format":1,"name":"P","colors":{"primary":"#112233"}}""")
+        val child = skin("""{"format":1,"name":"C","extends":"P","colors":{"lcd":"#000000"},"dark":{"colors":{"surface":"#101010"}}}""")
+        assertEquals(setOf("primary", "lcd"), resolve(child, false, parent).setRoles)
+        assertEquals(setOf("primary", "lcd", "surface"), resolve(child, true, parent).setRoles)
+        assertEquals(emptySet(), resolve(skin("""{"format":1,"name":"X"}""")).setRoles)
+    }
+
+    @Test
     fun `argb applies token alpha`() {
         val spec = resolve(skin("""{"format":1,"name":"X","colors":{"primary":"#006a6a"}}"""))
         assertEquals(0x80006A6A, spec.argb(SkinColor.Token("primary", 50)))

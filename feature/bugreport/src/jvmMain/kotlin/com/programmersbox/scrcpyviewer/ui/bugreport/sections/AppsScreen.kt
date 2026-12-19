@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.bugreport.sections
 
+import com.programmersbox.scrcpyviewer.ui.theme.materialRows
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -162,7 +163,7 @@ private fun AppList(apps: List<AppInfo>, search: String, picked: String?, onPick
     val partial = apps.any { it.system == null || it.debuggable == null }
     val match = matchBackground()
     val sub = if (partial && apps.any { it.system == null }) "${apps.size} packages" else "${apps.size} packages · $yours you installed"
-    val material = currentStyle == ThemeStyle.Material
+    val material = materialRows
     val highlight = rememberSelectionHighlight()
     val rowShape = styledCorner(8.dp)
     val listModifier = if (material) Modifier.selectionHighlight(highlight, MaterialTheme.colorScheme.secondaryContainer, rowShape) else Modifier
