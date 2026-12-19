@@ -1,0 +1,926 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Skin editor window</title>
+<meta name="claude:search" content="An interactive mockup of a skin editor window for a desktop Android mirroring app: a parts list, a live preview showing every control in every state, an inspector for colors, borders, corners and shadows, and the skin's JSON with the picked part highlighted. Switch window widths to see the layout adapt. Similar to a theme designer or Winamp skin maker.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;900&family=Chakra+Petch:wght@400;600&family=Geist:wght@400;500;600&family=IBM+Plex+Mono:wght@400;600&family=Nunito:wght@500;800&family=VT323&display=swap">
+<style>
+:root{color-scheme:light dark;
+ --bg:light-dark(#f4fbfa,#0e1515);--ink:light-dark(#161d1d,#dde4e3);--sub:light-dark(#3f4948,#bec9c8);
+ --card:light-dark(#e9efee,#1a2121);--card2:light-dark(#dde4e3,#252b2b);--line:light-dark(#bec9c8,#3f4948);
+ --pri:light-dark(#006a6a,#4cdada);--onpri:light-dark(#fff,#003737);--sel:light-dark(#cce8e7,#324b4b);--onsel:light-dark(#051f1f,#cce8e7);
+ --warn:light-dark(#8c4a00,#ffb870);--warnbg:light-dark(#ffdcc0,#4a2800)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Geist,system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(24px,3.5vw,52px);padding-inline:max(4vw,16px)}
+.in{max-width:1280px;margin:0 auto}
+h1{font-size:clamp(32px,4.4vw,48px);line-height:1.05;margin:0 0 10px;font-weight:600;letter-spacing:-.01em}
+h2{font-size:26px;line-height:1.15;margin:0 0 14px;font-weight:600}
+h3{font-size:17px;margin:0 0 6px;font-weight:600}
+p{margin:0 0 12px;max-width:68ch}
+.lede{font-size:18px;color:var(--sub)}
+.note{font-size:13px;color:var(--sub)}
+button{font:inherit;color:inherit;cursor:pointer}
+:focus-visible{outline:3px solid var(--pri);outline-offset:2px}
+
+/* main grid */
+.main{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);gap:20px;align-items:start}
+@media(max-width:1020px){.main{grid-template-columns:minmax(0,1fr)}}
+
+/* stage */
+.stage{background:light-dark(#d5dcdb,#070b0b);border-radius:20px;padding:16px;display:flex;flex-direction:column;gap:12px}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+.seg{display:inline-flex;background:var(--card);border-radius:999px;padding:3px;gap:2px}
+.seg button{border:0;background:none;border-radius:999px;padding:8px 14px;min-height:40px;font-size:14px;color:var(--sub);transition:background .2s,color .2s}
+.seg button[aria-pressed=true]{background:var(--sel);color:var(--onsel);font-weight:600}
+.frame{display:flex;justify-content:center;overflow:hidden}
+
+/* ===== the fake app window: every look below comes from the skin ===== */
+.win{container:w/inline-size;width:100%;max-width:var(--ww,1000px);height:460px;display:flex;flex-direction:column;overflow:hidden;
+ border-radius:10px;box-shadow:0 18px 50px #0005,0 0 0 1px #0002;font-family:var(--f-body);font-size:calc(14px*var(--scale,1));
+ transition:max-width .5s cubic-bezier(.34,1.3,.64,1);view-transition-name:win;position:relative}
+.win *,.win{transition-property:background-color,color,border-color,box-shadow,border-radius,filter,transform,max-width;transition-duration:.25s,.25s,.25s,.25s,.45s,.15s,.1s,.5s;transition-timing-function:ease,ease,ease,ease,cubic-bezier(.34,1.4,.64,1),ease,ease,cubic-bezier(.34,1.3,.64,1)}
+.win.snap *,.win.snap{transition:none!important}
+.win [class*=k-]{border:0 solid transparent;box-shadow:none;background:none;color:inherit}
+.win button{font:inherit;color:inherit}
+.disp{font-family:var(--f-display);font-weight:var(--tw,600)}
+.k-titleBar{display:flex;align-items:center;gap:10px;padding:0 12px;height:38px;flex:none;font-weight:600;font-size:13px}
+.dots{display:flex;gap:7px}.dots i{width:12px;height:12px;border-radius:50%;display:block}
+.dots i:nth-child(1){background:#ff5f57}.dots i:nth-child(2){background:#febc2e}.dots i:nth-child(3){background:#28c840}
+.k-titleBar .grow{flex:1;text-align:center;margin-right:52px}
+.body{flex:1;display:flex;gap:8px;padding:8px;min-height:0}
+.k-rail{width:76px;flex:none;display:flex;flex-direction:column;gap:4px;padding:8px 6px}
+.k-railItem{border:0;display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 2px;font-size:11px}
+.k-railItem svg{width:20px;height:20px}
+.list{width:300px;flex:none;display:flex;flex-direction:column;gap:6px;padding:12px;overflow:hidden}
+.detail{flex:1;display:flex;flex-direction:column;gap:12px;padding:16px;overflow:auto}
+.hd{display:flex;align-items:center;gap:8px;justify-content:space-between}
+.hd .disp{font-size:1.45em;line-height:1.1}
+.k-field{display:flex;align-items:center;gap:8px;min-height:38px;padding:0 12px;width:100%;font:inherit}
+.k-field input{all:unset;flex:1;min-width:0;color:inherit;font:inherit}
+.k-listRow{display:flex;align-items:center;gap:10px;padding:9px 10px;text-align:left;width:100%}
+.k-listRow .t{flex:1;min-width:0}.k-listRow b{display:block;font-weight:600}.k-listRow small{opacity:.75;font-size:.86em}
+.dot{width:9px;height:9px;border-radius:50%;flex:none}
+.k-card{padding:12px 14px;display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px}
+.k-card div{display:flex;flex-direction:column}.k-card small{opacity:.75;font-size:.82em}.k-card b{font-size:1.25em;font-family:var(--f-display);font-weight:var(--tw,600)}
+.chips,.btns{display:flex;flex-wrap:wrap;gap:8px}
+.k-chip{min-height:32px;padding:0 12px;font-size:.92em;display:inline-flex;align-items:center;gap:6px}
+.k-button,.k-outlinedButton,.k-tonalButton{min-height:38px;padding:0 18px;font-weight:600;display:inline-flex;align-items:center;gap:8px}
+.k-button:disabled,.k-outlinedButton:disabled{cursor:default}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.k-switchTrack{width:48px;height:28px;padding:0;position:relative;flex:none}
+.k-switchThumb{position:absolute;top:50%;left:6px;width:16px;height:16px;transform:translateY(-50%);transition:left .3s cubic-bezier(.34,1.5,.64,1),width .2s,height .2s,background-color .25s}
+.k-switchTrack.on .k-switchThumb{left:24px;width:20px;height:20px}
+.back{display:none;border:0;background:none;align-items:center;gap:4px;padding:4px 0;font-size:.92em}
+.k-panel{border-radius:0}
+@container w (max-width:560px){.k-railItem span{display:none}.k-rail{width:52px}}
+@container w (max-width:660px){.list{width:auto;flex:1}.detail{display:none}
+ .win.pushed .list{display:none}.win.pushed .detail{display:flex;animation:push .38s cubic-bezier(.2,.9,.3,1.1)}.back{display:inline-flex}}
+@keyframes push{from{transform:translateX(40px);opacity:0}}
+.badge{position:absolute;inset:auto 12px 12px auto;background:#000c;color:#fff;font:13px Geist,sans-serif;padding:6px 10px;border-radius:8px;opacity:0;transition:opacity .25s;pointer-events:none}
+.badge.show{opacity:1}
+::view-transition-old(win),::view-transition-new(win){animation:none;mix-blend-mode:normal}
+::view-transition-old(root),::view-transition-new(root){animation:none}
+
+/* settings panel */
+.set{background:var(--card);border-radius:20px;padding:18px;display:flex;flex-direction:column;gap:14px}
+.crumb{font-size:13px;color:var(--sub)}
+.tiles{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+.tile{border:2px solid transparent;background:var(--bg);border-radius:14px;padding:6px 6px 8px;display:flex;flex-direction:column;gap:6px;align-items:stretch;font-size:13px;text-align:center;transition:border-color .2s,background .2s;position:relative}
+.tile[aria-pressed=true]{border-color:var(--pri);background:var(--sel);color:var(--onsel);font-weight:600}
+.th{height:42px;border-radius:8px;position:relative;overflow:hidden}
+.new{position:absolute;top:-7px;right:-4px;background:var(--pri);color:var(--onpri);font-size:11px;font-weight:600;border-radius:999px;padding:1px 7px}
+.custom{display:grid;grid-template-rows:1fr;transition:grid-template-rows .45s cubic-bezier(.34,1.2,.64,1),opacity .3s}
+.custom.closed{grid-template-rows:0fr;opacity:0}
+.custom>div{overflow:hidden;display:flex;flex-direction:column;gap:12px}
+.skins{display:flex;flex-direction:column;gap:4px}
+.sk{display:flex;gap:12px;align-items:center;border:0;background:none;border-radius:12px;padding:8px 10px;text-align:left;min-height:52px;transition:background .2s}
+.sk:hover{background:var(--card2)}
+.sk[aria-checked=true]{background:var(--sel);color:var(--onsel)}
+.sw{display:flex;border-radius:6px;overflow:hidden;flex:none;box-shadow:0 0 0 1px #0002}.sw i{width:10px;height:28px;display:block}
+.sk .t{flex:1;min-width:0}.sk b{display:block;font-weight:600;font-size:15px}.sk small{color:inherit;opacity:.75;font-size:13px}
+.wtag{background:var(--warnbg);color:var(--warn);border-radius:999px;font-size:12px;padding:2px 8px;font-weight:600;white-space:nowrap}
+.acts{display:flex;flex-wrap:wrap;gap:8px}
+.pb{border:1px solid var(--line);background:none;border-radius:999px;padding:8px 14px;min-height:40px;font-size:14px;color:var(--pri);font-weight:500}
+.pb:hover{background:var(--card2)}
+.pb.fill{background:var(--pri);color:var(--onpri);border-color:var(--pri)}
+.warns{background:var(--warnbg);color:var(--warn);border-radius:12px;padding:10px 12px;font-size:14px}
+.warns ul{margin:4px 0 0;padding-left:18px}
+.watch{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--sub)}
+.pulse{width:8px;height:8px;border-radius:50%;background:var(--pri)}
+.pulse.go{animation:pl .8s}
+@keyframes pl{0%{box-shadow:0 0 0 0 var(--pri)}100%{box-shadow:0 0 0 12px transparent}}
+
+/* editor */
+.ed{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:20px;align-items:start}
+@media(max-width:900px){.ed{grid-template-columns:minmax(0,1fr)}}
+.edbox{background:#0f1616;border-radius:16px;overflow:hidden;color:#dde4e3}
+.edbar{display:flex;gap:8px;align-items:center;padding:8px 10px 8px 14px;background:#1a2121;font-size:13px;flex-wrap:wrap}
+.edbar .f{flex:1;color:#bec9c8;font-family:"IBM Plex Mono",monospace}
+.edbar button{border:1px solid #3f4948;background:none;color:#9cf1f0;border-radius:999px;padding:6px 12px;min-height:36px;font-size:13px}
+.code{position:relative;height:560px}
+.code pre,.code textarea{position:absolute;inset:0;margin:0;padding:14px;border:0;font:13.5px/20px "IBM Plex Mono",monospace;white-space:pre;overflow:auto;tab-size:2;letter-spacing:0}
+.code textarea{width:100%;height:100%;resize:none;background:none;color:transparent;caret-color:#fff}
+.code textarea::selection{background:#4cdada55;color:transparent}
+.code pre{color:#dde4e3;pointer-events:none;scrollbar-width:none}
+.code textarea:focus-visible{outline:none}
+.j-k{color:#9cf1f0}.j-s{color:#ffd8a8}.j-n{color:#c9b8ff}.j-b{color:#ff9fb2}
+.code mark{background:#ff4f0026;color:inherit;border-radius:3px;box-shadow:0 0 0 2px #ff4f0040}
+
+/* skin editor */
+.view{display:flex;flex-direction:column;gap:14px}
+.view.enter{animation:vin .4s cubic-bezier(.2,.9,.3,1.05)}
+.view.back{animation:vback .4s cubic-bezier(.2,.9,.3,1.05)}
+@keyframes vin{from{transform:translateX(36px);opacity:0}}
+@keyframes vback{from{transform:translateX(-36px);opacity:0}}
+.edhead{display:flex;align-items:center;gap:6px}
+.edhead .grow{flex:1}
+.pb.ghost{border-color:transparent;padding-inline:8px}
+.ib{border:0;background:none;width:40px;height:40px;border-radius:50%;font-size:20px;color:var(--sub)}
+.ib:hover:not(:disabled){background:var(--card2)}.ib:disabled{opacity:.35;cursor:default}
+.seg.full{display:flex}.seg.full button{flex:1}
+.seg.sm button{padding:6px 10px;min-height:34px;font-size:13px}
+.seg.wrap{flex-wrap:wrap;border-radius:14px}
+.irow{display:flex;flex-direction:column;gap:6px;padding:10px 0;border-top:1px solid var(--line)}
+.il{display:flex;align-items:center;justify-content:space-between;gap:8px;font-weight:600;font-size:14px}
+.il small{font-weight:400;color:var(--sub);font-size:12px}
+.rst{border:0;background:none;color:var(--pri);font-size:12px;padding:2px 6px;border-radius:6px}
+.ic{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:13px}
+.cc{display:inline-flex;align-items:center;gap:6px;background:var(--bg);border-radius:10px;padding:4px 8px;flex-wrap:wrap}
+.cc select,.ic select,.fl select,.fl input,.crow input.hex,.addc input{font:inherit;font-size:14px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:6px 8px;min-height:34px}
+.cc select{border:0;padding-left:0;background:none}
+.ccw{width:20px;height:20px;border-radius:6px;box-shadow:0 0 0 1px #0003;flex:none}
+input[type=color]{width:32px;height:28px;border:0;padding:0;background:none;cursor:pointer}
+input[type=range]{accent-color:var(--pri);width:110px}
+.num{font:12px "IBM Plex Mono",monospace;color:var(--sub);min-width:3.2em}
+.lbl{display:inline-flex;align-items:center;gap:6px}
+.pick{font-size:13px;color:var(--sub);margin:0}
+.crows{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px;max-height:280px;overflow:auto;padding-right:4px}
+.crow{display:flex;align-items:center;gap:6px;background:var(--bg);border-radius:10px;padding:4px 6px;font-size:12px}
+.crow code{flex:1;font:12px "IBM Plex Mono",monospace;overflow:hidden;text-overflow:ellipsis}
+.crow.own code{font-weight:600;color:var(--pri)}
+.crow input.hex{width:76px;font:12px "IBM Plex Mono",monospace;min-height:28px;padding:3px 5px}
+.addc{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.hue{height:14px;border-radius:7px;display:flex;overflow:hidden}.hue i{flex:1}
+.fl{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:600}
+.newf{display:grid;grid-template-rows:1fr;transition:grid-template-rows .4s cubic-bezier(.34,1.2,.64,1),opacity .3s}
+.newf.closed{grid-template-rows:0fr;opacity:0}
+.newf>div{overflow:hidden;display:flex;flex-direction:column;gap:10px;background:var(--bg);border-radius:14px;padding:0 12px}
+.newf:not(.closed)>div{padding:12px}
+.warns li button{border:0;background:none;color:inherit;text-decoration:underline;padding:0;font:inherit;text-align:left}
+.win.picking .ph{outline:2px dashed #ff4f00;outline-offset:-2px}
+.win.picking .pk{outline:2px solid #ff4f00;outline-offset:-2px}
+.win.picking.pk{outline:3px solid #ff4f00;outline-offset:-3px}
+.tag{position:absolute;z-index:5;background:#ff4f00;color:#fff;font:600 11px Geist,sans-serif;padding:2px 6px;border-radius:5px;pointer-events:none;white-space:nowrap}
+.saved{color:var(--pri);font-size:13px}
+.view[hidden]{display:none}
+.st{padding:8px 14px;font-size:13px;border-top:1px solid #253030;color:#9cf1f0;min-height:36px}
+.st.err{color:#ffb4ab}
+.slots{display:grid;gap:6px}
+.slot{display:grid;grid-template-columns:9.5em minmax(0,1fr);gap:10px;padding:8px 0;border-bottom:1px solid var(--line);font-size:15px}
+.slot code{font:600 14px "IBM Plex Mono",monospace;color:var(--pri)}
+.kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:16px}
+.kv>div{background:var(--card);border-radius:16px;padding:16px}
+.kv code,.slot span code,p code{font-family:"IBM Plex Mono",monospace;font-size:.88em;background:var(--card2);padding:1px 5px;border-radius:5px}
+.rules{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px;margin-top:8px}
+.rules div{border-top:3px solid var(--pri);padding-top:10px}
+.rules div.no{border-color:var(--warn)}
+@media(prefers-reduced-motion:reduce){*,.win *{transition:none!important;animation:none!important}}
+</style>
+<style id="skincss"></style>
+<style>
+/* ===== the skin editor window (its own chrome stays the app's Material teal) ===== */
+.fit{position:relative;overflow:hidden;transition:height .5s cubic-bezier(.34,1.2,.64,1)}
+.app{position:absolute;left:0;top:0;height:720px;transform-origin:0 0;container:app/inline-size;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);
+ border-radius:12px;box-shadow:0 20px 60px #0006,0 0 0 1px #0003;overflow:hidden;font-size:14px;
+ transition:width .5s cubic-bezier(.34,1.2,.64,1),transform .5s cubic-bezier(.34,1.2,.64,1)}
+.app.drag,.fit.drag{transition:none}
+.atb{height:38px;display:flex;align-items:center;gap:10px;padding:0 12px;background:var(--card);font-size:13px;font-weight:600;flex:none}
+.atb .grow{flex:1;text-align:center;margin-right:52px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.edot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--pri);margin-left:6px;vertical-align:middle;transition:transform .3s cubic-bezier(.34,1.6,.64,1)}
+.edot.off{transform:scale(0)}
+.tool{display:flex;align-items:center;gap:6px;padding:6px 10px;border-bottom:1px solid var(--line);flex:none;position:relative}
+.tool .grow{flex:1}
+.tsel{font:inherit;font-size:14px;font-weight:600;background:var(--card);color:var(--ink);border:0;border-radius:999px;padding:8px 12px;min-height:36px;max-width:170px}
+.tb{border:0;background:none;min-width:36px;height:36px;border-radius:999px;font-size:17px;color:var(--sub);padding:0 8px;white-space:nowrap}
+.tb:hover:not(:disabled){background:var(--card)}.tb:disabled{opacity:.35;cursor:default}
+.tb.txt{font-size:13px;font-weight:600}
+.tb[aria-pressed=true]{background:var(--sel);color:var(--onsel)}
+.fbtn{border:0;background:var(--pri);color:var(--onpri);border-radius:999px;padding:0 16px;height:36px;font-weight:600;font-size:13px}
+.tseg{display:inline-flex;background:var(--card);border-radius:999px;padding:2px}
+.tseg button{border:0;background:none;border-radius:999px;padding:0 10px;height:32px;font-size:12.5px;color:var(--sub);transition:background .2s,color .2s}
+.tseg button[aria-pressed=true]{background:var(--sel);color:var(--onsel);font-weight:600}
+.menu{position:absolute;right:8px;top:46px;background:var(--card);border-radius:12px;box-shadow:0 10px 30px #0005;padding:6px;display:flex;flex-direction:column;min-width:210px;z-index:20;animation:pop .18s cubic-bezier(.2,.9,.3,1.2);transform-origin:top right}
+.menu[hidden]{display:none}
+@keyframes pop{from{transform:scale(.9);opacity:0}}
+.mi{border:0;background:none;text-align:left;padding:9px 12px;border-radius:8px;font-size:13.5px;display:flex;justify-content:space-between;gap:12px;color:var(--ink)}
+.mi:hover{background:var(--card2)}.mi small{color:var(--sub)}
+.menu hr{border:0;border-top:1px solid var(--line);margin:4px 6px;width:auto}
+.menu .m2,.menu .m3{display:none}
+.abody{flex:1;min-height:0;display:grid;grid-template-columns:200px minmax(0,1fr) 340px}
+.parts{border-right:1px solid var(--line);overflow:auto;padding:6px 8px 12px;position:relative;animation:fadeL .35s}
+.pg{font-size:12px;color:var(--sub);padding:10px 12px 4px;position:relative;z-index:1}
+.pi{display:flex;align-items:center;gap:8px;width:100%;border:0;background:none;border-radius:999px;padding:0 12px;height:34px;text-align:left;font-size:13.5px;position:relative;z-index:1;color:var(--ink)}
+.pi:hover{background:color-mix(in srgb,var(--ink) 6%,transparent)}
+.pi[aria-current=true]{color:var(--onsel);font-weight:600;background:none}
+.pi .psw{width:14px;height:14px;border-radius:4px;box-shadow:0 0 0 1px #0003;flex:none}
+.pi .wd{width:8px;height:8px;border-radius:50%;background:var(--warn);margin-left:auto;flex:none}
+.ind{position:absolute;left:8px;right:8px;top:0;height:34px;border-radius:999px;background:var(--sel);transition:transform .42s cubic-bezier(.34,1.3,.64,1);z-index:0}
+.center{display:flex;flex-direction:column;min-height:0;background:light-dark(#d5dcdb,#070b0b)}
+.nseg{display:none;margin:8px auto 0}
+.pv{flex:1;min-height:0;padding:14px;display:flex;position:relative}
+.pv .win{max-width:none!important;width:100%;height:100%;border-radius:8px;box-shadow:0 6px 20px #0004;view-transition-name:none}
+.pvnote{position:absolute;right:22px;top:20px;font-size:11.5px;background:#000a;color:#fff;border-radius:6px;padding:3px 8px;pointer-events:none}
+.codep{flex:0 0 0;min-height:0;overflow:hidden;transition:flex-basis .45s cubic-bezier(.34,1.1,.64,1);background:#0f1616;display:flex;flex-direction:column;color:#dde4e3}
+.app.code .codep{flex-basis:44%}
+.codep .edbar{padding:4px 6px 4px 12px}
+.codep .code{flex:1;height:auto}
+.insp-pane{border-left:1px solid var(--line);overflow:auto;padding:12px 14px 20px;display:flex;flex-direction:column;gap:10px;animation:fadeR .35s}
+.ihead h3{margin:0;font-size:18px}.ihead p{margin:0;font-size:13px;color:var(--sub)}
+#edTabs{display:none}
+.insp-pane .fl:has(#slotSel),.insp-pane .fl:has(#slotSel)+.pick{display:none}
+.sbar{height:30px;display:flex;align-items:center;gap:10px;padding:0 12px;font-size:12px;color:var(--sub);border-top:1px solid var(--line);flex:none;white-space:nowrap;overflow:hidden}
+.sbar .grow{flex:1;overflow:hidden;text-overflow:ellipsis}
+.sbar button{border:0;background:var(--warnbg);color:var(--warn);border-radius:999px;padding:2px 9px;font-size:12px;font-weight:600}
+.toast{color:var(--pri);font-weight:600;animation:fadeR .3s}
+@keyframes fadeL{from{opacity:0;transform:translateX(-14px)}}
+@keyframes fadeR{from{opacity:0;transform:translateX(14px)}}
+/* specimen sheet */
+.spec{flex:1;margin:8px;overflow:auto;padding:12px 14px;display:flex;flex-direction:column;gap:6px}
+.spec h4{margin:8px 0 2px;font-size:.8em;opacity:.7;font-weight:600}
+.sr{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.sl{width:7.5em;font-size:.8em;opacity:.75;font-family:"IBM Plex Mono",monospace}
+.spec .k-rail{flex-direction:row;width:auto;padding:4px}
+.spec .k-railItem{width:68px}
+.spec .k-listRow{width:auto;flex:1;min-width:150px}
+.spec .k-field{width:200px}
+.spec .k-card{max-width:420px}
+.win .pk{outline:2px solid #ff4f0099;outline-offset:-2px}
+.win .pk2,.win.pk{outline:3px solid #ff4f00;outline-offset:-3px}
+.win .ph{outline:2px dashed #ff4f00;outline-offset:-2px}
+.pv .tag{position:absolute;z-index:5;background:#ff4f00;color:#fff;font:600 11px Geist,sans-serif;padding:2px 6px;border-radius:5px;pointer-events:none;white-space:nowrap}
+/* window-size layouts */
+@container app (max-width:1099px){
+ .abody{grid-template-columns:minmax(0,1fr) 320px}.parts{display:none}#edTabs{display:flex}
+ .insp-pane .fl:has(#slotSel){display:flex}.insp-pane .fl:has(#slotSel)+.pick{display:block}
+ .p3{display:none}.menu .m3{display:flex}}
+@container app (max-width:839px){
+ .abody{grid-template-columns:minmax(0,1fr);grid-template-rows:44% minmax(0,1fr)}
+ .insp-pane{border-left:0;border-top:1px solid var(--line);animation:fadeU .35s}
+ .nseg{display:inline-flex}.codebtn{display:none}
+ .app.code .abody{grid-template-rows:minmax(0,1fr)}.app.code .insp-pane{display:none}
+ .app.code .pv{flex:0 0 36%}.app.code .codep{flex:1 1 auto}}
+@container app (max-width:699px){.p2{display:none}.menu .m2{display:flex}.tsel{max-width:120px}.sbar .file{display:none}}
+@keyframes fadeU{from{opacity:0;transform:translateY(14px)}}
+.wbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+@media(prefers-reduced-motion:reduce){.app,.fit,.ind,.codep{transition:none!important}}
+</style>
+</head>
+<body>
+<header class="band" style="padding-bottom:12px"><div class="in">
+ <p style="margin:0 0 8px"><a href="index.html" style="color:var(--pri)">← Custom style overview</a> · <a href="flow.html" style="color:var(--pri)">Flows in Settings</a></p>
+ <h1>The skin editor in the app</h1>
+ <p class="lede">Its own window, opened from Settings › Appearance › Custom › Edit skin. The editor's chrome stays in the app's normal look, so a broken skin can never make the editor unreadable; only the preview wears the skin.</p>
+</div></header>
+
+<section class="band" style="padding-top:8px"><div class="in">
+ <div class="stage">
+  <div class="wbar">
+   <div class="seg" id="widths" role="group" aria-label="Editor window width"></div>
+   <span class="note" id="scaleNote"></span>
+  </div>
+  <div class="fit" id="fit">
+   <div class="app" id="app">
+    <div class="atb"><span class="dots"><i></i><i></i><i></i></span><span class="grow">Skin editor · <span id="tName"></span><span class="edot off" id="edot"></span></span></div>
+    <div class="tool">
+     <select class="tsel" id="skinSel" aria-label="Skin"></select>
+     <button class="tb" id="undoBtn" aria-label="Undo" title="Undo (⌘Z)">↶</button>
+     <button class="tb" id="redoBtn" aria-label="Redo" title="Redo (⇧⌘Z)">↷</button>
+     <div class="tseg p2" id="modeSeg" role="group" aria-label="Preview mode"></div>
+     <div class="tseg p3" id="pvSeg" role="group" aria-label="Preview"></div>
+     <span class="grow"></span>
+     <button class="tb txt codebtn" id="codeBtn" aria-pressed="true">{ } Code</button>
+     <button class="fbtn" id="saveBtn">Save</button>
+     <button class="tb" id="moreBtn" aria-label="More" aria-haspopup="menu">⋮</button>
+     <div class="menu" id="menu" role="menu" hidden>
+      <button class="mi m2" data-act="mode">Preview in <span id="mModeTo">Dark</span></button>
+      <button class="mi m3" data-act="pv">Preview <span id="mPvTo">Devices screen</span></button>
+      <hr class="m3">
+      <button class="mi" data-act="dup">Duplicate skin</button>
+      <button class="mi" data-act="export">Export… <small>.json</small></button>
+      <button class="mi" data-act="folder">Show in folder</button>
+      <hr>
+      <button class="mi" data-act="revert">Revert to saved</button>
+     </div>
+    </div>
+    <div class="abody">
+     <nav class="parts" aria-label="Parts"><div class="ind" id="ind"></div><div id="plist"></div></nav>
+     <div class="center">
+      <div class="tseg nseg" id="nseg" role="group" aria-label="Show"></div>
+      <div class="pv" id="pv"><div class="win k-window" id="win"></div><div class="tag" id="tag" hidden></div><span class="pvnote">Click any part to edit it</span></div>
+      <div class="codep">
+       <div class="edbar"><span class="f" id="fname"></span><span class="f" style="flex:none;color:#ffb38a">part: <b id="partName"></b></span><button id="copyBtn">Copy</button></div>
+       <div class="code"><pre id="hl" aria-hidden="true"></pre><textarea id="src" spellcheck="false" wrap="off" aria-label="Skin file"></textarea></div>
+      </div>
+     </div>
+     <aside class="insp-pane" aria-label="Inspector">
+      <div class="ihead"><h3 id="iTitle"></h3><p id="iSub"></p><p class="note" id="edFile" hidden></p></div>
+      <div class="seg full sm" id="edTabs" role="tablist"></div>
+      <div id="insp"></div>
+      <div class="warns" id="edWarns" hidden></div>
+     </aside>
+    </div>
+    <div class="sbar"><span id="saveState"></span><span class="grow file" id="fileLbl"></span><span id="toast"></span><button id="warnLink" hidden></button></div>
+   </div>
+  </div>
+  <p class="note" style="margin:0">Sample skins. Try each width: at 1280 the parts list, preview and inspector sit side by side; at 1000 the parts list folds into the inspector's dropdown; at 700 the inspector moves under the preview and Code becomes a switch; at 360 the toolbar folds into ⋮.</p>
+ </div>
+</div></section>
+
+<section class="band" style="background:var(--card)"><div class="in">
+ <h2>How the window is put together</h2>
+ <div class="rules">
+  <div><h3>Parts list</h3><p class="note">Every recipe slot, grouped, with a swatch of its fill and a dot when it has a contrast warning. Colors and type sit at the top.</p></div>
+  <div><h3>Preview</h3><p class="note">All parts shows every control in every state at once. Devices screen shows a real screen. Click anything to edit it; clicking the Pressed button opens its Pressed state.</p></div>
+  <div><h3>Inspector</h3><p class="note">The same controls as the Settings mockup. Values you haven't set read "inherited" and come from the skin it extends, or Material.</p></div>
+  <div><h3>Code</h3><p class="note">The file itself, with the picked part highlighted. Typing here updates the preview and inspector.</p></div>
+  <div><h3>Save</h3><p class="note">Writes the file in the skins folder; every open window restyles. The dot in the title marks unsaved changes.</p></div>
+  <div class="no"><h3>Not skinned</h3><p class="note">The editor's own chrome. If a skin hides its text, you can still fix it here.</p></div>
+ </div>
+</div></section>
+<script>
+{
+const $=id=>document.getElementById(id);
+const reduce=matchMedia("(prefers-reduced-motion: reduce)").matches;
+const BASE={
+ colors:{primary:"#006a6a",onPrimary:"#ffffff",primaryContainer:"#9cf1f0",onPrimaryContainer:"#002020",secondaryContainer:"#cce8e7",onSecondaryContainer:"#051f1f",
+  background:"#f4fbfa",surface:"#f4fbfa",surfaceContainer:"#e9efee",surfaceContainerHigh:"#e3e9e8",onSurface:"#161d1d",onSurfaceVariant:"#3f4948",
+  outline:"#6f7979",outlineVariant:"#bec9c8",error:"#ba1a1a",bevelHi:"#ffffff",bevelLight:"#dfdfdf",bevelShadow:"#808080",bevelDark:"#0a0a0a",softLight:"#ffffff",softDark:"#c9cfce",ok:"#1e8e3e"},
+ type:{font:"Geist",display:"Geist",titleWeight:600,scale:1},
+ shape:{corner:12},
+ components:{
+  window:{fill:"$background",text:"$onSurface"},
+  titleBar:{fill:"$surfaceContainer",text:"$onSurface"},
+  rail:{fill:"$background"},
+  railItem:{fill:"transparent",text:"$onSurfaceVariant",corner:16,states:{hover:{fill:"$onSurface/8"},selected:{fill:"$secondaryContainer",text:"$onSecondaryContainer"}}},
+  panel:{fill:"$surface",corner:16},
+  card:{fill:"$surfaceContainer",corner:12},
+  listRow:{fill:"transparent",corner:12,states:{hover:{fill:"$onSurface/8"},selected:{fill:"$secondaryContainer",text:"$onSecondaryContainer"}}},
+  button:{fill:"$primary",text:"$onPrimary",corner:20,states:{hover:{shadow:{y:1,blur:3,color:"#0004"}},pressed:{brightness:.9},disabled:{fill:"$onSurface/12",text:"$onSurface/38"}}},
+  outlinedButton:{fill:"transparent",text:"$primary",corner:20,border:{kind:"outline",color:"$outline"},states:{hover:{fill:"$primary/8"},pressed:{fill:"$primary/14"},disabled:{text:"$onSurface/38",border:{kind:"outline",color:"$onSurface/12"}}}},
+  tonalButton:{fill:"$secondaryContainer",text:"$onSecondaryContainer",corner:20,states:{pressed:{brightness:.94}}},
+  chip:{fill:"transparent",text:"$onSurfaceVariant",corner:8,border:{kind:"outline",color:"$outline"},states:{hover:{fill:"$onSurface/8"},selected:{fill:"$secondaryContainer",text:"$onSecondaryContainer",border:{kind:"outline",color:"$secondaryContainer"}}}},
+  switchTrack:{fill:"$surfaceContainerHigh",corner:999,border:{kind:"outline",color:"$outline",width:2},states:{checked:{fill:"$primary",border:{kind:"outline",color:"$primary",width:2}}}},
+  switchThumb:{fill:"$outline",corner:999,states:{checked:{fill:"$onPrimary"}}},
+  field:{fill:"transparent",text:"$onSurface",corner:4,border:{kind:"outline",color:"$outline"},states:{focus:{border:{kind:"outline",color:"$primary",width:2}}}}
+ }
+};
+const BASE_DARK={primary:"#4cdada",onPrimary:"#003737",primaryContainer:"#004f4f",onPrimaryContainer:"#9cf1f0",secondaryContainer:"#324b4b",onSecondaryContainer:"#cce8e7",
+ background:"#0e1515",surface:"#0e1515",surfaceContainer:"#1a2121",surfaceContainerHigh:"#252b2b",onSurface:"#dde4e3",onSurfaceVariant:"#bec9c8",outline:"#889392",outlineVariant:"#3f4948",
+ bevelHi:"#6f7979",bevelLight:"#3f4948",bevelShadow:"#0a0f0f",bevelDark:"#000000",softLight:"#253030",softDark:"#060a0a"};
+
+const SLOTS=[["window","The window behind everything"],["titleBar","The title bar"],["rail","The navigation rail"],["railItem","Rail entries: hover, selected"],["panel","List and detail panes"],["card","Info cards"],["listRow","List rows: hover, selected"],["button","Filled buttons: hover, pressed, disabled"],["outlinedButton","Outlined buttons"],["tonalButton","Tonal buttons"],["chip","Chips: hover, selected"],["switchTrack","Switch track: checked"],["switchThumb","Switch thumb: checked"],["field","Text fields: focus"]];
+const MORE="In the app also: dialog, menu, tab, checkbox, slider, scrollbar, tooltip.";
+
+const SAMPLES=[
+ {id:"material",file:"Built in",skin:{format:1,name:"Material",author:"Scrcpy Vwr"}},
+ {id:"equalizer",file:"skins/equalizer.json",skin:{format:1,name:"Equalizer",author:"Sample",
+  colors:{background:"#1b1c22",surface:"#23252d",surfaceContainer:"#2c2f38",surfaceContainerHigh:"#363a45",onSurface:"#d7dbe2",onSurfaceVariant:"#9aa1ad",
+   primary:"#5dff86",onPrimary:"#07120a",secondaryContainer:"#0a120c",onSecondaryContainer:"#5dff86",outline:"#545a68",lcd:"#0a120c",
+   bevelHi:"#7a8193",bevelLight:"#4a4f5c",bevelShadow:"#15161b",bevelDark:"#000000"},
+  type:{font:"Chakra Petch",display:"VT323",titleWeight:400,scale:1},
+  shape:{corner:0},
+  components:{
+   titleBar:{fill:{gradient:["#545b6c","#2a2d36"]},text:"#e9ecf2",border:{kind:"bevel"}},
+   rail:{fill:"$surface",border:{kind:"bevel"}},
+   railItem:{corner:0,states:{hover:{fill:"$surfaceContainerHigh"},selected:{fill:"$lcd",text:"$primary",border:{kind:"bevelIn"}}}},
+   panel:{corner:0,border:{kind:"bevel"}},
+   card:{fill:"$lcd",text:"$primary",corner:0,border:{kind:"bevelIn"},shadow:{blur:14,color:"$primary/18",inset:true}},
+   listRow:{corner:0,states:{hover:{fill:"$surfaceContainerHigh"},selected:{fill:"$lcd",text:"$primary",border:{kind:"bevelIn"}}}},
+   button:{fill:{gradient:["#626a7e","#3a3f4b"]},text:"#eef1f6",corner:0,border:{kind:"bevel"},states:{hover:{brightness:1.15},pressed:{fill:{gradient:["#3a3f4b","#626a7e"]},border:{kind:"bevelIn"},offset:[1,1]},disabled:{text:"#6b7182",brightness:.8}}},
+   outlinedButton:{fill:"$surfaceContainer",text:"$onSurface",corner:0,border:{kind:"bevel"},states:{pressed:{border:{kind:"bevelIn"},offset:[1,1]},disabled:{text:"#5b6172"}}},
+   tonalButton:{fill:"$lcd",text:"$primary",corner:0,border:{kind:"bevel"},states:{pressed:{border:{kind:"bevelIn"}}}},
+   chip:{fill:"$surfaceContainer",corner:0,border:{kind:"bevel"},states:{selected:{fill:"$lcd",text:"$primary",border:{kind:"bevelIn"}}}},
+   switchTrack:{fill:"$lcd",corner:0,border:{kind:"bevelIn"},states:{checked:{fill:"$lcd",border:{kind:"bevelIn"}}}},
+   switchThumb:{fill:{gradient:["#7a8193","#3a3f4b"]},corner:0,border:{kind:"bevel"},states:{checked:{fill:{gradient:["#8dffa8","#1f9a3c"]},shadow:{blur:10,color:"$primary/60"}}}},
+   field:{fill:"$lcd",text:"$primary",corner:0,border:{kind:"bevelIn"},states:{focus:{border:{kind:"bevelIn"},shadow:{blur:8,color:"$primary/50"}}}}
+  }}},
+ {id:"brutal",file:"skins/brutal.json",skin:{format:1,name:"Brutal",author:"Sample",
+  colors:{background:"#f1efe8",surface:"#ffffff",surfaceContainer:"#ffffff",surfaceContainerHigh:"#ececec",onSurface:"#111111",onSurfaceVariant:"#333333",
+   primary:"#2b44ff",onPrimary:"#ffffff",secondaryContainer:"#ffe14d",onSecondaryContainer:"#111111",outline:"#111111"},
+  dark:{colors:{background:"#161616",surface:"#222222",surfaceContainer:"#222222",surfaceContainerHigh:"#2e2e2e",onSurface:"#f4f4f4",onSurfaceVariant:"#d0d0d0",
+   primary:"#8c9bff",onPrimary:"#111111",secondaryContainer:"#ffe14d",onSecondaryContainer:"#111111",outline:"#f4f4f4"}},
+  type:{font:"Archivo",display:"Archivo",titleWeight:900,scale:1.02},
+  shape:{corner:0},
+  components:{
+   titleBar:{fill:"$secondaryContainer",text:"#111111",border:{kind:"outline",color:"$outline",width:2}},
+   rail:{fill:"$surface",border:{kind:"outline",color:"$outline",width:2}},
+   railItem:{corner:0,states:{selected:{fill:"$secondaryContainer",text:"$onSecondaryContainer",border:{kind:"outline",color:"$outline",width:2}}}},
+   panel:{corner:0,border:{kind:"outline",color:"$outline",width:2},shadow:{x:5,y:5,color:"$outline"}},
+   card:{fill:"$background",corner:0,border:{kind:"outline",color:"$outline",width:2}},
+   listRow:{corner:0,states:{selected:{fill:"$secondaryContainer",text:"$onSecondaryContainer",border:{kind:"outline",color:"$outline",width:2},shadow:{x:3,y:3,color:"$outline"}}}},
+   button:{fill:"$primary",text:"$onPrimary",corner:0,border:{kind:"outline",color:"$outline",width:2},shadow:{x:4,y:4,color:"$outline"},states:{hover:{offset:[-1,-1],shadow:{x:5,y:5,color:"$outline"}},pressed:{offset:[3,3],shadow:{x:1,y:1,color:"$outline"}},disabled:{fill:"$surfaceContainerHigh",text:"#777777",shadow:{color:"transparent"}}}},
+   outlinedButton:{fill:"$surface",text:"$onSurface",corner:0,border:{kind:"outline",color:"$outline",width:2},shadow:{x:4,y:4,color:"$outline"},states:{pressed:{offset:[3,3],shadow:{x:1,y:1,color:"$outline"}},disabled:{text:"#888888",shadow:{color:"transparent"}}}},
+   tonalButton:{fill:"$secondaryContainer",text:"$onSecondaryContainer",corner:0,border:{kind:"outline",color:"$outline",width:2},shadow:{x:4,y:4,color:"$outline"},states:{pressed:{offset:[3,3],shadow:{x:1,y:1,color:"$outline"}}}},
+   chip:{corner:0,border:{kind:"outline",color:"$outline",width:2},states:{selected:{fill:"$onSurface",text:"$surface",border:{kind:"outline",color:"$outline",width:2}}}},
+   switchTrack:{corner:0,border:{kind:"outline",color:"$outline",width:2},states:{checked:{fill:"$primary",border:{kind:"outline",color:"$outline",width:2}}}},
+   switchThumb:{fill:"$onSurface",corner:0,states:{checked:{fill:"$secondaryContainer",border:{kind:"outline",color:"$outline",width:2}}}},
+   field:{fill:"$surface",corner:0,border:{kind:"outline",color:"$outline",width:2},states:{focus:{shadow:{x:3,y:3,color:"$primary"}}}}
+  }}},
+ {id:"candy",file:"skins/candy.json",skin:{format:1,name:"Candy",author:"Sample",
+  colors:{background:"#ffe9f1",surface:"#ffe9f1",surfaceContainer:"#ffe9f1",surfaceContainerHigh:"#ffdbe8",onSurface:"#4a2236",onSurfaceVariant:"#80506a",
+   primary:"#e8357a",onPrimary:"#ffffff",secondaryContainer:"#c9f5e3",onSecondaryContainer:"#0f5a40",outline:"#e8a9c1",softLight:"#fffafc",softDark:"#e6b3c6"},
+  dark:{colors:{background:"#3a2230",surface:"#3a2230",surfaceContainer:"#3a2230",surfaceContainerHigh:"#452a39",onSurface:"#ffd9e7",onSurfaceVariant:"#e2adc2",
+   primary:"#ff8ab8",onPrimary:"#3a0019",secondaryContainer:"#1d4a3a",onSecondaryContainer:"#c9f5e3",outline:"#a8708a",softLight:"#4d2e40",softDark:"#251520"}},
+  type:{font:"Nunito",display:"Nunito",titleWeight:800,scale:1.04},
+  shape:{corner:22},
+  components:{
+   titleBar:{fill:"$surface",text:"$onSurfaceVariant"},
+   rail:{fill:"$surface",corner:24,border:{kind:"soft"}},
+   railItem:{corner:18,states:{hover:{fill:"$surfaceContainerHigh"},selected:{fill:"$surface",text:"$primary",border:{kind:"softIn"}}}},
+   panel:{corner:26,border:{kind:"soft"}},
+   card:{fill:"$surface",corner:20,border:{kind:"softIn"}},
+   listRow:{corner:18,states:{selected:{fill:"$surface",text:"$primary",border:{kind:"softIn"}}}},
+   button:{fill:{gradient:["#ff7fb0","#e8357a"],angle:160},text:"$onPrimary",corner:999,border:{kind:"soft"},states:{hover:{brightness:1.06},pressed:{border:{kind:"softIn"},brightness:.95},disabled:{fill:"$surface",text:"$outline"}}},
+   outlinedButton:{fill:"$surface",text:"$primary",corner:999,border:{kind:"soft"},states:{pressed:{border:{kind:"softIn"}},disabled:{text:"$outline",border:{kind:"none"}}}},
+   tonalButton:{fill:"$secondaryContainer",text:"$onSecondaryContainer",corner:999,border:{kind:"soft"},states:{pressed:{border:{kind:"softIn"}}}},
+   chip:{fill:"$surface",corner:999,border:{kind:"soft"},states:{selected:{text:"$primary",border:{kind:"softIn"}}}},
+   switchTrack:{fill:"$surface",corner:999,border:{kind:"softIn"},states:{checked:{fill:"$secondaryContainer",border:{kind:"softIn"}}}},
+   switchThumb:{fill:"$outline",corner:999,states:{checked:{fill:"$primary"}}},
+   field:{fill:"$surface",corner:999,border:{kind:"softIn"},states:{focus:{border:{kind:"softIn"},shadow:{blur:0,spread:2,color:"$primary/50"}}}}
+  }}},
+ {id:"mainframe",file:"skins/mainframe.json",skin:{format:1,name:"Mainframe",author:"Sample",
+  colors:{background:"#0a1f8f",surface:"#0a1f8f",surfaceContainer:"#0a1f8f",surfaceContainerHigh:"#1530b0",onSurface:"#ffffff",onSurfaceVariant:"#aab8ff",
+   primary:"#ffff55",onPrimary:"#0a1f8f",secondaryContainer:"#00aaaa",onSecondaryContainer:"#000000",outline:"#aab8ff"},
+  type:{font:"IBM Plex Mono",display:"IBM Plex Mono",titleWeight:600,scale:.95},
+  shape:{corner:0},
+  components:{
+   titleBar:{fill:"#00aaaa",text:"#000000"},
+   rail:{border:{kind:"outline",color:"$outline",width:3,style:"double"}},
+   railItem:{corner:0,states:{selected:{fill:"$primary",text:"$onPrimary"}}},
+   panel:{corner:0,border:{kind:"outline",color:"$outline",width:3,style:"double"}},
+   card:{fill:"#000000",text:"#55ff55",corner:0},
+   listRow:{corner:0,states:{hover:{fill:"$surfaceContainerHigh"},selected:{fill:"$secondaryContainer",text:"$onSecondaryContainer"}}},
+   button:{fill:"$primary",text:"$onPrimary",corner:0,states:{pressed:{fill:"#ffffff"},disabled:{fill:"$surfaceContainerHigh",text:"$outline"}}},
+   outlinedButton:{text:"$primary",corner:0,border:{kind:"outline",color:"$primary",style:"dashed"},states:{hover:{fill:"$surfaceContainerHigh"},disabled:{text:"$outline",border:{kind:"outline",color:"$outline",style:"dashed"}}}},
+   tonalButton:{fill:"$secondaryContainer",text:"$onSecondaryContainer",corner:0},
+   chip:{corner:0,border:{kind:"outline",color:"$outline"},states:{selected:{fill:"$onSurface",text:"$surface"}}},
+   switchTrack:{fill:"#000000",corner:0,border:{kind:"outline",color:"$outline"},states:{checked:{fill:"#000000",border:{kind:"outline",color:"$primary"}}}},
+   switchThumb:{fill:"$outline",corner:0,states:{checked:{fill:"$primary"}}},
+   field:{fill:"#000000",text:"$primary",corner:0,border:{kind:"outline",color:"$outline"},states:{focus:{border:{kind:"outline",color:"$primary",width:2}}}}
+  }}},
+ {id:"fog",file:"skins/fog.json",skin:{format:1,name:"Fog",author:"Sample",extends:"Material",
+  colors:{onSurface:"#9aa4a3",onSurfaceVariant:"#aab3b2",primary:"#9fd6d6",onPrimary:"#ffffff",onSecondaryContainer:"#7fa3a2"},
+  shape:{corner:6}}}
+];
+
+const st={skin:"equalizer",style:"Custom",mode:"Light",width:"Full",device:0,edits:{},sel:"button",state:"normal",tab:"parts",editing:false,created:[],hue:200};
+const WIDTHS={"360":360,"520":520,"700":700,"Full":1000};
+const STYLES=["Material","Glass","Soft","Retro 95","Custom"];
+const DEVICES=[
+ {name:"Pixel 9",sub:"USB · Android 15",dot:"$ok",specs:[["Screen","1080 × 2424"],["Battery","82%"],["Refresh","120 Hz"],["API","35"]],chips:["USB","Wi-Fi"]},
+ {name:"Galaxy A15",sub:"Wi-Fi · Android 14",dot:"$ok",specs:[["Screen","1080 × 2340"],["Battery","41%"],["Refresh","90 Hz"],["API","34"]],chips:["Wi-Fi"]},
+ {name:"Emulator API 36",sub:"Not running",dot:"$outline",specs:[["Screen","1344 × 2992"],["Battery","100%"],["Refresh","60 Hz"],["API","36"]],chips:["Emulator"]},
+ {name:"Lab tablet",sub:"Remote · not reachable",dot:"$error",specs:[["Screen","1600 × 2560"],["Battery","n/a"],["Refresh","60 Hz"],["API","33"]],chips:["Remote"]}];
+const RAIL=[["Devices",'<rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/>'],["Presets",'<path d="M4 6h16M4 12h10M4 18h6"/>'],["Actions",'<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>'],["Many",'<rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="16" rx="1.5"/>'],["Settings",'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/>']];
+let railSel=0,chipSel=new Set(["USB"]);
+
+const isObj=o=>o&&typeof o==="object"&&!Array.isArray(o);
+function merge(a,b){const r={...a};for(const k in b){if(b[k]===undefined)continue;r[k]=isObj(a?.[k])&&isObj(b[k])?merge(a[k],b[k]):b[k]}return r}
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const textOf=e=>st.edits[e.id]??JSON.stringify(e.skin,null,2);
+
+function parse(e){try{return [JSON.parse(textOf(e)),null]}catch(x){return [null,x.message]}}
+function chain(s,depth=0){
+ if(!s||depth>3)return [];
+ const p=s.extends&&SAMPLES.find(e=>e.skin.name.toLowerCase()===String(s.extends).toLowerCase());
+ return [...(p?chain(parse(p)[0],depth+1):[]),s];
+}
+function resolve(s,mode){
+ const ch=chain(s);let m=BASE;for(const c of ch)m=merge(m,{type:c.type,shape:c.shape,components:c.components,colors:c.colors});
+ // Dark mode: a skin's own "dark" block wins; a skin that only tweaks Material (no palette of its own) rides
+ // Material's dark colors; a skin with its own palette and no dark block keeps one look in both modes.
+ const darkCh=ch.filter(c=>c.dark?.colors);
+ const ownPalette=ch.some(c=>c.colors&&!c.extends);
+ let colors=m.colors,oneLook=false;
+ if(mode==="Dark"){
+  if(darkCh.length)colors=darkCh.reduce((a,c)=>({...a,...c.dark.colors}),colors);
+  else if(!ownPalette)colors=ch.reduce((a,c)=>({...a,...(c.colors||{})}),{...BASE.colors,...BASE_DARK});
+  else oneLook=true;
+ }
+ return {m,colors,oneLook};
+}
+
+/* ---- CSS from recipes ---- */
+function col(c){if(c==null)return null;c=String(c);if(c[0]!=="$")return c;const [n,a]=c.slice(1).split("/");return a?`color-mix(in srgb, var(--c-${n}) ${a}%, transparent)`:`var(--c-${n})`}
+function fill(f){if(f==null)return null;if(isObj(f)&&f.gradient)return `linear-gradient(${f.angle??180}deg,${f.gradient.map(col).join(",")})`;return col(f)}
+function edge(b){
+ if(!b)return ["0 solid transparent",[]];
+ const w=b.width??1;
+ switch(b.kind){
+  case "outline":return [`${w}px ${b.style||"solid"} ${col(b.color||"$outline")}`,[]];
+  case "bevel":return ["0 solid transparent",["inset 1px 1px 0 var(--c-bevelHi)","inset -1px -1px 0 var(--c-bevelDark)","inset 2px 2px 0 var(--c-bevelLight)","inset -2px -2px 0 var(--c-bevelShadow)"]];
+  case "bevelIn":return ["0 solid transparent",["inset 1px 1px 0 var(--c-bevelShadow)","inset -1px -1px 0 var(--c-bevelHi)","inset 2px 2px 0 var(--c-bevelDark)","inset -2px -2px 0 var(--c-bevelLight)"]];
+  case "soft":return ["0 solid transparent",["-5px -5px 12px var(--c-softLight)","5px 5px 12px var(--c-softDark)"]];
+  case "softIn":return ["0 solid transparent",["inset 4px 4px 8px var(--c-softDark)","inset -4px -4px 8px var(--c-softLight)"]];
+  default:return ["0 solid transparent",[]];
+ }
+}
+function shadows(s){return (Array.isArray(s)?s:s?[s]:[]).map(x=>`${x.inset?"inset ":""}${x.x||0}px ${x.y||0}px ${x.blur||0}px ${x.spread||0}px ${col(x.color||"#0004")}`)}
+function decls(r,corner){
+ const d=[];const f=fill(r.fill);
+ if(f)d.push(f.includes("gradient")?`background:${f}`:`background:${f}`);
+ if(r.text)d.push(`color:${col(r.text)}`);
+ const [b,sh]=edge(r.border);d.push(`border:${b}`);
+ const all=[...sh,...shadows(r.shadow)];d.push(`box-shadow:${all.length?all.join(","):"none"}`);
+ d.push(`border-radius:${Math.max(0,r.corner??corner)}px`);
+ if(r.font)d.push(`font-family:${r.font==="display"?"var(--f-display)":fam(r.font)}`);
+ d.push(`filter:${r.brightness?`brightness(${r.brightness})`:"none"}`);
+ if(r.offset)d.push(`transform:translate(${r.offset[0]}px,${r.offset[1]}px)`);
+ return d.join(";");
+}
+const STATE_SEL={hover:":hover:not(:disabled)",selected:".sel",pressed:":active:not(:disabled)",focus:":focus-within",checked:".on",disabled:":disabled"};
+const ORDER=["hover","selected","checked","focus","pressed","disabled"];
+const STATES={railItem:["hover","selected"],listRow:["hover","selected"],chip:["hover","selected"],button:["hover","pressed","disabled"],outlinedButton:["hover","pressed","disabled"],tonalButton:["hover","pressed","disabled"],switchTrack:["checked"],switchThumb:["checked"],field:["focus"]};
+const FONTS=["Geist","Chakra Petch","VT323","Archivo","Nunito","IBM Plex Mono"];
+function fam(n){return `"${n}",${/Mono/.test(n)?"ui-monospace,monospace":"system-ui,sans-serif"}`}
+function css(m){
+ const out=[];const corner=m.shape?.corner??12;
+ for(const [k,r0] of Object.entries(m.components||{})){
+  if(!SLOTS.some(s=>s[0]===k))continue;
+  const {states,...r}=r0;const sel=k==="window"?".win#win":`.win .k-${k}`;
+  out.push(`${sel}{${decls(r,corner)}}`);
+  for(const s of ORDER){if(!states?.[s])continue;
+   // .f-<state> lets the editor show a state without hovering or pressing.
+   const ss=k==="switchThumb"&&s==="checked"?".win .k-switchTrack.on .k-switchThumb,.win .k-switchThumb.f-checked":`${sel}${STATE_SEL[s]},${sel}.f-${s}`;
+   out.push(`${ss}{${decls(merge(r,states[s]),corner)}}`)}
+ }
+ return out.join("\n");
+}
+
+/* ---- contrast ---- */
+function hex(c,colors){if(c==null)return null;c=String(c);if(c.includes("/"))return null;if(c[0]==="$")c=colors[c.slice(1)];if(!c||!/^#[0-9a-f]{3,8}$/i.test(c))return null;
+ if(c.length<6)c="#"+[...c.slice(1,4)].map(x=>x+x).join("");return c.slice(0,7)}
+function lum(h){const v=[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)/255).map(x=>x<=.03928?x/12.92:((x+.055)/1.055)**2.4);return .2126*v[0]+.7152*v[1]+.0722*v[2]}
+function ratio(a,b){const [x,y]=[lum(a),lum(b)].sort((p,q)=>q-p);return (x+.05)/(y+.05)}
+function checks(m,colors){
+ const C=m.components,f=r=>{const x=r?.fill;return isObj(x)&&x.gradient?x.gradient[0]:x};
+ const win=hex(f(C.window),colors);
+ const bg=r=>{const h=hex(f(r),colors);return f(r)==="transparent"||!f(r)?hex(f(C.panel),colors)||win:h};
+ const selRow=merge(C.listRow,C.listRow.states?.selected||{});
+ const list=[["Body text on panes","panel","normal",C.panel.text||C.window.text,bg(C.panel),4.5],["Filled button text","button","normal",C.button.text,bg(C.button),3],
+  ["Selected row text","listRow","selected",selRow.text||C.window.text,bg(selRow),4.5],["Text field text","field","normal",C.field.text||C.window.text,bg(C.field),4.5],
+  ["Title bar text","titleBar","normal",C.titleBar.text||C.window.text,bg(C.titleBar),3]];
+ const out=[];for(const [n,slot,state,t,b,min] of list){const a=hex(t,colors);if(!a||!b)continue;const r=ratio(a,b);if(r<min)out.push({msg:`${n}: ${r.toFixed(1)}:1 (needs ${min}:1)`,slot,state})}
+ return out;
+}
+const warnHtml=(w,jump)=>`<b>${w.length} contrast ${w.length>1?"warnings":"warning"}</b><ul>${w.map(x=>`<li>${jump?`<button data-jump="${x.slot}:${x.state}">${esc(x.msg)}</button>`:esc(x.msg)}</li>`).join("")}</ul>`;
+
+/* ---- oklch, for "colors from one hue" ---- */
+function ok(L,C,h){const a=C*Math.cos(h*Math.PI/180),b=C*Math.sin(h*Math.PI/180);
+ const l=(L+.3963377774*a+.2158037573*b)**3,m=(L-.1055613458*a-.0638541728*b)**3,s=(L-.0894841775*a-1.291485548*b)**3;
+ const f=x=>{x=x<=.0031308?12.92*x:1.055*x**(1/2.4)-.055;return Math.round(Math.min(1,Math.max(0,x))*255).toString(16).padStart(2,"0")};
+ return "#"+f(4.0767416621*l-3.3077115913*m+.2309699292*s)+f(-1.2684380046*l+2.6097574011*m-.3413193965*s)+f(-.0041960863*l-.7034186147*m+1.707614701*s)}
+function fromHue(h,dark){return dark?{primary:ok(.78,.13,h),onPrimary:ok(.25,.06,h),secondaryContainer:ok(.35,.05,h),onSecondaryContainer:ok(.9,.04,h),background:ok(.18,.015,h),surface:ok(.2,.015,h),surfaceContainer:ok(.24,.02,h),surfaceContainerHigh:ok(.29,.02,h),onSurface:ok(.93,.01,h),onSurfaceVariant:ok(.8,.02,h),outline:ok(.6,.03,h)}
+ :{primary:ok(.5,.14,h),onPrimary:"#ffffff",secondaryContainer:ok(.9,.05,h),onSecondaryContainer:ok(.25,.05,h),background:ok(.98,.008,h),surface:ok(.98,.008,h),surfaceContainer:ok(.94,.015,h),surfaceContainerHigh:ok(.91,.02,h),onSurface:ok(.22,.02,h),onSurfaceVariant:ok(.42,.03,h),outline:ok(.6,.03,h)}}
+
+
+/* ===== editor window ===== */
+Object.assign(st,{skin:"equalizer",sel:"button",state:"normal",tab:"parts",editing:true,code:true,pv:"parts",ww:1280,hue:200});
+const cur=()=>SAMPLES.find(x=>x.id===st.skin)||SAMPLES[1];
+const saved={};SAMPLES.forEach(e=>saved[e.id]=JSON.stringify(e.skin,null,2));
+let warnCache=[];
+function snap(){window.claude?.hot?.snapshot?.(()=>({...st,saved}))}
+const GROUPS=[["Window",["window","titleBar"]],["Navigation",["rail","railItem"]],["Content",["panel","card","listRow"]],["Buttons",["button","outlinedButton","tonalButton"]],["Inputs",["chip","switchTrack","switchThumb","field"]]];
+
+function applySkin(){
+ const win=$("win");const [s,err]=parse(cur());
+ if(err){$("saveState").textContent="JSON error, preview keeps the last good version";return}
+ const {m,colors}=resolve(s,st.mode);
+ for(const [k,v] of Object.entries(colors))if(typeof v==="string")win.style.setProperty("--c-"+k,v);
+ const t=m.type||{};win.style.setProperty("--f-body",fam(t.font||"Geist"));win.style.setProperty("--f-display",fam(t.display||t.font||"Geist"));
+ win.style.setProperty("--tw",t.titleWeight||600);win.style.setProperty("--scale",Math.min(1.15,Math.max(.9,+t.scale||1)));
+ $("skincss").textContent=css(m);
+ warnCache=checks(m,colors);
+ $("edWarns").hidden=!warnCache.length;$("edWarns").innerHTML=warnCache.length?warnHtml(warnCache,true):"";
+ renderBar();
+}
+function renderSettings(){renderParts();renderBar()}
+
+function renderBar(){
+ const e=cur(),[s]=parse(e),edited=textOf(e)!==saved[e.id];
+ $("tName").textContent=s?.name||e.skin.name;$("edot").classList.toggle("off",!edited);
+ $("saveState").textContent=e.id==="material"?"Built in, read only":edited?"Edited, not saved":"Saved";
+ $("fileLbl").textContent=e.file;
+ const w=$("warnLink");w.hidden=!warnCache.length;w.textContent=`${warnCache.length} contrast warning${warnCache.length>1?"s":""}`;
+ if(warnCache[0])w.dataset.jump=`${warnCache[0].slot}:${warnCache[0].state}`;
+ $("skinSel").innerHTML=SAMPLES.map(x=>`<option value="${x.id}" ${x.id===st.skin?"selected":""}>${esc(parse(x)[0]?.name||x.skin.name)}</option>`).join("");
+ $("modeSeg").innerHTML=["Light","Dark"].map(k=>`<button aria-pressed="${k===st.mode}" data-mode="${k}">${k}</button>`).join("");
+ $("pvSeg").innerHTML=[["parts","All parts"],["devices","Devices screen"]].map(([k,l])=>`<button aria-pressed="${k===st.pv}" data-pv="${k}">${l}</button>`).join("");
+ $("nseg").innerHTML=[[false,"Inspect"],[true,"Code"]].map(([k,l])=>`<button aria-pressed="${k===st.code}" data-code="${k}">${l}</button>`).join("");
+ $("codeBtn").setAttribute("aria-pressed",st.code);$("app").classList.toggle("code",st.code);
+ $("mModeTo").textContent=st.mode==="Light"?"Dark":"Light";$("mPvTo").textContent=st.pv==="parts"?"Devices screen":"All parts";
+ $("widths").innerHTML=[360,700,1000,1280].map(k=>`<button aria-pressed="${k===st.ww}" data-w="${k}">${k} dp</button>`).join("");
+ const d=SLOTS.find(x=>x[0]===st.sel);
+ $("iTitle").textContent=st.tab==="colors"?"Colors & type":st.sel;$("iSub").textContent=st.tab==="colors"?"Shared by every part":d?.[1]||"";
+}
+
+function renderParts(){
+ const [o]=parse(cur());const {m,colors}=resolve(o||{},st.mode);
+ const sw=k=>{const f=m.components[k]?.fill;const v=isObj(f)&&f.gradient?f.gradient[0]:f;return v==="transparent"||!v?"transparent":hex(v,colors)||"#888"};
+ const warned=new Set(warnCache.map(w=>w.slot));
+ const item=(k,label,cur)=>`<button class="pi" data-part="${k}" aria-current="${cur}">${k==="colors"?`<span class="psw" style="background:conic-gradient(${[colors.primary,colors.secondaryContainer,colors.background,colors.onSurface].map(c=>esc(c)).join(",")})"></span>`:`<span class="psw" style="background:${esc(sw(k))}"></span>`}${label}${warned.has(k)?'<span class="wd" title="Contrast warning"></span>':""}</button>`;
+ $("plist").innerHTML=`<div class="pg">Tokens</div>${item("colors","Colors & type",st.tab==="colors")}`+
+  GROUPS.map(([g,ks])=>`<div class="pg">${g}</div>`+ks.map(k=>item(k,k,st.tab!=="colors"&&st.sel===k)).join("")).join("");
+ const c=$("plist").querySelector("[aria-current=true]");if(c)$("ind").style.transform=`translateY(${c.offsetTop}px)`;
+}
+
+const DEVICES_HTML=()=>`<div class="k-titleBar"><span class="dots"><i></i><i></i><i></i></span><span class="grow">Scrcpy Vwr</span></div>
+ <div class="body"><nav class="k-rail">${RAIL.map(([n,p],i)=>`<button class="k-railItem${i===0?" sel":""}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${p}</svg><span>${n}</span></button>`).join("")}</nav>
+ <section class="k-panel list"><div class="hd"><span class="disp">Devices</span></div><label class="k-field"><span style="opacity:.7">Search devices</span></label>
+  <div style="display:flex;flex-direction:column;gap:4px">${DEVICES.map((d,i)=>`<button class="k-listRow${i===0?" sel":""}"><span class="dot" style="background:${col(d.dot)}"></span><span class="t"><b>${esc(d.name)}</b><small>${esc(d.sub)}</small></span></button>`).join("")}</div></section>
+ <section class="k-panel detail"><div class="hd"><span class="disp">Pixel 9</span></div>
+  <div class="chips"><button class="k-chip sel">✓ USB</button><button class="k-chip">Wi-Fi</button><button class="k-chip">Remote</button></div>
+  <div class="k-card">${DEVICES[0].specs.map(([k,v])=>`<div><small>${k}</small><b>${esc(v)}</b></div>`).join("")}</div>
+  <div class="btns"><button class="k-button">▶ Mirror</button><button class="k-outlinedButton">Screenshot</button><button class="k-tonalButton">Install APK</button></div>
+  <div class="row"><span>Turn the phone's screen off</span><button class="k-switchTrack on"><span class="k-switchThumb"></span></button></div>
+ </section></div>`;
+const SPEC_HTML=()=>{
+ const st3=(k,label)=>`<div class="sr"><span class="sl">${k}</span><button class="k-${k}">${label}</button><button class="k-${k} f-hover">Hover</button><button class="k-${k} f-pressed">Pressed</button><button class="k-${k}" disabled>Disabled</button></div>`;
+ return `<div class="k-titleBar"><span class="dots"><i></i><i></i><i></i></span><span class="grow">Every part, every state</span></div>
+ <div class="spec k-panel">
+  <h4>Buttons</h4>${st3("button","Mirror")}${st3("outlinedButton","Screenshot")}${st3("tonalButton","Install")}
+  <h4>Chips</h4><div class="sr"><span class="sl">chip</span><button class="k-chip">Normal</button><button class="k-chip f-hover">Hover</button><button class="k-chip sel">✓ Selected</button></div>
+  <h4>Navigation</h4><div class="sr"><span class="sl">railItem</span><div class="k-rail">${RAIL.slice(0,3).map(([n,p],i)=>`<button class="k-railItem${i===1?" f-hover":i===2?" sel":""}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${p}</svg><span>${["Normal","Hover","Selected"][i]}</span></button>`).join("")}</div></div>
+  <h4>Lists</h4><div class="sr"><span class="sl">listRow</span>${["Normal","Hover","Selected"].map((l,i)=>`<button class="k-listRow${i===1?" f-hover":i===2?" sel":""}"><span class="dot" style="background:var(--c-ok)"></span><span class="t"><b>${l}</b><small>USB · Android 15</small></span></button>`).join("")}</div>
+  <h4>Inputs</h4><div class="sr"><span class="sl">switch</span><button class="k-switchTrack"><span class="k-switchThumb"></span></button><button class="k-switchTrack on"><span class="k-switchThumb"></span></button></div>
+  <div class="sr"><span class="sl">field</span><label class="k-field">Normal</label><label class="k-field f-focus">Focus</label></div>
+  <h4>Cards</h4><div class="k-card">${DEVICES[0].specs.map(([k,v])=>`<div><small>${k}</small><b>${esc(v)}</b></div>`).join("")}</div>
+ </div>`};
+function renderPreview(){$("win").innerHTML=st.pv==="parts"?SPEC_HTML():DEVICES_HTML();marks()}
+/* ---- the code view: JSON with the picked part highlighted ---- */
+const JRE=/("(?:\\.|[^"\\])*")(\s*:)?|(-?\d+(?:\.\d+)?(?:e[+-]?\d+)?)|\b(true|false|null)\b/g;
+function hlJSON(s){let o="",last=0;s.replace(JRE,(m0,str,colon,num,kw,i)=>{o+=esc(s.slice(last,i));
+ o+=str?`<span class="${colon?"j-k":"j-s"}">${esc(str)}</span>${colon?esc(colon):""}`:num?`<span class="j-n">${num}</span>`:`<span class="j-b">${kw}</span>`;last=i+m0.length;return m0});return o+esc(s.slice(last))}
+function blockOf(text,slot){
+ const c=text.indexOf('"components"');if(c<0)return null;
+ const m=new RegExp(`"${slot}"\\s*:\\s*\\{`).exec(text.slice(c));if(!m)return null;
+ const start=c+m.index;let i=start+m[0].length-1,depth=0,inStr=false;
+ for(;i<text.length;i++){const ch=text[i];if(inStr){if(ch==="\\")i++;else if(ch==='"')inStr=false;continue}
+  if(ch==='"')inStr=true;else if(ch==="{")depth++;else if(ch==="}"&&--depth===0)return [start,i+1]}
+ return null;
+}
+let scrolledTo="";
+function renderCode(fromTyping){
+ const e=cur(),text=textOf(e),ta=$("src");
+ $("fname").textContent=e.file==="Built in"?"Material (built in, read only: duplicate it to edit)":e.file;
+ if(!fromTyping)ta.value=text;ta.readOnly=e.id==="material";
+ const b=blockOf(text,st.sel);
+ $("hl").innerHTML=(b?hlJSON(text.slice(0,b[0]))+"<mark>"+hlJSON(text.slice(b[0],b[1]))+"</mark>"+hlJSON(text.slice(b[1])):hlJSON(text))+"\n";
+ $("partName").textContent=st.sel+(b?"":" (not in this file: it uses the inherited recipe)");
+ const key=e.id+st.sel;
+ if(b&&scrolledTo!==key&&!fromTyping){scrolledTo=key;ta.scrollTop=Math.max(0,(text.slice(0,b[0]).split("\n").length-1)*20-60)}
+ $("hl").scrollTop=ta.scrollTop;$("hl").scrollLeft=ta.scrollLeft;
+}
+$("src").addEventListener("scroll",()=>{$("hl").scrollTop=$("src").scrollTop;$("hl").scrollLeft=$("src").scrollLeft});
+
+/* ---- the skin editor ---- */
+let undo=[],redo=[],pending=false;
+const getPath=(o,p)=>p.reduce((a,k)=>a?.[k],o);
+function setPath(o,p,v){
+ const trail=[o];let a=o;for(const k of p.slice(0,-1)){if(!isObj(a[k]))a[k]={};a=a[k];trail.push(a)}
+ if(v==null)delete a[p.at(-1)];else a[p.at(-1)]=v;
+ for(let i=trail.length-1;i>0;i--)if(!Object.keys(trail[i]).length)delete trail[i-1][p[i-1]];
+}
+function mutate(fn,commit){
+ const e=cur();if(e.id==="material")return;const [o]=parse(e);if(!o)return;
+ if(!pending){undo.push(textOf(e));redo=[];pending=true}
+ fn(o);st.edits[e.id]=JSON.stringify(o,null,2);
+ applySkin();renderCode();
+ if(commit){pending=false;renderSettings();renderEd()}
+ updUndo();snap();
+}
+function updUndo(){$("undoBtn").disabled=!undo.length;$("redoBtn").disabled=!redo.length}
+const fp=f=>st.state==="normal"?["components",st.sel,f]:["components",st.sel,"states",st.state,f];
+function effective(){
+ const [o]=parse(cur());const {m,colors}=resolve(o||{},st.mode);const base=m.components[st.sel]||{};
+ const eff=st.state==="normal"?base:merge(base,base.states?.[st.state]||{});
+ return {o,m,colors,eff};
+}
+function cc(key,val,colors){
+ val=val==null?"$onSurface":String(val);
+ const tok=val[0]==="$";const [tn,ta]=tok?val.slice(1).split("/"):[];
+ const h=tok?null:(val.match(/^#[0-9a-f]{6}/i)||["#888888"])[0];
+ const alpha=tok?(ta?+ta:100):val.length===9?Math.round(parseInt(val.slice(7),16)/2.55):val==="transparent"?0:100;
+ const sw=tok?(hex("$"+tn,colors)||"#888"):h;
+ return `<span class="cc" data-cc="${key}"><i class="ccw" style="background:${esc(sw)};opacity:${alpha/100}"></i><select class="ccs" aria-label="${key} color">${Object.keys(colors).map(k=>`<option value="$${k}" ${tok&&tn===k?"selected":""}>${k}</option>`).join("")}<option value="custom" ${tok?"":"selected"}>Custom color</option></select>${tok?"":`<input type="color" class="ccc" value="${h}" aria-label="${key} custom color">`}<span class="lbl"><input type="range" class="cca" min="0" max="100" value="${alpha}" aria-label="${key} opacity"><span class="num">${alpha}%</span></span></span>`;
+}
+function readCC(sp){
+ if(!sp)return null;const sel=sp.querySelector(".ccs").value,al=+sp.querySelector(".cca").value;
+ if(sel==="custom"){const c=sp.querySelector(".ccc")?.value||"#888888";return al<100?c+Math.round(al*2.55).toString(16).padStart(2,"0"):c}
+ return al<100?`${sel}/${al}`:sel;
+}
+const seg=(field,opts,cur)=>`<div class="seg sm wrap">${opts.map(([v,l])=>`<button aria-pressed="${v===cur}" data-seg="${field}:${v}">${l}</button>`).join("")}</div>`;
+const rng=(n,min,max,v,unit="")=>`<span class="lbl">${n}<input type="range" data-n="${n}" min="${min}" max="${max}" value="${v}" aria-label="${n}"><span class="num">${v}${unit}</span></span>`;
+function irow(field,label,inner,o){const own=getPath(o,fp(field))!==undefined;
+ return `<div class="irow" data-field="${field}"><div class="il"><span>${label}</span>${own?`<button class="rst" data-reset="${field}">Reset</button>`:"<small>inherited</small>"}</div><div class="ic">${inner}</div></div>`}
+
+function renderEd(){
+ if(!st.editing)return;
+ const e=cur();$("edFile").textContent=`${parse(e)[0]?.name||""} · ${e.file}`;
+ $("edTabs").innerHTML=[["parts","Parts"],["colors","Colors & type"]].map(([k,l])=>`<button role="tab" aria-pressed="${st.tab===k}" data-tab="${k}">${l}</button>`).join("");
+ const {o,m,colors,eff}=effective();if(!o){$("insp").innerHTML=`<p class="warns">The file has a JSON error. Fix it in the code view below.</p>`;return}
+ if(st.tab==="parts"){
+  const states=STATES[st.sel]||[];
+  const fk=eff.fill==null||eff.fill==="transparent"?"none":isObj(eff.fill)?"gradient":"color";
+  const bk=eff.border?.kind||"none";
+  const sh=Array.isArray(eff.shadow)?eff.shadow[0]:eff.shadow;
+  const corner=eff.corner??m.shape?.corner??12;
+  let h=`<label class="fl">Part<select id="slotSel">${SLOTS.map(([k,d])=>`<option value="${k}" ${k===st.sel?"selected":""}>${k}: ${d}</option>`).join("")}</select></label>
+   <p class="pick">Or click anything in the window to pick it.</p>`;
+  if(states.length)h+=`<div class="seg sm wrap">${["normal",...states].map(s=>`<button aria-pressed="${s===st.state}" data-st="${s}">${s[0].toUpperCase()+s.slice(1)}</button>`).join("")}</div>${st.state!=="normal"?`<p class="pick">The window shows this state while you edit it. Values left alone come from Normal.</p>`:""}`;
+  h+=irow("fill","Fill",seg("fill",[["none","None"],["color","Color"],["gradient","Gradient"]],fk)+
+   (fk==="color"?cc("fill",eff.fill,colors):fk==="gradient"?cc("g0",eff.fill.gradient[0],colors)+cc("g1",eff.fill.gradient[1],colors)+rng("angle",0,360,eff.fill.angle??180,"°"):""),o);
+  h+=irow("text","Text",cc("text",eff.text??"$onSurface",colors),o);
+  h+=irow("border","Border",seg("border",[["none","None"],["outline","Outline"],["bevel","Bevel"],["bevelIn","Bevel in"],["soft","Soft"],["softIn","Soft in"]],bk)+
+   (bk==="outline"?rng("width",1,4,eff.border.width??1,"px")+`<select data-n="style" aria-label="Line style">${["solid","dashed","dotted","double"].map(s=>`<option ${s===(eff.border.style||"solid")?"selected":""}>${s}</option>`).join("")}</select>`+cc("bcolor",eff.border.color||"$outline",colors):""),o);
+  h+=irow("corner","Corner",rng("radius",0,40,Math.min(40,corner),"px")+`<label class="lbl"><input type="checkbox" data-n="pill" ${corner>=999?"checked":""}> Pill</label>`,o);
+  const shOn=sh&&sh.color!=="transparent";
+  h+=irow("shadow","Shadow",seg("shadow",[["none","None"],["on","Shadow"]],shOn?"on":"none")+
+   (shOn?rng("x",-10,10,sh.x||0,"px")+rng("y",-10,10,sh.y||0,"px")+rng("blur",0,30,sh.blur||0,"px")+`<label class="lbl"><input type="checkbox" data-n="inset" ${sh.inset?"checked":""}> Inside</label>`+cc("scolor",sh.color||"#00000055",colors):""),o);
+  h+=irow("offset","Nudge",rng("dx",-4,4,eff.offset?.[0]||0,"px")+rng("dy",-4,4,eff.offset?.[1]||0,"px"),o);
+  h+=irow("brightness","Brightness",rng("bright",60,140,Math.round((eff.brightness||1)*100),"%"),o);
+  $("insp").innerHTML=h;
+ }else{
+  const dark=st.mode==="Dark",hasDark=!!o.dark?.colors,own=dark&&hasDark?o.dark.colors:o.colors||{};
+  const oneLook=dark&&!hasDark&&o.colors&&!o.extends;
+  let h=`<p class="pick">${dark?(hasDark?"Editing the dark colors. Switch the window to Light to edit the light ones.":oneLook?"This skin has one look in both modes.":"No dark colors yet: dark mode uses Material's."):"Editing the light colors."+(hasDark?" Switch the window to Dark to edit the dark ones.":"")}</p>`;
+  if(dark&&!hasDark)h+=`<div class="acts"><button class="pb" id="addDark">Add dark colors</button></div>`;
+  h+=`<div class="crows">${Object.entries(colors).map(([k,v])=>{const hx=hex(v,colors)||"#888888";return `<div class="crow${own[k]!=null?" own":""}" data-color="${k}"><input type="color" value="${hx}" aria-label="${k}"><code title="${k}">${k}</code><input class="hex" value="${esc(v)}" aria-label="${k} hex"></div>`}).join("")}</div>
+   <div class="addc"><input id="newColor" placeholder="New color name, like lcd" aria-label="New color name"><button class="pb" id="addColor">Add color</button></div>
+   <div class="irow"><div class="il"><span>Colors from one hue</span></div><div class="hue" id="huePrev"></div><div class="ic">${rng("hue",0,359,st.hue??200,"°")}<button class="pb" id="applyHue">Fill ${dark&&hasDark?"dark":"light"} colors</button></div></div>
+   <div class="irow"><div class="il"><span>Type</span></div><div class="ic" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;width:100%">
+    <label class="fl">Body font<select data-type="font">${FONTS.map(f=>`<option ${f===m.type.font?"selected":""}>${f}</option>`).join("")}</select></label>
+    <label class="fl">Display font<select data-type="display">${FONTS.map(f=>`<option ${f===(m.type.display||m.type.font)?"selected":""}>${f}</option>`).join("")}</select></label>
+    <label class="fl">Title weight<select data-type="titleWeight">${[400,500,600,800,900].map(w=>`<option ${w===+m.type.titleWeight?"selected":""}>${w}</option>`).join("")}</select></label>
+    <label class="fl">Text size<span class="lbl"><input type="range" data-type="scale" min="90" max="115" value="${Math.round((m.type.scale||1)*100)}"><span class="num">${Math.round((m.type.scale||1)*100)}%</span></span></label>
+   </div><p class="pick">The app can list every font installed on the computer; these are the ones this page loads.</p></div>
+   <div class="irow"><div class="il"><span>Default corner</span></div><div class="ic"><span class="lbl"><input type="range" data-shape min="0" max="30" value="${m.shape?.corner??12}"><span class="num">${m.shape?.corner??12}px</span></span></div><p class="pick">Used by every part that doesn't set its own corner.</p></div>`;
+  $("insp").innerHTML=h;hueStrip();
+ }
+}
+function hueStrip(){const el=$("huePrev");if(!el)return;const v=+(document.querySelector('[data-n="hue"]')?.value??200);const p=fromHue(v,st.mode==="Dark");
+ el.innerHTML=["background","surfaceContainer","secondaryContainer","primary","onSurface"].map(k=>`<i style="background:${p[k]}"></i>`).join("")}
+
+/* read a row's controls into a recipe value */
+function readRow(row){
+ const f=row.dataset.field,q=s=>row.querySelector(s),n=k=>+(q(`[data-n="${k}"]`)?.value??0),on=k=>!!q(`[data-n="${k}"]`)?.checked;
+ const sp=k=>q(`[data-cc="${k}"]`);
+ switch(f){
+  case "fill":return sp("fill")?readCC(sp("fill")):sp("g0")?{gradient:[readCC(sp("g0")),readCC(sp("g1"))],angle:n("angle")}:"transparent";
+  case "text":return readCC(sp("text"));
+  case "border":{const k=row.querySelector("[data-seg][aria-pressed=true]")?.dataset.seg.split(":")[1]||"none";
+   return k==="outline"?{kind:k,width:n("width"),style:q('[data-n="style"]').value,color:readCC(sp("bcolor"))}:{kind:k}}
+  case "corner":return on("pill")?999:n("radius");
+  case "shadow":return sp("scolor")?{x:n("x"),y:n("y"),blur:n("blur"),inset:on("inset")||undefined,color:readCC(sp("scolor"))}:[];
+  case "offset":return n("dx")||n("dy")?[n("dx"),n("dy")]:null;
+  case "brightness":return n("bright")===100?null:n("bright")/100;
+ }
+}
+function segDefault(field,v,eff){
+ const solid=typeof eff.fill==="string"&&eff.fill!=="transparent"?eff.fill:eff.fill?.gradient?.[0]||"$primary";
+ if(field==="fill")return v==="none"?"transparent":v==="color"?solid:{gradient:[solid,"$surface"],angle:180};
+ if(field==="border")return v==="outline"?{kind:"outline",width:1,color:"$outline"}:{kind:v};
+ if(field==="shadow")return v==="none"?[]:{x:0,y:2,blur:8,color:"$onSurface/30"};
+}
+
+/* inspector inputs: live while dragging, one undo step per drag */
+function onInsp(ev,commit){
+ const t=ev.target;
+ const numOut=t.type==="range"&&t.nextElementSibling?.classList.contains("num");
+ if(numOut)t.nextElementSibling.textContent=t.value+(t.dataset.n==="angle"||t.dataset.n==="hue"?"°":/bright|scale/.test(t.dataset.n||t.dataset.type||"")?"%":"px");
+ if(t.id==="slotSel"){st.sel=t.value;st.state="normal";renderEd();renderCode();marks();snap();return}
+ if(t.dataset.n==="hue"){hueStrip();return}
+ if(t.id==="newColor")return;
+ const row=t.closest(".irow[data-field]");
+ if(row){if(t.classList.contains("ccs")&&!commit)return;mutate(o=>setPath(o,fp(row.dataset.field),readRow(row)),commit||t.classList.contains("ccs"));return}
+ const cr=t.closest(".crow");
+ if(cr){let v=t.value;if(t.classList.contains("hex")&&!/^(#[0-9a-f]{6}([0-9a-f]{2})?|\$[A-Za-z0-9]+(\/\d+)?)$/i.test(v))return;
+  mutate(o=>setPath(o,st.mode==="Dark"&&o.dark?.colors?["dark","colors",cr.dataset.color]:["colors",cr.dataset.color],v),commit);return}
+ if(t.dataset.type){const k=t.dataset.type;const v=k==="scale"?+t.value/100:k==="titleWeight"?+t.value:t.value;mutate(o=>setPath(o,["type",k],v),commit);return}
+ if(t.hasAttribute("data-shape")){mutate(o=>setPath(o,["shape","corner"],+t.value),commit);return}
+}
+$("insp").addEventListener("input",ev=>onInsp(ev,false));
+$("insp").addEventListener("change",ev=>onInsp(ev,true));
+document.addEventListener("keydown",ev=>{if(!st.editing||!(ev.metaKey||ev.ctrlKey)||ev.key.toLowerCase()!=="z"||ev.target.id==="src")return;ev.preventDefault();$(ev.shiftKey?"redoBtn":"undoBtn").click()});
+
+
+/* ---- picking parts in the preview ---- */
+const slotOf=el=>{const c=[...(el?.classList||[])].find(x=>x.startsWith("k-"));return c&&c.slice(2)};
+function stateOf(el){
+ const tmp=el.dataset.tmp||"";const slot=slotOf(el);const ok=s=>STATES[slot]?.includes(s)?s:"normal";
+ const f=[...el.classList].find(c=>c.startsWith("f-")&&c!==tmp);if(f)return ok(f.slice(2));
+ if(el.disabled)return ok("disabled");
+ if(el.classList.contains("sel")&&!tmp.includes("sel"))return ok("selected");
+ if((el.classList.contains("on")||el.parentElement?.classList.contains("on"))&&!tmp.includes("on"))return ok("checked");
+ return "normal";
+}
+function marks(){
+ const win=$("win");
+ win.querySelectorAll("[data-tmp]").forEach(x=>{x.classList.remove(x.dataset.tmp);x.removeAttribute("data-tmp")});
+ win.querySelectorAll(".pk,.pk2").forEach(x=>x.classList.remove("pk","pk2"));win.classList.remove("pk");
+ if(st.tab==="colors")return;
+ const els=st.sel==="window"?[win]:[...win.querySelectorAll(".k-"+st.sel)];
+ els.forEach(x=>x.classList.add("pk"));
+ const match=els.filter(x=>stateOf(x)===st.state);
+ if(match.length){match.forEach(x=>x.classList.add("pk2"));return}
+ if(st.state==="normal")return;
+ const cls=st.state==="checked"?(st.sel==="switchThumb"?"f-checked":"on"):st.state==="selected"?"sel":"f-"+st.state;
+ els.forEach(x=>{if(!x.classList.contains(cls)){x.classList.add(cls);x.dataset.tmp=cls;x.classList.add("pk2")}});
+}
+$("win").addEventListener("mouseover",ev=>{
+ const win=$("win"),pv=$("pv"),tag=$("tag");win.querySelectorAll(".ph").forEach(x=>x.classList.remove("ph"));
+ const el=ev.target.closest("[class*='k-']");const s=slotOf(el);if(!s){tag.hidden=true;return}
+ if(el!==win)el.classList.add("ph");
+ const st0=stateOf(el),r=el.getBoundingClientRect(),p=pv.getBoundingClientRect(),sc=r.width/el.offsetWidth||1;
+ tag.textContent=s+(st0!=="normal"?" · "+st0:"");tag.hidden=false;
+ tag.style.left=Math.max(4,Math.min(p.width/sc-120,(r.left-p.left)/sc))+"px";tag.style.top=Math.max(2,(r.top-p.top)/sc-18)+"px";
+});
+$("win").addEventListener("mouseleave",()=>{$("tag").hidden=true;$("win").querySelectorAll(".ph").forEach(x=>x.classList.remove("ph"))});
+$("win").addEventListener("click",ev=>{
+ ev.preventDefault();ev.stopPropagation();
+ const el=ev.target.closest("[class*='k-']");const s=slotOf(el);if(!s)return;
+ st.sel=s;st.state=stateOf(el);st.tab="parts";if($("app").clientWidth<840)st.code=false;
+ renderEd();renderParts();renderBar();renderCode();marks();snap();
+},true);
+
+function all(){applySkin();renderPreview();renderParts();renderCode();renderEd();renderBar();updUndo();snap()}
+function toast(t){const el=$("toast");el.className="";void el.offsetWidth;el.className="toast";el.textContent=t;clearTimeout(toast.t);toast.t=setTimeout(()=>el.textContent="",2600)}
+
+/* ---- fit the editor window into the page, scaled when the page is narrower ---- */
+function layout(instant){
+ const fit=$("fit"),app=$("app"),W=fit.clientWidth,s=Math.min(1,W/st.ww);
+ fit.classList.toggle("drag",!!instant);app.classList.toggle("drag",!!instant);
+ app.style.width=st.ww+"px";app.style.transform=`translate(${Math.max(0,(W-st.ww*s)/2)}px,0) scale(${s})`;fit.style.height=720*s+"px";
+ $("scaleNote").textContent=s<1?`Shown at ${Math.round(s*100)}% to fit this page`:"";
+ if(instant)requestAnimationFrame(()=>{fit.classList.remove("drag");app.classList.remove("drag")});
+}
+const fitObs=new ResizeObserver(()=>layout(true));fitObs.observe($("fit"));
+
+/* ---- events ---- */
+document.addEventListener("click",ev=>{
+ const t=ev.target.closest("button");
+ if(!ev.target.closest("#menu,#moreBtn"))$("menu").hidden=true;
+ if(!t)return;
+ if(t.dataset.part){if(t.dataset.part==="colors"){st.tab="colors"}else{st.tab="parts";st.sel=t.dataset.part;st.state="normal"}renderEd();renderParts();renderBar();renderCode();marks();snap();return}
+ if(t.dataset.tab){st.tab=t.dataset.tab;renderEd();renderParts();renderBar();marks();snap();return}
+ if(t.dataset.st){st.state=t.dataset.st;renderEd();marks();snap();return}
+ if(t.dataset.jump){const [s,stt]=t.dataset.jump.split(":");st.sel=s;st.state=stt;st.tab="parts";if($("app").clientWidth<840)st.code=false;renderEd();renderParts();renderBar();renderCode();marks();return}
+ if(t.dataset.seg){const [f,v]=t.dataset.seg.split(":");const {eff}=effective();mutate(o=>setPath(o,fp(f),segDefault(f,v,eff)),true);return}
+ if(t.dataset.reset){mutate(o=>setPath(o,fp(t.dataset.reset),null),true);return}
+ if(t.dataset.w){st.ww=+t.dataset.w;if(st.ww<840)st.code=false;layout();renderBar();renderCode();snap();return}
+ if(t.dataset.mode){st.mode=t.dataset.mode;all();return}
+ if(t.dataset.pv){st.pv=t.dataset.pv;renderPreview();renderBar();snap();return}
+ if(t.dataset.code){st.code=t.dataset.code==="true";renderBar();renderCode();snap();return}
+ if(t.id==="codeBtn"){st.code=!st.code;renderBar();renderCode();snap();return}
+ if(t.id==="moreBtn"){$("menu").hidden=!$("menu").hidden;return}
+ if(t.dataset.act){$("menu").hidden=true;const a=t.dataset.act,e=cur();
+  if(a==="mode"){st.mode=st.mode==="Light"?"Dark":"Light";all();return}
+  if(a==="pv"){st.pv=st.pv==="parts"?"devices":"parts";renderPreview();renderBar();return}
+  if(a==="dup"){const [o]=parse(e);let id=e.id+"-copy",i=2;while(SAMPLES.some(x=>x.id===id))id=`${e.id}-copy-${i++}`;
+   const n={id,file:`skins/${id}.json`,skin:{...o,name:(o.name||"Skin")+" copy",author:"You"}};SAMPLES.push(n);saved[id]=JSON.stringify(n.skin,null,2);st.skin=id;undo=[];redo=[];all();toast(`Made ${n.file}`);return}
+  if(a==="export"){toast("Mockup: a save dialog would open");return}
+  if(a==="folder"){toast("Mockup: Finder or Explorer would open the skins folder");return}
+  if(a==="revert"){undo.push(textOf(e));st.edits[e.id]=saved[e.id];if(saved[e.id]===JSON.stringify(e.skin,null,2))delete st.edits[e.id];all();toast("Back to the saved file");return}
+ }
+ if(t.id==="saveBtn"){const e=cur();if(e.id==="material"){toast("Built in: use ⋮ › Duplicate skin to edit it");return}saved[e.id]=textOf(e);renderBar();toast(`Saved ${e.file}. Open windows restyled.`);snap();return}
+ if(t.id==="undoBtn"&&undo.length){redo.push(textOf(cur()));st.edits[cur().id]=undo.pop();pending=false;all();return}
+ if(t.id==="redoBtn"&&redo.length){undo.push(textOf(cur()));st.edits[cur().id]=redo.pop();pending=false;all();return}
+ if(t.id==="addDark"){mutate(o=>{o.dark={colors:{...(o.colors||{}),...fromHue(st.hue??200,true)}}},true);return}
+ if(t.id==="addColor"){const n=$("newColor").value.trim().replace(/[^A-Za-z0-9]/g,"");if(!n)return;
+  mutate(o=>setPath(o,st.mode==="Dark"&&o.dark?.colors?["dark","colors",n]:["colors",n],"#888888"),true);return}
+ if(t.id==="applyHue"){const v=+document.querySelector('[data-n="hue"]').value;st.hue=v;
+  mutate(o=>{const d=st.mode==="Dark"&&o.dark?.colors;if(d)Object.assign(o.dark.colors,fromHue(v,true));else o.colors={...(o.colors||{}),...fromHue(v,false)}},true);return}
+ if(t.id==="copyBtn"){navigator.clipboard?.writeText($("src").value).then(()=>{t.textContent="Copied"},()=>{t.textContent="Copy failed"}).finally(()=>setTimeout(()=>t.textContent="Copy",1400));return}
+});
+document.addEventListener("keydown",ev=>{if(ev.key==="Escape")$("menu").hidden=true});
+$("skinSel").addEventListener("change",ev=>{st.skin=ev.target.value;undo=[];redo=[];pending=false;all()});
+let tm;
+$("src").addEventListener("input",()=>{$("hl").innerHTML=hlJSON($("src").value)+"\n";$("hl").scrollTop=$("src").scrollTop;clearTimeout(tm);tm=setTimeout(()=>{
+ st.edits[cur().id]=$("src").value;applySkin();renderPreview();renderParts();renderEd();renderCode(true);snap();
+},250)});
+
+function start(d){
+ if(d&&d.skin){const {saved:sv,...rest}=d;Object.assign(st,rest);Object.assign(saved,sv||{})}
+ st.editing=true;layout(true);all();
+}
+window.claude?.hot?.ready?window.claude.hot.ready(d=>start(d||{})):start(window.claude?.hot?.data??{});
+}
+</script>
+</body>
+</html>
