@@ -533,6 +533,47 @@ fun Checkbox(
     }
 }
 
+/** Material's radio button. Same parameters as [androidx.compose.material3.RadioButton]; Custom draws the `radio` recipe. */
+@Composable
+fun RadioButton(
+    selected: Boolean,
+    onClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    colors: androidx.compose.material3.RadioButtonColors = androidx.compose.material3.RadioButtonDefaults.colors(),
+    interactionSource: MutableInteractionSource? = null,
+) {
+    if (currentStyle == ThemeStyle.Custom && skinHas(SkinSlot.Radio)) {
+        Styled { SkinnedRadio(selected, onClick, modifier, enabled, interactionSource) }
+    } else {
+        androidx.compose.material3.RadioButton(selected, onClick, modifier, enabled, colors, interactionSource)
+    }
+}
+
+/** Material's slider. Same parameters as [androidx.compose.material3.Slider]; Custom draws the `slider` recipe as the thumb. */
+@Composable
+fun Slider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
+    steps: Int = 0,
+    onValueChangeFinished: (() -> Unit)? = null,
+    colors: androidx.compose.material3.SliderColors = androidx.compose.material3.SliderDefaults.colors(),
+    interactionSource: MutableInteractionSource = remember { MutableInteractionSource() },
+) {
+    if (currentStyle == ThemeStyle.Custom && skinHas(SkinSlot.Slider)) {
+        Styled {
+            SkinnedSlider(value, onValueChange, modifier, enabled, valueRange, steps, onValueChangeFinished, interactionSource)
+        }
+    } else {
+        androidx.compose.material3.Slider(
+            value, onValueChange, modifier, enabled, valueRange, steps, onValueChangeFinished, colors, interactionSource,
+        )
+    }
+}
+
 /** A Windows 95 check box: a sunken white square with a black tick. */
 @Composable
 private fun RetroCheck(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, enabled: Boolean, modifier: Modifier) {

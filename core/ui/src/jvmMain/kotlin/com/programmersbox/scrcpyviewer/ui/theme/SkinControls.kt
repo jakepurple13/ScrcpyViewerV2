@@ -11,6 +11,10 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -45,6 +49,7 @@ import com.programmersbox.scrcpyviewer.skins.SkinBorder
 import com.programmersbox.scrcpyviewer.skins.SkinSlot
 import com.programmersbox.scrcpyviewer.skins.SkinState
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
+import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import com.programmersbox.scrcpyviewer.ui.theme.skin.LocalSkin
 import com.programmersbox.scrcpyviewer.ui.theme.skin.PartLook
 import com.programmersbox.scrcpyviewer.ui.theme.skin.skinPart
@@ -330,6 +335,123 @@ internal fun SkinnedCheckbox(
             drawPath(path, tick, style = Stroke(width = 2.dp.toPx()))
         }
     }
+}
+
+/**
+ * A radio button drawn from the `radio` recipe: a 20 dp ring part in Material's 40 dp touch box, with a 10 dp dot in
+ * the recipe's text color (else `primary`) that scales in with [layoutSpring] when [selected], snapping under reduce
+ * motion. Checked means selected.
+ */
+@Composable
+internal fun SkinnedRadio(
+    selected: Boolean,
+    onClick: (() -> Unit)?,
+    modifier: Modifier,
+    enabled: Boolean,
+    interactionSource: MutableInteractionSource?,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val source = interactionSource ?: remember { MutableInteractionSource() }
+    val hovered by source.collectIsHoveredAsState()
+    val focused by source.collectIsFocusedAsState()
+    val (raw, dimmed) = skinLook(SkinSlot.Radio, skinStates(enabled, hovered, pressed = false, focused, checked = selected))
+    val look = animatedLook(raw)!!
+    val reduce = LocalReduceMotion.current
+    val scale by animateFloatAsState(if (selected) 1f else 0f, if (reduce) snap() else layoutSpring())
+    val select = if (onClick != null) {
+        Modifier.selectable(selected, source, null, enabled, Role.RadioButton, onClick)
+    } else {
+        Modifier
+    }
+    val shape = look.corner?.let(::skinShape) ?: skinShape(999.dp)
+    // No fill and no border of its own: Material's 2 dp outline, so the ring stays visible.
+    val framed = if (look.border == null && look.fill == null) {
+        look.copy(border = SkinBorder(BorderKind.Outline, 2f), borderColor = if (selected) scheme.primary else scheme.onSurfaceVariant)
+    } else {
+        look
+    }
+    Box(
+        modifier.then(select).size(40.dp).graphicsLayer { alpha = if (dimmed) DisabledContent else 1f },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.size(20.dp).skinPart(framed, shape, null).skinFocusRing(SkinSlot.Radio, focused, shape),
+            contentAlignment = Alignment.Center,
+        ) {
+            val dot = look.text ?: scheme.primary
+            Box(
+                Modifier.size(10.dp)
+                    .graphicsLayer {
+                        val k = scale.coerceAtLeast(0f)
+                        scaleX = k; scaleY = k
+                    }
+                    .background(dot, CircleShape),
+            )
+        }
+    }
+}
+
+/** Slider colors for a skin's `slider` [look]: active track in its text color (else `primary`), inactive `surfaceContainerHighest`. */
+@Composable
+internal fun skinSliderColors(look: PartLook, dimmed: Boolean = false): androidx.compose.material3.SliderColors {
+    val scheme = MaterialTheme.colorScheme
+    val active = look.text ?: scheme.primary
+    val a = if (dimmed) DisabledContent else 1f
+    return androidx.compose.material3.SliderDefaults.colors(
+        thumbColor = Color.Transparent,
+        activeTrackColor = active.copy(alpha = active.alpha * a),
+        inactiveTrackColor = scheme.surfaceContainerHighest.let { it.copy(alpha = it.alpha * a) },
+        disabledThumbColor = Color.Transparent,
+        disabledActiveTrackColor = active.copy(alpha = active.alpha * a),
+        disabledInactiveTrackColor = scheme.surfaceContainerHighest.let { it.copy(alpha = it.alpha * a) },
+        activeTickColor = Color.Transparent, inactiveTickColor = Color.Transparent,
+        disabledActiveTickColor = Color.Transparent, disabledInactiveTickColor = Color.Transparent,
+    )
+}
+
+/** A slider whose 20 dp thumb is the `slider` recipe's part; Material keeps the drag, semantics and track. */
+@Composable
+internal fun SkinnedSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier,
+    enabled: Boolean,
+    valueRange: ClosedFloatingPointRange<Float>,
+    steps: Int,
+    onValueChangeFinished: (() -> Unit)?,
+    interactionSource: MutableInteractionSource,
+) {
+    val hovered by interactionSource.collectIsHoveredAsState()
+    val pressed by interactionSource.collectIsPressedAsState()
+    val dragged by interactionSource.collectIsDraggedAsState()
+    val focused by interactionSource.collectIsFocusedAsState()
+    val (raw, dimmed) = skinLook(SkinSlot.Slider, skinStates(enabled, hovered, pressed || dragged, focused))
+    val look = animatedLook(raw)!!
+    val shape = look.corner?.let(::skinShape) ?: skinShape(999.dp)
+    val colors = skinSliderColors(look, dimmed)
+    // Material 1.13 takes a custom thumb only with a SliderState; the state follows [value].
+    val state = remember(steps, valueRange) {
+        androidx.compose.material3.SliderState(value, steps, valueRange)
+    }
+    state.value = value
+    val primary = MaterialTheme.colorScheme.primary
+    androidx.compose.material3.Slider(
+        state = state,
+        onValueChange = onValueChange,
+        onValueChangeFinished = onValueChangeFinished,
+        modifier = modifier,
+        enabled = enabled,
+        colors = colors,
+        interactionSource = interactionSource,
+        thumb = {
+            Box(
+                Modifier.size(20.dp)
+                    .graphicsLayer { alpha = if (dimmed) DisabledContent else 1f }
+                    .skinPart(look, shape, primary)
+                    .skinFocusRing(SkinSlot.Slider, focused, shape),
+            )
+        },
+    )
 }
 
 private val EmptyLook = PartLook(

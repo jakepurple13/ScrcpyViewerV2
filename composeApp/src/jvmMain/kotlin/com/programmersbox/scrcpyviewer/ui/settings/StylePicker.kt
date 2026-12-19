@@ -35,7 +35,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import com.programmersbox.scrcpyviewer.ui.theme.styledSegmentShape
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
-import androidx.compose.material3.Slider
+import com.programmersbox.scrcpyviewer.ui.theme.Slider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
