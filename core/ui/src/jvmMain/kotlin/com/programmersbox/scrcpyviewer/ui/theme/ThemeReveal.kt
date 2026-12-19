@@ -78,7 +78,7 @@ internal enum class RevealKind {
                 ThemeStyle.Glass -> Frost
                 ThemeStyle.Soft -> Inflate
                 ThemeStyle.Retro -> Repaint
-                ThemeStyle.Material -> Circle
+                ThemeStyle.Material, ThemeStyle.Custom -> Circle
             }
             to.style == ThemeStyle.Retro && to.retroPalette != from.retroPalette -> Repaint
             else -> Circle

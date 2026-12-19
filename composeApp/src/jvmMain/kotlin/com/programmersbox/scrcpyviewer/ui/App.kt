@@ -333,13 +333,13 @@ internal fun Rail(
         ThemeStyle.Glass -> scheme.primary
         ThemeStyle.Soft -> tokens.softDark.copy(alpha = 0.45f).compositeOver(scheme.surface)
         ThemeStyle.Retro -> scheme.surfaceContainerHighest
-        ThemeStyle.Material -> scheme.secondaryContainer
+        ThemeStyle.Material, ThemeStyle.Custom -> scheme.secondaryContainer
     }
     val onPill = when (tokens.style) {
         ThemeStyle.Glass -> scheme.onPrimary
         ThemeStyle.Soft -> scheme.primary
         ThemeStyle.Retro -> scheme.onSurface
-        ThemeStyle.Material -> scheme.onSecondaryContainer
+        ThemeStyle.Material, ThemeStyle.Custom -> scheme.onSecondaryContainer
     }
     val container = if (tokens.style == ThemeStyle.Glass) scheme.surfaceContainerLow else scheme.surfaceContainer
     // Set during placement, before the items report their positions.

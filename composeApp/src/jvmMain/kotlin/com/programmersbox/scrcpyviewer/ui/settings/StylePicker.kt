@@ -207,7 +207,7 @@ private fun StylePreview() {
                         .clip(pill)
                         .background(
                             when (tokens.style) {
-                                ThemeStyle.Material, ThemeStyle.Glass -> scheme.primary
+                                ThemeStyle.Material, ThemeStyle.Glass, ThemeStyle.Custom -> scheme.primary
                                 ThemeStyle.Soft, ThemeStyle.Retro -> scheme.surface
                             },
                         ),

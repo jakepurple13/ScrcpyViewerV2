@@ -144,7 +144,7 @@ fun Button(
     val custom = colors != ButtonDefaults.buttonColors()
     Styled {
         when (style) {
-            ThemeStyle.Material, ThemeStyle.Glass -> androidx.compose.material3.Button(
+            ThemeStyle.Material, ThemeStyle.Custom, ThemeStyle.Glass -> androidx.compose.material3.Button(
                 onClick = onClick,
                 modifier = modifier
                     .then(if (style == ThemeStyle.Glass && enabled) Modifier.glassGlow(shape, colors.containerColor) else Modifier)
@@ -192,7 +192,7 @@ fun OutlinedButton(
     val scheme = MaterialTheme.colorScheme
     Styled {
         when (style) {
-            ThemeStyle.Material -> androidx.compose.material3.OutlinedButton(
+            ThemeStyle.Material, ThemeStyle.Custom -> androidx.compose.material3.OutlinedButton(
                 onClick, modifier, enabled, shape, colors, elevation, border, contentPadding, source, content,
             )
             ThemeStyle.Glass -> androidx.compose.material3.OutlinedButton(
@@ -229,7 +229,7 @@ fun FilledTonalButton(
     val scheme = MaterialTheme.colorScheme
     Styled {
         when (style) {
-            ThemeStyle.Material -> androidx.compose.material3.FilledTonalButton(
+            ThemeStyle.Material, ThemeStyle.Custom -> androidx.compose.material3.FilledTonalButton(
                 onClick, modifier, enabled, shape, colors, elevation, border, contentPadding, source, content,
             )
             ThemeStyle.Glass -> androidx.compose.material3.FilledTonalButton(
@@ -463,7 +463,7 @@ fun styledFieldColors(): TextFieldColors {
     val scheme = MaterialTheme.colorScheme
     val t = LocalStyleTokens.current
     return when (t.style) {
-        ThemeStyle.Material -> OutlinedTextFieldDefaults.colors()
+        ThemeStyle.Material, ThemeStyle.Custom -> OutlinedTextFieldDefaults.colors()
         ThemeStyle.Glass -> OutlinedTextFieldDefaults.colors(
             focusedContainerColor = scheme.surfaceContainerHighest, unfocusedContainerColor = scheme.surfaceContainerLow,
             unfocusedBorderColor = t.edge,
@@ -827,7 +827,7 @@ private fun ChipBadge(content: @Composable () -> Unit) {
     val pill = RoundedCornerShape(50)
     val inherited = LocalContentColor.current
     val (decoration, color) = when (t.style) {
-        ThemeStyle.Material -> Modifier.background(scheme.surfaceContainerHighest, pill) to scheme.onSurfaceVariant
+        ThemeStyle.Material, ThemeStyle.Custom -> Modifier.background(scheme.surfaceContainerHighest, pill) to scheme.onSurfaceVariant
         ThemeStyle.Glass -> Modifier.background(Color.White.copy(alpha = if (t.dark) 0.1f else 0.22f), pill)
             .border(1.dp, t.edge, pill) to inherited
         ThemeStyle.Soft -> Modifier.background(scheme.surface, pill)

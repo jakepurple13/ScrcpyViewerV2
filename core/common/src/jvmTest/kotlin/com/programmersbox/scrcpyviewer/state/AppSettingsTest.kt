@@ -179,6 +179,16 @@ class AppSettingsTest {
     }
 
     @Test
+    fun `custom style and skin persist`() {
+        assertNull(AppSettings(file).settings.value.customSkin)
+        AppSettings(file).update { it.copy(themeStyle = "Custom", customSkin = "builtin:equalizer") }
+        val s = AppSettings(file).settings.value
+        assertEquals(ThemeStyle.Custom, ThemeStyle.fromName(s.themeStyle))
+        assertEquals("builtin:equalizer", s.customSkin)
+        assertNull(s.appTheme.skin)
+    }
+
+    @Test
     fun `unknown style name loads as material`() {
         Files.writeString(file, """{"themeStyle":"Aero"}""")
         assertEquals(ThemeStyle.Material, AppSettings(file).settings.value.appTheme.style)

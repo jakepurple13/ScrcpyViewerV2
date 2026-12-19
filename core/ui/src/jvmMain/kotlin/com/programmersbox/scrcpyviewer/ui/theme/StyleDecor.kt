@@ -26,7 +26,7 @@ import androidx.compose.ui.unit.dp
 fun Modifier.styleRaised(shape: Shape, pressed: Boolean = false): Modifier {
     val t = LocalStyleTokens.current
     return when (t.style) {
-        ThemeStyle.Material -> this
+        ThemeStyle.Material, ThemeStyle.Custom -> this
         ThemeStyle.Glass -> this
             .dropShadow(shape) {
                 radius = 18.dp.toPx(); offset = Offset(0f, 6.dp.toPx())
@@ -49,7 +49,7 @@ fun Modifier.styleRaised(shape: Shape, pressed: Boolean = false): Modifier {
 fun Modifier.styleSunken(shape: Shape): Modifier {
     val t = LocalStyleTokens.current
     return when (t.style) {
-        ThemeStyle.Material -> this
+        ThemeStyle.Material, ThemeStyle.Custom -> this
         ThemeStyle.Glass -> border(1.dp, t.edge, shape)
         ThemeStyle.Soft -> softInset(shape, t)
         ThemeStyle.Retro -> drawWithContent {
@@ -67,7 +67,7 @@ fun Modifier.styleSunken(shape: Shape): Modifier {
 fun Modifier.stylePane(shape: Shape): Modifier {
     val t = LocalStyleTokens.current
     return when (t.style) {
-        ThemeStyle.Material -> this
+        ThemeStyle.Material, ThemeStyle.Custom -> this
         ThemeStyle.Glass -> border(1.dp, t.edge, shape)
         ThemeStyle.Soft -> softLift(shape, t, 7f)
         ThemeStyle.Retro -> drawBehind { drawEtch(t.bevel) }
@@ -83,7 +83,7 @@ fun Modifier.selectedRow(shape: Shape): Modifier {
     val t = LocalStyleTokens.current
     val scheme = androidx.compose.material3.MaterialTheme.colorScheme
     return when (t.style) {
-        ThemeStyle.Material -> border(2.dp, scheme.primary, shape)
+        ThemeStyle.Material, ThemeStyle.Custom -> border(2.dp, scheme.primary, shape)
         ThemeStyle.Glass -> styleRaised(shape).background(scheme.surfaceContainerHighest, shape)
         ThemeStyle.Soft -> styleSunken(shape)
         ThemeStyle.Retro -> background(scheme.surfaceContainerLowest).styleSunken(shape)
