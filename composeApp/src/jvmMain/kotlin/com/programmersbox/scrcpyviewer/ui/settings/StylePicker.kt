@@ -30,10 +30,10 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SegmentedButton
+import com.programmersbox.scrcpyviewer.ui.theme.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import com.programmersbox.scrcpyviewer.ui.theme.styledSegmentShape
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import com.programmersbox.scrcpyviewer.ui.theme.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import com.programmersbox.scrcpyviewer.ui.theme.Slider
 import androidx.compose.runtime.Composable

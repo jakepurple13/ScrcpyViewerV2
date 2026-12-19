@@ -28,9 +28,9 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.SegmentedButton
+import com.programmersbox.scrcpyviewer.ui.theme.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import com.programmersbox.scrcpyviewer.ui.theme.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -139,11 +139,9 @@ private fun <T> SegmentedForm(
                     enabled = enabled,
                     shape = styledSegmentShape(index, options.size),
                     modifier = Modifier.fillMaxWidth().widthIn(min = segmentMinWidth).then(segmentModifier(option.value)),
-                    icon = {
-                        val vector = option.icon
-                        if (vector == null) {
-                            SegmentedButtonDefaults.Icon(isSelected)
-                        } else {
+                    // No icon of its own: the default check, which a skin with a selected look hides.
+                    icon = option.icon?.let { vector ->
+                        {
                             SegmentedButtonDefaults.Icon(
                                 active = isSelected && !labelsHidden,
                                 // Icons only: the icon carries the label, so the segment keeps an accessible name.

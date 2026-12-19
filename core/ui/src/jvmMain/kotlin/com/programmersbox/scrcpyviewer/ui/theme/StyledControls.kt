@@ -4,6 +4,9 @@ import com.programmersbox.scrcpyviewer.skins.BorderKind
 import com.programmersbox.scrcpyviewer.skins.SkinBorder
 import com.programmersbox.scrcpyviewer.skins.SkinSlot
 import com.programmersbox.scrcpyviewer.skins.SkinState
+import com.programmersbox.scrcpyviewer.ui.theme.skin.LocalSkin
+import androidx.compose.material3.SegmentedButton as MaterialSegmentedButton
+import androidx.compose.ui.graphics.graphicsLayer
 import com.programmersbox.scrcpyviewer.ui.theme.skin.skinPart
 import com.programmersbox.scrcpyviewer.ui.theme.skin.skinShape
 import com.programmersbox.scrcpyviewer.ui.theme.skin.skinStates
@@ -1078,4 +1081,192 @@ private fun rememberDither(color: Color): ShaderBrush {
         canvas.drawRect(c, c, 2 * c, 2 * c, paint)
         ShaderBrush(ImageShader(bitmap, TileMode.Repeated, TileMode.Repeated))
     }
+}
+
+/** Whether the skin's `tab` recipe draws the selected tab itself (a fill or border), so Material's indicator hides. */
+@Composable
+private fun skinHidesTabIndicator(): Boolean = currentStyle == ThemeStyle.Custom &&
+    LocalSkin.current?.spec?.recipes?.get(SkinSlot.Tab)?.states?.get(SkinState.Selected)
+        ?.let { it.fill != null || it.border != null } == true
+
+/**
+ * Material's tab. Same parameters as [androidx.compose.material3.Tab]. Only Custom with a `tab` recipe differs: the
+ * recipe's look for the tab's state behind it (`selected` for the current tab), its text as the label color.
+ */
+@Composable
+fun Tab(
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    text: @Composable (() -> Unit)? = null,
+    icon: @Composable (() -> Unit)? = null,
+    selectedContentColor: Color = LocalContentColor.current,
+    unselectedContentColor: Color = selectedContentColor,
+    interactionSource: MutableInteractionSource? = null,
+) {
+    if (currentStyle != ThemeStyle.Custom || !skinHas(SkinSlot.Tab)) {
+        androidx.compose.material3.Tab(
+            selected, onClick, modifier, enabled, text, icon, selectedContentColor, unselectedContentColor, interactionSource,
+        )
+        return
+    }
+    val source = interactionSource ?: remember { MutableInteractionSource() }
+    val hovered by source.collectIsHoveredAsState()
+    val pressed by source.collectIsPressedAsState()
+    val focused by source.collectIsFocusedAsState()
+    val (raw, dimmed) = skinLook(SkinSlot.Tab, skinStates(enabled, hovered, pressed, focused, selected = selected))
+    val look = animatedLook(raw)!!
+    val shape = look.corner?.let(::skinShape) ?: RectangleShape
+    val part = Modifier.skinPart(look, shape, null).skinFocusRing(SkinSlot.Tab, focused, shape)
+    val font = look.font
+    androidx.compose.material3.Tab(
+        selected = selected,
+        onClick = onClick,
+        modifier = modifier.then(if (dimmed) Modifier.graphicsLayer { alpha = 0.38f }.then(part) else part),
+        enabled = enabled,
+        text = text?.let { t ->
+            {
+                androidx.compose.material3.ProvideTextStyle(
+                    LocalTextStyle.current.let { s -> font?.let { s.copy(fontFamily = it) } ?: s },
+                    content = t,
+                )
+            }
+        },
+        icon = icon,
+        selectedContentColor = look.text ?: selectedContentColor,
+        unselectedContentColor = look.text ?: unselectedContentColor,
+        interactionSource = source,
+    )
+}
+
+/**
+ * Material's primary tab row. Same parameters as [androidx.compose.material3.PrimaryTabRow]. Custom with a `tab`
+ * recipe whose `selected` state sets a fill or border draws no indicator line and no container.
+ */
+@Composable
+fun PrimaryTabRow(
+    selectedTabIndex: Int,
+    modifier: Modifier = Modifier,
+    containerColor: Color = androidx.compose.material3.TabRowDefaults.primaryContainerColor,
+    contentColor: Color = androidx.compose.material3.TabRowDefaults.primaryContentColor,
+    indicator: @Composable androidx.compose.material3.TabIndicatorScope.() -> Unit = {
+        androidx.compose.material3.TabRowDefaults.PrimaryIndicator(
+            modifier = Modifier.tabIndicatorOffset(selectedTabIndex, matchContentSize = true),
+            width = Dp.Unspecified,
+        )
+    },
+    divider: @Composable () -> Unit = { androidx.compose.material3.HorizontalDivider() },
+    tabs: @Composable () -> Unit,
+) {
+    val skinned = skinHidesTabIndicator()
+    androidx.compose.material3.PrimaryTabRow(
+        selectedTabIndex, modifier,
+        if (skinned) Color.Transparent else containerColor,
+        contentColor,
+        if (skinned) ({}) else indicator,
+        divider, tabs,
+    )
+}
+
+/** Material's scrolling primary tab row; the indicator and container follow [PrimaryTabRow]'s rule. */
+@Composable
+fun PrimaryScrollableTabRow(
+    selectedTabIndex: Int,
+    modifier: Modifier = Modifier,
+    scrollState: androidx.compose.foundation.ScrollState = androidx.compose.foundation.rememberScrollState(),
+    containerColor: Color = androidx.compose.material3.TabRowDefaults.primaryContainerColor,
+    contentColor: Color = androidx.compose.material3.TabRowDefaults.primaryContentColor,
+    edgePadding: Dp = androidx.compose.material3.TabRowDefaults.ScrollableTabRowEdgeStartPadding,
+    indicator: @Composable androidx.compose.material3.TabIndicatorScope.() -> Unit = {
+        androidx.compose.material3.TabRowDefaults.PrimaryIndicator(
+            modifier = Modifier.tabIndicatorOffset(selectedTabIndex, matchContentSize = true),
+            width = Dp.Unspecified,
+        )
+    },
+    divider: @Composable () -> Unit = { androidx.compose.material3.HorizontalDivider() },
+    tabs: @Composable () -> Unit,
+) {
+    val skinned = skinHidesTabIndicator()
+    androidx.compose.material3.PrimaryScrollableTabRow(
+        selectedTabIndex, modifier, scrollState,
+        if (skinned) Color.Transparent else containerColor,
+        contentColor, edgePadding,
+        if (skinned) ({}) else indicator,
+        divider, tabs = tabs,
+    )
+}
+
+/** Material's single-choice segmented row. Same parameters; here so call sites import one package. */
+@Composable
+fun SingleChoiceSegmentedButtonRow(
+    modifier: Modifier = Modifier,
+    space: Dp = androidx.compose.material3.SegmentedButtonDefaults.BorderWidth,
+    content: @Composable androidx.compose.material3.SingleChoiceSegmentedButtonRowScope.() -> Unit,
+) = androidx.compose.material3.SingleChoiceSegmentedButtonRow(modifier, space, content)
+
+/**
+ * Material's segmented button. Same parameters as the Material one, except [icon]: null is Material's check icon,
+ * which a Custom skin whose `segmented` recipe has a `selected` state hides. Only Custom with a `segmented` recipe
+ * differs: the recipe's look behind the segment (the caller's position-aware [shape] unless the recipe sets a
+ * `corner`), its text as the label color.
+ */
+@Composable
+fun androidx.compose.material3.SingleChoiceSegmentedButtonRowScope.SegmentedButton(
+    selected: Boolean,
+    onClick: () -> Unit,
+    shape: Shape,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    colors: androidx.compose.material3.SegmentedButtonColors = androidx.compose.material3.SegmentedButtonDefaults.colors(),
+    border: BorderStroke = androidx.compose.material3.SegmentedButtonDefaults.borderStroke(
+        if (selected) colors.activeBorderColor else colors.inactiveBorderColor,
+    ),
+    interactionSource: MutableInteractionSource? = null,
+    icon: (@Composable () -> Unit)? = null,
+    label: @Composable () -> Unit,
+) {
+    if (currentStyle != ThemeStyle.Custom || !skinHas(SkinSlot.Segmented)) {
+        MaterialSegmentedButton(
+            selected = selected, onClick = onClick, shape = shape, modifier = modifier, enabled = enabled,
+            colors = colors, border = border, interactionSource = interactionSource,
+            icon = icon ?: { androidx.compose.material3.SegmentedButtonDefaults.Icon(selected) }, label = label,
+        )
+        return
+    }
+    val source = interactionSource ?: remember { MutableInteractionSource() }
+    val hovered by source.collectIsHoveredAsState()
+    val pressed by source.collectIsPressedAsState()
+    val focused by source.collectIsFocusedAsState()
+    val (raw, dimmed) = skinLook(SkinSlot.Segmented, skinStates(enabled, hovered, pressed, focused, selected = selected))
+    val look = animatedLook(raw)!!
+    val partShape = look.corner?.let(::skinShape) ?: shape
+    val scheme = MaterialTheme.colorScheme
+    val text = look.text ?: if (selected) scheme.onSecondaryContainer else scheme.onSurface
+    val clear = Color.Transparent
+    val hasSelected = skinHasState(SkinSlot.Segmented, SkinState.Selected)
+    val part = Modifier.skinPart(look, partShape, null).skinFocusRing(SkinSlot.Segmented, focused, partShape)
+    val font = look.font
+    MaterialSegmentedButton(
+        selected = selected,
+        onClick = onClick,
+        shape = partShape,
+        modifier = modifier.then(if (dimmed) Modifier.graphicsLayer { alpha = 0.38f }.then(part) else part),
+        enabled = enabled,
+        colors = androidx.compose.material3.SegmentedButtonDefaults.colors(
+            activeContainerColor = clear, inactiveContainerColor = clear, disabledActiveContainerColor = clear,
+            disabledInactiveContainerColor = clear,
+            activeContentColor = text, inactiveContentColor = text, disabledActiveContentColor = text,
+            disabledInactiveContentColor = text,
+        ),
+        border = BorderStroke(0.dp, clear),
+        interactionSource = source,
+        icon = icon ?: if (hasSelected) ({}) else ({ androidx.compose.material3.SegmentedButtonDefaults.Icon(selected) }),
+        label = {
+            androidx.compose.material3.ProvideTextStyle(
+                LocalTextStyle.current.let { s -> font?.let { s.copy(fontFamily = it) } ?: s },
+                content = label,
+            )
+        },
+    )
 }
