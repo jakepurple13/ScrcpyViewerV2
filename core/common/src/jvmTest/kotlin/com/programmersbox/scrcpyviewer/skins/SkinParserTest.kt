@@ -91,6 +91,12 @@ class SkinParserTest {
     }
 
     @Test
+    fun `text that isn't an object fails on line 1`() {
+        assertEquals(1, failed("hello").line)
+        assertEquals(1, failed("[1, 2]").line)
+    }
+
+    @Test
     fun `BOM and CRLF files parse`() {
         assertEquals("X", ok("\uFEFF{\r\n\"format\": 1,\r\n\"name\": \"X\"\r\n}").file.name)
     }

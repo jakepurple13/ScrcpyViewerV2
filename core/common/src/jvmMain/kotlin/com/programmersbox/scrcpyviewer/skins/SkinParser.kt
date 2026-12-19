@@ -37,6 +37,7 @@ object SkinParser {
         } catch (e: IllegalArgumentException) {
             return SkinParse.Failed(jsonMessage(e), lineOf(body, e))
         }
+        if (root !is JsonObject) return SkinParse.Failed("A skin file is one JSON object.", 1)
         return try {
             Reader().file(root)
         } catch (e: Bad) {
@@ -82,7 +83,7 @@ object SkinParser {
         val notes = mutableListOf<String>()
 
         fun file(root: JsonElement): SkinParse.Ok {
-            val o = root as? JsonObject ?: throw Bad("A skin file is one JSON object.")
+            val o = root as JsonObject
             val format = (o["format"] ?: throw Bad("Missing \"format\".")).int("format")
             if (format > FORMAT) throw Bad("Made for a newer version of Scrcpy Vwr (format $format).")
             if (format < 1) throw Bad("Unknown format $format.")

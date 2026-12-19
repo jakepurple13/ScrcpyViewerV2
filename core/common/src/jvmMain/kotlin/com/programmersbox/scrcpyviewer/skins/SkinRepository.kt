@@ -9,13 +9,25 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.awt.GraphicsEnvironment
 import java.io.IOException
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.io.path.extension
 import kotlin.io.path.getLastModifiedTime
 import kotlin.io.path.name
+
+sealed interface ImportResult {
+    data class Imported(val id: SkinId) : ImportResult
+
+    /** A user skin named [existing] is already here: ask Replace or Keep both. */
+    data class Clash(val existing: String) : ImportResult
+    data class Invalid(val error: SkinError) : ImportResult
+}
+
+enum class ClashChoice { Replace, KeepBoth }
 
 /** Why a skin can't be picked or extended. */
 sealed interface SkinError {
@@ -122,6 +134,172 @@ class SkinRepository(
 
     /** The skin [id] drawn light or [dark]: as it is now, or its last good look this session; null if it never had one. */
     fun resolve(id: SkinId, dark: Boolean): ResolvedSkinSpec? = lastGood[id to dark]
+
+    /** Writes a new skin that extends [startFrom] (a skin's name, or `"Material"`) and returns its id. */
+    fun create(name: String, startFrom: String): SkinId {
+        rescan()
+        val unique = uniqueName(name.trim().ifEmpty { "My skin" })
+        val path = uniqueFile(slug(unique))
+        writeAtomic(path, SkinJson.encode(SkinFile(name = unique, author = "You", extends = startFrom)))
+        rescan()
+        return SkinId(path.name)
+    }
+
+    /** Replaces a user skin's text. Refuses samples and text that doesn't parse; the file is left as it was. */
+    fun save(id: SkinId, text: String): Result<Unit> = runCatching {
+        require(!id.isBuiltin) { "Samples are read only." }
+        val parsed = SkinParser.parse(text)
+        require(parsed is SkinParse.Ok) { (parsed as SkinParse.Failed).message }
+        writeAtomic(dir.resolve(id.value), text)
+        rescan()
+    }
+
+    /**
+     * Copies [source] into the folder. A name a user skin already has is a [ImportResult.Clash] until [onClash] says
+     * what to do; a sample's name gets a number without asking. A file that doesn't parse or whose parent isn't here
+     * is refused and nothing is copied.
+     */
+    fun import(source: Path, onClash: ClashChoice? = null): ImportResult {
+        val text = try {
+            if (Files.size(source) > SkinParser.MAX_BYTES) {
+                return ImportResult.Invalid(SkinError.Parse("The file is larger than 1 MB.", null))
+            }
+            Files.readString(source)
+        } catch (e: IOException) {
+            return ImportResult.Invalid(SkinError.Parse("Could not read the file: ${e.message}", null))
+        }
+        val file = when (val p = SkinParser.parse(text)) {
+            is SkinParse.Ok -> p.file
+            is SkinParse.Failed -> return ImportResult.Invalid(SkinError.Parse(p.message, p.line))
+        }
+        rescan()
+        val current = entries.value
+        val sample = current.firstOrNull { it.id.isBuiltin && it.name.equals(file.name, ignoreCase = true) }
+        val existing = current.firstOrNull { !it.id.isBuiltin && it.name.equals(file.name, ignoreCase = true) }
+        var name = file.name
+        var target: Path? = null
+        when {
+            sample != null -> name = uniqueName(file.name)
+            existing != null -> when (onClash) {
+                null -> return ImportResult.Clash(existing.name)
+                ClashChoice.KeepBoth -> name = uniqueName(file.name)
+                ClashChoice.Replace -> target = dir.resolve(existing.fileName!!)
+            }
+        }
+        val renamed = file.copy(name = name)
+        SkinResolver.resolve(renamed, false, lookupIn(current)).toError()?.let { return ImportResult.Invalid(it) }
+        val path = target ?: uniqueFile(slug(name))
+        writeAtomic(path, if (name == file.name) text else SkinJson.encode(renamed))
+        rescan()
+        return ImportResult.Imported(SkinId(path.name))
+    }
+
+    /**
+     * Writes skin [id] to [target]. Parents that are user skins are folded in, so the file works on a computer that
+     * doesn't have them; a sample or Material parent stays an `extends`.
+     */
+    fun export(id: SkinId, target: Path): Result<Unit> = runCatching {
+        val current = entries.value
+        val entry = current.firstOrNull { it.id == id } ?: error("No skin $id")
+        val self = entry.file
+        if (self == null || entry.id.isBuiltin) {
+            writeAtomic(target, entry.text)
+            return@runCatching
+        }
+        check(entry.error == null) { "Fix the skin's error first." }
+        val chain = mutableListOf(self)
+        var extends = self.extends
+        while (extends != null && !extends.equals(SkinResolver.MATERIAL, ignoreCase = true)) {
+            val parentName: String = extends
+            val parent = current.firstOrNull { it.error == null && it.file != null && it.name.equals(parentName, ignoreCase = true) }
+                ?: error("Missing parent $parentName")
+            if (parent.id.isBuiltin) break
+            chain += parent.file!!
+            check(chain.size <= SkinResolver.MAX_LEVELS) { "Too many levels" }
+            extends = parent.file.extends
+        }
+        if (chain.size == 1) {
+            writeAtomic(target, entry.text)
+            return@runCatching
+        }
+        writeAtomic(target, SkinJson.encode(flatten(chain.asReversed()).copy(name = self.name, author = self.author, extends = extends)))
+    }
+
+    /** Copies skin [id] as "<name> copy" (numbered when taken) and returns the copy's id. */
+    fun duplicate(id: SkinId): SkinId {
+        rescan()
+        val file = entries.value.firstOrNull { it.id == id }?.file ?: error("Skin $id can't be read")
+        val name = uniqueName("${file.name} copy")
+        val path = uniqueFile(slug(name))
+        writeAtomic(path, SkinJson.encode(file.copy(name = name)))
+        rescan()
+        return SkinId(path.name)
+    }
+
+    /** Deletes a user skin's file. Refuses samples. */
+    fun delete(id: SkinId): Result<Unit> = runCatching {
+        require(!id.isBuiltin) { "Samples are read only." }
+        Files.deleteIfExists(dir.resolve(id.value))
+        rescan()
+    }
+
+    /** A file name stem for [name]: lower case, other characters to `-`, `skin` when nothing is left. */
+    fun slug(name: String): String =
+        name.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').ifEmpty { "skin" }
+
+    private fun uniqueName(name: String): String {
+        val taken = entries.value.mapTo(mutableSetOf()) { it.name.lowercase() }
+        if (name.lowercase() !in taken) return name
+        return generateSequence(2) { it + 1 }.map { "$name $it" }.first { it.lowercase() !in taken }
+    }
+
+    private fun uniqueFile(slug: String): Path {
+        Files.createDirectories(dir)
+        return generateSequence(1) { it + 1 }
+            .map { dir.resolve(if (it == 1) "$slug.json" else "$slug-$it.json") }
+            .first { !Files.exists(it) }
+    }
+
+    /** Lays [layers] (top ancestor first) into one file. */
+    private fun flatten(layers: List<SkinFile>): SkinFile = layers.reduce { below, above ->
+        val components = (below.components.keys + above.components.keys).associateWith { slot ->
+            val b = below.components[slot]
+            val a = above.components[slot]
+            if (b == null) a!! else if (a == null) b else b.overlay(a)
+        }
+        SkinFile(
+            name = above.name,
+            colors = below.colors + above.colors,
+            darkColors = if (below.darkColors == null && above.darkColors == null) null
+            else below.darkColors.orEmpty() + above.darkColors.orEmpty(),
+            type = SkinType(
+                font = above.type.font ?: below.type.font,
+                display = above.type.display ?: below.type.display,
+                titleWeight = above.type.titleWeight ?: below.type.titleWeight,
+                scale = above.type.scale ?: below.type.scale,
+            ),
+            corner = above.corner ?: below.corner,
+            components = SkinSlot.entries.mapNotNull { slot -> components[slot]?.let { slot to it } }.toMap(),
+        )
+    }
+
+    private fun lookupIn(list: List<SkinEntry>): (String) -> SkinFile? = { name ->
+        list.firstOrNull { it.error == null && it.file != null && it.name.equals(name, ignoreCase = true) }?.file
+    }
+
+    /** Temp file beside [path], then a move over it, atomic where the file system allows. */
+    private fun writeAtomic(path: Path, text: String) {
+        path.toAbsolutePath().parent?.let { Files.createDirectories(it) }
+        val tmp = path.resolveSibling(path.name + ".tmp")
+        Files.writeString(tmp, text)
+        try {
+            Files.move(tmp, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } catch (e: AtomicMoveNotSupportedException) {
+            Files.move(tmp, path, StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            Files.deleteIfExists(tmp)
+        }
+    }
 
     internal fun userFiles(): List<Path> = try {
         if (!Files.isDirectory(dir)) emptyList()
