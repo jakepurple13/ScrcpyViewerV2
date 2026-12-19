@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.tray.popup
 
+import com.programmersbox.scrcpyviewer.ui.theme.materialRows
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
@@ -196,7 +197,7 @@ internal fun ArrangeSection(state: TrayPopupUiState, onEvent: (PopupEvent) -> Un
 private fun LayoutRow(current: ArrangeLayout, movable: Boolean, onPick: (ArrangeLayout) -> Unit) {
     val reduce = LocalReduceMotion.current
     val shape = RoundedCornerShape(12.dp)
-    val material = currentStyle == ThemeStyle.Material
+    val material = materialRows
     val highlight = rememberSelectionHighlight()
     Row(
         Modifier.fillMaxWidth().then(

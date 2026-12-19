@@ -131,6 +131,7 @@ import com.programmersbox.scrcpyviewer.ui.SceneDriver
 import com.programmersbox.scrcpyviewer.ui.theme.AppTheme
 import com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme
 import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
+import com.programmersbox.scrcpyviewer.skins.withSkin
 import com.programmersbox.scrcpyviewer.ui.tray.popup.PopupDevice
 import com.programmersbox.scrcpyviewer.ui.tray.popup.PopupStatus
 import com.programmersbox.scrcpyviewer.ui.tray.popup.TrayPopupContent
@@ -2434,10 +2435,17 @@ class NarrowWidthsTest {
 
     @Test
     fun `each theme style renders the stage`() {
+        // Custom runs with the first sample skin (Equalizer), from a repository in a temp dir.
+        val dir = kotlin.io.path.createTempDirectory("skins")
+        val skins = com.programmersbox.scrcpyviewer.skins.SkinRepository(dir, kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined)) { emptySet() }
+        skins.rescan()
         for (style in ThemeStyle.entries) onEdt {
+            val theme = AppTheme(mode = ThemeMode.Light, style = style)
+                .withSkin(skins, com.programmersbox.scrcpyviewer.skins.BuiltinSkins.first.value)
+            if (style == ThemeStyle.Custom) kotlin.test.assertNotNull(theme.skin, "Equalizer resolves")
             val d = SceneDriver(ImageComposeScene(400, 900, Density(1f)) {
                 CompositionLocalProvider(LocalReduceMotion provides true) {
-                    ScrcpyViewerTheme(AppTheme(mode = ThemeMode.Light, style = style)) {
+                    ScrcpyViewerTheme(theme) {
                         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
                             TrayPopupContent(TrayPopupUiState(popupDevices, "PIX1"), sendOpen = false, onEvent = {}, modifier = Modifier.width(360.dp))
                         }

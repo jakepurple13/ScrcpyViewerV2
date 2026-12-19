@@ -1,5 +1,9 @@
 package com.programmersbox.scrcpyviewer.ui.mirror.files
 
+import com.programmersbox.scrcpyviewer.skins.SkinState
+import com.programmersbox.scrcpyviewer.skins.SkinSlot
+import com.programmersbox.scrcpyviewer.ui.theme.skin.PartFill
+import com.programmersbox.scrcpyviewer.ui.theme.skin.LocalSkin
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -195,13 +199,21 @@ internal fun FileRow(
         if (motion) tween(CLOSE_MILLIS, delayMillis = if (leaving) leavingIndex * LEAVING_STAGGER_MILLIS.toInt() else 0, easing = EmphasizedAccelerate) else snap(),
     )
     val style = currentStyle
+    // A skin's selected list row, when it has one with a solid fill.
+    val skinRow = LocalSkin.current?.look(SkinSlot.ListRow, setOf(SkinState.Selected))
+    val skinFill = (skinRow?.fill as? PartFill.Solid)?.color
     val container = when {
         // Glass's secondary container is nearly clear in light mode: a primary wash reads as selected there.
         selected && style == ThemeStyle.Glass -> colors.primary.copy(alpha = 0.22f)
+        selected && skinFill != null -> skinFill
         selected -> colors.secondaryContainer
         else -> Color.Transparent
     }
-    val content = if (selected) colors.onSecondaryContainer else colors.onSurface
+    val content = when {
+        selected && skinFill != null -> skinRow.text ?: colors.onSecondaryContainer
+        selected -> colors.onSecondaryContainer
+        else -> colors.onSurface
+    }
     val muted = if (selected) colors.onSecondaryContainer.copy(alpha = 0.8f) else colors.onSurfaceVariant
     val shape = styledCorner(10.dp)
     val currentOnPress by rememberUpdatedState(onPress)

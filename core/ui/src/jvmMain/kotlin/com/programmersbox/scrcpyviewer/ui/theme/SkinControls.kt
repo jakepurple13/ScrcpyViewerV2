@@ -47,7 +47,7 @@ import com.programmersbox.scrcpyviewer.ui.theme.skin.skinStates
 
 /** Whether the current skin restyles [slot]; false outside Custom. */
 @Composable
-internal fun skinHas(slot: SkinSlot): Boolean = LocalSkin.current?.spec?.recipes?.containsKey(slot) == true
+fun skinHas(slot: SkinSlot): Boolean = LocalSkin.current?.spec?.recipes?.containsKey(slot) == true
 
 /** Material's disabled alpha for content and containers. */
 private const val DisabledContent = 0.38f
@@ -277,3 +277,22 @@ fun skinSlotModifier(slot: SkinSlot, states: Set<SkinState>, shape: Shape, defau
     val part = Modifier.skinPart(look, look.corner?.let(::skinShape) ?: shape, defaultFill)
     return if (dimmed) Modifier.graphicsLayer { alpha = DisabledContent }.then(part) else part
 }
+
+/**
+ * Whether list rows take Material's look (the sliding secondary-container highlight): Material, and Custom when the
+ * skin has no `listRow` recipe. Otherwise rows draw through [listRow] and [selectedRow].
+ */
+val materialRows: Boolean
+    @Composable get() = when (currentStyle) {
+        ThemeStyle.Material -> true
+        ThemeStyle.Custom -> !skinHas(SkinSlot.ListRow)
+        else -> false
+    }
+
+/** Whether cards keep Material's outline: Material, and Custom when the skin has no `card` recipe. */
+val materialCards: Boolean
+    @Composable get() = when (currentStyle) {
+        ThemeStyle.Material -> true
+        ThemeStyle.Custom -> !skinHas(SkinSlot.Card)
+        else -> false
+    }

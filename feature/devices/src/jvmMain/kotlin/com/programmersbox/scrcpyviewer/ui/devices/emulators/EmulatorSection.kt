@@ -1,5 +1,7 @@
 package com.programmersbox.scrcpyviewer.ui.devices.emulators
 
+import com.programmersbox.scrcpyviewer.skins.SkinSlot
+import com.programmersbox.scrcpyviewer.ui.theme.skinSlotModifier
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -808,15 +810,18 @@ fun WipeDialog(
 private fun WipeCard(name: String, onConfirm: () -> Unit, onDismiss: () -> Unit, modifier: Modifier) {
     val style = currentStyle
     val shape = if (style == ThemeStyle.Retro) RectangleShape else MaterialTheme.shapes.extraLarge
+    // A skin's dialog recipe draws the card; without one, Custom looks like Material.
+    val skinDialog = skinSlotModifier(SkinSlot.Dialog, emptySet(), shape, MaterialTheme.colorScheme.surfaceContainerHigh)
     val cancelFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { cancelFocus.requestFocus() } }
     Surface(
         // Taps on the card stay off the scrim, which closes the dialog.
         modifier.widthIn(max = 400.dp).pointerInput(Unit) { detectTapGestures { } }
-            .then(if (style == ThemeStyle.Material) Modifier else Modifier.styleRaised(shape)),
+            .then(skinDialog ?: if (style == ThemeStyle.Material || style == ThemeStyle.Custom) Modifier else Modifier.styleRaised(shape)),
         shape = shape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = if (style == ThemeStyle.Material) 6.dp else 0.dp,
+        color = if (skinDialog != null) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        tonalElevation = if (skinDialog == null && (style == ThemeStyle.Material || style == ThemeStyle.Custom)) 6.dp else 0.dp,
     ) {
         Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Wipe $name?", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface)

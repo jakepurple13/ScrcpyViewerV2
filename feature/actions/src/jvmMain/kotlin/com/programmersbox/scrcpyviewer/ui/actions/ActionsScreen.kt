@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.actions
 
+import com.programmersbox.scrcpyviewer.ui.theme.materialRows
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateBounds
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -548,7 +549,7 @@ private fun ReorderableActions(
     val highlight = rememberRowHighlight()
     Column(
         Modifier.verticalScroll(rememberScrollState()).then(
-            if (currentStyle == ThemeStyle.Material) Modifier.highlightContainer(highlight) else Modifier,
+            if (materialRows) Modifier.highlightContainer(highlight) else Modifier,
         ),
         verticalArrangement = Arrangement.spacedBy(RowSpacing),
     ) {
@@ -675,7 +676,7 @@ private fun ActionRow(
 ) {
     val colors = MaterialTheme.colorScheme
     val shape = styledCorner(12.dp)
-    val sliding = highlight != null && currentStyle == ThemeStyle.Material
+    val sliding = highlight != null && materialRows
     val origin = remember { RowOrigin() }
     Row(
         modifier

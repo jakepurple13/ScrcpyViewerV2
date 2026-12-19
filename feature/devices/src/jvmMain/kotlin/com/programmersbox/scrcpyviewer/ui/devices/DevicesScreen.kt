@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.devices
 
+import com.programmersbox.scrcpyviewer.ui.theme.materialRows
 import com.programmersbox.scrcpyviewer.ui.mirror.mirrorOrigin
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.animateBounds
@@ -537,7 +538,7 @@ private fun DeviceColumn(
         // scrolls with them (see RowHighlight). The other styles mark the selected row themselves (selectedRow).
         Column(
             Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).then(
-                if (currentStyle == ThemeStyle.Material) Modifier.highlightContainer(highlight) else Modifier,
+                if (materialRows) Modifier.highlightContainer(highlight) else Modifier,
             ),
         ) {
             when {
@@ -754,7 +755,7 @@ private fun DeviceRow(
     val shape = styledCorner(12.dp)
     val emulator = isEmulatorSerial(device.serial)
     val dot = statusDotColor(device.state)
-    val material = currentStyle == ThemeStyle.Material
+    val material = materialRows
     val hint = deviceHint(device)
     val origin = remember { RowOrigin() }
     Box(

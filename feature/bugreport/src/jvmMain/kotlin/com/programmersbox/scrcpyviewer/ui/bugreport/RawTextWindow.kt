@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.bugreport
 
+import com.programmersbox.scrcpyviewer.ui.theme.materialRows
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -840,7 +841,7 @@ private fun SectionsMenu(sections: List<RawSection>, current: Int, onPick: (RawS
 private fun JumpList(entries: List<RawSection>, current: Int, onPick: (RawSection) -> Unit, modifier: Modifier = Modifier) {
     val reduceMotion = LocalReduceMotion.current
     val scheme = MaterialTheme.colorScheme
-    val material = currentStyle == ThemeStyle.Material
+    val material = materialRows
     val shape = styledCorner(8.dp)
     val listState = rememberLazyListState()
     val density = LocalDensity.current

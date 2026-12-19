@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.devices.info
 
+import com.programmersbox.scrcpyviewer.ui.theme.materialCards
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -484,7 +485,7 @@ internal fun InfoCard(
         shape = shape,
         color = colors.surfaceContainerLow,
         contentColor = colors.onSurface,
-        border = if (currentStyle == ThemeStyle.Material) BorderStroke(1.dp, colors.outlineVariant) else null,
+        border = if (materialCards) BorderStroke(1.dp, colors.outlineVariant) else null,
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (titleContent != null) {
