@@ -1,5 +1,13 @@
 package com.programmersbox.scrcpyviewer.ui
 
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
+import com.programmersbox.scrcpyviewer.skins.SkinSlot
+import com.programmersbox.scrcpyviewer.skins.SkinState
+import com.programmersbox.scrcpyviewer.ui.theme.skinSlotModifier
+import kotlin.math.roundToInt
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
@@ -342,14 +350,17 @@ internal fun Rail(
         ThemeStyle.Material, ThemeStyle.Custom -> scheme.onSecondaryContainer
     }
     val container = if (tokens.style == ThemeStyle.Glass) scheme.surfaceContainerLow else scheme.surfaceContainer
+    // A skin's rail and rail item recipes replace the background and the pill; without them, the usual look.
+    val skinRail = skinSlotModifier(SkinSlot.Rail, emptySet(), RectangleShape, container)
+    val skinPill = skinSlotModifier(SkinSlot.RailItem, setOf(SkinState.Selected), RoundedCornerShape(50), pill)
     // Set during placement, before the items report their positions.
     val railCoordinates = remember { arrayOfNulls<LayoutCoordinates>(1) }
     Box(
         Modifier.fillMaxHeight()
-            .background(container)
+            .then(skinRail ?: Modifier.background(container))
             .onPlaced { railCoordinates[0] = it }
             .drawBehind {
-                if (!indicator.placed) return@drawBehind
+                if (!indicator.placed || skinPill != null) return@drawBehind
                 // Animated edges are read here, so the move only redraws.
                 val width = IndicatorWidth.toPx()
                 val top = indicator.top.value
@@ -360,6 +371,21 @@ internal fun Rail(
                 if (tokens.style == ThemeStyle.Retro) drawBevel(tokens.bevel, raised = false, topLeft, pillSize)
             },
     ) {
+        if (skinPill != null) {
+            // The skinned pill follows the same animated edges, read during layout, so the move only re-places it.
+            Box(
+                Modifier.layout { measurable, _ ->
+                    val width = IndicatorWidth.roundToPx()
+                    val height = (indicator.bottom.value - indicator.top.value).roundToInt().coerceAtLeast(0)
+                    val placeable = measurable.measure(Constraints.fixed(width, height))
+                    layout(0, 0) {
+                        if (indicator.placed) {
+                            placeable.place((indicator.centerX - width / 2f).roundToInt(), indicator.top.value.roundToInt())
+                        }
+                    }
+                }.then(skinPill),
+            )
+        }
         // The rail's own minimum width is 80 dp; a tight outer width wins over it.
         NavigationRail(Modifier.width(railWidth), containerColor = Color.Transparent, contentColor = contentColorFor(container)) {
             val railItem: @Composable (TopLevelRoute) -> Unit = { route ->

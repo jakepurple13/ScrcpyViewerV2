@@ -265,3 +265,15 @@ internal fun SkinnedTextField(
         ),
     )
 }
+
+/**
+ * [slot]'s recipe in [states] drawn on an element shaped [shape] (the recipe's corner wins), or null when the
+ * current skin has no recipe for it (outside Custom too): the caller then draws its usual look.
+ */
+@Composable
+fun skinSlotModifier(slot: SkinSlot, states: Set<SkinState>, shape: Shape, defaultFill: Color? = null): Modifier? {
+    if (!skinHas(slot)) return null
+    val (look, dimmed) = skinLook(slot, states)
+    val part = Modifier.skinPart(look, look.corner?.let(::skinShape) ?: shape, defaultFill)
+    return if (dimmed) Modifier.graphicsLayer { alpha = DisabledContent }.then(part) else part
+}

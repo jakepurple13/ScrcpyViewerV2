@@ -27,6 +27,13 @@ fun barColors(scheme: ColorScheme, tokens: StyleTokens? = null, desktopBlur: Boo
         content = tokens.onTitle,
         border = tokens.titleStart,
     )
+    // The skin's title bar recipe, through the tokens (its first fill color, made opaque; its text color).
+    ThemeStyle.Custom -> BarColors(
+        background = tokens.titleStart.copy(alpha = 1f),
+        inactiveBackground = androidx.compose.ui.graphics.lerp(tokens.titleStart.copy(alpha = 1f), scheme.surfaceContainerLow, 0.35f),
+        content = tokens.onTitle,
+        border = scheme.outlineVariant,
+    )
     ThemeStyle.Glass -> {
         val base = tokens.wallpaper.firstOrNull() ?: scheme.surface
         BarColors(

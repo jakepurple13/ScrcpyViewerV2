@@ -1,5 +1,13 @@
 package com.programmersbox.scrcpyviewer.ui.theme
 
+import androidx.compose.ui.graphics.RectangleShape
+import com.programmersbox.scrcpyviewer.skins.SkinSlot
+import com.programmersbox.scrcpyviewer.skins.SkinState
+import com.programmersbox.scrcpyviewer.ui.theme.skin.PartFill
+import com.programmersbox.scrcpyviewer.ui.theme.skin.skinPart
+import com.programmersbox.scrcpyviewer.ui.theme.skin.skinShape
+import com.programmersbox.scrcpyviewer.ui.theme.skin.skinStates
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.runtime.Composable
@@ -26,7 +34,8 @@ import androidx.compose.ui.unit.dp
 fun Modifier.styleRaised(shape: Shape, pressed: Boolean = false): Modifier {
     val t = LocalStyleTokens.current
     return when (t.style) {
-        ThemeStyle.Material, ThemeStyle.Custom -> this
+        ThemeStyle.Custom -> skinDecor(SkinSlot.Card, if (pressed) setOf(SkinState.Pressed) else emptySet(), shape)
+        ThemeStyle.Material -> this
         ThemeStyle.Glass -> this
             .dropShadow(shape) {
                 radius = 18.dp.toPx(); offset = Offset(0f, 6.dp.toPx())
@@ -49,7 +58,8 @@ fun Modifier.styleRaised(shape: Shape, pressed: Boolean = false): Modifier {
 fun Modifier.styleSunken(shape: Shape): Modifier {
     val t = LocalStyleTokens.current
     return when (t.style) {
-        ThemeStyle.Material, ThemeStyle.Custom -> this
+        ThemeStyle.Custom -> skinDecor(SkinSlot.Field, emptySet(), shape, withFill = false)
+        ThemeStyle.Material -> this
         ThemeStyle.Glass -> border(1.dp, t.edge, shape)
         ThemeStyle.Soft -> softInset(shape, t.softLight, t.softDark)
         ThemeStyle.Retro -> drawWithContent {
@@ -67,7 +77,8 @@ fun Modifier.styleSunken(shape: Shape): Modifier {
 fun Modifier.stylePane(shape: Shape): Modifier {
     val t = LocalStyleTokens.current
     return when (t.style) {
-        ThemeStyle.Material, ThemeStyle.Custom -> this
+        ThemeStyle.Custom -> skinDecor(SkinSlot.Panel, emptySet(), shape)
+        ThemeStyle.Material -> this
         ThemeStyle.Glass -> border(1.dp, t.edge, shape)
         ThemeStyle.Soft -> softLift(shape, t.softLight, t.softDark, 7f)
         ThemeStyle.Retro -> drawBehind { drawEtch(t.bevel) }
@@ -83,6 +94,8 @@ fun Modifier.selectedRow(shape: Shape): Modifier {
     val t = LocalStyleTokens.current
     val scheme = androidx.compose.material3.MaterialTheme.colorScheme
     return when (t.style) {
+        ThemeStyle.Custom if skinHas(SkinSlot.ListRow) ->
+            skinDecor(SkinSlot.ListRow, setOf(SkinState.Selected), shape, defaultFill = scheme.secondaryContainer)
         ThemeStyle.Material, ThemeStyle.Custom -> border(2.dp, scheme.primary, shape)
         ThemeStyle.Glass -> styleRaised(shape).background(scheme.surfaceContainerHighest, shape)
         ThemeStyle.Soft -> styleSunken(shape)
@@ -95,9 +108,14 @@ fun Modifier.selectedRow(shape: Shape): Modifier {
  * [selectedRow] look in the other styles.
  */
 @Composable
-fun Modifier.listRow(selected: Boolean, shape: Shape): Modifier {
+fun Modifier.listRow(selected: Boolean, shape: Shape, hovered: Boolean = false): Modifier {
     val scheme = androidx.compose.material3.MaterialTheme.colorScheme
-    if (currentStyle == ThemeStyle.Material) {
+    if (currentStyle == ThemeStyle.Custom && skinHas(SkinSlot.ListRow)) {
+        val states = skinStates(enabled = true, hovered, pressed = false, focused = false, selected = selected)
+        return skinDecor(SkinSlot.ListRow, states, shape, defaultFill = if (selected) scheme.secondaryContainer else scheme.surface)
+            .clip(shape)
+    }
+    if (currentStyle == ThemeStyle.Material || currentStyle == ThemeStyle.Custom) {
         return clip(shape).background(if (selected) scheme.secondaryContainer else scheme.surface)
     }
     return (if (selected) selectedRow(shape) else this).clip(shape)
@@ -110,6 +128,13 @@ fun Modifier.listRow(selected: Boolean, shape: Shape): Modifier {
 @Composable
 fun Modifier.styleBackdrop(transparent: Boolean = false): Modifier {
     val t = LocalStyleTokens.current
+    if (t.style == ThemeStyle.Custom && skinHas(SkinSlot.Window)) {
+        // A see-through window fill would show the desktop: the skin's background stands in for it.
+        val background = androidx.compose.material3.MaterialTheme.colorScheme.background
+        val (look, _) = skinLook(SkinSlot.Window, emptySet())
+        val fill = look.fill.takeUnless { it is PartFill.Solid && it.color.alpha < 1f }
+        return background(background).skinPart(look.copy(fill = fill), RectangleShape, background)
+    }
     if (t.style != ThemeStyle.Glass || transparent || t.wallpaper.size < 4) return this
     val (base, a, b, c) = t.wallpaper
     return background(base).drawBehind {
@@ -197,4 +222,22 @@ private fun DrawScope.ring(origin: Offset, area: Size, inset: Float, px: Float, 
     drawRect(bottomRight, Offset(x + w - px, y), Size(px, h))
     drawRect(topLeft, Offset(x, y), Size(w - px, px))
     drawRect(topLeft, Offset(x, y), Size(px, h - px))
+}
+
+/**
+ * [slot]'s recipe in [states] on this element, or nothing when the skin has none (as Material). [withFill] false
+ * draws only the border and shadows.
+ */
+@Composable
+private fun Modifier.skinDecor(
+    slot: SkinSlot,
+    states: Set<SkinState>,
+    shape: Shape,
+    withFill: Boolean = true,
+    defaultFill: Color? = null,
+): Modifier {
+    if (!skinHas(slot)) return this
+    val (look, _) = skinLook(slot, states)
+    val partShape = look.corner?.let(::skinShape) ?: shape
+    return skinPart(if (withFill) look else look.copy(fill = null), partShape, if (withFill) defaultFill else null)
 }
