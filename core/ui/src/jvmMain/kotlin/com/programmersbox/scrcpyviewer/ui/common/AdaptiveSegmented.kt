@@ -23,8 +23,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenu
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -53,6 +53,13 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.programmersbox.scrcpyviewer.skins.SkinSlot
+import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
+import com.programmersbox.scrcpyviewer.ui.theme.currentStyle
+import com.programmersbox.scrcpyviewer.ui.theme.skinHas
+import com.programmersbox.scrcpyviewer.ui.theme.skinLook
+import com.programmersbox.scrcpyviewer.ui.theme.skin.skinPart
+import com.programmersbox.scrcpyviewer.ui.theme.skin.skinShape
 import kotlin.math.roundToInt
 import com.programmersbox.scrcpyviewer.ui.theme.styledCorner
 import com.programmersbox.scrcpyviewer.ui.theme.styledSegmentShape
@@ -208,6 +215,19 @@ private class ShrinkPolicy(private val fraction: Float) : MeasurePolicy {
  */
 @Composable
 fun LabelTooltip(label: String, shape: Shape = styledCorner(4.dp)) {
+    if (currentStyle == ThemeStyle.Custom && skinHas(SkinSlot.Tooltip)) {
+        val (look, _) = skinLook(SkinSlot.Tooltip, emptySet())
+        val scheme = MaterialTheme.colorScheme
+        Box(Modifier.skinPart(look, look.corner?.let(::skinShape) ?: shape, scheme.inverseSurface)) {
+            Text(
+                label,
+                Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                style = MaterialTheme.typography.bodySmall.let { s -> look.font?.let { s.copy(fontFamily = it) } ?: s },
+                color = look.text ?: scheme.inverseOnSurface,
+            )
+        }
+        return
+    }
     Surface(shape = shape, color = MaterialTheme.colorScheme.inverseSurface) {
         Text(
             label,

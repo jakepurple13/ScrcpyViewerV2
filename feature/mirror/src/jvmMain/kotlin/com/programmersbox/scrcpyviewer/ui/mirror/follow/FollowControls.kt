@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.mirror.follow
 
+import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -32,8 +33,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.TooltipArea
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.outlined.Mouse
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenu
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -323,9 +324,7 @@ fun FollowingChip(
                 ) { compact ->
                     if (compact) {
                         TooltipArea(tooltip = {
-                            Surface(shape = styledCorner(4.dp), color = colors.inverseSurface) {
-                                Text(LAYOUT_DIFFERS, Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = colors.inverseOnSurface)
-                            }
+                            LabelTooltip(LAYOUT_DIFFERS)
                         }) {
                             Surface(Modifier.size(WARNING_ICON), shape = CircleShape, color = warn.copy(alpha = 0.16f), contentColor = warn) {
                                 Box(contentAlignment = Alignment.Center) {

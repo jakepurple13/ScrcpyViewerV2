@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.mirror.files
 
+import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -433,13 +434,7 @@ private fun RevealButton(motion: Boolean, onClick: () -> Unit) {
     ) { icon ->
         if (icon) {
             TooltipArea(
-                tooltip = {
-                    Surface(shape = styledCorner(4.dp), color = colors.inverseSurface) {
-                        Text(
-                            "Show in folder", Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            style = MaterialTheme.typography.bodySmall, color = colors.inverseOnSurface,
-                        )
-                    }
+                tooltip = { LabelTooltip("Show in folder")
                 },
             ) {
                 Box(

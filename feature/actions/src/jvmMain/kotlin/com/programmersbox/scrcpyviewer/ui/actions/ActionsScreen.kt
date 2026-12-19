@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.actions
 
+import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
 import com.programmersbox.scrcpyviewer.ui.theme.materialRows
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateBounds
@@ -37,8 +38,8 @@ import com.programmersbox.scrcpyviewer.ui.theme.AlertDialog
 import com.programmersbox.scrcpyviewer.ui.theme.Button
 import com.programmersbox.scrcpyviewer.ui.theme.AssistChip
 import com.programmersbox.scrcpyviewer.ui.theme.Checkbox
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenu
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenuItem
 import androidx.compose.material3.Icon
 import com.programmersbox.scrcpyviewer.ui.theme.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -506,15 +507,7 @@ private fun ListHeader(total: Int, selection: Set<String>?, onEvent: (ActionsEve
         if (selection == null) {
             Text("Actions", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
             TooltipArea(
-                tooltip = {
-                    Surface(shape = styledCorner(4.dp), color = MaterialTheme.colorScheme.inverseSurface) {
-                        Text(
-                            "How actions work",
-                            Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.inverseOnSurface,
-                        )
-                    }
+                tooltip = { LabelTooltip("How actions work")
                 },
             ) {
                 IconButton({ onEvent(ActionsEvent.ShowIntro) }, Modifier.size(32.dp)) {

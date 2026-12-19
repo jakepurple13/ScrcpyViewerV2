@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.mirror.files
 
+import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
 import com.programmersbox.scrcpyviewer.ui.common.shareBusyFade
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -166,12 +167,7 @@ private fun Bar(
                 }
                 TooltipArea(
                     tooltip = {
-                        Surface(shape = styledCorner(4.dp), color = colors.surface) {
-                            Text(
-                                tip, Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                style = MaterialTheme.typography.bodySmall, color = colors.onSurface,
-                            )
-                        }
+                        LabelTooltip(tip)
                     },
                     modifier = gap,
                 ) {

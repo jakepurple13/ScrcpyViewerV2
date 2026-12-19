@@ -1,5 +1,8 @@
 package com.programmersbox.scrcpyviewer.ui.mirror.network
 
+import com.programmersbox.scrcpyviewer.ui.theme.skinTooltipInk
+import com.programmersbox.scrcpyviewer.ui.theme.skinSlotModifier
+import com.programmersbox.scrcpyviewer.skins.SkinSlot
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -61,8 +64,8 @@ import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenu
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenuItem
 import androidx.compose.material3.Icon
 import com.programmersbox.scrcpyviewer.ui.theme.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -247,11 +250,16 @@ private fun WholePhoneChip(holders: List<String>) {
     val colors = MaterialTheme.colorScheme
     TooltipArea(
         tooltip = {
-            Surface(shape = RoundedCornerShape(8.dp), color = colors.inverseSurface) {
+            val skin = skinSlotModifier(SkinSlot.Tooltip, emptySet(), RoundedCornerShape(8.dp), colors.inverseSurface)
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = if (skin != null) Color.Transparent else colors.inverseSurface,
+                modifier = skin ?: Modifier,
+            ) {
                 Text(
                     "Every app on the phone goes through this computer while watching.",
                     Modifier.widthIn(max = 250.dp).padding(horizontal = 10.dp, vertical = 8.dp),
-                    style = MaterialTheme.typography.bodySmall, color = colors.inverseOnSurface,
+                    style = MaterialTheme.typography.bodySmall, color = skinTooltipInk(colors.inverseOnSurface),
                 )
             }
         },
@@ -371,10 +379,15 @@ private fun HttpsChip(mode: HttpsMode) {
     val bgAnimated by animateColorAsState(bg, tween(300))
     TooltipArea(
         tooltip = {
-            Surface(shape = RoundedCornerShape(8.dp), color = colors.inverseSurface) {
+            val skin = skinSlotModifier(SkinSlot.Tooltip, emptySet(), RoundedCornerShape(8.dp), colors.inverseSurface)
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = if (skin != null) Color.Transparent else colors.inverseSurface,
+                modifier = skin ?: Modifier,
+            ) {
                 Text(
                     mode.tooltip(), Modifier.widthIn(max = 250.dp).padding(horizontal = 10.dp, vertical = 8.dp),
-                    style = MaterialTheme.typography.bodySmall, color = colors.inverseOnSurface,
+                    style = MaterialTheme.typography.bodySmall, color = skinTooltipInk(colors.inverseOnSurface),
                 )
             }
         },

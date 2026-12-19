@@ -1274,3 +1274,107 @@ fun androidx.compose.material3.SingleChoiceSegmentedButtonRowScope.SegmentedButt
         },
     )
 }
+
+/**
+ * Material's dropdown menu. Same parameters as [androidx.compose.material3.DropdownMenu]. Only Custom with a `menu`
+ * recipe differs: the popup body is the recipe's part (fill, border, shadow, corner) on a transparent Material surface
+ * with no elevation, so no tint or Material shadow shows behind it.
+ */
+@Composable
+fun DropdownMenu(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    offset: androidx.compose.ui.unit.DpOffset = androidx.compose.ui.unit.DpOffset(0.dp, 0.dp),
+    scrollState: androidx.compose.foundation.ScrollState = androidx.compose.foundation.rememberScrollState(),
+    properties: androidx.compose.ui.window.PopupProperties = androidx.compose.ui.window.PopupProperties(focusable = true),
+    shape: Shape = androidx.compose.material3.MenuDefaults.shape,
+    containerColor: Color = androidx.compose.material3.MenuDefaults.containerColor,
+    tonalElevation: androidx.compose.ui.unit.Dp = androidx.compose.material3.MenuDefaults.TonalElevation,
+    shadowElevation: androidx.compose.ui.unit.Dp = androidx.compose.material3.MenuDefaults.ShadowElevation,
+    border: BorderStroke? = null,
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
+) {
+    if (currentStyle != ThemeStyle.Custom || !skinHas(SkinSlot.Menu)) {
+        androidx.compose.material3.DropdownMenu(
+            expanded, onDismissRequest, modifier, offset, scrollState, properties,
+            shape, containerColor, tonalElevation, shadowElevation, border, content,
+        )
+        return
+    }
+    val (look, _) = skinLook(SkinSlot.Menu, emptySet())
+    val partShape = look.corner?.let(::skinShape) ?: MaterialTheme.shapes.extraSmall
+    androidx.compose.material3.DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismissRequest,
+        modifier = Modifier.skinPart(look, partShape, MaterialTheme.colorScheme.surfaceContainer).then(modifier),
+        offset = offset,
+        scrollState = scrollState,
+        properties = properties,
+        shape = partShape,
+        containerColor = Color.Transparent,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+        border = null,
+        content = content,
+    )
+}
+
+/**
+ * Material's dropdown menu item. Same parameters as the classic [androidx.compose.material3.DropdownMenuItem]. Only
+ * Custom with a `menuItem` recipe differs: the recipe's look for the item's state (hover, pressed, focus, disabled)
+ * behind it, its text as the label and icon color.
+ */
+@Composable
+fun DropdownMenuItem(
+    text: @Composable () -> Unit,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    leadingIcon: @Composable (() -> Unit)? = null,
+    trailingIcon: @Composable (() -> Unit)? = null,
+    enabled: Boolean = true,
+    colors: androidx.compose.material3.MenuItemColors = androidx.compose.material3.MenuDefaults.itemColors(),
+    contentPadding: PaddingValues = androidx.compose.material3.MenuDefaults.DropdownMenuItemContentPadding,
+    interactionSource: MutableInteractionSource? = null,
+) {
+    if (currentStyle != ThemeStyle.Custom || !skinHas(SkinSlot.MenuItem)) {
+        androidx.compose.material3.DropdownMenuItem(
+            text, onClick, modifier, leadingIcon, trailingIcon, enabled, colors, contentPadding, interactionSource,
+        )
+        return
+    }
+    val source = interactionSource ?: remember { MutableInteractionSource() }
+    val hovered by source.collectIsHoveredAsState()
+    val pressed by source.collectIsPressedAsState()
+    val focused by source.collectIsFocusedAsState()
+    val (raw, dimmed) = skinLook(SkinSlot.MenuItem, skinStates(enabled, hovered, pressed, focused))
+    val look = animatedLook(raw)!!
+    val shape = look.corner?.let(::skinShape) ?: RectangleShape
+    val part = Modifier.skinPart(if (dimmed) dimmedContainer(look) else look, shape, null).skinFocusRing(SkinSlot.MenuItem, focused, shape)
+    val font = look.font
+    val ink = look.text?.let { if (dimmed) it.copy(alpha = it.alpha * DisabledContent) else it }
+    val itemColors = if (ink == null) {
+        colors
+    } else {
+        androidx.compose.material3.MenuDefaults.itemColors(
+            textColor = ink, leadingIconColor = ink, trailingIconColor = ink,
+            disabledTextColor = ink, disabledLeadingIconColor = ink, disabledTrailingIconColor = ink,
+        )
+    }
+    androidx.compose.material3.DropdownMenuItem(
+        text = {
+            androidx.compose.material3.ProvideTextStyle(
+                LocalTextStyle.current.let { s -> font?.let { s.copy(fontFamily = it) } ?: s },
+                content = text,
+            )
+        },
+        onClick = onClick,
+        modifier = modifier.then(part),
+        leadingIcon = leadingIcon,
+        trailingIcon = trailingIcon,
+        enabled = enabled,
+        colors = itemColors,
+        contentPadding = contentPadding,
+        interactionSource = source,
+    )
+}

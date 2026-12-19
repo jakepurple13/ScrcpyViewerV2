@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.mirror.agent
 
+import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
@@ -217,12 +218,7 @@ internal fun AgentChip(strip: AgentStrip, compact: Boolean, modifier: Modifier =
     )
     Box(modifier) {
         TooltipArea(tooltip = {
-            Surface(shape = RoundedCornerShape(4.dp), color = colors.inverseSurface) {
-                Text(
-                    description, Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    style = MaterialTheme.typography.bodySmall, color = colors.inverseOnSurface,
-                )
-            }
+            LabelTooltip(description, shape = RoundedCornerShape(4.dp))
         }) {
             Row(
                 Modifier

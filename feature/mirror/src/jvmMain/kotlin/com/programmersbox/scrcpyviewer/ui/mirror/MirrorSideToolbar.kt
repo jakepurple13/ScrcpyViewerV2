@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.mirror
 
+import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.TooltipArea
 import androidx.compose.foundation.background
@@ -125,14 +126,7 @@ private fun ToolbarButton(
 ) {
     TooltipArea(
         tooltip = {
-            Surface(shape = styledCorner(4.dp), color = MaterialTheme.colorScheme.inverseSurface) {
-                Text(
-                    label,
-                    Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.inverseOnSurface,
-                )
-            }
+            LabelTooltip(label)
         },
     ) {
         val colors = MaterialTheme.colorScheme

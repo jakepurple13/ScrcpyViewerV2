@@ -606,3 +606,8 @@ val materialCards: Boolean
         ThemeStyle.Custom -> !skinHas(SkinSlot.Card)
         else -> false
     }
+
+/** The `tooltip` recipe's text color for a hand-built tooltip, else [default]. */
+@Composable
+fun skinTooltipInk(default: Color): Color =
+    if (currentStyle == ThemeStyle.Custom && skinHas(SkinSlot.Tooltip)) skinLook(SkinSlot.Tooltip, emptySet()).first.text ?: default else default

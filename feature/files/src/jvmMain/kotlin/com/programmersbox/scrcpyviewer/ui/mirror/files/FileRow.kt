@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.mirror.files
 
+import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
 import com.programmersbox.scrcpyviewer.skins.SkinState
 import com.programmersbox.scrcpyviewer.skins.SkinSlot
 import com.programmersbox.scrcpyviewer.ui.theme.skin.PartFill
@@ -309,15 +310,7 @@ internal fun FileRow(
                     return@Layout
                 }
             } else TooltipArea(
-                tooltip = {
-                    Surface(shape = styledCorner(4.dp), color = colors.inverseSurface) {
-                        Text(
-                            name,
-                            Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.inverseOnSurface,
-                        )
-                    }
+                tooltip = { LabelTooltip(name)
                 },
                 modifier = Modifier.layoutId(RowCell.Name).then(dim),
             ) {
