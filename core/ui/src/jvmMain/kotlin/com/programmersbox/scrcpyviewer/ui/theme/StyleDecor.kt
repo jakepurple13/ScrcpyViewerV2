@@ -33,7 +33,7 @@ fun Modifier.styleRaised(shape: Shape, pressed: Boolean = false): Modifier {
                 color = Color.Black.copy(alpha = if (t.dark) 0.35f else 0.12f)
             }
             .border(1.dp, t.edge, shape)
-        ThemeStyle.Soft -> if (pressed) softInset(shape, t) else softLift(shape, t, 5f)
+        ThemeStyle.Soft -> if (pressed) softInset(shape, t.softLight, t.softDark) else softLift(shape, t.softLight, t.softDark, 5f)
         ThemeStyle.Retro -> drawWithContent {
             drawContent()
             drawBevel(t.bevel, raised = !pressed)
@@ -51,7 +51,7 @@ fun Modifier.styleSunken(shape: Shape): Modifier {
     return when (t.style) {
         ThemeStyle.Material, ThemeStyle.Custom -> this
         ThemeStyle.Glass -> border(1.dp, t.edge, shape)
-        ThemeStyle.Soft -> softInset(shape, t)
+        ThemeStyle.Soft -> softInset(shape, t.softLight, t.softDark)
         ThemeStyle.Retro -> drawWithContent {
             drawContent()
             drawBevel(t.bevel, raised = false)
@@ -69,7 +69,7 @@ fun Modifier.stylePane(shape: Shape): Modifier {
     return when (t.style) {
         ThemeStyle.Material, ThemeStyle.Custom -> this
         ThemeStyle.Glass -> border(1.dp, t.edge, shape)
-        ThemeStyle.Soft -> softLift(shape, t, 7f)
+        ThemeStyle.Soft -> softLift(shape, t.softLight, t.softDark, 7f)
         ThemeStyle.Retro -> drawBehind { drawEtch(t.bevel) }
     }
 }
@@ -123,17 +123,17 @@ fun Modifier.styleBackdrop(transparent: Boolean = false): Modifier {
     }
 }
 
-private fun Modifier.softLift(shape: Shape, t: StyleTokens, distance: Float): Modifier = this
+internal fun Modifier.softLift(shape: Shape, light: Color, dark: Color, distance: Float): Modifier = this
     .dropShadow(shape) {
-        radius = (distance * 2).dp.toPx(); offset = Offset(distance.dp.toPx(), distance.dp.toPx()); color = t.softDark
+        radius = (distance * 2).dp.toPx(); offset = Offset(distance.dp.toPx(), distance.dp.toPx()); color = dark
     }
     .dropShadow(shape) {
-        radius = (distance * 2).dp.toPx(); offset = Offset(-distance.dp.toPx(), -distance.dp.toPx()); color = t.softLight
+        radius = (distance * 2).dp.toPx(); offset = Offset(-distance.dp.toPx(), -distance.dp.toPx()); color = light
     }
 
-private fun Modifier.softInset(shape: Shape, t: StyleTokens): Modifier = this
-    .innerShadow(shape) { radius = 6.dp.toPx(); offset = Offset(3.dp.toPx(), 3.dp.toPx()); color = t.softDark }
-    .innerShadow(shape) { radius = 6.dp.toPx(); offset = Offset(-3.dp.toPx(), -3.dp.toPx()); color = t.softLight }
+internal fun Modifier.softInset(shape: Shape, light: Color, dark: Color): Modifier = this
+    .innerShadow(shape) { radius = 6.dp.toPx(); offset = Offset(3.dp.toPx(), 3.dp.toPx()); color = dark }
+    .innerShadow(shape) { radius = 6.dp.toPx(); offset = Offset(-3.dp.toPx(), -3.dp.toPx()); color = light }
 
 /** Two 1px rings like Windows 95: raised is light top-left and dark bottom-right; sunken is the reverse. */
 fun DrawScope.drawBevel(bevel: Bevel, raised: Boolean, topLeft: Offset = Offset.Zero, area: Size = size) {
