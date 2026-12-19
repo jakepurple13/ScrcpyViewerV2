@@ -71,6 +71,12 @@ class SkinResolverTest {
     }
 
     @Test
+    fun `cycle check ignores case like the lookup does`() {
+        val foo = skin("""{"format":1,"name":"Foo","extends":"foo"}""")
+        assertEquals(SkinResolve.Cycle(listOf("Foo", "foo")), SkinResolver.resolve(foo, false) { foo })
+    }
+
+    @Test
     fun `argb applies token alpha`() {
         val spec = resolve(skin("""{"format":1,"name":"X","colors":{"primary":"#006a6a"}}"""))
         assertEquals(0x80006A6A, spec.argb(SkinColor.Token("primary", 50)))

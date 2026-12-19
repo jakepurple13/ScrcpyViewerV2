@@ -30,7 +30,7 @@ class SkinRepositoryWriteTest {
 
     @Test
     fun `create writes a minimal file`() {
-        val id = repo.create("My skin", "Equalizer")
+        val id = repo.create("My skin", "Equalizer").getOrThrow()
         assertEquals(SkinId("my-skin.json"), id)
         assertEquals(
             SkinJson.encode(SkinFile(name = "My skin", author = "You", extends = "Equalizer")),
@@ -41,10 +41,10 @@ class SkinRepositoryWriteTest {
 
     @Test
     fun `reserved and taken names get a number`() {
-        assertEquals(SkinId("candy-2.json"), repo.create("Candy", "Material"))
+        assertEquals(SkinId("candy-2.json"), repo.create("Candy", "Material").getOrThrow())
         assertEquals("Candy 2", entry("Candy 2").name)
         repo.create("Mine", "Material")
-        assertEquals(SkinId("mine-2.json"), repo.create("mine", "Material"))
+        assertEquals(SkinId("mine-2.json"), repo.create("mine", "Material").getOrThrow())
         assertEquals("mine 2", repo.entries.value.single { it.fileName == "mine-2.json" }.name)
     }
 
@@ -114,26 +114,50 @@ class SkinRepositoryWriteTest {
 
     @Test
     fun `duplicate copies under a new name`() {
-        val id = repo.duplicate(BuiltinSkins.first)
+        val id = repo.duplicate(BuiltinSkins.first).getOrThrow()
         assertEquals(SkinId("equalizer-copy.json"), id)
         val copy = entry("Equalizer copy")
         assertEquals(BuiltinSkins.files.first().second.second.copy(name = "Equalizer copy"), copy.file)
-        assertEquals(SkinId("equalizer-copy-2.json"), repo.duplicate(BuiltinSkins.first))
+        assertEquals(SkinId("equalizer-copy-2.json"), repo.duplicate(BuiltinSkins.first).getOrThrow())
     }
 
     @Test
     fun `save and delete refuse built-ins`() {
         assertTrue(repo.save(BuiltinSkins.first, minimal("Equalizer")).isFailure)
         assertTrue(repo.delete(BuiltinSkins.first).isFailure)
-        val id = repo.create("Gone", "Material")
+        val id = repo.create("Gone", "Material").getOrThrow()
         assertTrue(repo.delete(id).isSuccess)
         assertEquals(emptyMap(), folder())
         assertTrue(repo.entries.value.none { it.name == "Gone" })
     }
 
     @Test
+    fun `write failures come back as results`() {
+        assertTrue(repo.duplicate(SkinId("nothing.json")).isFailure)
+        if (!java.nio.file.FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) return
+        java.nio.file.Files.setPosixFilePermissions(dir, java.nio.file.attribute.PosixFilePermissions.fromString("r-xr-xr-x"))
+        try {
+            assertTrue(repo.create("Mine", "Material").isFailure)
+            assertTrue(repo.duplicate(BuiltinSkins.first).isFailure)
+            val source = outside.resolve("x.json")
+            Files.writeString(source, minimal("Imported"))
+            assertIs<ImportResult.Failed>(repo.import(source))
+        } finally {
+            java.nio.file.Files.setPosixFilePermissions(dir, java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x"))
+        }
+    }
+
+    @Test
+    fun `creates at the same time never share a file`() {
+        val ids = (1..16).map { java.util.concurrent.CompletableFuture.supplyAsync { repo.create("Same", "Material") } }
+            .map { it.get().getOrThrow() }
+        assertEquals(16, ids.toSet().size)
+        assertEquals(16, folder().size)
+    }
+
+    @Test
     fun `saved text that doesn't parse is refused`() {
-        val id = repo.create("Mine", "Material")
+        val id = repo.create("Mine", "Material").getOrThrow()
         val before = Files.readString(dir.resolve(id.value))
         assertTrue(repo.save(id, "{").isFailure)
         assertEquals(before, Files.readString(dir.resolve(id.value)))

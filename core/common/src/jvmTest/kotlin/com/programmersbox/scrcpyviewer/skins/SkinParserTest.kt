@@ -97,6 +97,18 @@ class SkinParserTest {
     }
 
     @Test
+    fun `value errors report the line of their key`() {
+        val text = "{\n  \"format\": 1,\n  \"name\": \"X\",\n  \"colors\": {\n    \"surface\": \"#ffffff\",\n" +
+            "    \"primary\": \"red\"\n  },\n  \"components\": {\n    \"card\": { \"text\": \"#ffffff\" },\n" +
+            "    \"button\": {\n      \"text\": \"nope\"\n    }\n  }\n}"
+        val f = failed(text)
+        assertEquals(6, f.line, f.message)
+        val g = failed(text.replace("\"red\"", "\"#ff0000\""))
+        assertEquals(11, g.line, g.message)
+        assertTrue("components.button.text" in g.message)
+    }
+
+    @Test
     fun `BOM and CRLF files parse`() {
         assertEquals("X", ok("\uFEFF{\r\n\"format\": 1,\r\n\"name\": \"X\"\r\n}").file.name)
     }

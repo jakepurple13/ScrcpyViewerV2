@@ -47,7 +47,7 @@ object SkinResolver {
         var current = file
         while (true) {
             val parentName = current.extends?.takeUnless { it.equals(MATERIAL, ignoreCase = true) } ?: break
-            if (chain.any { it.name == parentName }) {
+            if (chain.any { it.name.equals(parentName, ignoreCase = true) }) {
                 return SkinResolve.Cycle(chain.map { it.name } + parentName)
             }
             val parent = lookup(parentName) ?: return SkinResolve.MissingParent(parentName)

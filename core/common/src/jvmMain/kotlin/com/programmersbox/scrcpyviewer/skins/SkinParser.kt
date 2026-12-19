@@ -41,7 +41,7 @@ object SkinParser {
         return try {
             Reader().file(root)
         } catch (e: Bad) {
-            SkinParse.Failed(e.message!!, null)
+            SkinParse.Failed(e.message!!, lineOfPath(body, e.message!!.substringBefore(' ')))
         }
     }
 
@@ -67,6 +67,24 @@ object SkinParser {
             .substringBefore(" at path")
             .trim()
         return "Not valid JSON: " + first.ifEmpty { "unreadable" }
+    }
+
+    private val PathToken = Regex("[a-z][A-Za-z0-9]*(\\.[A-Za-z0-9_]+|\\[\\d+])*")
+
+    /**
+     * The line of the key a value error names ([path], such as `components.button.text`): each key is looked for after
+     * the one before it. Null when [path] isn't a path or its first key isn't in the text.
+     */
+    private fun lineOfPath(text: String, path: String): Int? {
+        if (!PathToken.matches(path)) return null
+        var at = -1
+        for (key in path.replace(Regex("\\[\\d+]"), "").split('.')) {
+            val found = text.indexOf("\"$key\"", at.coerceAtLeast(0))
+            if (found < 0) break
+            at = found
+        }
+        if (at < 0) return null
+        return text.take(at).count { it == '\n' } + 1
     }
 
     /** The 1-based line kotlinx points at; the file's last line when the text ends too soon. */

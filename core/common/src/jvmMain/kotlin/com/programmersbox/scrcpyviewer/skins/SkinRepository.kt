@@ -25,6 +25,9 @@ sealed interface ImportResult {
     /** A user skin named [existing] is already here: ask Replace or Keep both. */
     data class Clash(val existing: String) : ImportResult
     data class Invalid(val error: SkinError) : ImportResult
+
+    /** The skin was fine but couldn't be written. */
+    data class Failed(val message: String) : ImportResult
 }
 
 enum class ClashChoice { Replace, KeepBoth }
@@ -136,17 +139,16 @@ class SkinRepository(
     fun resolve(id: SkinId, dark: Boolean): ResolvedSkinSpec? = lastGood[id to dark]
 
     /** Writes a new skin that extends [startFrom] (a skin's name, or `"Material"`) and returns its id. */
-    fun create(name: String, startFrom: String): SkinId {
-        rescan()
+    fun create(name: String, startFrom: String): Result<SkinId> = writing {
         val unique = uniqueName(name.trim().ifEmpty { "My skin" })
         val path = uniqueFile(slug(unique))
         writeAtomic(path, SkinJson.encode(SkinFile(name = unique, author = "You", extends = startFrom)))
         rescan()
-        return SkinId(path.name)
+        SkinId(path.name)
     }
 
     /** Replaces a user skin's text. Refuses samples and text that doesn't parse; the file is left as it was. */
-    fun save(id: SkinId, text: String): Result<Unit> = runCatching {
+    fun save(id: SkinId, text: String): Result<Unit> = writing {
         require(!id.isBuiltin) { "Samples are read only." }
         val parsed = SkinParser.parse(text)
         require(parsed is SkinParse.Ok) { (parsed as SkinParse.Failed).message }
@@ -159,7 +161,15 @@ class SkinRepository(
      * what to do; a sample's name gets a number without asking. A file that doesn't parse or whose parent isn't here
      * is refused and nothing is copied.
      */
-    fun import(source: Path, onClash: ClashChoice? = null): ImportResult {
+    fun import(source: Path, onClash: ClashChoice? = null): ImportResult = synchronized(scanLock) {
+        try {
+            importLocked(source, onClash)
+        } catch (e: IOException) {
+            ImportResult.Failed("Could not copy the skin: ${e.message}")
+        }
+    }
+
+    private fun importLocked(source: Path, onClash: ClashChoice?): ImportResult {
         val text = try {
             if (Files.size(source) > SkinParser.MAX_BYTES) {
                 return ImportResult.Invalid(SkinError.Parse("The file is larger than 1 MB.", null))
@@ -198,13 +208,13 @@ class SkinRepository(
      * Writes skin [id] to [target]. Parents that are user skins are folded in, so the file works on a computer that
      * doesn't have them; a sample or Material parent stays an `extends`.
      */
-    fun export(id: SkinId, target: Path): Result<Unit> = runCatching {
+    fun export(id: SkinId, target: Path): Result<Unit> = writing {
         val current = entries.value
         val entry = current.firstOrNull { it.id == id } ?: error("No skin $id")
         val self = entry.file
         if (self == null || entry.id.isBuiltin) {
             writeAtomic(target, entry.text)
-            return@runCatching
+            return@writing
         }
         check(entry.error == null) { "Fix the skin's error first." }
         val chain = mutableListOf(self)
@@ -220,24 +230,23 @@ class SkinRepository(
         }
         if (chain.size == 1) {
             writeAtomic(target, entry.text)
-            return@runCatching
+            return@writing
         }
         writeAtomic(target, SkinJson.encode(flatten(chain.asReversed()).copy(name = self.name, author = self.author, extends = extends)))
     }
 
     /** Copies skin [id] as "<name> copy" (numbered when taken) and returns the copy's id. */
-    fun duplicate(id: SkinId): SkinId {
-        rescan()
+    fun duplicate(id: SkinId): Result<SkinId> = writing {
         val file = entries.value.firstOrNull { it.id == id }?.file ?: error("Skin $id can't be read")
         val name = uniqueName("${file.name} copy")
         val path = uniqueFile(slug(name))
         writeAtomic(path, SkinJson.encode(file.copy(name = name)))
         rescan()
-        return SkinId(path.name)
+        SkinId(path.name)
     }
 
     /** Deletes a user skin's file. Refuses samples. */
-    fun delete(id: SkinId): Result<Unit> = runCatching {
+    fun delete(id: SkinId): Result<Unit> = writing {
         require(!id.isBuiltin) { "Samples are read only." }
         Files.deleteIfExists(dir.resolve(id.value))
         rescan()
@@ -246,6 +255,17 @@ class SkinRepository(
     /** A file name stem for [name]: lower case, other characters to `-`, `skin` when nothing is left. */
     fun slug(name: String): String =
         name.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').ifEmpty { "skin" }
+
+    /**
+     * Runs a write op under the scan lock, after a fresh scan, so two ops never pick the same name or file; anything it
+     * throws (a full disk, a read-only folder) comes back as a failure.
+     */
+    private inline fun <T> writing(crossinline op: () -> T): Result<T> = synchronized(scanLock) {
+        runCatching {
+            rescan()
+            op()
+        }
+    }
 
     private fun uniqueName(name: String): String {
         val taken = entries.value.mapTo(mutableSetOf()) { it.name.lowercase() }
