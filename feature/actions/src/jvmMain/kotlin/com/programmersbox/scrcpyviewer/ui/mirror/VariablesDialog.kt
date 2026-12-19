@@ -13,8 +13,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
-import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenu
-import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -38,6 +36,8 @@ import com.programmersbox.scrcpyviewer.actions.CommandTemplate
 import com.programmersbox.scrcpyviewer.actions.Variable
 import com.programmersbox.scrcpyviewer.actions.VariableKind
 import com.programmersbox.scrcpyviewer.ui.theme.AlertDialog
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenu
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenuItem
 import com.programmersbox.scrcpyviewer.ui.theme.OutlinedTextField
 import com.programmersbox.scrcpyviewer.ui.theme.Switch
 import com.programmersbox.scrcpyviewer.ui.theme.TextButton

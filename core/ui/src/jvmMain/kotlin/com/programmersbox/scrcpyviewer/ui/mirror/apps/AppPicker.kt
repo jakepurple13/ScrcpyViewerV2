@@ -1,8 +1,5 @@
 package com.programmersbox.scrcpyviewer.ui.mirror.apps
 
-import com.programmersbox.scrcpyviewer.ui.theme.skinTooltipInk
-import com.programmersbox.scrcpyviewer.ui.theme.skinSlotModifier
-import com.programmersbox.scrcpyviewer.skins.SkinSlot
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -36,8 +33,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.CircularProgressIndicator
-import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenu
-import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -78,6 +73,9 @@ import com.programmersbox.scrcpyviewer.capture.COMPANION_PACKAGE
 import com.programmersbox.scrcpyviewer.capture.InstalledPackage
 import com.programmersbox.scrcpyviewer.ui.common.SearchField
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenu
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenuItem
+import com.programmersbox.scrcpyviewer.ui.theme.SkinTooltipSurface
 
 /** The app pickers' groups, in the order they show them. */
 enum class PickerGroup(val title: String) {
@@ -272,15 +270,10 @@ fun AppPicker(
                                 } else {
                                     TooltipArea(
                                         tooltip = {
-                                            val skin = skinSlotModifier(SkinSlot.Tooltip, emptySet(), RoundedCornerShape(8.dp), colors.inverseSurface)
-                                            Surface(
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = if (skin != null) Color.Transparent else colors.inverseSurface,
-                                                modifier = skin ?: Modifier,
-                                            ) {
+                                            SkinTooltipSurface(RoundedCornerShape(8.dp), colors.inverseSurface, colors.inverseOnSurface) {
                                                 Text(
                                                     reason, Modifier.widthIn(max = 250.dp).padding(horizontal = 10.dp, vertical = 8.dp),
-                                                    style = MaterialTheme.typography.bodySmall, color = skinTooltipInk(colors.inverseOnSurface),
+                                                    style = MaterialTheme.typography.bodySmall,
                                                 )
                                             }
                                         },

@@ -1,11 +1,11 @@
 package com.programmersbox.scrcpyviewer.ui.mirror.files
 
-import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.TooltipArea
 import androidx.compose.material3.Surface
+import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import androidx.compose.animation.AnimatedVisibility
@@ -434,8 +434,7 @@ private fun RevealButton(motion: Boolean, onClick: () -> Unit) {
     ) { icon ->
         if (icon) {
             TooltipArea(
-                tooltip = { LabelTooltip("Show in folder")
-                },
+                tooltip = { LabelTooltip("Show in folder") },
             ) {
                 Box(
                     Modifier.size(26.dp).clickable(role = Role.Button, onClick = onClick),

@@ -1,6 +1,5 @@
 package com.programmersbox.scrcpyviewer.ui.mirror.files
 
-import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
 import com.programmersbox.scrcpyviewer.ui.common.shareBusyFade
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -51,6 +50,7 @@ import com.programmersbox.scrcpyviewer.ui.common.EmphasizedAccelerate
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
 import com.programmersbox.scrcpyviewer.ui.common.OPEN_MILLIS
 import com.programmersbox.scrcpyviewer.ui.common.OpenPlatform
+import com.programmersbox.scrcpyviewer.ui.theme.SkinTooltipSurface
 import com.programmersbox.scrcpyviewer.ui.theme.TextButton
 import com.programmersbox.scrcpyviewer.ui.theme.styledCorner
 
@@ -167,7 +167,12 @@ private fun Bar(
                 }
                 TooltipArea(
                     tooltip = {
-                        LabelTooltip(tip)
+                        SkinTooltipSurface(styledCorner(4.dp), colors.surface, colors.onSurface) {
+                            Text(
+                                tip, Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
                     },
                     modifier = gap,
                 ) {

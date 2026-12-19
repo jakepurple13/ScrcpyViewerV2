@@ -80,6 +80,21 @@ class SkinMenuTooltipTest {
         }
     }
 
+    /**
+     * The popup layer clips to its own bounds in the scene (a probe 2 px outside the body read plain white even with an
+     * opaque blue shadow), so a recipe shadow can't be seen outside the menu here. This pins that a `menu` recipe with a
+     * shadow still draws its body and shows no Material shadow either.
+     */
+    @Test
+    fun `menu recipe with a shadow still draws its body`() {
+        var b = Rect.Zero
+        val p = shot(skin(""""menu":{"fill":"#ff0000","corner":0,"shadow":{"blur":10,"color":"#0000ff"}}""")) { Menu { b = it } }
+        val x = b.left.toInt()
+        val y = b.top.toInt()
+        assertEquals(Color(0xFFFF0000), p[x + 5, y + 5], "body red")
+        assertEquals(Color(0xFFFF0000), p[x + b.width.toInt() - 2, y + b.height.toInt() - 2], "far corner red")
+    }
+
     @Test
     fun `menu item hover`() {
         val source = MutableInteractionSource()

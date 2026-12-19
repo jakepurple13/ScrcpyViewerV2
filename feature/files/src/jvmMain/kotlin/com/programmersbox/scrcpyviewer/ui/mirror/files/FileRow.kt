@@ -1,8 +1,10 @@
 package com.programmersbox.scrcpyviewer.ui.mirror.files
 
-import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
-import com.programmersbox.scrcpyviewer.skins.SkinState
 import com.programmersbox.scrcpyviewer.skins.SkinSlot
+import com.programmersbox.scrcpyviewer.skins.SkinState
+import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
+import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
+import com.programmersbox.scrcpyviewer.ui.theme.currentStyle
 import com.programmersbox.scrcpyviewer.ui.theme.skin.PartFill
 import com.programmersbox.scrcpyviewer.ui.theme.skin.LocalSkin
 import androidx.compose.animation.core.Animatable
@@ -101,8 +103,6 @@ import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
 import com.programmersbox.scrcpyviewer.ui.common.OPEN_MILLIS
 import com.programmersbox.scrcpyviewer.ui.common.layoutFraction
 import com.programmersbox.scrcpyviewer.ui.common.layoutDp
-import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
-import com.programmersbox.scrcpyviewer.ui.theme.currentStyle
 import com.programmersbox.scrcpyviewer.ui.theme.styledCorner
 import kotlin.math.roundToInt
 
@@ -310,8 +310,7 @@ internal fun FileRow(
                     return@Layout
                 }
             } else TooltipArea(
-                tooltip = { LabelTooltip(name)
-                },
+                tooltip = { LabelTooltip(name) },
                 modifier = Modifier.layoutId(RowCell.Name).then(dim),
             ) {
                 val mark = colors.primaryContainer

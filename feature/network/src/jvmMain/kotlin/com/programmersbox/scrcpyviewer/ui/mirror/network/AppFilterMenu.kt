@@ -42,7 +42,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FilterList
-import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -74,6 +73,7 @@ import androidx.compose.ui.unit.sp
 import com.programmersbox.scrcpyviewer.ui.common.SearchField
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import com.programmersbox.scrcpyviewer.ui.mirror.apps.FixedIntrinsics
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenu
 import com.programmersbox.scrcpyviewer.ui.theme.TextButton
 
 /** The groups of the All apps filter's checklist, in this order. */

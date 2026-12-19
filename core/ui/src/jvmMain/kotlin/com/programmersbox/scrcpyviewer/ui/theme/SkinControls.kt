@@ -607,7 +607,24 @@ val materialCards: Boolean
         else -> false
     }
 
-/** The `tooltip` recipe's text color for a hand-built tooltip, else [default]. */
+/**
+ * A hand-built tooltip body. Custom with a `tooltip` recipe: the recipe's part (fill, border, shadow, corner) with its
+ * text as the content color. Otherwise today's `Surface(shape, color, contentColor)`. [color] and [contentColor] are
+ * the defaults the recipe leaves unset.
+ */
 @Composable
-fun skinTooltipInk(default: Color): Color =
-    if (currentStyle == ThemeStyle.Custom && skinHas(SkinSlot.Tooltip)) skinLook(SkinSlot.Tooltip, emptySet()).first.text ?: default else default
+fun SkinTooltipSurface(shape: Shape, color: Color, contentColor: Color, content: @Composable () -> Unit) {
+    if (currentStyle == ThemeStyle.Custom && skinHas(SkinSlot.Tooltip)) {
+        val (look, _) = skinLook(SkinSlot.Tooltip, emptySet())
+        val partShape = look.corner?.let(::skinShape) ?: shape
+        androidx.compose.material3.Surface(
+            shape = partShape,
+            color = Color.Transparent,
+            contentColor = look.text ?: contentColor,
+            modifier = Modifier.skinPart(look, partShape, color),
+            content = content,
+        )
+    } else {
+        androidx.compose.material3.Surface(shape = shape, color = color, contentColor = contentColor, content = content)
+    }
+}

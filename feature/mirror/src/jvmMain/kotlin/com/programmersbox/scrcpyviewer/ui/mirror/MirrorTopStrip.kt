@@ -35,9 +35,9 @@ import com.programmersbox.scrcpyviewer.ui.mirror.arrange.ArrangeStrip
 import com.programmersbox.scrcpyviewer.ui.mirror.follow.ArrangePlace
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
-import com.programmersbox.scrcpyviewer.ui.theme.FilterChip
 import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenu
 import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenuItem
+import com.programmersbox.scrcpyviewer.ui.theme.FilterChip
 import androidx.compose.material3.Icon
 import com.programmersbox.scrcpyviewer.ui.theme.IconButton
 import androidx.compose.material3.LocalTextStyle

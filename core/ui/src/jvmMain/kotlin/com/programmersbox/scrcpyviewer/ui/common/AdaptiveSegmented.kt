@@ -23,11 +23,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
-import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenu
-import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import com.programmersbox.scrcpyviewer.skins.SkinSlot
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenu
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenuItem
 import com.programmersbox.scrcpyviewer.ui.theme.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import com.programmersbox.scrcpyviewer.ui.theme.SingleChoiceSegmentedButtonRow
@@ -53,14 +54,13 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.programmersbox.scrcpyviewer.skins.SkinSlot
+import kotlin.math.roundToInt
 import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
 import com.programmersbox.scrcpyviewer.ui.theme.currentStyle
-import com.programmersbox.scrcpyviewer.ui.theme.skinHas
-import com.programmersbox.scrcpyviewer.ui.theme.skinLook
 import com.programmersbox.scrcpyviewer.ui.theme.skin.skinPart
 import com.programmersbox.scrcpyviewer.ui.theme.skin.skinShape
-import kotlin.math.roundToInt
+import com.programmersbox.scrcpyviewer.ui.theme.skinHas
+import com.programmersbox.scrcpyviewer.ui.theme.skinLook
 import com.programmersbox.scrcpyviewer.ui.theme.styledCorner
 import com.programmersbox.scrcpyviewer.ui.theme.styledSegmentShape
 

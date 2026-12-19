@@ -1,6 +1,5 @@
 package com.programmersbox.scrcpyviewer.ui.mirror.agent
 
-import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
@@ -88,6 +87,7 @@ import com.programmersbox.scrcpyviewer.agent.AgentLabels
 import com.programmersbox.scrcpyviewer.agent.AgentRecordingNote
 import com.programmersbox.scrcpyviewer.ui.bugreport.rememberTickingNow
 import com.programmersbox.scrcpyviewer.ui.bugreport.tabular
+import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
 import com.programmersbox.scrcpyviewer.ui.common.layoutDp
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import com.programmersbox.scrcpyviewer.ui.mirror.network.NetworkController

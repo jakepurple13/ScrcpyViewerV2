@@ -46,8 +46,6 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
-import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenu
-import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -124,6 +122,8 @@ import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatKey
 import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatLineRow
 import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatRowActions
 import com.programmersbox.scrcpyviewer.ui.mirror.logcat.logcatKeyAction
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenu
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenuItem
 import com.programmersbox.scrcpyviewer.ui.theme.FilterChip
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope

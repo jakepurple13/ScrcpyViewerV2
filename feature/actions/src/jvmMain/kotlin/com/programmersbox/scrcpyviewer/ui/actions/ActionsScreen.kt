@@ -1,6 +1,10 @@
 package com.programmersbox.scrcpyviewer.ui.actions
 
 import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenu
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenuItem
+import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
+import com.programmersbox.scrcpyviewer.ui.theme.currentStyle
 import com.programmersbox.scrcpyviewer.ui.theme.materialRows
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateBounds
@@ -38,8 +42,6 @@ import com.programmersbox.scrcpyviewer.ui.theme.AlertDialog
 import com.programmersbox.scrcpyviewer.ui.theme.Button
 import com.programmersbox.scrcpyviewer.ui.theme.AssistChip
 import com.programmersbox.scrcpyviewer.ui.theme.Checkbox
-import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenu
-import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenuItem
 import androidx.compose.material3.Icon
 import com.programmersbox.scrcpyviewer.ui.theme.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -103,8 +105,6 @@ import com.programmersbox.scrcpyviewer.ui.common.rememberRowHighlight
 import com.programmersbox.scrcpyviewer.ui.common.rowOrigin
 import com.programmersbox.scrcpyviewer.ui.common.selectionHighlightTarget
 import com.programmersbox.scrcpyviewer.ui.common.switchDirection
-import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
-import com.programmersbox.scrcpyviewer.ui.theme.currentStyle
 import com.programmersbox.scrcpyviewer.ui.common.rememberListDetailPanes
 import com.programmersbox.scrcpyviewer.ui.common.rememberPickerGuard
 import com.programmersbox.scrcpyviewer.ui.presets.ErrorBanner
@@ -507,8 +507,7 @@ private fun ListHeader(total: Int, selection: Set<String>?, onEvent: (ActionsEve
         if (selection == null) {
             Text("Actions", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
             TooltipArea(
-                tooltip = { LabelTooltip("How actions work")
-                },
+                tooltip = { LabelTooltip("How actions work") },
             ) {
                 IconButton({ onEvent(ActionsEvent.ShowIntro) }, Modifier.size(32.dp)) {
                     Icon(Icons.AutoMirrored.Filled.HelpOutline, contentDescription = "How actions work", modifier = Modifier.size(20.dp))
