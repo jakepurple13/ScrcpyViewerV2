@@ -61,8 +61,28 @@ import com.programmersbox.scrcpyviewer.ui.theme.skin.skinStates
 fun skinHas(slot: SkinSlot): Boolean = LocalSkin.current?.spec?.recipes?.containsKey(slot) == true
 
 /** Material's disabled alpha for content and containers. */
-private const val DisabledContent = 0.38f
-private const val DisabledContainer = 0.12f
+internal const val DisabledContent = 0.38f
+internal const val DisabledContainer = 0.12f
+
+/**
+ * [look] with its container drawing (fill, border, shadows) at Material's disabled container alpha, for parts that
+ * can't take a layer alpha without dimming their content too. Text is left for the caller.
+ */
+@Composable
+internal fun dimmedContainer(look: PartLook): PartLook {
+    val outline = MaterialTheme.colorScheme.outline
+    fun Color.dim() = copy(alpha = alpha * DisabledContainer)
+    return look.copy(
+        fill = when (val f = look.fill) {
+            is PartFill.Solid -> PartFill.Solid(f.color.dim())
+            is PartFill.Gradient -> f.copy(colors = f.colors.map { it.dim() })
+            is PartFill.Pattern -> f.copy(color = f.color.dim(), on = f.on?.dim())
+            null -> null
+        },
+        borderColor = if (look.border != null) (look.borderColor ?: outline).dim() else look.borderColor,
+        shadows = look.shadows.map { it.copy(color = it.color.dim()) },
+    )
+}
 
 /**
  * [slot]'s look in [states]. A disabled part whose recipe has no `disabled` state is its normal look, dimmed:

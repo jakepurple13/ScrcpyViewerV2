@@ -1118,12 +1118,14 @@ fun Tab(
     val (raw, dimmed) = skinLook(SkinSlot.Tab, skinStates(enabled, hovered, pressed, focused, selected = selected))
     val look = animatedLook(raw)!!
     val shape = look.corner?.let(::skinShape) ?: RectangleShape
-    val part = Modifier.skinPart(look, shape, null).skinFocusRing(SkinSlot.Tab, focused, shape)
+    val part = Modifier.skinPart(if (dimmed) dimmedContainer(look) else look, shape, null).skinFocusRing(SkinSlot.Tab, focused, shape)
     val font = look.font
+    val ink = (look.text ?: if (selected) selectedContentColor else unselectedContentColor)
+        .let { if (dimmed) it.copy(alpha = it.alpha * DisabledContent) else it }
     androidx.compose.material3.Tab(
         selected = selected,
         onClick = onClick,
-        modifier = modifier.then(if (dimmed) Modifier.graphicsLayer { alpha = 0.38f }.then(part) else part),
+        modifier = modifier.then(part),
         enabled = enabled,
         text = text?.let { t ->
             {
@@ -1134,8 +1136,8 @@ fun Tab(
             }
         },
         icon = icon,
-        selectedContentColor = look.text ?: selectedContentColor,
-        unselectedContentColor = look.text ?: unselectedContentColor,
+        selectedContentColor = ink,
+        unselectedContentColor = ink,
         interactionSource = source,
     )
 }
@@ -1209,7 +1211,8 @@ fun SingleChoiceSegmentedButtonRow(
  * Material's segmented button. Same parameters as the Material one, except [icon]: null is Material's check icon,
  * which a Custom skin whose `segmented` recipe has a `selected` state hides. Only Custom with a `segmented` recipe
  * differs: the recipe's look behind the segment (the caller's position-aware [shape] unless the recipe sets a
- * `corner`), its text as the label color.
+ * `corner`), its text as the label color (else `onSurface`). The caller's [colors] and [border] are ignored while a
+ * recipe draws.
  */
 @Composable
 fun androidx.compose.material3.SingleChoiceSegmentedButtonRowScope.SegmentedButton(
@@ -1242,16 +1245,17 @@ fun androidx.compose.material3.SingleChoiceSegmentedButtonRowScope.SegmentedButt
     val look = animatedLook(raw)!!
     val partShape = look.corner?.let(::skinShape) ?: shape
     val scheme = MaterialTheme.colorScheme
-    val text = look.text ?: if (selected) scheme.onSecondaryContainer else scheme.onSurface
+    val text = (look.text ?: scheme.onSurface).let { if (dimmed) it.copy(alpha = it.alpha * DisabledContent) else it }
     val clear = Color.Transparent
     val hasSelected = skinHasState(SkinSlot.Segmented, SkinState.Selected)
-    val part = Modifier.skinPart(look, partShape, null).skinFocusRing(SkinSlot.Segmented, focused, partShape)
+    val part = Modifier.skinPart(if (dimmed) dimmedContainer(look) else look, partShape, null)
+        .skinFocusRing(SkinSlot.Segmented, focused, partShape)
     val font = look.font
     MaterialSegmentedButton(
         selected = selected,
         onClick = onClick,
         shape = partShape,
-        modifier = modifier.then(if (dimmed) Modifier.graphicsLayer { alpha = 0.38f }.then(part) else part),
+        modifier = modifier.then(part),
         enabled = enabled,
         colors = androidx.compose.material3.SegmentedButtonDefaults.colors(
             activeContainerColor = clear, inactiveContainerColor = clear, disabledActiveContainerColor = clear,
