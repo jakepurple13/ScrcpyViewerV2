@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
@@ -156,6 +157,80 @@ internal fun SkinnedButton(
                 interactionSource = source,
                 content = content,
             )
+        }
+    }
+}
+
+/**
+ * An icon button drawn from the `iconButton` recipe: a 40 dp part behind Material's icon button, which keeps the
+ * ripple, semantics and content. [callerContent] (a red delete icon) wins over the recipe's text; the recipe's fill,
+ * border and shadow still apply. [states] are extra looks held on while enabled (a checked toggle is `pressed`).
+ * With [onCheckedChange] set the button toggles on [checked] instead of clicking.
+ */
+@Composable
+internal fun SkinnedIconButton(
+    onClick: () -> Unit,
+    modifier: Modifier,
+    enabled: Boolean,
+    shape: Shape,
+    source: MutableInteractionSource,
+    defaultFill: Color?,
+    defaultText: Color,
+    callerContent: Color?,
+    states: Set<SkinState> = emptySet(),
+    checked: Boolean = false,
+    onCheckedChange: ((Boolean) -> Unit)? = null,
+    content: @Composable () -> Unit,
+) {
+    val hovered by source.collectIsHoveredAsState()
+    val pressed by source.collectIsPressedAsState()
+    val focused by source.collectIsFocusedAsState()
+    val own = skinStates(enabled, hovered, pressed, focused)
+    val (raw, dimmed) = skinLook(SkinSlot.IconButton, if (enabled) own + states else own)
+    val look = animatedLook(raw)!!
+    val partShape = look.corner?.let(::skinShape) ?: shape
+    val text = (callerContent ?: look.text ?: defaultText).let { if (dimmed) it.copy(alpha = DisabledContent) else it }
+    Box(
+        modifier.size(40.dp).graphicsLayer {
+            translationX = look.offset.x.toPx()
+            translationY = look.offset.y.toPx()
+        },
+        propagateMinConstraints = true,
+    ) {
+        Box(
+            Modifier.matchParentSize()
+                .graphicsLayer { alpha = if (dimmed) DisabledContainer / DisabledContent else 1f }
+                .skinPart(look.copy(offset = androidx.compose.ui.unit.DpOffset.Zero), partShape, defaultFill)
+                .skinFocusRing(SkinSlot.IconButton, focused, partShape),
+        )
+        CompositionLocalProvider(LocalTextStyle provides LocalTextStyle.current.let { s -> look.font?.let { s.copy(fontFamily = it) } ?: s }) {
+            if (onCheckedChange != null) {
+                androidx.compose.material3.IconToggleButton(
+                    checked = checked,
+                    onCheckedChange = onCheckedChange,
+                    enabled = enabled,
+                    colors = IconButtonDefaults.iconToggleButtonColors(
+                        containerColor = Color.Transparent, contentColor = text,
+                        disabledContainerColor = Color.Transparent, disabledContentColor = text,
+                        checkedContainerColor = Color.Transparent, checkedContentColor = text,
+                    ),
+                    interactionSource = source,
+                    shape = partShape,
+                    content = content,
+                )
+            } else {
+                androidx.compose.material3.IconButton(
+                    onClick = onClick,
+                    enabled = enabled,
+                    colors = IconButtonDefaults.iconButtonColors(
+                        containerColor = Color.Transparent, contentColor = text,
+                        disabledContainerColor = Color.Transparent, disabledContentColor = text,
+                    ),
+                    interactionSource = source,
+                    shape = partShape,
+                    content = content,
+                )
+            }
         }
     }
 }

@@ -49,7 +49,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.foundation.TooltipArea
 import com.programmersbox.scrcpyviewer.ui.theme.AlertDialog
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.IconButton
+import com.programmersbox.scrcpyviewer.ui.theme.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.delay

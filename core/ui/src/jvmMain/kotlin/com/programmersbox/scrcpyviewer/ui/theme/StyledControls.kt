@@ -3,6 +3,7 @@ package com.programmersbox.scrcpyviewer.ui.theme
 import com.programmersbox.scrcpyviewer.skins.BorderKind
 import com.programmersbox.scrcpyviewer.skins.SkinBorder
 import com.programmersbox.scrcpyviewer.skins.SkinSlot
+import com.programmersbox.scrcpyviewer.skins.SkinState
 import com.programmersbox.scrcpyviewer.ui.theme.skin.skinPart
 import com.programmersbox.scrcpyviewer.ui.theme.skin.skinShape
 import com.programmersbox.scrcpyviewer.ui.theme.skin.skinStates
@@ -82,6 +83,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonElevation
+import androidx.compose.material3.IconButtonColors
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.IconToggleButtonColors
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
@@ -100,6 +104,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
@@ -187,6 +192,96 @@ fun Button(
             ThemeStyle.Retro -> RetroButton(onClick, modifier, enabled, isDefault = true, source, pressed, content)
         }
     }
+}
+
+/**
+ * Material's icon button. Same parameters as [androidx.compose.material3.IconButton]. Only Custom with an `iconButton`
+ * recipe differs: the recipe's part behind it, at Material's 40 dp.
+ */
+@Composable
+fun IconButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    colors: IconButtonColors = IconButtonDefaults.iconButtonColors(),
+    interactionSource: MutableInteractionSource? = null,
+    shape: Shape = IconButtonDefaults.standardShape,
+    content: @Composable () -> Unit,
+) {
+    if (currentStyle == ThemeStyle.Custom && skinHas(SkinSlot.IconButton)) {
+        val source = interactionSource ?: remember { MutableInteractionSource() }
+        val scheme = MaterialTheme.colorScheme
+        val custom = colors != IconButtonDefaults.iconButtonColors()
+        Styled {
+            SkinnedIconButton(
+                onClick, modifier, enabled, shape, source,
+                defaultFill = null, defaultText = scheme.onSurfaceVariant,
+                callerContent = if (custom) colors.contentColor else null, content = content,
+            )
+        }
+        return
+    }
+    androidx.compose.material3.IconButton(onClick, modifier, enabled, colors, interactionSource, shape, content)
+}
+
+/**
+ * Material's icon toggle button. Same parameters as [androidx.compose.material3.IconToggleButton]. A skin has no
+ * checked look for it: checked draws the recipe's `pressed` look.
+ */
+@Composable
+fun IconToggleButton(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    colors: IconToggleButtonColors = IconButtonDefaults.iconToggleButtonColors(),
+    interactionSource: MutableInteractionSource? = null,
+    shape: Shape = IconButtonDefaults.standardShape,
+    content: @Composable () -> Unit,
+) {
+    if (currentStyle == ThemeStyle.Custom && skinHas(SkinSlot.IconButton)) {
+        val source = interactionSource ?: remember { MutableInteractionSource() }
+        val scheme = MaterialTheme.colorScheme
+        val custom = colors != IconButtonDefaults.iconToggleButtonColors()
+        Styled {
+            SkinnedIconButton(
+                onClick = {}, modifier = modifier, enabled = enabled, shape = shape, source = source,
+                defaultFill = null, defaultText = if (checked) scheme.primary else scheme.onSurfaceVariant,
+                callerContent = if (custom) (if (checked) colors.checkedContentColor.takeIf { it.isSpecified } else null) ?: colors.contentColor else null,
+                states = if (checked) setOf(SkinState.Pressed) else emptySet(),
+                checked = checked, onCheckedChange = onCheckedChange, content = content,
+            )
+        }
+        return
+    }
+    androidx.compose.material3.IconToggleButton(checked, onCheckedChange, modifier, enabled, colors, interactionSource, shape, content)
+}
+
+/** Material's filled icon button. Same parameters as [androidx.compose.material3.FilledIconButton]. */
+@Composable
+fun FilledIconButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    shape: Shape = IconButtonDefaults.filledShape,
+    colors: IconButtonColors = IconButtonDefaults.filledIconButtonColors(),
+    interactionSource: MutableInteractionSource? = null,
+    content: @Composable () -> Unit,
+) {
+    if (currentStyle == ThemeStyle.Custom && skinHas(SkinSlot.IconButton)) {
+        val source = interactionSource ?: remember { MutableInteractionSource() }
+        val scheme = MaterialTheme.colorScheme
+        val custom = colors != IconButtonDefaults.filledIconButtonColors()
+        Styled {
+            SkinnedIconButton(
+                onClick, modifier, enabled, shape, source,
+                defaultFill = if (custom) colors.containerColor else scheme.primary, defaultText = scheme.onPrimary,
+                callerContent = if (custom) colors.contentColor else null, content = content,
+            )
+        }
+        return
+    }
+    androidx.compose.material3.FilledIconButton(onClick, modifier, enabled, shape, colors, interactionSource, content)
 }
 
 /** Material's outlined button. Same parameters as [androidx.compose.material3.OutlinedButton]. */
