@@ -151,6 +151,9 @@ class SkinRepository(
         }
     }
 
+    /** Test seam: moves an unpacked package folder (first) to its place (second). */
+    internal var install: (Path, Path) -> Unit = { from, to -> Files.move(from, to) }
+
     /** Test seam: runs inside [rescan] after the folder is recorded, before it is read. */
     internal var duringScan: () -> Unit = {}
 
@@ -346,6 +349,9 @@ class SkinRepository(
         if (folder != null) deleteTree(folder) else Files.deleteIfExists(pathOf(id))
     }
 
+    /** What [remove] would delete: the skin's folder, or its file. */
+    private fun pathToRemove(id: SkinId): Path = folderOf(id) ?: pathOf(id)
+
     /**
      * Imports a `.vwrskin`: unpacked into `.import-<uuid>` beside the skins, read, run through the same clash rules as
      * a `.json`, then moved to its folder. The temp folder never outlasts the call.
@@ -384,9 +390,16 @@ class SkinRepository(
             val renamed = file.copy(name = name)
             SkinResolver.resolve(renamed, false, lookupIn(current)).toError()?.let { return ImportResult.Invalid(it) }
             if (name != file.name) writeAtomic(skinJson, SkinJson.encode(renamed))
-            replaced?.let { remove(it.id) }
+            // The old skin is set aside, not deleted, until the new one is in place.
+            val aside = replaced?.let { dir.resolve(".replaced-${UUID.randomUUID()}").also { a -> Files.move(pathToRemove(it.id), a) } }
             val folder = uniqueFolder(slug(name))
-            Files.move(temp, folder)
+            try {
+                install(temp, folder)
+            } catch (e: Exception) {
+                if (aside != null) Files.move(aside, pathToRemove(replaced.id))
+                throw e
+            }
+            aside?.let(::deleteTree)
             rescan()
             return ImportResult.Imported(SkinId(folder.name + "/"))
         } finally {
@@ -468,7 +481,9 @@ class SkinRepository(
         val renamed = flat.mapImageFills { f ->
             f.copy(path = add(f.base, f.path), dark = f.dark?.let { add(f.base, it) }, base = null, stamp = 0L)
         }
-        SkinPackage.pack(if (folded) SkinJson.encode(renamed) else entry.text, images, target).getOrThrow()
+        // The text can only stay as written when no picture changed its name.
+        val renamedAny = renamed.imageFills().map { it.path to it.dark } != flat.imageFills().map { it.path to it.dark }
+        SkinPackage.pack(if (folded || renamedAny) SkinJson.encode(renamed) else entry.text, images, target).getOrThrow()
     }
 
     /** Copies skin [id] as "<name> copy" (numbered when taken) and returns the copy's id. */

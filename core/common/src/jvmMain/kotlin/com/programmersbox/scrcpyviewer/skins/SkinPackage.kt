@@ -20,6 +20,7 @@ import java.util.zip.ZipOutputStream
 object SkinPackage {
     const val EXTENSION = "vwrskin"
     const val MAX_IMAGES = 128
+    const val MAX_ENTRIES = 4 * MAX_IMAGES
     const val MAX_TOTAL = 32L * 1024 * 1024
 
     private const val SKIN_JSON = "skin.json"
@@ -48,10 +49,12 @@ object SkinPackage {
         val notes = mutableListOf<String>()
         val seen = mutableSetOf<String>()
         var images = 0
+        var entries = 0
         var total = 0L
         ZipInputStream(Files.newInputStream(zip)).use { stream ->
             while (true) {
                 val entry = stream.nextEntry ?: break
+                if (++entries > MAX_ENTRIES) throw PackageError("The package has more than $MAX_ENTRIES files.")
                 val name = entry.name.replace('\\', '/')
                 if (isOutside(name, root)) throw PackageError("The package has a file outside the skin: ${entry.name}")
                 if (entry.isDirectory || name.endsWith("/")) continue
@@ -63,6 +66,8 @@ object SkinPackage {
                     }
                     else -> {
                         notes += "Skipped $name"
+                        // Skipping still inflates the entry, so it is counted like any other.
+                        total += copyLimited(stream, OutputStream.nullOutputStream(), Long.MAX_VALUE, "", MAX_TOTAL - total)
                         continue
                     }
                 }

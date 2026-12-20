@@ -223,4 +223,45 @@ class SkinPackageTest {
         r.import(zip("c.vwrskin", listOf("../x" to byteArrayOf(1))))
         assertTrue(Files.list(dir).use { s -> s.toList().none { it.name.startsWith(".import-") } })
     }
+
+    @Test
+    fun skippedEntriesCountAgainstTheBudget() {
+        assertTrue("larger than 32 MB" in failure(listOf("readme.txt" to ByteArray(33 * 1024 * 1024))))
+        assertTrue("more than 512 files" in failure((0..512).map { "f$it.txt" to byteArrayOf(1) }))
+    }
+
+    @Test
+    fun failedMoveKeepsTheReplacedSkin() {
+        oak()
+        val r = repo().apply { rescan() }
+        r.install = { _, _ -> throw java.io.IOException("disk full") }
+        val result = r.import(oakPackage(), ClashChoice.Replace)
+        assertIs<ImportResult.Failed>(result)
+        assertEquals(listOf("oak/"), r.entries.value.filter { !it.id.isBuiltin }.map { it.id.value })
+        assertTrue(Files.isRegularFile(dir.resolve("oak/images/p.png")))
+        assertTrue(Files.list(dir).use { st -> st.toList().none { it.name.startsWith(".import-") || it.name.startsWith(".replaced-") } })
+    }
+
+    @Test
+    fun exportNamesExactlyTheFilesInsideEvenWhenNotFlattened() {
+        // Two pictures whose names differ only by case collide in the package (and on a case-insensitive disk).
+        val folder = dir.resolve("two")
+        Files.createDirectories(folder.resolve("images"))
+        Files.write(folder.resolve("images/a.png"), pngBytes(4, 4))
+        Files.write(folder.resolve("images/A.png"), pngBytes(8, 8))
+        if (Files.list(folder.resolve("images")).use { it.count() } < 2) return // case-insensitive disk: can't hold both
+        Files.writeString(folder.resolve("skin.json"),
+            """{"format":2,"name":"Two","components":{"panel":{"fill":{"image":"images/a.png"}},"button":{"fill":{"image":"images/A.png"}}}}""")
+        val r = repo().apply { rescan() }
+        val pkg = work.resolve("two.vwrskin")
+        assertTrue(r.export(SkinId("two/"), pkg).isSuccess)
+        val out = into()
+        SkinPackage.unpack(pkg, out).getOrThrow()
+        val paths = (SkinParser.parse(Files.readString(out.resolve("skin.json"))) as SkinParse.Ok).file.imageFills().map { it.path }
+        assertEquals(2, paths.toSet().size)
+        assertTrue(paths.all { Files.isRegularFile(out.resolve(it)) }, paths.toString())
+        assertTrue(r.delete(SkinId("two/")).isSuccess)
+        assertEquals(ImportResult.Imported(SkinId("two/")), r.import(pkg))
+        assertEquals(null, r.entries.value.single { it.id == SkinId("two/") }.error)
+    }
 }
