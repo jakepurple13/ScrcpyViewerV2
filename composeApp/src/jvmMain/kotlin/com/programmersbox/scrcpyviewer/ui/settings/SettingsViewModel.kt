@@ -63,7 +63,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.transform
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.SharingStarted
@@ -260,6 +262,14 @@ class AppSettingsAdb(
     override fun restartTracker() = tracker.restart()
 }
 
+/** `Imported Oak; skipped: a, b, c and 2 more`: the files a package import left out, three named at most. */
+internal fun skippedMessage(name: String, notes: List<String>): String {
+    val names = notes.map { it.removePrefix("Skipped ") }
+    val shown = names.take(3).joinToString(", ")
+    val more = names.size - 3
+    return "Imported $name; skipped: $shown" + if (more > 0) " and $more more" else ""
+}
+
 @KoinViewModel
 class SettingsViewModel(
     private val appSettings: AppSettings,
@@ -296,6 +306,10 @@ class SettingsViewModel(
     private val aiResult = MutableStateFlow<List<Pair<String, String?>>?>(null)
     private val installId = MutableStateFlow("")
     private val skinDialog = MutableStateFlow<SkinDialog?>(null)
+    private val messageFlow = MutableSharedFlow<String>(extraBufferCapacity = 8)
+
+    /** One-line notices for the app's snackbar, such as what a skin import left out. */
+    val messages: SharedFlow<String> = messageFlow
     private val skinRows: Flow<List<SkinRow>> =
         skins.entries.combine(appSettings.settings.map { it.customSkin }.distinctUntilChanged()) { list, picked ->
             skinRows(list, picked, skins::resolve)
@@ -585,7 +599,14 @@ class SettingsViewModel(
     private fun importWith(source: Path, onClash: ClashChoice?) {
         viewModelScope.launch {
             when (val result = withContext(Dispatchers.IO) { skins.import(source, onClash) }) {
-                is ImportResult.Imported -> { skinDialog.value = null; pickSkin(result.id) }
+                is ImportResult.Imported -> {
+                    skinDialog.value = null
+                    pickSkin(result.id)
+                    if (result.notes.isNotEmpty()) {
+                        val name = skins.entries.value.firstOrNull { it.id == result.id }?.name ?: source.fileName.toString()
+                        messageFlow.tryEmit(skippedMessage(name, result.notes))
+                    }
+                }
                 is ImportResult.Clash -> skinDialog.value = SkinDialog.Clash(source, result.existing)
                 is ImportResult.Invalid -> skinDialog.value =
                     SkinDialog.Refused(source.fileName.toString(), result.error, null)
