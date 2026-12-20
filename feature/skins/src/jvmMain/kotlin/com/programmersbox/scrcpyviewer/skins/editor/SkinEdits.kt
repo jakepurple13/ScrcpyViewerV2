@@ -70,7 +70,9 @@ fun SkinFile.withCorner(corner: Float?): SkinFile = copy(corner = corner)
  */
 fun paletteFromHue(hue: Float, dark: Boolean): Map<String, SkinColor> {
     val scheme = generateScheme(PaletteSeed(hue, chroma = 0.12f, tertiaryHue = hue + 60f), dark)
-    return MaterialBase.light.mapValues { (role, base) ->
+    val fallback = if (dark) MaterialBase.dark else MaterialBase.light
+    return MaterialBase.light.mapValues { (role, _) ->
+        val base = fallback.getValue(role)
         val color = scheme.role(role)
         SkinColor.Hex(color?.toArgb()?.toLong()?.and(0xFFFFFFFFL) ?: base)
     }

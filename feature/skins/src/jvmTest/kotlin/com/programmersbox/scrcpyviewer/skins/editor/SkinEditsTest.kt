@@ -116,4 +116,13 @@ class SkinEditsTest {
         assertEquals(green, r?.fill)
         assertEquals(3f, r?.corner)
     }
+
+    @Test
+    fun paletteFromHueDarkKeepsDarkTones() {
+        val dark = paletteFromHue(200f, true)
+        for (role in listOf("bevelHi", "bevelLight", "bevelShadow", "bevelDark", "softLight", "softDark", "ok")) {
+            assertEquals(SkinColor.Hex(MaterialBase.dark.getValue(role)), dark[role], role)
+        }
+        assertEquals(SkinColor.Hex(MaterialBase.light.getValue("bevelHi")), paletteFromHue(200f, false)["bevelHi"])
+    }
 }

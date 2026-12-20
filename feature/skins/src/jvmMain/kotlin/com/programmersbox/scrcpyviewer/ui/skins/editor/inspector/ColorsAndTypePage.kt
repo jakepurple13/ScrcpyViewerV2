@@ -103,7 +103,7 @@ private fun ColorsSection(state: SkinEditorState, file: SkinFile, enabled: Boole
     for (name in roles + extras) {
         val extra = name !in MaterialBase.light
         val value = own[name]
-        val inherited = resolved[name] ?: MaterialBase.light[name]
+        val inherited = resolved[name] ?: (if (dark) MaterialBase.dark else MaterialBase.light)[name]
         InspectorRow(name, set = value != null, onReset = { put(name, null) }, enabled = enabled) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 Box(Modifier.weight(1f, fill = false)) {

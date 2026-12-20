@@ -164,6 +164,42 @@ class ColorsAndTypePageTest {
         assertTrue(MaterialBase.light.keys.all { it in file.colors })
     }
 
+    private val darkSkin = """{"format":1,"name":"S","dark":{"colors":{"surface":"#101010"}}}"""
+
+    @Test
+    fun darkInheritedComesFromDarkSpec() = scene(
+        stateOf("""{"format":1,"name":"S","colors":{"primary":"#123456"},"dark":{"colors":{"primary":"#ABCDEF","surface":"#101010"}}}""", dark = true),
+    ) {
+        assertTrue(has("#ABCDEF"), "dark primary")
+        assertFalse(has("#123456"), "light primary")
+    }
+
+    @Test
+    fun applyInDarkWritesDarkColors() = scene(stateOf(darkSkin, dark = true)) {
+        click(assertNotNull(button("Apply")))
+        val file = edits.single().first
+        assertTrue(file.colors.isEmpty())
+        assertTrue(MaterialBase.light.keys.all { it in file.darkColors.orEmpty() })
+        assertEquals(SkinColor.Hex(MaterialBase.dark.getValue("bevelDark")), file.darkColors?.get("bevelDark"))
+    }
+
+    @Test
+    fun bevelAndSoftRowsHaveNoRemove() {
+        scene(stateOf(empty)) { assertNull(button("✕")) }
+        scene(stateOf("""{"format":1,"name":"S","colors":{"lcd":"#112233"}}""")) {
+            assertEquals(1, nodes().count { SemanticsActions.OnClick in it.config && it.holds("✕") })
+        }
+    }
+
+    @Test
+    fun addColorCompletesAdd() = scene(stateOf(empty)) {
+        type(nodes().first { SemanticsProperties.EditableText in it.config }, "lcd2")
+        // After the role rows, the next opacity slider is the new color's.
+        sliders()[MaterialBase.light.size].config[SemanticsActions.SetProgress].action!!(50f)
+        val added = assertNotNull(edits.last().first.colors["lcd2"])
+        assertTrue(added is SkinColor.Hex)
+    }
+
     @Test
     fun scaleClampsToRange() {
         assertEquals(1.15f, clampScale(2f))
