@@ -769,6 +769,48 @@ class NarrowWidthsTest {
         }
     }
 
+    // The skin editor with Inspect on: the inspector's first row is inside the window, for Colors & type and for a slot.
+    @Test
+    fun `Skin editor - inspector at every window width`() {
+        val dir = java.nio.file.Files.createTempDirectory("narrow-skin-inspector")
+        java.nio.file.Files.writeString(dir.resolve("mine.json"), """{"format":1,"name":"Mine"}""")
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Unconfined)
+        try {
+            val skins = com.programmersbox.scrcpyviewer.skins.SkinRepository(dir, scope, installedFonts = { emptySet() })
+            skins.rescan()
+            val firstRows = listOf(
+                com.programmersbox.scrcpyviewer.skins.editor.SkinPart.ColorsAndType to "Colors",
+                com.programmersbox.scrcpyviewer.skins.editor.SkinPart.Slot(com.programmersbox.scrcpyviewer.skins.SkinSlot.Button) to "Fill",
+            )
+            for (window in windows) for ((part, first) in firstRows) {
+                val vm = com.programmersbox.scrcpyviewer.skins.editor.SkinEditorViewModel(skins, scope)
+                    .also { it.open(com.programmersbox.scrcpyviewer.skins.SkinId("mine.json")) }
+                vm.pick(part)
+                onEdt {
+                    val info = object : WindowInfo {
+                        override val isWindowFocused = true
+                        override val containerSize get() = IntSize(window, 700)
+                    }
+                    val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                        ScrcpyViewerTheme(ThemeMode.Light) {
+                            CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                                com.programmersbox.scrcpyviewer.ui.skins.editor.SkinEditorContent(vm, onCloseConfirmed = {})
+                            }
+                        }
+                    })
+                    try {
+                        d.frames(150)
+                        check(d, first, window, "Skin editor inspector ($first) at $window")
+                    } finally {
+                        d.scene.close()
+                    }
+                }
+            }
+        } finally {
+            scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+        }
+    }
+
     // Reports: a single list screen beside the rail; Open file… at every width, with a running job, open and recent rows.
 
     @Test

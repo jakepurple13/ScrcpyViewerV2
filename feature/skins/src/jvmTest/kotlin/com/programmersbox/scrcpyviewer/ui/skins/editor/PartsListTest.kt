@@ -11,7 +11,10 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
+import com.programmersbox.scrcpyviewer.skins.ContrastCheck
+import com.programmersbox.scrcpyviewer.skins.ContrastWarning
 import com.programmersbox.scrcpyviewer.skins.SkinParse
+import com.programmersbox.scrcpyviewer.skins.contrastWarnings
 import com.programmersbox.scrcpyviewer.skins.SkinParser
 import com.programmersbox.scrcpyviewer.skins.SkinResolve
 import com.programmersbox.scrcpyviewer.skins.SkinResolver
@@ -85,5 +88,55 @@ class PartsListTest {
         assertEquals(Color(0xFF00FF00), swatches[SkinSlot.Panel])
         assertEquals(Color(0xFF123456), swatches[SkinSlot.Badge])
         assertNull(swatches[SkinSlot.Card])
+    }
+
+    private val failing = """{"format":1,"name":"S","components":{"button":{"fill":"#336699","text":"#336699"}}}"""
+
+    private fun nodesOf(scene: ImageComposeScene): List<SemanticsNode> {
+        val all = mutableListOf<SemanticsNode>()
+        fun walk(n: SemanticsNode) { all += n; if (!n.config.isClearingSemantics) n.children.forEach(::walk) }
+        scene.semanticsOwners.forEach { walk(it.unmergedRootSemanticsNode) }
+        return all.filter { it.layoutInfo.isPlaced }
+    }
+
+    private fun dots(json: String): List<Pair<SemanticsNode, String>> {
+        val warnings = contrastWarnings(spec(json))
+        var out = emptyList<Pair<SemanticsNode, String>>()
+        onEdt {
+            val scene = ImageComposeScene(360, 1600, Density(1f)) {
+                CompositionLocalProvider(LocalReduceMotion provides true) {
+                    ScrcpyViewerTheme(AppTheme(mode = ThemeMode.Light)) {
+                        PartsList(SkinPart.ColorsAndType, emptyMap(), {}, warnings = warnings)
+                    }
+                }
+            }
+            try {
+                SceneDriver(scene).frames(10)
+                out = nodesOf(scene).mapNotNull { n ->
+                    n.config.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull()?.let { n to it }
+                }
+            } finally {
+                scene.close()
+            }
+        }
+        return out
+    }
+
+    @Test
+    fun contrastDotOnFailingSlot() {
+        val warnings = contrastWarnings(spec(failing))
+        assertEquals(listOf(ContrastCheck.ButtonText), warnings.map { it.check })
+        val found = dots(failing)
+        // The button row's dot, and Colors & type's.
+        assertEquals(2, found.size, "dots: ${found.map { it.second }}")
+        found.forEach { assertEquals(contrastTooltip(warnings.single()), it.second) }
+        assertEquals(0, dots("""{"format":1,"name":"S"}""").size)
+    }
+
+    @Test
+    fun contrastDotTooltipCopy() {
+        val w = ContrastWarning(ContrastCheck.ButtonText, 1.0)
+        assertEquals("Filled button text: 1.0:1, needs 3.0:1", contrastTooltip(w))
+        assertEquals("Body text on panes: 2.9:1, needs 4.5:1", contrastTooltip(ContrastWarning(ContrastCheck.PaneText, 2.99)))
     }
 }

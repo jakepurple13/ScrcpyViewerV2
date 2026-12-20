@@ -276,6 +276,7 @@ class SkinEditorWindowTest {
             val vm = vm().also {
                 it.edit("""{"format":1,"name":"Mine","corner":4}""")
                 it.showCode()
+                it.setInspectOrCode(com.programmersbox.scrcpyviewer.skins.editor.InspectOrCode.Code)
             }
             scene(vm, w = w) {
                 driver.frames(10)
@@ -293,9 +294,11 @@ class SkinEditorWindowTest {
                 )
                 val previewTop = above.positionInRoot.y + above.size.height
                 val previewLeft = if (wide) 240f else 0f
+                // The inspector (320 dp) sits right of the preview.
+                val previewRight = if (wide) w - 320f else w.toFloat()
                 fun inPreview(n: SemanticsNode): Boolean {
                     val p = n.positionInRoot
-                    return p.x >= previewLeft && p.y >= previewTop && p.y < codeTop
+                    return p.x >= previewLeft && p.x < previewRight && p.y >= previewTop && p.y < codeTop
                 }
                 var reached = false
                 repeat(80) {

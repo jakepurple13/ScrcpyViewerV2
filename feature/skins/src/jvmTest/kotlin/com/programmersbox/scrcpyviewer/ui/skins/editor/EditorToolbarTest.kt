@@ -23,6 +23,7 @@ import com.programmersbox.scrcpyviewer.skins.SkinParser
 import com.programmersbox.scrcpyviewer.skins.SkinRepository
 import com.programmersbox.scrcpyviewer.skins.SkinResolve
 import com.programmersbox.scrcpyviewer.skins.SkinResolver
+import com.programmersbox.scrcpyviewer.skins.editor.InspectOrCode
 import com.programmersbox.scrcpyviewer.skins.editor.PreviewMode
 import com.programmersbox.scrcpyviewer.skins.editor.SkinEditorViewModel
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
@@ -355,6 +356,40 @@ class EditorToolbarTest {
         scene(r, 1000) {
             assertNotNull(button("Devices screen"))
             assertNotNull(button("All parts"))
+        }
+    }
+
+    @Test
+    fun inspectCodeSwitchReplacesCodeUnder840() {
+        val r = rig()
+        scene(r, 760) {
+            val inspect = assertNotNull(toolbarButton("Inspect"), "no Inspect segment at 760")
+            val code = assertNotNull(toolbarButton("Code"), "no Code segment at 760")
+            assertUnclipped(inspect, "Inspect")
+            assertUnclipped(code, "Code")
+            assertEquals(InspectOrCode.Inspect, r.vm.state.value.inspectOrCode)
+            click(code)
+            assertEquals(InspectOrCode.Code, r.vm.state.value.inspectOrCode)
+            assertFalse(r.vm.state.value.showCode, "the switch is not the Code button")
+            click(assertNotNull(toolbarButton("Inspect")))
+            assertEquals(InspectOrCode.Inspect, r.vm.state.value.inspectOrCode)
+        }
+        scene(r, 1000) {
+            assertNotNull(button("Code"))
+            assertEquals(null, button("Inspect"), "no Inspect switch at 1000")
+        }
+    }
+
+    @Test
+    fun switchFoldsUnder700() {
+        val r = rig()
+        scene(r, 520) {
+            assertEquals(null, button("Inspect"), "the switch stays out of the bar")
+            click(assertNotNull(describedButton("More"), "no overflow button"))
+            assertTrue(has("Inspect") && has("Code"))
+            assertTrue(has("✓"), "the current one is checked")
+            click("Code")
+            assertEquals(InspectOrCode.Code, r.vm.state.value.inspectOrCode)
         }
     }
 }

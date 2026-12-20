@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.skins.editor
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -21,6 +22,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.skins.SkinEntry
+import com.programmersbox.scrcpyviewer.skins.editor.InspectOrCode
 import com.programmersbox.scrcpyviewer.skins.editor.PreviewMode
 import com.programmersbox.scrcpyviewer.skins.editor.SkinEditorState
 import com.programmersbox.scrcpyviewer.ui.common.BarItem
@@ -39,6 +41,8 @@ import com.programmersbox.scrcpyviewer.ui.theme.TextButton
 /** Under this width the preview switch, Light / Dark and Code always sit in the overflow menu. */
 private val FoldModeAndCodeBelow = 700.dp
 
+private val InspectOptions = InspectOrCode.entries.map { SegmentOption(it, it.name) }
+
 private val PreviewOptions = PreviewMode.entries.map { SegmentOption(it, previewLabel(it)) }
 
 private fun previewLabel(mode: PreviewMode) = if (mode == PreviewMode.AllParts) "All parts" else "Devices screen"
@@ -51,6 +55,7 @@ data class EditorActions(
     val onToggleMode: () -> Unit,
     val setPreviewMode: (PreviewMode) -> Unit,
     val onToggleCode: () -> Unit,
+    val setInspectOrCode: (InspectOrCode) -> Unit = {},
     val onSave: () -> Unit,
     val onDuplicateToEdit: () -> Unit,
     val onDuplicate: () -> Unit,
@@ -78,6 +83,8 @@ fun EditorToolbar(
     var pickerOpen by remember { mutableStateOf(false) }
     BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
         val narrow = maxWidth < FoldModeAndCodeBelow
+        // The toolbar is 24 dp narrower than the window the layout's shape follows.
+        val stacked = maxWidth + 24.dp < MediumMinWidth
         val modeLabel = if (state.previewDark) "Dark" else "Light"
         val otherPreview = if (state.previewMode == PreviewMode.AllParts) PreviewMode.DevicesScreen else PreviewMode.AllParts
         val otherPreviewLabel = previewLabel(otherPreview)
@@ -122,11 +129,26 @@ fun EditorToolbar(
                                 TextButton(onClick = actions.onToggleMode) { Text(modeLabel) }
                             },
                         )
-                        add(
-                            BarItem("code", 40, "Code", actions.onToggleCode) {
-                                TextButton(onClick = actions.onToggleCode) { Text("Code") }
-                            },
-                        )
+                        if (stacked) {
+                            val other = if (state.inspectOrCode == InspectOrCode.Inspect) InspectOrCode.Code else InspectOrCode.Inspect
+                            add(
+                                BarItem("inspect", 40, other.name, { actions.setInspectOrCode(other) }) {
+                                    AdaptiveSegmentedButtons(
+                                        options = InspectOptions,
+                                        selected = state.inspectOrCode,
+                                        onSelect = actions.setInspectOrCode,
+                                        size = ControlSize.Full,
+                                        wholeLabels = true,
+                                    )
+                                },
+                            )
+                        } else {
+                            add(
+                                BarItem("code", 40, "Code", actions.onToggleCode) {
+                                    TextButton(onClick = actions.onToggleCode) { Text("Code") }
+                                },
+                            )
+                        }
                     }
                     if (state.readOnly) {
                         add(
@@ -152,7 +174,13 @@ fun EditorToolbar(
                             PreviewOptions.forEach { option ->
                                 MenuRow(option.label, option.value != state.previewMode, null, close) { actions.setPreviewMode(option.value) }
                             }
-                            MenuRow("Code", true, null, close, actions.onToggleCode)
+                            if (stacked) {
+                                InspectOrCode.entries.forEach { option ->
+                                    MenuCheckRow(option.name, option == state.inspectOrCode, close) { actions.setInspectOrCode(option) }
+                                }
+                            } else {
+                                MenuRow("Code", true, null, close, actions.onToggleCode)
+                            }
                             HorizontalDivider()
                         }
                         val saveFirst = if (state.dirty) "Save first" else null
@@ -188,6 +216,23 @@ private fun MenuRow(label: String, enabled: Boolean, note: String?, close: () ->
             }
         },
         enabled = enabled,
+        onClick = {
+            close()
+            onClick()
+        },
+    )
+}
+
+/** A menu item with a check in front of the label when [checked]. */
+@Composable
+private fun MenuCheckRow(label: String, checked: Boolean, close: () -> Unit, onClick: () -> Unit) {
+    DropdownMenuItem(
+        text = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (checked) "✓" else " ")
+                Text(label)
+            }
+        },
         onClick = {
             close()
             onClick()

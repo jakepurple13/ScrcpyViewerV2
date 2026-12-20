@@ -23,12 +23,16 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.Os
 import com.programmersbox.scrcpyviewer.skins.SkinId
 import com.programmersbox.scrcpyviewer.skins.SkinRepository
+import com.programmersbox.scrcpyviewer.skins.SkinSlot
+import com.programmersbox.scrcpyviewer.skins.editor.SkinPart
+import com.programmersbox.scrcpyviewer.skins.editor.InspectOrCode
 import com.programmersbox.scrcpyviewer.skins.editor.SkinEditorViewModel
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
@@ -115,6 +119,27 @@ class EditorLayoutTest {
         }
     }
 
+    /** R10: both inspector pages, placed in the layout, at every width: the first row inside, no squeezed text. */
+    @Test
+    fun inspectorPagesFitAtEveryWidth() {
+        val picks = listOf(SkinPart.ColorsAndType to "Colors", SkinPart.Slot(SkinSlot.Button) to "Fill")
+        for (w in listOf(360, 520, 700, 1000)) for ((part, first) in picks) {
+            val vm = vm().also { it.pick(part) }
+            content(w, vm) { d ->
+                val row = assertNotNull(d.nodes().firstOrNull { first in it.texts() }, "no \"$first\" at $w")
+                val b = row.boundsInRoot
+                assertTrue(b.left >= 0f && b.right <= w, "\"$first\" inside $w: $b")
+                val squeezed = d.nodes().filter { n ->
+                    if (n.size.width !in 1..39 || n.size.height <= 0 || n.texts().none { it.length > 3 }) return@filter false
+                    val layouts = mutableListOf<TextLayoutResult>()
+                    n.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(layouts)
+                    layouts.isEmpty() || layouts.any { l -> l.lineCount > 1 || (0 until l.lineCount).any(l::isLineEllipsized) }
+                }
+                assertTrue(squeezed.isEmpty(), "squeezed texts at $w: ${squeezed.map { it.texts() to it.size.width }}")
+            }
+        }
+    }
+
     // The layout alone: three marked boxes.
 
     private fun layout(width: () -> Int, showCode: () -> Boolean, reduce: Boolean, block: (SceneDriver, () -> Int) -> Unit) = onEdt {
@@ -128,6 +153,8 @@ class EditorLayoutTest {
                         partPicker = { Box(Modifier.height(40.dp).width(100.dp).semantics { contentDescription = "picker" }) },
                         preview = { Box(Modifier.fillMaxSize().semantics { contentDescription = "preview" }) },
                         code = { Box(Modifier.fillMaxSize().semantics { contentDescription = "code" }) },
+                        inspector = { Box(Modifier.fillMaxSize().semantics { contentDescription = "inspector" }) },
+                        inspectOrCode = inspectOrCode,
                     )
                 }
             }
@@ -147,6 +174,7 @@ class EditorLayoutTest {
 
     private var showCode by mutableStateOf(false)
     private var width by mutableStateOf(1200)
+    private var inspectOrCode by mutableStateOf(InspectOrCode.Inspect)
 
     @Test
     fun codeShowHideGlides() {
@@ -205,14 +233,15 @@ class EditorLayoutTest {
         width = 1150
         layout({ width }, { showCode }, reduce = false) { d, _ ->
             d.frames(80)
-            assertEquals(1150 - 240, d.box("preview")?.size?.width)
+            assertEquals(1150 - 240 - 320, d.box("preview")?.size?.width)
             for (w in listOf(1200, 1300, 1120)) {
                 width = w
                 d.frame()
-                assertEquals(w - 240, d.box("preview")?.size?.width, "preview width one frame after a drag to $w")
-                assertEquals(w - 240, d.box("code")?.size?.width, "code width one frame after a drag to $w")
+                assertEquals(w - 240 - 320, d.box("preview")?.size?.width, "preview width one frame after a drag to $w")
+                assertEquals(w - 240 - 320, d.box("code")?.size?.width, "code width one frame after a drag to $w")
             }
             // And inside the stacked shape.
+            inspectOrCode = InspectOrCode.Code
             width = 700
             d.frames(300)
             // Settled after the flip: picker, preview and code stack with no gaps.
@@ -228,6 +257,96 @@ class EditorLayoutTest {
                 d.frame()
                 assertEquals(w, d.box("preview")?.size?.width, "stacked preview width one frame after a drag to $w")
             }
+        }
+    }
+
+    @Test
+    fun wideHasThreeColumns() {
+        width = 1200
+        showCode = true
+        inspectOrCode = InspectOrCode.Inspect
+        layout({ width }, { showCode }, reduce = true) { d, _ ->
+            d.frames(10)
+            val list = assertNotNull(d.box("list")).boundsInRoot
+            val preview = assertNotNull(d.box("preview")).boundsInRoot
+            val inspector = assertNotNull(d.box("inspector")).boundsInRoot
+            val code = assertNotNull(d.box("code")).boundsInRoot
+            assertEquals(240f, list.width)
+            assertEquals(320f, inspector.width)
+            assertEquals(list.right, preview.left)
+            assertEquals(preview.right, inspector.left)
+            assertEquals(1200f, inspector.right)
+            assertEquals(0f, inspector.top)
+            assertEquals(800f, inspector.bottom)
+            assertEquals(preview.left, code.left, "code sits under the preview")
+            assertEquals(preview.bottom, code.top)
+            assertEquals(null, d.box("picker"), "no Part dropdown while the list shows")
+        }
+    }
+
+    @Test
+    fun mediumPutsPartInInspector() {
+        width = 900
+        showCode = false
+        inspectOrCode = InspectOrCode.Inspect
+        layout({ width }, { showCode }, reduce = true) { d, _ ->
+            d.frames(10)
+            val picker = assertNotNull(d.box("picker")).boundsInRoot
+            val preview = assertNotNull(d.box("preview")).boundsInRoot
+            val inspector = assertNotNull(d.box("inspector")).boundsInRoot
+            assertEquals(null, d.box("list"), "no parts list at 900")
+            assertEquals(0f, preview.left)
+            assertEquals(900f - 320f, preview.right)
+            assertEquals(inspector.left, picker.left, "the dropdown is in the inspector's column")
+            assertEquals(0f, picker.top)
+            assertEquals(picker.bottom, inspector.top)
+            assertEquals(800f, inspector.bottom)
+        }
+    }
+
+    @Test
+    fun narrowSwitchesInspectAndCode() {
+        width = 700
+        showCode = false
+        inspectOrCode = InspectOrCode.Inspect
+        layout({ width }, { showCode }, reduce = false) { d, _ ->
+            d.frames(60)
+            val preview = assertNotNull(d.box("preview")).boundsInRoot
+            val inspector = assertNotNull(d.box("inspector")).boundsInRoot
+            assertEquals(null, d.box("code"), "no code under the preview while inspecting")
+            assertEquals(preview.bottom, inspector.top)
+            assertEquals(800f, inspector.bottom)
+            assertEquals(700f, inspector.width)
+            inspectOrCode = InspectOrCode.Code
+            d.frames(60)
+            assertEquals(null, d.box("inspector"))
+            val code = assertNotNull(d.box("code")).boundsInRoot
+            assertEquals(inspector, code, "the code takes the inspector's place")
+            inspectOrCode = InspectOrCode.Inspect
+            d.frames(60)
+            assertEquals(null, d.box("code"))
+            assertEquals(inspector, assertNotNull(d.box("inspector")).boundsInRoot)
+        }
+    }
+
+    @Test
+    fun shapeFlipGlides() {
+        width = 1200
+        showCode = false
+        inspectOrCode = InspectOrCode.Inspect
+        layout({ width }, { showCode }, reduce = false) { d, _ ->
+            d.frames(60)
+            val before = assertNotNull(d.box("inspector")).boundsInRoot.left
+            width = 700
+            val seen = mutableListOf<Float>()
+            repeat(120) {
+                d.frame()
+                d.box("inspector")?.let { seen += it.boundsInRoot.left }
+            }
+            val after = seen.last()
+            assertEquals(0f, after, "settled under the preview")
+            assertTrue(seen.any { it > after && it < before }, "no in-between position: $seen")
+            assertTrue(seen.takeLast(5).all { it == after }, "not settled: $seen")
         }
     }
 

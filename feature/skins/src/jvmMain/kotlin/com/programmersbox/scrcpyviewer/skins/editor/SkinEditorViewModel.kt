@@ -31,6 +31,9 @@ import java.nio.file.Path
 /** What the preview shows: every part at once, or the Devices screen. */
 enum class PreviewMode { AllParts, DevicesScreen }
 
+/** Under 840 dp: what shows under the preview. */
+enum class InspectOrCode { Inspect, Code }
+
 /** Why the draft can't be used. [line] is null for an error that isn't in one place (a missing parent). */
 data class DraftError(val message: String, val line: Int?)
 
@@ -70,6 +73,7 @@ data class SkinEditorState(
     /** The preview forces the picked slot and state. */
     val forcePreview: Boolean = true,
     val previewMode: PreviewMode = PreviewMode.AllParts,
+    val inspectOrCode: InspectOrCode = InspectOrCode.Inspect,
 ) {
     val dirty: Boolean get() = text != savedText
 
@@ -191,6 +195,11 @@ class SkinEditorViewModel(
     fun toggleForcePreview() = _state.update { it.copy(forcePreview = !it.forcePreview) }
 
     fun setPreviewMode(mode: PreviewMode) = _state.update { it.copy(previewMode = mode) }
+
+    fun setInspectOrCode(value: InspectOrCode) = _state.update { it.copy(inspectOrCode = value) }
+
+    /** The skins the inspector reads inherited values from (`extends`). */
+    fun lookup(): (String) -> SkinFile? = skins.lookup()
 
     fun undo() = move(undoStack, redoStack)
 
