@@ -207,10 +207,21 @@ class SettingsSkinsTest {
         waitFor { vm.state.value.skins.any { it.entry.id == id } }
         val seen = java.util.concurrent.CopyOnWriteArrayList<SettingsUiState>()
         val job = scope.launch { vm.state.collect { seen += it } }
+        // What customSkin was at the moment the rescan dropped the file: the pick must already have moved.
+        val pickWhenGone = java.util.concurrent.atomic.AtomicReference<String?>()
+        val watch = scope.launch {
+            repo.entries.collect { list ->
+                if (list.none { it.id == id }) pickWhenGone.compareAndSet(null, settings.settings.value.customSkin)
+            }
+        }
         vm.askDeleteSkin(id)
         vm.confirmDeleteSkin()
+        // The pick moves before the IO delete starts, so it is already set when this returns.
+        assertEquals(BuiltinSkins.first.value, settings.settings.value.customSkin)
         waitFor { settings.settings.value.customSkin == BuiltinSkins.first.value && vm.state.value.skins.none { it.entry.id == id } }
         job.cancel()
+        watch.cancel()
+        assertEquals(BuiltinSkins.first.value, pickWhenGone.get())
         assertTrue(seen.none { st -> st.skins.any { it.entry.error == com.programmersbox.scrcpyviewer.skins.SkinError.Missing } })
         assertEquals(BuiltinSkins.first.value, settings.settings.value.customSkin)
     }
@@ -219,12 +230,20 @@ class SettingsSkinsTest {
     fun failedDeleteKeepsPick() {
         val vm = vm()
         val id = repo.create("Stuck", "Material").getOrThrow()
+        vm.setStyle(com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle.Custom)
         vm.pickSkin(id)
         waitFor { vm.state.value.skins.any { it.entry.id == id } }
         vm.askDeleteSkin(id)
         // A read-only folder: the delete fails.
-        assertTrue(skinsDir.toFile().setWritable(false))
+        skinsDir.toFile().setWritable(false)
         try {
+            // Windows, or running as root, still lets files go: then there is no failure to test, so skip.
+            val probe = skinsDir.resolve(".probe")
+            val writable = runCatching { Files.createFile(probe) }.isSuccess
+            if (writable) {
+                Files.deleteIfExists(probe)
+                return
+            }
             vm.confirmDeleteSkin()
             waitFor { vm.state.value.skinDialog is SkinDialog.Failed }
             assertEquals(id.value, settings.settings.value.customSkin)
