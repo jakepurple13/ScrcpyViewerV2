@@ -160,7 +160,9 @@ class AiSkillTest {
     fun skinsDocHasImageSkinsSection() {
         assertTrue(Regex("(?m)^## .*Image skins").containsMatchIn(skins))
         listOf(
-            "zip -r", "tar -a -c -f", ".vwrskin.tmp", "\"format\": 2", "\"slice\"", "\"pixelated\"", "\"repeat\"",
+            "zip -r", "tar --format zip -c -f", "tar -a -c -f", "python3 -m zipfile -c", "rm -f", "PowerShell",
+            "Rename-Item", "replaces the whole skin", "`<slug>/` in the skins folder", "outside the inbox and the skins folder",
+            "wood@2x.png", "64 M pixels", "sections 2 and 7", ".vwrskin.tmp", "\"format\": 2", "\"slice\"", "\"pixelated\"", "\"repeat\"",
             "4096", "8 MB",
         ).forEach { assertTrue(it in skins, it) }
     }
