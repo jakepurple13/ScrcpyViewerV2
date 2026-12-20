@@ -48,6 +48,8 @@ object WinampConverter {
             Result.failure(IOException("Could not write the skin: ${e.message}", e))
         } catch (e: ConvertError) {
             Result.failure(e)
+        } catch (e: RuntimeException) {
+            Result.failure(ConvertError("Could not convert the skin: ${e.message}"))
         }
     }
 
@@ -78,7 +80,11 @@ object WinampConverter {
 
         fun usable(file: String, layout: WinampLayout.Frame): Pixels? {
             val p = decoded[file] ?: return null
-            if (layout.all.any { it.right > p.width || it.bottom > p.height }) {
+            val l = layout
+            val shapeOk = l.bottomFill.h >= l.bottomLeft.h && l.bottomRight.h >= l.bottomLeft.h &&
+                l.bottomLeft.w >= l.sideLeft.w && l.bottomRight.w >= l.sideRight.w &&
+                l.bottomFill.w >= WinampLayout.FILL && l.sideRight.h >= l.sideLeft.h
+            if (!shapeOk || layout.all.any { it.right > p.width || it.bottom > p.height }) {
                 row(WinampRow.Kind.Skipped, file, SMALL)
                 return null
             }
@@ -193,7 +199,7 @@ object WinampConverter {
         Files.write(out.resolve("skin.json"), SkinJson.encode(file).toByteArray(Charsets.UTF_8))
         step(0.95f)
 
-        val preview = decoded["main.bmp"]?.let { Png.encode(it) } ?: frames?.title?.let { Png.encode(it) }
+        val preview = decoded["main.bmp"]?.let { Png.encode(it.crop(0, 0, minOf(it.width, 275), minOf(it.height, 116))) } ?: frames?.title?.let { Png.encode(it) }
         return WinampConversion(file, rows, preview)
     }
 

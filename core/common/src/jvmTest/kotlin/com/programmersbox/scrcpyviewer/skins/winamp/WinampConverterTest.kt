@@ -60,6 +60,76 @@ class WinampConverterTest {
         assertEquals("From gen.bmp, sliced at Winamp's own edges", r.row("Title bar and window frames")!!.detail)
     }
 
+    private fun rgb(img: java.awt.image.BufferedImage, x: Int, y: Int) = img.getRGB(x, y) and 0xFFFFFF
+
+    @Test
+    fun framePixelsFromGen() {
+        val out = dir()
+        val gen = TestWinampSkin.gen(
+            mapOf("TOP_FILL" to 0x00AA00, "TOP_RIGHT" to 0x0000AA, "BOTTOM_LEFT" to 0xAA0000, "BOTTOM_RIGHT" to 0xAAAA00),
+        )
+        WinampConverter.convert(
+            files(full() + ("gen.bmp" to gen) + ("pledit.txt" to TestWinampSkin.pleditTxt(normalBg = "123456").toByteArray())),
+            "S", emptySet(), out,
+        ).getOrThrow()
+        val title = png(out.resolve("images/title.png"))
+        assertEquals(0x00AA00, rgb(title, 75, 20))
+        assertEquals(0x0000AA, rgb(title, 149, 39))
+        val f = png(out.resolve("images/frame.png"))
+        assertEquals(88, f.width)
+        assertEquals(114, f.height)
+        assertEquals(0xAA0000, rgb(f, 0, 0))
+        assertEquals(0xAA0000, rgb(f, 0, 113))
+        assertEquals(0xAAAA00, rgb(f, 87, 113))
+        assertEquals(0xAAAA00, rgb(f, 87, 0))
+        assertEquals(0x123456, rgb(f, 44, 57))
+    }
+
+    @Test
+    fun framePixelsFromPledit() {
+        val out = dir()
+        val ple = TestWinampSkin.pledit(mapOf("P_BOTTOM_LEFT" to 0xAA0000, "P_BOTTOM_RIGHT" to 0xAAAA00))
+        WinampConverter.convert(
+            files(full() - "gen.bmp" + ("pledit.bmp" to ple)), "S", emptySet(), out,
+        ).getOrThrow()
+        val f = png(out.resolve("images/frame.png"))
+        assertEquals(114, f.width)
+        assertEquals(210, f.height)
+        assertEquals(0xAA0000, rgb(f, 0, 0))
+        assertEquals(0xAA0000, rgb(f, 0, 209))
+        assertEquals(0xAAAA00, rgb(f, 113, 209))
+        assertEquals(0x000000, rgb(f, 57, 105))
+    }
+
+    @Test
+    fun convertedRowsAndParts() {
+        val out = dir()
+        val r = WinampConverter.convert(
+            files(full(mapOf("scrollFg" to 0x112233, "itemBg" to 0x778899))), "S", emptySet(), out,
+        ).getOrThrow()
+        assertEquals("Normal and pressed images from genex.bmp", r.row("Buttons")!!.detail)
+        assertEquals("Thumb colors from genex.bmp", r.row("Scrollbar")!!.detail)
+        assertEquals("4 colors from pledit.txt", r.row("Text colors")!!.detail)
+        assertEquals("Background and selection colors", r.row("Fields and lists")!!.detail)
+        assertEquals(SkinFill.Solid(SkinColor.Hex(0xFF778899)), r.file.components.getValue(SkinSlot.Field).fill)
+        for (slot in listOf(SkinSlot.TitleBar, SkinSlot.Window, SkinSlot.Panel, SkinSlot.Dialog, SkinSlot.Menu, SkinSlot.Button, SkinSlot.OutlinedButton, SkinSlot.TonalButton)) {
+            val rec = r.file.components.getValue(slot)
+            assertEquals(com.programmersbox.scrcpyviewer.skins.BorderKind.None, rec.border!!.kind, slot.json)
+        }
+        val fills = r.file.imageFills()
+        assertTrue(fills.isNotEmpty())
+        assertTrue(fills.all { it.pixelated })
+    }
+
+    @Test
+    fun previewIsCroppedToMain() {
+        val big = TestWinampSkin.bmp(400, 300)
+        val r = WinampConverter.convert(files(full() + ("main.bmp" to big)), "S", emptySet(), dir()).getOrThrow()
+        val img = ImageIO.read(java.io.ByteArrayInputStream(r.preview!!))
+        assertEquals(275, img.width)
+        assertEquals(116, img.height)
+    }
+
     @Test
     fun framesFallBackToPledit() {
         val out = dir()
@@ -105,7 +175,9 @@ class WinampConverterTest {
         assertEquals("Skipped: Scrcpy Vwr has no matching part", r.row("Play, pause, stop, eject, volume, balance, EQ")!!.detail)
         assertEquals("Skipped: text always uses a font, so it stays readable", r.row("Bitmap fonts")!!.detail)
         assertEquals("Skipped: Scrcpy Vwr has no matching part", r.row("Visualizer colors and window shape")!!.detail)
-        assertTrue(r.rows.filter { it.kind == WinampRow.Kind.Skipped }.size >= 3)
+        for (t in listOf("Play, pause, stop, eject, volume, balance, EQ", "Bitmap fonts", "Visualizer colors and window shape")) {
+            assertEquals(WinampRow.Kind.Skipped, r.row(t)!!.kind, t)
+        }
     }
 
     @Test
