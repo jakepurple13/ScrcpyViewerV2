@@ -98,7 +98,8 @@ fun SkinEditorWindow(
     val reduceAtOpen = remember { systemReducesMotion() }
     val owner = rememberComposedViewModelStoreOwner()
     val vm = koinViewModel<SkinEditorViewModel>(viewModelStoreOwner = owner)
-    remember(vm) { vm.open(open.id) }
+    // A Duplicate to edit changes the id under the same window: the view model moves to the copy.
+    remember(vm, open.id) { vm.open(open.id) }
     val state by vm.state.collectAsState()
     val skinEntries by repository.entries.collectAsState()
     val title = skinEditorTitle(state.name, state.dirty)

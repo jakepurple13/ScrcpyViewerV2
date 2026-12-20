@@ -9,9 +9,11 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenu
 import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenuItem
@@ -107,9 +109,17 @@ object BarSpacer
  *
  * The bar fills the incoming max width only when it holds a [BarSpacer] or a [grow] item; otherwise it wraps its
  * content. A non-null [forcedFolded] (item keys) replaces measuring: exactly those items fold, except priority 0 ones.
+ * A non-null [menuExtras] adds its own entries to the overflow menu after the folded items (a divider between them
+ * when both exist), and the overflow button then always shows. [menuExtras] runs in the menu, not in the bar.
  */
 @Composable
-fun PriorityBar(items: List<Any>, modifier: Modifier = Modifier, gap: Dp = 8.dp, forcedFolded: Set<String>? = null) {
+fun PriorityBar(
+    items: List<Any>,
+    modifier: Modifier = Modifier,
+    gap: Dp = 8.dp,
+    forcedFolded: Set<String>? = null,
+    menuExtras: (@Composable ColumnScope.(close: () -> Unit) -> Unit)? = null,
+) {
     val keys = items.mapNotNull { (it as? BarItem)?.key }
     require(keys.size == keys.toSet().size) { "PriorityBar item keys must be unique: $keys" }
     val reduceMotion = LocalReduceMotion.current
@@ -143,7 +153,7 @@ fun PriorityBar(items: List<Any>, modifier: Modifier = Modifier, gap: Dp = 8.dp,
             }
         }
         val overflowWidth = subcompose("m:more") {
-            Box(Modifier.clearAndSetSemantics { }) { OverflowButton(emptyList(), pop = false, reduceMotion = true) }
+            Box(Modifier.clearAndSetSemantics { }) { OverflowButton(emptyList(), pop = false, reduceMotion = true, extras = null) }
         }.first().measure(loose).width
 
         val folded: Set<Int> = when {
@@ -170,8 +180,8 @@ fun PriorityBar(items: List<Any>, modifier: Modifier = Modifier, gap: Dp = 8.dp,
         val moreSlot = subcompose("d:more") {
             val enter = if (reduceMotion) fadeIn(tween(120)) else expandHorizontally(layoutSpring()) + fadeIn(tween(150))
             val exit = if (reduceMotion) fadeOut(tween(120)) else shrinkHorizontally(layoutSpring()) + fadeOut(tween(150))
-            AnimatedVisibility(visible = menu.isNotEmpty(), enter = enter, exit = exit) {
-                OverflowButton(menu, pop = true, reduceMotion = reduceMotion)
+            AnimatedVisibility(visible = menu.isNotEmpty() || menuExtras != null, enter = enter, exit = exit) {
+                OverflowButton(menu, pop = true, reduceMotion = reduceMotion, extras = menuExtras)
             }
         }.firstOrNull()
 
@@ -255,7 +265,12 @@ private fun Modifier.clampToBudget(): Modifier = layout { measurable, c ->
 }.clipToBounds()
 
 @Composable
-private fun OverflowButton(folded: List<BarItem>, pop: Boolean, reduceMotion: Boolean) {
+private fun OverflowButton(
+    folded: List<BarItem>,
+    pop: Boolean,
+    reduceMotion: Boolean,
+    extras: (@Composable ColumnScope.(close: () -> Unit) -> Unit)?,
+) {
     var open by remember { mutableStateOf(false) }
     // The pop: 0.3 -> 1.15 -> 1. Reduced motion has none; the slot's fade covers it.
     val scale = remember { Animatable(if (pop && !reduceMotion) 0.3f else 1f) }
@@ -276,6 +291,10 @@ private fun OverflowButton(folded: List<BarItem>, pop: Boolean, reduceMotion: Bo
                         item.onMenuClick?.invoke()
                     },
                 )
+            }
+            if (extras != null) {
+                if (folded.isNotEmpty()) HorizontalDivider()
+                extras { open = false }
             }
         }
     }

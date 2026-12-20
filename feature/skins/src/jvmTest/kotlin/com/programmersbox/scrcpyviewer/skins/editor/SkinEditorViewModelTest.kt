@@ -193,4 +193,40 @@ class SkinEditorViewModelTest {
         assertEquals(looks.light.colors, looks.dark.colors)
         assertTrue(looks.light.oneLook)
     }
+
+    @Test
+    fun openOnCopyOfSampleStartsFresh() = runTest {
+        val r = rig("builtin:equalizer")
+        assertTrue(r.state().readOnly)
+        r.vm.togglePreviewDark()
+        val copy = assertNotNull(r.vm.duplicate())
+        r.vm.open(copy)
+        runCurrent()
+        assertEquals(copy, r.state().id)
+        assertFalse(r.state().readOnly)
+        assertFalse(r.state().canUndo)
+        assertFalse(r.state().canRedo)
+        assertFalse(r.state().dirty)
+        assertNull(r.state().disk)
+        assertNotNull(r.state().looks)
+        // The preview's mode is the user's, not the skin's.
+        assertTrue(r.state().previewDark)
+        // It edits the copy like any user skin.
+        r.vm.edit(r.state().text + " ")
+        assertTrue(r.state().canUndo)
+    }
+
+    @Test
+    fun openAgainClearsHistoryAndPendingParse() = runTest {
+        val r = rig()
+        r.vm.edit("""{"format":1,"name":"Mine","corner":4}""")
+        assertTrue(r.state().canUndo)
+        Files.writeString(dir.resolve("other.json"), """{"format":1,"name":"Other"}""")
+        r.skins.rescan()
+        r.vm.open(SkinId("other.json"))
+        advanceTimeBy(400)
+        assertEquals("Other", r.state().name)
+        assertFalse(r.state().canUndo)
+        assertFalse(r.state().dirty)
+    }
 }

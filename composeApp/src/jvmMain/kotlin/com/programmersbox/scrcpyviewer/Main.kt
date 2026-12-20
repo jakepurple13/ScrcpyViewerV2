@@ -454,8 +454,9 @@ fun main() {
         }
         // One editor window per open skin, each with its own draft; they close with the app.
         for (e in skinEditorsOpen) {
-            // By cascade too: a skin opened again while its window fades out gets a new window.
-            key(e.id, e.cascade) {
+            // By cascade alone (one per window): a skin opened again while its window fades out gets a new window, and
+            // Duplicate to edit changes a window's id without rebuilding it.
+            key(e.cascade) {
                 SkinEditorWindow(
                     e, appTheme, windows = skinEditorWindows,
                     // The window it was opened from (focused last), else the main window: it opens on that screen.

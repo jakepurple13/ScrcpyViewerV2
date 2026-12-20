@@ -60,6 +60,9 @@ data class SkinEditorState(
     val failure: String? = null,
 ) {
     val dirty: Boolean get() = text != savedText
+
+    /** Save works: edits exist, it is no sample and no save is running. */
+    val canSave: Boolean get() = dirty && !readOnly && !saving
 }
 
 /**
@@ -85,17 +88,31 @@ class SkinEditorViewModel(
     /** The text the repository last had for this skin: tells our own save from a change by someone else. */
     private var diskText = ""
 
+    private var collector: Job? = null
+
+    /**
+     * Opens skin [id]. Called again with another id (Duplicate to edit moves a sample's window to its copy), it
+     * starts over on that skin: text, history, notices and any pending re-parse are reset. The preview's mode and the
+     * code view stay. The same id again does nothing.
+     */
     fun open(id: SkinId) {
-        check(_state.value.id == null) { "open() was already called" }
+        val before = _state.value
+        if (before.id == id) return
+        collector?.cancel()
+        pause?.cancel()
+        burst = false
+        undoStack.clear()
+        redoStack.clear()
         val entry = skins.entries.value.firstOrNull { it.id == id }
         val text = entry?.text.orEmpty()
         diskText = text
         _state.value = SkinEditorState(
             id = id, name = entry?.name.orEmpty(), fileName = entry?.fileName, readOnly = id.isBuiltin,
             text = text, savedText = text, disk = if (entry == null) DiskNotice.Deleted else null,
+            previewDark = before.previewDark, showCode = before.showCode,
         )
         reparse()
-        scope.launch { skins.entries.collect(::onEntries) }
+        collector = scope.launch { skins.entries.collect(::onEntries) }
     }
 
     /** Sets the text now; the preview follows after 300 ms of quiet. One undo step per burst of typing. */

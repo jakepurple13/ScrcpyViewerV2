@@ -38,14 +38,13 @@ import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.Os
 import com.programmersbox.scrcpyviewer.skins.SkinEntry
 import com.programmersbox.scrcpyviewer.skins.SkinId
+import com.programmersbox.scrcpyviewer.skins.editor.DraftError
+import com.programmersbox.scrcpyviewer.skins.editor.SkinEditorViewModel
 import com.programmersbox.scrcpyviewer.skins.skinSlug
 import com.programmersbox.scrcpyviewer.ui.common.NativeFileDialogs
 import com.programmersbox.scrcpyviewer.ui.common.nativeFileDialogs
 import com.programmersbox.scrcpyviewer.ui.common.onPickerThread
 import com.programmersbox.scrcpyviewer.ui.common.revealInFolder
-import java.nio.file.Path
-import com.programmersbox.scrcpyviewer.skins.editor.DraftError
-import com.programmersbox.scrcpyviewer.skins.editor.SkinEditorViewModel
 import com.programmersbox.scrcpyviewer.ui.theme.AlertDialog
 import com.programmersbox.scrcpyviewer.ui.theme.AppTheme
 import com.programmersbox.scrcpyviewer.ui.theme.Button
@@ -55,6 +54,7 @@ import com.programmersbox.scrcpyviewer.ui.theme.SnackbarHost
 import com.programmersbox.scrcpyviewer.ui.theme.TextButton
 import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
 import kotlinx.coroutines.launch
+import java.nio.file.Path
 
 /** "Skin editor · <name>", plus " •" while there are unsaved changes. */
 fun skinEditorTitle(name: String, dirty: Boolean): String = "Skin editor · $name" + if (dirty) " •" else ""
@@ -135,11 +135,11 @@ private fun EditorBody(
                 val old = vm.state.value.id
                 scope.launch {
                     val copy = vm.duplicate() ?: return@launch
+                    // The window sees its id change and its view model moves to the copy.
                     if (old != null) duplicated(old, copy)
-                    vm.open(copy)
                 }
             },
-            onDuplicate = { scope.launch { vm.duplicate() } },
+            onDuplicate = { scope.launch { vm.duplicate()?.let { openSkin(it) } } },
             onExport = {
                 val name = vm.state.value.name
                 scope.launch {
@@ -181,7 +181,7 @@ private fun EditorBody(
         when {
             event.key == Key.Z && event.isShiftPressed -> actions.onRedo()
             event.key == Key.Z -> actions.onUndo()
-            event.key == Key.S && !vm.state.value.readOnly -> actions.onSave()
+            event.key == Key.S && vm.state.value.canSave -> actions.onSave()
             else -> return@onPreviewKeyEvent false
         }
         true

@@ -120,6 +120,7 @@ class EditorToolbarTest {
         rig: Rig,
         width: Int,
         user: AppTheme = AppTheme(mode = ThemeMode.Light),
+        onDuplicated: (SkinId, SkinId) -> Unit = { _, _ -> },
         block: Ctx.() -> Unit,
     ) = onEdt {
         val info = object : WindowInfo {
@@ -135,6 +136,7 @@ class EditorToolbarTest {
                         onCloseConfirmed = {},
                         skins = rig.skins.entries.value,
                         onOpenSkin = { picked += it },
+                        onDuplicated = onDuplicated,
                     )
                 }
             }
@@ -184,6 +186,46 @@ class EditorToolbarTest {
     }
 
     @Test
+    fun duplicateToEditSwitchesToTheCopy() {
+        val r = rig("builtin:equalizer")
+        var moved: Pair<SkinId, SkinId>? = null
+        // The window moves its view model when the host retargets; stand in for it.
+        scene(r, 1000, onDuplicated = { old, new ->
+            moved = old to new
+            r.vm.open(new)
+        }) {
+            click("Duplicate to edit")
+            waitFor("the copy") { r.vm.state.value.id?.isBuiltin == false }
+            assertEquals(SkinId("builtin:equalizer"), moved?.first)
+            driver.frames(10)
+            assertNotNull(button("Save"))
+            assertEquals(null, button("Duplicate to edit"))
+        }
+    }
+
+    @Test
+    fun duplicateInMenuOpensCopyEditor() {
+        val r = rig()
+        scene(r, 1000) {
+            click(assertNotNull(describedButton("More")))
+            click("Duplicate")
+            waitFor("the copy's editor") { picked.isNotEmpty() }
+            assertEquals(SkinId("mine.json"), r.vm.state.value.id)
+        }
+    }
+
+    @Test
+    fun saveShortcutIgnoredWhenNothingToSave() {
+        val r = rig()
+        scene(r, 1000) {
+            val before = Files.getLastModifiedTime(dir.resolve("mine.json"))
+            key(Key.S)
+            driver.frames(10)
+            assertEquals(before, Files.getLastModifiedTime(dir.resolve("mine.json")))
+        }
+    }
+
+    @Test
     fun undoDisabledWithNoHistory() {
         val r = rig()
         scene(r, 1000) {
@@ -198,7 +240,7 @@ class EditorToolbarTest {
     fun menuItemsNeedSavedFile() {
         val r = rig().also { it.vm.edit(edited) }
         scene(r, 1000) {
-            click(assertNotNull(describedButton("Skin actions")))
+            click(assertNotNull(describedButton("More")))
             assertTrue(has("Save first"))
             assertFalse(enabled(assertNotNull(button("Duplicate"))))
             assertFalse(enabled(assertNotNull(button("Export…"))))

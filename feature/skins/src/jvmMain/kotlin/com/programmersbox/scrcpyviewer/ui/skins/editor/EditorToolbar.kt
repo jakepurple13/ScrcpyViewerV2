@@ -7,9 +7,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -19,6 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.skins.SkinEntry
@@ -31,7 +29,6 @@ import com.programmersbox.scrcpyviewer.ui.common.revealLabel
 import com.programmersbox.scrcpyviewer.ui.theme.Button
 import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenu
 import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenuItem
-import com.programmersbox.scrcpyviewer.ui.theme.IconButton
 import com.programmersbox.scrcpyviewer.ui.theme.TextButton
 
 /** Under this width Code and Light / Dark always sit in the overflow menu. */
@@ -54,7 +51,7 @@ data class EditorActions(
 
 /**
  * The editor's toolbar: the skin picker, Undo, Redo, Light / Dark, Code and Save (a sample has Duplicate to edit
- * instead), then ⋮ with Duplicate, Export…, Show in folder and Revert to saved. It is a [PriorityBar]; the picker's
+ * instead), with ⋮ (the bar's overflow menu, always shown) holding Duplicate, Export…, Show in folder and Revert to saved. It is a [PriorityBar]; the picker's
  * menu and ⋮ sit outside it. Under 700 dp Code and Light / Dark are always in the bar's overflow menu. While the
  * draft has unsaved edits Duplicate and Export… are disabled ("Save first"): both use the saved file.
  */
@@ -67,7 +64,6 @@ fun EditorToolbar(
     platform: OpenPlatform = OpenPlatform.current(),
 ) {
     var pickerOpen by remember { mutableStateOf(false) }
-    var moreOpen by remember { mutableStateOf(false) }
     BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
         val narrow = maxWidth < FoldModeAndCodeBelow
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -98,7 +94,7 @@ fun EditorToolbar(
                                 Button(onClick = actions.onDuplicateToEdit) { Text("Duplicate to edit") }
                             }
                         } else {
-                            val canSave = state.dirty && !state.saving
+                            val canSave = state.canSave
                             BarItem("save", 100, "Save", actions.onSave.takeIf { canSave }) {
                                 Button(onClick = actions.onSave, enabled = canSave) { Text("Save") }
                             }
@@ -106,28 +102,24 @@ fun EditorToolbar(
                     ),
                     forcedFolded = if (narrow) setOf("mode", "code") else null,
                     gap = 4.dp,
+                    menuExtras = { close ->
+                        val saveFirst = if (state.dirty) "Save first" else null
+                        MenuRow("Duplicate", !state.dirty, saveFirst, close, actions.onDuplicate)
+                        MenuRow("Export…", !state.dirty, saveFirst, close, actions.onExport)
+                        if (state.fileName != null) MenuRow(revealLabel(platform), true, null, close, actions.onReveal)
+                        MenuRow("Revert to saved", state.dirty, null, close, actions.onRevert)
+                    },
                 )
                 DropdownMenu(expanded = pickerOpen, onDismissRequest = { pickerOpen = false }) {
                     skins.forEach { entry ->
                         DropdownMenuItem(
-                            text = { Text(entry.name, fontWeight = if (entry.id == state.id) androidx.compose.ui.text.font.FontWeight.Bold else null) },
+                            text = { Text(entry.name, fontWeight = if (entry.id == state.id) FontWeight.Bold else null) },
                             onClick = {
                                 pickerOpen = false
                                 actions.onPickSkin(entry)
                             },
                         )
                     }
-                }
-            }
-            Box {
-                IconButton(onClick = { moreOpen = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "Skin actions") }
-                DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
-                    val saveFirst = if (state.dirty) "Save first" else null
-                    val close = { moreOpen = false }
-                    MenuRow("Duplicate", !state.dirty, saveFirst, close, actions.onDuplicate)
-                    MenuRow("Export…", !state.dirty, saveFirst, close, actions.onExport)
-                    if (state.fileName != null) MenuRow(revealLabel(platform), true, null, close, actions.onReveal)
-                    MenuRow("Revert to saved", state.dirty, null, close, actions.onRevert)
                 }
             }
         }
