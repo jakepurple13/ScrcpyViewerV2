@@ -773,7 +773,7 @@ class NarrowWidthsTest {
             val skins = com.programmersbox.scrcpyviewer.skins.SkinRepository(dir, scope, installedFonts = { emptySet() })
             skins.rescan()
             for (window in windows) {
-                val vm = com.programmersbox.scrcpyviewer.skins.editor.SkinEditorViewModel(skins, scope)
+                val vm = com.programmersbox.scrcpyviewer.skins.editor.SkinEditorViewModel(skins, com.programmersbox.scrcpyviewer.state.AppSettings(java.nio.file.Files.createTempDirectory("skin-vm-settings").resolve("settings.json")), scope)
                     .also { it.open(com.programmersbox.scrcpyviewer.skins.SkinId("mine.json")) }
                 // An unsaved edit, so Save is enabled and the code view is open.
                 vm.edit("""{"format":1,"name":"Mine","corner":4}""")
@@ -817,7 +817,7 @@ class NarrowWidthsTest {
                 com.programmersbox.scrcpyviewer.skins.editor.SkinPart.Slot(com.programmersbox.scrcpyviewer.skins.SkinSlot.Button) to "Fill",
             )
             for (window in windows) for ((part, first) in firstRows) {
-                val vm = com.programmersbox.scrcpyviewer.skins.editor.SkinEditorViewModel(skins, scope)
+                val vm = com.programmersbox.scrcpyviewer.skins.editor.SkinEditorViewModel(skins, com.programmersbox.scrcpyviewer.state.AppSettings(java.nio.file.Files.createTempDirectory("skin-vm-settings").resolve("settings.json")), scope)
                     .also { it.open(com.programmersbox.scrcpyviewer.skins.SkinId("mine.json")) }
                 vm.pick(part)
                 onEdt {

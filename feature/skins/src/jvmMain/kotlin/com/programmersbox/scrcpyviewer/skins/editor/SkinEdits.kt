@@ -5,6 +5,7 @@ import com.programmersbox.scrcpyviewer.skins.MaterialBase
 import com.programmersbox.scrcpyviewer.skins.Recipe
 import com.programmersbox.scrcpyviewer.skins.SkinColor
 import com.programmersbox.scrcpyviewer.skins.SkinFile
+import com.programmersbox.scrcpyviewer.skins.SkinFill
 import com.programmersbox.scrcpyviewer.skins.SkinResolve
 import com.programmersbox.scrcpyviewer.skins.SkinResolver
 import com.programmersbox.scrcpyviewer.skins.SkinSlot
@@ -34,6 +35,13 @@ fun SkinFile.withRecipe(slot: SkinSlot, state: SkinState?, recipe: Recipe): Skin
     }
     return copy(components = if (next == Recipe()) components - slot else components + (slot to next))
 }
+
+/** The image fill the skin's own layer for [slot] (or its [state] variant) has; null for any other fill or none. */
+fun SkinFile.imageAt(slot: SkinSlot, state: SkinState?): SkinFill.Image? = recipeAt(slot, state).fill as? SkinFill.Image
+
+/** This skin with [image] as the own fill of [slot] (or its [state] variant); null removes the fill. */
+fun SkinFile.withImage(slot: SkinSlot, state: SkinState?, image: SkinFill.Image?): SkinFile =
+    withRecipe(slot, state, recipeAt(slot, state).copy(fill = image))
 
 fun SkinFile.resetField(slot: SkinSlot, state: SkinState?, field: RecipeField): SkinFile {
     val r = recipeAt(slot, state)

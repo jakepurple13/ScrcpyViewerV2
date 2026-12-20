@@ -68,7 +68,7 @@ class EditorLayoutTest {
         Files.writeString(dir.resolve("mine.json"), saved)
         skins = SkinRepository(dir, scope, installedFonts = { emptySet() })
         skins.rescan()
-        return SkinEditorViewModel(skins, scope).also { it.open(SkinId("mine.json")) }
+        return SkinEditorViewModel(skins, com.programmersbox.scrcpyviewer.state.AppSettings(java.nio.file.Files.createTempDirectory("skin-vm-settings").resolve("settings.json")), scope).also { it.open(SkinId("mine.json")) }
     }
 
     private fun SceneDriver.nodes(): List<SemanticsNode> {

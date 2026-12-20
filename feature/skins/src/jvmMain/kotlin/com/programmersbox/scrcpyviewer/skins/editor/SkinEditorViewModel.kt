@@ -10,6 +10,16 @@ import com.programmersbox.scrcpyviewer.skins.SkinParser
 import com.programmersbox.scrcpyviewer.skins.SkinRepository
 import com.programmersbox.scrcpyviewer.skins.SkinResolve
 import com.programmersbox.scrcpyviewer.skins.SkinResolver
+import com.programmersbox.scrcpyviewer.skins.BorderKind
+import com.programmersbox.scrcpyviewer.skins.SkinBorder
+import com.programmersbox.scrcpyviewer.skins.SkinFill
+import com.programmersbox.scrcpyviewer.skins.SkinImageFiles
+import com.programmersbox.scrcpyviewer.skins.SliceRepeat
+import com.programmersbox.scrcpyviewer.skins.usesImages
+import com.programmersbox.scrcpyviewer.state.AppSettings
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.isActive
+import java.nio.file.Files
 import com.programmersbox.scrcpyviewer.skins.SkinFile
 import com.programmersbox.scrcpyviewer.skins.SkinJson
 import com.programmersbox.scrcpyviewer.skins.SkinSlot
@@ -74,6 +84,8 @@ data class SkinEditorState(
     val forcePreview: Boolean = true,
     val previewMode: PreviewMode = PreviewMode.AllParts,
     val inspectOrCode: InspectOrCode = InspectOrCode.Inspect,
+    /** The editor's own copy of the skin's `images/` (the `.edit-<uuid>` folder); null until it is made. */
+    val staging: Path? = null,
 ) {
     val dirty: Boolean get() = text != savedText
 
@@ -88,6 +100,7 @@ data class SkinEditorState(
 @KoinViewModel
 class SkinEditorViewModel(
     private val skins: SkinRepository,
+    private val settings: AppSettings,
     scope: CoroutineScope = defaultViewModelScope(),
 ) : ViewModel(scope) {
     private val scope = scope
@@ -109,6 +122,12 @@ class SkinEditorViewModel(
 
     private var collector: Job? = null
 
+    /** Each part's fill and border from before it switched to an image, by `slot/state`: Recipe puts them back. Not undone. */
+    private val remembered = HashMap<String, Pair<SkinFill?, SkinBorder?>>()
+
+    /** Image sizes by staged path; a staged file never changes. */
+    private val sizes = HashMap<String, Pair<Long, Long>>()
+
     /** Whether [startPreviewIn] already set the preview's mode. */
     private var previewSeeded = false
 
@@ -123,6 +142,9 @@ class SkinEditorViewModel(
         collector?.cancel()
         pause?.cancel()
         burst = false
+        before.staging?.let(::discardAsync)
+        remembered.clear()
+        sizes.clear()
         undoStack.clear()
         redoStack.clear()
         val entry = skins.entries.value.firstOrNull { it.id == id }
@@ -136,6 +158,24 @@ class SkinEditorViewModel(
         )
         reparse()
         collector = scope.launch { skins.entries.collect(::onEntries) }
+        scope.launch {
+            // Not cancellable: a staging folder that was made must be handed on or deleted, never lost.
+            val made = withContext(Dispatchers.IO + NonCancellable) { skins.stageImages(id) }
+            if (!isActive || _state.value.id != id) {
+                discardAsync(made)
+            } else {
+                _state.update { it.copy(staging = made) }
+                reparse()
+            }
+        }
+    }
+
+    override fun onCleared() {
+        _state.value.staging?.let { runCatching { skins.discardStaging(it) } }
+    }
+
+    private fun discardAsync(staging: Path) {
+        Thread { runCatching { skins.discardStaging(staging) } }.apply { isDaemon = true }.start()
     }
 
     /** Sets the text now; the preview follows after 300 ms of quiet. One undo step per burst of typing. */
@@ -262,9 +302,23 @@ class SkinEditorViewModel(
         }
         // Marked saved before the write, so the rescan it triggers reads as our own change.
         _state.update { it.copy(saving = true, text = out, savedText = out, failure = null) }
-        val result = withContext(Dispatchers.IO) { skins.save(id, out) }
+        // The text's own fills, not the checked draft's (which drops a missing image, so the save would lose it silently).
+        val staging = s.staging
+        val withImages = staging != null && ((SkinParser.parse(out) as? SkinParse.Ok)?.file?.usesImages() == true || skins.folderOf(id) != null)
+        val result = withContext(Dispatchers.IO) {
+            if (withImages) skins.saveWithImages(id, out, staging!!) else skins.save(id, out).map { id }
+        }
         return if (result.isSuccess) {
-            _state.update { it.copy(saving = false, disk = null) }
+            val saved = result.getOrThrow()
+            if (saved != id) {
+                // A loose skin became a folder skin: follow it, keeping the history, and the picked skin with it.
+                diskText = out
+                val fileName = skins.entries.value.firstOrNull { it.id == saved }?.fileName
+                _state.update { it.copy(saving = false, disk = null, id = saved, fileName = fileName) }
+                settings.update { if (it.customSkin == id.value) it.copy(customSkin = saved.value) else it }
+            } else {
+                _state.update { it.copy(saving = false, disk = null) }
+            }
             true
         } else {
             _state.update { it.copy(saving = false, savedText = previous, failure = failed("save", result.exceptionOrNull())) }
@@ -311,6 +365,101 @@ class SkinEditorViewModel(
         result.exceptionOrNull()?.let { e -> _state.update { it.copy(failure = failed("export", e)) } }
     }
 
+    /**
+     * Draws [slot] (or its [state] variant) with the picture at [source]: it is copied into the staging folder and the
+     * fill set to it. A new image fill takes a slice of a quarter of the picture's short side and no border; replacing
+     * keeps the fill's slice (clamped), repeat, pixelated and dark. A file that fails the checks changes nothing and
+     * sets [SkinEditorState.failure]. Join the job to wait for it.
+     */
+    fun useImage(slot: SkinSlot, state: SkinState?, source: Path): Job = scope.launch {
+        val path = stage(source) ?: return@launch
+        val file = _state.value.file ?: return@launch
+        val size = sizeOf(path)
+        val existing = file.imageAt(slot, state)
+        val fill = if (existing != null) {
+            existing.copy(path = path, slice = clamp(existing.slice, size), base = null, stamp = 0L)
+        } else {
+            val q = size?.let { (w, h) -> (minOf(w, h) / 4).toInt() } ?: 0
+            SkinFill.Image(path, slice = listOf(q, q, q, q))
+        }
+        var next = file.withImage(slot, state, fill)
+        if (existing == null) {
+            val own = file.recipeAt(slot, state)
+            remembered[keyOf(slot, state)] = own.fill to own.border
+            next = next.withRecipe(slot, state, next.recipeAt(slot, state).copy(border = SkinBorder(kind = BorderKind.None)))
+        }
+        editFile(next)
+    }
+
+    /** Sets the dark-mode picture; null goes back to "Same image". The part must already use an image. */
+    fun useDarkImage(slot: SkinSlot, state: SkinState?, source: Path?): Job = scope.launch {
+        val path = if (source == null) null else stage(source) ?: return@launch
+        val file = _state.value.file ?: return@launch
+        val existing = file.imageAt(slot, state) ?: return@launch
+        editFile(file.withImage(slot, state, existing.copy(dark = path)))
+    }
+
+    /** Back to a Recipe fill: the part's earlier fill and border return, or both clear when nothing was remembered. */
+    fun useRecipe(slot: SkinSlot, state: SkinState?) {
+        val file = _state.value.file ?: return
+        if (file.imageAt(slot, state) == null) return
+        val (fill, border) = remembered[keyOf(slot, state)] ?: (null to null)
+        editFile(file.withRecipe(slot, state, file.recipeAt(slot, state).copy(fill = fill, border = border)))
+    }
+
+    /** Sets the 9-slice insets [top, right, bottom, left], clamped to the picture. A drag shares one [gesture]. */
+    fun setSlice(slot: SkinSlot, state: SkinState?, slice: List<Int>, gesture: Any?) {
+        require(slice.size == 4) { "A slice has four insets." }
+        changeImage(slot, state, gesture) { it.copy(slice = clamp(slice, sizeOf(it.path))) }
+    }
+
+    fun setRepeat(slot: SkinSlot, state: SkinState?, repeat: SliceRepeat) = changeImage(slot, state, null) { it.copy(repeat = repeat) }
+
+    fun setPixelated(slot: SkinSlot, state: SkinState?, on: Boolean) = changeImage(slot, state, null) { it.copy(pixelated = on) }
+
+    /** The staged file for draft path [path] (`images/a.png`), or null when there is none. */
+    fun imageFile(path: String): Path? {
+        val root = _state.value.staging?.resolve("images")?.toAbsolutePath()?.normalize() ?: return null
+        if (!path.startsWith("images/")) return null
+        val file = root.resolve(path.removePrefix("images/")).normalize()
+        return file.takeIf { it.startsWith(root) && Files.isRegularFile(it) }
+    }
+
+    private fun changeImage(slot: SkinSlot, state: SkinState?, gesture: Any?, change: (SkinFill.Image) -> SkinFill.Image) {
+        val file = _state.value.file ?: return
+        val image = file.imageAt(slot, state) ?: return
+        editFile(file.withImage(slot, state, change(image)), gesture)
+    }
+
+    /** Copies [source] into staging; the draft path, or null with [SkinEditorState.failure] set. */
+    private suspend fun stage(source: Path): String? {
+        val staging = _state.value.staging ?: return null
+        val result = withContext(Dispatchers.IO) { skins.addImage(staging, source) }
+        result.exceptionOrNull()?.let { e ->
+            _state.update { it.copy(failure = "Couldn't use that image: ${e.message ?: "Unknown error"}") }
+        }
+        return result.getOrNull()
+    }
+
+    private fun keyOf(slot: SkinSlot, state: SkinState?) = "${slot.json}/${state?.json.orEmpty()}"
+
+    private fun sizeOf(path: String): Pair<Long, Long>? = sizes[path] ?: imageFile(path)?.let(SkinImageFiles::size)?.also { sizes[path] = it }
+
+    /** [slice] with negatives at 0 and each opposite pair scaled down, keeping its ratio, to fit the picture. */
+    private fun clamp(slice: List<Int>, size: Pair<Long, Long>?): List<Int> {
+        val (top, right, bottom, left) = slice.map { it.coerceAtLeast(0) }
+        if (size == null) return listOf(top, right, bottom, left)
+        val (v1, v2) = fit(top, bottom, size.second)
+        val (h1, h2) = fit(left, right, size.first)
+        return listOf(v1, h2, v2, h1)
+    }
+
+    private fun fit(a: Int, b: Int, limit: Long): Pair<Int, Int> {
+        val sum = a.toLong() + b
+        if (sum <= limit) return a to b
+        return (a * limit / sum).toInt() to (b * limit / sum).toInt()
+    }
+
     private fun failed(what: String, e: Throwable?) = "Couldn't $what: ${e?.message ?: "Unknown error"}"
 
     /** The skin's name; with none (the file is missing or unnamed), its file name, else its id. */
@@ -355,10 +504,13 @@ class SkinEditorViewModel(
         when (val parsed = SkinParser.parse(text)) {
             is SkinParse.Failed -> _state.update { it.copy(error = DraftError(parsed.message, parsed.line)) }
             is SkinParse.Ok -> {
-                _state.update { it.copy(file = parsed.file, notes = parsed.notes) }
+                // Images resolve against the staging folder; a bad or missing one is dropped with a note.
+                val staging = _state.value.staging
+                val (file, imageNotes) = if (staging == null) parsed.file to emptyList() else skins.draftImages(parsed.file, staging)
+                _state.update { it.copy(file = file, notes = parsed.notes + imageNotes) }
                 val lookup = skins.lookup()
-                val light = SkinResolver.resolve(parsed.file, false, lookup)
-                val dark = SkinResolver.resolve(parsed.file, true, lookup)
+                val light = SkinResolver.resolve(file, false, lookup)
+                val dark = SkinResolver.resolve(file, true, lookup)
                 val failed = listOf(light, dark).firstOrNull { it !is SkinResolve.Ok }
                 if (failed != null) {
                     _state.update { it.copy(name = parsed.file.name, error = DraftError(failed.toError().label(), null)) }

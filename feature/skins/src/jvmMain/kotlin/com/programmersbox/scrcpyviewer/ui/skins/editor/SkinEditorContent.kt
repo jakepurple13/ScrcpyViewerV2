@@ -167,6 +167,10 @@ fun SkinEditorContent(
     }
 }
 
+/** Asks for one PNG or JPEG on the picker thread; null when cancelled. */
+internal suspend fun pickImageFile(dialogs: NativeFileDialogs): Path? =
+    onPickerThread { dialogs.open("Choose an image", listOf("png", "jpg", "jpeg"), multiple = false) }.firstOrNull()
+
 @Composable
 private fun EditorBody(
     vm: SkinEditorViewModel,
@@ -217,8 +221,13 @@ private fun EditorBody(
             onToggleCode = vm::toggleCode,
             setInspectOrCode = vm::setInspectOrCode,
             onSave = {
+                val old = vm.state.value.id
                 scope.launch {
-                    if (!vm.save() && vm.state.value.error != null) {
+                    if (vm.save()) {
+                        // A save that made the skin a folder skin changed its id: the window follows (history stays).
+                        val new = vm.state.value.id
+                        if (old != null && new != null && old != new) duplicated(old, new)
+                    } else if (vm.state.value.error != null) {
                         vm.showCode()
                         vm.setInspectOrCode(InspectOrCode.Code)
                         revealError++

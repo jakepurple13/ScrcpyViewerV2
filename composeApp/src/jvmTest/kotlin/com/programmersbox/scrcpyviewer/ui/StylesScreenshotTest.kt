@@ -331,7 +331,7 @@ class StylesScreenshotTest {
     ) {
         val out = outDir.resolve(name)
         val scope = CoroutineScope(Dispatchers.Unconfined)
-        val vm = com.programmersbox.scrcpyviewer.skins.editor.SkinEditorViewModel(skins, scope)
+        val vm = com.programmersbox.scrcpyviewer.skins.editor.SkinEditorViewModel(skins, com.programmersbox.scrcpyviewer.state.AppSettings(java.nio.file.Files.createTempDirectory("skin-vm-settings").resolve("settings.json")), scope)
             .also { it.open(com.programmersbox.scrcpyviewer.skins.SkinId("builtin:equalizer")); setup(it) }
         val info = object : androidx.compose.ui.platform.WindowInfo {
             override val isWindowFocused = true

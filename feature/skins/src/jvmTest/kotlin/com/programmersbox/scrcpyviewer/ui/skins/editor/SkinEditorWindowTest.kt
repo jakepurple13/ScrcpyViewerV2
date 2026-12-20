@@ -61,7 +61,7 @@ class SkinEditorWindowTest {
         Files.writeString(dir.resolve("mine.json"), text)
         val skins = SkinRepository(dir, scope, installedFonts = { emptySet() })
         skins.rescan()
-        return SkinEditorViewModel(skins, scope).also { it.open(SkinId("mine.json")) }
+        return SkinEditorViewModel(skins, com.programmersbox.scrcpyviewer.state.AppSettings(java.nio.file.Files.createTempDirectory("skin-vm-settings").resolve("settings.json")), scope).also { it.open(SkinId("mine.json")) }
     }
 
     private class Ctx(val driver: SceneDriver, val closes: () -> Int, val request: SkinEditorCloseRequest, val cancels: () -> Int) {

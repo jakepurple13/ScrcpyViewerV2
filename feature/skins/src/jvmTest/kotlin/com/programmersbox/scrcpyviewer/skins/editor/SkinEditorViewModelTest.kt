@@ -32,7 +32,7 @@ class SkinEditorViewModelTest {
         if (text != null) Files.writeString(file, text)
         val skins = SkinRepository(dir, backgroundScope, installedFonts = { emptySet() })
         skins.rescan()
-        val vm = SkinEditorViewModel(skins, backgroundScope)
+        val vm = SkinEditorViewModel(skins, com.programmersbox.scrcpyviewer.state.AppSettings(java.nio.file.Files.createTempDirectory("skin-vm-settings").resolve("settings.json")), backgroundScope)
         vm.open(SkinId(id))
         runCurrent()
         return Rig(skins, vm)
