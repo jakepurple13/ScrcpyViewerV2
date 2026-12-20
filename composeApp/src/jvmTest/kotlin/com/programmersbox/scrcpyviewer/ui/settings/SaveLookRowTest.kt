@@ -38,7 +38,7 @@ import kotlin.test.assertTrue
 class SaveLookRowTest {
     private val button = "Save this look as a skin…"
     private val plainNote = "Writes a skin file you can edit."
-    private val glassNote = "Writes a skin file you can edit. Glass blur isn't saved."
+    private val glassNote = "Glass blur isn't saved."
 
     private fun scene(window: Int, style: ThemeStyle, saves: () -> Unit = {}, block: SceneDriver.() -> Unit) = onEdt {
         val info = object : WindowInfo {
@@ -53,7 +53,7 @@ class SaveLookRowTest {
                         Box(Modifier.width(window.dp).height(2000.dp)) {
                             SettingsContent(
                                 SettingsUiState(settings = settings), UpdateUiState(),
-                                SettingsNav(selected = SettingsCategoryId.Appearance), SettingsActions(onSaveLook = saves),
+                                SettingsNav(selected = SettingsCategoryId.Appearance), SettingsActions(onSaveLook = { saves() }),
                             )
                         }
                     }

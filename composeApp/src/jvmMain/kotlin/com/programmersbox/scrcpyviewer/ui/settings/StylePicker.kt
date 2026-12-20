@@ -17,6 +17,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -155,30 +156,37 @@ internal fun StyleControl(b: SettingsBindings) {
     }
 }
 
-/** The note under Save this look: the second sentence is only true for Glass, whose blur a skin can't hold. */
-internal fun saveLookNote(style: ThemeStyle) =
-    if (style == ThemeStyle.Glass) "Writes a skin file you can edit. Glass blur isn't saved." else "Writes a skin file you can edit."
-
 /** Writes the current built-in look as a skin you can edit; the theme reveal grows from the button. */
 @Composable
-private fun SaveLookRow(style: ThemeStyle, onSave: () -> Unit) {
+private fun SaveLookRow(style: ThemeStyle, onSave: (beforeChange: () -> Unit) -> Unit) {
     val origin = LocalThemeRevealOrigin.current
     val source = rememberRevealSource()
     AdaptiveRow(
         text = {
-            Text(
-                saveLookNote(style),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Column {
+                Text(
+                    "Writes a skin file you can edit.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                // Glass only: its blur can't be held by a skin. The sentence grows in and out instead of snapping.
+                AnimatedVisibility(
+                    style == ThemeStyle.Glass,
+                    enter = expandVertically(layoutSpring()) + fadeIn(),
+                    exit = shrinkVertically(layoutSpring()) + fadeOut(),
+                ) {
+                    Text(
+                        "Glass blur isn't saved.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         },
         control = {
             Button(
-                onClick = {
-                    source.mark(origin)
-                    onSave()
-                },
+                // The reveal grows from the button only once the save has worked.
+                onClick = { onSave { source.mark(origin) } },
                 modifier = source.modifier,
-            ) { Text("Save this look as a skin…", maxLines = 1) }
+            ) { Text("Save this look as a skin…", maxLines = 1, overflow = TextOverflow.Ellipsis) }
         },
     )
 }
