@@ -446,4 +446,62 @@ class ImageSectionTest {
             assertTrue(pressed.red < normal.red || pressed.blue > normal.blue, "dimmer than Normal's: $pressed vs $normal")
         }
     }
+
+    @Test
+    fun fileRowFillsInWhenTheStagedFileLands() = fixture {
+        val staged = androidx.compose.runtime.mutableStateOf(false)
+        onEdt {
+            val file = parse(skin("panel", woodFill))
+            val image = file.components[SkinSlot.Panel]!!.fill as SkinFill.Image
+            val d = SceneDriver(ImageComposeScene(600, 3000, Density(1f)) {
+                ScrcpyViewerTheme(AppTheme(mode = ThemeMode.Light)) {
+                    CompositionLocalProvider(LocalReduceMotion provides true) {
+                        ImageSection(image, SkinSlot.Panel, null, file, { p -> if (staged.value) imageFile(p) else null }, enabled = true, actions = Calls().actions)
+                    }
+                }
+            })
+            try {
+                d.settle()
+                with(Ctx(d)) {
+                    assertTrue(!has("48 × 24 px"), "no file yet")
+                    staged.value = true
+                    var seen = false
+                    repeat(100) {
+                        if (seen) return@repeat
+                        d.frame()
+                        Thread.sleep(15)
+                        seen = has("48 × 24 px")
+                    }
+                    assertTrue(seen, "size shown once the file exists")
+                }
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
+    /** The darkest pixel under [n]: the text's ink, lighter the more the text is faded. */
+    private fun SceneDriver.ink(n: SemanticsNode): Float {
+        val b = n.boundsInRoot
+        val map = snapshot()
+        var darkest = 1f
+        for (x in b.left.toInt() until b.right.toInt()) for (y in b.top.toInt() until b.bottom.toInt()) {
+            val c = map[x, y]
+            // The scene has no backdrop: a faded row keeps its alpha, so lay each pixel over white.
+            darkest = minOf(darkest, (c.red + c.green + c.blue) / 3f * c.alpha + (1f - c.alpha))
+        }
+        return darkest
+    }
+
+    @Test
+    fun replaceInTheSameAsNormalRowIsNotDimmed() = fixture {
+        var normal = 0f
+        var inherited = 0f
+        section(this, buttonJson, SkinSlot.Button, null, Calls()) { normal = driver.ink(button("Replace…")!!) }
+        inspector(this, SkinState.Pressed, Calls(), mutableListOf()) {
+            assertTrue(has("Same as normal"))
+            inherited = driver.ink(button("Replace…")!!)
+        }
+        assertTrue(kotlin.math.abs(normal - inherited) < 0.02f, "Replace… ink $inherited vs normal $normal")
+    }
 }

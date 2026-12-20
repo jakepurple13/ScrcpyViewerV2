@@ -130,13 +130,16 @@ private fun <T : Any> rememberLastNonNull(value: T?): T? {
 private class FileInfo(val file: Path?, val size: Pair<Long, Long>?, val hiDpi: Boolean)
 
 @Composable
-private fun rememberFileInfo(path: String, imageFile: (String) -> Path?): FileInfo? =
-    produceState<FileInfo?>(null, path) {
+private fun rememberFileInfo(path: String, imageFile: (String) -> Path?): FileInfo? {
+    // Keyed on where the path resolves too: a part picked before the staging folder lands resolves to null first.
+    val resolved = imageFile(path)
+    return produceState<FileInfo?>(null, path, resolved) {
         value = withContext(Dispatchers.IO) {
             val file = imageFile(path)
             FileInfo(file, file?.let(SkinImageFiles::size), file != null && Files.isRegularFile(SkinImageFiles.hiDpi(file)))
         }
     }.value
+}
 
 /**
  * The inspector's rows for a part drawn with an image: which state's image, the file (name, size, `@2x`), the
@@ -294,13 +297,14 @@ private fun ImageFileRow(
     val info = rememberFileInfo(path, imageFile)
     val file = info?.file
     Row(
-        Modifier.alpha(if (inherited) DimAlpha else 1f).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+        Modifier.clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .padding(start = 10.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        ImageThumb(file, 44.dp, 30.dp)
-        Column(Modifier.weight(1f)) {
+        // Only the picture and the words dim: Replace… stays a live button.
+        Box(Modifier.alpha(if (inherited) DimAlpha else 1f)) { ImageThumb(file, 44.dp, 30.dp) }
+        Column(Modifier.weight(1f).alpha(if (inherited) DimAlpha else 1f)) {
             Text(path.substringAfterLast('/'), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val small = MaterialTheme.typography.labelSmall
             val muted = MaterialTheme.colorScheme.onSurfaceVariant
