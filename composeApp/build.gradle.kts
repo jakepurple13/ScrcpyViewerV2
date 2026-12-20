@@ -85,6 +85,7 @@ kotlin {
             implementation(project(":feature:mirror"))
             implementation(project(":feature:agent"))
             implementation(project(":feature:runmany"))
+            implementation(project(":feature:skins"))
             implementation(libs.nucleus.updater)
             implementation(libs.nucleus.application)
             implementation(libs.nucleus.window.runtime)

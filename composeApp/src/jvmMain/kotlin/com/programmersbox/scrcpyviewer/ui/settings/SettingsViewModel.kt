@@ -8,6 +8,7 @@ import com.programmersbox.scrcpyviewer.skins.SkinError
 import com.programmersbox.scrcpyviewer.skins.ResolvedSkinSpec
 import com.programmersbox.scrcpyviewer.skins.SkinId
 import com.programmersbox.scrcpyviewer.skins.SkinRepository
+import com.programmersbox.scrcpyviewer.skins.editor.SkinEditorWindows
 import com.programmersbox.scrcpyviewer.skins.skinSwatches
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -269,6 +270,7 @@ class SettingsViewModel(
     private val traceTool: TraceTool,
     private val skins: SkinRepository,
     private val files: SettingsFileDialogs,
+    private val editors: SkinEditorWindows,
     scope: CoroutineScope = defaultViewModelScope(),
 ) : ViewModel(scope) {
     private val agentTools = MutableStateFlow(AiTool.entries.map { AgentToolRow(it, AgentConfigStatus.NotAdded) })
@@ -534,7 +536,7 @@ class SettingsViewModel(
     fun newSkin(name: String, startFrom: String) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { skins.create(name, startFrom) }
-                .onSuccess(::pickSkin)
+                .onSuccess { pickSkin(it); editors.open(it) }
                 .onFailure { skinDialog.value = SkinDialog.Failed("Create", it.message ?: "Could not write the skin") }
         }
     }
@@ -577,14 +579,17 @@ class SettingsViewModel(
         }
     }
 
-    /** Copies skin [id] and picks the copy, so Duplicate to edit lands on it. */
-    fun duplicateSkin(id: SkinId) {
+    /** Copies skin [id] and picks the copy, so Duplicate to edit lands on it; with [edit], opens the copy's editor. */
+    fun duplicateSkin(id: SkinId, edit: Boolean = false) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { skins.duplicate(id) }
-                .onSuccess(::pickSkin)
+                .onSuccess { pickSkin(it); if (edit) editors.open(it) }
                 .onFailure { skinDialog.value = SkinDialog.Failed("Duplicate", it.message ?: "Could not write the skin") }
         }
     }
+
+    /** Opens skin [id]'s editor window (or brings it forward). */
+    fun editSkin(id: SkinId) = editors.open(id)
 
     /** Opens the delete dialog for a user skin; samples can't be deleted. */
     fun askDeleteSkin(id: SkinId) {

@@ -319,6 +319,9 @@ class SkinRepository(
         )
     }
 
+    /** Finds a valid skin's file by name (any case), for resolving a skin's `extends`. */
+    fun lookup(): (String) -> SkinFile? = lookupIn(_entries.value)
+
     private fun lookupIn(list: List<SkinEntry>): (String) -> SkinFile? = { name ->
         list.firstOrNull { it.error == null && it.file != null && it.name.equals(name, ignoreCase = true) }?.file
     }

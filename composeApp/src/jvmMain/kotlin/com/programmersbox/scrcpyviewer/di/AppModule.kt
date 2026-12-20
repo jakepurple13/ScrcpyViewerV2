@@ -128,6 +128,7 @@ import com.programmersbox.scrcpyviewer.ui.devices.DevicesModule
 import com.programmersbox.scrcpyviewer.runmany.PhoneJobs
 import com.programmersbox.scrcpyviewer.runmany.RunManyEngine
 import com.programmersbox.scrcpyviewer.runmany.RunManyModule
+import com.programmersbox.scrcpyviewer.skins.editor.SkinsModule
 import java.nio.file.Path
 import java.nio.file.Paths
 
@@ -144,7 +145,7 @@ fun interface AdbClientFactory {
 @Module(
     includes = [
         StorageModule::class, AdbModule::class, MirrorModule::class, UpdateModule::class, AgentModule::class,
-        ActionsModule::class, DevicesModule::class, RunManyModule::class,
+        ActionsModule::class, DevicesModule::class, RunManyModule::class, SkinsModule::class,
     ],
 )
 @Configuration
