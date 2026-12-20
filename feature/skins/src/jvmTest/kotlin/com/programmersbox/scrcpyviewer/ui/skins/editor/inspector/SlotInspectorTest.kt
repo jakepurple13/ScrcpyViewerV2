@@ -234,5 +234,42 @@ class SlotInspectorTest {
             layouts.isEmpty() || layouts.any { l -> l.lineCount > 1 || (0 until l.lineCount).any(l::isLineEllipsized) }
         }
         assertTrue(squeezed.isEmpty(), "texts squeezed under 40 px: ${squeezed.map { it.texts() to it.size.width }}")
+        val outside = nodes().filter { it.size.width > 0 && (it.boundsInRoot.left < -1f || it.boundsInRoot.right > 321f) }
+        assertTrue(outside.isEmpty(), "outside the 320 px root: ${outside.map { it.texts() to it.boundsInRoot }}")
+    }
+
+    @Test
+    fun borderMenuAt320() = scene(stateOf(empty), width = 320) {
+        assertTrue(radio("Outline") == null, "border is a menu at 320")
+        val label = assertNotNull(text("Border"))
+        val menu = assertNotNull(
+            nodes().filter { SemanticsActions.OnClick in it.config && it.boundsInRoot.top >= label.boundsInRoot.top - 1f }
+                .minByOrNull { it.boundsInRoot.top },
+            "no border menu button",
+        )
+        click(menu)
+        click(assertNotNull(button("Outline"), "no Outline item"))
+        assertEquals(BorderKind.Outline, edits.single().first.recipeAt(SkinSlot.Panel, null).border?.kind)
+    }
+
+    @Test
+    fun outlineBorderShowsWidthAt320() = scene(
+        stateOf("""{"format":1,"name":"S","components":{"panel":{"border":{"kind":"outline"}}}}"""), width = 320,
+    ) {
+        assertTrue(has("Width"))
+    }
+
+    @Test
+    fun resetOnStateVariant() = scene(
+        stateOf(
+            """{"format":1,"name":"S","components":{"button":{"corner":9,"states":{"hover":{"corner":4},"pressed":{"corner":5}}}}}""",
+            SkinSlot.Button, SkinState.Hover,
+        ),
+    ) {
+        click(assertNotNull(button("Reset")))
+        val file = edits.single().first
+        assertEquals(null, file.recipeAt(SkinSlot.Button, SkinState.Hover).corner)
+        assertEquals(5f, file.recipeAt(SkinSlot.Button, SkinState.Pressed).corner)
+        assertEquals(9f, file.recipeAt(SkinSlot.Button, null).corner)
     }
 }

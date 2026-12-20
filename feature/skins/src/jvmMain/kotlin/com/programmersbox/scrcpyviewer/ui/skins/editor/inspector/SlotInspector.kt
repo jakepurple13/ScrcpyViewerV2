@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -47,12 +46,6 @@ import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenuItem
 import com.programmersbox.scrcpyviewer.ui.theme.Switch
 import com.programmersbox.scrcpyviewer.ui.theme.TextButton
 import kotlin.math.roundToInt
-
-/** A slider or color field in an [InspectorRow]: wide enough to use, narrow enough to leave `Reset` room. */
-private val FieldWidth = 208.dp
-
-/** The least a sub-row's control asks for beside its label; narrower panes stack it under the label. */
-private val FieldMinWidth = 200.dp
 
 private const val PillCorner = 999f
 private const val DefaultCorner = 12f
@@ -226,7 +219,7 @@ private fun <T> ChoiceRow(
 private fun SubRow(label: String, control: @Composable () -> Unit) {
     AdaptiveRow(
         text = { Text(label, style = MaterialTheme.typography.bodyMedium) },
-        control = { Box(Modifier.widthIn(min = FieldMinWidth)) { control() } },
+        control = { Box(Modifier.widthIn(min = 200.dp)) { control() } },
         modifier = Modifier.padding(start = 12.dp),
         textMin = 84.dp,
         fillControlWhenStacked = true,
@@ -349,7 +342,6 @@ private fun TextRow(e: Editing) {
     InspectorRow("Text", set = e.own.text != null, onReset = { e.reset(RecipeField.Text) }, enabled = e.enabled) {
         ColorField(
             value = e.own.text,
-            modifier = Modifier.width(FieldWidth),
             inherited = e.argb(shown),
             tokens = e.tokens,
             enabled = e.enabled,
@@ -400,7 +392,7 @@ private fun CornerRow(e: Editing) {
     val shown = e.own.corner ?: e.inherited.corner ?: DefaultCorner
     val pill = shown >= PillCorner
     InspectorRow("Corner", set = e.own.corner != null, onReset = { e.reset(RecipeField.Corner) }, enabled = e.enabled) {
-        Column(Modifier.width(FieldWidth), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             DpSlider(
                 value = e.own.corner?.coerceAtMost(32f), inherited = shown.coerceAtMost(32f), range = 0f..32f, steps = 0,
                 enabled = e.enabled,
@@ -467,7 +459,7 @@ private fun NudgeRow(e: Editing) {
     val shown = e.own.offset ?: e.inherited.offset ?: SkinOffset(0f, 0f)
     val set = e.own.offset != null
     InspectorRow("Nudge", set = set, onReset = { e.reset(RecipeField.Offset) }, enabled = e.enabled) {
-        Column(Modifier.width(FieldWidth)) {
+        Column {
             for ((axis, value) in listOf("X" to shown.x, "Y" to shown.y)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(axis, style = MaterialTheme.typography.labelMedium)
@@ -489,14 +481,12 @@ private fun NudgeRow(e: Editing) {
 private fun BrightnessRow(e: Editing) {
     val shown = e.own.brightness ?: e.inherited.brightness ?: 1f
     InspectorRow("Brightness", set = e.own.brightness != null, onReset = { e.reset(RecipeField.Brightness) }, enabled = e.enabled) {
-        Box(Modifier.width(FieldWidth)) {
-            DpSlider(
-                value = e.own.brightness, inherited = shown, range = 0.6f..1.4f, steps = 0, enabled = e.enabled,
-                onChange = { e.put(e.own.copy(brightness = (it * 100).roundToInt() / 100f), "brightness") },
-                onDone = e.onDone,
-                format = { "%.2f".format(it) },
-            )
-        }
+        DpSlider(
+            value = e.own.brightness, inherited = shown, range = 0.6f..1.4f, steps = 0, enabled = e.enabled,
+            onChange = { e.put(e.own.copy(brightness = (it * 100).roundToInt() / 100f), "brightness") },
+            onDone = e.onDone,
+            format = { "%.2f".format(java.util.Locale.ROOT, it) },
+        )
     }
 }
 
