@@ -101,6 +101,9 @@ internal fun StyleControl(b: SettingsBindings) {
                 }
             }
         }
+        AnimatedVisibility(theme.style == ThemeStyle.Custom, enter = expandVertically(layoutSpring()) + fadeIn(), exit = shrinkVertically(layoutSpring()) + fadeOut()) {
+            SkinSection(b)
+        }
         AnimatedVisibility(theme.style == ThemeStyle.Retro, enter = expandVertically(layoutSpring()) + fadeIn(), exit = shrinkVertically(layoutSpring()) + fadeOut()) {
             // The segments go under the label when the label would get less than 160 dp.
             AdaptiveRow(

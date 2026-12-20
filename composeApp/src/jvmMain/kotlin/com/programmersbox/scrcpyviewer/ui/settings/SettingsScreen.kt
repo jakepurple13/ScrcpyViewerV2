@@ -1,6 +1,7 @@
 package com.programmersbox.scrcpyviewer.ui.settings
 
 import com.programmersbox.scrcpyviewer.ui.common.revealInFolder
+import com.programmersbox.scrcpyviewer.ui.common.openExternally
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -75,6 +76,18 @@ fun SettingsScreen(
         onRetroPalette = viewModel::setRetroPalette,
         onDesktopBlur = viewModel::setDesktopBlur,
         onGlassOpacity = viewModel::setGlassOpacity,
+        onPickSkin = viewModel::pickSkin,
+        onNewSkin = viewModel::newSkin,
+        onImportSkin = viewModel::importSkinFromDialog,
+        onExportSkin = viewModel::exportSkin,
+        onDuplicateSkin = viewModel::duplicateSkin,
+        onAskDeleteSkin = viewModel::askDeleteSkin,
+        onConfirmDeleteSkin = viewModel::confirmDeleteSkin,
+        onResolveSkinClash = viewModel::resolveClash,
+        onDismissSkinDialog = viewModel::dismissSkinDialog,
+        onEditSkin = { openExternally(viewModel.skinsDir.resolve(it).toString()) },
+        onRevealSkin = { revealInFolder(viewModel.skinsDir.resolve(it)) },
+        onOpenSkinsFolder = { openExternally(viewModel.skinsDir.toString()) },
         onDefaultPreset = viewModel::setDefaultPreset,
         onAnimateMirrorWindows = viewModel::setAnimateMirrorWindows,
         onShowTrayIcon = viewModel::setShowTrayIcon,
@@ -137,6 +150,7 @@ fun SettingsScreen(
         onQuery = viewModel::setQuery,
     )
     SettingsContent(state, updates, nav, actions, modifier)
+    SkinDialogs(state.skinDialog, actions)
     if (showAiSkillDialog) {
         AddAiSkillDialog(
             rows = state.aiSkill, home = System.getProperty("user.home"),

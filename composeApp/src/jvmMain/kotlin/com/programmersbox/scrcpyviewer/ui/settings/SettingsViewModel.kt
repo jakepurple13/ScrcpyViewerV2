@@ -492,6 +492,9 @@ class SettingsViewModel(
         it.copy(themeStyle = style.name, customSkin = skin)
     }
 
+    /** The user's skins folder, for Edit, Show in folder and Open skins folder. */
+    val skinsDir: Path get() = skins.skinsDir
+
     /** Picks skin [id] for the Custom style. */
     fun pickSkin(id: SkinId) = themeChange { it.copy(customSkin = id.value) }
 
