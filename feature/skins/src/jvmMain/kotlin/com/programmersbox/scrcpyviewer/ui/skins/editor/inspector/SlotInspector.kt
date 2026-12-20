@@ -113,7 +113,7 @@ fun SlotInspector(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (state.error != null) {
-            Text("Fix the code error to use the inspector.", style = MaterialTheme.typography.bodyMedium)
+            InspectorOffNotice()
             return@Column
         }
         if (part == null || file == null) return@Column
@@ -128,13 +128,7 @@ fun SlotInspector(
             Text("Show in preview", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
             Switch(checked = state.forcePreview, onCheckedChange = { onToggleForce() })
         }
-        if (state.notes.isNotEmpty()) {
-            Text(
-                "Changes here rewrite the file and drop ${state.notes.size} unknown entries. See Code.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        UnknownEntriesNote(state.notes.size)
 
         FillRows(e)
         TextRow(e)
@@ -145,6 +139,21 @@ fun SlotInspector(
         BrightnessRow(e)
         FontRow(e, fonts)
     }
+}
+
+/** Shown in place of every control while the draft has a code error. */
+@Composable
+internal fun InspectorOffNotice() = Text("Fix the code error to use the inspector.", style = MaterialTheme.typography.bodyMedium)
+
+/** Warns that an inspector edit re-encodes the file and drops the parser's [count] unknown entries. Nothing for 0. */
+@Composable
+internal fun UnknownEntriesNote(count: Int) {
+    if (count == 0) return
+    Text(
+        "Changes here rewrite the file and drop $count unknown entries. See Code.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 /** What one inspector row needs to read and write the picked slot's recipe. */
@@ -216,7 +225,7 @@ private fun <T> ChoiceRow(
 
 /** A part of a row above it, indented: a label beside its control. It has no `Reset` of its own. */
 @Composable
-private fun SubRow(label: String, control: @Composable () -> Unit) {
+internal fun SubRow(label: String, control: @Composable () -> Unit) {
     AdaptiveRow(
         text = { Text(label, style = MaterialTheme.typography.bodyMedium) },
         control = { Box(Modifier.widthIn(min = 200.dp)) { control() } },
