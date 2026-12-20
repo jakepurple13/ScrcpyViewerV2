@@ -13,6 +13,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.nio.file.Files
@@ -154,7 +156,8 @@ class SettingsSkinsTest {
         val ask = vm.state.value.skinDialog as SkinDialog.ConfirmDelete
         assertEquals("gone.json", ask.fileName)
         vm.confirmDeleteSkin()
-        waitFor { settings.settings.value.customSkin == BuiltinSkins.first.value }
+        // The pick moves before the file goes, so wait for both.
+        waitFor { settings.settings.value.customSkin == BuiltinSkins.first.value && !skinsDir.resolve("gone.json").exists() }
         assertTrue(!skinsDir.resolve("gone.json").exists())
         assertEquals("Custom", settings.settings.value.themeStyle)
         assertNull(vm.state.value.skinDialog)
@@ -193,5 +196,40 @@ class SettingsSkinsTest {
         assertTrue(row.swatches.isEmpty())
         assertEquals(id.value, settings.settings.value.customSkin)
         assertEquals("Custom", settings.settings.value.themeStyle)
+    }
+
+    @Test
+    fun deletingPickedSkinNeverShowsMissingRow() {
+        val vm = vm()
+        val id = repo.create("Doomed", "Material").getOrThrow()
+        vm.setStyle(com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle.Custom)
+        vm.pickSkin(id)
+        waitFor { vm.state.value.skins.any { it.entry.id == id } }
+        val seen = java.util.concurrent.CopyOnWriteArrayList<SettingsUiState>()
+        val job = scope.launch { vm.state.collect { seen += it } }
+        vm.askDeleteSkin(id)
+        vm.confirmDeleteSkin()
+        waitFor { settings.settings.value.customSkin == BuiltinSkins.first.value && vm.state.value.skins.none { it.entry.id == id } }
+        job.cancel()
+        assertTrue(seen.none { st -> st.skins.any { it.entry.error == com.programmersbox.scrcpyviewer.skins.SkinError.Missing } })
+        assertEquals(BuiltinSkins.first.value, settings.settings.value.customSkin)
+    }
+
+    @Test
+    fun failedDeleteKeepsPick() {
+        val vm = vm()
+        val id = repo.create("Stuck", "Material").getOrThrow()
+        vm.pickSkin(id)
+        waitFor { vm.state.value.skins.any { it.entry.id == id } }
+        vm.askDeleteSkin(id)
+        // A read-only folder: the delete fails.
+        assertTrue(skinsDir.toFile().setWritable(false))
+        try {
+            vm.confirmDeleteSkin()
+            waitFor { vm.state.value.skinDialog is SkinDialog.Failed }
+            assertEquals(id.value, settings.settings.value.customSkin)
+        } finally {
+            skinsDir.toFile().setWritable(true)
+        }
     }
 }

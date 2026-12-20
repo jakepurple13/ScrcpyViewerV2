@@ -571,10 +571,15 @@ class SettingsViewModel(
     fun confirmDeleteSkin() {
         val ask = skinDialog.value as? SkinDialog.ConfirmDelete ?: return
         skinDialog.value = null
+        // The pick moves first: with the file gone and the old pick still set, the list would flash a Missing row.
+        val wasPicked = appSettings.settings.value.customSkin == ask.id.value
+        if (wasPicked) pickSkin(BuiltinSkins.first)
         viewModelScope.launch {
             withContext(Dispatchers.IO) { skins.delete(ask.id) }
-                .onSuccess { if (appSettings.settings.value.customSkin == ask.id.value) pickSkin(BuiltinSkins.first) }
-                .onFailure { skinDialog.value = SkinDialog.Failed("Delete", it.message ?: "Could not delete the file") }
+                .onFailure {
+                    if (wasPicked) pickSkin(ask.id)
+                    skinDialog.value = SkinDialog.Failed("Delete", it.message ?: "Could not delete the file")
+                }
         }
     }
 

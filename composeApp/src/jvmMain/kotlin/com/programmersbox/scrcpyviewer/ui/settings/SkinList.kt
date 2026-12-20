@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.settings
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,14 +20,8 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.animation.core.Animatable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.unit.Constraints
-import kotlin.math.roundToInt
-import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
-import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,21 +31,25 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.skins.BuiltinSkins
 import com.programmersbox.scrcpyviewer.skins.SkinError
 import com.programmersbox.scrcpyviewer.skins.SkinId
 import com.programmersbox.scrcpyviewer.skins.SkinWarning
 import com.programmersbox.scrcpyviewer.skins.label
+import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.common.OpenPlatform
 import com.programmersbox.scrcpyviewer.ui.common.RowOrigin
 import com.programmersbox.scrcpyviewer.ui.common.highlightContainer
 import com.programmersbox.scrcpyviewer.ui.common.highlightPart
+import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import com.programmersbox.scrcpyviewer.ui.common.rememberRowHighlight
 import com.programmersbox.scrcpyviewer.ui.common.revealLabel
 import com.programmersbox.scrcpyviewer.ui.common.rowOrigin
@@ -63,6 +62,7 @@ import com.programmersbox.scrcpyviewer.ui.theme.OutlinedButton
 import com.programmersbox.scrcpyviewer.ui.theme.listRow
 import com.programmersbox.scrcpyviewer.ui.theme.materialRows
 import com.programmersbox.scrcpyviewer.ui.theme.styledCorner
+import kotlin.math.roundToInt
 
 /** Below this section width a row's tags wrap under its name (a 520 dp window leaves about 340 dp). */
 private val TagsInlineMinWidth = 420.dp
@@ -180,7 +180,7 @@ private fun SkinListRow(
             )
         }
         if (entry.error != SkinError.Missing) SkinMenu(row, actions)
-        else Box(Modifier.size(8.dp))
+        else Box(Modifier.size(48.dp))
     }
 }
 
