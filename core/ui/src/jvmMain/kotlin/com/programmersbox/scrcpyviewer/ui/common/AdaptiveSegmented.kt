@@ -133,6 +133,10 @@ private fun <T> SegmentedForm(
     segmentModifier: (T) -> Modifier,
     enabled: Boolean,
 ) {
+    // A skin that draws a selected segment itself shows no check on it.
+    val skinSelected = com.programmersbox.scrcpyviewer.ui.theme.skinHasState(
+        com.programmersbox.scrcpyviewer.skins.SkinSlot.Segmented, com.programmersbox.scrcpyviewer.skins.SkinState.Selected,
+    )
     SingleChoiceSegmentedButtonRow(if (fillWidth) Modifier.fillMaxWidth() else Modifier) {
         options.forEachIndexed { index, option ->
             val isSelected = option.value == selected
@@ -150,7 +154,7 @@ private fun <T> SegmentedForm(
                     icon = option.icon?.let { vector ->
                         {
                             SegmentedButtonDefaults.Icon(
-                                active = isSelected && !labelsHidden,
+                                active = isSelected && !labelsHidden && !skinSelected,
                                 // Icons only: the icon carries the label, so the segment keeps an accessible name.
                                 inactiveContent = {
                                     Icon(vector, option.label.takeIf { labelsHidden }, Modifier.size(SegmentedButtonDefaults.IconSize))

@@ -70,6 +70,38 @@ class SkinFeedbackTest {
     }
 
     @Test
+    fun `outline border sits around the indicator, not over it`() {
+        val theme = skin(""""progress":{"fill":"#000000","text":"#00ff00","corner":0,"border":{"kind":"outline","width":2,"color":"#0000ff"}}""")
+        val p = shot(theme, 200, 8) { LinearProgressIndicator(progress = { 0.6f }, modifier = Modifier.width(200.dp)) }
+        assertEquals(Color(0xFF00FF00), p[60, 4], "indicator at 30% mid-height")
+        assertEquals(Color(0xFF0000FF), p[60, 0], "outline above it")
+        assertEquals(Color(0xFF000000), p[150, 4], "track past the indicator")
+    }
+
+    @Test
+    fun `bevel border sits around the indicator`() {
+        val theme = skin(""""progress":{"fill":"#000000","text":"#00ff00","corner":0,"border":{"kind":"bevelIn"}}""")
+        val p = shot(theme, 200, 12) { LinearProgressIndicator(progress = { 0.6f }, modifier = Modifier.width(200.dp)) }
+        assertEquals(Color(0xFF00FF00), p[60, 4], "indicator at 30% mid-height")
+    }
+
+    @Test
+    fun `text-only recipe keeps the track and colors the indicator`() {
+        val theme = skin(""""progress":{"text":"#00ff00"}""")
+        val p = shot(theme, 200, 8) { LinearProgressIndicator(progress = { 0.5f }, modifier = Modifier.width(200.dp)) }
+        assertEquals(Color(0xFF00FF00), p[50, 2])
+        assertTrue(p[150, 2] != Color(0xFF00FF00) && p[150, 2] != Color.White, "track drawn: ${p[150, 2]}")
+    }
+
+    @Test
+    fun `indeterminate bar under a bordered recipe keeps the border around the track`() {
+        val theme = skin(""""progress":{"fill":"#000000","text":"#00ff00","corner":0,"border":{"kind":"outline","width":2,"color":"#0000ff"}}""")
+        val p = shot(theme, 200, 8) { LinearProgressIndicator(modifier = Modifier.width(200.dp)) }
+        assertEquals(Color(0xFF0000FF), p[100, 0], "outline above the track")
+        assertEquals(Color(0xFF0000FF), p[0, 4], "outline left of the track")
+    }
+
+    @Test
     fun `circular progress uses text`() {
         val theme = skin(""""progress":{"text":"#ff0000"}""")
         val p = shot(theme, 48, 48) {

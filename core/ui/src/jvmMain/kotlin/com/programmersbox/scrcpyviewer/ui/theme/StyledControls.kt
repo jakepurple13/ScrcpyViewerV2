@@ -38,11 +38,13 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -285,7 +287,7 @@ fun FilledIconButton(
             SkinnedIconButton(
                 onClick, modifier, enabled, shape, source,
                 defaultFill = if (custom) colors.containerColor else scheme.primary, defaultText = scheme.onPrimary,
-                callerContent = if (custom) colors.contentColor else null, content = content,
+                callerContent = colors.contentColor, callerFill = true, content = content,
             )
         }
         return
@@ -614,16 +616,17 @@ fun LinearProgressIndicator(
         androidx.compose.material3.LinearProgressIndicator(progress, modifier, color, trackColor, strokeCap, gapSize, drawStopIndicator)
         return
     }
-    val corner = look.corner ?: 999.dp
-    androidx.compose.material3.LinearProgressIndicator(
-        progress = progress,
-        modifier = modifier.skinPart(look, skinShape(corner), trackColor),
-        color = look.text ?: color,
-        trackColor = Color.Transparent,
-        strokeCap = strokeCap,
-        gapSize = 0.dp,
-        drawStopIndicator = {},
-    )
+    SkinnedLinearTrack(look, trackColor, modifier) { inner ->
+        androidx.compose.material3.LinearProgressIndicator(
+            progress = progress,
+            modifier = inner,
+            color = look.text ?: color,
+            trackColor = Color.Transparent,
+            strokeCap = strokeCap,
+            gapSize = 0.dp,
+            drawStopIndicator = {},
+        )
+    }
 }
 
 /** Material's indeterminate linear progress bar. Same parameters as [androidx.compose.material3.LinearProgressIndicator]. */
@@ -639,13 +642,37 @@ fun LinearProgressIndicator(
         androidx.compose.material3.LinearProgressIndicator(modifier, color, trackColor, strokeCap)
         return
     }
-    val corner = look.corner ?: 999.dp
-    androidx.compose.material3.LinearProgressIndicator(
-        modifier = modifier.skinPart(look, skinShape(corner), trackColor),
-        color = look.text ?: color,
-        trackColor = Color.Transparent,
-        strokeCap = strokeCap,
-    )
+    SkinnedLinearTrack(look, trackColor, modifier) { inner ->
+        androidx.compose.material3.LinearProgressIndicator(
+            modifier = inner,
+            color = look.text ?: color,
+            trackColor = Color.Transparent,
+            strokeCap = strokeCap,
+        )
+    }
+}
+
+/** How far a recipe's border reaches into the bar: a bevel's two rings, an outline's width, nothing for the rest. */
+private fun progressBorderInset(look: PartLook): Dp = when (look.border?.kind) {
+    BorderKind.Bevel, BorderKind.BevelIn -> 2.dp
+    BorderKind.Outline -> (look.border?.widthDp ?: 1f).dp
+    else -> 0.dp
+}
+
+/**
+ * The recipe's track (fill, border, shadow) on a wrapper, with Material's 4 dp indicator inset by the border so the
+ * border is drawn around it, not over it.
+ */
+@Composable
+private fun SkinnedLinearTrack(look: PartLook, trackColor: Color, modifier: Modifier, indicator: @Composable (Modifier) -> Unit) {
+    val inset = progressBorderInset(look)
+    val shape = skinShape(look.corner ?: 999.dp)
+    Box(
+        modifier.height(4.dp + inset * 2).skinPart(look, shape, trackColor),
+        propagateMinConstraints = true,
+    ) {
+        indicator(Modifier.padding(inset))
+    }
 }
 
 /**
@@ -1490,11 +1517,23 @@ fun DropdownMenu(
     }
     val (look, _) = skinLook(SkinSlot.Menu, emptySet())
     val partShape = look.corner?.let(::skinShape) ?: MaterialTheme.shapes.extraSmall
+    // The Material surface clips to its bounds, so pad it by the recipe's outer shadows to keep them in view.
+    val reach = look.shadows.filter { !it.inset }.fold(PaddingValues(0.dp)) { acc, s ->
+        val r = s.blur + s.spread.coerceAtLeast(0.dp)
+        PaddingValues(
+            start = maxOf(acc.calculateLeftPadding(LayoutDirection.Ltr), (r - s.offset.x).coerceAtLeast(0.dp)),
+            top = maxOf(acc.calculateTopPadding(), (r - s.offset.y).coerceAtLeast(0.dp)),
+            end = maxOf(acc.calculateRightPadding(LayoutDirection.Ltr), (r + s.offset.x).coerceAtLeast(0.dp)),
+            bottom = maxOf(acc.calculateBottomPadding(), (r + s.offset.y).coerceAtLeast(0.dp)),
+        )
+    }
     androidx.compose.material3.DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
-        modifier = Modifier.skinPart(look, partShape, MaterialTheme.colorScheme.surfaceContainer).then(modifier),
-        offset = offset,
+        modifier = Modifier.padding(reach).skinPart(look, partShape, MaterialTheme.colorScheme.surfaceContainer).then(modifier),
+        offset = androidx.compose.ui.unit.DpOffset(
+            offset.x - reach.calculateLeftPadding(LayoutDirection.Ltr), offset.y - reach.calculateTopPadding(),
+        ),
         scrollState = scrollState,
         properties = properties,
         shape = partShape,
@@ -1580,9 +1619,11 @@ fun DialogSurface(
 ) {
     val style = if (materialLook && currentStyle != ThemeStyle.Custom) ThemeStyle.Material else currentStyle
     val skinDialog = skinSlotModifier(SkinSlot.Dialog, emptySet(), shape, MaterialTheme.colorScheme.surfaceContainerHigh)
+    // The Surface clips to the recipe's corner too, so the card and its clip agree.
+    val surfaceShape = if (skinDialog != null) skinLook(SkinSlot.Dialog, emptySet()).first.corner?.let(::skinShape) ?: shape else shape
     androidx.compose.material3.Surface(
         modifier.then(skinDialog ?: if (style == ThemeStyle.Material || style == ThemeStyle.Custom) Modifier else Modifier.styleRaised(shape)),
-        shape = shape,
+        shape = surfaceShape,
         color = if (skinDialog != null) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh,
         contentColor = MaterialTheme.colorScheme.onSurface,
         tonalElevation = if (skinDialog == null && (style == ThemeStyle.Material || style == ThemeStyle.Custom)) 6.dp else 0.dp,
