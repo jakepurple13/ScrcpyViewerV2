@@ -133,6 +133,8 @@ import com.programmersbox.scrcpyviewer.ui.presets.PresetsViewModel
 import com.programmersbox.scrcpyviewer.ui.settings.NativeSettingsFileDialogs
 import com.programmersbox.scrcpyviewer.ui.settings.SettingsScreen
 import com.programmersbox.scrcpyviewer.ui.settings.SettingsViewModel
+import com.programmersbox.scrcpyviewer.ui.settings.SkinFileDrop
+import com.programmersbox.scrcpyviewer.ui.settings.firstTaking
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme
 import com.programmersbox.scrcpyviewer.ui.update.UpdateDialog
@@ -683,8 +685,15 @@ fun App(
             onDrop = { mode, file -> runManyViewModel.on(RunManyEvent.UseFile(mode, file)) },
         )
     }
-    val reportDrop = remember(bugReportWindows, runManyDrop) {
-        dropTarget({ zips -> zips.forEach { bugReportWindows.open(it) } }, { latestOpenTraces(it) }, runManyDrop)
+    // One .json dropped on Settings imports as a skin, the same path as Import…; its dialogs show on Settings.
+    val skinDrop = remember(navigator, settingsViewModel) {
+        SkinFileDrop(
+            active = { navigator.current == TopLevelRoute.Settings },
+            onDrop = settingsViewModel::importSkin,
+        )
+    }
+    val reportDrop = remember(bugReportWindows, runManyDrop, skinDrop) {
+        dropTarget({ zips -> zips.forEach { bugReportWindows.open(it) } }, { latestOpenTraces(it) }, firstTaking(runManyDrop, skinDrop))
     }
     // A file that isn't a report, or a job that ended: said in this window whichever screen is up.
     LaunchedEffect(bugReportWindows) { bugReportWindows.errors.collect { snackbar.showSnackbar(it) } }

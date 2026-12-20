@@ -118,6 +118,14 @@ class SettingsSkinsTest {
     }
 
     @Test
+    fun droppedNonSkinJsonIsRefused() {
+        val vm = vm()
+        vm.importSkin(skinFile("other", """{"a":1}"""))
+        waitFor { vm.state.value.skinDialog is SkinDialog.Refused }
+        assertTrue(vm.state.value.skinDialog is SkinDialog.Refused)
+    }
+
+    @Test
     fun cancelledImportChangesNothing() {
         val vm = vm()
         val before = settings.settings.value
