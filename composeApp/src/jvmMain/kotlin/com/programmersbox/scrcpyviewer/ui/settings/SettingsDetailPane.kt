@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.settings
 
+import com.programmersbox.scrcpyviewer.ui.theme.skinFillOr
 import com.programmersbox.scrcpyviewer.ui.theme.stylePane
 
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +19,7 @@ import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.compose.runtime.remember
 import androidx.compose.ui.unit.dp
+import com.programmersbox.scrcpyviewer.skins.SkinSlot
 import com.programmersbox.scrcpyviewer.ui.common.AdaptiveRow
 import com.programmersbox.scrcpyviewer.ui.common.ControlSize
 import com.programmersbox.scrcpyviewer.ui.common.staggerDelayMillis
@@ -38,7 +40,7 @@ fun SettingsDetailPane(
             if (category == null) return@Column
             Text(category.title, Modifier.fillMaxWidth(), style = MaterialTheme.typography.headlineSmall)
             category.header(bindings)
-            Surface(Modifier.stylePane(MaterialTheme.shapes.large), color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.large) {
+            Surface(Modifier.stylePane(MaterialTheme.shapes.large), color = skinFillOr(SkinSlot.Panel, MaterialTheme.colorScheme.surfaceContainer), shape = MaterialTheme.shapes.large) {
                 // The rows fill in one after another when they appear and whenever search changes which are shown.
                 val shownIds = remember(entries) { entries.map { it.id } }
                 Column {

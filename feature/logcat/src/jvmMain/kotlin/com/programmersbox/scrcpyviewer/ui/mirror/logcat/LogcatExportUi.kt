@@ -41,11 +41,12 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
+import com.programmersbox.scrcpyviewer.ui.theme.CircularProgressIndicator
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenu
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenuItem
+import com.programmersbox.scrcpyviewer.ui.theme.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -205,12 +206,7 @@ internal fun LogcatExportButton(controller: LogcatController, motion: Boolean, p
     }
     TooltipArea(
         tooltip = {
-            Surface(shape = RoundedCornerShape(4.dp), color = scheme.inverseSurface) {
-                Text(
-                    tooltip, Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    style = MaterialTheme.typography.bodySmall, color = scheme.inverseOnSurface,
-                )
-            }
+            LabelTooltip(tooltip, shape = RoundedCornerShape(4.dp))
         },
     ) {
         Box(

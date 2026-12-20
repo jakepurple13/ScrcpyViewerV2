@@ -23,8 +23,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -56,6 +54,8 @@ import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LevelBadge
 import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogRowStyle
 import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatColors
 import com.programmersbox.scrcpyviewer.ui.theme.AssistChip
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenu
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenuItem
 import com.programmersbox.scrcpyviewer.ui.theme.FilterChip
 import com.programmersbox.scrcpyviewer.ui.theme.OutlinedTextField
 import com.programmersbox.scrcpyviewer.ui.theme.styledCorner

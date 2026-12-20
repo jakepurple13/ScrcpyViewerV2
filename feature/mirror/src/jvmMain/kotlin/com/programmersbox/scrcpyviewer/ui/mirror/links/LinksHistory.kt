@@ -28,7 +28,8 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
+import com.programmersbox.scrcpyviewer.ui.theme.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -253,12 +254,7 @@ private fun Tip(text: String, content: @Composable () -> Unit) {
     val colors = MaterialTheme.colorScheme
     TooltipArea(
         tooltip = {
-            Surface(shape = RoundedCornerShape(4.dp), color = colors.inverseSurface) {
-                Text(
-                    text, Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    style = MaterialTheme.typography.bodySmall, color = colors.inverseOnSurface,
-                )
-            }
+            LabelTooltip(text, shape = RoundedCornerShape(4.dp))
         },
     ) { content() }
 }

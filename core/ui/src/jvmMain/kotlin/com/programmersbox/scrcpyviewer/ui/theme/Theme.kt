@@ -8,6 +8,7 @@ import com.programmersbox.scrcpyviewer.ui.theme.skin.skinShapes
 import com.programmersbox.scrcpyviewer.ui.theme.skin.skinTokens
 import com.programmersbox.scrcpyviewer.ui.theme.skin.skinTypography
 
+import androidx.compose.foundation.LocalScrollbarStyle
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -75,6 +76,8 @@ private fun SkinTheme(theme: AppTheme, looks: SkinLooks, dark: Boolean, content:
     val skin = remember(looks, skinDark) { ResolvedSkin(if (skinDark) looks.dark else looks.light) }
     val scheme = remember(skin, skinDark) { colorSchemeFor(AppTheme(), skinDark).fromSkin(skin.spec) }
     val tokens = remember(skin, scheme, dark) { skinTokens(skin, scheme, dark) }
+    val baseBar = LocalScrollbarStyle.current
+    val bar = remember(skin, baseBar) { skinScrollbarStyle(skin, baseBar) }
     CompositionLocalProvider(
         LocalAppTheme provides theme, LocalNeonGlow provides null, LocalStyleTokens provides tokens,
         LocalSkin provides skin,
@@ -83,7 +86,10 @@ private fun SkinTheme(theme: AppTheme, looks: SkinLooks, dark: Boolean, content:
             colorScheme = scheme,
             shapes = remember(skin) { skinShapes(skin.corner) },
             typography = remember(skin) { skinTypography(skin) },
-            content = content,
+            content = {
+                // Only a skin with a `scrollbar` recipe changes the bars; the others keep the platform's.
+                if (bar != null) CompositionLocalProvider(LocalScrollbarStyle provides bar, content = content) else content()
+            },
         )
     }
 }

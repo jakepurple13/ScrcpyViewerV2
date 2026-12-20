@@ -5,6 +5,7 @@ import androidx.compose.animation.SizeTransform
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.TooltipArea
 import androidx.compose.material3.Surface
+import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import androidx.compose.animation.AnimatedVisibility
@@ -39,11 +40,8 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -79,6 +77,9 @@ import com.programmersbox.scrcpyviewer.files.kindOf
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
 import com.programmersbox.scrcpyviewer.ui.common.OPEN_MILLIS
 import com.programmersbox.scrcpyviewer.ui.theme.FilterChip
+import com.programmersbox.scrcpyviewer.ui.theme.IconButton
+import com.programmersbox.scrcpyviewer.ui.theme.LinearProgressIndicator
+import com.programmersbox.scrcpyviewer.ui.theme.TextButton
 import com.programmersbox.scrcpyviewer.ui.theme.styledCorner
 import java.time.ZoneId
 import java.util.Locale
@@ -433,14 +434,7 @@ private fun RevealButton(motion: Boolean, onClick: () -> Unit) {
     ) { icon ->
         if (icon) {
             TooltipArea(
-                tooltip = {
-                    Surface(shape = styledCorner(4.dp), color = colors.inverseSurface) {
-                        Text(
-                            "Show in folder", Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            style = MaterialTheme.typography.bodySmall, color = colors.inverseOnSurface,
-                        )
-                    }
-                },
+                tooltip = { LabelTooltip("Show in folder") },
             ) {
                 Box(
                     Modifier.size(26.dp).clickable(role = Role.Button, onClick = onClick),

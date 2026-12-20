@@ -1,5 +1,9 @@
 package com.programmersbox.scrcpyviewer.ui.presets
 
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenu
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenuItem
+import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
+import com.programmersbox.scrcpyviewer.ui.theme.currentStyle
 import com.programmersbox.scrcpyviewer.ui.theme.materialRows
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -35,8 +39,6 @@ import com.programmersbox.scrcpyviewer.ui.theme.AlertDialog
 import com.programmersbox.scrcpyviewer.ui.theme.Button
 import com.programmersbox.scrcpyviewer.ui.theme.AssistChip
 import com.programmersbox.scrcpyviewer.ui.theme.FilterChip
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import com.programmersbox.scrcpyviewer.ui.theme.OutlinedButton
@@ -88,8 +90,6 @@ import com.programmersbox.scrcpyviewer.ui.common.rememberListDetailPanes
 import com.programmersbox.scrcpyviewer.ui.common.rememberRowHighlight
 import com.programmersbox.scrcpyviewer.ui.common.selectionHighlightTarget
 import com.programmersbox.scrcpyviewer.ui.common.switchDirection
-import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
-import com.programmersbox.scrcpyviewer.ui.theme.currentStyle
 import com.programmersbox.scrcpyviewer.ui.common.LocalSnackbarHostState
 import com.programmersbox.scrcpyviewer.ui.common.OptionRow
 import com.programmersbox.scrcpyviewer.ui.common.staggeredEntrance

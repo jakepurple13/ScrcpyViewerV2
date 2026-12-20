@@ -61,10 +61,10 @@ import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenu
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenuItem
+import com.programmersbox.scrcpyviewer.ui.theme.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -122,6 +122,7 @@ import com.programmersbox.scrcpyviewer.ui.common.SearchField
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import com.programmersbox.scrcpyviewer.ui.mirror.apps.AppPicker
 import com.programmersbox.scrcpyviewer.ui.mirror.apps.PickerNote
+import com.programmersbox.scrcpyviewer.ui.theme.SkinTooltipSurface
 import com.programmersbox.scrcpyviewer.ui.theme.TextButton
 
 /** The kind chips' names. */
@@ -247,11 +248,11 @@ private fun WholePhoneChip(holders: List<String>) {
     val colors = MaterialTheme.colorScheme
     TooltipArea(
         tooltip = {
-            Surface(shape = RoundedCornerShape(8.dp), color = colors.inverseSurface) {
+            SkinTooltipSurface(RoundedCornerShape(8.dp), colors.inverseSurface, colors.inverseOnSurface) {
                 Text(
                     "Every app on the phone goes through this computer while watching.",
                     Modifier.widthIn(max = 250.dp).padding(horizontal = 10.dp, vertical = 8.dp),
-                    style = MaterialTheme.typography.bodySmall, color = colors.inverseOnSurface,
+                    style = MaterialTheme.typography.bodySmall,
                 )
             }
         },
@@ -371,10 +372,10 @@ private fun HttpsChip(mode: HttpsMode) {
     val bgAnimated by animateColorAsState(bg, tween(300))
     TooltipArea(
         tooltip = {
-            Surface(shape = RoundedCornerShape(8.dp), color = colors.inverseSurface) {
+            SkinTooltipSurface(RoundedCornerShape(8.dp), colors.inverseSurface, colors.inverseOnSurface) {
                 Text(
                     mode.tooltip(), Modifier.widthIn(max = 250.dp).padding(horizontal = 10.dp, vertical = 8.dp),
-                    style = MaterialTheme.typography.bodySmall, color = colors.inverseOnSurface,
+                    style = MaterialTheme.typography.bodySmall,
                 )
             }
         },

@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.mirror.shots
 
+import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
 import com.programmersbox.scrcpyviewer.ui.common.shareBusyFade
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -49,7 +50,7 @@ import com.programmersbox.scrcpyviewer.ui.common.mimeFor
 import com.programmersbox.scrcpyviewer.ui.common.rememberShareAnchor
 import com.programmersbox.scrcpyviewer.ui.common.rememberShareLauncher
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.programmersbox.scrcpyviewer.ui.theme.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -641,14 +642,7 @@ internal class ShotLease(private val state: ScreenshotThumbnailState, private va
 internal fun Tip(label: String, content: @Composable () -> Unit) {
     TooltipArea(
         tooltip = {
-            Surface(shape = RoundedCornerShape(4.dp), color = MaterialTheme.colorScheme.inverseSurface) {
-                Text(
-                    label,
-                    Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.inverseOnSurface,
-                )
-            }
+            LabelTooltip(label, shape = RoundedCornerShape(4.dp))
         },
     ) { content() }
 }

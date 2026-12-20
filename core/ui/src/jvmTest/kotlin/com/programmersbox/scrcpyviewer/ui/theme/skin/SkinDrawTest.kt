@@ -64,6 +64,13 @@ class SkinDrawTest {
     }
 
     @Test
+    fun `soft border lift sits under the fill`() {
+        val p = render(look(PartFill.Solid(Color.Red), SkinBorder(BorderKind.Soft)), corner = 8.dp, sw = 160, sh = 100)
+        // The lift's shadows must not paint over the fill.
+        assertEquals(Color.Red, p[50, 20])
+    }
+
+    @Test
     fun `pill stays a stadium`() {
         val small = render(look(PartFill.Solid(Color.Red)), 100.dp, 24.dp, 999.dp)
         assertEquals(Color.White, small[0, 0])

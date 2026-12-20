@@ -24,7 +24,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -69,6 +68,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import com.programmersbox.scrcpyviewer.ui.common.rememberSelectionHighlight
 import com.programmersbox.scrcpyviewer.ui.common.selectionHighlight
 import com.programmersbox.scrcpyviewer.ui.common.selectionHighlightTarget
+import com.programmersbox.scrcpyviewer.ui.theme.CircularProgressIndicator
 import java.net.URI
 import java.time.LocalDate
 

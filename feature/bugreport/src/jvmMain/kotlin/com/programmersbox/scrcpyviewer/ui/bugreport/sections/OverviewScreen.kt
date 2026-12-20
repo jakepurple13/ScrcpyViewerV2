@@ -24,9 +24,7 @@ import androidx.compose.material.icons.outlined.BatteryStd
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.PhoneAndroid
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -52,6 +50,8 @@ import com.programmersbox.scrcpyviewer.bugreport.sections.patchAgeMonths
 import com.programmersbox.scrcpyviewer.ui.common.LayoutFlips
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.common.glideOnFlip
+import com.programmersbox.scrcpyviewer.ui.theme.CircularProgressIndicator
+import com.programmersbox.scrcpyviewer.ui.theme.LinearProgressIndicator
 import com.programmersbox.scrcpyviewer.ui.theme.goodColor
 import com.programmersbox.scrcpyviewer.ui.theme.isDarkScheme
 import java.time.LocalDateTime

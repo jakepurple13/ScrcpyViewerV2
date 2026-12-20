@@ -32,8 +32,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.TooltipArea
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.outlined.Mouse
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -65,7 +63,10 @@ import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.options.OptionValues
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedAccelerate
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
+import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
 import com.programmersbox.scrcpyviewer.ui.theme.Checkbox
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenu
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenuItem
 import com.programmersbox.scrcpyviewer.ui.theme.FilledTonalButton
 import com.programmersbox.scrcpyviewer.ui.theme.styledCorner
 import com.programmersbox.scrcpyviewer.ui.theme.warnColor
@@ -323,9 +324,7 @@ fun FollowingChip(
                 ) { compact ->
                     if (compact) {
                         TooltipArea(tooltip = {
-                            Surface(shape = styledCorner(4.dp), color = colors.inverseSurface) {
-                                Text(LAYOUT_DIFFERS, Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = colors.inverseOnSurface)
-                            }
+                            LabelTooltip(LAYOUT_DIFFERS)
                         }) {
                             Surface(Modifier.size(WARNING_ICON), shape = CircleShape, color = warn.copy(alpha = 0.16f), contentColor = warn) {
                                 Box(contentAlignment = Alignment.Center) {

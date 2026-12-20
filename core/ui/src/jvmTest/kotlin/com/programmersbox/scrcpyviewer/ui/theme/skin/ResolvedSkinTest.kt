@@ -64,7 +64,7 @@ class ResolvedSkinTest {
         val pressed = skin.look(SkinSlot.Button, setOf(SkinState.Pressed))!!
         assertEquals(DpOffset(1.dp, 1.dp), pressed.offset)
         assertEquals(BorderKind.BevelIn, pressed.border!!.kind)
-        assertNull(skin.look(SkinSlot.Tooltip, emptySet()))
+        assertNull(skin.look(SkinSlot.Window, emptySet()))
         assertEquals(0.dp, skin.corner)
     }
 

@@ -24,7 +24,6 @@ import com.programmersbox.scrcpyviewer.ui.mirror.files.rememberFilesBrowser
 import com.programmersbox.scrcpyviewer.ui.mirror.database.DatabaseWindow
 import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatWindow
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -110,6 +109,7 @@ import com.programmersbox.scrcpyviewer.ui.mirror.follow.rememberFollowStrip
 import com.programmersbox.scrcpyviewer.ui.mirror.follow.rememberWindowFollow
 import com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme
 import com.programmersbox.scrcpyviewer.ui.theme.AppTheme
+import com.programmersbox.scrcpyviewer.ui.theme.SnackbarHost
 import com.programmersbox.scrcpyviewer.ui.window.AppWindow
 import dev.nucleusframework.application.LocalNucleusApplicationScope
 import java.nio.file.Paths

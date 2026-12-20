@@ -23,14 +23,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.SegmentedButton
+import com.programmersbox.scrcpyviewer.skins.SkinSlot
 import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -53,9 +49,20 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import kotlin.math.roundToInt
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenu
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenuItem
+import com.programmersbox.scrcpyviewer.ui.theme.OutlinedButton
+import com.programmersbox.scrcpyviewer.ui.theme.SegmentedButton
+import com.programmersbox.scrcpyviewer.ui.theme.SingleChoiceSegmentedButtonRow
+import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
+import com.programmersbox.scrcpyviewer.ui.theme.currentStyle
+import com.programmersbox.scrcpyviewer.ui.theme.skinHas
+import com.programmersbox.scrcpyviewer.ui.theme.skinLook
 import com.programmersbox.scrcpyviewer.ui.theme.styledCorner
 import com.programmersbox.scrcpyviewer.ui.theme.styledSegmentShape
+import kotlin.math.roundToInt
+import com.programmersbox.scrcpyviewer.ui.theme.skin.skinPart
+import com.programmersbox.scrcpyviewer.ui.theme.skin.skinShape
 
 /** One choice of an [AdaptiveSegmentedButtons]: its [value], visible [label] and optional [icon]. */
 data class SegmentOption<T>(val value: T, val label: String, val icon: ImageVector? = null)
@@ -126,6 +133,10 @@ private fun <T> SegmentedForm(
     segmentModifier: (T) -> Modifier,
     enabled: Boolean,
 ) {
+    // A skin that draws a selected segment itself shows no check on it.
+    val skinSelected = com.programmersbox.scrcpyviewer.ui.theme.skinHasState(
+        com.programmersbox.scrcpyviewer.skins.SkinSlot.Segmented, com.programmersbox.scrcpyviewer.skins.SkinState.Selected,
+    )
     SingleChoiceSegmentedButtonRow(if (fillWidth) Modifier.fillMaxWidth() else Modifier) {
         options.forEachIndexed { index, option ->
             val isSelected = option.value == selected
@@ -139,13 +150,11 @@ private fun <T> SegmentedForm(
                     enabled = enabled,
                     shape = styledSegmentShape(index, options.size),
                     modifier = Modifier.fillMaxWidth().widthIn(min = segmentMinWidth).then(segmentModifier(option.value)),
-                    icon = {
-                        val vector = option.icon
-                        if (vector == null) {
-                            SegmentedButtonDefaults.Icon(isSelected)
-                        } else {
+                    // No icon of its own: the default check, which a skin with a selected look hides.
+                    icon = option.icon?.let { vector ->
+                        {
                             SegmentedButtonDefaults.Icon(
-                                active = isSelected && !labelsHidden,
+                                active = isSelected && !labelsHidden && !skinSelected,
                                 // Icons only: the icon carries the label, so the segment keeps an accessible name.
                                 inactiveContent = {
                                     Icon(vector, option.label.takeIf { labelsHidden }, Modifier.size(SegmentedButtonDefaults.IconSize))
@@ -210,6 +219,19 @@ private class ShrinkPolicy(private val fraction: Float) : MeasurePolicy {
  */
 @Composable
 fun LabelTooltip(label: String, shape: Shape = styledCorner(4.dp)) {
+    if (currentStyle == ThemeStyle.Custom && skinHas(SkinSlot.Tooltip)) {
+        val (look, _) = skinLook(SkinSlot.Tooltip, emptySet())
+        val scheme = MaterialTheme.colorScheme
+        Box(Modifier.skinPart(look, look.corner?.let(::skinShape) ?: shape, scheme.inverseSurface)) {
+            Text(
+                label,
+                Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                style = MaterialTheme.typography.bodySmall.let { s -> look.font?.let { s.copy(fontFamily = it) } ?: s },
+                color = look.text ?: scheme.inverseOnSurface,
+            )
+        }
+        return
+    }
     Surface(shape = shape, color = MaterialTheme.colorScheme.inverseSurface) {
         Text(
             label,

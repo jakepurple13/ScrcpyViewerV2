@@ -46,9 +46,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.movableContentOf
@@ -64,6 +62,8 @@ import com.programmersbox.scrcpyviewer.ui.common.dialogWidth
 import com.programmersbox.scrcpyviewer.ui.common.openWebUrl
 import com.programmersbox.scrcpyviewer.ui.common.stackMotion
 import com.programmersbox.scrcpyviewer.ui.theme.Button
+import com.programmersbox.scrcpyviewer.ui.theme.DialogSurface
+import com.programmersbox.scrcpyviewer.ui.theme.LinearProgressIndicator
 import com.programmersbox.scrcpyviewer.ui.theme.TextButton
 import com.programmersbox.scrcpyviewer.update.Release
 import com.programmersbox.scrcpyviewer.update.UpdateState
@@ -112,11 +112,10 @@ fun UpdateDialog(
 
 @Composable
 private fun DialogCard(content: @Composable () -> Unit) {
-    Surface(
+    DialogSurface(
         modifier = Modifier.dialogEntrance().dialogWidth(400.dp).testTag("update-card"),
         shape = MaterialTheme.shapes.extraLarge,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = 6.dp,
+        materialLook = true,
     ) {
         Column(Modifier.animateHeight().verticalScroll(rememberScrollState()).padding(24.dp)) { content() }
     }

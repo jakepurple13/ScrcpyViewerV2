@@ -41,7 +41,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
@@ -87,9 +86,11 @@ import com.programmersbox.scrcpyviewer.agent.AgentLabels
 import com.programmersbox.scrcpyviewer.agent.AgentRecordingNote
 import com.programmersbox.scrcpyviewer.ui.bugreport.rememberTickingNow
 import com.programmersbox.scrcpyviewer.ui.bugreport.tabular
+import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
 import com.programmersbox.scrcpyviewer.ui.common.layoutDp
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import com.programmersbox.scrcpyviewer.ui.mirror.network.NetworkController
+import com.programmersbox.scrcpyviewer.ui.theme.TextButton
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -217,12 +218,7 @@ internal fun AgentChip(strip: AgentStrip, compact: Boolean, modifier: Modifier =
     )
     Box(modifier) {
         TooltipArea(tooltip = {
-            Surface(shape = RoundedCornerShape(4.dp), color = colors.inverseSurface) {
-                Text(
-                    description, Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    style = MaterialTheme.typography.bodySmall, color = colors.inverseOnSurface,
-                )
-            }
+            LabelTooltip(description, shape = RoundedCornerShape(4.dp))
         }) {
             Row(
                 Modifier
