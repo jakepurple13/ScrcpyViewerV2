@@ -17,15 +17,21 @@ sealed interface SkinParse {
     data class Failed(val message: String, val line: Int?) : SkinParse
 }
 
-/** Reads skin files (format 1). Never throws. */
+/** Reads skin files (formats 1 and 2). Never throws. */
 object SkinParser {
     const val MAX_BYTES = 1_048_576
-    const val FORMAT = 1
+    const val FORMAT = 2
 
     private const val PILL = 999f
     private val HexColor = Regex("#([0-9a-fA-F]{6})([0-9a-fA-F]{2})?")
     private val TokenColor = Regex("\\$([A-Za-z][A-Za-z0-9_]*)(?:/(\\d{1,3}))?")
     private val Offset = Regex("offset (\\d+)")
+
+    private val ImagePath = Regex("images/(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+\\.(?i:png|jpe?g)")
+
+    /** True for a skin-relative picture path: `images/…`, `.png` or `.jpg`, no `.` or `..` segments. */
+    fun isImagePath(path: String): Boolean =
+        ImagePath.matches(path) && path.split('/').none { it == ".." || it == "." }
 
     fun parse(text: String): SkinParse {
         if (text.toByteArray(Charsets.UTF_8).size > MAX_BYTES) return SkinParse.Failed("The file is larger than 1 MB.", null)
@@ -99,10 +105,12 @@ object SkinParser {
 
     private class Reader {
         val notes = mutableListOf<String>()
+        private var format = 1
 
         fun file(root: JsonElement): SkinParse.Ok {
             val o = root as JsonObject
             val format = (o["format"] ?: throw Bad("Missing \"format\".")).int("format")
+            this.format = format
             if (format > FORMAT) throw Bad("Made for a newer version of Scrcpy Vwr (format $format).")
             if (format < 1) throw Bad("Unknown format $format.")
             val name = (o["name"] ?: throw Bad("Missing \"name\".")).string("name").trim()
@@ -218,11 +226,39 @@ object SkinParser {
                         sizeDp = o["size"]?.float("$path.size")?.coerceAtLeast(1f) ?: 2f,
                     )
                 }
+                "image" in o && format >= 2 -> image(o, path)
                 else -> {
                     note(path, "${o.keys.firstOrNull() ?: "empty"} fill isn't supported by this version, ignored")
                     null
                 }
             }
+        }
+
+        private fun image(o: JsonObject, path: String): SkinFill.Image {
+            o.keys.filter { it !in setOf("image", "slice", "repeat", "pixelated", "dark") }.forEach { note("$path.$it") }
+            fun imagePath(key: String): String {
+                val value = o.getValue(key).string("$path.$key")
+                if (!isImagePath(value)) throw Bad("$path.$key must be a .png or .jpg under images/.")
+                return value
+            }
+            val slice = o["slice"]?.let { e ->
+                val a = e as? JsonArray
+                if (a == null || a.size != 4) throw Bad("$path.slice must be four whole numbers.")
+                a.mapIndexed { i, v ->
+                    v.int("$path.slice[$i]").also { if (it < 0) throw Bad("$path.slice[$i] must be 0 or more.") }
+                }
+            } ?: listOf(0, 0, 0, 0)
+            val repeat = o["repeat"]?.let { r ->
+                SliceRepeat.fromJson(r.string("$path.repeat"))
+                    ?: throw Bad("$path.repeat must be one of ${SliceRepeat.entries.joinToString { it.json }}.")
+            } ?: SliceRepeat.Tile
+            return SkinFill.Image(
+                path = imagePath("image"),
+                slice = slice,
+                repeat = repeat,
+                pixelated = o["pixelated"]?.bool("$path.pixelated") ?: false,
+                dark = if ("dark" in o) imagePath("dark") else null,
+            )
         }
 
         private fun border(e: JsonElement, path: String): SkinBorder {

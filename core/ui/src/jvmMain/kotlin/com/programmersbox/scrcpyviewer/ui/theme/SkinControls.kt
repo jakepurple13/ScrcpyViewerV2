@@ -80,11 +80,22 @@ internal fun dimmedContainer(look: PartLook): PartLook {
             is PartFill.Solid -> PartFill.Solid(f.color.dim())
             is PartFill.Gradient -> f.copy(colors = f.colors.map { it.dim() })
             is PartFill.Pattern -> f.copy(color = f.color.dim(), on = f.on?.dim())
+            is PartFill.Image -> f.copy(alpha = f.alpha * DisabledContent)
             null -> null
         },
         borderColor = if (look.border != null) (look.borderColor ?: outline).dim() else look.borderColor,
         shadows = look.shadows.map { it.copy(color = it.color.dim()) },
     )
+}
+
+/**
+ * The layer alpha for a container that fades as a whole when [dimmed]. A picture fades like [dimmedContainer] fades
+ * one, to [DisabledContent]; a layer over it must be that one fade, not another on top.
+ */
+internal fun containerLayerAlpha(look: PartLook, dimmed: Boolean): Float = when {
+    !dimmed -> 1f
+    look.fill is PartFill.Image -> DisabledContent
+    else -> DisabledContainer / DisabledContent
 }
 
 /**
@@ -181,7 +192,7 @@ internal fun SkinnedButton(
     ) {
         Box(
             Modifier.matchParentSize()
-                .graphicsLayer { alpha = if (dimmed) DisabledContainer / DisabledContent else 1f }
+                .graphicsLayer { alpha = containerLayerAlpha(look, dimmed) }
                 .skinPart(look.copy(offset = androidx.compose.ui.unit.DpOffset.Zero), partShape, fill),
         )
         CompositionLocalProvider(LocalTextStyle provides LocalTextStyle.current.let { s -> look.font?.let { s.copy(fontFamily = it) } ?: s }) {
@@ -243,7 +254,7 @@ internal fun SkinnedIconButton(
     ) {
         Box(
             Modifier.matchParentSize()
-                .graphicsLayer { alpha = if (dimmed) DisabledContainer / DisabledContent else 1f }
+                .graphicsLayer { alpha = containerLayerAlpha(look, dimmed) }
                 .skinPart(look.copy(offset = androidx.compose.ui.unit.DpOffset.Zero), partShape, defaultFill)
                 .skinFocusRing(SkinSlot.IconButton, focused, partShape),
         )
@@ -589,7 +600,7 @@ internal fun SkinnedTextField(
                     }
                     Box(
                         Modifier.fillMaxSize()
-                            .graphicsLayer { alpha = if (dimmed) DisabledContainer / DisabledContent else 1f }
+                            .graphicsLayer { alpha = containerLayerAlpha(look, dimmed) }
                             .skinPart(look, partShape, scheme.surface)
                             .then(ring),
                     )
@@ -657,6 +668,7 @@ internal fun PartFill?.firstColor(): Color? = when (this) {
     is PartFill.Solid -> color
     is PartFill.Gradient -> colors.firstOrNull()
     is PartFill.Pattern -> color
+    is PartFill.Image -> null
     null -> null
 }
 

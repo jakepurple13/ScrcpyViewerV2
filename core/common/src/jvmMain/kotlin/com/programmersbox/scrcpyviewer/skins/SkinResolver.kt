@@ -16,6 +16,8 @@ data class ResolvedSkinSpec(
     val oneLook: Boolean,
     /** The color names the skin's own chain set for this mode; the rest of [colors] is Material's. */
     val setRoles: Set<String> = emptySet(),
+    /** True when this spec was resolved for dark mode. */
+    val dark: Boolean = false,
 )
 
 /** [color] as `0xAARRGGBB`, or null for a token the skin doesn't define. */
@@ -89,6 +91,7 @@ object SkinResolver {
                 corner = layers.lastOrNull { it.corner != null }?.corner ?: DEFAULT_CORNER,
                 recipes = recipes,
                 oneLook = ownPalette && !hasDark,
+                dark = dark,
                 setRoles = layers.flatMapTo(mutableSetOf()) { s ->
                     s.colors.keys + if (dark && hasDark) s.darkColors.orEmpty().keys else emptySet()
                 },

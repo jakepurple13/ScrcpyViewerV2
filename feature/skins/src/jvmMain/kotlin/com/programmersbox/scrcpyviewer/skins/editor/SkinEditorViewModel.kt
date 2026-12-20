@@ -298,6 +298,9 @@ class SkinEditorViewModel(
         return result.getOrNull()
     }
 
+    /** `"vwrskin"` when the saved skin exports as a package (it uses images), else `"json"`. */
+    fun exportExtension(): String = _state.value.id?.let(skins::exportExtension) ?: "json"
+
     /**
      * Writes the SAVED skin to [to], with user parents folded in by the repository. Unsaved edits are not exported;
      * a failure lands in [SkinEditorState.failure].

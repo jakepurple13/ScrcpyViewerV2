@@ -16,6 +16,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.programmersbox.scrcpyviewer.skins.BorderKind
 import com.programmersbox.scrcpyviewer.skins.MaterialBase
+import com.programmersbox.scrcpyviewer.skins.Recipe
+import com.programmersbox.scrcpyviewer.skins.SkinFile
+import com.programmersbox.scrcpyviewer.skins.SkinFill
 import com.programmersbox.scrcpyviewer.skins.SkinSlot
 import com.programmersbox.scrcpyviewer.skins.SkinState
 import com.programmersbox.scrcpyviewer.ui.theme.AppTheme
@@ -107,5 +110,30 @@ class ResolvedSkinTest {
         } finally {
             scene.close()
         }
+    }
+
+    private fun imageSkin(base: String?) = looksOf(
+        SkinFile(
+            name = "I",
+            components = mapOf(
+                SkinSlot.Panel to Recipe(fill = SkinFill.Image("images/l.png", dark = "images/d.png", base = base, stamp = 3, pixelated = true)),
+            ),
+        ),
+    )
+
+    @Test
+    fun `image fill picks the dark file in a dark skin under its base`() {
+        val looks = imageSkin("/skins/x")
+        val light = ResolvedSkin(looks.light).look(SkinSlot.Panel, emptySet())!!.fill as PartFill.Image
+        val dark = ResolvedSkin(looks.dark).look(SkinSlot.Panel, emptySet())!!.fill as PartFill.Image
+        assertEquals(java.nio.file.Path.of("/skins/x/images/l.png"), light.file)
+        assertEquals(java.nio.file.Path.of("/skins/x/images/d.png"), dark.file)
+        assertEquals(3L, dark.stamp)
+        assertEquals(true, dark.pixelated)
+    }
+
+    @Test
+    fun `image fill without a base is no fill`() {
+        assertNull(ResolvedSkin(imageSkin(null).light).look(SkinSlot.Panel, emptySet())!!.fill)
     }
 }
