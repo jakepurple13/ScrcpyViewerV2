@@ -200,6 +200,8 @@ class StorageModule {
         Path.of(System.getProperty("user.home")),
         dataDir.path.resolve("actions-inbox"),
         dataDir.path.resolve("actions.json"),
+        dataDir.path.resolve("skins-inbox"),
+        dataDir.path.resolve("skins"),
     )
 
     @Singleton

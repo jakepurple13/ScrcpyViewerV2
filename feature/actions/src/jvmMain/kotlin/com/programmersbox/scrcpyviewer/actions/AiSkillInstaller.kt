@@ -30,7 +30,16 @@ sealed interface SkillTarget {
 enum class SkillStatus { NotInstalled, UpToDate, UpdateAvailable }
 
 /** Writes the rendered skill into AI tools' skills folders and reports whether each install is current. */
-class AiSkillInstaller(private val home: Path, private val inbox: Path, private val actionsFile: Path) {
+/**
+ * [skinInbox] and [skinsDir] default to `skins-inbox` and `skins` beside [inbox], as the app lays out its data dir.
+ */
+class AiSkillInstaller(
+    private val home: Path,
+    private val inbox: Path,
+    private val actionsFile: Path,
+    private val skinInbox: Path = inbox.resolveSibling(AiSkill.SKIN_INBOX),
+    private val skinsDir: Path = inbox.resolveSibling(AiSkill.SKINS),
+) {
     fun targets(customFolders: List<String>): List<SkillTarget> =
         AiTool.entries.map { SkillTarget.Tool(it, home) } + customFolders.map { SkillTarget.Folder(Path.of(it)) }
 
@@ -48,11 +57,14 @@ class AiSkillInstaller(private val home: Path, private val inbox: Path, private 
 
     fun install(target: SkillTarget): Result<Unit> = runCatching {
         Files.createDirectories(target.skillDir)
-        Files.writeString(target.skillDir.resolve(SKILL_FILE), AiSkill.render(inbox, actionsFile))
+        // skins.md first: SKILL.md's version is what status reads, so it lands last.
+        Files.writeString(target.skillDir.resolve(SKINS_FILE), AiSkill.renderSkins(skinInbox, skinsDir))
+        Files.writeString(target.skillDir.resolve(SKILL_FILE), AiSkill.render(inbox, actionsFile, skinInbox))
         Unit
     }
 
     private companion object {
         const val SKILL_FILE = "SKILL.md"
+        const val SKINS_FILE = "skins.md"
     }
 }

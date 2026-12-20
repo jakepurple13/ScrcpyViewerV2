@@ -1,6 +1,6 @@
 ---
 name: scrcpy-vwr-actions
-description: Create or edit Scrcpy Vwr custom quick actions (toggles and run-once adb shell commands) and add them to the running app. Use when the user asks to make, add, write, change, or edit a Scrcpy Vwr action, quick action, toggle, or shell shortcut for the mirror window, such as "make a Scrcpy Vwr toggle for Bluetooth", "add a quick action", or "edit my Scrcpy Vwr action". Also use it to debug an Android app's network requests (HTTP, websockets, MQTT, DNS) captured by Scrcpy Vwr through its `scrcpy-vwr` MCP server, such as "why does the login request fail?" or "watch the MQTT topic".
+description: Create or edit Scrcpy Vwr custom quick actions (toggles and run-once adb shell commands) and add them to the running app. Use when the user asks to make, add, write, change, or edit a Scrcpy Vwr action, quick action, toggle, or shell shortcut for the mirror window, such as "make a Scrcpy Vwr toggle for Bluetooth", "add a quick action", or "edit my Scrcpy Vwr action". Also use it to debug an Android app's network requests (HTTP, websockets, MQTT, DNS) captured by Scrcpy Vwr through its `scrcpy-vwr` MCP server, such as "why does the login request fail?" or "watch the MQTT topic". Also use it to change how Scrcpy Vwr looks: make, edit or pick a custom skin (theme) from a mood or style, such as "make Scrcpy Vwr look vaporwave" or "give it a Game Boy look".
 metadata:
   scrcpy-vwr-skill-version: {{SKILL_VERSION}}
 ---
@@ -155,6 +155,21 @@ You cannot delete actions. When the user wants one removed, tell them to delete 
 - You wrote only to the inbox folder, never to the actions file.
 - The inbox file is gone (accepted), or you fixed the reason in its `.error.txt`.
 - Tell the user what each action does and how you tested it (or that you did not).
+
+## Change how Scrcpy Vwr looks
+
+Skins inbox: {{SKIN_INBOX_DIR}}
+
+When the user asks for a look, theme, style, mood or era for Scrcpy Vwr ("make it look vaporwave", "give it a Game
+Boy look", "make my skin pinker"), read `skins.md` in this skill's folder first. It has the skin format, how to turn
+a mood into colors, fonts and parts, an example, and the steps. In short:
+
+1. Write one skin JSON file with both light and dark colors and readable text.
+2. Save it as `<slug>.json.tmp` in the skins inbox, then rename it to `<slug>.json`.
+3. Wait about 5 seconds. The file is gone: the app added the skin and switched to it. The file is in
+   `rejected/`: read `rejected/<slug>.json.error.txt`, fix every line, and write it again.
+
+Never write into the app's skins folder. To change an existing skin, keep its `name`.
 
 ## Debug network requests
 
