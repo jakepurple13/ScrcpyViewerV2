@@ -9,6 +9,7 @@ object Png {
     private val SIGNATURE = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
 
     fun encode(p: Pixels): ByteArray {
+        require(p.width > 0 && p.height > 0) { "A PNG needs at least one pixel." }
         val raw = ByteArray((p.width * 4 + 1) * p.height)
         var o = 0
         for (y in 0 until p.height) {

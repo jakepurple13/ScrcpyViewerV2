@@ -102,12 +102,16 @@ object Bmp {
         }
 
         if (dataOffset < afterHeader || dataOffset > bytes.size) throw Fail(DAMAGED)
+        if (!rle) {
+            // The pixel data must fit in the file before any buffer is allocated.
+            val stride = (((width.toLong() * bpp + 31) / 32) * 4)
+            if (dataOffset + stride * h > bytes.size) throw Fail(DAMAGED)
+        }
         val out = IntArray(width * h)
         if (rle) {
             decodeRle(r, dataOffset, width, h, topDown, compression == 1, palette, out)
         } else {
             val stride = (((width.toLong() * bpp + 31) / 32) * 4)
-            if (dataOffset + stride * h > bytes.size) throw Fail(DAMAGED)
             for (row in 0 until h) {
                 val base = dataOffset + (stride * (if (topDown) row else h - 1 - row)).toInt()
                 for (x in 0 until width) out[row * width + x] = when (bpp) {
@@ -128,12 +132,14 @@ object Bmp {
     private fun paletteColor(palette: IntArray, i: Int): Int = if (i in palette.indices) palette[i] else OPAQUE
 
     private fun fromMasks(word: Int, masks: IntArray): Int {
-        fun ch(mask: Int): Int {
-            if (mask == 0) return 0
-            val shift = Integer.numberOfTrailingZeros(mask)
+        val w = word.toLong() and 0xFFFFFFFFL
+        fun ch(maskInt: Int): Int {
+            val mask = maskInt.toLong() and 0xFFFFFFFFL
+            if (mask == 0L) return 0
+            val shift = java.lang.Long.numberOfTrailingZeros(mask)
             val max = mask ushr shift
-            val v = (word and mask) ushr shift
-            return if (max == 0) 0 else ((v.toLong() * 255 + max / 2) / max).toInt().coerceIn(0, 255)
+            val v = (w and mask) ushr shift
+            return ((v * 255 + max / 2) / max).coerceIn(0, 255).toInt()
         }
         return OPAQUE or (ch(masks[0]) shl 16) or (ch(masks[1]) shl 8) or ch(masks[2])
     }
@@ -155,6 +161,8 @@ object Bmp {
             x++
         }
         while (y < height) {
+            // Data ending at a code boundary counts as the end of the bitmap; ending mid-code fails below.
+            if (pos >= r.b.size) return
             val count = r.u8(pos)
             val value = r.u8(pos + 1)
             pos += 2

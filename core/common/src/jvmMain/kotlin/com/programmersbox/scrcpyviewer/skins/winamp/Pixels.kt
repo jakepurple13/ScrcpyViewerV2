@@ -10,7 +10,7 @@ class Pixels(val width: Int, val height: Int, val argb: IntArray) {
 
     /** The rectangle at ([x], [y]), [w] × [h]. Throws [IllegalArgumentException] when it leaves the image. */
     fun crop(x: Int, y: Int, w: Int, h: Int): Pixels {
-        require(x >= 0 && y >= 0 && w >= 0 && h >= 0 && x + w <= width && y + h <= height) {
+        require(x >= 0 && y >= 0 && w >= 0 && h >= 0 && x <= width && y <= height && w <= width - x && h <= height - y) {
             "Crop $x,$y ${w}x$h is outside ${width}x$height."
         }
         val out = IntArray(w * h)
@@ -56,7 +56,7 @@ class Pixels(val width: Int, val height: Int, val argb: IntArray) {
 
     /** Copies [src] onto this image at ([x], [y]). Throws [IllegalArgumentException] when it leaves the image. */
     fun paste(src: Pixels, x: Int, y: Int) {
-        require(x >= 0 && y >= 0 && x + src.width <= width && y + src.height <= height) {
+        require(x >= 0 && y >= 0 && x <= width && y <= height && src.width <= width - x && src.height <= height - y) {
             "Paste at $x,$y ${src.width}x${src.height} is outside ${width}x$height."
         }
         for (row in 0 until src.height) System.arraycopy(src.argb, row * src.width, argb, (y + row) * width + x, src.width)

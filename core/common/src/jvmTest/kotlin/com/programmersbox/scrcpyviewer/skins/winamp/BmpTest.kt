@@ -145,25 +145,95 @@ class BmpTest {
     }
 
     @Test
-    fun zeroMasksAndBadPaletteFailOrStayInBounds() {
+    fun zeroMasksFail() {
         val zero = TestBmp.file(3, 2, 16, ByteArray(16), compression = 3, masks = intArrayOf(0, 0, 0, 0))
-        assertTrue(Bmp.decode(zero).isSuccess || Bmp.decode(zero).isFailure) // must not throw
-        // Palette index beyond the palette must not throw.
+        assertTrue(Bmp.decode(zero).isFailure)
+    }
+
+    @Test
+    fun outOfPaletteIsBlack() {
         val data = TestBmp.packed(TestBmp.indexed(listOf(intArrayOf(9, 9, 9), intArrayOf(9, 9, 9)), 8), false)
-        Bmp.decode(TestBmp.file(3, 2, 8, data, palette = listOf(red)))
+        val p = decoded(TestBmp.file(3, 2, 8, data, palette = listOf(red)))
+        assertTrue(p.argb.all { it == 0xFF000000.toInt() })
     }
 
     @Test
-    fun rleOverrunDoesNotThrow() {
+    fun rleOverrunIsDroppedNotThrown() {
         val o = TestBmp.Out().u8(200).u8(0).u8(200).u8(1).u8(0).u8(2).u8(255).u8(255).u8(0).u8(1)
-        Bmp.decode(TestBmp.file(3, 2, 8, o.toBytes(), compression = 1, palette = pal6))
+        val p = decoded(TestBmp.file(3, 2, 8, o.toBytes(), compression = 1, palette = pal6))
+        val black = 0xFF000000.toInt()
+        val r = 0xFFFF0000.toInt()
+        assertContentEquals(intArrayOf(black, black, black, r, r, r), p.argb)
     }
 
     @Test
-    fun hugePaletteCountDoesNotAllocate() {
+    fun hugePaletteCountIsClamped() {
         val f = TestBmp.file(3, 2, 8, ByteArray(8), palette = pal6)
         // colorsUsed lives at header offset 32 (file offset 46): claim 2 billion.
         f[46] = 0xFF.toByte(); f[47] = 0xFF.toByte(); f[48] = 0xFF.toByte(); f[49] = 0x7F
-        assertTrue(Bmp.decode(f).isFailure || Bmp.decode(f).isSuccess)
+        val p = decoded(f)
+        assertTrue(p.argb.all { it == 0xFFFF0000.toInt() })
+    }
+
+    @Test
+    fun uncompressedHugeWithNoDataFails() {
+        val e = Bmp.decode(TestBmp.file(4096, 4096, 24, ByteArray(0))).exceptionOrNull()
+        assertEquals("The BMP is damaged.", e?.message)
+    }
+
+    @Test
+    fun highByteMasks() {
+        val w = six.map { r ->
+            IntArray(3) { i ->
+                val c = r[i]
+                (((c shr 16) and 0xFF) shl 24) or (((c shr 8) and 0xFF) shl 16) or ((c and 0xFF) shl 8)
+            }
+        }
+        assertSix(
+            TestBmp.file(3, 2, 32, TestBmp.packed(TestBmp.words32(w), false), compression = 3, masks = intArrayOf(0xFF000000.toInt(), 0x00FF0000, 0x0000FF00, 0)),
+            "top byte",
+        )
+    }
+
+    @Test
+    fun rleWithoutEndCodeSucceeds() {
+        val o = TestBmp.Out()
+        o.u8(0).u8(3).u8(3).u8(4).u8(5).u8(0).u8(0).u8(0)
+        o.u8(1).u8(0).u8(1).u8(1).u8(1).u8(2).u8(0).u8(0) // end of line, no end-of-bitmap
+        assertSix(TestBmp.file(3, 2, 8, o.toBytes(), compression = 1, palette = pal6), "no end code")
+    }
+
+    @Test
+    fun rleEndingMidCodeFails() {
+        val literal = TestBmp.Out().u8(0).u8(3).u8(3).u8(4) // literal of 3, only 2 bytes
+        assertTrue(Bmp.decode(TestBmp.file(3, 2, 8, literal.toBytes(), compression = 1, palette = pal6)).isFailure)
+        val code = TestBmp.Out().u8(1).u8(0).u8(1) // second code has its count only
+        assertTrue(Bmp.decode(TestBmp.file(3, 2, 8, code.toBytes(), compression = 1, palette = pal6)).isFailure)
+    }
+
+    @Test
+    fun rle8DeltaEscape() {
+        val o = TestBmp.Out()
+        o.u8(1).u8(3).u8(0).u8(2).u8(1).u8(0).u8(1).u8(5).u8(0).u8(0) // bottom: yellow, skip 1, white
+        o.u8(0).u8(2).u8(2).u8(0).u8(1).u8(2).u8(0).u8(1) // top: skip 2, blue
+        val p = decoded(TestBmp.file(3, 2, 8, o.toBytes(), compression = 1, palette = pal6))
+        val k = 0xFF000000.toInt()
+        assertContentEquals(intArrayOf(k, k, 0xFF0000FF.toInt(), 0xFFFFFF00.toInt(), k, 0xFFFFFFFF.toInt()), p.argb)
+    }
+
+    @Test
+    fun pixelOffsetOutOfRangeFails() {
+        val ok = TestBmp.file(3, 2, 24, TestBmp.packed(TestBmp.rgb24(six), false))
+        val inside = ok.copyOf().also { it[10] = 20; it[11] = 0; it[12] = 0; it[13] = 0 }
+        assertTrue(Bmp.decode(inside).isFailure)
+        val past = ok.copyOf().also { it[10] = 0xFF.toByte(); it[11] = 0xFF.toByte(); it[12] = 0; it[13] = 0 }
+        assertTrue(Bmp.decode(past).isFailure)
+    }
+
+    @Test
+    fun heightIntMinFails() {
+        val f = TestBmp.file(3, 2, 24, TestBmp.packed(TestBmp.rgb24(six), false))
+        f[22] = 0; f[23] = 0; f[24] = 0; f[25] = 0x80.toByte()
+        assertTrue(Bmp.decode(f).isFailure)
     }
 }

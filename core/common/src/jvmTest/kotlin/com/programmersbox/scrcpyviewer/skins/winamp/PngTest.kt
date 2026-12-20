@@ -57,6 +57,8 @@ class PngTest {
         assertContentEquals(intArrayOf(p[1, 0], p[2, 0], p[1, 1], p[2, 1]), p.crop(1, 0, 2, 2).argb)
         assertFailsWith<IllegalArgumentException> { p.crop(2, 0, 2, 1) }
         assertFailsWith<IllegalArgumentException> { p.crop(-1, 0, 1, 1) }
+        assertFailsWith<IllegalArgumentException> { p.crop(Int.MAX_VALUE, 0, 2, 1) }
+        assertFailsWith<IllegalArgumentException> { Png.encode(Pixels(0, 0, IntArray(0))) }
         val f = p.flipVertical()
         assertEquals(p[0, 1], f[0, 0])
         assertEquals(p[2, 0], f[2, 1])
