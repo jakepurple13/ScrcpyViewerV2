@@ -2,6 +2,7 @@ package com.programmersbox.scrcpyviewer.ui
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.cancel
 import com.programmersbox.scrcpyviewer.skins.withSkin
 import com.programmersbox.scrcpyviewer.ui.skins.editor.AllPartsSheet
 import com.programmersbox.scrcpyviewer.ui.skins.editor.SampleSnackbarData
@@ -265,4 +266,34 @@ class StylesScreenshotTest {
     @Test fun `allparts candy narrow`() = allParts(ThemeStyle.Custom, ThemeMode.Light, "builtin:candy", width = 360)
     @Test fun `allparts mainframe`() = allParts(ThemeStyle.Custom, ThemeMode.Dark, "builtin:mainframe")
     @Test fun `allparts mainframe narrow`() = allParts(ThemeStyle.Custom, ThemeMode.Dark, "builtin:mainframe", width = 360)
+
+    /** The skin editor on the Equalizer sample, its own chrome in Material while the user style is Material. */
+    @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+    private fun editor(mode: ThemeMode, width: Int, height: Int) {
+        val name = "skin-editor-equalizer${if (width < 1280) "-$width" else ""}-${mode.name.lowercase()}.png".replace("-520-dark", "-dark-520")
+        val out = outDir.resolve(name)
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        val vm = com.programmersbox.scrcpyviewer.skins.editor.SkinEditorViewModel(skins, scope)
+            .also { it.open(com.programmersbox.scrcpyviewer.skins.SkinId("builtin:equalizer")) }
+        val info = object : androidx.compose.ui.platform.WindowInfo {
+            override val isWindowFocused = true
+            override val containerSize get() = androidx.compose.ui.unit.IntSize(width, height)
+        }
+        renderToPng(width, height, out, settleMillis = 1_000) {
+            ScrcpyViewerTheme(com.programmersbox.scrcpyviewer.ui.theme.AppTheme(mode = mode)) {
+                androidx.compose.runtime.CompositionLocalProvider(
+                    com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion provides true,
+                    androidx.compose.ui.platform.LocalWindowInfo provides info,
+                ) {
+                    com.programmersbox.scrcpyviewer.ui.skins.editor.SkinEditorContent(vm, onCloseConfirmed = {})
+                }
+            }
+        }
+        scope.cancel()
+        assertTrue(Files.size(out) > 10_000, "$name should not be blank")
+    }
+
+    @Test fun `skin editor equalizer light`() = editor(ThemeMode.Light, 1280, 800)
+    @Test fun `skin editor equalizer dark`() = editor(ThemeMode.Dark, 1280, 800)
+    @Test fun `skin editor equalizer dark 520`() = editor(ThemeMode.Dark, 520, 760)
 }
