@@ -309,7 +309,8 @@ class EditorToolbarTest {
             key(Key.Z, shift = true)
             assertEquals(edited, r.vm.state.value.text)
             key(Key.S)
-            waitFor("save") { !r.vm.state.value.dirty }
+            // Save marks the draft saved before it writes, so wait for the write itself to finish.
+            waitFor("save") { r.vm.state.value.let { !it.dirty && !it.saving } }
             assertEquals(edited, Files.readString(dir.resolve("mine.json")))
         }
     }
