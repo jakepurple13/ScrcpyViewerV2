@@ -174,9 +174,11 @@ class SkinMenuTooltipTest {
         val p = shot(skin(""""tooltip":{"fill":"#00ff00","text":"#000000","corner":0}""")) { LabelTooltip("Hi") }
         var dark = false
         var sawGreen = false
-        for (x in 0 until 60) for (y in 0 until 40) {
+        for (x in 0 until p.width) for (y in 0 until p.height) {
             val c = p[x, y]
-            if (c.red < 0.1f && c.green < 0.1f && c.blue < 0.1f) dark = true
+            // Black text on the green fill: antialiased glyph pixels pull green down. Linux's grayscale antialiasing
+            // never reaches pure black at this size, so look for green clearly below the fill's.
+            if (c.red < 0.1f && c.green < 0.4f && c.blue < 0.1f) dark = true
             if (c == Color(0xFF00FF00)) sawGreen = true
         }
         assertTrue(sawGreen, "recipe fill drawn")
