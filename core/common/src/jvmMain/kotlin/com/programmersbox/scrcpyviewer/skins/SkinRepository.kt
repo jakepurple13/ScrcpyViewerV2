@@ -164,6 +164,15 @@ class SkinRepository(
         SkinId(path.name)
     }
 
+    /** Writes [file] as a new skin under a name no other skin has (a number is added on a clash) and returns its id. */
+    fun createFrom(file: SkinFile): Result<SkinId> = writing {
+        val unique = uniqueName(file.name)
+        val path = uniqueFile(slug(unique))
+        writeAtomic(path, SkinJson.encode(file.copy(name = unique)))
+        rescan()
+        SkinId(path.name)
+    }
+
     /** Replaces a user skin's text. Refuses samples and text that doesn't parse; the file is left as it was. */
     fun save(id: SkinId, text: String): Result<Unit> = writing {
         require(!id.isBuiltin) { "Samples are read only." }
