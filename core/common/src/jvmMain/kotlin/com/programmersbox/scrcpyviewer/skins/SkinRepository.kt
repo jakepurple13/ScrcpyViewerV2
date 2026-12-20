@@ -108,6 +108,8 @@ data class SkinEntry(
 class SkinRepository(
     private val dir: Path,
     private val scope: CoroutineScope,
+    /** The opaque `0xFFRRGGBB` average of an image's middle (inside the slice), or null when it can't be read. */
+    private val imageColor: (file: Path, slice: List<Int>) -> Long? = { _, _ -> null },
     installedFonts: () -> Set<String> = ::systemFontFamilies,
 ) {
     /** The user's skins folder, for Open skins folder. It may not exist until the first skin is written. */
@@ -118,6 +120,7 @@ class SkinRepository(
     private val lastGood = ConcurrentHashMap<Pair<SkinId, Boolean>, ResolvedSkinSpec>()
     private val started = AtomicBoolean(false)
     private val scanLock = Any()
+    private val imageColors = ConcurrentHashMap<Pair<Path, Long>, Long>()
 
     /** The folder as the last scan saw it. */
     @Volatile private var scanned = emptyList<Triple<String, Long, Long>>()
@@ -726,7 +729,16 @@ class SkinRepository(
             spec.recipes.values.flatMap { r -> listOf(r) + r.states.values }.mapNotNull { it.font }
                 .filter { it != "display" }
         val missing = families.distinct().filter { it.lowercase() !in fonts }.map { SkinWarning.FontMissing(it) }
-        return contrastWarnings(spec).map { SkinWarning.Contrast(it) } + missing + notes.map { SkinWarning.Note(it) }
+        return contrastWarnings(spec, ::averageOf).map { SkinWarning.Contrast(it) } + missing + notes.map { SkinWarning.Note(it) }
+    }
+
+    /** The middle color of [fill]'s picture (already the dark one in a dark spec), cached by file and stamp. */
+    private fun averageOf(fill: SkinFill.Image): Long? {
+        val base = fill.base ?: return null
+        val file = Path.of(base).resolve(fill.path)
+        val key = file to fill.stamp
+        val cached = imageColors.getOrPut(key) { imageColor(file, fill.slice) ?: UNREADABLE }
+        return cached.takeIf { it != UNREADABLE }
     }
 
     /** Every skin file with its size and mtime; a folder skin's `images/` files too. */
@@ -769,6 +781,8 @@ class SkinRepository(
     }
 
     private companion object {
+        /** Cached for an image that could not be read (real colors are never negative). */
+        const val UNREADABLE = -1L
         val UNSCANNED = listOf(Triple("", -2L, -2L))
         const val POLL_MS = 1_000L
         const val DEBOUNCE_MS = 300L

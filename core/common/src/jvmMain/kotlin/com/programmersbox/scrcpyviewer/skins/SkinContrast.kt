@@ -24,12 +24,12 @@ fun contrastRatio(a: Long, b: Long): Double {
 
 /**
  * The checks [spec] fails. A part without its own fill or text falls back to what the Material control draws; a
- * transparent fill shows the pane behind it. A gradient counts by its first stop, a pattern by its color, an image is skipped. A check
+ * transparent fill shows the pane behind it. A gradient counts by its first stop, a pattern by its color, an image by [imageColor] (its middle average, the dark image in a dark spec; null skips the check). A check
  * whose colors include a token at under 100% opacity, or a token the skin doesn't define, is skipped.
  */
-fun contrastWarnings(spec: ResolvedSkinSpec): List<ContrastWarning> {
+fun contrastWarnings(spec: ResolvedSkinSpec, imageColor: (SkinFill.Image) -> Long? = { null }): List<ContrastWarning> {
     val c = spec.colors
-    val pane = fillColor(spec, spec.recipes[SkinSlot.Panel]?.fill, null) ?: Color(c.getValue("surface"))
+    val pane = fillColor(spec, imageColor, spec.recipes[SkinSlot.Panel]?.fill, null) ?: Color(c.getValue("surface"))
     return ContrastCheck.entries.mapNotNull { check ->
         val recipe = spec.recipes[check.slot]?.forState(check.state) ?: Recipe()
         val (fillRole, textRole) = when (check) {
@@ -39,7 +39,7 @@ fun contrastWarnings(spec: ResolvedSkinSpec): List<ContrastWarning> {
             ContrastCheck.FieldText -> null to "onSurface"
             ContrastCheck.TitleBar -> "surfaceContainer" to "onSurface"
         }
-        val fill = fillColor(spec, recipe.fill, pane)
+        val fill = fillColor(spec, imageColor, recipe.fill, pane)
             ?: fillRole?.let { Color(c.getValue(it)) }
             ?: pane
         val text = recipe.text?.let { color(spec, it, null) } ?: Color(c.getValue(textRole))
@@ -52,12 +52,15 @@ fun contrastWarnings(spec: ResolvedSkinSpec): List<ContrastWarning> {
 /** [skip] marks a color the check can't judge. */
 private data class Color(val argb: Long, val skip: Boolean = false)
 
-private fun fillColor(spec: ResolvedSkinSpec, fill: SkinFill?, pane: Color?): Color? = when (fill) {
+private fun fillColor(spec: ResolvedSkinSpec, imageColor: (SkinFill.Image) -> Long?, fill: SkinFill?, pane: Color?): Color? = when (fill) {
     null -> null
     is SkinFill.Solid -> color(spec, fill.color, pane)
     is SkinFill.Gradient -> color(spec, fill.colors.first(), pane)
     is SkinFill.Pattern -> color(spec, fill.color, pane)
-    is SkinFill.Image -> Color(0, skip = true)
+    is SkinFill.Image -> {
+        val shown = if (spec.dark && fill.dark != null) fill.copy(path = fill.dark, dark = null) else fill
+        imageColor(shown)?.let { Color(it) } ?: Color(0, skip = true)
+    }
 }
 
 private fun color(spec: ResolvedSkinSpec, color: SkinColor, pane: Color?): Color = when (color) {
