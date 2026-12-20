@@ -1,0 +1,367 @@
+package com.programmersbox.scrcpyviewer.ui.skins.editor.inspector
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import com.programmersbox.scrcpyviewer.skins.SkinFile
+import com.programmersbox.scrcpyviewer.skins.SkinFill
+import com.programmersbox.scrcpyviewer.skins.SkinParse
+import com.programmersbox.scrcpyviewer.skins.SkinParser
+import com.programmersbox.scrcpyviewer.skins.SkinSlot
+import com.programmersbox.scrcpyviewer.skins.SkinState
+import com.programmersbox.scrcpyviewer.skins.SliceRepeat
+import com.programmersbox.scrcpyviewer.skins.editor.SkinEditorState
+import com.programmersbox.scrcpyviewer.skins.editor.SkinPart
+import com.programmersbox.scrcpyviewer.ui.SceneDriver
+import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
+import com.programmersbox.scrcpyviewer.ui.onEdt
+import com.programmersbox.scrcpyviewer.ui.theme.AppTheme
+import com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme
+import com.programmersbox.scrcpyviewer.ui.theme.ThemeMode
+import java.awt.image.BufferedImage
+import java.nio.file.Files
+import java.nio.file.Path
+import javax.imageio.ImageIO
+import kotlin.io.path.createDirectories
+import kotlin.io.path.deleteRecursively
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalComposeUiApi::class, InternalComposeUiApi::class, kotlin.io.path.ExperimentalPathApi::class)
+class ImageSectionTest {
+    private fun png(file: Path, w: Int, h: Int) {
+        file.parent.createDirectories()
+        ImageIO.write(BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB), "png", file.toFile())
+    }
+
+    private fun parse(json: String) = (SkinParser.parse(json) as SkinParse.Ok).file
+
+    private fun skin(slot: String, fill: String) = """{"format":2,"name":"S","components":{"$slot":{"fill":$fill}}}"""
+
+    private val woodFill = """{"image":"images/wood.png","slice":[4,4,4,4]}"""
+
+    /** Everything the actions were called with, in order. */
+    private class Calls {
+        val log = mutableListOf<String>()
+        val slices = mutableListOf<Pair<List<Int>, Any?>>()
+        val actions = ImageActions(
+            replace = { log += "replace" },
+            replaceDark = { log += "replaceDark" },
+            sameDark = { log += "sameDark" },
+            slice = { s, g -> slices += s to g },
+            sliceDone = { log += "sliceDone" },
+            repeat = { log += "repeat:${it.json}" },
+            pixelated = { log += "pixelated:$it" },
+            pickState = { log += "pick:${it?.json ?: "normal"}" },
+            recipe = { log += "recipe" },
+        )
+    }
+
+    private class Ctx(val driver: SceneDriver) {
+        fun nodes(): List<SemanticsNode> {
+            val out = mutableListOf<SemanticsNode>()
+            fun walk(n: SemanticsNode) {
+                out += n
+                if (!n.config.isClearingSemantics) n.children.forEach(::walk)
+            }
+            driver.scene.semanticsOwners.forEach { walk(it.unmergedRootSemanticsNode) }
+            return out.filter { it.layoutInfo.isPlaced }
+        }
+
+        fun SemanticsNode.texts(): List<String> = config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text }
+        private fun SemanticsNode.holds(label: String): Boolean = label in texts() || children.any { it.holds(label) }
+        fun has(text: String) = nodes().any { text in it.texts() }
+        fun count(text: String) = nodes().count { text in it.texts() }
+        fun button(label: String) = nodes().lastOrNull { SemanticsActions.OnClick in it.config && it.holds(label) }
+        fun radio(label: String) = nodes().lastOrNull { it.config.getOrNull(SemanticsProperties.Role) == Role.RadioButton && it.holds(label) }
+        fun checkbox(label: String) = nodes().lastOrNull { it.config.getOrNull(SemanticsProperties.Role) == Role.Checkbox && it.holds(label) }
+        fun tagged(tag: String) = nodes().firstOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == tag }
+
+        fun click(n: SemanticsNode) {
+            n.config[SemanticsActions.OnClick].action?.invoke()
+            driver.frames(10)
+        }
+
+        /** Texts narrower than 40 px that wrap or are cut: the squeezed text `NarrowWidthsTest` hunts for. */
+        fun squeezed() = nodes().filter { n ->
+            if (n.size.width !in 1..39 || n.size.height <= 0 || n.texts().none { it.length > 3 }) return@filter false
+            val layouts = mutableListOf<TextLayoutResult>()
+            n.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(layouts)
+            layouts.isEmpty() || layouts.any { l -> l.lineCount > 1 || (0 until l.lineCount).any(l::isLineEllipsized) }
+        }
+    }
+
+    private class Fixture(val dir: Path) {
+        fun imageFile(path: String): Path? = dir.resolve(path).takeIf { Files.isRegularFile(it) }
+    }
+
+    private fun fixture(block: Fixture.() -> Unit) {
+        val dir = Files.createTempDirectory("image-section")
+        try {
+            png(dir.resolve("images/wood.png"), 48, 24)
+            png(dir.resolve("images/wood@2x.png"), 96, 48)
+            png(dir.resolve("images/wood-dark.png"), 48, 24)
+            png(dir.resolve("images/hover.png"), 48, 24)
+            Fixture(dir).block()
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    private fun section(
+        fx: Fixture,
+        json: String,
+        slot: SkinSlot,
+        skinState: SkinState?,
+        calls: Calls,
+        width: Int = 600,
+        reduce: Boolean = true,
+        notes: List<String> = emptyList(),
+        block: Ctx.() -> Unit,
+    ) = onEdt {
+        val file = parse(json)
+        val image = file.components[slot]!!.let { r ->
+            (if (skinState == null) r.fill else r.states[skinState]?.fill) as SkinFill.Image
+        }
+        val d = SceneDriver(ImageComposeScene(width, 3000, Density(1f)) {
+            ScrcpyViewerTheme(AppTheme(mode = ThemeMode.Light)) {
+                CompositionLocalProvider(LocalReduceMotion provides reduce) {
+                    ImageSection(image, slot, skinState, file, fx::imageFile, enabled = true, actions = calls.actions, notes = notes)
+                }
+            }
+        })
+        try {
+            d.frames(20)
+            Ctx(d).block()
+        } finally {
+            d.scene.close()
+        }
+    }
+
+    @Test
+    fun drawWithSwitches() = fixture {
+        val file = parse(skin("panel", woodFill))
+        val recipeFile = parse("""{"format":2,"name":"S"}""")
+        for ((f, expectImage) in listOf(file to true, recipeFile to false)) {
+            val calls = Calls()
+            onEdt {
+                val st = SkinEditorState(file = f, picked = SkinPart.Slot(SkinSlot.Panel, null))
+                val d = SceneDriver(ImageComposeScene(600, 3000, Density(1f)) {
+                    ScrcpyViewerTheme(AppTheme(mode = ThemeMode.Light)) {
+                        CompositionLocalProvider(LocalReduceMotion provides true) {
+                            SlotInspector(
+                                st, { null }, emptySet(), onEdit = { _, _ -> }, onDone = {}, onPickState = {}, onToggleForce = {},
+                                images = calls.actions, imageFile = { p -> imageFile(p) },
+                            )
+                        }
+                    }
+                })
+                try {
+                    d.frames(20)
+                    with(Ctx(d)) {
+                        assertNotNull(radio("Recipe"), "Recipe segment")
+                        assertNotNull(radio("Image"), "Image segment")
+                        assertTrue(has("Draw with"))
+                        if (expectImage) {
+                            assertTrue(!has("Fill") && !has("Border"), "no Fill or Border in Image mode")
+                            click(radio("Recipe")!!)
+                            assertEquals(listOf("recipe"), calls.log)
+                        } else {
+                            assertTrue(has("Fill") && has("Border"), "Fill and Border in Recipe mode")
+                            click(radio("Image")!!)
+                            assertEquals(listOf("replace"), calls.log)
+                        }
+                    }
+                } finally {
+                    d.scene.close()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun fileRowShowsNameSizeAndHiDpi() = fixture {
+        section(this, skin("panel", woodFill), SkinSlot.Panel, null, Calls()) {
+            assertTrue(has("wood.png"))
+            assertTrue(has("48 × 24 px"))
+            assertTrue(has("@2x"))
+            assertNotNull(button("Replace…"))
+        }
+    }
+
+    @Test
+    fun replaceButtonCallsReplace() = fixture {
+        val calls = Calls()
+        section(this, skin("panel", woodFill), SkinSlot.Panel, null, calls) {
+            click(button("Replace…")!!)
+            assertEquals(listOf("replace"), calls.log)
+        }
+    }
+
+    @Test
+    fun missingImageShowsItsNote() = fixture {
+        val json = skin("panel", """{"image":"images/gone.png"}""")
+        section(this, json, SkinSlot.Panel, null, Calls(), notes = listOf("Image images/gone.png: file not found")) {
+            assertTrue(has("gone.png"))
+            assertTrue(has("file not found"), "the note's reason")
+        }
+    }
+
+    @Test
+    fun stateThumbnails() = fixture {
+        val json = """{"format":2,"name":"S","components":{"button":{"fill":$woodFill,"states":{"hover":{"fill":{"image":"images/hover.png"}}}}}}"""
+        val calls = Calls()
+        section(this, json, SkinSlot.Button, null, calls) {
+            assertTrue(has("Image for"))
+            for (label in listOf("Normal", "Hover", "Pressed", "Focus", "Disabled")) {
+                assertNotNull(button(label), "thumbnail $label")
+            }
+            assertEquals(1, nodes().count { "Normal" in it.texts() })
+            // Hover has its own image; the other three states have none.
+            assertEquals(3, count("Same as normal"))
+            click(button("Pressed")!!)
+            assertEquals(listOf("pick:pressed"), calls.log)
+            click(button("Hover")!!)
+            assertEquals(listOf("pick:pressed", "pick:hover"), calls.log)
+        }
+    }
+
+    @Test
+    fun slotWithoutStatesHasNoThumbnailStrip() = fixture {
+        section(this, skin("panel", woodFill), SkinSlot.Panel, null, Calls()) {
+            assertTrue(!has("Image for"))
+        }
+    }
+
+    @Test
+    fun repeatAndPixelated() = fixture {
+        val calls = Calls()
+        section(this, skin("panel", woodFill), SkinSlot.Panel, null, calls) {
+            assertTrue(has("Middle and edges"))
+            assertNotNull(radio("Stretch"))
+            assertNotNull(radio("Tile"))
+            click(radio("Stretch")!!)
+            assertEquals(listOf("repeat:stretch"), calls.log)
+            assertTrue(has("Pixelated"))
+            assertTrue(has("Keep hard pixel edges (for pixel art)"))
+            click(checkbox("Pixelated")!!)
+            assertEquals(listOf("repeat:stretch", "pixelated:true"), calls.log)
+        }
+    }
+
+    @Test
+    fun sliceFieldsShowTheInsetsAndEdit() = fixture {
+        val calls = Calls()
+        section(this, skin("panel", woodFill), SkinSlot.Panel, null, calls) {
+            for (label in listOf("Stretch edges", "Top", "Right", "Bottom", "Left")) assertTrue(has(label), label)
+            val fields = nodes().filter { it.config.getOrNull(SemanticsProperties.EditableText) != null }
+            assertEquals(listOf("4", "4", "4", "4"), fields.map { it.config[SemanticsProperties.EditableText].text })
+            fields[0].config[SemanticsActions.SetText].action?.invoke(androidx.compose.ui.text.AnnotatedString("7"))
+            driver.frames(5)
+            assertContentEquals(listOf(7, 4, 4, 4), calls.slices.last().first)
+        }
+    }
+
+    @Test
+    fun darkOwnImageRowExpands() = fixture {
+        val calls = Calls()
+        val same = parse(skin("panel", woodFill)).components.getValue(SkinSlot.Panel).fill as SkinFill.Image
+        val own = same.copy(dark = "images/wood-dark.png")
+        for (reduce in listOf(true, false)) {
+            onEdt {
+                var image by mutableStateOf(same)
+                val file = parse(skin("panel", woodFill))
+                val d = SceneDriver(ImageComposeScene(600, 3000, Density(1f)) {
+                    ScrcpyViewerTheme(AppTheme(mode = ThemeMode.Light)) {
+                        CompositionLocalProvider(LocalReduceMotion provides reduce) {
+                            ImageSection(image, SkinSlot.Panel, null, file, { p -> imageFile(p) }, enabled = true, actions = calls.actions)
+                        }
+                    }
+                })
+                try {
+                    d.frames(20)
+                    with(Ctx(d)) {
+                        assertEquals(1, nodes().count { n -> n.texts().any { it.endsWith(".png") } && "wood.png" in n.texts() }, "one file row")
+                        assertTrue(!has("wood-dark.png"))
+                        assertNotNull(radio("Same image"))
+                        click(radio("Own image")!!)
+                        assertEquals("replaceDark", calls.log.last())
+                        image = own
+                        val heights = mutableListOf<Int>()
+                        repeat(8) {
+                            d.frame()
+                            heights += tagged("darkRow")?.size?.height ?: 0
+                        }
+                        d.frames(120)
+                        val full = tagged("darkRow")!!.size.height
+                        assertTrue(full > 0, "settled height")
+                        assertTrue(has("wood-dark.png"), "second file row")
+                        if (reduce) {
+                            assertEquals(full, heights.first(), "snapped on the first frame")
+                        } else {
+                            assertTrue(heights.any { it in 1 until full }, "strictly between 0 and $full in $heights")
+                        }
+                    }
+                } finally {
+                    d.scene.close()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun sameImageCallsSameDark() = fixture {
+        val calls = Calls()
+        section(this, skin("panel", """{"image":"images/wood.png","dark":"images/wood-dark.png"}"""), SkinSlot.Panel, null, calls) {
+            assertTrue(has("wood-dark.png"))
+            click(radio("Same image")!!)
+            assertEquals(listOf("sameDark"), calls.log)
+        }
+    }
+
+    @Test
+    fun noteShown() = fixture {
+        section(this, skin("panel", woodFill), SkinSlot.Panel, null, Calls()) {
+            assertTrue(has("Text and its colors come from the skin's colors."))
+        }
+    }
+
+    @Test
+    fun narrowWidths() = fixture {
+        for (w in listOf(360, 520, 700, 1000)) {
+            section(
+                this, skin("button", woodFill), SkinSlot.Button, null, Calls(), width = w,
+                notes = emptyList(),
+            ) {
+                val labels = listOf(
+                    "Image for", "wood.png", "48 × 24 px", "@2x", "Stretch edges", "Top", "Right", "Bottom", "Left",
+                    "Middle and edges", "Pixelated", "Keep hard pixel edges (for pixel art)", "Dark mode",
+                    "Text and its colors come from the skin's colors.",
+                )
+                for (label in labels) {
+                    val n = assertNotNull(nodes().firstOrNull { label in it.texts() }, "no \"$label\" at $w")
+                    val b = n.boundsInRoot
+                    assertTrue(b.left >= 0f && b.right <= w, "\"$label\" inside $w: $b")
+                }
+                assertNotNull(button("Replace…"), "Replace… at $w")
+                assertTrue(squeezed().isEmpty(), "squeezed texts at $w: ${squeezed().map { it.texts() to it.size.width }}")
+            }
+        }
+    }
+}

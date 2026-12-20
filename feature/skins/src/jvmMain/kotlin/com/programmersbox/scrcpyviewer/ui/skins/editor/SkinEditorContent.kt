@@ -59,6 +59,7 @@ import com.programmersbox.scrcpyviewer.skins.editor.SkinPart
 import com.programmersbox.scrcpyviewer.skins.systemFontFamilies
 import com.programmersbox.scrcpyviewer.ui.skins.editor.inspector.ColorsAndTypePage
 import com.programmersbox.scrcpyviewer.ui.skins.editor.inspector.SlotInspector
+import com.programmersbox.scrcpyviewer.ui.skins.editor.inspector.imageActions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.programmersbox.scrcpyviewer.skins.editor.SkinEditorViewModel
@@ -344,6 +345,8 @@ private fun EditorBody(
                                 onPickState = { vm.pick(SkinPart.Slot(picked.slot, it)) },
                                 onToggleForce = vm::toggleForcePreview,
                                 modifier = Modifier.fillMaxSize().focusRequester(inspectorFocus).focusGroup(),
+                                images = imageActions(vm, picked.slot, picked.state, scope) { pickImageFile(dialogsOf()) },
+                                imageFile = vm::imageFile,
                             )
                         } else {
                             ColorsAndTypePage(state, fonts, vm::editFile, vm::endGesture, Modifier.fillMaxSize().focusRequester(inspectorFocus).focusGroup())
