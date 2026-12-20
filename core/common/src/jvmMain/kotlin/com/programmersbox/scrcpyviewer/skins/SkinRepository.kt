@@ -67,6 +67,20 @@ sealed interface SkinWarning {
     data class Note(val text: String) : SkinWarning
 }
 
+/** One warning in words, for the skins inbox's `.error.txt`. */
+fun SkinWarning.describe(): String = when (this) {
+    is SkinWarning.Contrast -> {
+        val c = warning.check
+        val where = c.slot.json + (c.state?.let { ".${it.json}" } ?: "")
+        "${c.label} ($where): contrast ${"%.2f".format(java.util.Locale.ROOT, warning.ratio)}:1, needs ${c.needed}:1"
+    }
+    is SkinWarning.FontMissing -> "Font not installed on this computer: $family"
+    is SkinWarning.Note -> "Ignored: $text"
+}
+
+/** What [SkinRepository.check] found; no [problems] means the skin is clean. [file] is null when the text doesn't parse. */
+data class SkinCheck(val file: SkinFile?, val problems: List<String>)
+
 /**
  * One skin in the list. [fileName] is null for a sample. [file] is null when the text doesn't parse; [error] is set
  * when the skin can't be used.
@@ -171,6 +185,75 @@ class SkinRepository(
         writeAtomic(path, SkinJson.encode(file.copy(name = unique)))
         rescan()
         SkinId(path.name)
+    }
+
+    /**
+     * Everything that would keep [text] from being a clean skin here: parse errors, ignored entries, a missing or
+     * looping `extends`, and the warnings of light and dark. Dark lines that light doesn't share start with `Dark: `.
+     */
+    fun check(text: String): SkinCheck {
+        val parsed = SkinParser.parse(text)
+        if (parsed is SkinParse.Failed) return SkinCheck(null, listOf(SkinError.Parse(parsed.message, parsed.line).label()))
+        val ok = parsed as SkinParse.Ok
+        // The samples come with the first scan; a check that runs before it would miss every `extends`.
+        if (_entries.value.isEmpty()) rescan()
+        val lookup = lookup()
+        // A sample's name is saved under the next free name (putFromInbox), so resolve it as that: a skin named
+        // "Equalizer" that extends the sample isn't a loop.
+        val sampleNamed = _entries.value.any { it.id.isBuiltin && it.name.equals(ok.file.name, ignoreCase = true) }
+        val asSaved = if (sampleNamed) ok.file.copy(name = uniqueName(ok.file.name)) else ok.file
+        val light = SkinResolver.resolve(asSaved, false, lookup)
+        light.toError()?.let { return SkinCheck(ok.file, listOf(it.label())) }
+        val lightSpec = (light as SkinResolve.Ok).spec
+        val lightLines = warnings(lightSpec, ok.notes).map { it.describe() } +
+            unknownColors(ok.file, lightSpec.colors.keys)
+        val dark = SkinResolver.resolve(asSaved, true, lookup)
+        val darkLines = (dark as? SkinResolve.Ok)?.let { d -> warnings(d.spec, emptyList()).map { it.describe() } }
+            ?: listOfNotNull(dark.toError()?.label())
+        return SkinCheck(ok.file, (lightLines + darkLines.filter { it !in lightLines }.map { "Dark: $it" }).distinct())
+    }
+
+    /** A line for each `$name` in [file]'s own recipes that isn't one of the [known] colors: it would draw nothing. */
+    private fun unknownColors(file: SkinFile, known: Set<String>): List<String> = buildList {
+        fun color(c: SkinColor?, path: String) {
+            if (c is SkinColor.Token && c.name !in known) add("Unknown color \$${c.name} in $path")
+        }
+        fun recipe(r: Recipe, path: String) {
+            when (val f = r.fill) {
+                is SkinFill.Solid -> color(f.color, "$path.fill")
+                is SkinFill.Gradient -> f.colors.forEach { color(it, "$path.fill") }
+                is SkinFill.Pattern -> {
+                    color(f.color, "$path.fill")
+                    color(f.on, "$path.fill")
+                }
+                null -> Unit
+            }
+            color(r.text, "$path.text")
+            color(r.border?.color, "$path.border")
+            r.shadow?.forEach { color(it.color, "$path.shadow") }
+            r.states.forEach { (state, over) -> recipe(over, "$path.states.${state.json}") }
+        }
+        file.components.forEach { (slot, r) -> recipe(r, "components.${slot.json}") }
+    }.distinct()
+
+    /**
+     * Writes a skin an AI tool dropped in the inbox. A user skin with the same name (any case) gets its text replaced
+     * and keeps its id; otherwise it is a new skin, numbered when a sample has the name. The Boolean is true for a
+     * replace.
+     */
+    fun putFromInbox(file: SkinFile): Result<Pair<SkinId, Boolean>> = writing {
+        val mine = entries.value.firstOrNull { !it.id.isBuiltin && it.name.equals(file.name, ignoreCase = true) }
+        if (mine != null) {
+            writeAtomic(dir.resolve(mine.id.value), SkinJson.encode(file))
+            rescan()
+            mine.id to true
+        } else {
+            val unique = uniqueName(file.name)
+            val path = uniqueFile(slug(unique))
+            writeAtomic(path, SkinJson.encode(file.copy(name = unique)))
+            rescan()
+            SkinId(path.name) to false
+        }
     }
 
     /** Replaces a user skin's text. Refuses samples and text that doesn't parse; the file is left as it was. */

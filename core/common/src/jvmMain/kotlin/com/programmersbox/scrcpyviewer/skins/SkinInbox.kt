@@ -1,0 +1,113 @@
+package com.programmersbox.scrcpyviewer.skins
+
+import com.programmersbox.scrcpyviewer.state.AppSettings
+import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import kotlin.io.path.extension
+import kotlin.io.path.getLastModifiedTime
+import kotlin.io.path.isRegularFile
+import kotlin.io.path.name
+import kotlin.io.path.writeText
+
+/**
+ * Watches [dir] (`<data dir>/skins-inbox`) for `*.json` skins that AI tools drop in. A clean skin (see
+ * [SkinRepository.check]) is written through [skins] and becomes the current look; each one is announced on
+ * [messages]. A skin with any problem goes to `rejected/` with a `.error.txt` the AI reads and fixes.
+ */
+class SkinInbox(
+    private val dir: Path,
+    private val skins: SkinRepository,
+    private val settings: AppSettings,
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 16)
+    val messages: SharedFlow<String> = _messages.asSharedFlow()
+
+    private val rejectedDir get() = dir.resolve("rejected")
+
+    /** Starts polling. Never throws: a folder that can't be created is reported once and retried on each poll. */
+    fun start(scope: CoroutineScope) {
+        scope.launch(Dispatchers.IO) {
+            var reportedFolderError = false
+            while (isActive) {
+                try {
+                    Files.createDirectories(rejectedDir)
+                    reportedFolderError = false
+                } catch (e: Exception) {
+                    if (!reportedFolderError) System.err.println("Skins inbox folder can't be created: $e")
+                    reportedFolderError = true
+                    delay(POLL_MS)
+                    continue
+                }
+                try {
+                    processOnce()
+                } catch (e: Exception) {
+                    System.err.println("Skins inbox scan failed: $e")
+                }
+                delay(POLL_MS)
+            }
+        }
+    }
+
+    /** One scan of the inbox, oldest file first, so the newest skin is picked last. */
+    fun processOnce() {
+        val files = try {
+            Files.list(dir).use { s ->
+                s.filter { it.isRegularFile() && it.extension == "json" }
+                    .map { it to it.getLastModifiedTime().toMillis() }
+                    .toList()
+            }
+        } catch (e: IOException) {
+            return
+        }
+        files.sortedWith(compareBy({ it.second }, { it.first.name })).forEach { (file, modified) ->
+            try {
+                processFile(file, modified)
+            } catch (e: Exception) {
+                System.err.println("Skins inbox couldn't process ${file.name}: $e")
+            }
+        }
+    }
+
+    private fun processFile(file: Path, modified: Long) {
+        if (Files.size(file) > SkinParser.MAX_BYTES) return reject(file, listOf("The file is larger than 1 MB."))
+        val check = skins.check(Files.readString(file))
+        val skin = check.file
+        if (skin == null) {
+            // A writer may still be mid-write; give it a moment before calling the file bad.
+            if (clock() - modified < RETRY_WINDOW_MS) return
+            return reject(file, check.problems)
+        }
+        if (check.problems.isNotEmpty()) return reject(file, check.problems)
+        val (id, replaced) = skins.putFromInbox(skin).getOrElse {
+            return reject(file, listOf("Could not save the skin: ${it.message}"))
+        }
+        settings.update { it.copy(themeStyle = ThemeStyle.Custom.name, customSkin = id.value) }
+        Files.deleteIfExists(file)
+        val name = skins.entries.value.firstOrNull { it.id == id }?.name ?: skin.name
+        val author = skin.author?.takeIf { it.isNotBlank() } ?: "AI"
+        _messages.tryEmit(if (replaced) "✦ $author updated the skin $name" else "✦ $author made the skin $name")
+    }
+
+    private fun reject(file: Path, problems: List<String>) {
+        Files.createDirectories(rejectedDir)
+        Files.move(file, rejectedDir.resolve(file.name), StandardCopyOption.REPLACE_EXISTING)
+        rejectedDir.resolve("${file.name}.error.txt").writeText(problems.joinToString("\n") + "\n")
+    }
+
+    private companion object {
+        const val POLL_MS = 1000L
+        const val RETRY_WINDOW_MS = 2000L
+    }
+}

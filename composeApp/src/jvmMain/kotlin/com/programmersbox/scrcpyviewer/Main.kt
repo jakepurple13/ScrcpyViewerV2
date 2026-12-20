@@ -60,6 +60,7 @@ import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
 import com.programmersbox.scrcpyviewer.ui.App
 import com.programmersbox.scrcpyviewer.ui.actions.ActionsNavigation
 import com.programmersbox.scrcpyviewer.actions.ActionInbox
+import com.programmersbox.scrcpyviewer.skins.SkinInbox
 import com.programmersbox.scrcpyviewer.di.AppScope
 import com.programmersbox.scrcpyviewer.di.startAppKoin
 import com.programmersbox.scrcpyviewer.update.NucleusTaskbarSink
@@ -155,6 +156,8 @@ fun main() {
     koin.get<AgentServer>().followSettings(koin.get<AppScope>())
     val appSettings = koin.get<AppSettings>()
     val skins = koin.get<SkinRepository>().also { it.start() }
+    // After the skins scan, so a skin waiting in the inbox sees the samples it extends.
+    koin.get<SkinInbox>().start(koin.get<AppScope>())
     val mirrorController = koin.get<MirrorController>()
     val adbClient = koin.get<AdbClient>()
     val updateManager = koin.get<UpdateManager>()

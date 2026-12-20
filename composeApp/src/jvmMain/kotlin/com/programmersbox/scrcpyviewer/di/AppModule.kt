@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.di
 
+import com.programmersbox.scrcpyviewer.skins.SkinInbox
 import com.programmersbox.scrcpyviewer.skins.SkinRepository
 import com.programmersbox.scrcpyviewer.ui.settings.NativeSettingsFileDialogs
 import com.programmersbox.scrcpyviewer.ui.settings.SettingsFileDialogs
@@ -189,11 +190,18 @@ class StorageModule {
     fun actionInbox(@Provided dataDir: DataDir, store: ActionStore): ActionInbox =
         ActionInbox(dataDir.path.resolve("actions-inbox"), store)
 
+    /** Watches `skins-inbox` for skins AI tools drop in, adds clean ones and picks them; `main()` starts it. */
+    @Singleton
+    fun skinInbox(@Provided dataDir: DataDir, skins: SkinRepository, settings: AppSettings): SkinInbox =
+        SkinInbox(dataDir.path.resolve("skins-inbox"), skins, settings)
+
     @Singleton
     fun aiSkillInstaller(@Provided dataDir: DataDir): AiSkillInstaller = AiSkillInstaller(
         Path.of(System.getProperty("user.home")),
         dataDir.path.resolve("actions-inbox"),
         dataDir.path.resolve("actions.json"),
+        dataDir.path.resolve("skins-inbox"),
+        dataDir.path.resolve("skins"),
     )
 
     @Singleton

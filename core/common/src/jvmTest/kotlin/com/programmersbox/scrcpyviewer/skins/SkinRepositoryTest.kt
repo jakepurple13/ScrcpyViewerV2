@@ -168,4 +168,69 @@ class SkinRepositoryTest {
         assertEquals(before, after)
         assertTrue(Files.exists(blocker.resolve("keep")))
     }
+
+    @Test
+    fun checkCleanSkinHasNoProblems() {
+        val r = repo().apply { start() }
+        val check = r.check(minimal("Clean", ""","colors":{"primary":"#6200EE"},"dark":{"colors":{"primary":"#BB86FC","onPrimary":"#000000"}}"""))
+        assertNotNull(check.file)
+        assertEquals(emptyList(), check.problems)
+    }
+
+    @Test
+    fun checkReportsNotesErrorsAndDarkWarnings() {
+        val r = repo().apply { start() }
+        assertTrue(r.check(minimal("A", ""","wobble":1""")).problems.isNotEmpty(), "an unknown key is a problem")
+        assertTrue(r.check(minimal("B", ""","extends":"Nope"""")).problems.isNotEmpty(), "a missing parent is a problem")
+        val dark = r.check(minimal("C", ""","dark":{"colors":{"surface":"#202020","onSurface":"#202020"}}""")).problems
+        assertTrue(dark.any { it.startsWith("Dark: ") }, "dark-only warnings are marked: $dark")
+        assertTrue(dark.none { !it.startsWith("Dark: ") }, "light is clean: $dark")
+        assertTrue(r.check("{").problems.isNotEmpty(), "text that doesn't parse is a problem")
+    }
+
+    @Test
+    fun putFromInboxReplacesUserSkinByName() {
+        val r = repo().apply { start() }
+        val id = r.create("Vaporwave", "Material").getOrThrow()
+        val file = SkinFile(name = "vaporwave", author = "AI", colors = mapOf("primary" to SkinColor.Hex(0xFFFF71CEL)))
+        val (put, replaced) = r.putFromInbox(file).getOrThrow()
+        assertEquals(id, put)
+        assertTrue(replaced)
+        assertEquals(file, SkinParser.parse(Files.readString(dir.resolve(id.value))).let { (it as SkinParse.Ok).file })
+        assertEquals(1, r.entries.value.count { it.name.equals("vaporwave", ignoreCase = true) })
+    }
+
+    @Test
+    fun putFromInboxNeverReplacesSample() {
+        val r = repo().apply { start() }
+        val sample = r.entries.value.single { it.name == "Equalizer" }
+        val (id, replaced) = r.putFromInbox(SkinFile(name = "Equalizer")).getOrThrow()
+        assertTrue(!replaced)
+        assertTrue(!id.isBuiltin)
+        assertEquals("Equalizer 2", r.entries.value.single { it.id == id }.name)
+        assertEquals(sample, r.entries.value.single { it.id == sample.id })
+    }
+
+    @Test
+    fun checkBeforeFirstScanStillSeesSamples() {
+        val r = repo()
+        assertEquals(emptyList(), r.check(minimal("Mine", ""","extends":"Equalizer"""")).problems)
+    }
+
+    @Test
+    fun checkAcceptsSampleNameExtendingThatSample() {
+        val r = repo().apply { start() }
+        assertEquals(emptyList(), r.check(minimal("Equalizer", ""","extends":"Equalizer"""")).problems)
+    }
+
+    @Test
+    fun checkReportsUnknownColorNames() {
+        val r = repo().apply { start() }
+        val problems = r.check(
+            minimal("Typo", ""","colors":{"neon":"#FF71CE"},"components":{"button":{"text":"${'$'}primay","shadow":{"color":"${'$'}neon/50"},"states":{"hover":{"fill":{"gradient":["${'$'}neon","${'$'}glow"]}}}}}"""),
+        ).problems
+        assertTrue(problems.any { "\$primay" in it && "components.button.text" in it }, "$problems")
+        assertTrue(problems.any { "\$glow" in it && "components.button.states.hover.fill" in it }, "$problems")
+        assertTrue(problems.none { "\$neon" in it }, "$problems")
+    }
 }

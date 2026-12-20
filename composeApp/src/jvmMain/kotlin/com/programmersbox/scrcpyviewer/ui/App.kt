@@ -143,6 +143,7 @@ import com.programmersbox.scrcpyviewer.update.UpdateState
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import com.programmersbox.scrcpyviewer.actions.ActionInbox
+import com.programmersbox.scrcpyviewer.skins.SkinInbox
 import org.koin.compose.koinInject
 import androidx.compose.ui.graphics.compositeOver
 import com.programmersbox.scrcpyviewer.ui.theme.LocalStyleTokens
@@ -497,6 +498,7 @@ fun App(
     actionsNavigation: ActionsNavigation = koinInject(),
     mainWindowRequests: MainWindowRequests = koinInject(),
     inbox: ActionInbox = koinInject(),
+    skinInbox: SkinInbox = koinInject(),
     bugReportJobs: BugReportJobs = koinInject(),
     bugReportWindows: BugReportWindows = koinInject(),
     traceLibrary: TraceLibrary = koinInject(),
@@ -548,6 +550,8 @@ fun App(
     LaunchedEffect(actionsViewModel, snackbar) { actionsViewModel.messages.collect { snackbar.showSnackbar(it) } }
     // Files AI tools dropped in the actions inbox: say what was added, changed or rejected.
     LaunchedEffect(inbox) { inbox.messages.collect { snackbar.showSnackbar(it) } }
+    // Skins AI tools dropped in the skins inbox: say which one is now the look.
+    LaunchedEffect(skinInbox) { skinInbox.messages.collect { snackbar.showSnackbar(it) } }
     // A mirror window asked for the Actions screen: show it and open the requested action.
     LaunchedEffect(actionsNavigation, navigator, actionsViewModel, actionsPanes) {
         actionsNavigation.requests.collect { request ->

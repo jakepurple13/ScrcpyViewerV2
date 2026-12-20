@@ -7,6 +7,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.cancel
 
 class AiSkillTest {
     private val inbox = Path.of("/tmp/data/actions-inbox")
@@ -31,7 +32,7 @@ class AiSkillTest {
         assertTrue(rendered.startsWith("---\nname: scrcpy-vwr-actions\n"))
         val frontmatter = rendered.substringAfter("---\n").substringBefore("\n---\n")
         assertTrue(frontmatter.lines().any { it.startsWith("description: ") })
-        assertTrue("scrcpy-vwr-skill-version: 6" in frontmatter)
+        assertTrue("scrcpy-vwr-skill-version: 7" in frontmatter)
         assertTrue("network" in frontmatter.lines().first { it.startsWith("description: ") })
     }
 
@@ -112,5 +113,58 @@ class AiSkillTest {
     @Test
     fun `template loads from classpath`() {
         assertNotNull(AiSkill::class.java.getResource("/ai-skill/SKILL.md"))
+    }
+
+    private val skinInbox = Path.of("/tmp/data/skins-inbox")
+    private val skinsDir = Path.of("/tmp/data/skins")
+    private val skins = AiSkill.renderSkins(skinInbox, skinsDir)
+
+    @Test
+    fun skinsDocFillsEveryPlaceholder() {
+        val placeholder = Regex("""\{\{[A-Z_]+}}""")
+        assertFalse(placeholder.containsMatchIn(skins), "unfilled placeholder: ${placeholder.find(skins)?.value}")
+        assertTrue(skinInbox.toString() in skins && skinsDir.toString() in skins)
+    }
+
+    @Test
+    fun skinsDocListsEverySlotStateBorderPatternAndSample() {
+        com.programmersbox.scrcpyviewer.skins.SkinSlot.entries.forEach { assertTrue("`${it.json}`" in skins, it.json) }
+        com.programmersbox.scrcpyviewer.skins.SkinState.entries.forEach { assertTrue(it.json in skins, it.json) }
+        com.programmersbox.scrcpyviewer.skins.BorderKind.entries.forEach { assertTrue("`${it.json}`" in skins, it.json) }
+        com.programmersbox.scrcpyviewer.skins.PatternKind.entries.forEach { assertTrue("`${it.json}`" in skins, it.json) }
+        com.programmersbox.scrcpyviewer.skins.MaterialBase.light.keys.forEach { assertTrue("`$it`" in skins, it) }
+        com.programmersbox.scrcpyviewer.skins.BuiltinSkins.files.forEach { (_, p) -> assertTrue(p.second.name in skins, p.second.name) }
+    }
+
+    @Test
+    fun skinsDocExamplesAreClean() {
+        val blocks = Regex("```json\n(.*?)\n```", RegexOption.DOT_MATCHES_ALL).findAll(skins).map { it.groupValues[1] }.toList()
+        assertTrue(blocks.isNotEmpty())
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Job())
+        try {
+            val repo = com.programmersbox.scrcpyviewer.skins.SkinRepository(
+                java.nio.file.Files.createTempDirectory("skins-doc"), scope,
+            ) { setOf("Trebuchet MS", "Impact") }.apply { start() }
+            blocks.forEach { assertEquals(emptyList(), repo.check(it).problems, it.take(60)) }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun skillPointsToSkinsDoc() {
+        assertTrue("Skins inbox: $skinInbox" in rendered)
+        assertTrue("skins.md" in rendered)
+    }
+
+    @Test
+    fun descriptionFitsAndMentionsLooks() {
+        val description = rendered.substringAfter("---\n").substringBefore("\n---\n").lines()
+            .first { it.startsWith("description: ") }.removePrefix("description: ")
+        assertTrue(description.length <= 1024, "description is ${description.length} characters")
+        assertTrue("vaporwave" in description)
+        // A plain YAML scalar can't hold ": " or " #"; strict frontmatter parsers would drop the whole skill.
+        assertFalse(": " in description, "YAML-breaking ': ' in the description")
+        assertFalse(" #" in description, "YAML-breaking ' #' in the description")
     }
 }
