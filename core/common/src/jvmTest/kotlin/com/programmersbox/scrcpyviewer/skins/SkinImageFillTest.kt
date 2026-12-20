@@ -48,6 +48,8 @@ class SkinImageFillTest {
             assertTrue("must be a .png or .jpg under images/" in r.message, "$path: ${r.message}")
         }
         assertTrue(SkinParser.isImagePath("images/sub/a.JPG"))
+        assertTrue(SkinParser.isImagePath("images/a.PNG"))
+        for (path in listOf("Images/a.png", "IMAGES/a.png", "images/Sub/../a.png")) assertFalse(SkinParser.isImagePath(path), path)
         assertFalse(SkinParser.isImagePath("images/./a.png"))
     }
 

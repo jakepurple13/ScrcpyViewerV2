@@ -27,7 +27,7 @@ object SkinParser {
     private val TokenColor = Regex("\\$([A-Za-z][A-Za-z0-9_]*)(?:/(\\d{1,3}))?")
     private val Offset = Regex("offset (\\d+)")
 
-    private val ImagePath = Regex("images/(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+\\.(?:png|jpe?g)", RegexOption.IGNORE_CASE)
+    private val ImagePath = Regex("images/(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+\\.(?i:png|jpe?g)")
 
     /** True for a skin-relative picture path: `images/…`, `.png` or `.jpg`, no `.` or `..` segments. */
     fun isImagePath(path: String): Boolean =
