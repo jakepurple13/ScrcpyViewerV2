@@ -1,7 +1,8 @@
 package com.programmersbox.scrcpyviewer.ui.theme.skin
 
 import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.asComposeShader
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.unit.IntOffset
@@ -11,8 +12,6 @@ import org.jetbrains.skia.FilterTileMode
 import org.jetbrains.skia.FilterMipmap
 import org.jetbrains.skia.FilterMode
 import org.jetbrains.skia.Matrix33
-import org.jetbrains.skia.Paint as SkiaPaint
-import org.jetbrains.skia.Rect as SkiaRect
 import org.jetbrains.skia.MipmapMode
 import kotlin.math.roundToInt
 
@@ -78,14 +77,11 @@ fun DrawScope.drawNineSlice(bitmap: SkinBitmap, slice: List<Int>, repeat: SliceR
                 sampling,
                 matrix,
             )
-            val paint = SkiaPaint().also { p -> p.shader = shader; p.setAlphaf(alpha) }
-            try {
-                drawIntoCanvas { it.nativeCanvas.drawRect(SkiaRect.makeLTRB(x0.toFloat(), y0.toFloat(), x1.toFloat(), y1.toFloat()), paint) }
-            } finally {
-                // The canvas holds its own reference once the rect is drawn; ours would wait for the GC.
-                paint.close()
-                shader.close()
+            val paint = Paint().apply {
+                this.alpha = alpha
+                this.shader = shader.asComposeShader()
             }
+            drawIntoCanvas { it.drawRect(x0.toFloat(), y0.toFloat(), x1.toFloat(), y1.toFloat(), paint) }
         }
     }
 }
