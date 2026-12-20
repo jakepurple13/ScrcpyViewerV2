@@ -9,6 +9,8 @@ import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import com.programmersbox.scrcpyviewer.skins.SliceRepeat
 import com.programmersbox.scrcpyviewer.ui.testImageBitmap
@@ -39,10 +41,11 @@ class NineSliceTest {
         repeat: SliceRepeat = SliceRepeat.Stretch,
         pixelated: Boolean = true,
         density: Float = 1f,
+        alpha: Float = 1f,
     ): PixelMap {
         val target = testImageBitmap(w, h)
         CanvasDrawScope().draw(Density(density), LayoutDirection.Ltr, Canvas(target), Size(w.toFloat(), h.toFloat())) {
-            drawNineSlice(bitmap, slice, repeat, pixelated)
+            drawNineSlice(bitmap, slice, repeat, pixelated, alpha)
         }
         return target.toPixelMap()
     }
@@ -106,6 +109,56 @@ class NineSliceTest {
         val target = testImageBitmap(4, 4)
         CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(target), Size(0f, 0f)) {
             drawNineSlice(src, listOf(1, 1, 1, 1), SliceRepeat.Tile, false)
+        }
+    }
+
+    /** A canvas that counts the draws the painter issues. */
+    private class CountingCanvas(val inner: Canvas) : Canvas by inner {
+        var draws = 0
+        override fun drawImageRect(image: ImageBitmap, srcOffset: IntOffset, srcSize: IntSize, dstOffset: IntOffset, dstSize: IntSize, paint: Paint) {
+            draws++
+            inner.drawImageRect(image, srcOffset, srcSize, dstOffset, dstSize, paint)
+        }
+        override fun drawRect(left: Float, top: Float, right: Float, bottom: Float, paint: Paint) {
+            draws++
+            inner.drawRect(left, top, right, bottom, paint)
+        }
+    }
+
+    @Test
+    fun tileIsBoundedDrawCalls() {
+        val src = SkinBitmap(source(4, 4) { x, y -> if ((x + y) % 2 == 0) Color.Red else Color.Blue }, 1)
+        val target = testImageBitmap(1000, 1000)
+        val canvas = CountingCanvas(Canvas(target))
+        CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, canvas, Size(1000f, 1000f)) {
+            drawNineSlice(src, listOf(1, 1, 1, 1), SliceRepeat.Tile, true)
+        }
+        assertTrue(canvas.draws <= 9, "draws ${canvas.draws}")
+        val px = target.toPixelMap()
+        // Middle region is source 2x2 (cells (1,1)..(2,2)): (1,1) red, (2,1) blue, repeating every 2 px.
+        assertEquals(Color.Red, px[1, 1])
+        assertEquals(Color.Blue, px[2, 1])
+        assertEquals(Color.Red, px[501, 501])
+        assertEquals(Color.Blue, px[502, 501])
+    }
+
+    @Test
+    fun tileEdgesRepeatOnOneAxis() {
+        // The top edge is one green cell: it repeats along x only.
+        val src = SkinBitmap(source(3, 3) { x, y -> if (y == 0 && x == 1) Color.Green else Color.Gray }, 1)
+        val px = draw(src, 50, 20, listOf(1, 1, 1, 1), SliceRepeat.Tile)
+        // The top edge is one source row (height 1): never repeats down into the middle.
+        assertEquals(Color.Green, px[25, 0])
+        assertEquals(Color.Gray, px[25, 1])
+    }
+
+    @Test
+    fun alphaFadesTilesAndStretches() {
+        val src = SkinBitmap(source(3, 3) { _, _ -> Color.Red }, 1)
+        for (repeat in SliceRepeat.entries) {
+            val px = draw(src, 12, 12, listOf(1, 1, 1, 1), repeat, alpha = 0.5f)
+            assertEquals(0.5f, px[6, 6].alpha, 0.02f, "$repeat middle")
+            assertEquals(0.5f, px[0, 0].alpha, 0.02f, "$repeat corner")
         }
     }
 }

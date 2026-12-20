@@ -91,7 +91,7 @@ fun Modifier.skinPart(look: PartLook, shape: Shape, defaultFill: Color?): Modifi
         if (bitmap != null) {
             m = m.drawBehind {
                 val outline = shape.createOutline(size, layoutDirection, this)
-                clipPath(outline.toPath()) { drawNineSlice(bitmap, fill.slice, fill.repeat, fill.pixelated) }
+                clipPath(outline.toPath()) { drawNineSlice(bitmap, fill.slice, fill.repeat, fill.pixelated, fill.alpha) }
             }
         }
     }

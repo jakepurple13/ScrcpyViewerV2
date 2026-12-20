@@ -50,6 +50,8 @@ sealed interface PartFill {
         val slice: List<Int>,
         val repeat: SliceRepeat,
         val pixelated: Boolean,
+        /** Fades the image (a disabled part). */
+        val alpha: Float = 1f,
     ) : PartFill
 }
 

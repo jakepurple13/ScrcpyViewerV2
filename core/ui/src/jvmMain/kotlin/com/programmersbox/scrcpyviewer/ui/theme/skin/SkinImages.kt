@@ -5,22 +5,43 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.platform.LocalDensity
 import com.programmersbox.scrcpyviewer.skins.SkinImageFiles
 import com.programmersbox.scrcpyviewer.skins.hiDpi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.jetbrains.skia.Bitmap
+import org.jetbrains.skia.Canvas
+import org.jetbrains.skia.FilterMipmap
+import org.jetbrains.skia.FilterMode
 import org.jetbrains.skia.Image
+import org.jetbrains.skia.MipmapMode
+import org.jetbrains.skia.Rect
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.ConcurrentHashMap
 
 /** A decoded skin image. [scale] is 2 when it came from an `@2x` file: one image px of the skin is [scale] bitmap px. */
-class SkinBitmap(val image: ImageBitmap, val scale: Int)
+class SkinBitmap(val image: ImageBitmap, val scale: Int) {
+    private val skia: Image by lazy { Image.makeFromBitmap(image.asSkiaBitmap()) }
+    private val crops = ConcurrentHashMap<List<Int>, Image>()
+
+    /** The (x, y, w, h) part of this bitmap as an image of its own, made once: a tiled region repeats it. */
+    internal fun crop(x: Int, y: Int, w: Int, h: Int): Image = crops.getOrPut(listOf(x, y, w, h)) {
+        val out = Bitmap().apply { allocN32Pixels(w, h) }
+        Canvas(out).drawImageRect(skia, Rect.makeXYWH(x.toFloat(), y.toFloat(), w.toFloat(), h.toFloat()), Rect.makeWH(w.toFloat(), h.toFloat()), FilterMipmap(FilterMode.NEAREST, MipmapMode.NONE), null, true)
+        Image.makeFromBitmap(out)
+    }
+}
 
 /** Decoded skin images, keyed by file and stamp, dropping the least recently used past [MAX_PIXELS] pixels in all. */
 object SkinImageCache {
     const val MAX_PIXELS = 64L * 1024 * 1024
+
+    /** Test hook: runs on the IO thread before a file is decoded, so a test can hold a load open. */
+    internal var beforeDecode: (suspend (Path) -> Unit)? = null
 
     private data class Key(val file: Path, val stamp: Long, val hiDpi: Boolean)
 
@@ -36,7 +57,7 @@ object SkinImageCache {
     suspend fun load(file: Path, stamp: Long, hiDpi: Boolean): SkinBitmap? {
         val key = Key(file, stamp, hiDpi)
         synchronized(this) { entries[key] }?.let { return it }
-        val loaded = withContext(Dispatchers.IO) { decode(file, hiDpi) } ?: return null
+        val loaded = withContext(Dispatchers.IO) { beforeDecode?.invoke(file); decode(file, hiDpi) } ?: return null
         synchronized(this) {
             entries.put(key, loaded)?.let { pixels -= it.size() }
             pixels += loaded.size()

@@ -75,6 +75,9 @@ class SkinImagesTest {
         val file = png("red.png", 4, 4)
         val fill = PartFill.Image(file, 7, listOf(0, 0, 0, 0), SliceRepeat.Stretch, false)
         val look = PartLook(fill, null, null, null, null, emptyList(), androidx.compose.ui.unit.DpOffset.Zero, 1f, null as FontFamily?)
+        // The decode is held open until the first frame is read, so "loading" can't race the load.
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        SkinImageCache.beforeDecode = { if (it == file) gate.await() }
         val driver = SceneDriver(
             ImageComposeScene(120, 80, Density(1f)) {
                 CompositionLocalProvider(LocalReduceMotion provides true) {
@@ -88,12 +91,15 @@ class SkinImagesTest {
         )
         try {
             assertEquals(Color.Green, driver.snapshot()[50, 30], "default fill while loading")
+            gate.complete(Unit)
             var px = driver.snapshot()[50, 30]
             var tries = 0
             while (px != Color.Red && tries++ < 200) { Thread.sleep(20); px = driver.snapshot()[50, 30] }
             assertEquals(Color.Red, px)
             assertNotEquals(Color.Red, driver.snapshot()[110, 70], "nothing outside the part")
         } finally {
+            SkinImageCache.beforeDecode = null
+            gate.complete(Unit)
             driver.scene.close()
         }
     }
