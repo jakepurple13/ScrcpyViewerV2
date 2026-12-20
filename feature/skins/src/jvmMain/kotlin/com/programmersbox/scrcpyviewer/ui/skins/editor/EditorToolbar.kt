@@ -36,7 +36,7 @@ import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenu
 import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenuItem
 import com.programmersbox.scrcpyviewer.ui.theme.TextButton
 
-/** Under this width Code and Light / Dark always sit in the overflow menu. */
+/** Under this width the preview switch, Light / Dark and Code always sit in the overflow menu. */
 private val FoldModeAndCodeBelow = 700.dp
 
 private val PreviewOptions = PreviewMode.entries.map { SegmentOption(it, previewLabel(it)) }
@@ -60,10 +60,10 @@ data class EditorActions(
 )
 
 /**
- * The editor's toolbar: the skin picker, Undo, Redo, Light / Dark, Code and Save (a sample has Duplicate to edit
+ * The editor's toolbar: the skin picker, Undo, Redo, the All parts / Devices screen switch, Light / Dark, Code and Save (a sample has Duplicate to edit
  * instead), with ⋮ (the bar's overflow menu, always shown) holding Duplicate, Export…, Show in folder and Revert to
  * saved. It is a [PriorityBar]; the picker's menu and ⋮ sit outside it. Under 700 dp the All parts / Devices screen switch, Light / Dark and Code are always
- * in ⋮, and the rest still folds as the bar narrows: Light / Dark first, then Code, the picker, Redo and Undo. Save (or
+ * in ⋮, and the rest still folds as the bar narrows: the preview switch first, then Light / Dark, then Code, the picker, Redo and Undo. Save (or
  * Duplicate to edit) never folds. While the draft has unsaved edits Duplicate and Export… are disabled ("Save first"):
  * both use the saved file.
  */

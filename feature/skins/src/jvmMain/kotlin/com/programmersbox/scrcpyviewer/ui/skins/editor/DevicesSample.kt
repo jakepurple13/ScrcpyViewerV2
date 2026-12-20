@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.skins.editor
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -71,6 +72,9 @@ private val SampleDevices = listOf(
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
 fun DevicesSample(modifier: Modifier = Modifier) {
+    // Held here, not in Content, so the search text and the scroll survive the rail flipping between column and row.
+    var query by remember { mutableStateOf("") }
+    val scroll = rememberScrollState()
     BoxWithConstraints(modifier.fillMaxSize()) {
         val width = maxWidth
         val railLeft = width >= RailLeftFrom
@@ -79,11 +83,11 @@ fun DevicesSample(modifier: Modifier = Modifier) {
             if (railLeft) {
                 Row(Modifier.fillMaxSize()) {
                     Rail(vertical = true)
-                    Content(inline = width - RailWidth >= ToolbarInlineFrom, Modifier.weight(1f))
+                    Content(inline = width - RailWidth >= ToolbarInlineFrom, query, { query = it }, scroll, Modifier.weight(1f))
                 }
             } else {
                 Rail(vertical = false)
-                Content(inline = width >= ToolbarInlineFrom, Modifier.weight(1f))
+                Content(inline = width >= ToolbarInlineFrom, query, { query = it }, scroll, Modifier.weight(1f))
             }
         }
     }
@@ -145,15 +149,14 @@ private fun RailItem(label: String, selected: Boolean, modifier: Modifier) {
 
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
-private fun Content(inline: Boolean, modifier: Modifier) {
+private fun Content(inline: Boolean, query: String, onQuery: (String) -> Unit, scroll: ScrollState, modifier: Modifier) {
     Column(
-        modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp),
+        modifier.fillMaxWidth().verticalScroll(scroll).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        var query by remember { mutableStateOf("") }
         val search: @Composable (Modifier) -> Unit = { m ->
             OutlinedTextField(
-                query, { query = it }, m.skinTag(SkinSlot.Field),
+                query, onQuery, m.skinTag(SkinSlot.Field),
                 placeholder = { Text("Search devices") }, singleLine = true,
             )
         }
@@ -180,8 +183,8 @@ private fun Content(inline: Boolean, modifier: Modifier) {
 @OptIn(ExperimentalLayoutApi::class)
 private fun DeviceRow(device: SampleDevice) {
     val shape = RoundedCornerShape(12.dp)
-    // The card is the outer element and the row sits inside it, so a click on the card's edge picks the card.
-    Box(Modifier.fillMaxWidth().skinTag(SkinSlot.Card).styleRaised(shape).padding(2.dp)) {
+    // The card is the outer element and the row sits inside it with a margin, so the margin picks the card.
+    Box(Modifier.fillMaxWidth().skinTag(SkinSlot.Card).styleRaised(shape).padding(8.dp)) {
         Column(
             Modifier.fillMaxWidth()
                 .skinTag(SkinSlot.ListRow, SkinState.Selected.takeIf { device.selected })

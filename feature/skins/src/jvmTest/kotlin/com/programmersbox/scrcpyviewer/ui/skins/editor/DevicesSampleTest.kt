@@ -5,6 +5,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -105,6 +106,17 @@ class DevicesSampleTest {
         sample(700) { _, tags ->
             val rail = tags.all.first { it.slot == SkinSlot.Rail }.bounds
             assertTrue(rail.height > rail.width, "rail is a column at 700: $rail")
+        }
+    }
+
+    @Test
+    fun cardEdgePicksCard() {
+        sample(700) { _, tags ->
+            val card = tags.all.first { it.slot == SkinSlot.Card }.bounds
+            val row = tags.all.first { it.slot == SkinSlot.ListRow && it.state == SkinState.Selected }.bounds
+            assertTrue(row.top - card.top >= 8f, "card margin is at least 8 px: $card vs $row")
+            assertEquals(SkinSlot.Card, tags.at(Offset(card.center.x, card.top + 4f))?.slot)
+            assertEquals(SkinSlot.ListRow, tags.at(Offset(row.center.x, row.top + 4f))?.slot)
         }
     }
 }
