@@ -322,15 +322,26 @@ class SkinPreviewTest {
     @Test
     fun hoverOutlineFollowsScroll() {
         preview(looks(loudButton)) { d ->
+            fun disabledButton() = nodes(d).first {
+                it.config.getOrNull(SemanticsProperties.Role) == Role.Button &&
+                    it.config.getOrNull(SemanticsProperties.Text)?.joinToString { t -> t.text } == "Disabled"
+            }.boundsInRoot
             fun chipTop(): Float = nodes(d).first { n ->
                 n.config.getOrNull(SemanticsProperties.Text)?.any { it.text == "button \u00b7 Disabled" } == true
             }.boundsInRoot.top
-            val at = d.disabledButtonCenter()
+            // One wheel unit scrolls a different distance per platform (10 px on macOS, more on Windows and Linux).
+            // The pointer sits 2 px below the button's top and the wheel moves a quarter unit, so the button
+            // stays under the pointer on every platform and only the label has to follow it.
+            val button = disabledButton()
+            val at = Offset(button.center.x, button.top + 2f)
             d.scene.sendPointerEvent(PointerEventType.Move, at, type = PointerType.Mouse)
             d.frames(3)
             val before = chipTop()
-            d.scene.sendPointerEvent(PointerEventType.Scroll, at, scrollDelta = Offset(0f, 1f), type = PointerType.Mouse)
+            d.scene.sendPointerEvent(PointerEventType.Scroll, at, scrollDelta = Offset(0f, 0.25f), type = PointerType.Mouse)
             d.frames(5)
+            val after = disabledButton()
+            assertTrue(after.top < button.top, "the sheet did not scroll")
+            assertTrue(at.y in after.top..after.bottom, "the scroll moved the button out from under the pointer: $after")
             assertTrue(chipTop() < before, "the label did not follow the scrolled part")
         }
     }
