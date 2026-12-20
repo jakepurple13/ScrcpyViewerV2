@@ -177,4 +177,21 @@ class SettingsSkinsTest {
         assertEquals("Equalizer", rows.first { it.entry.name == "Child" }.extends)
         assertEquals(SkinId("child.json"), rows.last().entry.id)
     }
+
+    @Test
+    fun missingPickedFileShowsMissingRow() {
+        val vm = vm()
+        val id = repo.create("Vanish", "Material").getOrThrow()
+        vm.setStyle(com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle.Custom)
+        vm.pickSkin(id)
+        waitFor { vm.state.value.skins.any { it.entry.id == id } }
+        skinsDir.resolve("vanish.json").toFile().delete()
+        repo.rescan()
+        waitFor { vm.state.value.skins.any { it.entry.id == id && it.entry.error == com.programmersbox.scrcpyviewer.skins.SkinError.Missing } }
+        val row = vm.state.value.skins.first { it.entry.id == id }
+        assertEquals("vanish", row.entry.name)
+        assertTrue(row.swatches.isEmpty())
+        assertEquals(id.value, settings.settings.value.customSkin)
+        assertEquals("Custom", settings.settings.value.themeStyle)
+    }
 }

@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -20,7 +19,14 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.animation.core.Animatable
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
+import kotlin.math.roundToInt
+import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
+import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -85,11 +91,12 @@ internal fun SkinSection(b: SettingsBindings) {
             }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            val sample = picked?.entry?.id?.isBuiltin != false
-            if (sample) {
-                Button(onClick = { b.actions.onDuplicateSkin(SkinId(pickedId)) }) { Text("Duplicate to edit", maxLines = 1) }
+            // Nothing to edit when the picked skin isn't in the list or its file is gone.
+            val editable = picked != null && picked.entry.error != SkinError.Missing
+            if (picked == null || picked.entry.id.isBuiltin) {
+                Button(onClick = { b.actions.onDuplicateSkin(SkinId(pickedId)) }, enabled = editable) { Text("Duplicate to edit", maxLines = 1) }
             } else {
-                Button(onClick = { picked.entry.fileName?.let(b.actions.onEditSkin) }) { Text("Edit skin", maxLines = 1) }
+                Button(onClick = { picked.entry.fileName?.let(b.actions.onEditSkin) }, enabled = editable) { Text("Edit skin", maxLines = 1) }
             }
             OutlinedButton(onClick = { newDialog = true }) { Text("New skin…", maxLines = 1) }
             OutlinedButton(onClick = b.actions.onImportSkin) { Text("Import…", maxLines = 1) }
@@ -156,18 +163,66 @@ private fun SkinListRow(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Swatches(row.swatches)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(entry.name, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    skinSubtitle(row),
-                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-                if (!tagsInline && tags.isNotEmpty()) Tags(tags, entry.error != null)
-            }
-            if (tagsInline && tags.isNotEmpty()) Tags(tags, entry.error != null, Modifier.widthIn(max = 160.dp))
+            TagsMorph(
+                stacked = !tagsInline && tags.isNotEmpty(),
+                modifier = Modifier.weight(1f),
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(entry.name, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            skinSubtitle(row),
+                            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                },
+                tags = { if (tags.isNotEmpty()) Tags(tags, entry.error != null) },
+            )
         }
-        SkinMenu(row, actions)
+        if (entry.error != SkinError.Missing) SkinMenu(row, actions)
+        else Box(Modifier.size(8.dp))
+    }
+}
+
+private val TagGap = 8.dp
+private val StackedTagGap = 4.dp
+private val InlineTagMaxWidth = 160.dp
+
+/**
+ * A skin's name and the tags beside it ([stacked] false) or under it. A switch glides with [layoutSpring] (a fraction
+ * from inline to stacked); under reduce motion it snaps. Sizes follow the incoming width directly, so a window drag
+ * never lags: only the switch animates.
+ */
+@Composable
+private fun TagsMorph(stacked: Boolean, text: @Composable () -> Unit, tags: @Composable () -> Unit, modifier: Modifier = Modifier) {
+    val reduceMotion = LocalReduceMotion.current
+    val target = if (stacked) 1f else 0f
+    val fraction = remember { Animatable(target) }
+    LaunchedEffect(target, reduceMotion) {
+        if (reduceMotion) fraction.snapTo(target) else fraction.animateTo(target, layoutSpring())
+    }
+    Layout({ Box { text() }; Box { tags() } }, modifier) { measurables, constraints ->
+        val f = fraction.value
+        val maxW = constraints.maxWidth
+        val gap = TagGap.roundToPx()
+        val tagMax = if (stacked) maxW else minOf(InlineTagMaxWidth.roundToPx(), maxW)
+        val tagP = measurables[1].measure(Constraints(maxWidth = tagMax))
+        val hasTags = tagP.width > 0
+        // Text width runs from "beside the tags" to the full width as the fraction goes to 1.
+        val besideW = if (hasTags) (maxW - tagP.width - gap).coerceAtLeast(0) else maxW
+        val textW = (besideW + (maxW - besideW) * f).roundToInt().coerceIn(0, maxW)
+        val textP = measurables[0].measure(Constraints(maxWidth = textW))
+        val stackGap = if (hasTags) StackedTagGap.roundToPx() else 0
+        val inlineH = maxOf(textP.height, tagP.height)
+        val stackedH = textP.height + stackGap + tagP.height
+        val h = (inlineH + (stackedH - inlineH) * f).roundToInt().coerceAtLeast(0)
+        layout(maxW, h) {
+            val textY = ((inlineH - textP.height) / 2f) * (1f - f)
+            val tagY = (inlineH - tagP.height) / 2f + ((textP.height + stackGap).toFloat() - (inlineH - tagP.height) / 2f) * f
+            val tagX = (maxW - tagP.width) * (1f - f)
+            textP.place(0, textY.roundToInt())
+            tagP.place(tagX.roundToInt().coerceAtLeast(0), tagY.roundToInt())
+        }
     }
 }
 
@@ -191,8 +246,8 @@ private fun skinTags(row: SkinRow): List<String> {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Tags(tags: List<String>, error: Boolean, modifier: Modifier = Modifier) {
-    FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+private fun Tags(tags: List<String>, error: Boolean) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         tags.forEach { tag ->
             Text(
                 tag,

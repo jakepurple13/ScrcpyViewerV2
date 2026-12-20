@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
@@ -63,22 +65,26 @@ class SkinListSceneTest {
     private fun settings(style: ThemeStyle = ThemeStyle.Custom, skin: String? = null) =
         Settings().copy(themeStyle = style.name, customSkin = skin)
 
+    private var shown by androidx.compose.runtime.mutableIntStateOf(1000)
+
     private fun scene(
         width: Int,
         rows: List<SkinRow> = samples,
         settings: Settings = settings(),
+        reduceMotion: Boolean = true,
         block: SceneDriver.() -> Unit,
     ) = onEdt {
+        shown = width
         val info = object : WindowInfo {
             override val isWindowFocused = true
-            override val containerSize get() = IntSize(width, 3000)
+            override val containerSize get() = IntSize(shown, 3000)
         }
         val state = SettingsUiState(settings = settings, skins = rows)
         val driver = SceneDriver(ImageComposeScene(1280, 3000, Density(1f)) {
             ScrcpyViewerTheme(ThemeMode.Light) {
-                CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                CompositionLocalProvider(LocalReduceMotion provides reduceMotion, LocalWindowInfo provides info) {
                     Surface {
-                        Box(Modifier.width(width.dp).height(3000.dp)) {
+                        Box(Modifier.width(shown.dp).height(3000.dp)) {
                             SettingsContent(state, UpdateUiState(), SettingsNav(selected = SettingsCategoryId.Appearance), SettingsActions())
                         }
                     }
@@ -170,6 +176,44 @@ class SkinListSceneTest {
     fun hiddenUnderOtherStyles() = widths.forEach { w ->
         scene(w, settings = settings(ThemeStyle.Material)) {
             assertTrue(text("Brutal").isEmpty() && text("Equalizer").isEmpty(), "$w dp: no skin rows")
+        }
+    }
+
+    @Test
+    fun missingPickedSkinShowsBanner() = widths.forEach { w ->
+        val gone = SkinRow(
+            SkinEntry(SkinId("gone.json"), "gone", "gone.json", "", null, SkinError.Missing, emptyList()), emptyList(), null,
+        )
+        scene(w, samples + gone, settings(skin = "gone.json")) {
+            assertTrue(
+                nodes().any { n -> n.texts().contains("gone.json is gone. Using its last look until Scrcpy Vwr restarts, then Material.") },
+                "$w dp: banner",
+            )
+            val edit = assertNotNull(nodes().firstOrNull { SemanticsActions.OnClick in it.config && it.holds("Edit skin") }, "$w dp: the edit button")
+            assertTrue(SemanticsProperties.Disabled in edit.config, "$w dp: edit is disabled")
+            assertTrue(nodes().none { it.described("Actions for gone") }, "$w dp: no ⋮ for a missing file")
+        }
+    }
+
+    @Test
+    fun tagsGlideBetweenInlineAndStacked() {
+        val fontWarn = user("mine.json", "Mine").let {
+            it.copy(entry = it.entry.copy(warnings = listOf(com.programmersbox.scrcpyviewer.skins.SkinWarning.FontMissing("Fira"))))
+        }
+        scene(1000, samples + fontWarn, reduceMotion = false) {
+            fun offset(): Float {
+                val name = nodes().first { it.texts().contains("Mine") }
+                val tag = nodes().first { n -> n.texts().any { it.startsWith("Font missing") } }
+                return tag.positionInRoot.y - name.positionInRoot.y
+            }
+            val inline = offset()
+            shown = 360
+            frames(3)
+            val mid = offset()
+            frames(200)
+            val stacked = offset()
+            assertTrue(stacked > inline, "stacked tags sit lower: $inline -> $stacked")
+            assertTrue(mid > inline && mid < stacked, "mid-glide is strictly between: $inline < $mid < $stacked")
         }
     }
 }

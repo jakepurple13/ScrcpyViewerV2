@@ -258,11 +258,17 @@ class SettingsViewModel(
     private val aiResult = MutableStateFlow<List<Pair<String, String?>>?>(null)
     private val installId = MutableStateFlow("")
     private val skinDialog = MutableStateFlow<SkinDialog?>(null)
-    private val skinRows: Flow<List<SkinRow>> = skins.entries.map { list ->
-        list.map { e ->
+    private val skinRows: Flow<List<SkinRow>> = skins.entries.combine(appSettings.settings.map { it.customSkin }.distinctUntilChanged()) { list, picked ->
+        val rows = list.map { e ->
             val swatches = if (e.error == null) skins.resolve(e.id, false)?.let(::skinSwatches).orEmpty() else emptyList()
             SkinRow(e, swatches, e.file?.extends)
         }
+        // The picked skin's file is gone: list it as missing, so Settings says so and restoring the file brings it back.
+        if (picked == null || picked.startsWith(SkinId.BUILTIN_PREFIX) || list.any { it.id.value == picked }) rows
+        else rows + SkinRow(
+            SkinEntry(SkinId(picked), picked.removeSuffix(".json"), picked, "", null, SkinError.Missing, emptyList()),
+            emptyList(), null,
+        )
     }
 
     val state: StateFlow<SettingsUiState> = combine(
