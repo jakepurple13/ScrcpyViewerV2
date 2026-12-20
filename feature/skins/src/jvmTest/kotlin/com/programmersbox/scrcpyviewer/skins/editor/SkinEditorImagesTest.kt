@@ -25,6 +25,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import javax.imageio.ImageIO
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
@@ -194,15 +195,77 @@ class SkinEditorImagesTest {
     }
 
     @Test
-    fun saveWithMissingImageSurfacesFailure() = runTest {
-        val r = rig()
+    fun saveWithMissingImageSucceedsAndKeepsTheReference() = runTest {
+        val folder = dir.resolve("mine")
+        png("keep.png").let { Files.createDirectories(folder.resolve("images")); Files.copy(it, folder.resolve("images/keep.png")) }
+        val r = rig(id = "mine/")
         r.vm.edit(
             SkinJson.encode(
-                SkinFile(name = "Mine", components = mapOf(SkinSlot.Button to Recipe(fill = SkinFill.Image("images/gone.png")))),
+                SkinFile(
+                    name = "Mine",
+                    components = mapOf(
+                        SkinSlot.Button to Recipe(fill = SkinFill.Image("images/gone.png")),
+                        SkinSlot.Card to Recipe(fill = SkinFill.Image("images/keep.png")),
+                    ),
+                ),
             ),
         )
-        assertFalse(r.vm.save())
-        assertTrue(r.state().failure!!.startsWith("Couldn't save: Missing image"))
+        assertTrue(r.vm.save())
+        assertEquals(null, r.state().failure)
+        assertTrue("images/gone.png" in Files.readString(folder.resolve("skin.json")))
+        assertTrue(Files.isRegularFile(folder.resolve("images/keep.png")))
+    }
+
+    private fun recolored(path: Path, rgb: Int): ByteArray {
+        val img = BufferedImage(40, 20, BufferedImage.TYPE_INT_ARGB)
+        img.setRGB(0, 0, rgb or (0xFF shl 24))
+        ImageIO.write(img, "png", path.toFile())
+        return Files.readAllBytes(path)
+    }
+
+    private suspend fun TestScope.folderRig(): Rig {
+        val folder = dir.resolve("mine")
+        Files.createDirectories(folder.resolve("images"))
+        Files.copy(png("a.png"), folder.resolve("images/a.png"))
+        return rig(
+            id = "mine/",
+            file = SkinFile(name = "Mine", components = mapOf(SkinSlot.Button to Recipe(fill = SkinFill.Image("images/a.png")))),
+        )
+    }
+
+    @Test
+    fun saveKeepsAPictureChangedOnDiskWhileEditing() = runTest {
+        val r = folderRig()
+        val changed = recolored(dir.resolve("mine/images/a.png"), 0x123456)
+        r.vm.editFile(r.state().file!!.withRecipe(SkinSlot.Card, null, Recipe(corner = 9f)))
+        assertTrue(r.vm.save())
+        assertContentEquals(changed, Files.readAllBytes(dir.resolve("mine/images/a.png")))
+    }
+
+    @Test
+    fun reloadFromDiskRefreshesStagedPictures() = runTest {
+        val r = folderRig()
+        r.vm.editFile(r.state().file!!.withRecipe(SkinSlot.Card, null, Recipe(corner = 9f)))
+        val changed = recolored(dir.resolve("mine/images/a.png"), 0x654321)
+        Files.writeString(dir.resolve("mine/skin.json"), SkinJson.encode(r.state().file!!.withRecipe(SkinSlot.Card, null, Recipe(corner = 3f))))
+        r.skins.rescan()
+        runCurrent()
+        r.vm.reloadFromDisk()
+        r.vm.awaitStagingIdle()
+        assertContentEquals(changed, Files.readAllBytes(r.vm.imageFile("images/a.png")!!))
+    }
+
+    @Test
+    fun stagingFailureIsReportedAndPicksReturn() = runTest {
+        Files.writeString(dir.resolve("mine.json"), SkinJson.encode(SkinFile(name = "Mine")))
+        val skins = SkinRepository(dir, backgroundScope, installedFonts = { emptySet() })
+        skins.rescan()
+        val vm = SkinEditorViewModel(skins, AppSettings(settingsFile), backgroundScope)
+        vm.stageSeam = { throw java.io.IOException("boom") }
+        vm.open(SkinId("mine.json"))
+        vm.awaitStagingIdle()
+        vm.useImage(SkinSlot.Button, null, png("a.png")).join()
+        assertEquals("Couldn't open the skin's images: boom", vm.state.value.failure)
     }
 
     @Test

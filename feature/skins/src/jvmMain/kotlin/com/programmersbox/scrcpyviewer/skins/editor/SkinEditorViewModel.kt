@@ -90,6 +90,8 @@ data class SkinEditorState(
     val inspectOrCode: InspectOrCode = InspectOrCode.Inspect,
     /** The editor's own copy of the skin's `images/` (the `.edit-<uuid>` folder); null until it is made. */
     val staging: Path? = null,
+    /** Making [staging] failed ([failure] says why): image picks end at once. */
+    val stagingFailed: Boolean = false,
 ) {
     val dirty: Boolean get() = text != savedText
 
@@ -113,6 +115,12 @@ class SkinEditorViewModel(
 
     /** Test seam: how the draft's images are checked (off the main thread). */
     internal var imageCheck: (SkinFile, Path) -> Pair<SkinFile, List<String>> = { f, staging -> skins.draftImages(f, staging) }
+
+    /** Test seam: makes the staging folder for a skin (off the main thread). */
+    internal var stageSeam: (SkinId) -> Path = { skins.stageImages(it) }
+
+    /** Names (`a.png`) of the pictures this session brought in: their staged copy is the truth, never the disk's. */
+    private val added = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     private val undoStack = ArrayDeque<String>()
     private val redoStack = ArrayDeque<String>()
@@ -161,6 +169,7 @@ class SkinEditorViewModel(
         val token = ++openToken
         before.staging?.let(::discardAsync)
         remembered.clear()
+        added.clear()
         sizes.clear()
         undoStack.clear()
         redoStack.clear()
@@ -177,7 +186,14 @@ class SkinEditorViewModel(
         collector = scope.launch { skins.entries.collect(::onEntries) }
         stagingJobs += scope.launch {
             // Not cancellable: a staging folder that was made must be handed on or deleted, never lost.
-            val made = withContext(Dispatchers.IO + NonCancellable) { skins.stageImages(id) }
+            val made = try {
+                withContext(Dispatchers.IO + NonCancellable) { stageSeam(id) }
+            } catch (e: Exception) {
+                if (isActive && token == openToken) {
+                    _state.update { it.copy(stagingFailed = true, failure = "Couldn't open the skin's images: ${e.message ?: "Unknown error"}") }
+                }
+                return@launch
+            }
             stagedTotal.incrementAndGet()
             if (!isActive || token != openToken) {
                 discardAsync(made)
@@ -316,6 +332,24 @@ class SkinEditorViewModel(
         _state.update { it.copy(text = text, savedText = if (savedToo) text else it.savedText, disk = if (savedToo) null else it.disk) }
         syncHistory()
         reparse()
+        if (savedToo) refreshStaging()
+    }
+
+    /**
+     * The file on disk was accepted: its pictures may differ from the staged ones. Copies them over the staged ones the
+     * session didn't add (nothing is deleted, so undo still draws), then re-checks the draft so the preview redraws.
+     */
+    private fun refreshStaging() {
+        val id = _state.value.id ?: return
+        val staging = _state.value.staging ?: return
+        val token = openToken
+        stagingJobs += scope.launch {
+            withContext(Dispatchers.IO + NonCancellable) { runCatching { skins.refreshStaging(id, staging, added.toSet()) } }
+            if (token == openToken) {
+                sizes.clear()
+                reparse()
+            }
+        }
     }
 
     /**
@@ -344,7 +378,7 @@ class SkinEditorViewModel(
         val staging = s.staging
         val withImages = staging != null && (file?.usesImages() == true || skins.folderOf(id) != null)
         val result = withContext(Dispatchers.IO) {
-            if (withImages) skins.saveWithImages(id, out, staging!!) else skins.save(id, out).map { id }
+            if (withImages) skins.saveWithImages(id, out, staging!!, added.toSet()) else skins.save(id, out).map { id }
         }
         return if (result.isSuccess) {
             val saved = result.getOrThrow()
@@ -457,8 +491,8 @@ class SkinEditorViewModel(
             _state.update { it.copy(failure = "Fix the code error to use images.") }
             return null
         }
-        _state.first { it.staging != null }
-        return Unit
+        _state.first { it.staging != null || it.stagingFailed }
+        return if (_state.value.staging != null) Unit else null
     }
 
     /** Back to a Recipe fill: the part's earlier fill and border return, or both clear when nothing was remembered. */
@@ -500,6 +534,7 @@ class SkinEditorViewModel(
         result.exceptionOrNull()?.let { e ->
             _state.update { it.copy(failure = "Couldn't use that image: ${e.message ?: "Unknown error"}") }
         }
+        result.getOrNull()?.let { added += it.removePrefix("images/") }
         return result.getOrNull()
     }
 

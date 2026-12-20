@@ -372,6 +372,27 @@ class SkinRepository(
     }
 
     /**
+     * Brings [staging]'s `images/` up to what skin [id] has on disk: each file of the skin's `images/` whose name isn't in
+     * [added] and whose bytes differ replaces the staged one. Nothing staged is deleted (undo still draws it).
+     */
+    fun refreshStaging(id: SkinId, staging: Path, added: Set<String> = emptySet()) = synchronized(scanLock) {
+        requireStaging(staging)
+        val source = folderOf(id)?.resolve("images")?.takeIf { Files.isDirectory(it, LinkOption.NOFOLLOW_LINKS) } ?: return@synchronized
+        val target = staging.resolve("images")
+        Files.createDirectories(target)
+        val skip = added.map { it.removePrefix("images/") }.toSet()
+        val files = Files.walk(source).use { w -> w.filter { Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) }.toList() }
+        for (file in files) {
+            val rel = source.relativize(file).toString().replace('\\', '/')
+            if (rel in skip) continue
+            val dest = target.resolve(rel)
+            if (Files.isRegularFile(dest, LinkOption.NOFOLLOW_LINKS) && Files.mismatch(file, dest) == -1L) continue
+            Files.createDirectories(dest.parent)
+            Files.copy(file, dest, StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+
+    /**
      * Copies [source] (and its `@2x` sibling when that passes the checks) into [staging]'s `images/` under a name that
      * is never taken: the source name lowered and reduced to `[a-z0-9_.-]`, with a lower case extension, `-2`, `-3`… on a clash
      * ignoring case. Returns `images/<name>`; a source that fails [SkinImageFiles.check] is refused with its reason.
