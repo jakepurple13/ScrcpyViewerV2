@@ -301,6 +301,9 @@ before it merges to `main`:
    Material look" item.
 4. The skin editor window (`:feature:skins`).
 5. "Save this look as a skin…" (may fold into 3 if small).
+6. Last: an AI agent skill (like the Actions skill, installed from Settings › AI) that turns a plain request such as
+   "make Scrcpy Vwr look vaporwave" into a full skin (palette, fonts, corners, recipes), adds it and picks it.
+   (User's decision, 2026-12-19.)
 
 ## Tests
 
