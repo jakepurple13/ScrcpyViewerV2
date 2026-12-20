@@ -13,6 +13,9 @@ object SkinImageFiles {
     const val MAX_PX = 4096
     const val MAX_BYTES = 8L * 1024 * 1024
 
+    /** Pixels one skin's images may hold in all, `@2x` siblings counted. */
+    const val MAX_SKIN_PIXELS = 64L * 1024 * 1024
+
     /**
      * Why [file] can't be drawn, or null when it is fine. Reads the header bytes only (never decodes the pixels, and
      * never touches ImageIO or AWT: a scan runs before the window toolkit starts), so a skins scan stays cheap.
@@ -21,13 +24,24 @@ object SkinImageFiles {
         if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return "missing"
         try {
             if (Files.size(file) > MAX_BYTES) return "larger than 8 MB"
-            val head = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS).use { it.readNBytes(HEADER_BYTES) }
-            val (w, h) = (pngSize(head) ?: jpegSize(head)) ?: return NOT_IMAGE
+            val (w, h) = headerSize(file) ?: return NOT_IMAGE
             if (w > MAX_PX || h > MAX_PX) return "larger than $MAX_PX × $MAX_PX px"
             return null
         } catch (e: IOException) {
             return NOT_IMAGE
         }
+    }
+
+    /** Width and height from [file]'s header, or null when it isn't a readable PNG or JPEG. Pixels are never decoded. */
+    fun size(file: Path): Pair<Long, Long>? = try {
+        if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) headerSize(file) else null
+    } catch (e: IOException) {
+        null
+    }
+
+    private fun headerSize(file: Path): Pair<Long, Long>? {
+        val head = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS).use { it.readNBytes(HEADER_BYTES) }
+        return pngSize(head) ?: jpegSize(head)
     }
 
     private fun u16(b: ByteArray, i: Int) = ((b[i].toInt() and 0xFF) shl 8) or (b[i + 1].toInt() and 0xFF)

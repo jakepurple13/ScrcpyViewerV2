@@ -122,6 +122,9 @@ class SkinRepository(
     private val scanLock = Any()
     private val imageColors = ConcurrentHashMap<Triple<Path, Long, List<Int>>, Long>()
 
+    /** The [imageColors] keys the scan in progress asked for; what it didn't ask for is dropped when it ends. */
+    private val colorsUsed = ConcurrentHashMap.newKeySet<Triple<Path, Long, List<Int>>>()
+
     /** The folder as the last scan saw it. */
     @Volatile private var scanned = emptyList<Triple<String, Long, Long>>()
 
@@ -163,7 +166,7 @@ class SkinRepository(
     fun rescan() = synchronized(scanLock) {
         // Taken before reading, so a change made during the scan is seen by the next poll.
         scanned = fingerprint()
-        imageColors.clear()
+        colorsUsed.clear()
         duringScan()
         val builtins = BuiltinSkins.files.map { (id, pair) ->
             val (text, file) = pair
@@ -191,6 +194,8 @@ class SkinRepository(
             (SkinResolver.resolve(l.file, true, lookup) as? SkinResolve.Ok)?.let { lastGood[l.id to true] = it.spec }
             l.entry(warnings(spec, l.notes))
         }
+        // An image that didn't change keeps its average (the key holds its stamp); one that went away or changed is dropped.
+        imageColors.keys.retainAll(colorsUsed)
         _entries.value = entries.take(builtins.size) +
             entries.drop(builtins.size).sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
     }
@@ -701,28 +706,49 @@ class SkinRepository(
     }
 
     /**
+     * The images [file] uses that can't be drawn, by path in [folder] terms (`images/a.png`), each with its reason: it
+     * fails [SkinImageFiles.check], or it would take the skin past [SkinImageFiles.MAX_SKIN_PIXELS]. Images count in
+     * slot order, state fills after their recipe's, so the same ones are dropped on every scan. An image used twice
+     * counts once, with its `@2x` sibling when there is one.
+     */
+    private fun badImages(file: SkinFile, folder: Path): Map<String, String> {
+        val bad = linkedMapOf<String, String>()
+        val counted = mutableSetOf<String>()
+        var pixels = 0L
+        fun ok(path: String): Boolean {
+            if (path in bad) return false
+            if (path in counted) return true
+            val image = folder.resolve(path)
+            SkinImageFiles.check(image)?.let { bad[path] = it; return false }
+            val cost = listOf(image, SkinImageFiles.hiDpi(image)).sumOf { f -> SkinImageFiles.size(f)?.let { (w, h) -> w * h } ?: 0L }
+            if (pixels + cost > SkinImageFiles.MAX_SKIN_PIXELS) {
+                bad[path] = "skin images larger than ${SkinImageFiles.MAX_SKIN_PIXELS / (1024 * 1024)} M pixels in all"
+                return false
+            }
+            pixels += cost
+            counted += path
+            return true
+        }
+        for (fill in file.imageFills()) {
+            if (ok(fill.path)) fill.dark?.let { ok(it) }
+        }
+        return bad
+    }
+
+    /**
      * [file] with each image fill checked against [folder]: a fill whose image fails is dropped, a failing dark image
      * is dropped alone, and the rest get `base` and `stamp`. The second value is a note for each failure.
      */
     private fun checkImages(file: SkinFile, folder: Path): Pair<SkinFile, List<String>> {
-        val notes = mutableListOf<String>()
+        val bad = badImages(file, folder)
         val checked = file.mapImageFills { fill ->
-            val light = folder.resolve(fill.path)
-            SkinImageFiles.check(light)?.let {
-                notes += "Image ${fill.path}: $it"
-                return@mapImageFills null
-            }
-            var dark = fill.dark
-            if (dark != null) {
-                SkinImageFiles.check(folder.resolve(dark))?.let {
-                    notes += "Image $dark: $it"
-                    dark = null
-                }
-            }
-            val files = listOfNotNull(light, dark?.let(folder::resolve)).flatMap { listOf(it, SkinImageFiles.hiDpi(it)) }
+            if (fill.path in bad) return@mapImageFills null
+            val dark = fill.dark?.takeIf { it !in bad }
+            val files = listOfNotNull(folder.resolve(fill.path), dark?.let(folder::resolve)).flatMap { listOf(it, SkinImageFiles.hiDpi(it)) }
             fill.copy(dark = dark, base = folder.toString(), stamp = SkinImageFiles.stamp(files))
         }
-        return checked to notes.distinct()
+        val used = file.imageFills().flatMap { listOfNotNull(it.path, it.dark) }.toSet()
+        return checked to bad.filterKeys { it in used }.map { (path, why) -> "Image $path: $why" }
     }
 
     private fun warnings(spec: ResolvedSkinSpec, notes: List<String>): List<SkinWarning> {
@@ -738,6 +764,7 @@ class SkinRepository(
         val base = fill.base ?: return null
         val file = Path.of(base).resolve(fill.path)
         val key = Triple(file, fill.stamp, fill.slice)
+        colorsUsed += key
         val cached = imageColors.getOrPut(key) { imageColor(file, fill.slice) ?: UNREADABLE }
         return cached.takeIf { it != UNREADABLE }
     }
