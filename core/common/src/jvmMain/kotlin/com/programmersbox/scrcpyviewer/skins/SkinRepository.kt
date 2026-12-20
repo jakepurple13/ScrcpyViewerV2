@@ -10,7 +10,9 @@ import kotlinx.coroutines.launch
 import org.jetbrains.skia.FontMgr
 import java.io.IOException
 import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.FileVisitOption
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.util.concurrent.ConcurrentHashMap
@@ -18,6 +20,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.io.path.extension
 import kotlin.io.path.getLastModifiedTime
 import kotlin.io.path.name
+import kotlin.io.path.relativeTo
 
 sealed interface ImportResult {
     data class Imported(val id: SkinId) : ImportResult
@@ -244,7 +247,7 @@ class SkinRepository(
     fun putFromInbox(file: SkinFile): Result<Pair<SkinId, Boolean>> = writing {
         val mine = entries.value.firstOrNull { !it.id.isBuiltin && it.name.equals(file.name, ignoreCase = true) }
         if (mine != null) {
-            writeAtomic(dir.resolve(mine.id.value), SkinJson.encode(file))
+            writeAtomic(pathOf(mine.id), SkinJson.encode(file))
             rescan()
             mine.id to true
         } else {
@@ -261,7 +264,7 @@ class SkinRepository(
         require(!id.isBuiltin) { "Samples are read only." }
         val parsed = SkinParser.parse(text)
         require(parsed is SkinParse.Ok) { (parsed as SkinParse.Failed).message }
-        writeAtomic(dir.resolve(id.value), text)
+        writeAtomic(pathOf(id), text)
         rescan()
     }
 
@@ -291,6 +294,7 @@ class SkinRepository(
             is SkinParse.Ok -> p.file
             is SkinParse.Failed -> return ImportResult.Invalid(SkinError.Parse(p.message, p.line))
         }
+        if (file.usesImages()) return ImportResult.Invalid(SkinError.Parse(IMAGES_NEED_FOLDER, null))
         rescan()
         val current = entries.value
         val sample = current.firstOrNull { it.id.isBuiltin && it.name.equals(file.name, ignoreCase = true) }
@@ -302,7 +306,7 @@ class SkinRepository(
             existing != null -> when (onClash) {
                 null -> return ImportResult.Clash(existing.name)
                 ClashChoice.KeepBoth -> name = uniqueName(file.name)
-                ClashChoice.Replace -> target = dir.resolve(existing.fileName!!)
+                ClashChoice.Replace -> target = pathOf(existing.id)
             }
         }
         val renamed = file.copy(name = name)
@@ -348,18 +352,36 @@ class SkinRepository(
     fun duplicate(id: SkinId): Result<SkinId> = writing {
         val file = entries.value.firstOrNull { it.id == id }?.file ?: error("Skin $id can't be read")
         val name = uniqueName("${file.name} copy")
-        val path = uniqueFile(slug(name))
-        writeAtomic(path, SkinJson.encode(file.copy(name = name)))
+        val folder = folderOf(id)
+        if (folder == null) {
+            val path = uniqueFile(slug(name))
+            writeAtomic(path, SkinJson.encode(file.copy(name = name)))
+            rescan()
+            return@writing SkinId(path.name)
+        }
+        // From the text, not the checked file: an image that is missing now still belongs in the copy.
+        val own = (SkinParser.parse(entries.value.first { it.id == id }.text) as? SkinParse.Ok)?.file ?: file
+        val target = uniqueFolder(slug(name))
+        copyTree(folder, target)
+        writeAtomic(target.resolve(SKIN_JSON), SkinJson.encode(own.copy(name = name)))
         rescan()
-        SkinId(path.name)
+        SkinId(target.name + "/")
     }
 
-    /** Deletes a user skin's file. Refuses samples. */
+    /** Deletes a user skin's file, or its whole folder. Refuses samples. */
     fun delete(id: SkinId): Result<Unit> = writing {
         require(!id.isBuiltin) { "Samples are read only." }
-        Files.deleteIfExists(dir.resolve(id.value))
+        val folder = folderOf(id)
+        if (folder != null) deleteTree(folder) else Files.deleteIfExists(dir.resolve(id.value))
         rescan()
     }
+
+    /** The file that holds skin [id]'s JSON: `<dir>/<folder>/skin.json` for a folder skin, else `<dir>/<file>`. */
+    fun pathOf(id: SkinId): Path = folderOf(id)?.resolve(SKIN_JSON) ?: dir.resolve(id.value)
+
+    /** The folder of a folder skin; null for a loose file or a sample. */
+    fun folderOf(id: SkinId): Path? =
+        if (!id.isBuiltin && id.value.endsWith("/")) dir.resolve(id.value.removeSuffix("/")) else null
 
     /** A file name stem for [name]: lower case, other characters to `-`, `skin` when nothing is left. */
     fun slug(name: String): String = skinSlug(name)
@@ -379,6 +401,30 @@ class SkinRepository(
         val taken = entries.value.mapTo(mutableSetOf()) { it.name.lowercase() }
         if (name.lowercase() !in taken) return name
         return generateSequence(2) { it + 1 }.map { "$name $it" }.first { it.lowercase() !in taken }
+    }
+
+    private fun uniqueFolder(slug: String): Path {
+        Files.createDirectories(dir)
+        return generateSequence(1) { it + 1 }
+            .map { dir.resolve(if (it == 1) slug else "$slug-$it") }
+            .first { !Files.exists(it, LinkOption.NOFOLLOW_LINKS) && !Files.exists(dir.resolve("$it.json")) }
+    }
+
+    /** Copies [from] into a new [to], files and folders only: links are skipped, never followed. */
+    private fun copyTree(from: Path, to: Path) {
+        Files.walk(from).use { walk ->
+            walk.filter { !Files.isSymbolicLink(it) }.forEach { p ->
+                val target = to.resolve(p.relativeTo(from).toString())
+                if (Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)) Files.createDirectories(target)
+                else Files.copy(p, target, StandardCopyOption.REPLACE_EXISTING)
+            }
+        }
+    }
+
+    /** Deletes [root] and what is in it; a link is removed itself, its target is left alone. */
+    private fun deleteTree(root: Path) {
+        if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) return
+        Files.walk(root).use { walk -> walk.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) } }
     }
 
     private fun uniqueFile(slug: String): Path {
@@ -432,31 +478,77 @@ class SkinRepository(
         }
     }
 
+    /** Loose `*.json` files and the `skin.json` of each folder that has one. Names that start with `.` are skipped. */
     internal fun userFiles(): List<Path> = try {
         if (!Files.isDirectory(dir)) emptyList()
-        else Files.list(dir).use { s -> s.filter { it.extension == "json" && Files.isRegularFile(it) }.toList() }
-            .sortedBy { it.name }
+        else Files.list(dir).use { s ->
+            s.filter { !it.name.startsWith(".") }.map { p ->
+                when {
+                    Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS) -> p.resolve(SKIN_JSON).takeIf { Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) }
+                    p.extension == "json" && Files.isRegularFile(p) -> p
+                    else -> null
+                }
+            }.toList().filterNotNull()
+        }.sortedBy { it.relativeTo(dir).toString() }
     } catch (e: IOException) {
         emptyList()
     }
 
+    /** Skin ids: a folder's is `<folder>/`, a loose file's its name. */
+    private fun idOf(path: Path): String = if (path.parent == dir) path.name else path.parent.name + "/"
+
     private fun load(path: Path): Loaded {
-        val id = SkinId(path.name)
-        val fallbackName = path.name.removeSuffix(".json")
+        val idValue = idOf(path)
+        val id = SkinId(idValue)
+        val isFolder = idValue.endsWith("/")
+        val fallbackName = if (isFolder) idValue.removeSuffix("/") else path.name.removeSuffix(".json")
         val text = try {
             if (Files.size(path) > SkinParser.MAX_BYTES) {
-                return Loaded(id, fallbackName, path.name, "", null, emptyList(),
+                return Loaded(id, fallbackName, idValue, "", null, emptyList(),
                     SkinError.Parse("The file is larger than 1 MB.", null))
             }
             Files.readString(path)
         } catch (e: IOException) {
-            return Loaded(id, fallbackName, path.name, "", null, emptyList(),
+            return Loaded(id, fallbackName, idValue, "", null, emptyList(),
                 SkinError.Parse("Could not read the file: ${e.message}", null))
         }
         return when (val p = SkinParser.parse(text)) {
-            is SkinParse.Ok -> Loaded(id, p.file.name, path.name, text, p.file, p.notes, null)
-            is SkinParse.Failed -> Loaded(id, fallbackName, path.name, text, null, emptyList(), SkinError.Parse(p.message, p.line))
+            is SkinParse.Ok -> when {
+                isFolder -> {
+                    val (checked, notes) = checkImages(p.file, path.parent)
+                    Loaded(id, p.file.name, idValue, text, checked, p.notes + notes, null)
+                }
+                p.file.usesImages() -> Loaded(id, p.file.name, idValue, text, p.file, p.notes, SkinError.Parse(IMAGES_NEED_FOLDER, null))
+                else -> Loaded(id, p.file.name, idValue, text, p.file, p.notes, null)
+            }
+            is SkinParse.Failed -> Loaded(id, fallbackName, idValue, text, null, emptyList(), SkinError.Parse(p.message, p.line))
         }
+    }
+
+    /**
+     * [file] with each image fill checked against [folder]: a fill whose image fails is dropped, a failing dark image
+     * is dropped alone, and the rest get `base` and `stamp`. The second value is a note for each failure.
+     */
+    private fun checkImages(file: SkinFile, folder: Path): Pair<SkinFile, List<String>> {
+        val notes = mutableListOf<String>()
+        val checked = file.mapImageFills { fill ->
+            val light = folder.resolve(fill.path)
+            SkinImageFiles.check(light)?.let {
+                notes += "Image ${fill.path}: $it"
+                return@mapImageFills null
+            }
+            var dark = fill.dark
+            if (dark != null) {
+                SkinImageFiles.check(folder.resolve(dark))?.let {
+                    notes += "Image $dark: $it"
+                    dark = null
+                }
+            }
+            val files = listOfNotNull(light, dark?.let(folder::resolve)).flatMap { listOf(it, SkinImageFiles.hiDpi(it)) }
+            val stamp = files.filter { Files.isRegularFile(it) }.maxOf { Files.getLastModifiedTime(it).toMillis() }
+            fill.copy(dark = dark, base = folder.toString(), stamp = stamp)
+        }
+        return checked to notes.distinct()
     }
 
     private fun warnings(spec: ResolvedSkinSpec, notes: List<String>): List<SkinWarning> {
@@ -467,11 +559,23 @@ class SkinRepository(
         return contrastWarnings(spec).map { SkinWarning.Contrast(it) } + missing + notes.map { SkinWarning.Note(it) }
     }
 
-    private fun fingerprint(): List<Triple<String, Long, Long>> = userFiles().map { p ->
-        try {
-            Triple(p.name, Files.size(p), p.getLastModifiedTime().toMillis())
-        } catch (e: IOException) {
-            Triple(p.name, -1L, -1L)
+    /** Every skin file with its size and mtime; a folder skin's `images/` files too. */
+    private fun fingerprint(): List<Triple<String, Long, Long>> = userFiles().flatMap { p ->
+        val folder = if (p.parent == dir) null else p.parent
+        val images = folder?.resolve("images")?.takeIf { Files.isDirectory(it, LinkOption.NOFOLLOW_LINKS) }?.let { root ->
+            try {
+                Files.walk(root).use { w -> w.filter { Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) }.toList() }
+            } catch (e: IOException) {
+                emptyList()
+            }
+        }.orEmpty()
+        (listOf(p) + images.sortedBy { it.toString() }).map { f ->
+            val name = f.relativeTo(dir).toString()
+            try {
+                Triple(name, Files.size(f), f.getLastModifiedTime().toMillis())
+            } catch (e: IOException) {
+                Triple(name, -1L, -1L)
+            }
         }
     }
 
@@ -497,6 +601,8 @@ class SkinRepository(
     private companion object {
         const val POLL_MS = 1_000L
         const val DEBOUNCE_MS = 300L
+        const val SKIN_JSON = "skin.json"
+        const val IMAGES_NEED_FOLDER = "Images need a skin folder or a .vwrskin"
     }
 }
 

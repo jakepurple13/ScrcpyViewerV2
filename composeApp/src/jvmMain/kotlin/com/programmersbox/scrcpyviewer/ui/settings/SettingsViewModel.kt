@@ -146,7 +146,7 @@ internal fun skinRows(entries: List<SkinEntry>, picked: String?, resolve: (SkinI
     if (picked == null || picked.startsWith(SkinId.BUILTIN_PREFIX) || entries.any { it.id.value == picked }) return rows
     val id = SkinId(picked)
     return rows + SkinRow(
-        SkinEntry(id, picked.removeSuffix(".json"), picked, "", null, SkinError.Missing, emptyList()),
+        SkinEntry(id, picked.removeSuffix("/").removeSuffix(".json"), picked, "", null, SkinError.Missing, emptyList()),
         emptyList(), null, emptyList(), hasLastGood = resolve(id, false) != null,
     )
 }
