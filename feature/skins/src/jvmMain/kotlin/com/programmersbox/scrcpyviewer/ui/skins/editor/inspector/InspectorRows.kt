@@ -26,7 +26,7 @@ import kotlin.math.roundToInt
  * is followed by `Reset` once [set]. Stacks the label above on narrow panes.
  */
 @Composable
-fun InspectorRow(label: String, set: Boolean, onReset: () -> Unit, content: @Composable () -> Unit) {
+fun InspectorRow(label: String, set: Boolean, onReset: () -> Unit, enabled: Boolean = true, content: @Composable () -> Unit) {
     AdaptiveRow(
         text = {
             Column {
@@ -43,7 +43,7 @@ fun InspectorRow(label: String, set: Boolean, onReset: () -> Unit, content: @Com
         control = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 content()
-                if (set) TextButton(onClick = onReset) { Text("Reset") }
+                if (set) TextButton(onClick = onReset, enabled = enabled) { Text("Reset") }
             }
         },
         textMin = 96.dp,

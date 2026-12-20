@@ -28,6 +28,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.skins.SkinColor
 import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenu
@@ -64,6 +65,11 @@ private fun parseHex(text: String): Long? {
 
 private fun hexLabel(argb: Long) = "#%06X".format(argb and 0xFFFFFFL)
 
+private fun withAlphaPercent(argb: Long, percent: Int): Long {
+    val a = ((argb ushr 24 and 0xFFL) * percent / 100.0).roundToInt().toLong()
+    return (a shl 24) or (argb and 0xFFFFFFL)
+}
+
 private fun swatchColor(argb: Long) = Color(argb.toInt())
 
 private fun SkinColor.percent(): Int = when (this) {
@@ -84,7 +90,8 @@ private fun Swatch(argb: Long, modifier: Modifier = Modifier) {
 /**
  * A color control: swatch, token name or hex, `Opacity`, a ▾ menu of [tokens] then `Custom`. A null [value] shows
  * [inherited] dimmed and labeled `inherited`. `Reset` sends null. With [showReset] false (inside an
- * `InspectorRow`, which owns both) neither shows; the swatch stays dimmed. The opacity slider commits when the drag ends.
+ * `InspectorRow`, which owns both) neither shows; the swatch stays dimmed. The opacity slider sends live changes and [onDone] when the drag ends; a token pick, a hex commit and `Reset`
+ * send [onDone] right after their change.
  */
 @Composable
 fun ColorField(
@@ -95,6 +102,7 @@ fun ColorField(
     onChange: (SkinColor?) -> Unit,
     modifier: Modifier = Modifier,
     showReset: Boolean = true,
+    onDone: () -> Unit = {},
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     var custom by remember { mutableStateOf(false) }
@@ -102,7 +110,7 @@ fun ColorField(
     val shownArgb: Long? = when (value) {
         null -> inherited
         is SkinColor.Hex -> value.argb
-        is SkinColor.Token -> tokens[value.name]
+        is SkinColor.Token -> tokens[value.name]?.let { withAlphaPercent(it, value.alphaPercent ?: 100) }
         SkinColor.Transparent -> 0L
     }
     val label = when (value) {
@@ -111,10 +119,9 @@ fun ColorField(
         is SkinColor.Hex -> hexLabel(value.argb)
         SkinColor.Transparent -> "transparent"
     }
-    val percent = value?.percent() ?: 100
-    var dragging by remember { mutableStateOf<Float?>(null) }
-    // The base the opacity slider and a new token pick build on.
-    val base: SkinColor = value ?: SkinColor.Hex(0xFF000000L or ((inherited ?: 0L) and 0xFFFFFFL))
+    // An unset value shows the inherited color's own alpha, and the first drag keeps its color as the base.
+    val percent = value?.percent() ?: inherited?.let { SkinColor.Hex(it).percent() } ?: 100
+    val base: SkinColor = value ?: SkinColor.Hex(inherited ?: 0xFF000000L)
 
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -123,7 +130,9 @@ fun ColorField(
                 label,
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (value == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.alpha(if (value == null) 0.7f else 1f),
+                modifier = Modifier.weight(1f, fill = false).alpha(if (value == null) 0.7f else 1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             Box {
                 TextButton(
@@ -144,6 +153,7 @@ fun ColorField(
                                 menuOpen = false
                                 custom = false
                                 onChange(colorWithOpacity(SkinColor.Token(name), percent))
+                                onDone()
                             },
                         )
                     }
@@ -156,29 +166,29 @@ fun ColorField(
                     )
                 }
             }
-            if (showReset && value != null) TextButton(onClick = { onChange(null) }, enabled = enabled) { Text("Reset") }
+            if (showReset && value != null) TextButton(onClick = { onChange(null); onDone() }, enabled = enabled) { Text("Reset") }
         }
         if (isCustom) {
             HexInput(
                 current = (value as? SkinColor.Hex)?.argb ?: shownArgb,
                 enabled = enabled,
-                onValid = { argb -> onChange(colorWithOpacity(SkinColor.Hex(argb), percent)) },
+                onValid = { argb ->
+                    onChange(colorWithOpacity(SkinColor.Hex(argb), percent))
+                    onDone()
+                },
             )
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Opacity", style = MaterialTheme.typography.labelMedium)
             Slider(
-                value = dragging ?: percent.toFloat(),
-                onValueChange = { dragging = it },
+                value = percent.toFloat(),
+                onValueChange = { onChange(colorWithOpacity(base, it.roundToInt())) },
                 modifier = Modifier.weight(1f),
                 enabled = enabled,
                 valueRange = 0f..100f,
-                onValueChangeFinished = {
-                    dragging?.let { onChange(colorWithOpacity(base, it.roundToInt())) }
-                    dragging = null
-                },
+                onValueChangeFinished = onDone,
             )
-            Text("${(dragging ?: percent.toFloat()).roundToInt()}%", style = MaterialTheme.typography.labelMedium)
+            Text("$percent%", style = MaterialTheme.typography.labelMedium)
         }
     }
 }
@@ -195,7 +205,7 @@ private fun HexInput(current: Long?, enabled: Boolean, onValid: (Long) -> Unit) 
             bad = true
         } else {
             bad = false
-            if (argb != current) onValid(argb)
+            if (current == null || argb and 0xFFFFFFL != current and 0xFFFFFFL) onValid(argb)
         }
     }
     OutlinedTextField(

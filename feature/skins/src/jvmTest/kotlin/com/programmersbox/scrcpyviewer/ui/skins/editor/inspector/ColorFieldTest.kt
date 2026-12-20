@@ -29,7 +29,7 @@ import kotlin.test.assertTrue
 class ColorFieldTest {
     private val tokens = mapOf("lcd" to 0xFF112233L, "ink" to 0xFF000000L)
 
-    private class Ctx(val driver: SceneDriver, val sent: MutableList<SkinColor?>) {
+    private class Ctx(val driver: SceneDriver, val sent: MutableList<SkinColor?>, val done: IntArray) {
         fun nodes(): List<SemanticsNode> {
             val out = mutableListOf<SemanticsNode>()
             fun walk(n: SemanticsNode) {
@@ -48,6 +48,8 @@ class ColorFieldTest {
         fun has(text: String) = nodes().any { text in it.texts() }
         fun button(label: String) = nodes().lastOrNull { SemanticsActions.OnClick in it.config && it.holds(label) }
         fun described(d: String) = nodes().lastOrNull { it.describes(d) && SemanticsActions.OnClick in it.config }
+        fun slider() = nodes().lastOrNull { SemanticsProperties.ProgressBarRangeInfo in it.config }
+
         fun field() = nodes().lastOrNull { n ->
             SemanticsActions.SetText in n.config && n.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Hex color") == true
         }
@@ -70,19 +72,22 @@ class ColorFieldTest {
         enabled: Boolean = true,
         inherited: Long? = 0xFF445566L,
         showReset: Boolean = true,
+        tokens: Map<String, Long> = this.tokens,
+        width: Int = 400,
         block: Ctx.() -> Unit,
     ) = onEdt {
         val sent = mutableListOf<SkinColor?>()
-        val d = SceneDriver(ImageComposeScene(400, 300, Density(1f)) {
+        val done = IntArray(1)
+        val d = SceneDriver(ImageComposeScene(width, 300, Density(1f)) {
             ScrcpyViewerTheme(AppTheme(mode = ThemeMode.Light)) {
                 CompositionLocalProvider(LocalReduceMotion provides true) {
-                    ColorField(value, inherited, tokens, enabled, onChange = { sent += it }, showReset = showReset)
+                    ColorField(value, inherited, tokens, enabled, onChange = { sent += it }, showReset = showReset, onDone = { done[0]++ })
                 }
             }
         })
         try {
             d.frames(20)
-            Ctx(d, sent).block()
+            Ctx(d, sent, done).block()
         } finally {
             d.scene.close()
         }
@@ -144,6 +149,7 @@ class ColorFieldTest {
         val menu = assertNotNull(described("Color menu"))
         assertTrue(SemanticsProperties.Disabled in menu.config)
         assertTrue(SemanticsProperties.Disabled in assertNotNull(button("Reset")).config)
+        assertTrue(SemanticsProperties.Disabled in assertNotNull(slider()).config, "opacity slider enabled")
         assertTrue(field() == null, "a disabled hex field takes no text")
     }
 
@@ -151,5 +157,62 @@ class ColorFieldTest {
     fun showResetFalseHidesChips() {
         scene(null, showReset = false) { assertTrue(!has("inherited")) }
         scene(SkinColor.Token("lcd"), showReset = false) { assertTrue(button("Reset") == null) }
+    }
+
+    @Test
+    fun opacityDragSendsLiveChangesThenDone() = scene(SkinColor.Token("lcd")) {
+        val set = assertNotNull(assertNotNull(slider()).config[SemanticsActions.SetProgress].action)
+        set(60f)
+        driver.frames(3)
+        set(30f)
+        driver.frames(3)
+        assertEquals(listOf<SkinColor?>(SkinColor.Token("lcd", 60), SkinColor.Token("lcd", 30)), sent)
+        assertTrue(done[0] >= 1, "no gesture end")
+    }
+
+    @Test
+    fun opacityOnTokenWritesAlphaPercent() = scene(SkinColor.Token("lcd")) {
+        assertNotNull(slider()).config[SemanticsActions.SetProgress].action!!(40f)
+        assertEquals(SkinColor.Token("lcd", 40), sent.last())
+    }
+
+    @Test
+    fun opacityOnHexWritesAlpha() = scene(SkinColor.Hex(0xFF112233)) {
+        assertNotNull(slider()).config[SemanticsActions.SetProgress].action!!(50f)
+        assertEquals(SkinColor.Hex(0x80112233), sent.last())
+    }
+
+    @Test
+    fun untouchedTranslucentHexSendsNothing() = scene(SkinColor.Hex(0x80112233)) {
+        val f = assertNotNull(field())
+        f.config[SemanticsActions.RequestFocus].action?.invoke()
+        driver.frames(5)
+        enter()
+        assertTrue(sent.isEmpty(), "sent $sent")
+    }
+
+    @Test
+    fun pickingTokenAndResetEndGesture() = scene(SkinColor.Token("ink")) {
+        click(assertNotNull(described("Color menu")))
+        click(assertNotNull(button("lcd")))
+        click(assertNotNull(button("Reset")))
+        assertEquals(2, done[0])
+    }
+
+    @Test
+    fun unsetValueTakesInheritedAlpha() = scene(null, inherited = 0x80445566L) {
+        assertTrue(has("50%"), "opacity text")
+        assertNotNull(slider()).config[SemanticsActions.SetProgress].action!!(25f)
+        assertEquals(SkinColor.Hex(0x40445566), sent.last())
+    }
+
+    @Test
+    fun longTokenNameKeepsControlsInside() {
+        val long = "a-very-long-token-name-that-does-not-fit-the-narrow-pane"
+        scene(SkinColor.Token(long), tokens = mapOf(long to 0xFF112233L), width = 280) {
+            for (n in listOf(assertNotNull(described("Color menu")), assertNotNull(button("Reset")), assertNotNull(slider()))) {
+                assertTrue(n.boundsInRoot.right <= 280f && n.boundsInRoot.left >= 0f, "bounds ${n.boundsInRoot}")
+            }
+        }
     }
 }
