@@ -60,11 +60,13 @@ class SettingsActions(
     val onImportSkin: () -> Unit = {},
     val onExportSkin: (com.programmersbox.scrcpyviewer.skins.SkinId) -> Unit = {},
     val onDuplicateSkin: (com.programmersbox.scrcpyviewer.skins.SkinId) -> Unit = {},
+    /** Duplicate to edit: copies the skin and opens the copy's editor. */
+    val onDuplicateSkinToEdit: (com.programmersbox.scrcpyviewer.skins.SkinId) -> Unit = {},
     val onAskDeleteSkin: (com.programmersbox.scrcpyviewer.skins.SkinId) -> Unit = {},
     val onConfirmDeleteSkin: () -> Unit = {},
     val onResolveSkinClash: (com.programmersbox.scrcpyviewer.skins.ClashChoice?) -> Unit = {},
     val onDismissSkinDialog: () -> Unit = {},
-    /** Opens a user skin's file (by file name) in the default app. */
+    /** Opens a user skin's editor (by file name). */
     val onEditSkin: (String) -> Unit = {},
     /** Shows a user skin's file (by file name) in the file manager. */
     val onRevealSkin: (String) -> Unit = {},

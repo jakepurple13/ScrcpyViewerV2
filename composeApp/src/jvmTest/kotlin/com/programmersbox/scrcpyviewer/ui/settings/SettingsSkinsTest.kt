@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.settings
 
+import com.programmersbox.scrcpyviewer.skins.editor.SkinEditorWindows
 import com.programmersbox.scrcpyviewer.actions.AiSkillInstaller
 import com.programmersbox.scrcpyviewer.agent.AgentAccess
 import com.programmersbox.scrcpyviewer.presets.PresetStore
@@ -33,6 +34,7 @@ class SettingsSkinsTest {
     private val skinsDir = dir.resolve("skins")
     private val settings = AppSettings(dir.resolve("settings.json"))
     private val repo = testSkins(scope, skinsDir)
+    private val editors = SkinEditorWindows()
     private var importChoice: Path? = null
     private var exportChoice: Path? = null
     private val dialogs = object : SettingsFileDialogs by NoSettingsDialogs {
@@ -48,7 +50,7 @@ class SettingsSkinsTest {
             override fun restartTracker() = Unit
         },
         AiSkillInstaller(dir.resolve("home"), dir.resolve("inbox"), dir.resolve("actions.json")),
-        Telemetry.Noop, AgentAccess.None, FakeTraceTool(), repo, dialogs, scope,
+        Telemetry.Noop, AgentAccess.None, FakeTraceTool(), repo, dialogs, editors, scope,
     ).also {
         repo.rescan()
         // The view model loads some state on IO threads at start; wait for it so later reads are stable.
@@ -281,5 +283,37 @@ class SettingsSkinsTest {
         }
         vm.importSkinFromDialog(screenDialogs)
         waitFor { userEntries().any { it.name == "viaScreen" } }
+    }
+
+    @Test
+    fun newSkinOpensEditor() {
+        val vm = vm()
+        vm.newSkin("Mine", "Material")
+        waitFor { editors.open.value.isNotEmpty() }
+        assertEquals(SkinId("mine.json"), editors.open.value.single().id)
+    }
+
+    @Test
+    fun duplicateToEditOpensCopy() {
+        val vm = vm()
+        vm.duplicateSkin(BuiltinSkins.ids[1], edit = true)
+        waitFor { editors.open.value.isNotEmpty() }
+        val copy = userEntries().single().id
+        assertEquals(copy, editors.open.value.single().id)
+    }
+
+    @Test
+    fun duplicateWithoutEditOpensNothing() {
+        val vm = vm()
+        vm.duplicateSkin(BuiltinSkins.ids[1])
+        waitFor { userEntries().isNotEmpty() }
+        assertTrue(editors.open.value.isEmpty())
+    }
+
+    @Test
+    fun editSkinOpensEditor() {
+        val vm = vm()
+        vm.editSkin(SkinId("mine.json"))
+        assertEquals(SkinId("mine.json"), editors.open.value.single().id)
     }
 }

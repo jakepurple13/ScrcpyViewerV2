@@ -125,7 +125,7 @@ internal fun SkinSection(b: SettingsBindings) {
             // Nothing to edit when the picked skin isn't in the list or its file is gone.
             val editable = picked != null && picked.entry.error != SkinError.Missing
             if (picked == null || picked.entry.id.isBuiltin) {
-                Button(onClick = { b.actions.onDuplicateSkin(SkinId(pickedId)) }, enabled = editable) { Text("Duplicate to edit", maxLines = 1) }
+                Button(onClick = { b.actions.onDuplicateSkinToEdit(SkinId(pickedId)) }, enabled = editable) { Text("Duplicate to edit", maxLines = 1) }
             } else {
                 Button(onClick = { picked.entry.fileName?.let(b.actions.onEditSkin) }, enabled = editable) { Text("Edit skin", maxLines = 1) }
             }

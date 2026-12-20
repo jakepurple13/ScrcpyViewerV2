@@ -132,6 +132,8 @@ import com.programmersbox.scrcpyviewer.ui.bugreport.RawTextWindow
 import com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindow
 import com.programmersbox.scrcpyviewer.ui.traces.TraceWindow
 import com.programmersbox.scrcpyviewer.traces.TraceWindows
+import com.programmersbox.scrcpyviewer.skins.editor.SkinEditorWindows
+import com.programmersbox.scrcpyviewer.ui.skins.editor.SkinEditorWindow
 import com.programmersbox.scrcpyviewer.traces.record.TraceLeftovers
 import com.programmersbox.scrcpyviewer.traces.record.TraceRecordJobs
 
@@ -167,6 +169,7 @@ fun main() {
     // Now, before any bug report job can finish: it opens finished reports, and those are not replayed.
     val bugReportWindows = koin.get<BugReportWindows>()
     val traceWindows = koin.get<TraceWindows>()
+    val skinEditorWindows = koin.get<SkinEditorWindows>()
     val bugReportCacheDir = koin.get<BugReportCacheDir>()
     val bugReportJobs = koin.get<BugReportJobs>().also { it.installShutdownHook() }
     // A trace recording stops with the app and its phone is cleaned, like a bug report.
@@ -203,6 +206,7 @@ fun main() {
         val rawWindows by bugReportWindows.raw.collectAsState()
         val loadedReports by bugReportWindows.loaded.collectAsState()
         val traceWindowsOpen by traceWindows.open.collectAsState()
+        val skinEditorsOpen by skinEditorWindows.open.collectAsState()
         // Launch: the settings saved by the last run pick the effect, once.
         // A fade launch stays hidden until its opacity is 0 (macOS), so it never shows one opaque frame first.
         val launch = remember { LaunchHandoff(launchEffectNow(settings, fullscreen = false), hideForFade = Os.isMac) }
@@ -224,6 +228,8 @@ fun main() {
             )
         }
         val shutdownState by shutdown.state.collectAsState()
+        // A quit the user asks for: skin editors with unsaved edits ask first, and a Cancel there stops it.
+        val requestQuit = remember { { skinEditorWindows.requestQuit(shutdown::request) } }
         // The tray icon, its menu and popup: in the application scope, so they live as long as the app (closing the main
         // window still quits).
         // It goes once quitting starts, so nothing opens a mirror while the sessions close.
@@ -237,7 +243,7 @@ fun main() {
                     },
                     focus = mirrorController::focus,
                     select = deviceSelection::select,
-                    quit = shutdown::request,
+                    quit = requestQuit,
                     // Focus from the menu bar arranges around the mirror window focused last.
                     arrange = { layout -> arranger.apply(layout, focus = mirrorWindows.lastFocused.value) },
                     keepTiled = arranger::setKeepTiled,
@@ -258,7 +264,7 @@ fun main() {
         }
         // Cmd+Q, the app menu's Quit and the Dock's go through the shutdown too (MacQuitHook).
         DisposableEffect(Unit) {
-            shutdown.installQuitHandler(shutdown::request)
+            shutdown.installQuitHandler(requestQuit)
             onDispose { }
         }
         LaunchedEffect(shutdownState) {
@@ -305,7 +311,7 @@ fun main() {
             }
         }
         AppWindow(
-            onCloseRequest = shutdown::request,
+            onCloseRequest = requestQuit,
             title = appTitle(),
             theme = appTheme,
             // Quitting with the overlay keeps the window up (dimmed while sessions close) until the overlay covers it;
@@ -446,6 +452,19 @@ fun main() {
                     // The window it was opened from (focused last), else the main window: it opens on that screen.
                     opener = { LastActiveWindow.bounds() ?: mainWindow?.screenRect() },
                 ) { traceWindows.closed(t) }
+            }
+        }
+        // One editor window per open skin, each with its own draft; they close with the app, after a quit asks each one
+        // with unsaved edits (requestQuit).
+        for (e in skinEditorsOpen) {
+            // By cascade alone (one per window): a skin opened again while its window fades out gets a new window, and
+            // Duplicate to edit changes a window's id without rebuilding it.
+            key(e.cascade) {
+                SkinEditorWindow(
+                    e, appTheme, windows = skinEditorWindows,
+                    // The window it was opened from (focused last), else the main window: it opens on that screen.
+                    opener = { LastActiveWindow.bounds() ?: mainWindow?.screenRect() },
+                ) { skinEditorWindows.closed(e) }
             }
         }
         // One raw text window per file per report; they close with their report.

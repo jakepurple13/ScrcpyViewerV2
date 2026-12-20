@@ -1,6 +1,7 @@
 package com.programmersbox.scrcpyviewer.ui.settings
 
 import com.programmersbox.scrcpyviewer.ui.common.revealInFolder
+import com.programmersbox.scrcpyviewer.skins.SkinId
 import com.programmersbox.scrcpyviewer.ui.common.openExternally
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
@@ -81,12 +82,13 @@ fun SettingsScreen(
         // The screen's own pickers, so a picker that can't open says so in the snackbar.
         onImportSkin = { viewModel.importSkinFromDialog(files) },
         onExportSkin = { viewModel.exportSkin(it, files) },
-        onDuplicateSkin = viewModel::duplicateSkin,
+        onDuplicateSkin = { viewModel.duplicateSkin(it) },
+        onDuplicateSkinToEdit = { viewModel.duplicateSkin(it, edit = true) },
         onAskDeleteSkin = viewModel::askDeleteSkin,
         onConfirmDeleteSkin = viewModel::confirmDeleteSkin,
         onResolveSkinClash = viewModel::resolveClash,
         onDismissSkinDialog = viewModel::dismissSkinDialog,
-        onEditSkin = { openExternally(viewModel.skinsDir.resolve(it).toString()) },
+        onEditSkin = { viewModel.editSkin(SkinId(it)) },
         onRevealSkin = { revealInFolder(viewModel.skinsDir.resolve(it)) },
         onOpenSkinsFolder = { openExternally(viewModel.skinsDir.toString()) },
         onDefaultPreset = viewModel::setDefaultPreset,
