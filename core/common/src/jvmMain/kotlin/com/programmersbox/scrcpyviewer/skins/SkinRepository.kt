@@ -150,6 +150,32 @@ class SkinRepository(
             if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) return
             val stale = Files.list(dir).use { s -> s.filter { it.name.startsWith(".import-") || it.name.startsWith(".replaced-") || it.name.startsWith(EDIT_PREFIX) }.toList() }
             stale.forEach { runCatching { deleteTree(it) } }
+            recoverImageSwaps()
+        }
+    }
+
+    /**
+     * A save cut short mid-swap leaves `.images-old-*` (the real pictures) and maybe `.images-new-*` in a skin folder:
+     * the old pictures go back when `images/` is missing, otherwise they are dropped; the new ones are always dropped.
+     */
+    private fun recoverImageSwaps() {
+        val folders = Files.list(dir).use { s ->
+            s.filter { !it.name.startsWith(".") && Files.isDirectory(it, LinkOption.NOFOLLOW_LINKS) }.toList()
+        }
+        for (folder in folders) runCatching {
+            val leftovers = Files.list(folder).use { s -> s.filter { it.name.startsWith(".images-") }.toList() }
+            val images = folder.resolve("images")
+            val olds = leftovers.filter { it.name.startsWith(".images-old-") }.sortedBy { it.name }
+            var restored = Files.exists(images, LinkOption.NOFOLLOW_LINKS)
+            for (old in olds) {
+                if (!restored) {
+                    Files.move(old, images)
+                    restored = true
+                } else {
+                    runCatching { deleteTree(old) }
+                }
+            }
+            leftovers.filter { it.name.startsWith(".images-new-") }.forEach { runCatching { deleteTree(it) } }
         }
     }
 
@@ -173,6 +199,9 @@ class SkinRepository(
 
     /** Test seam: removes the unpacked temp folder of a package import. */
     internal var cleanup: (Path) -> Unit = { deleteTree(it) }
+
+    /** Test seam: runs in a save after the old `images/` is set aside, before the new one is moved in. */
+    internal var afterOldMoved: () -> Unit = {}
 
     /** Test seam: runs inside [rescan] after the folder is recorded, before it is read. */
     internal var duringScan: () -> Unit = {}
@@ -346,7 +375,9 @@ class SkinRepository(
             val fileName = source.name
             val dot = fileName.lastIndexOf('.')
             val stem = (if (dot > 0) fileName.substring(0, dot) else fileName).lowercase().replace(Regex("[^a-z0-9_.-]"), "-")
-            val ext = (if (dot > 0) fileName.substring(dot + 1) else "").lowercase().replace(Regex("[^a-z0-9]"), "")
+            val given = (if (dot > 0) fileName.substring(dot + 1) else "").lowercase()
+            // The parser takes only png, jpg and jpeg; any other name gets the extension of what the file is.
+            val ext = if (given in setOf("png", "jpg", "jpeg")) given else sniffExtension(source)
             fun named(n: Int) = (if (n == 1) stem else "$stem-$n") + if (ext.isEmpty()) "" else ".$ext"
             val existing = Files.list(images).use { s -> s.map { it.name.lowercase() }.toList() }.toSet()
             val name = generateSequence(1) { it + 1 }.map(::named).first { n ->
@@ -360,6 +391,13 @@ class SkinRepository(
             }
             "images/$name"
         }
+    }
+
+    /** `png` when [file] starts with the PNG signature, else `jpg` (it already passed [SkinImageFiles.check]). */
+    private fun sniffExtension(file: Path): String {
+        val head = Files.newInputStream(file).use { it.readNBytes(8) }
+        val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+        return if (head.contentEquals(png)) "png" else "jpg"
     }
 
     /** Deletes the [staging] tree, best-effort. A path that isn't a direct child of the skins folder named `.edit-*` is refused. */
@@ -420,6 +458,7 @@ class SkinRepository(
                 Files.move(images, old)
                 movedOld = true
             }
+            afterOldMoved()
             Files.move(fresh, images)
             movedNew = true
             writeAtomic(target.resolve(SKIN_JSON), text)
@@ -428,15 +467,19 @@ class SkinRepository(
                 if (conversion) {
                     deleteTree(target)
                 } else {
-                    if (movedNew) deleteTree(images)
+                    // Aside first (a rename), so a half-failed delete can't block the restore.
+                    val aside = target.resolve(".images-failed-${UUID.randomUUID()}")
+                    if (movedNew) Files.move(images, aside)
                     if (movedOld) Files.move(old, images)
-                    deleteTree(fresh)
+                    runCatching { deleteTree(aside) }
+                    runCatching { deleteTree(fresh) }
                 }
             }
             throw e
         }
         runCatching { deleteTree(old) }
-        if (loose != null) Files.deleteIfExists(loose)
+        // The folder skin is complete; a loose file that can't be deleted is not a failed save.
+        if (loose != null) runCatching { Files.deleteIfExists(loose) }
         rescan()
         if (conversion) SkinId(target.name + "/") else id
     }
@@ -676,7 +719,7 @@ class SkinRepository(
         // From the text, not the checked file: an image that is missing now still belongs in the copy.
         val own = (SkinParser.parse(entries.value.first { it.id == id }.text) as? SkinParse.Ok)?.file ?: file
         val target = uniqueFolder(slug(name))
-        copyTree(folder, target)
+        copyTree(folder, target) { !it.name.startsWith(".images-") }
         writeAtomic(target.resolve(SKIN_JSON), SkinJson.encode(own.copy(name = name)))
         rescan()
         SkinId(target.name + "/")
@@ -757,9 +800,9 @@ class SkinRepository(
     }
 
     /** Copies [from] into a new [to], files and folders only: links are skipped, never followed. */
-    private fun copyTree(from: Path, to: Path) {
+    private fun copyTree(from: Path, to: Path, keep: (Path) -> Boolean = { true }) {
         Files.walk(from).use { walk ->
-            walk.filter { !Files.isSymbolicLink(it) }.forEach { p ->
+            walk.filter { !Files.isSymbolicLink(it) && it.relativeTo(from).none { part -> !keep(part) } }.forEach { p ->
                 val target = to.resolve(p.relativeTo(from).toString())
                 require(target.normalize().startsWith(to.normalize())) { "Outside the copy: $p" }
                 if (Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)) Files.createDirectories(target)
@@ -902,12 +945,13 @@ class SkinRepository(
         return bad
     }
 
+    /** [file] with its image fills checked against [staging] (see [checkImages]), for the editor's live preview. */
+    fun draftImages(file: SkinFile, staging: Path): Pair<SkinFile, List<String>> = checkImages(file, staging)
+
     /**
      * [file] with each image fill checked against [folder]: a fill whose image fails is dropped, a failing dark image
      * is dropped alone, and the rest get `base` and `stamp`. The second value is a note for each failure.
      */
-    fun draftImages(file: SkinFile, staging: Path): Pair<SkinFile, List<String>> = checkImages(file, staging)
-
     private fun checkImages(file: SkinFile, folder: Path): Pair<SkinFile, List<String>> {
         val bad = badImages(file, folder)
         val checked = file.mapImageFills { fill ->
