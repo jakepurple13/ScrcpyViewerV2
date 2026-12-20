@@ -10,7 +10,10 @@ import com.programmersbox.scrcpyviewer.skins.SkinParser
 import com.programmersbox.scrcpyviewer.skins.SkinRepository
 import com.programmersbox.scrcpyviewer.skins.SkinResolve
 import com.programmersbox.scrcpyviewer.skins.SkinResolver
+import com.programmersbox.scrcpyviewer.skins.SkinFile
+import com.programmersbox.scrcpyviewer.skins.SkinJson
 import com.programmersbox.scrcpyviewer.skins.SkinSlot
+import com.programmersbox.scrcpyviewer.skins.SkinState
 import com.programmersbox.scrcpyviewer.skins.label
 import com.programmersbox.scrcpyviewer.ui.common.defaultViewModelScope
 import kotlinx.coroutines.CoroutineScope
@@ -25,6 +28,9 @@ import kotlinx.coroutines.withContext
 import org.koin.core.annotation.KoinViewModel
 import java.nio.file.Path
 
+/** What the preview shows: every part at once, or the Devices screen. */
+enum class PreviewMode { AllParts, DevicesScreen }
+
 /** Why the draft can't be used. [line] is null for an error that isn't in one place (a missing parent). */
 data class DraftError(val message: String, val line: Int?)
 
@@ -34,7 +40,7 @@ enum class DiskNotice { Changed, Deleted }
 /** What the editor's parts list has picked. */
 sealed interface SkinPart {
     data object ColorsAndType : SkinPart
-    data class Slot(val slot: SkinSlot) : SkinPart
+    data class Slot(val slot: SkinSlot, val state: SkinState? = null) : SkinPart
 }
 
 /**
@@ -49,6 +55,9 @@ data class SkinEditorState(
     val text: String = "",
     val savedText: String = "",
     val looks: SkinLooks? = null,
+    /** The last draft that parsed; [notes] are the parser's notes about it (unknown keys and slots). */
+    val file: SkinFile? = null,
+    val notes: List<String> = emptyList(),
     val error: DraftError? = null,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
@@ -58,6 +67,9 @@ data class SkinEditorState(
     val disk: DiskNotice? = null,
     val saving: Boolean = false,
     val failure: String? = null,
+    /** The preview forces the picked slot and state. */
+    val forcePreview: Boolean = true,
+    val previewMode: PreviewMode = PreviewMode.AllParts,
 ) {
     val dirty: Boolean get() = text != savedText
 
@@ -81,6 +93,9 @@ class SkinEditorViewModel(
     private val undoStack = ArrayDeque<String>()
     private val redoStack = ArrayDeque<String>()
     private var pause: Job? = null
+
+    /** The drag whose [editFile] calls make the current undo step. */
+    private var gesture: Any? = null
 
     /** True from a burst's first keystroke until its re-parse; the burst's undo step is pushed at the start. */
     private var burst = false
@@ -113,6 +128,7 @@ class SkinEditorViewModel(
             id = id, name = displayName(entry, id), fileName = entry?.fileName, readOnly = id.isBuiltin,
             text = text, savedText = text, disk = if (entry == null) DiskNotice.Deleted else null,
             previewDark = before.previewDark, showCode = before.showCode,
+            forcePreview = before.forcePreview, previewMode = before.previewMode,
         )
         reparse()
         collector = scope.launch { skins.entries.collect(::onEntries) }
@@ -122,6 +138,7 @@ class SkinEditorViewModel(
     fun edit(text: String) {
         val s = _state.value
         if (s.readOnly || text == s.text) return
+        gesture = null
         if (!burst) {
             burst = true
             push(undoStack, s.text)
@@ -136,6 +153,38 @@ class SkinEditorViewModel(
             reparse()
         }
     }
+
+    /**
+     * Sets the draft to [file], re-encoded, and resolves it at once. Calls with the same non-null [gesture] make one
+     * undo step until [endGesture] or another gesture; a null gesture is a step per call. Refused for a sample or a
+     * draft with an error.
+     */
+    fun editFile(file: SkinFile, gesture: Any? = null) {
+        val s = _state.value
+        if (s.readOnly || s.error != null) return
+        val text = SkinJson.encode(file)
+        if (text == s.text) return
+        pause?.cancel()
+        pause = null
+        burst = false
+        if (gesture == null || gesture != this.gesture) {
+            push(undoStack, s.text)
+            redoStack.clear()
+        }
+        this.gesture = gesture
+        _state.update { it.copy(text = text) }
+        syncHistory()
+        reparse()
+    }
+
+    /** Ends the current drag, so the next [editFile] starts a new undo step. */
+    fun endGesture() {
+        gesture = null
+    }
+
+    fun toggleForcePreview() = _state.update { it.copy(forcePreview = !it.forcePreview) }
+
+    fun setPreviewMode(mode: PreviewMode) = _state.update { it.copy(previewMode = mode) }
 
     fun undo() = move(undoStack, redoStack)
 
@@ -185,9 +234,17 @@ class SkinEditorViewModel(
         val id = s.id
         if (id == null || s.readOnly || s.error != null) return false
         val previous = s.savedText
+        // Pretty JSON when nothing would be lost; the text as typed when the draft holds entries the file model drops.
+        val file = s.file
+        val out = if (s.notes.isEmpty() && file != null) SkinJson.encode(file) else s.text
+        if (out != s.text) {
+            push(undoStack, s.text)
+            redoStack.clear()
+            syncHistory()
+        }
         // Marked saved before the write, so the rescan it triggers reads as our own change.
-        _state.update { it.copy(saving = true, savedText = s.text, failure = null) }
-        val result = withContext(Dispatchers.IO) { skins.save(id, s.text) }
+        _state.update { it.copy(saving = true, text = out, savedText = out, failure = null) }
+        val result = withContext(Dispatchers.IO) { skins.save(id, out) }
         return if (result.isSuccess) {
             _state.update { it.copy(saving = false, disk = null) }
             true
@@ -258,6 +315,7 @@ class SkinEditorViewModel(
     }
 
     private fun endBurst() {
+        gesture = null
         pause?.cancel()
         pause = null
         burst = false
@@ -276,6 +334,7 @@ class SkinEditorViewModel(
         when (val parsed = SkinParser.parse(text)) {
             is SkinParse.Failed -> _state.update { it.copy(error = DraftError(parsed.message, parsed.line)) }
             is SkinParse.Ok -> {
+                _state.update { it.copy(file = parsed.file, notes = parsed.notes) }
                 val lookup = skins.lookup()
                 val light = SkinResolver.resolve(parsed.file, false, lookup)
                 val dark = SkinResolver.resolve(parsed.file, true, lookup)

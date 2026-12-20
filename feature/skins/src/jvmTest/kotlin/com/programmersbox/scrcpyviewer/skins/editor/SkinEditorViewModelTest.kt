@@ -1,6 +1,8 @@
 package com.programmersbox.scrcpyviewer.skins.editor
 
+import com.programmersbox.scrcpyviewer.skins.SkinFile
 import com.programmersbox.scrcpyviewer.skins.SkinId
+import com.programmersbox.scrcpyviewer.skins.SkinJson
 import com.programmersbox.scrcpyviewer.skins.SkinRepository
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -293,5 +295,78 @@ class SkinEditorViewModelTest {
         assertFalse(r.state().showCode)
         r.vm.showCode()
         assertTrue(r.state().showCode)
+    }
+
+    private fun f(name: String) = SkinFile(name = name)
+
+    @Test
+    fun dragIsOneUndoStep() = runTest {
+        val r = rig()
+        val before = r.state().text
+        r.vm.editFile(f("A"), "corner")
+        r.vm.editFile(f("B"), "corner")
+        r.vm.editFile(f("C"), "corner")
+        r.vm.endGesture()
+        r.vm.undo()
+        assertEquals(before, r.state().text)
+        assertFalse(r.state().canUndo)
+    }
+
+    @Test
+    fun nullGestureEachStep() = runTest {
+        val r = rig()
+        r.vm.editFile(f("A"))
+        r.vm.editFile(f("B"))
+        r.vm.undo()
+        assertEquals(SkinJson.encode(f("A")), r.state().text)
+        r.vm.undo()
+        assertEquals(original, r.state().text)
+    }
+
+    @Test
+    fun editFileRefusedWhileError() = runTest {
+        val r = rig()
+        r.vm.edit("{")
+        advanceTimeBy(301)
+        r.vm.editFile(f("A"))
+        assertEquals("{", r.state().text)
+    }
+
+    @Test
+    fun editFileRefusedReadOnly() = runTest {
+        val r = rig(id = "builtin:equalizer")
+        assertTrue(r.state().readOnly)
+        val before = r.state().text
+        r.vm.editFile(f("A"))
+        assertEquals(before, r.state().text)
+    }
+
+    @Test
+    fun saveWritesCanonicalWhenNoNotes() = runTest {
+        val r = rig()
+        r.vm.edit("""{"format":1,"name":"Mine"   }""")
+        assertTrue(r.vm.save())
+        assertEquals(SkinJson.encode(r.state().file!!), Files.readString(file))
+        assertEquals(r.state().text, Files.readString(file))
+        assertFalse(r.state().dirty)
+    }
+
+    @Test
+    fun saveKeepsTextWhenNotes() = runTest {
+        val r = rig()
+        val text = """{"format":1,"name":"Mine","zzz":1}"""
+        r.vm.edit(text)
+        assertTrue(r.vm.save())
+        assertTrue(r.state().notes.isNotEmpty())
+        assertEquals(text, Files.readString(file))
+    }
+
+    @Test
+    fun editFileUpdatesLooksImmediately() = runTest {
+        val r = rig()
+        r.vm.editFile(f("Renamed"))
+        assertEquals("Renamed", r.state().name)
+        assertEquals("Renamed", r.state().file?.name)
+        assertNotNull(r.state().looks)
     }
 }
