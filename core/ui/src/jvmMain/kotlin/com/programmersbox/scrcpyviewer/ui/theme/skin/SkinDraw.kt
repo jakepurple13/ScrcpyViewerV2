@@ -5,7 +5,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.dropShadow
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.innerShadow
 import androidx.compose.ui.geometry.Offset
@@ -89,9 +89,12 @@ fun Modifier.skinPart(look: PartLook, shape: Shape, defaultFill: Color?): Modifi
     if (image != null) {
         val (fill, bitmap) = image
         if (bitmap != null) {
-            m = m.drawBehind {
-                val outline = shape.createOutline(size, layoutDirection, this)
-                clipPath(outline.toPath()) { drawNineSlice(bitmap, fill.slice, fill.repeat, fill.pixelated, fill.alpha) }
+            // The clip path is built once per size, not on every draw.
+            m = m.drawWithCache {
+                val clip = shape.createOutline(size, layoutDirection, this).toPath()
+                onDrawBehind {
+                    clipPath(clip) { drawNineSlice(bitmap, fill.slice, fill.repeat, fill.pixelated, fill.alpha) }
+                }
             }
         }
     }
