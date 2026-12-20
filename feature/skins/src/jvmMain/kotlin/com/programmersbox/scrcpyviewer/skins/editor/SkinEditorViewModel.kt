@@ -32,6 +32,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -68,7 +69,10 @@ data class SkinEditorState(
     val text: String = "",
     val savedText: String = "",
     val looks: SkinLooks? = null,
-    /** The last draft that parsed; [notes] are the parser's notes about it (unknown keys and slots). */
+    /**
+     * The last draft that parsed, as written: an image that is missing or fails the checks stays in it (the preview
+     * leaves it out, the text keeps it). [notes] are the parser's notes about it and the image check's.
+     */
     val file: SkinFile? = null,
     val notes: List<String> = emptyList(),
     val error: DraftError? = null,
@@ -107,6 +111,9 @@ class SkinEditorViewModel(
     private val _state = MutableStateFlow(SkinEditorState())
     val state: StateFlow<SkinEditorState> get() = _state
 
+    /** Test seam: how the draft's images are checked (off the main thread). */
+    internal var imageCheck: (SkinFile, Path) -> Pair<SkinFile, List<String>> = { f, staging -> skins.draftImages(f, staging) }
+
     private val undoStack = ArrayDeque<String>()
     private val redoStack = ArrayDeque<String>()
     private var pause: Job? = null
@@ -121,6 +128,15 @@ class SkinEditorViewModel(
     private var diskText = ""
 
     private var collector: Job? = null
+
+    /** Counts [open] calls: a staging folder made for an earlier open is discarded, whatever skin it was for. */
+    private var openToken = 0
+
+    /** Counts [reparse] calls: a slow image check for an older draft is dropped. */
+    private var generation = 0
+
+    /** The running image check of the latest [reparse], if any. */
+    private var checking: Job? = null
 
     /** Each part's fill and border from before it switched to an image, by `slot/state`: Recipe puts them back. Not undone. */
     private val remembered = HashMap<String, Pair<SkinFill?, SkinBorder?>>()
@@ -142,6 +158,7 @@ class SkinEditorViewModel(
         collector?.cancel()
         pause?.cancel()
         burst = false
+        val token = ++openToken
         before.staging?.let(::discardAsync)
         remembered.clear()
         sizes.clear()
@@ -161,7 +178,7 @@ class SkinEditorViewModel(
         scope.launch {
             // Not cancellable: a staging folder that was made must be handed on or deleted, never lost.
             val made = withContext(Dispatchers.IO + NonCancellable) { skins.stageImages(id) }
-            if (!isActive || _state.value.id != id) {
+            if (!isActive || token != openToken) {
                 discardAsync(made)
             } else {
                 _state.update { it.copy(staging = made) }
@@ -171,7 +188,12 @@ class SkinEditorViewModel(
     }
 
     override fun onCleared() {
-        _state.value.staging?.let { runCatching { skins.discardStaging(it) } }
+        _state.value.staging?.let(::discardAsync)
+    }
+
+    /** Waits for the preview's image check of the latest draft. */
+    internal suspend fun settle() {
+        checking?.join()
     }
 
     private fun discardAsync(staging: Path) {
@@ -288,6 +310,7 @@ class SkinEditorViewModel(
         if (_state.value.saving) return false
         endBurst()
         reparse()
+        checking?.join()
         val s = _state.value
         val id = s.id
         if (id == null || s.readOnly || s.error != null) return false
@@ -302,9 +325,8 @@ class SkinEditorViewModel(
         }
         // Marked saved before the write, so the rescan it triggers reads as our own change.
         _state.update { it.copy(saving = true, text = out, savedText = out, failure = null) }
-        // The text's own fills, not the checked draft's (which drops a missing image, so the save would lose it silently).
         val staging = s.staging
-        val withImages = staging != null && ((SkinParser.parse(out) as? SkinParse.Ok)?.file?.usesImages() == true || skins.folderOf(id) != null)
+        val withImages = staging != null && (file?.usesImages() == true || skins.folderOf(id) != null)
         val result = withContext(Dispatchers.IO) {
             if (withImages) skins.saveWithImages(id, out, staging!!) else skins.save(id, out).map { id }
         }
@@ -315,7 +337,9 @@ class SkinEditorViewModel(
                 diskText = out
                 val fileName = skins.entries.value.firstOrNull { it.id == saved }?.fileName
                 _state.update { it.copy(saving = false, disk = null, id = saved, fileName = fileName) }
-                settings.update { if (it.customSkin == id.value) it.copy(customSkin = saved.value) else it }
+                withContext(Dispatchers.IO) {
+                    settings.update { if (it.customSkin == id.value) it.copy(customSkin = saved.value) else it }
+                }
             } else {
                 _state.update { it.copy(saving = false, disk = null) }
             }
@@ -372,6 +396,7 @@ class SkinEditorViewModel(
      * sets [SkinEditorState.failure]. Join the job to wait for it.
      */
     fun useImage(slot: SkinSlot, state: SkinState?, source: Path): Job = scope.launch {
+        ready() ?: return@launch
         val path = stage(source) ?: return@launch
         val file = _state.value.file ?: return@launch
         val size = sizeOf(path)
@@ -389,14 +414,35 @@ class SkinEditorViewModel(
             next = next.withRecipe(slot, state, next.recipeAt(slot, state).copy(border = SkinBorder(kind = BorderKind.None)))
         }
         editFile(next)
+        settle()
     }
 
     /** Sets the dark-mode picture; null goes back to "Same image". The part must already use an image. */
     fun useDarkImage(slot: SkinSlot, state: SkinState?, source: Path?): Job = scope.launch {
+        ready() ?: return@launch
         val path = if (source == null) null else stage(source) ?: return@launch
         val file = _state.value.file ?: return@launch
         val existing = file.imageAt(slot, state) ?: return@launch
         editFile(file.withImage(slot, state, existing.copy(dark = path)))
+        settle()
+    }
+
+    /**
+     * Gets the editor ready for an image pick: ends a typing burst, refuses a draft with a code error (failure says
+     * so), and waits for the staging folder. Null when the pick can't go on.
+     */
+    private suspend fun ready(): Unit? {
+        if (_state.value.readOnly) return null
+        if (burst) {
+            endBurst()
+            reparse()
+        }
+        if (_state.value.error != null) {
+            _state.update { it.copy(failure = "Fix the code error to use images.") }
+            return null
+        }
+        _state.first { it.staging != null }
+        return Unit
     }
 
     /** Back to a Recipe fill: the part's earlier fill and border return, or both clear when nothing was remembered. */
@@ -498,27 +544,46 @@ class SkinEditorViewModel(
 
     private fun syncHistory() = _state.update { it.copy(canUndo = undoStack.isNotEmpty(), canRedo = redoStack.isNotEmpty()) }
 
-    /** Parses and resolves the draft now; keeps the last good looks when it fails. */
+    /**
+     * Parses the draft now (text, file, notes and syntax errors land at once) and resolves the preview. A draft with
+     * images is resolved after its images are checked off the main thread ([settle] waits); a newer call drops an
+     * older check. Keeps the last good looks when the draft fails.
+     */
     private fun reparse() {
-        val text = _state.value.text
-        when (val parsed = SkinParser.parse(text)) {
+        val gen = ++generation
+        checking?.cancel()
+        checking = null
+        when (val parsed = SkinParser.parse(_state.value.text)) {
             is SkinParse.Failed -> _state.update { it.copy(error = DraftError(parsed.message, parsed.line)) }
             is SkinParse.Ok -> {
-                // Images resolve against the staging folder; a bad or missing one is dropped with a note.
+                val file = parsed.file
                 val staging = _state.value.staging
-                val (file, imageNotes) = if (staging == null) parsed.file to emptyList() else skins.draftImages(parsed.file, staging)
-                _state.update { it.copy(file = file, notes = parsed.notes + imageNotes) }
-                val lookup = skins.lookup()
-                val light = SkinResolver.resolve(file, false, lookup)
-                val dark = SkinResolver.resolve(file, true, lookup)
-                val failed = listOf(light, dark).firstOrNull { it !is SkinResolve.Ok }
-                if (failed != null) {
-                    _state.update { it.copy(name = parsed.file.name, error = DraftError(failed.toError().label(), null)) }
+                _state.update { it.copy(file = file, notes = parsed.notes) }
+                if (staging == null || !file.usesImages()) {
+                    resolveLooks(file, file)
                 } else {
-                    val looks = SkinLooks((light as SkinResolve.Ok).spec, (dark as SkinResolve.Ok).spec)
-                    _state.update { it.copy(name = parsed.file.name, looks = looks, error = null) }
+                    checking = scope.launch {
+                        val (checked, notes) = withContext(Dispatchers.IO) { imageCheck(file, staging) }
+                        if (gen != generation) return@launch
+                        _state.update { it.copy(notes = parsed.notes + notes) }
+                        resolveLooks(file, checked)
+                    }
                 }
             }
+        }
+    }
+
+    /** Resolves [drawn] (the draft with its unusable images left out) into the preview; [file] names the skin. */
+    private fun resolveLooks(file: SkinFile, drawn: SkinFile) {
+        val lookup = skins.lookup()
+        val light = SkinResolver.resolve(drawn, false, lookup)
+        val dark = SkinResolver.resolve(drawn, true, lookup)
+        val failed = listOf(light, dark).firstOrNull { it !is SkinResolve.Ok }
+        if (failed != null) {
+            _state.update { it.copy(name = file.name, error = DraftError(failed.toError().label(), null)) }
+        } else {
+            val looks = SkinLooks((light as SkinResolve.Ok).spec, (dark as SkinResolve.Ok).spec)
+            _state.update { it.copy(name = file.name, looks = looks, error = null) }
         }
     }
 

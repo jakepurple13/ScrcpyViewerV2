@@ -211,6 +211,15 @@ private fun EditorBody(
     val duplicated by rememberUpdatedState(onDuplicated)
     val dialogsOf by rememberUpdatedState(dialogs)
     val dir by rememberUpdatedState(skinsDir)
+    // A save that made the skin a folder skin changed its id: the window follows it (history stays).
+    val saveFollowing: suspend () -> Boolean = {
+        val old = vm.state.value.id
+        val saved = vm.save()
+        val new = vm.state.value.id
+        if (saved && old != null && new != null && old != new) duplicated(old, new)
+        saved
+    }
+    val saveFollowingNow by rememberUpdatedState(saveFollowing)
     val actions = remember(vm, scope) {
         EditorActions(
             onPickSkin = { openSkin(it.id) },
@@ -221,13 +230,8 @@ private fun EditorBody(
             onToggleCode = vm::toggleCode,
             setInspectOrCode = vm::setInspectOrCode,
             onSave = {
-                val old = vm.state.value.id
                 scope.launch {
-                    if (vm.save()) {
-                        // A save that made the skin a folder skin changed its id: the window follows (history stays).
-                        val new = vm.state.value.id
-                        if (old != null && new != null && old != new) duplicated(old, new)
-                    } else if (vm.state.value.error != null) {
+                    if (!saveFollowingNow() && vm.state.value.error != null) {
                         vm.showCode()
                         vm.setInspectOrCode(InspectOrCode.Code)
                         revealError++
@@ -389,7 +393,7 @@ private fun EditorBody(
                         // A second click while the first save runs does nothing.
                         if (vm.state.value.saving) return@Button
                         scope.launch {
-                            if (vm.save()) {
+                            if (saveFollowingNow()) {
                                 asking = false
                                 confirmed()
                             } else {

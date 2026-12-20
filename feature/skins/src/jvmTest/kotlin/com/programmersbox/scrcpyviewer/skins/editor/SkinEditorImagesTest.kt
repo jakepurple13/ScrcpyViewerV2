@@ -107,6 +107,7 @@ class SkinEditorImagesTest {
         r.vm.useImage(SkinSlot.Button, null, png("b.png")).join()
         assertEquals("images/b.png", r.image()?.path)
         r.vm.undo()
+        r.vm.settle()
         assertEquals("images/a.png", r.image()?.path)
         assertNotNull(r.vm.imageFile("images/a.png")?.takeIf { Files.isRegularFile(it) })
         assertTrue(r.state().looks!!.light.recipes.getValue(SkinSlot.Button).fill is SkinFill.Image)
@@ -219,6 +220,99 @@ class SkinEditorImagesTest {
         val staging = vm.state.first { it.staging != null }.staging!!
         assertTrue(Files.isDirectory(staging))
         store.clear()
+        // Removed on a background thread.
+        repeat(100) { if (Files.exists(staging)) Thread.sleep(20) }
         assertFalse(Files.exists(staging))
+    }
+
+    private fun missingFill(slice: List<Int> = listOf(0, 0, 0, 0)) = SkinFile(
+        name = "Mine",
+        components = mapOf(
+            SkinSlot.Button to Recipe(
+                fill = SkinFill.Image(
+                    "images/gone.png", slice = slice,
+                    repeat = com.programmersbox.scrcpyviewer.skins.SliceRepeat.Stretch, pixelated = true,
+                ),
+            ),
+        ),
+    )
+
+    @Test
+    fun editKeepsAMissingImageInTheText() = runTest {
+        val r = rig(file = missingFill())
+        val file = r.state().file!!
+        r.vm.editFile(file.withRecipe(SkinSlot.Card, null, Recipe(corner = 9f)))
+        assertTrue("images/gone.png" in r.state().text)
+    }
+
+    @Test
+    fun saveKeepsAnOversizedImageFile() = runTest {
+        val folder = dir.resolve("big")
+        Files.createDirectories(folder.resolve("images"))
+        ImageIO.write(BufferedImage(4097, 1, BufferedImage.TYPE_INT_ARGB), "png", folder.resolve("images/big.png").toFile())
+        val r = rig(
+            id = "big/",
+            file = SkinFile(name = "Big", components = mapOf(SkinSlot.Button to Recipe(fill = SkinFill.Image("images/big.png")))),
+        )
+        r.vm.editFile(r.state().file!!.withRecipe(SkinSlot.Card, null, Recipe(corner = 9f)))
+        assertTrue(r.vm.save())
+        assertTrue(Files.isRegularFile(folder.resolve("images/big.png")))
+    }
+
+    @Test
+    fun replacingADroppedFillKeepsItsSettings() = runTest {
+        val r = rig(file = missingFill(listOf(1, 2, 3, 4)))
+        r.vm.useImage(SkinSlot.Button, null, png("a.png")).join()
+        val image = r.image()!!
+        assertEquals("images/a.png", image.path)
+        assertEquals(listOf(1, 2, 3, 4), image.slice)
+        assertEquals(com.programmersbox.scrcpyviewer.skins.SliceRepeat.Stretch, image.repeat)
+        assertTrue(image.pixelated)
+    }
+
+    @Test
+    fun imageCheckRunsOffTheCallingThread() = runTest {
+        val r = rig()
+        var checkedOn: String? = null
+        r.vm.imageCheck = { f, s -> checkedOn = Thread.currentThread().name; r.skins.draftImages(f, s) }
+        r.vm.useImage(SkinSlot.Button, null, png("a.png")).join()
+        assertNotNull(checkedOn)
+        assertNotEquals(Thread.currentThread().name, checkedOn)
+    }
+
+    @Test
+    fun pickBeforeStagingAppliesWhenItLands() = runTest {
+        Files.writeString(dir.resolve("mine.json"), SkinJson.encode(SkinFile(name = "Mine")))
+        val skins = SkinRepository(dir, backgroundScope, installedFonts = { emptySet() })
+        skins.rescan()
+        val vm = SkinEditorViewModel(skins, AppSettings(settingsFile), backgroundScope)
+        vm.open(SkinId("mine.json"))
+        vm.useImage(SkinSlot.Button, null, png("a.png")).join()
+        assertEquals("images/a.png", vm.state.value.file!!.imageAt(SkinSlot.Button, null)?.path)
+    }
+
+    @Test
+    fun pickWithACodeErrorSaysSoAndStagesNothing() = runTest {
+        val r = rig()
+        r.vm.edit("{")
+        r.vm.useImage(SkinSlot.Button, null, png("a.png")).join()
+        assertEquals("Fix the code error to use images.", r.state().failure)
+        assertFalse(Files.exists(r.state().staging!!.resolve("images/a.png")))
+    }
+
+    @Test
+    fun supersededStagingIsDiscarded() = runTest {
+        Files.writeString(dir.resolve("a.json"), SkinJson.encode(SkinFile(name = "A")))
+        Files.writeString(dir.resolve("b.json"), SkinJson.encode(SkinFile(name = "B")))
+        val skins = SkinRepository(dir, backgroundScope, installedFonts = { emptySet() })
+        skins.rescan()
+        val vm = SkinEditorViewModel(skins, AppSettings(settingsFile), backgroundScope)
+        vm.open(SkinId("a.json"))
+        vm.open(SkinId("b.json"))
+        vm.open(SkinId("a.json"))
+        val staging = vm.state.first { it.staging != null }.staging!!
+        fun left() = Files.list(dir).use { l -> l.filter { it.fileName.toString().startsWith(".edit-") }.toList() }
+        repeat(100) { if (left().size > 1) Thread.sleep(20) }
+        assertEquals(listOf(staging), left())
     }
 }
