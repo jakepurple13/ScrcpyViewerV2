@@ -1,5 +1,9 @@
 package com.programmersbox.scrcpyviewer.skins
 
+import com.programmersbox.scrcpyviewer.skins.winamp.WinampConversion
+import com.programmersbox.scrcpyviewer.skins.winamp.WinampConverter
+import com.programmersbox.scrcpyviewer.skins.winamp.WinampRow
+import com.programmersbox.scrcpyviewer.skins.winamp.WinampZip
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -22,11 +26,17 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.io.path.extension
 import kotlin.io.path.getLastModifiedTime
 import kotlin.io.path.name
+import kotlin.io.path.nameWithoutExtension
 import kotlin.io.path.relativeTo
 
 sealed interface ImportResult {
     /** [notes] name what the import left out of a package, such as `Skipped readme.txt`. */
-    data class Imported(val id: SkinId, val notes: List<String> = emptyList()) : ImportResult
+    data class Imported(
+        val id: SkinId,
+        val notes: List<String> = emptyList(),
+        /** Set when the file was a Winamp skin: what the converter made and its summary rows. */
+        val winamp: WinampConversion? = null,
+    ) : ImportResult
 
     /** A user skin named [existing] is already here: ask Replace or Keep both. */
     data class Clash(val existing: String) : ImportResult
@@ -546,9 +556,9 @@ class SkinRepository(
      * what to do; a sample's name gets a number without asking. A file that doesn't parse or whose parent isn't here
      * is refused and nothing is copied.
      */
-    fun import(source: Path, onClash: ClashChoice? = null): ImportResult = synchronized(scanLock) {
+    fun import(source: Path, onClash: ClashChoice? = null, progress: (Float) -> Unit = {}): ImportResult = synchronized(scanLock) {
         try {
-            importLocked(source, onClash)
+            if (isWinamp(source)) importWinamp(source, onClash, progress) else importLocked(source, onClash)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -557,8 +567,44 @@ class SkinRepository(
         }
     }
 
+    /** True for a `.wsz`, and for a `.zip` that looks like a classic Winamp skin rather than a package. */
+    fun isWinamp(source: Path): Boolean = when (source.extension.lowercase()) {
+        "wsz" -> true
+        "zip" -> WinampZip.looksLikeWinamp(source)
+        else -> false
+    }
+
+    /**
+     * Converts the Winamp skin [source] into `.import-<uuid>`, then installs it as a package is. The skin is named for
+     * the file. Contrast lines over the new pictures are added to the summary; they never refuse the import.
+     */
+    private fun importWinamp(source: Path, onClash: ClashChoice?, progress: (Float) -> Unit): ImportResult {
+        Files.createDirectories(dir)
+        val temp = dir.resolve(".import-${UUID.randomUUID()}")
+        try {
+            Files.createDirectory(temp)
+            val files = WinampZip.read(source).getOrElse {
+                return ImportResult.Invalid(SkinError.Parse(it.message ?: "Could not read the skin.", null))
+            }
+            val conversion = WinampConverter.convert(files, source.nameWithoutExtension, fonts, temp, progress).getOrElse {
+                return ImportResult.Invalid(SkinError.Parse(it.message ?: "Could not convert the skin.", null))
+            }
+            val (resolved, _) = draftImages(conversion.file, temp)
+            val contrast = checkParsed(SkinParse.Ok(resolved, emptyList())).problems
+                .map { WinampRow(WinampRow.Kind.Warning, "Contrast", it) }
+            val withRows = conversion.copy(rows = conversion.rows + contrast)
+            val result = installPrepared(temp, conversion.file, emptyList(), onClash) {}
+            progress(1f)
+            return if (result is ImportResult.Imported) result.copy(winamp = withRows) else result
+        } finally {
+            cleanUpQuietly(temp)
+        }
+    }
+
     private fun importLocked(source: Path, onClash: ClashChoice?): ImportResult {
-        if (source.extension.equals(SkinPackage.EXTENSION, ignoreCase = true)) return importPackage(source, onClash)
+        if (source.extension.equals(SkinPackage.EXTENSION, ignoreCase = true) || source.extension.equals("zip", ignoreCase = true)) {
+            return importPackage(source, onClash)
+        }
         val text = try {
             if (Files.size(source) > SkinParser.MAX_BYTES) {
                 return ImportResult.Invalid(SkinError.Parse("The file is larger than 1 MB.", null))
@@ -617,7 +663,19 @@ class SkinRepository(
             Files.createDirectory(temp)
             val read = readPackage(source, temp)
             val file = read.file ?: return ImportResult.Invalid(read.error!!)
-            val notes = read.notes
+            return installPrepared(temp, file, read.notes, onClash, onReplace)
+        } finally {
+            // Best effort: a stuck temp folder must not hide the real result (start() sweeps leftovers).
+            cleanUpQuietly(temp)
+        }
+    }
+
+    /**
+     * The step after a skin is unpacked into [temp]: clash rules, resolve, set the old skin aside, move [temp] to its
+     * folder. [temp] is the caller's to clean up.
+     */
+    private fun installPrepared(temp: Path, file: SkinFile, notes: List<String>, onClash: ClashChoice?, onReplace: () -> Unit): ImportResult {
+        run {
             val skinJson = temp.resolve(SKIN_JSON)
             rescan()
             val current = entries.value
@@ -655,9 +713,6 @@ class SkinRepository(
             aside?.let(::deleteTree)
             rescan()
             return ImportResult.Imported(SkinId(folder.name + "/"), notes)
-        } finally {
-            // Best effort: a stuck temp folder must not hide the real result (start() sweeps leftovers).
-            cleanUpQuietly(temp)
         }
     }
 
