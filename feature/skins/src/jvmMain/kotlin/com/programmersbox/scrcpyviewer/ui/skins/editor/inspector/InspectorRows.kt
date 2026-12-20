@@ -53,7 +53,7 @@ fun InspectorRow(label: String, set: Boolean, onReset: () -> Unit, enabled: Bool
 
 /**
  * A dp slider. A null [value] draws [inherited] dimmed. [onDone] ends a drag (`onValueChangeFinished`), so the
- * editor records one undo step per gesture.
+ * editor records one undo step per gesture. [format] writes the number beside the slider.
  */
 @Composable
 fun DpSlider(
@@ -64,6 +64,7 @@ fun DpSlider(
     enabled: Boolean,
     onChange: (Float) -> Unit,
     onDone: () -> Unit,
+    format: (Float) -> String = { it.roundToInt().toString() },
 ) {
     val shown = value ?: inherited
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -77,7 +78,7 @@ fun DpSlider(
             onValueChangeFinished = onDone,
         )
         Text(
-            "${shown.roundToInt()}",
+            format(shown),
             style = MaterialTheme.typography.labelMedium,
             modifier = Modifier.padding(start = 8.dp),
         )
