@@ -1,6 +1,11 @@
 package com.programmersbox.scrcpyviewer.ui.skins.editor.inspector
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.runtime.LaunchedEffect
+import com.programmersbox.scrcpyviewer.ui.common.collapseSpring
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
@@ -143,11 +148,23 @@ internal fun SlotInspector(
         }
         UnknownEntriesNote(state.notes.size)
 
-        val image = file.imageAt(part.slot, part.state)
-        if (images != null) DrawWithRow(image != null, e.enabled, images)
-        FillOrImage(image, part, file, imageFile, e, images, state.notes)
-        TextRow(e)
-        if (image == null) BorderRows(e)
+        val own = file.imageAt(part.slot, part.state)
+        // A state that sets no fill draws Normal's image: it stays in the image section, dimmed.
+        val inheritsImage = own == null && part.state != null && e.own.fill == null && file.imageAt(part.slot, null) != null
+        val image = own ?: if (inheritsImage) file.imageAt(part.slot, null) else null
+        if (images != null) DrawWithRow(image != null, inheritsImage, e.enabled, images) { e.put(e.own.copy(fill = SkinFill.Solid(SkinColor.Token("surface")))) }
+        FillOrImage(image, inheritsImage, part, file, imageFile, e, images, state.notes)
+        Column {
+            TextRow(e)
+            val reduce = LocalReduceMotion.current
+            AnimatedVisibility(
+                visible = image == null,
+                enter = if (reduce) EnterTransition.None else expandVertically(layoutSpring()) + fadeIn(tween(150)),
+                exit = if (reduce) ExitTransition.None else shrinkVertically(collapseSpring()) + fadeOut(tween(100)),
+            ) {
+                Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) { BorderRows(e) }
+            }
+        }
         CornerRow(e)
         ShadowRows(e)
         NudgeRow(e)
@@ -162,13 +179,18 @@ private val DrawOptions = DrawKind.entries.map { SegmentOption<DrawKind?>(it, it
 
 /** `Draw with`: a recipe or an image. Choosing Image with no image yet asks for a file; cancelling leaves Recipe. */
 @Composable
-private fun DrawWithRow(isImage: Boolean, enabled: Boolean, images: ImageActions) {
+private fun DrawWithRow(isImage: Boolean, inherited: Boolean, enabled: Boolean, images: ImageActions, ownFill: () -> Unit) {
     ChoiceRow(
         "Draw with", DrawOptions, if (isImage) DrawKind.Image else DrawKind.Recipe,
         { kind ->
-            if (kind == DrawKind.Image && !isImage) images.replace() else if (kind == DrawKind.Recipe && isImage) images.recipe()
+            when {
+                kind == DrawKind.Image && !isImage -> images.replace()
+                // A state that inherits Normal's image opts out with its own plain fill.
+                kind == DrawKind.Recipe && inherited -> ownFill()
+                kind == DrawKind.Recipe && isImage -> images.recipe()
+            }
         },
-        enabled,
+        enabled, inherited = inherited,
     )
 }
 
@@ -176,6 +198,7 @@ private fun DrawWithRow(isImage: Boolean, enabled: Boolean, images: ImageActions
 @Composable
 private fun FillOrImage(
     image: SkinFill.Image?,
+    inherited: Boolean,
     part: SkinPart.Slot,
     file: SkinFile,
     imageFile: (String) -> Path?,
@@ -189,8 +212,8 @@ private fun FillOrImage(
     }
     val reduce = LocalReduceMotion.current
     // The section fades out after the part went back to Recipe: it keeps the image it last drew.
-    val held = remember(part) { arrayOfNulls<SkinFill.Image>(1) }
-    if (image != null) held[0] = image
+    var held by remember(part) { mutableStateOf(image) }
+    LaunchedEffect(image) { if (image != null) held = image }
     AnimatedContent(
         targetState = image != null,
         transitionSpec = {
@@ -202,9 +225,9 @@ private fun FillOrImage(
         },
         label = "image or recipe",
     ) { isImage ->
-        val shown = image ?: held[0]
+        val shown = image ?: held
         if (isImage && shown != null) {
-            ImageSection(shown, part.slot, part.state, file, imageFile, e.enabled, images, notes = notes)
+            ImageSection(shown, part.slot, part.state, file, imageFile, e.enabled, images, notes = notes, inherited = inherited)
         } else {
             FillRows(e)
         }

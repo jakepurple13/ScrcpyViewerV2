@@ -27,6 +27,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.draw.alpha
+import com.programmersbox.scrcpyviewer.ui.theme.skin.SkinBitmap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import com.programmersbox.scrcpyviewer.skins.editor.recipeAt
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -109,17 +115,36 @@ private val StateNames = mapOf(
     SkinState.Disabled to "Disabled",
 )
 
+/** How faint an inherited image or file row draws. */
+private const val DimAlpha = 0.4f
+
 private val SliceLabels = listOf("Top", "Right", "Bottom", "Left")
 
-/** Keeps the last non-null value, so an exit animation still draws what was there. */
-private class Held<T : Any> {
-    var value: T? = null
+/** The last non-null [value] seen, so an exit animation still draws what was there. */
+@Composable
+private fun <T : Any> rememberLastNonNull(value: T?): T? {
+    var last by remember { mutableStateOf(value) }
+    LaunchedEffect(value) { if (value != null) last = value }
+    return value ?: last
 }
+
+/** What a draft image path points at on disk: read off the main thread. */
+private class FileInfo(val file: Path?, val size: Pair<Long, Long>?, val hiDpi: Boolean)
+
+@Composable
+private fun rememberFileInfo(path: String, imageFile: (String) -> Path?): FileInfo? =
+    produceState<FileInfo?>(null, path) {
+        value = withContext(Dispatchers.IO) {
+            val file = imageFile(path)
+            FileInfo(file, file?.let(SkinImageFiles::size), file != null && Files.isRegularFile(SkinImageFiles.hiDpi(file)))
+        }
+    }.value
 
 /**
  * The inspector's rows for a part drawn with an image: which state's image, the file (name, size, `@2x`), the
  * stretch edges, how the middle and edges fill, pixelated, and the dark-mode image. [image] is the picked state's
- * fill. [notes] (the editor's) explain an image that is missing or unusable; [imageFile] maps a draft path to its
+ * fill, or Normal's when [inherited] (the picked state has none of its own: only the file row shows, dimmed, with
+ * `Replace…` giving the state its own). [notes] (the editor's) explain an image that is missing or unusable; [imageFile] maps a draft path to its
  * file.
  */
 @Composable
@@ -133,11 +158,16 @@ internal fun ImageSection(
     actions: ImageActions,
     modifier: Modifier = Modifier,
     notes: List<String> = emptyList(),
+    inherited: Boolean = false,
 ) {
     val reduce = LocalReduceMotion.current
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (slot.states.isNotEmpty()) StateThumbnails(slot, state, file, imageFile, actions.pickState)
-        ImageFileRow(image.path, imageFile, notes, enabled, actions.replace)
+        ImageFileRow(image.path, imageFile, notes, enabled, actions.replace, inherited = inherited)
+        if (inherited) {
+            SectionNote()
+            return@Column
+        }
 
         Text("Stretch edges", style = MaterialTheme.typography.titleSmall)
         SliceFields(image.slice, "${slot.json}/${state?.json ?: "normal"}/slice", enabled, actions)
@@ -147,8 +177,7 @@ internal fun ImageSection(
         )
         PixelatedRow(image.pixelated, enabled, actions.pixelated)
 
-        val held = remember { Held<String>() }
-        if (image.dark != null) held.value = image.dark
+        val darkPath = rememberLastNonNull(image.dark)
         Column {
             ChoiceRow(
                 "Dark mode", DarkOptions, if (image.dark != null) DarkKind.Own else DarkKind.Same,
@@ -168,19 +197,22 @@ internal fun ImageSection(
             ) {
                 Box(Modifier.padding(top = 8.dp)) {
                     ImageFileRow(
-                        image.dark ?: held.value.orEmpty(), imageFile, notes, enabled, actions.replaceDark,
+                        darkPath.orEmpty(), imageFile, notes, enabled, actions.replaceDark,
                         caption = "Uses the same stretch edges",
                     )
                 }
             }
         }
-        Text(
-            "Text and its colors come from the skin's colors.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        SectionNote()
     }
 }
+
+@Composable
+private fun SectionNote() = Text(
+    "Text and its colors come from the skin's colors.",
+    style = MaterialTheme.typography.bodySmall,
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
+)
 
 /** One thumbnail for Normal and one per state of [slot]; a state without its own image says so. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -198,6 +230,9 @@ private fun StateThumbnails(
             val all = listOf<SkinState?>(null) + slot.states.sortedBy { it.ordinal }
             for (st in all) {
                 val own = file.imageAt(slot, st)
+                // A state that sets no fill of its own draws Normal's image, so its thumbnail shows that, dimmed.
+                val sameAsNormal = st != null && file.recipeAt(slot, st).fill == null && file.imageAt(slot, null) != null
+                val drawn = own ?: if (sameAsNormal) file.imageAt(slot, null) else null
                 val selected = st == picked
                 Column(
                     Modifier.width(76.dp)
@@ -214,13 +249,17 @@ private fun StateThumbnails(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    ImageThumb(own?.let { imageFile(it.path) }, 48.dp, 32.dp)
+                    val thumbFile = drawn?.let { rememberFileInfo(it.path, imageFile)?.file }
+                    ImageThumb(
+                        thumbFile, 48.dp, 32.dp, alpha = if (own == null) DimAlpha else 1f,
+                        modifier = Modifier.testTag("thumb-${st?.json ?: "normal"}"),
+                    )
                     Text(
                         st?.let(StateNames::getValue) ?: "Normal",
                         style = MaterialTheme.typography.labelSmall,
                         color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    if (own == null && st != null) {
+                    if (sameAsNormal && own == null) {
                         Text(
                             "Same as normal",
                             style = MaterialTheme.typography.labelSmall,
@@ -246,10 +285,12 @@ private fun ImageFileRow(
     enabled: Boolean,
     onReplace: () -> Unit,
     caption: String? = null,
+    inherited: Boolean = false,
 ) {
-    val file = imageFile(path)
+    val info = rememberFileInfo(path, imageFile)
+    val file = info?.file
     Row(
-        Modifier.clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+        Modifier.alpha(if (inherited) DimAlpha else 1f).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .padding(start = 10.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -259,17 +300,18 @@ private fun ImageFileRow(
             Text(path.substringAfterLast('/'), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val small = MaterialTheme.typography.labelSmall
             val muted = MaterialTheme.colorScheme.onSurfaceVariant
-            if (file != null) {
-                val size = remember(file) { SkinImageFiles.size(file) }
-                val hiDpi = remember(file) { Files.isRegularFile(SkinImageFiles.hiDpi(file)) }
+            if (info == null) {
+                // Still reading the file.
+            } else if (file != null) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    size?.let { (w, h) -> Text("$w × $h px", style = small, color = muted) }
-                    if (hiDpi) Text("@2x", style = small, color = muted)
+                    info.size?.let { (w, h) -> Text("$w × $h px", style = small, color = muted) }
+                    if (info.hiDpi) Text("@2x", style = small, color = muted)
                 }
             } else {
                 val reason = notes.firstOrNull { it.startsWith("Image $path: ") }?.removePrefix("Image $path: ") ?: "File is missing"
                 Text(reason, style = small, color = MaterialTheme.colorScheme.error)
             }
+            if (inherited) Text("Same as normal", style = small, color = muted)
             if (caption != null) Text(caption, style = small, color = muted)
         }
         TextButton(onClick = onReplace, enabled = enabled) { Text("Replace…") }
@@ -278,15 +320,25 @@ private fun ImageFileRow(
 
 /** [file] fitted into a [width] × [height] box on a checkerboard, decoded off the main thread; empty for null. */
 @Composable
-private fun ImageThumb(file: Path?, width: androidx.compose.ui.unit.Dp, height: androidx.compose.ui.unit.Dp) {
-    val stamp = remember(file) { file?.let { SkinImageFiles.stamp(listOf(it)) } ?: 0L }
-    val bitmap by produceState(file?.let { SkinImageCache.peek(it, stamp, hiDpi = false) }, file, stamp) {
-        value = if (file == null) null else SkinImageCache.peek(file, stamp, hiDpi = false) ?: SkinImageCache.load(file, stamp, hiDpi = false)
+private fun ImageThumb(
+    file: Path?,
+    width: androidx.compose.ui.unit.Dp,
+    height: androidx.compose.ui.unit.Dp,
+    modifier: Modifier = Modifier,
+    alpha: Float = 1f,
+) {
+    val bitmap by produceState<SkinBitmap?>(null, file) {
+        value = if (file == null) {
+            null
+        } else withContext(Dispatchers.IO) {
+            val stamp = SkinImageFiles.stamp(listOf(file))
+            SkinImageCache.peek(file, stamp, hiDpi = false) ?: SkinImageCache.load(file, stamp, hiDpi = false)
+        }
     }
     val light = MaterialTheme.colorScheme.surfaceVariant
     val dark = MaterialTheme.colorScheme.surfaceContainerHighest
     Box(
-        Modifier.size(width, height).clip(RoundedCornerShape(4.dp)).drawBehind { checkerboard(light, dark, 6.dp.toPx()) },
+        modifier.size(width, height).clip(RoundedCornerShape(4.dp)).drawBehind { checkerboard(light, dark, 6.dp.toPx()) },
     ) {
         val image = bitmap?.image
         if (image != null) {
@@ -299,6 +351,7 @@ private fun ImageThumb(file: Path?, width: androidx.compose.ui.unit.Dp, height: 
                     srcSize = IntSize(image.width, image.height),
                     dstOffset = IntOffset(((size.width - w) / 2).roundToInt(), ((size.height - h) / 2).roundToInt()),
                     dstSize = IntSize(w, h),
+                    alpha = alpha,
                     filterQuality = FilterQuality.Medium,
                 )
             }
@@ -371,8 +424,8 @@ private fun PixelatedRow(pixelated: Boolean, enabled: Boolean, onChange: (Boolea
 }
 
 /**
- * The actions for [slot]'s [state] on [vm]. [pick] asks for a file on the picker thread (null when cancelled); it runs
- * in [vm]'s own scope, so a pick that finishes after the editor closed does nothing.
+ * The actions for [slot]'s [state] on [vm]. [pick] asks for a file on the picker thread (null when cancelled); it
+ * runs in [scope], and a chosen file goes to the view model, which does the copying and checking.
  */
 internal fun imageActions(
     vm: com.programmersbox.scrcpyviewer.skins.editor.SkinEditorViewModel,

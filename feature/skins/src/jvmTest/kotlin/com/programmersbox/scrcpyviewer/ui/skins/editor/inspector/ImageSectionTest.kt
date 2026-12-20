@@ -47,7 +47,15 @@ import kotlin.test.assertTrue
 class ImageSectionTest {
     private fun png(file: Path, w: Int, h: Int) {
         file.parent.createDirectories()
-        ImageIO.write(BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB), "png", file.toFile())
+        val image = BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB)
+        for (x in 0 until w) for (y in 0 until h) image.setRGB(x, y, 0xFFE08A30.toInt())
+        ImageIO.write(image, "png", file.toFile())
+    }
+
+    /** Frames with pauses, so the off-thread file reads and decodes land. */
+    private fun SceneDriver.settle() = repeat(30) {
+        frame()
+        Thread.sleep(15)
     }
 
     private fun parse(json: String) = (SkinParser.parse(json) as SkinParse.Ok).file
@@ -147,7 +155,7 @@ class ImageSectionTest {
             }
         })
         try {
-            d.frames(20)
+            d.settle()
             Ctx(d).block()
         } finally {
             d.scene.close()
@@ -173,7 +181,7 @@ class ImageSectionTest {
                     }
                 })
                 try {
-                    d.frames(20)
+                    d.settle()
                     with(Ctx(d)) {
                         assertNotNull(radio("Recipe"), "Recipe segment")
                         assertNotNull(radio("Image"), "Image segment")
@@ -295,7 +303,7 @@ class ImageSectionTest {
                     }
                 })
                 try {
-                    d.frames(20)
+                    d.settle()
                     with(Ctx(d)) {
                         assertEquals(1, nodes().count { n -> n.texts().any { it.endsWith(".png") } && "wood.png" in n.texts() }, "one file row")
                         assertTrue(!has("wood-dark.png"))
@@ -313,7 +321,8 @@ class ImageSectionTest {
                         assertTrue(full > 0, "settled height")
                         assertTrue(has("wood-dark.png"), "second file row")
                         if (reduce) {
-                            assertEquals(full, heights.first(), "snapped on the first frame")
+                            // The file facts load off-thread, so the row may grow a line once they land; it must not glide.
+                            assertTrue(heights.first() >= full * 9 / 10, "snapped on the first frame: $heights of $full")
                         } else {
                             assertTrue(heights.any { it in 1 until full }, "strictly between 0 and $full in $heights")
                         }
@@ -362,6 +371,69 @@ class ImageSectionTest {
                 assertNotNull(button("Replace…"), "Replace… at $w")
                 assertTrue(squeezed().isEmpty(), "squeezed texts at $w: ${squeezed().map { it.texts() to it.size.width }}")
             }
+        }
+    }
+
+    private val buttonJson = """{"format":2,"name":"S","components":{"button":{"fill":$woodFill,"states":{"hover":{"fill":{"image":"images/hover.png"}}}}}}"""
+
+    /** [SlotInspector] on the button with [skinState] picked, in a fresh scene. */
+    private fun inspector(fx: Fixture, skinState: SkinState, calls: Calls, edits: MutableList<SkinFile>, block: Ctx.() -> Unit) = onEdt {
+        val st = SkinEditorState(file = parse(buttonJson), picked = SkinPart.Slot(SkinSlot.Button, skinState))
+        val d = SceneDriver(ImageComposeScene(600, 3000, Density(1f)) {
+            ScrcpyViewerTheme(AppTheme(mode = ThemeMode.Light)) {
+                CompositionLocalProvider(LocalReduceMotion provides true) {
+                    SlotInspector(
+                        st, { null }, emptySet(), onEdit = { f, _ -> edits += f }, onDone = {}, onPickState = {}, onToggleForce = {},
+                        images = calls.actions, imageFile = { p -> fx.imageFile(p) },
+                    )
+                }
+            }
+        })
+        try {
+            d.settle()
+            Ctx(d).block()
+        } finally {
+            d.scene.close()
+        }
+    }
+
+    @Test
+    fun stateWithoutImageStaysInTheImageSection() = fixture {
+        val calls = Calls()
+        val edits = mutableListOf<SkinFile>()
+        inspector(this, SkinState.Pressed, calls, edits) {
+            assertTrue(has("Image for"), "strip stays")
+            assertTrue(has("Same as normal"))
+            assertTrue(has("wood.png"), "Normal's file")
+            assertTrue(!has("Stretch edges"))
+            assertTrue(!has("Fill") && !has("Border"))
+            click(button("Replace…")!!)
+            assertEquals(listOf("replace"), calls.log)
+            click(radio("Recipe")!!)
+            val written = edits.last().components.getValue(SkinSlot.Button)
+            assertEquals(SkinFill.Solid(com.programmersbox.scrcpyviewer.skins.SkinColor.Token("surface")), written.states[SkinState.Pressed]?.fill)
+            assertEquals(1, written.states.size + 0 - (if (written.states.containsKey(SkinState.Hover)) 1 else 0), "only Pressed was added")
+            assertTrue(written.fill is SkinFill.Image, "Normal keeps its image")
+        }
+    }
+
+    @Test
+    fun sameAsNormalThumbnailShowsNormalsImageDimmed() = fixture {
+        section(this, buttonJson, SkinSlot.Button, null, Calls(), width = 600) {
+            fun center(tag: String): androidx.compose.ui.graphics.Color {
+                val b = tagged(tag)!!.boundsInRoot
+                return driver.pixel(b.center.x.toInt(), b.center.y.toInt())
+            }
+            var pressed = center("thumb-pressed")
+            repeat(100) {
+                if (pressed.red - pressed.blue > 0.05f) return@repeat
+                driver.frame()
+                Thread.sleep(15)
+                pressed = center("thumb-pressed")
+            }
+            val normal = center("thumb-normal")
+            assertTrue(pressed.red - pressed.blue > 0.05f, "orange tint over the checkerboard: $pressed")
+            assertTrue(pressed.red < normal.red || pressed.blue > normal.blue, "dimmer than Normal's: $pressed vs $normal")
         }
     }
 }
