@@ -10,6 +10,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import com.programmersbox.scrcpyviewer.skins.SkinLooks
 import com.programmersbox.scrcpyviewer.ui.theme.AppTheme
@@ -19,8 +20,8 @@ import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
 import com.programmersbox.scrcpyviewer.ui.theme.styleBackdrop
 
 /**
- * The draft skin drawn on [AllPartsSheet], in light or [dark]. [looks] null draws Material. A transparent layer over
- * the sheet eats every pointer event, so nothing in the preview acts on a click. Its open menu is drawn inside the
+ * The draft skin drawn on [AllPartsSheet], in light or [dark]. [looks] null draws Material. The sheet's wrapper
+ * consumes every pointer event but the wheel, so nothing in the preview acts on a click and the sheet still scrolls. Its open menu is drawn inside the
  * preview's own box, not in a popup, so it stays clear of the editor around it.
  */
 @Composable
@@ -55,16 +56,22 @@ internal fun SkinPreview(
                     }
                 },
         ) {
-            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-                AllPartsSheet(SampleSnackbarData, popups = false)
-            }
+            // The sheet's ancestor eats presses, releases and hover moves before the sheet sees them (it sees them
+            // consumed, so nothing acts); wheel scrolling is left alone and still moves the sheet.
             Box(
                 Modifier.fillMaxSize().pointerInput(Unit) {
                     awaitPointerEventScope {
-                        while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            if (event.type != PointerEventType.Scroll) event.changes.forEach { it.consume() }
+                        }
                     }
                 },
-            )
+            ) {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+                    AllPartsSheet(SampleSnackbarData, popups = false)
+                }
+            }
         }
     }
 }

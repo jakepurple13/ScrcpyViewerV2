@@ -8,6 +8,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -115,5 +116,27 @@ class SkinPreviewTest {
             d.frames(2)
         }
         assertEquals(0, unconsumed)
+    }
+
+    @Test
+    fun wheelScrollOverPreviewMovesSheet() {
+        preview(looks(loudButton)) { d ->
+            fun walk(n: SemanticsNode, out: MutableList<SemanticsNode>) {
+                out += n
+                n.children.forEach { walk(it, out) }
+            }
+            fun offset(): Float {
+                val nodes = mutableListOf<SemanticsNode>()
+                d.scene.semanticsOwners.forEach { walk(it.unmergedRootSemanticsNode, nodes) }
+                val scrollable = assertNotNull(nodes.firstOrNull { SemanticsProperties.VerticalScrollAxisRange in it.config }, "no scrollable sheet")
+                return scrollable.config[SemanticsProperties.VerticalScrollAxisRange].value()
+            }
+            assertEquals(0f, offset())
+            val at = Offset(width / 2f, height / 2f)
+            d.scene.sendPointerEvent(PointerEventType.Move, at, type = PointerType.Mouse)
+            d.scene.sendPointerEvent(PointerEventType.Scroll, at, scrollDelta = Offset(0f, 3f), type = PointerType.Mouse)
+            d.frames(5)
+            assertTrue(offset() > 0f, "the wheel did not scroll the sheet")
+        }
     }
 }

@@ -1,5 +1,16 @@
 package com.programmersbox.scrcpyviewer.ui.skins.editor
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,10 +49,14 @@ import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.Os
 import com.programmersbox.scrcpyviewer.skins.SkinEntry
 import com.programmersbox.scrcpyviewer.skins.SkinId
+import com.programmersbox.scrcpyviewer.skins.editor.DiskNotice
 import com.programmersbox.scrcpyviewer.skins.editor.DraftError
 import com.programmersbox.scrcpyviewer.skins.editor.SkinEditorViewModel
 import com.programmersbox.scrcpyviewer.skins.skinSlug
+import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.common.NativeFileDialogs
+import com.programmersbox.scrcpyviewer.ui.common.collapseSpring
+import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import com.programmersbox.scrcpyviewer.ui.common.nativeFileDialogs
 import com.programmersbox.scrcpyviewer.ui.common.onPickerThread
 import com.programmersbox.scrcpyviewer.ui.common.revealInFolder
@@ -61,6 +76,42 @@ fun skinEditorTitle(name: String, dirty: Boolean): String = "Skin editor · $nam
 
 /** "Line <n>: <message>", or just the message when the error isn't in one place. */
 fun draftErrorText(error: DraftError): String = error.line?.let { "Line $it: ${error.message}" } ?: error.message
+
+/** The banner above the layout: the file changed under unsaved edits, or was deleted. Slides open and shut. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DiskBanner(notice: DiskNotice?, file: String, onReload: () -> Unit, onKeep: () -> Unit) {
+    val reduce = LocalReduceMotion.current
+    // Kept through the exit, when the notice itself is already gone.
+    var shown by remember { mutableStateOf(notice) }
+    if (notice != null) shown = notice
+    AnimatedVisibility(
+        visible = notice != null,
+        enter = fadeIn(tween(150)) + if (reduce) EnterTransition.None else expandVertically(layoutSpring()),
+        exit = fadeOut(tween(150)) + if (reduce) ExitTransition.None else shrinkVertically(collapseSpring()),
+    ) {
+        val deleted = shown == DiskNotice.Deleted
+        Surface(
+            Modifier.fillMaxWidth(),
+            color = if (deleted) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
+        ) {
+            FlowRow(
+                Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.Center,
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (deleted) {
+                    Text("$file was deleted. Save writes it again.")
+                } else {
+                    Text("$file changed on disk.")
+                    TextButton(onClick = onReload) { Text("Reload from disk") }
+                    TextButton(onClick = onKeep) { Text("Keep my edits") }
+                }
+            }
+        }
+    }
+}
 
 /**
  * Asks the editor to close: the window's close button calls [request]. The content decides whether that closes at
@@ -92,10 +143,11 @@ fun SkinEditorContent(
     onDuplicated: (old: SkinId, new: SkinId) -> Unit = { _, _ -> },
     dialogs: () -> NativeFileDialogs = { nativeFileDialogs() },
 ) {
-    val chrome = (LocalAppTheme.current ?: AppTheme()).copy(style = ThemeStyle.Material, skin = null)
+    val user = LocalAppTheme.current ?: AppTheme()
+    val chrome = user.copy(style = ThemeStyle.Material, skin = null)
     ScrcpyViewerTheme(chrome) {
         Surface(modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-            EditorBody(vm, onCloseConfirmed, closeRequest, skins, skinsDir, onOpenSkin, onDuplicated, dialogs)
+            EditorBody(vm, user, onCloseConfirmed, closeRequest, skins, skinsDir, onOpenSkin, onDuplicated, dialogs)
         }
     }
 }
@@ -103,6 +155,7 @@ fun SkinEditorContent(
 @Composable
 private fun EditorBody(
     vm: SkinEditorViewModel,
+    user: AppTheme,
     onCloseConfirmed: () -> Unit,
     closeRequest: SkinEditorCloseRequest,
     skins: List<SkinEntry>,
@@ -190,8 +243,27 @@ private fun EditorBody(
     Box(Modifier.fillMaxSize().then(shortcuts).focusRequester(focus).focusable()) {
         Column(Modifier.fillMaxSize()) {
             EditorToolbar(state, skins, actions)
-            // Task 6's layout (parts list, preview, code) goes here.
-            Box(Modifier.fillMaxWidth().weight(1f))
+            DiskBanner(state.disk, state.fileName ?: state.id?.value.orEmpty(), vm::reloadFromDisk, vm::keepMine)
+            BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
+                val swatches = remember(state.looks, state.previewDark) {
+                    state.looks?.let { slotSwatches(if (state.previewDark) it.dark else it.light) }.orEmpty()
+                }
+                // The code view scrolls to the picked part when the pick changes, not as the text under it is edited.
+                val highlight = remember(state.text, state.picked) { partRange(state.text, state.picked) }
+                EditorLayout(
+                    width = maxWidth,
+                    showCode = state.showCode,
+                    partsList = { PartsList(state.picked, swatches, vm::pick, Modifier.fillMaxSize()) },
+                    partPicker = { PartDropdown(state.picked, swatches, vm::pick) },
+                    preview = { SkinPreview(state.looks, state.previewDark, user, Modifier.fillMaxSize()) },
+                    code = {
+                        SkinCodeView(
+                            text = state.text, readOnly = state.readOnly, error = state.error, highlight = highlight,
+                            onEdit = vm::edit, modifier = Modifier.fillMaxSize(), revealKey = state.picked,
+                        )
+                    },
+                )
+            }
         }
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp))
     }

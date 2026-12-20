@@ -730,6 +730,45 @@ class NarrowWidthsTest {
         }
     }
 
+    @Test
+    fun `Skin editor - Save at every window width`() {
+        val dir = java.nio.file.Files.createTempDirectory("narrow-skin-editor")
+        java.nio.file.Files.writeString(dir.resolve("mine.json"), """{"format":1,"name":"Mine"}""")
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Unconfined)
+        try {
+            val skins = com.programmersbox.scrcpyviewer.skins.SkinRepository(dir, scope, installedFonts = { emptySet() })
+            skins.rescan()
+            for (window in windows) {
+                val vm = com.programmersbox.scrcpyviewer.skins.editor.SkinEditorViewModel(skins, scope)
+                    .also { it.open(com.programmersbox.scrcpyviewer.skins.SkinId("mine.json")) }
+                // An unsaved edit, so Save is enabled and the code view is open.
+                vm.edit("""{"format":1,"name":"Mine","corner":4}""")
+                vm.toggleCode()
+                onEdt {
+                    val info = object : WindowInfo {
+                        override val isWindowFocused = true
+                        override val containerSize get() = IntSize(window, 700)
+                    }
+                    val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                        ScrcpyViewerTheme(ThemeMode.Light) {
+                            CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                                com.programmersbox.scrcpyviewer.ui.skins.editor.SkinEditorContent(vm, onCloseConfirmed = {})
+                            }
+                        }
+                    })
+                    try {
+                        d.frames(150)
+                        check(d, "Save", window, "Skin editor at $window")
+                    } finally {
+                        d.scene.close()
+                    }
+                }
+            }
+        } finally {
+            scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+        }
+    }
+
     // Reports: a single list screen beside the rail; Open file… at every width, with a running job, open and recent rows.
 
     @Test

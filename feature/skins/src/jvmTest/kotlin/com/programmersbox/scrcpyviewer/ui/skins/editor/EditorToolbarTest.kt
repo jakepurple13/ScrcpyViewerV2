@@ -83,6 +83,10 @@ class EditorToolbarTest {
         fun button(label: String): SemanticsNode? =
             nodes().lastOrNull { SemanticsActions.OnClick in it.config && it.holds(label) }
 
+        /** The first match: the toolbar comes before the preview's sample sheet, which has its own Light and Dark. */
+        fun toolbarButton(label: String): SemanticsNode? =
+            nodes().firstOrNull { SemanticsActions.OnClick in it.config && it.holds(label) }
+
         fun describedButton(description: String): SemanticsNode? =
             nodes().lastOrNull { n -> SemanticsActions.OnClick in n.config && n.describes(description) }
 
@@ -281,7 +285,7 @@ class EditorToolbarTest {
             assertEquals(saved, r.vm.state.value.text)
             click("Redo")
             assertEquals(edited, r.vm.state.value.text)
-            click("Light")
+            click(assertNotNull(toolbarButton("Light")))
             assertTrue(r.vm.state.value.previewDark)
             click("Code")
             assertTrue(r.vm.state.value.showCode)
