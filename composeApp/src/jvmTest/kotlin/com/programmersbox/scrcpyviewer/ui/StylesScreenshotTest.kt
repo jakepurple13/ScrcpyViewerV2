@@ -72,7 +72,7 @@ import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenuItem
 import com.programmersbox.scrcpyviewer.ui.theme.IconButton
 import com.programmersbox.scrcpyviewer.ui.theme.LinearProgressIndicator
 import com.programmersbox.scrcpyviewer.ui.theme.OutlinedButton
-import com.programmersbox.scrcpyviewer.ui.theme.PrimaryTabRow
+import com.programmersbox.scrcpyviewer.ui.theme.PrimaryScrollableTabRow
 import com.programmersbox.scrcpyviewer.ui.theme.RadioButton
 import com.programmersbox.scrcpyviewer.ui.theme.SegmentedButton
 import com.programmersbox.scrcpyviewer.ui.theme.SingleChoiceSegmentedButtonRow
@@ -277,7 +277,7 @@ class StylesScreenshotTest {
                 RadioButton(false, {}); RadioButton(true, {}); RadioButton(true, {}, enabled = false)
             }
             Label("Tabs (second selected)")
-            PrimaryTabRow(selectedTabIndex = 1) {
+            PrimaryScrollableTabRow(selectedTabIndex = 1, edgePadding = 0.dp) {
                 Tab(false, {}, text = { Text("Logcat") })
                 Tab(true, {}, text = { Text("Files") })
                 Tab(false, {}, text = { Text("Network") })
