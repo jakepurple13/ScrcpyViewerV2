@@ -51,13 +51,15 @@ object SkinPackage {
         var images = 0
         var entries = 0
         var total = 0L
+        val wrapper = topFolder(zip)
         ZipInputStream(Files.newInputStream(zip)).use { stream ->
             while (true) {
                 val entry = stream.nextEntry ?: break
                 if (++entries > MAX_ENTRIES) throw PackageError("The package has more than $MAX_ENTRIES files.")
-                val name = entry.name.replace('\\', '/')
-                if (isOutside(name, root)) throw PackageError("The package has a file outside the skin: ${entry.name}")
-                if (entry.isDirectory || name.endsWith("/")) continue
+                val original = entry.name.replace('\\', '/')
+                if (isOutside(original, root)) throw PackageError("The package has a file outside the skin: ${entry.name}")
+                if (entry.isDirectory || original.endsWith("/")) continue
+                val name = if (wrapper != null && original.startsWith(wrapper)) original.removePrefix(wrapper) else original
                 val limit = when {
                     name == SKIN_JSON -> SkinParser.MAX_BYTES.toLong() to "1 MB"
                     isImage(name) -> {
@@ -80,6 +82,32 @@ object SkinPackage {
             }
         }
         return notes
+    }
+
+    /**
+     * The `top/` prefix to strip when the package has no `skin.json` at its root and every file sits under that one
+     * folder (what Finder's Compress makes). `__MACOSX/` and `.DS_Store` don't count. Reads names only.
+     */
+    private fun topFolder(zip: Path): String? {
+        var folder: String? = null
+        var count = 0
+        ZipInputStream(Files.newInputStream(zip)).use { stream ->
+            while (true) {
+                val entry = stream.nextEntry ?: break
+                // The real pass reports the limit; stop counting here.
+                if (++count > MAX_ENTRIES) return null
+                val name = entry.name.replace('\\', '/')
+                if (entry.isDirectory || name.endsWith("/")) continue
+                if (name == SKIN_JSON) return null
+                if (name.startsWith("__MACOSX/") || name.substringAfterLast('/') == ".DS_Store") continue
+                val first = name.substringBefore('/', "")
+                if (first.isEmpty()) return null
+                if (folder != null && folder != first) return null
+                folder = first
+            }
+        }
+        // A lone `images/` is a package missing its skin.json, not a wrapper.
+        return folder?.takeIf { it != "images" }?.let { "$it/" }
     }
 
     /** Copies at most [max] bytes (and [totalLeft] of the package's budget); more is a failure, however big the header said the entry was. */
