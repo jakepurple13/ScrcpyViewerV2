@@ -82,7 +82,9 @@ private fun NucleusWindow.nsPointer(): Pointer? =
  * smaller as it fades in and shrinks as it fades out; under reduce motion it appears and goes at once. A second
  * open of the same skin ([SkinEditorWindows.focusRequests]) brings it forward and flashes its outline. Its title is
  * [skinEditorTitle]. The close button asks first while there are unsaved changes. The chrome is always Material
- * with no skin, whatever [theme] is. Its view model lives exactly as long as this is composed.
+ * with no skin, whatever [theme] is. Its view model lives exactly as long as this is composed. It tells [windows]
+ * whether it has unsaved edits; when a quit asks it ([SkinEditorWindows.quitAsk]) it comes forward and shows its
+ * close prompt, and the prompt's answer goes back to the quit.
  */
 @Composable
 fun SkinEditorWindow(
@@ -105,6 +107,10 @@ fun SkinEditorWindow(
     val title = skinEditorTitle(state.name, state.dirty)
     val chrome = remember(theme) { theme.copy(style = ThemeStyle.Material, skin = null) }
     val closeRequest = remember { SkinEditorCloseRequest() }
+    // A save still running counts as unsaved: its write may fail.
+    val unsaved = state.dirty || state.saving
+    LaunchedEffect(windows, open.cascade, unsaved) { windows.setUnsaved(open.cascade, unsaved) }
+    val quitAsk by windows.quitAsk.collectAsState()
 
     // Fresh each time it opens: nothing about size or position is saved. On the opener's screen, not the main one's.
     val target = remember {
@@ -191,10 +197,21 @@ fun SkinEditorWindow(
                 }
             }
         }
+        // A quit asks this editor: forward, then its close prompt (straight through when nothing is unsaved by now).
+        val asked = quitAsk == open.cascade
+        LaunchedEffect(window, asked) {
+            if (!asked) return@LaunchedEffect
+            bringToFront(window)
+            closeRequest.request()
+        }
         Box(Modifier.fillMaxSize()) {
             SkinEditorContent(
                 vm,
-                onCloseConfirmed = startClosing,
+                onCloseConfirmed = {
+                    startClosing()
+                    windows.quitAnswered(open.cascade, keepGoing = true)
+                },
+                onCloseCancelled = { windows.quitAnswered(open.cascade, keepGoing = false) },
                 closeRequest = closeRequest,
                 skins = skinEntries,
                 skinsDir = repository.skinsDir,

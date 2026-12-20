@@ -64,4 +64,78 @@ class SkinEditorWindowsTest {
         w.retarget(a, b)
         assertEquals(listOf(OpenEditor(b, cascade)), w.open.value)
     }
+    @Test
+    fun unsavedFollowsReportsAndClose() {
+        val w = SkinEditorWindows()
+        w.open(a)
+        val e = w.open.value.single()
+        w.setUnsaved(e.cascade, true)
+        assertEquals(setOf(e.cascade), w.unsaved.value)
+        w.setUnsaved(e.cascade, false)
+        assertEquals(emptySet(), w.unsaved.value)
+        w.setUnsaved(e.cascade, true)
+        w.closed(e)
+        assertEquals(emptySet(), w.unsaved.value)
+    }
+
+    @Test
+    fun firstUnsavedEditorPicksInWindowOrder() {
+        val open = listOf(OpenEditor(a, 0), OpenEditor(b, 1))
+        assertEquals(null, firstUnsavedEditor(open, emptySet()))
+        assertEquals(open[1], firstUnsavedEditor(open, setOf(1)))
+        assertEquals(open[0], firstUnsavedEditor(open, setOf(1, 0)))
+        // A cascade no open window has doesn't count.
+        assertEquals(null, firstUnsavedEditor(open, setOf(7)))
+    }
+
+    @Test
+    fun quitWithNothingUnsavedProceedsAtOnce() {
+        val w = SkinEditorWindows()
+        w.open(a)
+        var quits = 0
+        w.requestQuit { quits++ }
+        assertEquals(1, quits)
+        assertEquals(null, w.quitAsk.value)
+    }
+
+    @Test
+    fun quitAsksEachUnsavedEditorThenProceeds() {
+        val w = SkinEditorWindows()
+        w.open(a)
+        w.open(b)
+        val (ea, eb) = w.open.value
+        w.setUnsaved(ea.cascade, true)
+        w.setUnsaved(eb.cascade, true)
+        var quits = 0
+        w.requestQuit { quits++ }
+        assertEquals(ea.cascade, w.quitAsk.value)
+        assertEquals(0, quits)
+        // Another quit while asking is ignored; an answer from an editor not asked too.
+        w.requestQuit { quits += 10 }
+        w.quitAnswered(eb.cascade, keepGoing = true)
+        assertEquals(ea.cascade, w.quitAsk.value)
+        w.quitAnswered(ea.cascade, keepGoing = true)
+        assertEquals(eb.cascade, w.quitAsk.value)
+        assertEquals(0, quits)
+        w.quitAnswered(eb.cascade, keepGoing = true)
+        assertEquals(null, w.quitAsk.value)
+        assertEquals(1, quits)
+    }
+
+    @Test
+    fun cancelStopsTheQuit() {
+        val w = SkinEditorWindows()
+        w.open(a)
+        val e = w.open.value.single()
+        w.setUnsaved(e.cascade, true)
+        var quits = 0
+        w.requestQuit { quits++ }
+        w.quitAnswered(e.cascade, keepGoing = false)
+        assertEquals(null, w.quitAsk.value)
+        assertEquals(0, quits)
+        assertEquals(setOf(e.cascade), w.unsaved.value)
+        // A later quit asks again.
+        w.requestQuit { quits++ }
+        assertEquals(e.cascade, w.quitAsk.value)
+    }
 }

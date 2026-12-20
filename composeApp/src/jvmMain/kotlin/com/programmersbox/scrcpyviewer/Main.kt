@@ -228,6 +228,8 @@ fun main() {
             )
         }
         val shutdownState by shutdown.state.collectAsState()
+        // A quit the user asks for: skin editors with unsaved edits ask first, and a Cancel there stops it.
+        val requestQuit = remember { { skinEditorWindows.requestQuit(shutdown::request) } }
         // The tray icon, its menu and popup: in the application scope, so they live as long as the app (closing the main
         // window still quits).
         // It goes once quitting starts, so nothing opens a mirror while the sessions close.
@@ -241,7 +243,7 @@ fun main() {
                     },
                     focus = mirrorController::focus,
                     select = deviceSelection::select,
-                    quit = shutdown::request,
+                    quit = requestQuit,
                     // Focus from the menu bar arranges around the mirror window focused last.
                     arrange = { layout -> arranger.apply(layout, focus = mirrorWindows.lastFocused.value) },
                     keepTiled = arranger::setKeepTiled,
@@ -262,7 +264,7 @@ fun main() {
         }
         // Cmd+Q, the app menu's Quit and the Dock's go through the shutdown too (MacQuitHook).
         DisposableEffect(Unit) {
-            shutdown.installQuitHandler(shutdown::request)
+            shutdown.installQuitHandler(requestQuit)
             onDispose { }
         }
         LaunchedEffect(shutdownState) {
@@ -309,7 +311,7 @@ fun main() {
             }
         }
         AppWindow(
-            onCloseRequest = shutdown::request,
+            onCloseRequest = requestQuit,
             title = appTitle(),
             theme = appTheme,
             // Quitting with the overlay keeps the window up (dimmed while sessions close) until the overlay covers it;
@@ -452,7 +454,8 @@ fun main() {
                 ) { traceWindows.closed(t) }
             }
         }
-        // One editor window per open skin, each with its own draft; they close with the app.
+        // One editor window per open skin, each with its own draft; they close with the app, after a quit asks each one
+        // with unsaved edits (requestQuit).
         for (e in skinEditorsOpen) {
             // By cascade alone (one per window): a skin opened again while its window fades out gets a new window, and
             // Duplicate to edit changes a window's id without rebuilding it.
