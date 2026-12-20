@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.skins.editor
 
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,7 +24,26 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
+import com.programmersbox.scrcpyviewer.Os
+import com.programmersbox.scrcpyviewer.skins.SkinEntry
+import com.programmersbox.scrcpyviewer.skins.SkinId
+import com.programmersbox.scrcpyviewer.skins.skinSlug
+import com.programmersbox.scrcpyviewer.ui.common.NativeFileDialogs
+import com.programmersbox.scrcpyviewer.ui.common.nativeFileDialogs
+import com.programmersbox.scrcpyviewer.ui.common.onPickerThread
+import com.programmersbox.scrcpyviewer.ui.common.revealInFolder
+import java.nio.file.Path
 import com.programmersbox.scrcpyviewer.skins.editor.DraftError
 import com.programmersbox.scrcpyviewer.skins.editor.SkinEditorViewModel
 import com.programmersbox.scrcpyviewer.ui.theme.AlertDialog
@@ -66,23 +86,75 @@ fun SkinEditorContent(
     onCloseConfirmed: () -> Unit,
     modifier: Modifier = Modifier,
     closeRequest: SkinEditorCloseRequest = remember { SkinEditorCloseRequest() },
+    skins: List<SkinEntry> = emptyList(),
+    skinsDir: Path? = null,
+    onOpenSkin: (SkinId) -> Unit = {},
+    onDuplicated: (old: SkinId, new: SkinId) -> Unit = { _, _ -> },
+    dialogs: () -> NativeFileDialogs = { nativeFileDialogs() },
 ) {
     val chrome = (LocalAppTheme.current ?: AppTheme()).copy(style = ThemeStyle.Material, skin = null)
     ScrcpyViewerTheme(chrome) {
         Surface(modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-            EditorBody(vm, onCloseConfirmed, closeRequest)
+            EditorBody(vm, onCloseConfirmed, closeRequest, skins, skinsDir, onOpenSkin, onDuplicated, dialogs)
         }
     }
 }
 
 @Composable
-private fun EditorBody(vm: SkinEditorViewModel, onCloseConfirmed: () -> Unit, closeRequest: SkinEditorCloseRequest) {
+private fun EditorBody(
+    vm: SkinEditorViewModel,
+    onCloseConfirmed: () -> Unit,
+    closeRequest: SkinEditorCloseRequest,
+    skins: List<SkinEntry>,
+    skinsDir: Path?,
+    onOpenSkin: (SkinId) -> Unit,
+    onDuplicated: (old: SkinId, new: SkinId) -> Unit,
+    dialogs: () -> NativeFileDialogs,
+) {
     val state by vm.state.collectAsState()
     val scope = rememberCoroutineScope()
     val confirmed by rememberUpdatedState(onCloseConfirmed)
     var asking by remember { mutableStateOf(false) }
     var askError by remember { mutableStateOf<DraftError?>(null) }
     val snackbar = remember { SnackbarHostState() }
+    val focus = remember { FocusRequester() }
+    // Read inside the actions, which are remembered once.
+    val openSkin by rememberUpdatedState(onOpenSkin)
+    val duplicated by rememberUpdatedState(onDuplicated)
+    val dialogsOf by rememberUpdatedState(dialogs)
+    val dir by rememberUpdatedState(skinsDir)
+    val actions = remember(vm, scope) {
+        EditorActions(
+            onPickSkin = { openSkin(it.id) },
+            onUndo = vm::undo,
+            onRedo = vm::redo,
+            onToggleMode = vm::togglePreviewDark,
+            onToggleCode = vm::toggleCode,
+            onSave = { scope.launch { vm.save() } },
+            onDuplicateToEdit = {
+                val old = vm.state.value.id
+                scope.launch {
+                    val copy = vm.duplicate() ?: return@launch
+                    if (old != null) duplicated(old, copy)
+                    vm.open(copy)
+                }
+            },
+            onDuplicate = { scope.launch { vm.duplicate() } },
+            onExport = {
+                val name = vm.state.value.name
+                scope.launch {
+                    val target = onPickerThread { dialogsOf().save("Export skin", "${skinSlug(name)}.json", "json") }
+                    if (target != null) vm.export(target)
+                }
+            },
+            onReveal = {
+                val file = vm.state.value.fileName
+                val base = dir
+                if (file != null && base != null) revealInFolder(base.resolve(file))
+            },
+            onRevert = vm::revert,
+        )
+    }
 
     // A close request: straight out when nothing is unsaved, else the prompt.
     LaunchedEffect(closeRequest.count) {
@@ -101,10 +173,23 @@ private fun EditorBody(vm: SkinEditorViewModel, onCloseConfirmed: () -> Unit, cl
         snackbar.showSnackbar("Couldn't save: $reason")
     }
 
-    Box(Modifier.fillMaxSize()) {
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    // Undo, redo and save are the editor's, handled before a text field sees the key.
+    val shortcuts = Modifier.onPreviewKeyEvent { event ->
+        val command = if (Os.isMac) event.isMetaPressed else event.isCtrlPressed
+        if (event.type != KeyEventType.KeyDown || !command) return@onPreviewKeyEvent false
+        when {
+            event.key == Key.Z && event.isShiftPressed -> actions.onRedo()
+            event.key == Key.Z -> actions.onUndo()
+            event.key == Key.S && !vm.state.value.readOnly -> actions.onSave()
+            else -> return@onPreviewKeyEvent false
+        }
+        true
+    }
+
+    Box(Modifier.fillMaxSize().then(shortcuts).focusRequester(focus).focusable()) {
         Column(Modifier.fillMaxSize()) {
-            // Task 4's toolbar goes here.
-            Box(Modifier.fillMaxWidth())
+            EditorToolbar(state, skins, actions)
             // Task 6's layout (parts list, preview, code) goes here.
             Box(Modifier.fillMaxWidth().weight(1f))
         }

@@ -204,12 +204,19 @@ class SkinEditorWindowTest {
 
     @Test
     fun chromeIsMaterialWhileUserStyleIsCustom() {
-        val parsed = SkinParser.parse("""{"format":1,"name":"Loud","components":{"window":{"fill":"#ff00ff"}}}""") as SkinParse.Ok
+        val loud = """{"fill":"#ff00ff"}"""
+        val parsed = SkinParser.parse(
+            """{"format":1,"name":"Loud","components":{"button":$loud,"iconButton":$loud,"window":$loud,"panel":$loud}}""",
+        ) as SkinParse.Ok
         fun spec(dark: Boolean) = (SkinResolver.resolve(parsed.file, dark) { null } as SkinResolve.Ok).spec
-        val loud = AppTheme(mode = ThemeMode.Light, style = ThemeStyle.Custom, skin = SkinLooks(spec(false), spec(true)))
-        scene(vm(), loud) {
-            val pixel = driver.pixel(width / 2, height / 2)
-            assertNotEquals(Color(0xFFFF00FF), pixel)
+        val skin = AppTheme(mode = ThemeMode.Light, style = ThemeStyle.Custom, skin = SkinLooks(spec(false), spec(true)))
+        // Dirty, so Save is an enabled Button too.
+        val vm = vm().also { it.edit("""{"format":1,"name":"Mine","corner":4}""") }
+        scene(vm, skin) {
+            val map = driver.snapshot()
+            for (y in 0 until 64) for (x in 0 until width) {
+                assertNotEquals(Color(0xFFFF00FF), map[x, y], "toolbar pixel ($x, $y)")
+            }
         }
     }
 }

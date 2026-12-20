@@ -1,0 +1,248 @@
+package com.programmersbox.scrcpyviewer.ui.skins.editor
+
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.WindowInfo
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
+import com.programmersbox.scrcpyviewer.Os
+import com.programmersbox.scrcpyviewer.skins.SkinId
+import com.programmersbox.scrcpyviewer.skins.SkinLooks
+import com.programmersbox.scrcpyviewer.skins.SkinParse
+import com.programmersbox.scrcpyviewer.skins.SkinParser
+import com.programmersbox.scrcpyviewer.skins.SkinRepository
+import com.programmersbox.scrcpyviewer.skins.SkinResolve
+import com.programmersbox.scrcpyviewer.skins.SkinResolver
+import com.programmersbox.scrcpyviewer.skins.editor.SkinEditorViewModel
+import com.programmersbox.scrcpyviewer.ui.SceneDriver
+import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
+import com.programmersbox.scrcpyviewer.ui.onEdt
+import com.programmersbox.scrcpyviewer.ui.theme.AppTheme
+import com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme
+import com.programmersbox.scrcpyviewer.ui.theme.ThemeMode
+import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import java.nio.file.Files
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalComposeUiApi::class, InternalComposeUiApi::class)
+class EditorToolbarTest {
+    private val dir = Files.createTempDirectory("skin-editor-toolbar")
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    private val saved = """{"format":1,"name":"Mine"}"""
+    private val edited = """{"format":1,"name":"Mine","corner":4}"""
+    private val height = 600
+
+    @AfterTest
+    fun tearDown() = scope.cancel()
+
+    private class Rig(val skins: SkinRepository, val vm: SkinEditorViewModel)
+
+    private fun rig(id: String = "mine.json"): Rig {
+        Files.writeString(dir.resolve("mine.json"), saved)
+        Files.writeString(dir.resolve("other.json"), """{"format":1,"name":"Other"}""")
+        val skins = SkinRepository(dir, scope, installedFonts = { emptySet() })
+        skins.rescan()
+        return Rig(skins, SkinEditorViewModel(skins, scope).also { it.open(SkinId(id)) })
+    }
+
+    private class Ctx(val driver: SceneDriver, val width: Int, val picked: List<SkinId>) {
+        fun nodes(): List<SemanticsNode> {
+            val out = mutableListOf<SemanticsNode>()
+            fun walk(node: SemanticsNode) {
+                out += node
+                if (!node.config.isClearingSemantics) node.children.forEach(::walk)
+            }
+            driver.scene.semanticsOwners.forEach { walk(it.unmergedRootSemanticsNode) }
+            return out.filter { it.layoutInfo.isPlaced }
+        }
+
+        private fun SemanticsNode.texts() = config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text }
+        private fun SemanticsNode.holds(label: String): Boolean = label in texts() || children.any { it.holds(label) }
+
+        fun has(text: String) = nodes().any { text in it.texts() }
+
+        fun button(label: String): SemanticsNode? =
+            nodes().lastOrNull { SemanticsActions.OnClick in it.config && it.holds(label) }
+
+        fun describedButton(description: String): SemanticsNode? =
+            nodes().lastOrNull { n -> SemanticsActions.OnClick in n.config && n.describes(description) }
+
+        private fun SemanticsNode.describes(description: String): Boolean =
+            config.getOrNull(SemanticsProperties.ContentDescription)?.contains(description) == true || children.any { it.describes(description) }
+
+        fun click(node: SemanticsNode) {
+            node.config[SemanticsActions.OnClick].action?.invoke()
+            driver.frames(10)
+        }
+
+        fun click(label: String) = click(assertNotNull(button(label), "no \"$label\" to click"))
+
+        fun enabled(node: SemanticsNode) = SemanticsProperties.Disabled !in node.config
+
+        fun key(key: Key, shift: Boolean = false) {
+            val mac = Os.isMac
+            for (type in listOf(KeyEventType.KeyDown, KeyEventType.KeyUp)) {
+                driver.scene.sendKeyEvent(KeyEvent(key, type, isCtrlPressed = !mac, isMetaPressed = mac, isShiftPressed = shift))
+                driver.frames(2)
+            }
+        }
+
+        fun waitFor(what: String, cond: () -> Boolean) {
+            repeat(250) {
+                driver.frames(2)
+                if (cond()) return
+                Thread.sleep(20)
+            }
+            error("timed out waiting for $what")
+        }
+    }
+
+    private fun scene(
+        rig: Rig,
+        width: Int,
+        user: AppTheme = AppTheme(mode = ThemeMode.Light),
+        block: Ctx.() -> Unit,
+    ) = onEdt {
+        val info = object : WindowInfo {
+            override val isWindowFocused = true
+            override val containerSize get() = IntSize(width, height)
+        }
+        val picked = mutableListOf<SkinId>()
+        val d = SceneDriver(ImageComposeScene(width, height, Density(1f)) {
+            ScrcpyViewerTheme(user) {
+                CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                    SkinEditorContent(
+                        rig.vm,
+                        onCloseConfirmed = {},
+                        skins = rig.skins.entries.value,
+                        onOpenSkin = { picked += it },
+                    )
+                }
+            }
+        })
+        try {
+            d.frames(30)
+            Ctx(d, width, picked).block()
+        } finally {
+            d.scene.close()
+        }
+    }
+
+    @Test
+    fun saveShownAtEveryWidth() {
+        for (w in listOf(360, 520, 700, 1000)) {
+            val r = rig().also { it.vm.edit(edited) }
+            scene(r, w) {
+                val save = assertNotNull(button("Save"), "no Save at $w")
+                val b = save.boundsInRoot
+                assertTrue(b.left >= 0f && b.right <= w, "Save at $w is $b")
+            }
+        }
+    }
+
+    @Test
+    fun codeAndModeFoldUnder700() {
+        val r = rig().also { it.vm.togglePreviewDark() }
+        scene(r, 520) {
+            assertEquals(null, button("Code"), "Code stays out of the bar")
+            click(assertNotNull(describedButton("More"), "no overflow button"))
+            assertTrue(has("Code"))
+            assertTrue(has("Dark"))
+        }
+        scene(r, 1000) {
+            assertNotNull(button("Code"))
+            assertNotNull(button("Dark"))
+        }
+    }
+
+    @Test
+    fun sampleShowsDuplicateToEditNotSave() {
+        val r = rig("builtin:equalizer")
+        scene(r, 1000) {
+            assertNotNull(button("Duplicate to edit"))
+            assertEquals(null, button("Save"))
+        }
+    }
+
+    @Test
+    fun undoDisabledWithNoHistory() {
+        val r = rig()
+        scene(r, 1000) {
+            assertFalse(enabled(assertNotNull(button("Undo"))))
+            r.vm.edit(edited)
+            driver.frames(10)
+            assertTrue(enabled(assertNotNull(button("Undo"))))
+        }
+    }
+
+    @Test
+    fun menuItemsNeedSavedFile() {
+        val r = rig().also { it.vm.edit(edited) }
+        scene(r, 1000) {
+            click(assertNotNull(describedButton("Skin actions")))
+            assertTrue(has("Save first"))
+            assertFalse(enabled(assertNotNull(button("Duplicate"))))
+            assertFalse(enabled(assertNotNull(button("Export…"))))
+            assertTrue(enabled(assertNotNull(button("Revert to saved"))))
+        }
+    }
+
+    @Test
+    fun pickingAnotherSkinOpensItsEditor() {
+        val r = rig()
+        scene(r, 1000) {
+            click("Mine")
+            click("Other")
+            assertEquals(listOf(SkinId("other.json")), picked)
+            assertEquals(SkinId("mine.json"), r.vm.state.value.id)
+        }
+    }
+
+    @Test
+    fun shortcutsUndoRedoAndSave() {
+        val r = rig().also { it.vm.edit(edited) }
+        scene(r, 1000) {
+            key(Key.Z)
+            assertEquals(saved, r.vm.state.value.text)
+            key(Key.Z, shift = true)
+            assertEquals(edited, r.vm.state.value.text)
+            key(Key.S)
+            waitFor("save") { !r.vm.state.value.dirty }
+            assertEquals(edited, Files.readString(dir.resolve("mine.json")))
+        }
+    }
+
+    @Test
+    fun toolbarClicksReachTheViewModel() {
+        val r = rig().also { it.vm.edit(edited) }
+        scene(r, 1000) {
+            click("Undo")
+            assertEquals(saved, r.vm.state.value.text)
+            click("Redo")
+            assertEquals(edited, r.vm.state.value.text)
+            click("Light")
+            assertTrue(r.vm.state.value.previewDark)
+            click("Code")
+            assertTrue(r.vm.state.value.showCode)
+        }
+    }
+}

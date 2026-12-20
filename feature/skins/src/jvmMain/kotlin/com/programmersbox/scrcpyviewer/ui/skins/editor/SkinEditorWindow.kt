@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.rememberWindowState
 import com.programmersbox.scrcpyviewer.Os
+import com.programmersbox.scrcpyviewer.skins.SkinRepository
 import com.programmersbox.scrcpyviewer.skins.editor.OpenEditor
 import com.programmersbox.scrcpyviewer.skins.editor.SkinEditorViewModel
 import com.programmersbox.scrcpyviewer.skins.editor.SkinEditorWindows
@@ -89,6 +90,7 @@ fun SkinEditorWindow(
     theme: AppTheme,
     windows: SkinEditorWindows = koinInject(),
     screenGeometry: ScreenGeometry = koinInject(),
+    repository: SkinRepository = koinInject(),
     opener: () -> Rectangle? = { null },
     onClose: () -> Unit,
 ) {
@@ -98,6 +100,7 @@ fun SkinEditorWindow(
     val vm = koinViewModel<SkinEditorViewModel>(viewModelStoreOwner = owner)
     remember(vm) { vm.open(open.id) }
     val state by vm.state.collectAsState()
+    val skinEntries by repository.entries.collectAsState()
     val title = skinEditorTitle(state.name, state.dirty)
     val chrome = remember(theme) { theme.copy(style = ThemeStyle.Material, skin = null) }
     val closeRequest = remember { SkinEditorCloseRequest() }
@@ -188,7 +191,15 @@ fun SkinEditorWindow(
             }
         }
         Box(Modifier.fillMaxSize()) {
-            SkinEditorContent(vm, onCloseConfirmed = startClosing, closeRequest = closeRequest)
+            SkinEditorContent(
+                vm,
+                onCloseConfirmed = startClosing,
+                closeRequest = closeRequest,
+                skins = skinEntries,
+                skinsDir = repository.skinsDir,
+                onOpenSkin = windows::open,
+                onDuplicated = windows::retarget,
+            )
             FlashOutline(flash.value)
         }
     }
