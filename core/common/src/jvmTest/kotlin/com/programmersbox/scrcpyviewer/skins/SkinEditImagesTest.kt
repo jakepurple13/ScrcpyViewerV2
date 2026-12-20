@@ -159,16 +159,49 @@ class SkinEditImagesTest {
     }
 
     @Test
-    fun saveFailureLeavesSkinAsItWas() {
+    fun saveWithMissingImageStillSaves() {
         val f = folderSkin("oak", "a.png")
         val r = repo().apply { rescan() }
         val st = r.stageImages(SkinId("oak/"))
-        val before = Files.readAllBytes(f.resolve("skin.json")) to Files.readAllBytes(f.resolve("images/a.png"))
-        val res = r.saveWithImages(SkinId("oak/"), text("Oak", "images/a.png", "images/gone.png"), st)
-        assertTrue(res.isFailure)
-        assertContentEquals(before.first, Files.readAllBytes(f.resolve("skin.json")))
-        assertContentEquals(before.second, Files.readAllBytes(f.resolve("images/a.png")))
+        val t = text("Oak", "images/a.png", "images/gone.png")
+        r.saveWithImages(SkinId("oak/"), t, st).getOrThrow()
+        assertEquals(t, Files.readString(f.resolve("skin.json")))
         assertEquals(listOf("a.png"), Files.list(f.resolve("images")).use { s -> s.map { it.name }.toList() })
+    }
+
+    @Test
+    fun saveKeepsDiskVersionOfImagesTheSessionDidNotAdd() {
+        val f = folderSkin("oak", "a.png")
+        val r = repo().apply { rescan() }
+        val st = r.stageImages(SkinId("oak/"))
+        png(f.resolve("images/a.png"), rgb = 0x123456)
+        val changed = Files.readAllBytes(f.resolve("images/a.png"))
+        r.saveWithImages(SkinId("oak/"), text("Oak", "images/a.png"), st).getOrThrow()
+        assertContentEquals(changed, Files.readAllBytes(f.resolve("images/a.png")))
+    }
+
+    @Test
+    fun saveTakesStagedVersionOfAddedImages() {
+        val f = folderSkin("oak", "a.png")
+        val r = repo().apply { rescan() }
+        val st = r.stageImages(SkinId("oak/"))
+        png(src.resolve("n.png"), rgb = 0x654321)
+        val added = r.addImage(st, src.resolve("n.png")).getOrThrow()
+        png(f.resolve("images/n.png"), rgb = 0x111111)
+        r.saveWithImages(SkinId("oak/"), text("Oak", added), st, setOf("n.png")).getOrThrow()
+        assertContentEquals(Files.readAllBytes(src.resolve("n.png")), Files.readAllBytes(f.resolve("images/n.png")))
+    }
+
+    @Test
+    fun startMergesOldImagesIntoImages() {
+        val f = folderSkin("oak", "b.png")
+        png(f.resolve(".images-old-x/a.png"), rgb = 5)
+        png(f.resolve(".images-old-x/b.png"), rgb = 9)
+        png(f.resolve(".images-failed-y/c.png"))
+        val b = Files.readAllBytes(f.resolve("images/b.png"))
+        repo().start()
+        assertEquals(setOf("a.png", "b.png"), Files.list(f.resolve("images")).use { s -> s.map { it.name }.toList().toSet() })
+        assertContentEquals(b, Files.readAllBytes(f.resolve("images/b.png")))
         assertEquals(setOf("images", "skin.json"), Files.list(f).use { s -> s.map { it.name }.toList().toSet() })
     }
 

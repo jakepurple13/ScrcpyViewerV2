@@ -156,7 +156,7 @@ class SkinRepository(
 
     /**
      * A save cut short mid-swap leaves `.images-old-*` (the real pictures) and maybe `.images-new-*` in a skin folder:
-     * the old pictures go back when `images/` is missing, otherwise they are dropped; the new ones are always dropped.
+     * each old picture that `images/` lacks goes back (never over one it has), the rest of the old folder is dropped; the new and failed ones are always dropped.
      */
     private fun recoverImageSwaps() {
         val folders = Files.list(dir).use { s ->
@@ -166,15 +166,25 @@ class SkinRepository(
             val leftovers = Files.list(folder).use { s -> s.filter { it.name.startsWith(".images-") }.toList() }
             val images = folder.resolve("images")
             val olds = leftovers.filter { it.name.startsWith(".images-old-") }.sortedBy { it.name }
-            var restored = Files.exists(images, LinkOption.NOFOLLOW_LINKS)
+            if (!Files.exists(images, LinkOption.NOFOLLOW_LINKS) && olds.isNotEmpty()) Files.createDirectories(images)
+            // Whatever images/ lacks comes back from the old pictures (no overwrite); the rest is dropped.
             for (old in olds) {
-                if (!restored) {
-                    Files.move(old, images)
-                    restored = true
-                } else {
-                    runCatching { deleteTree(old) }
+                runCatching {
+                    if (Files.isDirectory(old, LinkOption.NOFOLLOW_LINKS)) {
+                        Files.walk(old).use { w ->
+                            w.filter { Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) }.toList().forEach { file ->
+                                val dest = images.resolve(old.relativize(file).toString())
+                                if (!Files.exists(dest, LinkOption.NOFOLLOW_LINKS)) {
+                                    Files.createDirectories(dest.parent)
+                                    Files.move(file, dest)
+                                }
+                            }
+                        }
+                    }
                 }
+                runCatching { deleteTree(old) }
             }
+            leftovers.filter { it.name.startsWith(".images-failed-") }.forEach { runCatching { deleteTree(it) } }
             leftovers.filter { it.name.startsWith(".images-new-") }.forEach { runCatching { deleteTree(it) } }
         }
     }
@@ -416,9 +426,11 @@ class SkinRepository(
     /**
      * Saves [text] as skin [id] with the images it uses, taken from [staging]. The skin's `images/` becomes exactly
      * those images (and their `@2x` siblings); a loose skin that uses images becomes a folder skin (the returned id),
-     * its `.json` deleted last. A failure leaves the skin as it was.
+     * its `.json` deleted last. A failure leaves the skin as it was. A used picture that exists nowhere is skipped (its
+     * reference stays in the text). A picture whose name isn't in [added] (what the session brought in) is taken from the
+     * skin's `images/` on disk when it is there, since it may have changed since staging; else from [staging].
      */
-    fun saveWithImages(id: SkinId, text: String, staging: Path): Result<SkinId> = writing {
+    fun saveWithImages(id: SkinId, text: String, staging: Path, added: Set<String> = emptySet()): Result<SkinId> = writing {
         require(!id.isBuiltin) { "Samples are read only." }
         requireStaging(staging)
         val parsed = SkinParser.parse(text)
@@ -441,14 +453,18 @@ class SkinRepository(
         var movedNew = false
         try {
             Files.createDirectories(fresh)
+            val addedNames = added.map { it.removePrefix("images/") }.toSet()
             for (path in used) {
                 val rel = path.removePrefix("images/")
-                val from = stagedImages.resolve(rel).normalize()
-                require(from.startsWith(stagedImages) && Files.isRegularFile(from, LinkOption.NOFOLLOW_LINKS)) {
-                    "Missing image $path"
-                }
-                for ((src, name) in listOf(from to rel, SkinImageFiles.hiDpi(from) to SkinImageFiles.hiDpi(Path.of(rel)).toString().replace('\\', '/'))) {
-                    if (!Files.isRegularFile(src, LinkOption.NOFOLLOW_LINKS)) continue
+                if (!stagedImages.resolve(rel).normalize().startsWith(stagedImages)) continue
+                val onDisk = oldFolder?.resolve("images")?.toAbsolutePath()?.normalize()
+                for (name in listOf(rel, SkinImageFiles.hiDpi(Path.of(rel)).toString().replace('\\', '/'))) {
+                    // A picture the session didn't add may have changed on disk since staging: the disk copy wins.
+                    val candidates = buildList {
+                        if (name !in addedNames && onDisk != null) add(onDisk.resolve(name).normalize().takeIf { it.startsWith(onDisk) })
+                        add(stagedImages.resolve(name).normalize())
+                    }.filterNotNull()
+                    val src = candidates.firstOrNull { Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) } ?: continue
                     val dest = fresh.resolve(name)
                     Files.createDirectories(dest.parent)
                     Files.copy(src, dest, StandardCopyOption.REPLACE_EXISTING)
