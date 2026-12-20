@@ -228,7 +228,7 @@ private fun <T> ChoiceRow(
 internal fun SubRow(label: String, control: @Composable () -> Unit) {
     AdaptiveRow(
         text = { Text(label, style = MaterialTheme.typography.bodyMedium) },
-        control = { Box(Modifier.widthIn(min = 200.dp)) { control() } },
+        control = { Box(Modifier.widthIn(min = 200.dp, max = 320.dp)) { control() } },
         modifier = Modifier.padding(start = 12.dp),
         textMin = 84.dp,
         fillControlWhenStacked = true,

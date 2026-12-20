@@ -24,6 +24,9 @@ import com.programmersbox.scrcpyviewer.ui.theme.Slider
 import com.programmersbox.scrcpyviewer.ui.theme.TextButton
 import kotlin.math.roundToInt
 
+/** The widest a row's control grows: a wider pane gives the label room instead of stretching the control. */
+private val ControlMax = 320.dp
+
 /**
  * A labeled inspector row: the label (with `inherited` under it while the value isn't set) beside [content], which
  * is followed by `Reset` once [set]. [controlMin] is the least width [content] asks for. Stacks the label above on narrow panes.
@@ -53,7 +56,7 @@ fun InspectorRow(
         control = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 // A slider or color field reports a tiny intrinsic width: [controlMin] keeps the row from going inline too early.
-                Box(Modifier.weight(1f, fill = false).widthIn(min = controlMin)) { content() }
+                Box(Modifier.weight(1f, fill = false).widthIn(min = controlMin, max = ControlMax)) { content() }
                 if (set) TextButton(onClick = onReset, enabled = enabled) { Text("Reset") }
             }
         },
