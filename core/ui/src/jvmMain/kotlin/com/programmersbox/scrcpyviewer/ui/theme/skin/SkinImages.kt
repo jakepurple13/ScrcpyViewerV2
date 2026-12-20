@@ -10,8 +10,11 @@ import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.platform.LocalDensity
 import com.programmersbox.scrcpyviewer.skins.SkinImageFiles
 import com.programmersbox.scrcpyviewer.skins.hiDpi
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.Canvas
 import org.jetbrains.skia.FilterMipmap
@@ -22,17 +25,33 @@ import org.jetbrains.skia.Rect
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 /** A decoded skin image. [scale] is 2 when it came from an `@2x` file: one image px of the skin is [scale] bitmap px. */
 class SkinBitmap(val image: ImageBitmap, val scale: Int) {
-    private val skia: Image by lazy { Image.makeFromBitmap(image.asSkiaBitmap()) }
+    private val skia: Image by lazy {
+        extraPixels.addAndGet(image.width.toLong() * image.height)
+        Image.makeFromBitmap(image.asSkiaBitmap())
+    }
     private val crops = ConcurrentHashMap<List<Int>, Image>()
+    private val extraPixels = AtomicLong(0)
+
+    /** Pixels this bitmap holds: its own, plus the Skia copy and every tile crop made from it. */
+    internal fun footprint(): Long = image.width.toLong() * image.height + extraPixels.get()
 
     /** The (x, y, w, h) part of this bitmap as an image of its own, made once: a tiled region repeats it. */
-    internal fun crop(x: Int, y: Int, w: Int, h: Int): Image = crops.getOrPut(listOf(x, y, w, h)) {
-        val out = Bitmap().apply { allocN32Pixels(w, h) }
-        Canvas(out).drawImageRect(skia, Rect.makeXYWH(x.toFloat(), y.toFloat(), w.toFloat(), h.toFloat()), Rect.makeWH(w.toFloat(), h.toFloat()), FilterMipmap(FilterMode.NEAREST, MipmapMode.NONE), null, true)
-        Image.makeFromBitmap(out)
+    internal fun crop(x: Int, y: Int, w: Int, h: Int): Image {
+        val key = listOf(x, y, w, h)
+        crops[key]?.let { return it }
+        val made = crops.getOrPut(key) {
+            val source = skia
+            val out = Bitmap().apply { allocN32Pixels(w, h) }
+            Canvas(out).drawImageRect(source, Rect.makeXYWH(x.toFloat(), y.toFloat(), w.toFloat(), h.toFloat()), Rect.makeWH(w.toFloat(), h.toFloat()), FilterMipmap(FilterMode.NEAREST, MipmapMode.NONE), null, true)
+            extraPixels.addAndGet(w.toLong() * h * 2)
+            Image.makeFromBitmap(out)
+        }
+        SkinImageCache.trim()
+        return made
     }
 }
 
@@ -46,30 +65,55 @@ object SkinImageCache {
     private data class Key(val file: Path, val stamp: Long, val hiDpi: Boolean)
 
     private val entries = LinkedHashMap<Key, SkinBitmap>(16, 0.75f, true)
-    private var pixels = 0L
+    private val inFlight = HashMap<Key, Deferred<SkinBitmap?>>()
 
-    private fun SkinBitmap.size() = image.width.toLong() * image.height
+    /** Decodes run here, not in the caller: a caller that leaves the composition must not cancel a decode others await. */
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** Pixels held by every cached bitmap, crops and Skia copies included. */
+    internal fun totalPixels(): Long = synchronized(this) { entries.values.sumOf { it.footprint() } }
+
+    /** The cached bitmap for these arguments, or null. Never decodes: safe on the main thread. */
+    fun peek(file: Path, stamp: Long, hiDpi: Boolean): SkinBitmap? = synchronized(this) { entries[Key(file, stamp, hiDpi)] }
 
     /**
      * [file] decoded (its `@2x` sibling when [hiDpi] and one exists), or null when it fails [SkinImageFiles.check] or
-     * can't be decoded. [stamp] is the file's version: a new stamp is a new decode.
+     * can't be decoded. [stamp] is the file's version: a new stamp is a new decode. Loads of one key that overlap
+     * share one decode.
      */
     suspend fun load(file: Path, stamp: Long, hiDpi: Boolean): SkinBitmap? {
         val key = Key(file, stamp, hiDpi)
-        synchronized(this) { entries[key] }?.let { return it }
-        val loaded = withContext(Dispatchers.IO) { beforeDecode?.invoke(file); decode(file, hiDpi) } ?: return null
-        synchronized(this) {
-            entries.put(key, loaded)?.let { pixels -= it.size() }
-            pixels += loaded.size()
-            val it = entries.entries.iterator()
-            while (pixels > MAX_PIXELS && it.hasNext()) {
-                val oldest = it.next()
-                if (oldest.value === loaded) break
-                pixels -= oldest.value.size()
-                it.remove()
+        val job = synchronized(this) {
+            entries[key]?.let { return it }
+            inFlight.getOrPut(key) {
+                scope.async {
+                    try {
+                        beforeDecode?.invoke(file)
+                        decode(file, hiDpi)?.also { store(key, it) }
+                    } finally {
+                        synchronized(this@SkinImageCache) { inFlight.remove(key) }
+                    }
+                }
             }
         }
-        return loaded
+        return job.await()
+    }
+
+    private fun store(key: Key, loaded: SkinBitmap) = synchronized(this) {
+        entries[key] = loaded
+        trim(keep = loaded)
+    }
+
+    /** Drops the least recently used bitmaps while the total is over [MAX_PIXELS]; [keep] is never dropped. */
+    internal fun trim(keep: SkinBitmap? = null) = synchronized(this) {
+        var total = entries.values.sumOf { it.footprint() }
+        val it = entries.entries.iterator()
+        while (total > MAX_PIXELS && it.hasNext()) {
+            val oldest = it.next()
+            if (oldest.value === keep) continue
+            total -= oldest.value.footprint()
+            it.remove()
+        }
     }
 
     private fun decode(file: Path, hiDpi: Boolean): SkinBitmap? {
@@ -87,8 +131,9 @@ object SkinImageCache {
 @Composable
 fun rememberSkinImage(fill: PartFill.Image): SkinBitmap? {
     val hiDpi = LocalDensity.current.density >= 1.5f
-    val state by produceState<SkinBitmap?>(null, fill.file, fill.stamp, hiDpi) {
-        value = SkinImageCache.load(fill.file, fill.stamp, hiDpi)
+    // A cached image is there on the first composition; only a miss loads, and draws the default fill meanwhile.
+    val state by produceState(SkinImageCache.peek(fill.file, fill.stamp, hiDpi), fill.file, fill.stamp, hiDpi) {
+        value = SkinImageCache.peek(fill.file, fill.stamp, hiDpi) ?: SkinImageCache.load(fill.file, fill.stamp, hiDpi)
     }
     return state
 }

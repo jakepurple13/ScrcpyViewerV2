@@ -13,6 +13,7 @@ import com.programmersbox.scrcpyviewer.skins.SliceRepeat
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import java.awt.image.BufferedImage
 import java.nio.file.Files
@@ -100,6 +101,76 @@ class SkinImagesTest {
         } finally {
             SkinImageCache.beforeDecode = null
             gate.complete(Unit)
+            driver.scene.close()
+        }
+    }
+}
+
+class SkinImageCacheFixesTest {
+    private val dir = Files.createTempDirectory("skinimgfix")
+
+    private fun png(name: String, w: Int, h: Int, argb: Int = 0xFFFF0000.toInt()): Path {
+        val img = BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB)
+        for (y in 0 until h) for (x in 0 until w) img.setRGB(x, y, argb)
+        return dir.resolve(name).also { ImageIO.write(img, "png", it.toFile()) }
+    }
+
+    @Test
+    fun concurrentLoadsOfOneFileDecodeOnce() = runBlocking {
+        val file = png("once.png", 10, 10)
+        val decodes = java.util.concurrent.atomic.AtomicInteger()
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        SkinImageCache.beforeDecode = { if (it == file) { decodes.incrementAndGet(); gate.await() } }
+        try {
+            val loads = (1..8).map { async(kotlinx.coroutines.Dispatchers.Default) { SkinImageCache.load(file, 1, false) } }
+            kotlinx.coroutines.delay(300)
+            gate.complete(Unit)
+            val all = loads.map { it.await() }
+            assertEquals(1, decodes.get(), "one decode for eight loads")
+            assertNotNull(all[0])
+            assertEquals(1, all.toSet().size, "everyone got the same bitmap")
+        } finally {
+            SkinImageCache.beforeDecode = null
+            gate.complete(Unit)
+        }
+    }
+
+    @Test
+    fun peekIsNullBeforeAndBitmapAfterLoad() = runBlocking {
+        val file = png("peek.png", 6, 6)
+        assertNull(SkinImageCache.peek(file, 1, false))
+        val loaded = assertNotNull(SkinImageCache.load(file, 1, false))
+        assertEquals(loaded, SkinImageCache.peek(file, 1, false))
+        assertNull(SkinImageCache.peek(file, 2, false))
+    }
+
+    @Test
+    fun pixelTotalCountsCrops() = runBlocking {
+        val file = png("crop.png", 20, 20)
+        val bmp = assertNotNull(SkinImageCache.load(file, 1, false))
+        val before = SkinImageCache.totalPixels()
+        bmp.crop(0, 0, 8, 8)
+        assertEquals(true, SkinImageCache.totalPixels() - before >= 64, "crop adds its 64 px")
+    }
+
+    @Test
+    fun prewarmedImageIsThereOnFirstComposition() = runBlocking {
+        val file = png("warm.png", 4, 4)
+        SkinImageCache.load(file, 3, false)
+        val fill = PartFill.Image(file, 3, listOf(0, 0, 0, 0), SliceRepeat.Stretch, false)
+        val seen = mutableListOf<SkinBitmap?>()
+        val driver = SceneDriver(
+            ImageComposeScene(120, 80, Density(1f)) {
+                CompositionLocalProvider(LocalReduceMotion provides true) {
+                    seen += rememberSkinImage(fill)
+                }
+            },
+        )
+        try {
+            driver.frames(3)
+            assertNotNull(seen.first(), "image in the very first composition, no frame of default fill")
+            Unit
+        } finally {
             driver.scene.close()
         }
     }
