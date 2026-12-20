@@ -106,8 +106,14 @@ fun inheritedRecipe(
     dark: Boolean,
     lookup: (String) -> SkinFile?,
 ): Recipe? {
-    val resolved = SkinResolver.resolve(file.copy(components = file.components - slot), dark, lookup) as? SkinResolve.Ok
-        ?: return null
+    // A state's own base layer still counts: only the variant being edited is left out.
+    val source = if (state == null) {
+        file.copy(components = file.components - slot)
+    } else {
+        val own = file.components[slot]
+        file.copy(components = if (own == null) file.components else file.components + (slot to own.copy(states = own.states - state)))
+    }
+    val resolved = SkinResolver.resolve(source, dark, lookup) as? SkinResolve.Ok ?: return null
     val base = resolved.spec.recipes[slot] ?: Recipe()
     val variant = state?.let { base.states[it] }
     val plain = base.copy(states = emptyMap())

@@ -162,6 +162,12 @@ class SkinEditorViewModel(
     fun editFile(file: SkinFile, gesture: Any? = null) {
         val s = _state.value
         if (s.readOnly || s.error != null) return
+        if (burst) {
+            // The caller's file predates typed text that hasn't parsed yet: show the typed draft, apply nothing.
+            endBurst()
+            reparse()
+            return
+        }
         val text = SkinJson.encode(file)
         if (text == s.text) return
         pause?.cancel()

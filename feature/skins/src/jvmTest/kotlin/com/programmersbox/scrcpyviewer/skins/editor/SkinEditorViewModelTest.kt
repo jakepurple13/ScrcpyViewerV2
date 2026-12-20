@@ -369,4 +369,44 @@ class SkinEditorViewModelTest {
         assertEquals("Renamed", r.state().file?.name)
         assertNotNull(r.state().looks)
     }
+
+    @Test
+    fun editFileDuringTypingPauseKeepsTypedText() = runTest {
+        val r = rig()
+        val typed = """{"format":1,"name":"Typed"}"""
+        r.vm.edit(typed)
+        r.vm.editFile(f("Stale"))
+        assertEquals(typed, r.state().text)
+        assertEquals("Typed", r.state().file?.name)
+        assertNull(r.state().error)
+        val broken = "{"
+        r.vm.edit(broken)
+        r.vm.editFile(f("Stale"))
+        assertEquals(broken, r.state().text)
+        assertNotNull(r.state().error)
+    }
+
+    @Test
+    fun failedSaveKeepsDraftDirtyAndConsistent() = runTest {
+        val r = rig()
+        r.vm.edit("""{"format":1,   "name":"Mine"}""")
+        Files.delete(file)
+        Files.createDirectory(file)
+        Files.writeString(file.resolve("x"), "x")
+        assertFalse(r.vm.save())
+        assertNotNull(r.state().failure)
+        assertTrue(r.state().dirty)
+        assertEquals(original, r.state().savedText)
+        assertEquals(SkinJson.encode(r.state().file!!), r.state().text)
+        assertFalse(r.state().saving)
+    }
+
+    @Test
+    fun canonicalEqualSaveAddsNoUndoStep() = runTest {
+        val canonical = SkinJson.encode(f("Mine"))
+        val r = rig(text = canonical)
+        assertTrue(r.vm.save())
+        assertEquals(canonical, r.state().text)
+        assertFalse(r.state().canUndo)
+    }
 }

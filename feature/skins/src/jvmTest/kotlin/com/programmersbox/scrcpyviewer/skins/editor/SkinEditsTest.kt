@@ -89,4 +89,31 @@ class SkinEditsTest {
     fun inheritedRecipeNullWhenUnresolved() {
         assertNull(inheritedRecipe(SkinFile(name = "C", extends = "Nope"), SkinSlot.Button, null, false) { null })
     }
+
+    @Test
+    fun inheritedForStateUsesOwnBase() {
+        val red = SkinFill.Solid(SkinColor.Hex(0xFFFF0000))
+        val f = SkinFile(
+            name = "C",
+            components = mapOf(
+                SkinSlot.Button to Recipe(fill = red, states = mapOf(SkinState.Hover to Recipe(corner = 8f))),
+            ),
+        )
+        val r = inheritedRecipe(f, SkinSlot.Button, SkinState.Hover, false) { null }
+        assertEquals(red, r?.fill)
+        assertNull(r?.corner)
+    }
+
+    @Test
+    fun inheritedThroughTwoParents() {
+        val blue = SkinFill.Solid(SkinColor.Hex(0xFF0000FF))
+        val green = SkinFill.Solid(SkinColor.Hex(0xFF00FF00))
+        val grand = SkinFile(name = "Grand", components = mapOf(SkinSlot.Button to Recipe(fill = blue, corner = 3f)))
+        val parent = SkinFile(name = "Parent", extends = "Grand", components = mapOf(SkinSlot.Button to Recipe(fill = green)))
+        val child = SkinFile(name = "Child", extends = "Parent", components = mapOf(SkinSlot.Button to Recipe(corner = 9f)))
+        val lookup = { n: String -> mapOf("Grand" to grand, "Parent" to parent)[n] }
+        val r = inheritedRecipe(child, SkinSlot.Button, null, false, lookup)
+        assertEquals(green, r?.fill)
+        assertEquals(3f, r?.corner)
+    }
 }
