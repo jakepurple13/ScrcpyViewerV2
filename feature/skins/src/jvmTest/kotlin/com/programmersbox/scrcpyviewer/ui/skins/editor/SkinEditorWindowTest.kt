@@ -63,7 +63,7 @@ class SkinEditorWindowTest {
         return SkinEditorViewModel(skins, scope).also { it.open(SkinId("mine.json")) }
     }
 
-    private class Ctx(val driver: SceneDriver, val closes: () -> Int, val request: SkinEditorCloseRequest) {
+    private class Ctx(val driver: SceneDriver, val closes: () -> Int, val request: SkinEditorCloseRequest, val cancels: () -> Int) {
         fun nodes(): List<SemanticsNode> {
             val out = mutableListOf<SemanticsNode>()
             fun walk(node: SemanticsNode) {
@@ -123,17 +123,18 @@ class SkinEditorWindowTest {
             override val containerSize get() = IntSize(w, height)
         }
         var closes = 0
+        var cancels = 0
         val request = SkinEditorCloseRequest()
         val d = SceneDriver(ImageComposeScene(w, height, Density(1f)) {
             ScrcpyViewerTheme(user) {
                 CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
-                    SkinEditorContent(vm, onCloseConfirmed = { closes++ }, closeRequest = request)
+                    SkinEditorContent(vm, onCloseConfirmed = { closes++ }, onCloseCancelled = { cancels++ }, closeRequest = request)
                 }
             }
         })
         try {
             d.frames(30)
-            Ctx(d, { closes }, request).block()
+            Ctx(d, { closes }, request, { cancels }).block()
         } finally {
             d.scene.close()
         }
@@ -311,6 +312,26 @@ class SkinEditorWindowTest {
                 assertTrue(SemanticsProperties.EditableText !in back.config, "Shift+Tab stayed in the code field at $w")
                 assertTrue(back.positionInRoot.y < codeTop, "Shift+Tab went past the chrome before the preview at $w")
             }
+        }
+    }
+    @Test
+    fun closeSaveThatFailsToWriteCountsAsCancel() {
+        val vm = vm().also { it.edit("""{"format":1,"name":"Mine","corner":4}""") }
+        scene(vm) {
+            request.request()
+            driver.frames(20)
+            val folder = dir.toFile()
+            assertTrue(folder.setWritable(false))
+            try {
+                click("Save")
+                waitFor("the failed write") { cancels() == 1 }
+            } finally {
+                folder.setWritable(true)
+            }
+            driver.frames(10)
+            assertEquals(0, closes())
+            assertTrue(!has("Save changes to Mine?"))
+            assertTrue(vm.state.value.dirty)
         }
     }
 }

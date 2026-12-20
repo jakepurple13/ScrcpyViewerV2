@@ -133,14 +133,19 @@ class SkinEditorWindows {
         synchronized(lock) { if (_open.value.any { it.id == id }) closing += id }
     }
 
-    /** [editor] finished closing: it leaves the list, unless a new window for its skin has replaced it. */
+    /**
+     * [editor] finished closing: it leaves the list, unless a new window for its skin has replaced it. When a quit was
+     * asking it, the quit moves on to the next unsaved editor (or goes ahead).
+     */
     fun closed(editor: OpenEditor) {
-        synchronized(lock) {
+        val wasAsked = synchronized(lock) {
             if (_open.value.none { it == editor }) return
             _open.value = _open.value.filterNot { it == editor }
             closing -= editor.id
             _unsaved.value = _unsaved.value - editor.cascade
+            (_quitAsk.value == editor.cascade).also { if (it) _quitAsk.value = null }
         }
+        if (wasAsked) quitStep()
     }
 
     /**

@@ -341,10 +341,14 @@ private fun EditorBody(
                                 asking = false
                                 confirmed()
                             } else {
-                                // A broken draft stays open with its error; a failed write is the snackbar's.
+                                // A broken draft stays open with its error. A failed write is the snackbar's: the
+                                // prompt goes and the window stays, as after Cancel (a quit waiting on it stops).
                                 val error = vm.state.value.error
                                 askError = error
-                                if (error == null) asking = false
+                                if (error == null) {
+                                    asking = false
+                                    cancelled()
+                                }
                             }
                         }
                     }) { Text("Save") }

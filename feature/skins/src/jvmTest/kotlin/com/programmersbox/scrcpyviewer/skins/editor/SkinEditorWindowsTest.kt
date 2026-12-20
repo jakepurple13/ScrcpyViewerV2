@@ -138,4 +138,47 @@ class SkinEditorWindowsTest {
         w.requestQuit { quits++ }
         assertEquals(e.cascade, w.quitAsk.value)
     }
+    @Test
+    fun failedSaveInTheQuitPromptLeavesTheGateClear() {
+        val w = SkinEditorWindows()
+        w.open(a)
+        val e = w.open.value.single()
+        w.setUnsaved(e.cascade, true)
+        var quits = 0
+        w.requestQuit { quits++ }
+        assertEquals(e.cascade, w.quitAsk.value)
+        // The prompt's Save failed to write: the content reports it as a cancel, and the edits stay unsaved.
+        w.quitAnswered(e.cascade, keepGoing = false)
+        assertEquals(null, w.quitAsk.value)
+        assertEquals(0, quits)
+        // The gate isn't stuck: a later quit asks again, and goes ahead once the edits are saved.
+        w.requestQuit { quits++ }
+        assertEquals(e.cascade, w.quitAsk.value)
+        w.setUnsaved(e.cascade, false)
+        w.quitAnswered(e.cascade, keepGoing = true)
+        assertEquals(1, quits)
+    }
+
+    @Test
+    fun askedEditorClosingMovesTheQuitOn() {
+        val w = SkinEditorWindows()
+        w.open(a)
+        w.open(b)
+        val (ea, eb) = w.open.value
+        w.setUnsaved(ea.cascade, true)
+        w.setUnsaved(eb.cascade, true)
+        var quits = 0
+        w.requestQuit { quits++ }
+        assertEquals(ea.cascade, w.quitAsk.value)
+        w.closed(ea)
+        assertEquals(eb.cascade, w.quitAsk.value, "on to the next unsaved editor")
+        assertEquals(0, quits)
+        w.closed(eb)
+        assertEquals(null, w.quitAsk.value)
+        assertEquals(1, quits, "nothing left: the quit goes ahead")
+        // A closed editor that wasn't being asked doesn't start anything.
+        w.open(a)
+        w.closed(w.open.value.single())
+        assertEquals(1, quits)
+    }
 }
