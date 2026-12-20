@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.skins.editor
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -11,6 +12,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
@@ -152,8 +154,8 @@ class EditorLayoutTest {
                         partsList = { Box(Modifier.fillMaxSize().semantics { contentDescription = "list" }) },
                         partPicker = { Box(Modifier.height(40.dp).width(100.dp).semantics { contentDescription = "picker" }) },
                         preview = { Box(Modifier.fillMaxSize().semantics { contentDescription = "preview" }) },
-                        code = { Box(Modifier.fillMaxSize().semantics { contentDescription = "code" }) },
-                        inspector = { Box(Modifier.fillMaxSize().semantics { contentDescription = "inspector" }) },
+                        code = { Box(Modifier.fillMaxSize().background(Color.Blue).semantics { contentDescription = "code" }) },
+                        inspector = { Box(Modifier.fillMaxSize().background(Color.Red).semantics { contentDescription = "inspector" }) },
                         inspectOrCode = inspectOrCode,
                     )
                 }
@@ -326,6 +328,31 @@ class EditorLayoutTest {
             d.frames(60)
             assertEquals(null, d.box("code"))
             assertEquals(inspector, assertNotNull(d.box("inspector")).boundsInRoot)
+        }
+    }
+
+    @Test
+    fun narrowSwapCrossfades() {
+        width = 700
+        inspectOrCode = InspectOrCode.Inspect
+        layout({ width }, { showCode }, reduce = false) { d, _ ->
+            d.frames(30)
+            assertEquals(1f, d.pixel(350, 790).red)
+            inspectOrCode = InspectOrCode.Code
+            val blues = mutableListOf<Float>()
+            repeat(30) { blues += d.pixel(350, 790).blue }
+            assertTrue(blues.any { it > 0.05f && it < 0.95f }, "no in-between blend: $blues")
+            assertTrue(blues.takeLast(3).all { it == 1f }, "not settled: $blues")
+            assertEquals(null, d.box("inspector"), "the inspector leaves once faded")
+        }
+        inspectOrCode = InspectOrCode.Inspect
+        layout({ width }, { showCode }, reduce = true) { d, _ ->
+            d.frames(10)
+            inspectOrCode = InspectOrCode.Code
+            d.frame()
+            d.frame()
+            assertEquals(1f, d.pixel(350, 790).blue, "reduced motion switches at once")
+            assertEquals(null, d.box("inspector"))
         }
     }
 

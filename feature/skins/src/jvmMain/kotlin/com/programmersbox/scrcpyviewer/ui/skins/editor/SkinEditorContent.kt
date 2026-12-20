@@ -290,7 +290,7 @@ private fun EditorBody(
 
     Box(Modifier.fillMaxSize().then(shortcuts).focusRequester(focus).focusable()) {
         Column(Modifier.fillMaxSize()) {
-            EditorToolbar(state, skins, actions)
+            BoxWithConstraints(Modifier.fillMaxWidth()) { EditorToolbar(state, skins, actions, editorShape(maxWidth)) }
             DiskBanner(state.disk, state.fileName ?: state.id?.value.orEmpty(), vm::reloadFromDisk, vm::keepMine)
             BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
                 val swatches = remember(state.looks, state.previewDark) {

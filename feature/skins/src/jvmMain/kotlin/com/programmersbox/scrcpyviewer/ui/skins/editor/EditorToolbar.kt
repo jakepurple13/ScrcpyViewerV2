@@ -67,7 +67,7 @@ data class EditorActions(
 /**
  * The editor's toolbar: the skin picker, Undo, Redo, the All parts / Devices screen switch, Light / Dark, Code and Save (a sample has Duplicate to edit
  * instead), with ⋮ (the bar's overflow menu, always shown) holding Duplicate, Export…, Show in folder and Revert to
- * saved. It is a [PriorityBar]; the picker's menu and ⋮ sit outside it. Under 700 dp the All parts / Devices screen switch, Light / Dark and Code are always
+ * saved. [shape] is the editor layout's; Narrow swaps the Code button for the Inspect / Code switch. It is a [PriorityBar]; the picker's menu and ⋮ sit outside it. Under 700 dp the All parts / Devices screen switch, Light / Dark and Code are always
  * in ⋮, and the rest still folds as the bar narrows: the preview switch first, then Light / Dark, then Code, the picker, Redo and Undo. Save (or
  * Duplicate to edit) never folds. While the draft has unsaved edits Duplicate and Export… are disabled ("Save first"):
  * both use the saved file.
@@ -77,14 +77,15 @@ fun EditorToolbar(
     state: SkinEditorState,
     skins: List<SkinEntry>,
     actions: EditorActions,
+    shape: EditorShape,
     modifier: Modifier = Modifier,
     platform: OpenPlatform = OpenPlatform.current(),
 ) {
     var pickerOpen by remember { mutableStateOf(false) }
     BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
         val narrow = maxWidth < FoldModeAndCodeBelow
-        // The toolbar is 24 dp narrower than the window the layout's shape follows.
-        val stacked = maxWidth + 24.dp < MediumMinWidth
+        // The layout's own shape decides, so the switch and the stacked inspector always agree.
+        val stacked = shape == EditorShape.Narrow
         val modeLabel = if (state.previewDark) "Dark" else "Light"
         val otherPreview = if (state.previewMode == PreviewMode.AllParts) PreviewMode.DevicesScreen else PreviewMode.AllParts
         val otherPreviewLabel = previewLabel(otherPreview)

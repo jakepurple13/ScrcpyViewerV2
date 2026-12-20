@@ -136,7 +136,7 @@ class PartsListTest {
     @Test
     fun contrastDotTooltipCopy() {
         val w = ContrastWarning(ContrastCheck.ButtonText, 1.0)
-        assertEquals("Filled button text: 1.0:1, needs 3.0:1", contrastTooltip(w))
+        assertEquals("Filled button text: 1.0:1, needs 3:1", contrastTooltip(w))
         assertEquals("Body text on panes: 2.9:1, needs 4.5:1", contrastTooltip(ContrastWarning(ContrastCheck.PaneText, 2.99)))
     }
 }

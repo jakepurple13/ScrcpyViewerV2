@@ -84,8 +84,11 @@ fun slotSwatches(spec: ResolvedSkinSpec): Map<SkinSlot, Color> = buildMap {
 }
 
 /** `<check label>: <ratio>:1, needs <needed>:1`, the ratio cut (not rounded) to one decimal so a failing check never reads as passing. */
-fun contrastTooltip(warning: ContrastWarning): String =
-    "${warning.check.label}: ${floor(warning.ratio * 10) / 10}:1, needs ${warning.check.needed}:1"
+fun contrastTooltip(warning: ContrastWarning): String {
+    val needed = warning.check.needed
+    val shown = if (needed == floor(needed)) needed.toInt().toString() else needed.toString()
+    return "${warning.check.label}: ${floor(warning.ratio * 10) / 10}:1, needs $shown:1"
+}
 
 /**
  * Colors & type, then every slot by group, each with its JSON name and a swatch. [picked] is highlighted. A slot a

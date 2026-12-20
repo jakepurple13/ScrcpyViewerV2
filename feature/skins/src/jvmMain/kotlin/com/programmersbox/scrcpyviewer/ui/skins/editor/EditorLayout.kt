@@ -1,6 +1,7 @@
 package com.programmersbox.scrcpyviewer.ui.skins.editor
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -65,9 +66,9 @@ private val CodeMinHeight = 160.dp
 private const val CodeShare = 0.4f
 private const val NarrowBottomShare = 0.5f
 
-internal enum class EditorShape { Wide, Medium, Narrow }
+enum class EditorShape { Wide, Medium, Narrow }
 
-internal fun editorShape(width: Dp): EditorShape = when {
+fun editorShape(width: Dp): EditorShape = when {
     width >= WideMinWidth -> EditorShape.Wide
     width >= MediumMinWidth -> EditorShape.Medium
     else -> EditorShape.Narrow
@@ -84,7 +85,7 @@ private enum class LayoutSlot { Side, Preview, Inspector, Code }
  * takes 40% of the height (at least 160 dp) while shown, less if the preview would be left under 200 dp; the narrow
  * panel under the preview takes half. A switch of shape glides ([glideOnFlip]); a drag inside a shape follows in the
  * same frame. Code's height glides open and shut with [layoutFraction], or snaps while it fades under reduced motion
- * (not in the narrow shape, where the panel keeps its height and Inspect and Code swap in it).
+ * (not in the narrow shape, where the panel keeps its height and Inspect and Code crossfade in it, or swap at once under reduced motion).
  */
 @Composable
 fun EditorLayout(
@@ -103,8 +104,13 @@ fun EditorLayout(
     val fraction = layoutFraction(showCode, glide = !reduce)
     val latestShow by rememberUpdatedState(showCode)
     val animatedCode by remember { derivedStateOf { latestShow || fraction.value > 0.001f } }
-    val codePresent = if (narrow) inspectOrCode == InspectOrCode.Code else animatedCode
-    val inspectorPresent = !narrow || inspectOrCode == InspectOrCode.Inspect
+    // Narrow: Inspect and Code crossfade in one panel (0 is the inspector, 1 the code); reduced motion snaps.
+    val swap by animateFloatAsState(
+        if (inspectOrCode == InspectOrCode.Code) 1f else 0f,
+        if (reduce) snap() else tween(150),
+    )
+    val codePresent = if (narrow) swap > 0.001f else animatedCode
+    val inspectorPresent = !narrow || swap < 0.999f
     val flips = remember { LayoutFlips() }
     val wide = shape == EditorShape.Wide
     LookaheadScope {
@@ -115,10 +121,13 @@ fun EditorLayout(
                 if (wide) Box(Modifier.layoutId(LayoutSlot.Side).glideOnFlip(scope, flips, enabled = !reduce)) { partsList() }
                 else Box(Modifier.layoutId(LayoutSlot.Side).glideOnFlip(scope, flips, enabled = !reduce)) { partPicker() }
                 Box(Modifier.layoutId(LayoutSlot.Preview).glideOnFlip(scope, flips, enabled = !reduce)) { preview() }
-                if (inspectorPresent) Box(Modifier.layoutId(LayoutSlot.Inspector).glideOnFlip(scope, flips, enabled = !reduce)) { inspector() }
+                if (inspectorPresent) {
+                    val alpha = if (narrow) 1f - swap else 1f
+                    Box(Modifier.layoutId(LayoutSlot.Inspector).glideOnFlip(scope, flips, enabled = !reduce).alpha(alpha)) { inspector() }
+                }
                 if (codePresent) {
                     // Under reduced motion the height snaps, so the code view fades in and out instead.
-                    val alpha = if (reduce && !narrow) animateAlpha(showCode) else 1f
+                    val alpha = if (narrow) swap else if (reduce) animateAlpha(showCode) else 1f
                     Box(Modifier.layoutId(LayoutSlot.Code).glideOnFlip(scope, flips, enabled = !reduce).alpha(alpha)) { code() }
                 }
             },
@@ -152,20 +161,22 @@ private class EditorPolicy(
         val centerW = (w - listW - inspW).coerceAtLeast(0)
 
         if (narrow) {
-            // The picker row, the preview, then one panel (the inspector or the code) of a steady height.
+            // The picker row, the preview, then one panel (the inspector or the code, crossfading) of a steady height.
             val picker = side?.measure(Constraints(maxWidth = w))
             val pickerH = picker?.height ?: 0
             val avail = (h - pickerH).coerceAtLeast(0)
-            val panel = inspectorM ?: codeM
-            val bottomH = if (panel == null) 0 else
+            val hasPanel = inspectorM != null || codeM != null
+            val bottomH = if (!hasPanel) 0 else
                 min(max((avail * NarrowBottomShare).roundToInt(), CodeMinHeight.roundToPx()), (avail - PreviewMinHeight.roundToPx()).coerceAtLeast(0))
             val previewH = (avail - bottomH).coerceAtLeast(0)
             val previewP = previewM?.measure(Constraints.fixed(w, previewH))
-            val panelP = panel?.measure(Constraints.fixed(w, bottomH))
+            val inspectorP = inspectorM?.measure(Constraints.fixed(w, bottomH))
+            val codeP = codeM?.measure(Constraints.fixed(w, bottomH))
             return layout(w, h) {
                 picker?.place(0, 0)
                 previewP?.place(0, pickerH)
-                panelP?.place(0, pickerH + previewH)
+                inspectorP?.place(0, pickerH + previewH)
+                codeP?.place(0, pickerH + previewH)
             }
         }
 
