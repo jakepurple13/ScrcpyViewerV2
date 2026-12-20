@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.skins.SkinSlot
 import com.programmersbox.scrcpyviewer.ui.common.AdaptiveRow
 import com.programmersbox.scrcpyviewer.ui.common.ControlSize
+import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import com.programmersbox.scrcpyviewer.ui.common.staggerDelayMillis
 import com.programmersbox.scrcpyviewer.ui.common.staggeredEntrance
@@ -49,6 +50,7 @@ fun SettingsDetailPane(
             Surface(Modifier.stylePane(MaterialTheme.shapes.large), color = skinFillOr(SkinSlot.Panel, MaterialTheme.colorScheme.surfaceContainer), shape = MaterialTheme.shapes.large) {
                 // The rows fill in one after another when they appear and whenever search changes which are shown.
                 val shownIds = remember(entries) { entries.map { it.id } }
+                val reduceMotion = LocalReduceMotion.current
                 Column {
                     entries.forEachIndexed { i, entry ->
                         // Keyed so a row keeps its own state when search hides the rows above it.
@@ -57,8 +59,8 @@ fun SettingsDetailPane(
                                 // The color rows fold away while a skin sets every color.
                                 AnimatedVisibility(
                                     entry.shown(bindings),
-                                    enter = expandVertically(layoutSpring()) + fadeIn(),
-                                    exit = shrinkVertically(layoutSpring()) + fadeOut(),
+                                    enter = if (reduceMotion) fadeIn() else expandVertically(layoutSpring()) + fadeIn(),
+                                    exit = if (reduceMotion) fadeOut() else shrinkVertically(layoutSpring()) + fadeOut(),
                                 ) {
                                     Column {
                                         if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
