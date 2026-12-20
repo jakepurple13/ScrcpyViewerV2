@@ -1,7 +1,5 @@
 package com.programmersbox.scrcpyviewer.ui.settings
 
-import com.programmersbox.scrcpyviewer.skins.SkinSlot
-import com.programmersbox.scrcpyviewer.ui.theme.skinSlotModifier
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.MutableTransitionState
@@ -18,7 +16,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -41,9 +38,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedAccelerate
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
+import com.programmersbox.scrcpyviewer.ui.theme.DialogSurface
 import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
 import com.programmersbox.scrcpyviewer.ui.theme.currentStyle
-import com.programmersbox.scrcpyviewer.ui.theme.styleRaised
 
 /** The scrim fades in over this long. */
 internal const val HELP_SCRIM_MILLIS = 300
@@ -142,9 +139,7 @@ internal fun HelpDialog(
         ) {
             val style = currentStyle
             val shape = if (style == ThemeStyle.Retro) RectangleShape else MaterialTheme.shapes.extraLarge
-            // A skin's dialog recipe draws the card; without one, Custom looks like Material.
-            val skinDialog = skinSlotModifier(SkinSlot.Dialog, emptySet(), shape, MaterialTheme.colorScheme.surfaceContainerHigh)
-            Surface(
+            DialogSurface(
                 cardModifier
                     .graphicsLayer {
                         val from = if (opening) HELP_CARD_FROM_SCALE else HELP_CARD_CLOSE_SCALE
@@ -155,12 +150,8 @@ internal fun HelpDialog(
                         alpha = fade
                     }
                     // Taps on the card stay off the scrim, which closes the dialog.
-                    .pointerInput(Unit) { detectTapGestures { } }
-                    .then(skinDialog ?: if (style == ThemeStyle.Material || style == ThemeStyle.Custom) Modifier else Modifier.styleRaised(shape)),
+                    .pointerInput(Unit) { detectTapGestures { } },
                 shape = shape,
-                color = if (skinDialog != null) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                tonalElevation = if (skinDialog == null && (style == ThemeStyle.Material || style == ThemeStyle.Custom)) 6.dp else 0.dp,
                 content = content,
             )
         }

@@ -107,6 +107,7 @@ import com.programmersbox.scrcpyviewer.info.MemoryInfo
 import com.programmersbox.scrcpyviewer.info.NetworkInfo
 import com.programmersbox.scrcpyviewer.info.SoftwareInfo
 import com.programmersbox.scrcpyviewer.info.StorageInfo
+import com.programmersbox.scrcpyviewer.skins.SkinSlot
 import com.programmersbox.scrcpyviewer.ui.common.CLOSE_MILLIS
 import com.programmersbox.scrcpyviewer.ui.common.COPY_CONFIRM_MILLIS
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedAccelerate
@@ -114,6 +115,7 @@ import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
 import com.programmersbox.scrcpyviewer.ui.common.rememberCopyAction
 import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
 import com.programmersbox.scrcpyviewer.ui.theme.currentStyle
+import com.programmersbox.scrcpyviewer.ui.theme.skinFillOr
 import com.programmersbox.scrcpyviewer.ui.theme.styleRaised
 import com.programmersbox.scrcpyviewer.ui.theme.styledCorner
 import kotlinx.coroutines.delay
@@ -483,7 +485,7 @@ internal fun InfoCard(
     Surface(
         modifier = modifier.styleRaised(shape),
         shape = shape,
-        color = colors.surfaceContainerLow,
+        color = skinFillOr(SkinSlot.Card, colors.surfaceContainerLow),
         contentColor = colors.onSurface,
         border = if (materialCards) BorderStroke(1.dp, colors.outlineVariant) else null,
     ) {

@@ -1564,3 +1564,36 @@ fun DropdownMenuItem(
         interactionSource = source,
     )
 }
+
+/**
+ * A dialog's card. A skin's `dialog` recipe draws it (the Surface turns transparent, with no tonal elevation); without
+ * one it is Material's surface at 6 dp tonal elevation, or `styleRaised` in Glass, Soft and Retro. Pass the [shape]
+ * the dialog used before; Retro's square corners come with [styledCorner]'s default. [materialLook] keeps Material's
+ * surface (6 dp tonal elevation) in every built-in style, for dialogs that never took the Glass, Soft or Retro look.
+ */
+@Composable
+fun DialogSurface(
+    modifier: Modifier = Modifier,
+    shape: Shape = styledCorner(28.dp),
+    materialLook: Boolean = false,
+    content: @Composable () -> Unit,
+) {
+    val style = if (materialLook && currentStyle != ThemeStyle.Custom) ThemeStyle.Material else currentStyle
+    val skinDialog = skinSlotModifier(SkinSlot.Dialog, emptySet(), shape, MaterialTheme.colorScheme.surfaceContainerHigh)
+    androidx.compose.material3.Surface(
+        modifier.then(skinDialog ?: if (style == ThemeStyle.Material || style == ThemeStyle.Custom) Modifier else Modifier.styleRaised(shape)),
+        shape = shape,
+        color = if (skinDialog != null) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        tonalElevation = if (skinDialog == null && (style == ThemeStyle.Material || style == ThemeStyle.Custom)) 6.dp else 0.dp,
+        content = content,
+    )
+}
+
+/**
+ * [Color.Transparent] when a skin's [slot] recipe draws its own fill (so the recipe's fill shows, not a Material
+ * container over it); [color] otherwise.
+ */
+@Composable
+fun skinFillOr(slot: SkinSlot, color: Color): Color =
+    if (currentStyle == ThemeStyle.Custom && skinHas(slot) && skinLook(slot, emptySet()).first.fill != null) Color.Transparent else color

@@ -42,7 +42,6 @@ import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
@@ -66,6 +65,7 @@ import com.programmersbox.scrcpyviewer.ui.common.dialogWidth
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import com.programmersbox.scrcpyviewer.ui.common.stackMotion
 import com.programmersbox.scrcpyviewer.ui.theme.Button
+import com.programmersbox.scrcpyviewer.ui.theme.DialogSurface
 import com.programmersbox.scrcpyviewer.ui.theme.Switch
 import com.programmersbox.scrcpyviewer.ui.theme.TextButton
 import com.programmersbox.scrcpyviewer.ui.theme.styledCorner
@@ -105,11 +105,10 @@ fun OnboardingDialog(
 ) {
     val pageCount = onboardingPageCount(privacy)
     Dialog(onDismissRequest = onFinish, properties = DialogProperties(dismissOnClickOutside = false, usePlatformDefaultWidth = false)) {
-        Surface(
+        DialogSurface(
             modifier = Modifier.dialogEntrance().dialogWidth(560.dp).testTag("onboarding-card"),
             shape = MaterialTheme.shapes.extraLarge,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = 6.dp,
+            materialLook = true,
         ) {
             BoxWithConstraints {
                 // The tall page only when the window has room for it, the footer and the padding; otherwise the

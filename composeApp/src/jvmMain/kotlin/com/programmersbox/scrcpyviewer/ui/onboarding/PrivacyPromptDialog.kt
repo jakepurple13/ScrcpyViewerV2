@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
@@ -27,6 +26,7 @@ import com.programmersbox.scrcpyviewer.state.Settings
 import com.programmersbox.scrcpyviewer.ui.common.dialogEntrance
 import com.programmersbox.scrcpyviewer.ui.common.dialogWidth
 import com.programmersbox.scrcpyviewer.ui.theme.Button
+import com.programmersbox.scrcpyviewer.ui.theme.DialogSurface
 
 /**
  * Whether to show [PrivacyPromptDialog]: a build with an analytics key, a user who finished the first-run guide before
@@ -56,11 +56,10 @@ fun rememberPrivacyPromptOpen(settings: Settings, telemetryEnabled: Boolean, oth
 @Composable
 fun PrivacyPromptDialog(privacy: PrivacyChoices, onDone: () -> Unit) {
     Dialog(onDismissRequest = onDone, properties = DialogProperties(dismissOnClickOutside = false, usePlatformDefaultWidth = false)) {
-        Surface(
+        DialogSurface(
             modifier = Modifier.dialogEntrance().dialogWidth(560.dp).testTag("privacy-prompt-card"),
             shape = MaterialTheme.shapes.extraLarge,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = 6.dp,
+            materialLook = true,
         ) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(28.dp)) {
                 PrivacyPage(privacy)

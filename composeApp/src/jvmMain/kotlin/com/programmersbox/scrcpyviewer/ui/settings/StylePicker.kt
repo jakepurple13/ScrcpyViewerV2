@@ -3,6 +3,7 @@ package com.programmersbox.scrcpyviewer.ui.settings
 import androidx.compose.runtime.collectAsState
 import org.koin.mp.KoinPlatform
 import com.programmersbox.scrcpyviewer.ui.theme.AppTheme
+import com.programmersbox.scrcpyviewer.skins.SkinSlot
 import com.programmersbox.scrcpyviewer.skins.withSkin
 import com.programmersbox.scrcpyviewer.skins.SkinRepository
 import com.programmersbox.scrcpyviewer.skins.BuiltinSkins
@@ -61,6 +62,7 @@ import com.programmersbox.scrcpyviewer.ui.theme.LocalThemeRevealOrigin
 import com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme
 import com.programmersbox.scrcpyviewer.ui.theme.Switch
 import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
+import com.programmersbox.scrcpyviewer.ui.theme.skinFillOr
 import com.programmersbox.scrcpyviewer.ui.theme.styleBackdrop
 import com.programmersbox.scrcpyviewer.ui.theme.stylePane
 import com.programmersbox.scrcpyviewer.ui.theme.styleRaised
@@ -206,7 +208,7 @@ private fun StylePreview() {
         Column(
             Modifier.padding(10.dp).fillMaxSize()
                 .stylePane(card)
-                .clip(card).background(scheme.surfaceContainerLow)
+                .clip(card).background(skinFillOr(SkinSlot.Panel, scheme.surfaceContainerLow))
                 .padding(8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {

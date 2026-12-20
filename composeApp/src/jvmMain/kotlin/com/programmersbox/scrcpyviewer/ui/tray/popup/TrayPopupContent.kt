@@ -25,6 +25,7 @@ import androidx.compose.foundation.TooltipArea
 import androidx.compose.material.icons.outlined.BugReport
 import com.programmersbox.scrcpyviewer.bugreport.BUG_REPORT_SDK_REASON
 import com.programmersbox.scrcpyviewer.bugreport.bugReportSdkTooOld
+import com.programmersbox.scrcpyviewer.skins.SkinSlot
 import com.programmersbox.scrcpyviewer.ui.bugreport.JobRing
 import com.programmersbox.scrcpyviewer.ui.common.CLOSE_MILLIS
 import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
@@ -102,6 +103,7 @@ import com.programmersbox.scrcpyviewer.ui.mirror.follow.FollowRole
 import com.programmersbox.scrcpyviewer.ui.mirror.follow.FollowState
 import com.programmersbox.scrcpyviewer.ui.theme.TextButton
 import com.programmersbox.scrcpyviewer.ui.theme.listRow
+import com.programmersbox.scrcpyviewer.ui.theme.skinFillOr
 import com.programmersbox.scrcpyviewer.ui.theme.stylePane
 import com.programmersbox.scrcpyviewer.ui.theme.warnColor
 import com.programmersbox.scrcpyviewer.ui.tray.TrayAction
@@ -223,7 +225,7 @@ private fun Stage(state: TrayPopupUiState, sendOpen: Boolean, flash: () -> Float
     ) { device ->
         Box(
             Modifier.fillMaxWidth().stylePane(STAGE_SHAPE).clip(STAGE_SHAPE)
-                .background(MaterialTheme.colorScheme.surfaceContainer).padding(12.dp),
+                .background(skinFillOr(SkinSlot.Panel, MaterialTheme.colorScheme.surfaceContainer)).padding(12.dp),
         ) {
             // A status change under the same serial (a mirror stopping) crossfades; the outer animateContentSize does the height.
             // Keyed on the status branch only, so title or rawState changes do not crossfade to a copy; each branch keeps its last device.

@@ -23,8 +23,8 @@ import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.ToggleOn
 import com.programmersbox.scrcpyviewer.ui.theme.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import com.programmersbox.scrcpyviewer.ui.theme.DialogSurface
 import com.programmersbox.scrcpyviewer.ui.theme.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -103,11 +103,10 @@ fun ActionsIntroDialog(page: Int, onPage: (Int) -> Unit, onFinish: () -> Unit) {
       // A short window shrinks the page area and the page scrolls; the footer stays outside the scroll.
       BoxWithConstraints {
         val pageHeight = minOf(PAGE_HEIGHT, (maxHeight - DIALOG_CHROME).coerceAtLeast(120.dp))
-        Surface(
+        DialogSurface(
             modifier = Modifier.dialogEntrance().width(560.dp),
             shape = MaterialTheme.shapes.extraLarge,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = 6.dp,
+            materialLook = true,
         ) {
             Column(Modifier.padding(28.dp)) {
                 AnimatedContent(
