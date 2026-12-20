@@ -303,7 +303,8 @@ before it merges to `main`:
 5. "Save this look as a skin…" (may fold into 3 if small).
 6. Last: an AI agent skill (like the Actions skill, installed from Settings › AI) that turns a plain request such as
    "make Scrcpy Vwr look vaporwave" into a full skin (palette, fonts, corners, recipes), adds it and picks it.
-   (User's decision, 2026-12-19.)
+   (User's decision, 2026-12-19.) Built as: the existing Scrcpy Vwr skill gains a skins section and `skins.md`; the
+   AI drops a skin into `<data dir>/skins-inbox`; the app adds it only when it has no errors or warnings, and picks it.
 
 ## Tests
 
