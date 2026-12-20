@@ -1,0 +1,123 @@
+{
+  "format": 2,
+  "name": "Oak & Chrome",
+  "author": "Scrcpy Vwr tests",
+  "colors": {
+    "background": "#d9c3a0",
+    "surface": "#f1dfc4",
+    "surfaceContainer": "#f1dfc4",
+    "onSurface": "#2a1708",
+    "onSurfaceVariant": "#5b3516",
+    "primary": "#4b6c8f",
+    "onPrimary": "#ffffff",
+    "outline": "#8a5a30"
+  },
+  "dark": {
+    "colors": {
+      "background": "#160e07",
+      "surface": "#2c1c10",
+      "surfaceContainer": "#2c1c10",
+      "onSurface": "#f1dfc4",
+      "onSurfaceVariant": "#d7b88c",
+      "primary": "#9bb8d8",
+      "onPrimary": "#10202f",
+      "outline": "#6b4a2a"
+    }
+  },
+  "components": {
+    "panel": {
+      "fill": {
+        "image": "images/panel.png",
+        "slice": [
+          6,
+          6,
+          6,
+          6
+        ],
+        "repeat": "tile"
+      },
+      "border": {
+        "kind": "none"
+      },
+      "text": "#2a1708"
+    },
+    "card": {
+      "fill": {
+        "image": "images/panel.png",
+        "slice": [
+          6,
+          6,
+          6,
+          6
+        ],
+        "repeat": "tile"
+      },
+      "border": {
+        "kind": "none"
+      },
+      "text": "#2a1708"
+    },
+    "button": {
+      "fill": {
+        "image": "images/button.png",
+        "slice": [
+          4,
+          4,
+          4,
+          4
+        ],
+        "repeat": "stretch"
+      },
+      "border": {
+        "kind": "none"
+      },
+      "text": "#1d2430",
+      "states": {
+        "pressed": {
+          "fill": {
+            "image": "images/button-pressed.png",
+            "slice": [
+              4,
+              4,
+              4,
+              4
+            ],
+            "repeat": "stretch"
+          }
+        }
+      }
+    },
+    "menu": {
+      "fill": {
+        "image": "images/panel.png",
+        "slice": [
+          6,
+          6,
+          6,
+          6
+        ],
+        "repeat": "tile"
+      },
+      "border": {
+        "kind": "none"
+      },
+      "text": "#2a1708"
+    },
+    "dialog": {
+      "fill": {
+        "image": "images/panel.png",
+        "slice": [
+          6,
+          6,
+          6,
+          6
+        ],
+        "repeat": "tile"
+      },
+      "border": {
+        "kind": "none"
+      },
+      "text": "#2a1708"
+    }
+  }
+}

@@ -3,6 +3,10 @@ package com.programmersbox.scrcpyviewer.ui
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import com.programmersbox.scrcpyviewer.skins.SkinFill
+import com.programmersbox.scrcpyviewer.skins.SkinId
+import com.programmersbox.scrcpyviewer.ui.theme.skin.SkinImageCache
 import com.programmersbox.scrcpyviewer.skins.withSkin
 import com.programmersbox.scrcpyviewer.ui.skins.editor.AllPartsSheet
 import com.programmersbox.scrcpyviewer.ui.skins.editor.SampleSnackbarData
@@ -123,13 +127,39 @@ class StylesScreenshotTest {
         customSkin = skin,
     )
 
-    /** The sample skins, from a repository on an empty folder. */
+    /** The sample skins, and the image skin `oak/` copied from the test resources, in a repository on a temp folder. */
     private val skins by lazy {
-        SkinRepository(Files.createTempDirectory("skins"), CoroutineScope(Dispatchers.Unconfined)) { emptySet() }.also { it.rescan() }
+        val dir = Files.createTempDirectory("skins")
+        val oak = Paths.get(StylesScreenshotTest::class.java.getResource("/skins/oak/skin.json")!!.toURI()).parent
+        Files.walk(oak).use { paths ->
+            paths.forEach { src ->
+                val dest = dir.resolve("oak").resolve(oak.relativize(src).toString())
+                if (Files.isDirectory(src)) Files.createDirectories(dest) else Files.copy(src, dest)
+            }
+        }
+        SkinRepository(dir, CoroutineScope(Dispatchers.Unconfined)) { emptySet() }.also {
+            it.rescan()
+            prewarmImages(it)
+        }
     }
 
-    /** File-name part for a sample [skin] id (`builtin:candy` → `-candy`). */
-    private fun skinPart(skin: String?) = skin?.let { "-" + it.substringAfter(':') } ?: ""
+    /**
+     * Screenshots render about 3 frames, so every image of the `oak/` skin (both modes, every state) is in
+     * [SkinImageCache] before the first one, under the key `rememberSkinImage` uses at this density.
+     */
+    private fun prewarmImages(repo: SkinRepository) = runBlocking {
+        for (dark in listOf(false, true)) {
+            val spec = repo.resolve(SkinId("oak/"), dark) ?: continue
+            val recipes = spec.recipes.values.flatMap { listOf(it) + it.states.values }
+            for (fill in recipes.mapNotNull { it.fill as? SkinFill.Image }) {
+                val file = Paths.get(fill.base!!).resolve(if (dark) fill.dark ?: fill.path else fill.path)
+                checkNotNull(SkinImageCache.load(file, fill.stamp, hiDpi = false)) { "$file did not load" }
+            }
+        }
+    }
+
+    /** File-name part for a skin id (`builtin:candy` → `-candy`, `oak/` → `-oak`). */
+    private fun skinPart(skin: String?) = skin?.let { "-" + it.substringAfter(':').trimEnd('/') } ?: ""
 
     @androidx.compose.runtime.Composable
     private fun shell(s: Settings, content: @androidx.compose.runtime.Composable () -> Unit) {
@@ -249,6 +279,9 @@ class StylesScreenshotTest {
     @Test fun `candy devices light`() = devices(ThemeStyle.Custom, ThemeMode.Light, skin = "builtin:candy")
     @Test fun `candy devices dark`() = devices(ThemeStyle.Custom, ThemeMode.Dark, skin = "builtin:candy")
     @Test fun `mainframe devices`() = devices(ThemeStyle.Custom, ThemeMode.Dark, skin = "builtin:mainframe")
+    @Test fun `oak devices light`() = devices(ThemeStyle.Custom, ThemeMode.Light, skin = "oak/")
+    @Test fun `oak devices dark`() = devices(ThemeStyle.Custom, ThemeMode.Dark, skin = "oak/")
+    @Test fun `oak devices narrow light`() = devices(ThemeStyle.Custom, ThemeMode.Light, skin = "oak/", width = 360)
     @Test fun `equalizer settings light`() = appearance(ThemeStyle.Custom, ThemeMode.Light, skin = "builtin:equalizer")
     @Test fun `equalizer settings dark`() = appearance(ThemeStyle.Custom, ThemeMode.Dark, skin = "builtin:equalizer")
     @Test fun `brutal settings light`() = appearance(ThemeStyle.Custom, ThemeMode.Light, skin = "builtin:brutal")
@@ -280,6 +313,9 @@ class StylesScreenshotTest {
     @Test fun `allparts candy dark`() = allParts(ThemeStyle.Custom, ThemeMode.Dark, "builtin:candy")
     @Test fun `allparts candy narrow`() = allParts(ThemeStyle.Custom, ThemeMode.Light, "builtin:candy", width = 360)
     @Test fun `allparts mainframe`() = allParts(ThemeStyle.Custom, ThemeMode.Dark, "builtin:mainframe")
+    @Test fun `allparts oak light`() = allParts(ThemeStyle.Custom, ThemeMode.Light, "oak/")
+    @Test fun `allparts oak dark`() = allParts(ThemeStyle.Custom, ThemeMode.Dark, "oak/")
+    @Test fun `allparts oak narrow`() = allParts(ThemeStyle.Custom, ThemeMode.Light, "oak/", width = 360)
     @Test fun `allparts mainframe narrow`() = allParts(ThemeStyle.Custom, ThemeMode.Dark, "builtin:mainframe", width = 360)
 
     /** The skin editor on the Equalizer sample, its own chrome in Material while the user style is Material. */
