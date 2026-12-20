@@ -220,8 +220,7 @@ class SkinEditorImagesTest {
         val staging = vm.state.first { it.staging != null }.staging!!
         assertTrue(Files.isDirectory(staging))
         store.clear()
-        // Removed on a background thread.
-        repeat(100) { if (Files.exists(staging)) Thread.sleep(20) }
+        vm.awaitStagingIdle()
         assertFalse(Files.exists(staging))
     }
 
@@ -310,9 +309,10 @@ class SkinEditorImagesTest {
         vm.open(SkinId("a.json"))
         vm.open(SkinId("b.json"))
         vm.open(SkinId("a.json"))
-        val staging = vm.state.first { it.staging != null }.staging!!
         fun left() = Files.list(dir).use { l -> l.filter { it.fileName.toString().startsWith(".edit-") }.toList() }
-        repeat(100) { if (left().size > 1) Thread.sleep(20) }
+        val staging = vm.state.first { it.staging != null }.staging!!
+        vm.awaitStagingIdle()
+        assertEquals(3, vm.stagedTotal.get(), "all three opens staged a folder")
         assertEquals(listOf(staging), left())
     }
 }

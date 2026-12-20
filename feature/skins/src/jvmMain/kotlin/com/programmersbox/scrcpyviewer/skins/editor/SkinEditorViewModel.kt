@@ -175,9 +175,10 @@ class SkinEditorViewModel(
         )
         reparse()
         collector = scope.launch { skins.entries.collect(::onEntries) }
-        scope.launch {
+        stagingJobs += scope.launch {
             // Not cancellable: a staging folder that was made must be handed on or deleted, never lost.
             val made = withContext(Dispatchers.IO + NonCancellable) { skins.stageImages(id) }
+            stagedTotal.incrementAndGet()
             if (!isActive || token != openToken) {
                 discardAsync(made)
             } else {
@@ -196,8 +197,23 @@ class SkinEditorViewModel(
         checking?.join()
     }
 
+    /** Every [open]'s staging work, and every discard thread: tests await them instead of sleeping. */
+    private val stagingJobs = java.util.concurrent.CopyOnWriteArrayList<Job>()
+
+    /** How many staging folders [open] made so far, kept or not: lets a test see that work really happened. */
+    internal val stagedTotal = java.util.concurrent.atomic.AtomicInteger()
+    private val discards = java.util.concurrent.CopyOnWriteArrayList<Thread>()
+
+    /** Waits until every staging folder made so far was adopted or deleted. */
+    internal suspend fun awaitStagingIdle() {
+        stagingJobs.toList().forEach { it.join() }
+        withContext(Dispatchers.IO) { discards.toList().forEach { it.join() } }
+    }
+
     private fun discardAsync(staging: Path) {
-        Thread { runCatching { skins.discardStaging(staging) } }.apply { isDaemon = true }.start()
+        val t = Thread { runCatching { skins.discardStaging(staging) } }.apply { isDaemon = true }
+        discards += t
+        t.start()
     }
 
     /** Sets the text now; the preview follows after 300 ms of quiet. One undo step per burst of typing. */

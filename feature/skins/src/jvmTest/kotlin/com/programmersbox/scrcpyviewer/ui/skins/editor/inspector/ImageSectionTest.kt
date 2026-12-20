@@ -52,10 +52,20 @@ class ImageSectionTest {
         ImageIO.write(image, "png", file.toFile())
     }
 
-    /** Frames with pauses, so the off-thread file reads and decodes land. */
-    private fun SceneDriver.settle() = repeat(30) {
-        frame()
-        Thread.sleep(15)
+    /**
+     * Frames with pauses until the render stops changing (4 equal renders in a row), so the off-thread file reads
+     * and decodes have landed. Gives up after 5 s and the test's own asserts then report what is missing.
+     */
+    private fun SceneDriver.settle() {
+        val deadline = System.nanoTime() + 5_000_000_000L
+        var last = 0
+        var same = 0
+        while (same < 4 && System.nanoTime() < deadline) {
+            val now = snapshot().buffer.contentHashCode()
+            same = if (now == last) same + 1 else 0
+            last = now
+            Thread.sleep(20)
+        }
     }
 
     private fun parse(json: String) = (SkinParser.parse(json) as SkinParse.Ok).file
