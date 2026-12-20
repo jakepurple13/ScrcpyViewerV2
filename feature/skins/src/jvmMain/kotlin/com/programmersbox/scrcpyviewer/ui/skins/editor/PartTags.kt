@@ -41,6 +41,13 @@ class PartTags {
         return if (root != null && root.isAttached) root.localBoundingBoxOf(part) else part.boundsInRoot()
     }
 
+    /** The tag [owner] last reported, or null once it left. */
+    internal operator fun get(owner: Any): PartTag? = entries.firstOrNull { it.first === owner }?.second
+
+    /** Like [at], with the owner that reported the tag. */
+    internal fun ownerAt(point: Offset): Any? =
+        entries.filter { it.second.bounds.contains(point) }.minByOrNull { it.second.bounds.width * it.second.bounds.height }?.first
+
     /** The smallest tag holding [point], so a switch's thumb beats its track. */
     fun at(point: Offset): PartTag? =
         all.filter { it.bounds.contains(point) }.minByOrNull { it.bounds.width * it.bounds.height }

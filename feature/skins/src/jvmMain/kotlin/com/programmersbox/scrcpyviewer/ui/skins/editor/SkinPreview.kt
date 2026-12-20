@@ -89,7 +89,8 @@ internal fun SkinPreview(
     val unconsumed by rememberUpdatedState(onUnconsumedPointer)
     val pick by rememberUpdatedState(onPick)
     val tags = remember { PartTags() }
-    var hovered by remember { mutableStateOf<PartTag?>(null) }
+    // The hovered part by owner, so its outline follows it when the sheet scrolls under a still mouse.
+    var hovered by remember { mutableStateOf<Any?>(null) }
     // The picked slot and state, shown in the preview when [force] is on.
     val forced = if (force && picked is SkinPart.Slot && picked.state != null) picked.slot to picked.state else null
     CompositionLocalProvider(LocalForcedSkinState provides forced, LocalPartTags provides tags) {
@@ -127,11 +128,11 @@ internal fun SkinPreview(
                             val event = awaitPointerEvent(PointerEventPass.Initial)
                             val change = event.changes.firstOrNull()
                             when (event.type) {
-                                PointerEventType.Move, PointerEventType.Enter -> hovered = change?.position?.let(tags::at)
+                                PointerEventType.Move, PointerEventType.Enter -> hovered = change?.position?.let(tags::ownerAt)
                                 PointerEventType.Exit -> hovered = null
-                                PointerEventType.Press -> change?.position?.let(tags::at)?.let {
-                                    hovered = it
-                                    pick(SkinPart.Slot(it.slot, it.state))
+                                PointerEventType.Press -> change?.position?.let(tags::ownerAt)?.let { owner ->
+                                    hovered = owner
+                                    tags[owner]?.let { pick(SkinPart.Slot(it.slot, it.state)) }
                                 }
                             }
                             if (event.type != PointerEventType.Scroll) event.changes.forEach { it.consume() }
@@ -145,7 +146,7 @@ internal fun SkinPreview(
                 }
             }
             // Editor chrome, not the draft skin: the user's own theme, above the sheet, drawing only.
-            ScrcpyViewerTheme(userTheme.copy(mode = if (dark) ThemeMode.Dark else ThemeMode.Light)) {
+            ScrcpyViewerTheme(userTheme.copy(style = ThemeStyle.Material, skin = null, mode = if (dark) ThemeMode.Dark else ThemeMode.Light)) {
                 TagOverlay(tags, hovered, picked)
             }
         }
@@ -155,7 +156,8 @@ internal fun SkinPreview(
 
 /** The hovered part's 2 dp outline and name chip, and a 1 dp outline on the picked part. Takes no pointer input. */
 @Composable
-private fun TagOverlay(tags: PartTags, hovered: PartTag?, picked: SkinPart) {
+private fun TagOverlay(tags: PartTags, hoveredOwner: Any?, picked: SkinPart) {
+    val hovered = hoveredOwner?.let { tags[it] }
     val primary = MaterialTheme.colorScheme.primary
     val density = LocalDensity.current
     val pickedTags = if (picked is SkinPart.Slot) tags.all.filter { it.slot == picked.slot && it.state == picked.state } else emptyList()

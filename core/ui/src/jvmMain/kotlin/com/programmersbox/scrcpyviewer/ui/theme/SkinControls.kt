@@ -300,7 +300,8 @@ internal fun SkinnedSwitch(
     val thumbStates = forcedStates(SkinSlot.SwitchThumb, states, forced)
     val track = animatedLook(skin.look(SkinSlot.SwitchTrack, trackStates))
     val thumb = animatedLook(skin.look(SkinSlot.SwitchThumb, thumbStates))
-    val dimmed = !enabled
+    // A forced Disabled dims like a real disabled switch, whether or not the recipe has its own disabled look.
+    val dimmed = !enabled || SkinState.Disabled in trackStates
     val reduce = LocalReduceMotion.current
     val x by animateDpAsState(if (checked) 20.dp else 0.dp, if (reduce) snap() else spring())
     val toggle = if (onCheckedChange != null) {

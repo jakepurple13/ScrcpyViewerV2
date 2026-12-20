@@ -16,13 +16,14 @@ import com.programmersbox.scrcpyviewer.ui.theme.skin.customTheme
 import com.programmersbox.scrcpyviewer.ui.theme.skin.looksOf
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 class ForcedSkinStateTest {
     private val magenta = Color(0xFFFF00FF)
     private val skin = looksOf(
         """{"format":1,"name":"F","components":{"button":{"fill":"#0000ff","states":{"hover":{"fill":"#ff00ff"}}},""" +
-            """"outlinedButton":{"fill":"#0000ff"}}}""",
+            """"outlinedButton":{"fill":"#0000ff"},"switchTrack":{"fill":"#0000ff"}}}""",
     )
 
     private fun shot(forced: Pair<SkinSlot, SkinState>?, provide: Boolean = true, content: @Composable () -> Unit): PixelMap {
@@ -75,5 +76,24 @@ class ForcedSkinStateTest {
         val with = shot(null, provide = true, content = buttons)
         val without = shot(null, provide = false, content = buttons)
         for (y in 0 until with.height) for (x in 0 until with.width) assertEquals(without[x, y], with[x, y], "pixel $x,$y")
+    }
+
+    @Test
+    fun forcedDisabledReplacesSet() {
+        val set = forcedStates(SkinSlot.Button, setOf(SkinState.Hover, SkinState.Focus), SkinSlot.Button to SkinState.Disabled)
+        assertEquals(setOf(SkinState.Disabled), set)
+        val forcedButton = shot(SkinSlot.Button to SkinState.Disabled) { Row { Button({}) { Text("A") } } }
+        val realButton = shot(null) { Row { Button({}, enabled = false) { Text("A") } } }
+        for (y in 0 until realButton.height) for (x in 0 until realButton.width) assertEquals(realButton[x, y], forcedButton[x, y], "pixel $x,$y")
+    }
+
+    @Test
+    fun forcedDisabledSwitchDims() {
+        val forced = shot(SkinSlot.SwitchTrack to SkinState.Disabled) { Row { Switch(true, {}) } }
+        val real = shot(null) { Row { Switch(true, {}, enabled = false) } }
+        val normal = shot(null) { Row { Switch(true, {}) } }
+        // The track's pixels (the thumb sits to the right when checked): dimmed exactly as a real disabled switch.
+        assertEquals(real[8, 16], forced[8, 16])
+        assertNotEquals(normal[8, 16], forced[8, 16], "a forced disabled switch should dim")
     }
 }

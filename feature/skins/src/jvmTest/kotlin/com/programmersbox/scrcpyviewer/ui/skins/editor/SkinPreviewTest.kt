@@ -30,6 +30,7 @@ import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.onEdt
 import com.programmersbox.scrcpyviewer.ui.theme.AppTheme
 import com.programmersbox.scrcpyviewer.ui.theme.ThemeMode
+import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
@@ -52,6 +53,7 @@ class SkinPreviewTest {
         looks: SkinLooks?,
         dark: Boolean = false,
         onUnconsumed: () -> Unit = {},
+        userTheme: AppTheme = AppTheme(mode = ThemeMode.Light),
         picked: SkinPart = SkinPart.ColorsAndType,
         force: Boolean = true,
         onPick: (SkinPart.Slot) -> Unit = {},
@@ -60,7 +62,7 @@ class SkinPreviewTest {
         val scene = ImageComposeScene(width, height, Density(1f)) {
             CompositionLocalProvider(LocalReduceMotion provides true) {
                 SkinPreview(
-                    looks, dark, AppTheme(mode = ThemeMode.Light), picked = picked, force = force, onPick = onPick,
+                    looks, dark, userTheme, picked = picked, force = force, onPick = onPick,
                     onUnconsumedPointer = onUnconsumed,
                 )
             }
@@ -241,5 +243,49 @@ class SkinPreviewTest {
         preview(skin, picked = SkinPart.Slot(SkinSlot.Button, SkinState.Hover), force = true) { assertTrue(it.countMagenta() > 50) }
         preview(skin, picked = SkinPart.Slot(SkinSlot.Button, SkinState.Hover), force = false) { assertEquals(0, it.countMagenta()) }
         preview(skin, picked = SkinPart.Slot(SkinSlot.Button), force = true) { assertEquals(0, it.countMagenta()) }
+    }
+
+    @Test
+    fun overlayChipIsMaterialUnderCustomAppTheme() {
+        fun chipPixel(theme: AppTheme): Color {
+            var px = Color.Unspecified
+            preview(looks(loudButton), userTheme = theme) { d ->
+                val node = assertNotNull(
+                    nodes(d).firstOrNull {
+                        it.config.getOrNull(SemanticsProperties.Role) == Role.Button &&
+                            it.config.getOrNull(SemanticsProperties.Text)?.joinToString { t -> t.text } == "Disabled"
+                    },
+                )
+                val at = node.boundsInRoot.center
+                d.scene.sendPointerEvent(PointerEventType.Move, at, type = PointerType.Mouse)
+                d.frames(3)
+                val chip = nodes(d).first { n -> n.config.getOrNull(SemanticsProperties.Text)?.any { it.text == "button \u00b7 Disabled" } == true }
+                px = d.snapshot()[chip.boundsInRoot.left.toInt() + 1, chip.boundsInRoot.top.toInt() + 1]
+            }
+            return px
+        }
+        val material = chipPixel(AppTheme(mode = ThemeMode.Light))
+        val loudApp = AppTheme(
+            mode = ThemeMode.Light, style = ThemeStyle.Custom,
+            skin = looks("""{"format":1,"name":"L","colors":{"primary":"#ff00ff","surface":"#00ff00"}}"""),
+        )
+        assertEquals(material, chipPixel(loudApp))
+        assertNotEquals(magenta, material)
+    }
+
+    @Test
+    fun hoverOutlineFollowsScroll() {
+        preview(looks(loudButton)) { d ->
+            fun chipTop(): Float = nodes(d).first { n ->
+                n.config.getOrNull(SemanticsProperties.Text)?.any { it.text == "button \u00b7 Disabled" } == true
+            }.boundsInRoot.top
+            val at = d.disabledButtonCenter()
+            d.scene.sendPointerEvent(PointerEventType.Move, at, type = PointerType.Mouse)
+            d.frames(3)
+            val before = chipTop()
+            d.scene.sendPointerEvent(PointerEventType.Scroll, at, scrollDelta = Offset(0f, 1f), type = PointerType.Mouse)
+            d.frames(5)
+            assertTrue(chipTop() < before, "the label did not follow the scrolled part")
+        }
     }
 }
