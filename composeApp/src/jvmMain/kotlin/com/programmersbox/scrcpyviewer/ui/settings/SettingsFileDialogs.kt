@@ -34,7 +34,7 @@ class NativeSettingsFileDialogs(private val dialogs: NativeFileDialogs = nativeF
     override suspend fun chooseFolder(title: String): Path? = pickFolder(title, null)
 
     override suspend fun chooseSkinFile(): Path? =
-        onPickerThread { dialogs.open("Import skin", listOf("json", SkinPackage.EXTENSION), multiple = false).firstOrNull() }
+        onPickerThread { dialogs.open("Import skin", listOf("json", SkinPackage.EXTENSION, "wsz", "zip"), multiple = false).firstOrNull() }
 
     override suspend fun chooseSkinExport(suggestedName: String, extension: String): Path? =
         onPickerThread { dialogs.save("Export skin", suggestedName, extension) }

@@ -10,6 +10,7 @@ import com.programmersbox.scrcpyviewer.skins.SkinId
 import com.programmersbox.scrcpyviewer.skins.SkinRepository
 import com.programmersbox.scrcpyviewer.skins.editor.SkinEditorWindows
 import com.programmersbox.scrcpyviewer.skins.skinSwatches
+import com.programmersbox.scrcpyviewer.skins.winamp.WinampRow
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.programmersbox.scrcpyviewer.actions.AiSkillInstaller
@@ -79,6 +80,7 @@ import kotlinx.coroutines.sync.withLock
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
+import kotlin.io.path.nameWithoutExtension
 import org.koin.core.annotation.KoinViewModel
 import org.koin.core.annotation.Singleton
 
@@ -153,9 +155,15 @@ internal fun skinRows(entries: List<SkinEntry>, picked: String?, resolve: (SkinI
     )
 }
 
+/** A finished Winamp import: the installed skin's [id] and [name], what became of each part, and a PNG [preview]. */
+data class WinampDone(val id: SkinId, val name: String, val rows: List<WinampRow>, val preview: ByteArray?)
+
 sealed interface SkinDialog {
     /** Importing [source] would replace the user skin named [name]. */
     data class Clash(val source: Path, val name: String) : SkinDialog
+
+    /** A Winamp skin is converting ([progress] 0..1), then [result] says what came of it. */
+    data class Winamp(val fileName: String, val progress: Float, val result: WinampDone?) : SkinDialog
 
     /** The import was refused: [error] says why, or [message] when it was only a failed copy. */
     data class Refused(val fileName: String, val error: SkinError?, val message: String?) : SkinDialog
@@ -598,22 +606,53 @@ class SettingsViewModel(
 
     private fun importWith(source: Path, onClash: ClashChoice?) {
         viewModelScope.launch {
-            when (val result = withContext(Dispatchers.IO) { skins.import(source, onClash) }) {
+            val fileName = source.fileName.toString()
+            val winamp = withContext(Dispatchers.IO) { skins.isWinamp(source) }
+            if (winamp) skinDialog.value = SkinDialog.Winamp(fileName, 0f, null)
+            // The progress callback runs on the IO thread; the flow takes it from there.
+            val report: (Float) -> Unit = { p -> skinDialog.update { (it as? SkinDialog.Winamp)?.copy(progress = p) ?: it } }
+            when (val result = withContext(Dispatchers.IO) { skins.import(source, onClash, report) }) {
                 is ImportResult.Imported -> {
+                    val name = skins.entries.value.firstOrNull { it.id == result.id }?.name
+                    val summary = result.winamp
+                    if (summary != null) {
+                        // The skin is installed but not picked: the summary asks.
+                        skinDialog.value = SkinDialog.Winamp(
+                            fileName, 1f,
+                            WinampDone(result.id, name ?: source.nameWithoutExtension, summary.rows, summary.preview),
+                        )
+                        return@launch
+                    }
                     skinDialog.value = null
                     pickSkin(result.id)
                     if (result.notes.isNotEmpty()) {
-                        val name = skins.entries.value.firstOrNull { it.id == result.id }?.name ?: source.fileName.toString()
-                        messageFlow.tryEmit(skippedMessage(name, result.notes))
+                        messageFlow.tryEmit(skippedMessage(name ?: fileName, result.notes))
                     }
                 }
                 is ImportResult.Clash -> skinDialog.value = SkinDialog.Clash(source, result.existing)
-                is ImportResult.Invalid -> skinDialog.value =
-                    SkinDialog.Refused(source.fileName.toString(), result.error, null)
-                is ImportResult.Failed -> skinDialog.value =
-                    SkinDialog.Refused(source.fileName.toString(), null, result.message)
+                is ImportResult.Invalid -> skinDialog.value = SkinDialog.Refused(fileName, result.error, null)
+                is ImportResult.Failed -> skinDialog.value = SkinDialog.Refused(fileName, null, result.message)
             }
         }
+    }
+
+    /** The summary's Use it: picks the imported skin and closes the dialog. */
+    fun useImportedSkin() {
+        val done = (skinDialog.value as? SkinDialog.Winamp)?.result ?: return
+        skinDialog.value = null
+        pickSkin(done.id)
+    }
+
+    /** The summary's Open in editor: opens the imported skin's editor without picking it. */
+    fun openImportedSkin() {
+        val done = (skinDialog.value as? SkinDialog.Winamp)?.result ?: return
+        skinDialog.value = null
+        editSkin(done.id)
+    }
+
+    /** Closes the summary and keeps the skin, unpicked. */
+    fun closeImport() {
+        if (skinDialog.value is SkinDialog.Winamp) skinDialog.value = null
     }
 
     /** Asks for a skin file, then imports it. Cancelling changes nothing. */
