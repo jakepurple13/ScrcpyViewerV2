@@ -48,7 +48,7 @@ sealed interface SkinFill {
         SkinFill
 
     /**
-     * A picture from the skin's `images/` folder, [slice] being the 9-slice insets (left, top, right, bottom) in image
+     * A picture from the skin's `images/` folder, [slice] being the 9-slice insets [top, right, bottom, left] in image
      * pixels. [base] (the skin folder) and [stamp] (newest mtime of its files) are set by the repository; they are
      * never read from or written to JSON.
      */
