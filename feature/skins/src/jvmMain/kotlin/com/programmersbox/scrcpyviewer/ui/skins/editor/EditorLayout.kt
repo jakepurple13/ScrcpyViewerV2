@@ -38,6 +38,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.programmersbox.scrcpyviewer.skins.ContrastWarning
 import com.programmersbox.scrcpyviewer.skins.SkinSlot
 import com.programmersbox.scrcpyviewer.skins.editor.InspectOrCode
 import com.programmersbox.scrcpyviewer.skins.editor.SkinPart
@@ -66,9 +67,9 @@ private val CodeMinHeight = 160.dp
 private const val CodeShare = 0.4f
 private const val NarrowBottomShare = 0.5f
 
-enum class EditorShape { Wide, Medium, Narrow }
+internal enum class EditorShape { Wide, Medium, Narrow }
 
-fun editorShape(width: Dp): EditorShape = when {
+internal fun editorShape(width: Dp): EditorShape = when {
     width >= WideMinWidth -> EditorShape.Wide
     width >= MediumMinWidth -> EditorShape.Medium
     else -> EditorShape.Narrow
@@ -88,7 +89,7 @@ private enum class LayoutSlot { Side, Preview, Inspector, Code }
  * (not in the narrow shape, where the panel keeps its height and Inspect and Code crossfade in it, or swap at once under reduced motion).
  */
 @Composable
-fun EditorLayout(
+internal fun EditorLayout(
     width: Dp,
     showCode: Boolean,
     partsList: @Composable () -> Unit,
@@ -206,11 +207,12 @@ private class EditorPolicy(
  * that opens a styled menu with the same parts, each slot with its swatch. The menu sits outside any toolbar.
  */
 @Composable
-fun PartDropdown(
+internal fun PartDropdown(
     picked: SkinPart,
     swatches: Map<SkinSlot, Color>,
     onPick: (SkinPart) -> Unit,
     modifier: Modifier = Modifier,
+    warnings: List<ContrastWarning> = emptyList(),
 ) {
     var open by remember { mutableStateOf(false) }
     Row(modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -224,11 +226,23 @@ fun PartDropdown(
                     },
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(end = 4.dp),
                 )
+                val pickedWarnings = when (picked) {
+                    SkinPart.ColorsAndType -> warnings
+                    is SkinPart.Slot -> warnings.filter { it.check.slot == picked.slot }
+                }
+                if (pickedWarnings.isNotEmpty()) {
+                    ContrastDot(pickedWarnings, Modifier.padding(end = 6.dp))
+                }
                 Text("▾")
             }
             DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
                 DropdownMenuItem(
-                    text = { Text(ColorsAndTypeLabel, fontWeight = if (picked == SkinPart.ColorsAndType) FontWeight.Bold else null) },
+                    text = {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(ColorsAndTypeLabel, fontWeight = if (picked == SkinPart.ColorsAndType) FontWeight.Bold else null)
+                            if (warnings.isNotEmpty()) ContrastDot(warnings)
+                        }
+                    },
                     onClick = {
                         open = false
                         onPick(SkinPart.ColorsAndType)
@@ -244,7 +258,9 @@ fun PartDropdown(
                         DropdownMenuItem(
                             text = {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Text(slot.json, fontWeight = if (picked == SkinPart.Slot(slot)) FontWeight.Bold else null)
+                                    Text(slot.json, fontWeight = if ((picked as? SkinPart.Slot)?.slot == slot) FontWeight.Bold else null)
+                                    val slotWarnings = warnings.filter { it.check.slot == slot }
+                                    if (slotWarnings.isNotEmpty()) ContrastDot(slotWarnings)
                                     swatches[slot]?.let {
                                         Box(
                                             Modifier.size(16.dp).clip(RoundedCornerShape(4.dp)).background(it)

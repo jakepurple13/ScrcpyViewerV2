@@ -71,7 +71,7 @@ internal const val ColorsAndTypeLabel = "Colors & type"
  * One swatch color per slot of [spec]: a solid fill's color, a gradient's first color or a pattern's `color`. A slot
  * with no fill, or whose color doesn't resolve, gets none.
  */
-fun slotSwatches(spec: ResolvedSkinSpec): Map<SkinSlot, Color> = buildMap {
+internal fun slotSwatches(spec: ResolvedSkinSpec): Map<SkinSlot, Color> = buildMap {
     for ((slot, recipe) in spec.recipes) {
         val color: SkinColor = when (val fill = recipe.fill) {
             is SkinFill.Solid -> fill.color
@@ -84,7 +84,7 @@ fun slotSwatches(spec: ResolvedSkinSpec): Map<SkinSlot, Color> = buildMap {
 }
 
 /** `<check label>: <ratio>:1, needs <needed>:1`, the ratio cut (not rounded) to one decimal so a failing check never reads as passing. */
-fun contrastTooltip(warning: ContrastWarning): String {
+internal fun contrastTooltip(warning: ContrastWarning): String {
     val needed = warning.check.needed
     val shown = if (needed == floor(needed)) needed.toInt().toString() else needed.toString()
     return "${warning.check.label}: ${floor(warning.ratio * 10) / 10}:1, needs $shown:1"
@@ -96,7 +96,7 @@ fun contrastTooltip(warning: ContrastWarning): String {
  * tooltip says which check and by how much.
  */
 @Composable
-fun PartsList(
+internal fun PartsList(
     picked: SkinPart,
     swatches: Map<SkinSlot, Color>,
     onPick: (SkinPart) -> Unit,
@@ -119,7 +119,7 @@ fun PartsList(
                 fontWeight = FontWeight.SemiBold,
             )
             for (slot in slots) {
-                PartRow(slot.json, swatches[slot], warnings.filter { it.check.slot == slot }, picked == SkinPart.Slot(slot), material, highlight) { onPick(SkinPart.Slot(slot)) }
+                PartRow(slot.json, swatches[slot], warnings.filter { it.check.slot == slot }, (picked as? SkinPart.Slot)?.slot == slot, material, highlight) { onPick(SkinPart.Slot(slot)) }
             }
         }
     }
@@ -164,11 +164,11 @@ private fun PartRow(
 /** The small error-colored dot on a row; hovering it lists each failing check. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ContrastDot(warnings: List<ContrastWarning>) {
+internal fun ContrastDot(warnings: List<ContrastWarning>, modifier: Modifier = Modifier) {
     val text = warnings.joinToString("\n") { contrastTooltip(it) }
     TooltipArea(tooltip = { LabelTooltip(text) }) {
         Box(
-            Modifier.size(8.dp).clip(CircleShape).background(MaterialTheme.colorScheme.error)
+            modifier.size(8.dp).clip(CircleShape).background(MaterialTheme.colorScheme.error)
                 .semantics { contentDescription = text },
         )
     }

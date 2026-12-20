@@ -10,6 +10,7 @@ import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.WindowInfo
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -313,10 +314,52 @@ class SkinEditorWindowTest {
                 val back = assertNotNull(focused(), "nothing focused after Shift+Tab at $w")
                 assertFalse(inPreview(back), "Shift+Tab focused a preview control at $w: ${back.config}")
                 assertTrue(SemanticsProperties.EditableText !in back.config, "Shift+Tab stayed in the code field at $w")
-                assertTrue(back.positionInRoot.y < codeTop, "Shift+Tab went past the chrome before the preview at $w")
+                // Back from the code view: the inspector's last control (beside the preview) when it shows, else the part picker above.
+                if (w >= 840) assertTrue(back.positionInRoot.x >= w - 320f, "Shift+Tab did not go back to the inspector at $w")
+                else assertTrue(back.positionInRoot.y < codeTop, "Shift+Tab went past the chrome before the preview at $w")
             }
         }
     }
+
+    @Test
+    fun tabGoesThroughTheInspectorBeforeTheCode() {
+        // Wide (parts list), medium (Part dropdown in the inspector column) and narrow (inspector under the preview).
+        for (w in listOf(700, 900, 1100)) {
+            val vm = vm().also {
+                it.edit("""{"format":1,"name":"Mine","corner":4}""")
+                it.showCode()
+            }
+            scene(vm, w = w) {
+                driver.frames(10)
+                val wide = w >= 1100
+                val narrow = w < 840
+                // The inspector: right of the preview (wide, medium) or under it (narrow, 600 dp tall window).
+                fun inInspector(n: SemanticsNode) = if (narrow) n.positionInRoot.y >= 320f else n.positionInRoot.x >= w - 320f
+                fun inPreview(n: SemanticsNode): Boolean {
+                    val p = n.positionInRoot
+                    return if (narrow) p.y > 60f && p.y < 320f else p.x >= (if (wide) 240f else 0f) && p.x < w - 320f
+                }
+                val start = if (wide) {
+                    // The last row of the parts list.
+                    nodes().last { it.positionInRoot.x < 240f && it.config.getOrNull(SemanticsProperties.Role) == Role.RadioButton && SemanticsActions.RequestFocus in it.config }
+                } else {
+                    assertNotNull(nodes().firstOrNull { SemanticsActions.OnClick in it.config && it.holds(ColorsAndTypeLabel) }, "no Part dropdown")
+                }
+                start.config[SemanticsActions.RequestFocus].action?.invoke()
+                driver.frames(4)
+                assertNotNull(focused(), "nothing focused to start at $w")
+                key(Key.Tab)
+                val first = assertNotNull(focused(), "nothing focused after Tab at $w")
+                assertTrue(inInspector(first), "Tab from the parts did not land in the inspector at $w: ${first.positionInRoot} ${first.config}")
+                assertFalse(inPreview(first), "Tab focused a preview control at $w")
+                assertTrue(SemanticsProperties.EditableText !in first.config, "Tab skipped the inspector for the code at $w")
+                key(Key.Tab, shift = true)
+                val back = assertNotNull(focused(), "nothing focused after Shift+Tab at $w")
+                assertFalse(inPreview(back), "Shift+Tab focused a preview control at $w")
+            }
+        }
+    }
+
     @Test
     fun closeSaveThatFailsToWriteCountsAsCancel() {
         val vm = vm().also { it.edit("""{"format":1,"name":"Mine","corner":4}""") }

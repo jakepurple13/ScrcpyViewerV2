@@ -10,6 +10,8 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import com.programmersbox.scrcpyviewer.skins.ContrastCheck
 import com.programmersbox.scrcpyviewer.skins.ContrastWarning
@@ -19,6 +21,7 @@ import com.programmersbox.scrcpyviewer.skins.SkinParser
 import com.programmersbox.scrcpyviewer.skins.SkinResolve
 import com.programmersbox.scrcpyviewer.skins.SkinResolver
 import com.programmersbox.scrcpyviewer.skins.SkinSlot
+import com.programmersbox.scrcpyviewer.skins.SkinState
 import com.programmersbox.scrcpyviewer.skins.editor.SkinPart
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
@@ -28,6 +31,7 @@ import com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme
 import com.programmersbox.scrcpyviewer.ui.theme.ThemeMode
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 
 @OptIn(ExperimentalComposeUiApi::class, InternalComposeUiApi::class)
@@ -138,5 +142,92 @@ class PartsListTest {
         val w = ContrastWarning(ContrastCheck.ButtonText, 1.0)
         assertEquals("Filled button text: 1.0:1, needs 3:1", contrastTooltip(w))
         assertEquals("Body text on panes: 2.9:1, needs 4.5:1", contrastTooltip(ContrastWarning(ContrastCheck.PaneText, 2.99)))
+    }
+
+    private fun SemanticsNode.text() = config.getOrNull(SemanticsProperties.Text).orEmpty().joinToString { it.text }
+
+    private fun SemanticsNode.firstText(): String =
+        text().ifEmpty { children.firstNotNullOfOrNull { c -> c.firstText().ifEmpty { null } }.orEmpty() }
+
+    @Test
+    fun pickedSlotStaysSelectedInAnyState() {
+        var selected = emptyList<String>()
+        onEdt {
+            val scene = ImageComposeScene(360, 1600, Density(1f)) {
+                CompositionLocalProvider(LocalReduceMotion provides true) {
+                    ScrcpyViewerTheme(AppTheme(mode = ThemeMode.Light)) {
+                        PartsList(SkinPart.Slot(SkinSlot.Button, SkinState.Hover), emptyMap(), {})
+                    }
+                }
+            }
+            try {
+                SceneDriver(scene).frames(10)
+                selected = nodesOf(scene)
+                    .filter { it.config.getOrNull(SemanticsProperties.Role) == Role.RadioButton && it.config.getOrNull(SemanticsProperties.Selected) == true }
+                    .map { it.firstText() }
+            } finally {
+                scene.close()
+            }
+        }
+        assertEquals(listOf("button"), selected)
+    }
+
+    private fun dropdown(picked: SkinPart, json: String, width: Int = 900, block: (ImageComposeScene, SceneDriver) -> Unit) {
+        val warnings = contrastWarnings(spec(json))
+        onEdt {
+            val scene = ImageComposeScene(width, 1600, Density(1f)) {
+                CompositionLocalProvider(LocalReduceMotion provides true) {
+                    ScrcpyViewerTheme(AppTheme(mode = ThemeMode.Light)) {
+                        PartDropdown(picked, emptyMap(), {}, warnings = warnings)
+                    }
+                }
+            }
+            try {
+                val d = SceneDriver(scene)
+                d.frames(10)
+                block(scene, d)
+            } finally {
+                scene.close()
+            }
+        }
+    }
+
+    private fun descriptions(scene: ImageComposeScene) =
+        nodesOf(scene).mapNotNull { it.config.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull() }
+
+    @Test
+    fun dropdownMenuHasContrastDots() {
+        val tooltip = contrastTooltip(contrastWarnings(spec(failing)).single())
+        // Picked part clean: no dot on the button; the menu lists a dot per failing slot and one on Colors & type.
+        dropdown(SkinPart.Slot(SkinSlot.Panel), failing) { scene, d ->
+            assertEquals(emptyList(), descriptions(scene))
+            nodesOf(scene).first { SemanticsActions.OnClick in it.config && it.firstText() == "panel" }.config[SemanticsActions.OnClick].action?.invoke()
+            d.frames(10)
+            assertEquals(listOf(tooltip, tooltip), descriptions(scene), "dots in the menu")
+        }
+        // Picked part failing: a dot on the button itself.
+        dropdown(SkinPart.Slot(SkinSlot.Button), failing) { scene, _ ->
+            assertEquals(listOf(tooltip), descriptions(scene))
+        }
+        dropdown(SkinPart.ColorsAndType, failing) { scene, _ -> assertEquals(listOf(tooltip), descriptions(scene)) }
+        dropdown(SkinPart.ColorsAndType, """{"format":1,"name":"S"}""") { scene, _ -> assertEquals(emptyList(), descriptions(scene)) }
+    }
+
+    @Test
+    fun dropdownMarksPickedSlotWhateverItsState() {
+        dropdown(SkinPart.Slot(SkinSlot.Button, SkinState.Hover), """{"format":1,"name":"S"}""") { scene, d ->
+            nodesOf(scene).first { SemanticsActions.OnClick in it.config && it.firstText() == "button" }.config[SemanticsActions.OnClick].action?.invoke()
+            d.frames(10)
+            // The button's own label and the menu row both read "button"; the menu row is the last.
+            val rows = nodesOf(scene).filter { it.config.getOrNull(SemanticsProperties.Text)?.joinToString { t -> t.text } == "button" && SemanticsActions.GetTextLayoutResult in it.config }
+            val menuRow = rows.last()
+            val out = mutableListOf<TextLayoutResult>()
+            menuRow.config[SemanticsActions.GetTextLayoutResult].action?.invoke(out)
+            assertEquals(FontWeight.Bold, out.first().layoutInput.style.fontWeight)
+            val other = nodesOf(scene).first { it.config.getOrNull(SemanticsProperties.Text)?.joinToString { t -> t.text } == "tonalButton" && SemanticsActions.GetTextLayoutResult in it.config }
+            val otherOut = mutableListOf<TextLayoutResult>()
+            other.config[SemanticsActions.GetTextLayoutResult].action?.invoke(otherOut)
+            assertNotEquals(FontWeight.Bold, otherOut.first().layoutInput.style.fontWeight)
+        }
     }
 }

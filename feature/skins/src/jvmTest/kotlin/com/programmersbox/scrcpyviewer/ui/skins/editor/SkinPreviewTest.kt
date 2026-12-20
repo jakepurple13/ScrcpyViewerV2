@@ -57,9 +57,10 @@ class SkinPreviewTest {
         picked: SkinPart = SkinPart.ColorsAndType,
         force: Boolean = true,
         onPick: (SkinPart.Slot) -> Unit = {},
+        w: Int = width,
         block: (SceneDriver) -> Unit,
     ) = onEdt {
-        val scene = ImageComposeScene(width, height, Density(1f)) {
+        val scene = ImageComposeScene(w, height, Density(1f)) {
             CompositionLocalProvider(LocalReduceMotion provides true) {
                 SkinPreview(
                     looks, dark, userTheme, picked = picked, force = force, onPick = onPick,
@@ -240,9 +241,54 @@ class SkinPreviewTest {
     @Test
     fun pickedStateIsForcedInPreview() {
         val skin = looks(hoverMagenta)
-        preview(skin, picked = SkinPart.Slot(SkinSlot.Button, SkinState.Hover), force = true) { assertTrue(it.countMagenta() > 50) }
-        preview(skin, picked = SkinPart.Slot(SkinSlot.Button, SkinState.Hover), force = false) { assertEquals(0, it.countMagenta()) }
-        preview(skin, picked = SkinPart.Slot(SkinSlot.Button), force = true) { assertEquals(0, it.countMagenta()) }
+        // The sheet's own Hover sample shows the hover look whatever is picked, so compare with that as the base.
+        var base = 0
+        preview(skin, picked = SkinPart.ColorsAndType, force = false) { base = it.countMagenta() }
+        preview(skin, picked = SkinPart.Slot(SkinSlot.Button, SkinState.Hover), force = true) {
+            assertTrue(it.countMagenta() > base, "forcing Hover added nothing")
+        }
+        preview(skin, picked = SkinPart.Slot(SkinSlot.Button), force = true) { assertEquals(base, it.countMagenta()) }
+    }
+
+    private fun SceneDriver.buttonCenter(label: String): Offset = assertNotNull(
+        nodes(this).firstOrNull {
+            it.config.getOrNull(SemanticsProperties.Role) == Role.Button &&
+                it.config.getOrNull(SemanticsProperties.Text)?.joinToString { t -> t.text } == label
+        },
+        "no $label button",
+    ).boundsInRoot.center
+
+    @Test
+    fun clickingTheStateSamplesPicksThem() {
+        val picks = mutableListOf<SkinPart.Slot>()
+        preview(looks(loudButton), onPick = { picks += it }) { d ->
+            for (label in listOf("Hover", "Pressed")) {
+                val at = d.buttonCenter(label)
+                d.scene.sendPointerEvent(PointerEventType.Move, at)
+                d.scene.sendPointerEvent(PointerEventType.Press, at, button = PointerButton.Primary)
+                d.frames(2)
+                d.scene.sendPointerEvent(PointerEventType.Release, at, button = PointerButton.Primary)
+                d.frames(2)
+            }
+        }
+        assertEquals(
+            listOf(SkinPart.Slot(SkinSlot.Button, SkinState.Hover), SkinPart.Slot(SkinSlot.Button, SkinState.Pressed)),
+            picks,
+        )
+    }
+
+    @Test
+    fun hoverChipStaysInsideTheOverlay() {
+        val narrow = 150
+        preview(looks(loudButton), w = narrow) { d ->
+            val at = d.disabledButtonCenter()
+            d.scene.sendPointerEvent(PointerEventType.Move, at, type = PointerType.Mouse)
+            d.frames(3)
+            val chip = nodes(d).first { n -> n.config.getOrNull(SemanticsProperties.Text)?.any { it.text == "button \u00b7 Disabled" } == true }
+            val b = chip.boundsInRoot
+            assertTrue(b.left >= 0f && b.right <= narrow + 1f, "the chip runs off the right edge: $b")
+            assertTrue(b.top >= 0f, "the chip runs off the top: $b")
+        }
     }
 
     @Test

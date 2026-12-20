@@ -199,6 +199,7 @@ private fun EditorBody(
     // Tab skips the preview: on to the code field (or round to the start), Shift+Tab back to the part picker or list.
     val codeFocus = remember { FocusRequester() }
     val sideFocus = remember { FocusRequester() }
+    val inspectorFocus = remember { FocusRequester() }
     // Counts saves refused for a broken draft: each opens the code view and moves focus to it, so its error shows.
     var revealError by remember { mutableIntStateOf(0) }
     // Read inside the actions, which are remembered once.
@@ -301,6 +302,9 @@ private fun EditorBody(
                 }
                 // Under 840 dp the Inspect / Code switch decides what shows under the preview; from there the Code button does.
                 val codeShown = if (editorShape(maxWidth) == EditorShape.Narrow) state.inspectOrCode == InspectOrCode.Code else state.showCode
+                // Tab goes on to the inspector when it has controls to land on (not with a code error, nor for a read-only sample).
+                val inspectorShown = (editorShape(maxWidth) != EditorShape.Narrow || state.inspectOrCode == InspectOrCode.Inspect) &&
+                    state.error == null && !state.readOnly
                 // The code view scrolls to the picked part when the pick changes, not as the text under it is edited.
                 val highlight = remember(state.text, state.picked) { partRange(state.text, state.picked) }
                 EditorLayout(
@@ -310,11 +314,11 @@ private fun EditorBody(
                     partsList = {
                         PartsList(state.picked, swatches, vm::pick, Modifier.fillMaxSize().focusRequester(sideFocus).focusGroup(), warnings)
                     },
-                    partPicker = { PartDropdown(state.picked, swatches, vm::pick, Modifier.focusRequester(sideFocus).focusGroup()) },
+                    partPicker = { PartDropdown(state.picked, swatches, vm::pick, Modifier.focusRequester(sideFocus).focusGroup(), warnings) },
                     preview = {
                         SkinPreview(
                             state.looks, state.previewDark, user, Modifier.fillMaxSize(),
-                            next = if (codeShown) codeFocus else focus, previous = sideFocus,
+                            next = if (inspectorShown) inspectorFocus else if (codeShown) codeFocus else focus, previous = sideFocus,
                             picked = state.picked, force = state.forcePreview, onPick = vm::pick, mode = state.previewMode,
                         )
                     },
@@ -325,10 +329,10 @@ private fun EditorBody(
                                 state, lookup, fonts, vm::editFile, vm::endGesture,
                                 onPickState = { vm.pick(SkinPart.Slot(picked.slot, it)) },
                                 onToggleForce = vm::toggleForcePreview,
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = Modifier.fillMaxSize().focusRequester(inspectorFocus).focusGroup(),
                             )
                         } else {
-                            ColorsAndTypePage(state, fonts, vm::editFile, vm::endGesture, Modifier.fillMaxSize())
+                            ColorsAndTypePage(state, fonts, vm::editFile, vm::endGesture, Modifier.fillMaxSize().focusRequester(inspectorFocus).focusGroup())
                         }
                     },
                     code = {

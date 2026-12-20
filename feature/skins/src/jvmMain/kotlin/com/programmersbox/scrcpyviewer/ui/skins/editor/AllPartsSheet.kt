@@ -29,9 +29,12 @@ import androidx.compose.material3.SnackbarData
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarVisuals
 import androidx.compose.material3.Text
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.skins.SkinSlot
 import com.programmersbox.scrcpyviewer.skins.SkinState
@@ -44,6 +47,9 @@ import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenu
 import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenuItem
 import com.programmersbox.scrcpyviewer.ui.theme.FilledTonalButton
 import com.programmersbox.scrcpyviewer.ui.theme.IconButton
+import com.programmersbox.scrcpyviewer.ui.theme.LocalForcedSkinState
+import com.programmersbox.scrcpyviewer.ui.theme.OutlinedTextField
+import com.programmersbox.scrcpyviewer.ui.theme.listRow
 import com.programmersbox.scrcpyviewer.ui.theme.InlineMenu
 import com.programmersbox.scrcpyviewer.ui.theme.LinearProgressIndicator
 import com.programmersbox.scrcpyviewer.ui.theme.OutlinedButton
@@ -79,6 +85,37 @@ private fun MenuItems() {
     DropdownMenuItem({ Text("Disabled") }, {}, Modifier.skinTag(SkinSlot.MenuItem, SkinState.Disabled), enabled = false)
 }
 
+/** Hover, Pressed and Focus looks forced on a few parts, each tagged with its state so a click picks it in the editor. */
+@Composable
+@OptIn(ExperimentalLayoutApi::class)
+private fun StateSamples() {
+    Label("States: hover, pressed, focus")
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        CompositionLocalProvider(LocalForcedSkinState provides (SkinSlot.Button to SkinState.Hover)) {
+            Button({}, Modifier.skinTag(SkinSlot.Button, SkinState.Hover)) { Text("Hover") }
+        }
+        CompositionLocalProvider(LocalForcedSkinState provides (SkinSlot.Button to SkinState.Pressed)) {
+            Button({}, Modifier.skinTag(SkinSlot.Button, SkinState.Pressed)) { Text("Pressed") }
+        }
+        CompositionLocalProvider(LocalForcedSkinState provides (SkinSlot.Field to SkinState.Focus)) {
+            OutlinedTextField(
+                // A picture of a focused field: no text-field semantics, so nothing mistakes it for the editor's own fields.
+                "Focus", {}, Modifier.width(120.dp).skinTag(SkinSlot.Field, SkinState.Focus).clearAndSetSemantics {},
+                readOnly = true, singleLine = true,
+            )
+        }
+        CompositionLocalProvider(LocalForcedSkinState provides (SkinSlot.ListRow to SkinState.Hover)) {
+            val shape = RoundedCornerShape(8.dp)
+            Text(
+                "Hover row",
+                Modifier.skinTag(SkinSlot.ListRow, SkinState.Hover).listRow(selected = false, shape = shape, hovered = true)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                style = MaterialTheme.typography.labelSmall,
+            )
+        }
+    }
+}
+
 /**
  * One of every skinned part: normal, selected/checked and disabled, plus an open menu, a tooltip, a snackbar and
  * progress. [popups] false draws the open menu inside the sheet instead of in a popup window.
@@ -100,6 +137,8 @@ fun AllPartsSheet(snackbar: SnackbarData, modifier: Modifier = Modifier, popups:
             IconButton({}, Modifier.skinTag(SkinSlot.IconButton, SkinState.Disabled), enabled = false) { Icon(Icons.Filled.Lock, "lock") }
             IconButton({}, Modifier.skinTag(SkinSlot.IconButton)) { Icon(Icons.Filled.Delete, "delete", tint = Color(0xFFD32F2F)) }
         }
+        // Clickable samples of states a pointer can't hold still: only in the editor's preview, so other renders don't change.
+        if (LocalPartTags.current != null) StateSamples()
         Label("Switch, checkbox, radio: off, on, disabled")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Switch(false, {}, Modifier.skinTag(SkinSlot.SwitchTrack))
