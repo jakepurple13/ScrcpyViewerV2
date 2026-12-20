@@ -118,8 +118,6 @@ private val StateNames = mapOf(
 /** How faint an inherited image or file row draws. */
 private const val DimAlpha = 0.4f
 
-private val SliceLabels = listOf("Top", "Right", "Bottom", "Left")
-
 /** The last non-null [value] seen, so an exit animation still draws what was there. */
 @Composable
 private fun <T : Any> rememberLastNonNull(value: T?): T? {
@@ -170,7 +168,13 @@ internal fun ImageSection(
         }
 
         Text("Stretch edges", style = MaterialTheme.typography.titleSmall)
-        SliceFields(image.slice, "${slot.json}/${state?.json ?: "normal"}/slice", enabled, actions)
+        val info = rememberFileInfo(image.path, imageFile)
+        val bitmap = rememberSkinBitmap(info?.file)
+        val gesture = "${slot.json}/${state?.json ?: "normal"}/slice"
+        SliceEditor(
+            bitmap, info?.size?.let { (w, h) -> w.toInt() to h.toInt() } ?: (0 to 0), image.slice, image.pixelated, enabled,
+            { actions.slice(it, gesture) }, actions.sliceDone,
+        )
         ChoiceRow(
             "Middle and edges", RepeatOptions, image.repeat,
             { r -> if (r != null && r != image.repeat) actions.repeat(r) }, enabled,
@@ -318,6 +322,17 @@ private fun ImageFileRow(
     }
 }
 
+/** [file] decoded off the main thread; null for no file or until it is read. */
+@Composable
+private fun rememberSkinBitmap(file: Path?): SkinBitmap? = produceState<SkinBitmap?>(null, file) {
+    value = if (file == null) {
+        null
+    } else withContext(Dispatchers.IO) {
+        val stamp = SkinImageFiles.stamp(listOf(file))
+        SkinImageCache.peek(file, stamp, hiDpi = false) ?: SkinImageCache.load(file, stamp, hiDpi = false)
+    }
+}.value
+
 /** [file] fitted into a [width] × [height] box on a checkerboard, decoded off the main thread; empty for null. */
 @Composable
 private fun ImageThumb(
@@ -327,14 +342,7 @@ private fun ImageThumb(
     modifier: Modifier = Modifier,
     alpha: Float = 1f,
 ) {
-    val bitmap by produceState<SkinBitmap?>(null, file) {
-        value = if (file == null) {
-            null
-        } else withContext(Dispatchers.IO) {
-            val stamp = SkinImageFiles.stamp(listOf(file))
-            SkinImageCache.peek(file, stamp, hiDpi = false) ?: SkinImageCache.load(file, stamp, hiDpi = false)
-        }
-    }
+    val bitmap = rememberSkinBitmap(file)
     val light = MaterialTheme.colorScheme.surfaceVariant
     val dark = MaterialTheme.colorScheme.surfaceContainerHighest
     Box(
@@ -359,7 +367,7 @@ private fun ImageThumb(
     }
 }
 
-private fun DrawScope.checkerboard(a: androidx.compose.ui.graphics.Color, b: androidx.compose.ui.graphics.Color, cell: Float) {
+internal fun DrawScope.checkerboard(a: androidx.compose.ui.graphics.Color, b: androidx.compose.ui.graphics.Color, cell: Float) {
     drawRect(a)
     var y = 0
     while (y * cell < size.height) {
@@ -369,38 +377,6 @@ private fun DrawScope.checkerboard(a: androidx.compose.ui.graphics.Color, b: and
             x++
         }
         y++
-    }
-}
-
-/** Four number fields for the insets. Typing sends each valid number; a focus loss ends the gesture. */
-@Composable
-private fun SliceFields(slice: List<Int>, gesture: String, enabled: Boolean, actions: ImageActions) {
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        for (i in 0 until 4) {
-            val value = slice.getOrElse(i) { 0 }
-            var text by remember(value) { mutableStateOf(value.toString()) }
-            var hadFocus by remember { mutableStateOf(false) }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(SliceLabels[i], style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { raw ->
-                        val digits = raw.filter(Char::isDigit).take(4)
-                        text = digits
-                        val n = digits.toIntOrNull()
-                        if (n != null && n != value) actions.slice(slice.toMutableList().also { it[i] = n }, "$gesture/$i")
-                    },
-                    modifier = Modifier.onFocusChanged {
-                        if (hadFocus && !it.isFocused) actions.sliceDone()
-                        hadFocus = it.isFocused
-                    },
-                    enabled = enabled,
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyMedium,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                )
-            }
-        }
     }
 }
 
