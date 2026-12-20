@@ -32,7 +32,7 @@ class AiSkillTest {
         assertTrue(rendered.startsWith("---\nname: scrcpy-vwr-actions\n"))
         val frontmatter = rendered.substringAfter("---\n").substringBefore("\n---\n")
         assertTrue(frontmatter.lines().any { it.startsWith("description: ") })
-        assertTrue("scrcpy-vwr-skill-version: 7" in frontmatter)
+        assertTrue("scrcpy-vwr-skill-version: 8" in frontmatter)
         assertTrue("network" in frontmatter.lines().first { it.startsWith("description: ") })
     }
 
@@ -146,6 +146,58 @@ class AiSkillTest {
                 java.nio.file.Files.createTempDirectory("skins-doc"), scope,
             ) { setOf("Trebuchet MS", "Impact") }.apply { start() }
             blocks.forEach { assertEquals(emptyList(), repo.check(it).problems, it.take(60)) }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun versionBumped() {
+        assertEquals(8, AiSkill.VERSION)
+    }
+
+    @Test
+    fun skinsDocHasImageSkinsSection() {
+        assertTrue(Regex("(?m)^## .*Image skins").containsMatchIn(skins))
+        listOf(
+            "zip -r", "tar -a -c -f", ".vwrskin.tmp", "\"format\": 2", "\"slice\"", "\"pixelated\"", "\"repeat\"",
+            "4096", "8 MB",
+        ).forEach { assertTrue(it in skins, it) }
+    }
+
+    @Test
+    fun imageExamplePacksClean() {
+        val json = Regex("```json\n(.*?)\n```", RegexOption.DOT_MATCHES_ALL).findAll(skins).map { it.groupValues[1] }
+            .first { "\"image\"" in it }
+        val root = java.nio.file.Files.createTempDirectory("skin-doc-pack")
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Job())
+        try {
+            val folder = root.resolve("pack").also { java.nio.file.Files.createDirectories(it.resolve("images")) }
+            java.nio.file.Files.writeString(folder.resolve("skin.json"), json)
+            val paths = Regex("\"(images/[^\"]+)\"").findAll(json).map { it.groupValues[1] }.toSet()
+            assertTrue(paths.isNotEmpty())
+            paths.forEach { name ->
+                val png = java.awt.image.BufferedImage(48, 48, java.awt.image.BufferedImage.TYPE_INT_RGB)
+                for (y in 0 until 48) for (x in 0 until 48) png.setRGB(x, y, 0x808080)
+                java.nio.file.Files.createDirectories(folder.resolve(name).parent)
+                javax.imageio.ImageIO.write(png, "png", folder.resolve(name).toFile())
+            }
+            val zip = root.resolve("pack.vwrskin")
+            java.util.zip.ZipOutputStream(java.nio.file.Files.newOutputStream(zip)).use { out ->
+                java.nio.file.Files.walk(folder).filter { java.nio.file.Files.isRegularFile(it) }.forEach { f ->
+                    out.putNextEntry(java.util.zip.ZipEntry(folder.relativize(f).toString().replace('\\', '/')))
+                    out.write(java.nio.file.Files.readAllBytes(f))
+                    out.closeEntry()
+                }
+            }
+            val repo = com.programmersbox.scrcpyviewer.skins.SkinRepository(
+                root.resolve("skins"), scope,
+                { file, _ ->
+                    val rgb = javax.imageio.ImageIO.read(file.toFile()).getRGB(24, 24)
+                    0xFF000000L or (rgb.toLong() and 0xFFFFFF)
+                },
+            ) { setOf("Trebuchet MS", "Impact", "Georgia") }.apply { start() }
+            assertEquals(emptyList(), repo.checkPackage(zip).problems)
         } finally {
             scope.cancel()
         }
