@@ -332,7 +332,7 @@ private fun EditorBody(
                     partsList = {
                         PartsList(state.picked, swatches, vm::pick, Modifier.fillMaxSize().focusRequester(sideFocus).focusGroup(), warnings, images)
                     },
-                    partPicker = { PartDropdown(state.picked, swatches, vm::pick, Modifier.focusRequester(sideFocus).focusGroup(), warnings) },
+                    partPicker = { PartDropdown(state.picked, swatches, vm::pick, Modifier.focusRequester(sideFocus).focusGroup(), warnings, images) },
                     preview = {
                         SkinPreview(
                             state.looks, state.previewDark, user, Modifier.fillMaxSize(),

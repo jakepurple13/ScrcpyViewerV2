@@ -151,6 +151,22 @@ class SliceEditorTest {
     }
 
     @Test
+    fun emptiedFieldResetsOnBlur() {
+        editor(300, 30 to 30, listOf(3, 4, 5, 6), Log(), bitmap = checker()) {
+            fun fields() = nodes().filter { it.config.getOrNull(SemanticsProperties.EditableText) != null }
+            fun SemanticsNode.shown() = config.getOrNull(SemanticsProperties.EditableText)!!.text
+            fields()[0].config[SemanticsActions.RequestFocus].action?.invoke()
+            frames(3)
+            fields()[0].config[SemanticsActions.SetText].action?.invoke(AnnotatedString(""))
+            frames(3)
+            assertEquals("", fields()[0].shown(), "empty while typing")
+            fields()[1].config[SemanticsActions.RequestFocus].action?.invoke()
+            frames(5)
+            assertEquals("3", fields()[0].shown(), "back to the value after blur")
+        }
+    }
+
+    @Test
     fun guideLabels() {
         editor(300, 30 to 30, listOf(8, 2, 3, 4), Log(), bitmap = checker()) {
             val t = texts()

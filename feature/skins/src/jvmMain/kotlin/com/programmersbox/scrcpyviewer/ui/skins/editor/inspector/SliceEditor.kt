@@ -300,7 +300,11 @@ private fun SliceFields(slice: List<Int>, size: Pair<Int, Int>, enabled: Boolean
                         }
                     },
                     modifier = Modifier.onFocusChanged {
-                        if (hadFocus && !it.isFocused) onDone()
+                        if (hadFocus && !it.isFocused) {
+                            // A blank or clamped-away entry goes back to the value the slice really has.
+                            if (text != value.toString()) text = value.toString()
+                            onDone()
+                        }
                         hadFocus = it.isFocused
                     },
                     enabled = enabled,
