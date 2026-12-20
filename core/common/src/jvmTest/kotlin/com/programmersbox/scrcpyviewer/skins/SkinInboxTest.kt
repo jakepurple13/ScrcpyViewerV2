@@ -24,7 +24,7 @@ class SkinInboxTest {
     private val skinsDir = root.resolve("skins")
     private val inboxDir = root.resolve("skins-inbox")
     private val scope = CoroutineScope(Job())
-    private val skins = SkinRepository(skinsDir, scope) { emptySet() }.apply { start() }
+    private val skins = SkinRepository(skinsDir, scope) { setOf("Arial") }.apply { start() }
     private val settings = AppSettings(root.resolve("settings.json"))
     private var now = 0L
     private val inbox = SkinInbox(inboxDir, skins, settings) { now }
@@ -130,5 +130,14 @@ class SkinInboxTest {
         assertEquals(ThemeMode.Dark, s.themeMode)
         assertEquals(ThemePalette.Indigo.name, s.themePalette)
         assertTrue(s.retroPalette)
+    }
+
+    @Test
+    fun sampleNameExtendingSampleIsAddedAsNumberedCopy() {
+        drop("eq.json", minimal("Equalizer", ""","extends":"Equalizer","type":{"font":"Arial","display":"Arial"},"colors":{"primary":"#FF71CE"}"""))
+        inbox.processOnce()
+        val error = inboxDir.resolve("rejected/eq.json.error.txt")
+        assertFalse(Files.exists(error), if (Files.exists(error)) Files.readString(error) else "")
+        assertEquals(idOf("Equalizer 2").value, settings.settings.value.customSkin)
     }
 }

@@ -51,6 +51,8 @@ object AiSkill {
         .replace("{{PATTERNS}}", PatternKind.entries.joinToString(", ") { "`${it.json}`" })
         .replace("{{ROLES}}", MaterialBase.light.keys.joinToString(", ") { "`$it`" })
         .replace("{{SAMPLES}}", BuiltinSkins.files.joinToString(", ") { (_, p) -> p.second.name })
+        .replace("{{SAMPLE_FONTS}}", BuiltinSkins.files.flatMap { (_, p) -> listOfNotNull(p.second.type.font, p.second.type.display) }
+            .distinct().joinToString(", "))
         .replace("{{SLOTS}}", SkinSlot.entries.joinToString("\n") { slot ->
             val states = SkinState.entries.filter { it in slot.states }.joinToString(", ") { it.json }
             "- `${slot.json}`: ${states.ifEmpty { "none" }}"

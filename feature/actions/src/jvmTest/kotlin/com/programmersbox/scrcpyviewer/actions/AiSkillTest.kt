@@ -163,5 +163,8 @@ class AiSkillTest {
             .first { it.startsWith("description: ") }.removePrefix("description: ")
         assertTrue(description.length <= 1024, "description is ${description.length} characters")
         assertTrue("vaporwave" in description)
+        // A plain YAML scalar can't hold ": " or " #"; strict frontmatter parsers would drop the whole skill.
+        assertFalse(": " in description, "YAML-breaking ': ' in the description")
+        assertFalse(" #" in description, "YAML-breaking ' #' in the description")
     }
 }

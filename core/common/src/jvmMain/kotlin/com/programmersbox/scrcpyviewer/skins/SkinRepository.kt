@@ -195,15 +195,46 @@ class SkinRepository(
         val parsed = SkinParser.parse(text)
         if (parsed is SkinParse.Failed) return SkinCheck(null, listOf(SkinError.Parse(parsed.message, parsed.line).label()))
         val ok = parsed as SkinParse.Ok
+        // The samples come with the first scan; a check that runs before it would miss every `extends`.
+        if (_entries.value.isEmpty()) rescan()
         val lookup = lookup()
-        val light = SkinResolver.resolve(ok.file, false, lookup)
+        // A sample's name is saved under the next free name (putFromInbox), so resolve it as that: a skin named
+        // "Equalizer" that extends the sample isn't a loop.
+        val sampleNamed = _entries.value.any { it.id.isBuiltin && it.name.equals(ok.file.name, ignoreCase = true) }
+        val asSaved = if (sampleNamed) ok.file.copy(name = uniqueName(ok.file.name)) else ok.file
+        val light = SkinResolver.resolve(asSaved, false, lookup)
         light.toError()?.let { return SkinCheck(ok.file, listOf(it.label())) }
-        val lightLines = warnings((light as SkinResolve.Ok).spec, ok.notes).map { it.describe() }
-        val dark = SkinResolver.resolve(ok.file, true, lookup)
+        val lightSpec = (light as SkinResolve.Ok).spec
+        val lightLines = warnings(lightSpec, ok.notes).map { it.describe() } +
+            unknownColors(ok.file, lightSpec.colors.keys)
+        val dark = SkinResolver.resolve(asSaved, true, lookup)
         val darkLines = (dark as? SkinResolve.Ok)?.let { d -> warnings(d.spec, emptyList()).map { it.describe() } }
             ?: listOfNotNull(dark.toError()?.label())
         return SkinCheck(ok.file, (lightLines + darkLines.filter { it !in lightLines }.map { "Dark: $it" }).distinct())
     }
+
+    /** A line for each `$name` in [file]'s own recipes that isn't one of the [known] colors: it would draw nothing. */
+    private fun unknownColors(file: SkinFile, known: Set<String>): List<String> = buildList {
+        fun color(c: SkinColor?, path: String) {
+            if (c is SkinColor.Token && c.name !in known) add("Unknown color \$${c.name} in $path")
+        }
+        fun recipe(r: Recipe, path: String) {
+            when (val f = r.fill) {
+                is SkinFill.Solid -> color(f.color, "$path.fill")
+                is SkinFill.Gradient -> f.colors.forEach { color(it, "$path.fill") }
+                is SkinFill.Pattern -> {
+                    color(f.color, "$path.fill")
+                    color(f.on, "$path.fill")
+                }
+                null -> Unit
+            }
+            color(r.text, "$path.text")
+            color(r.border?.color, "$path.border")
+            r.shadow?.forEach { color(it.color, "$path.shadow") }
+            r.states.forEach { (state, over) -> recipe(over, "$path.states.${state.json}") }
+        }
+        file.components.forEach { (slot, r) -> recipe(r, "components.${slot.json}") }
+    }.distinct()
 
     /**
      * Writes a skin an AI tool dropped in the inbox. A user skin with the same name (any case) gets its text replaced

@@ -210,4 +210,27 @@ class SkinRepositoryTest {
         assertEquals("Equalizer 2", r.entries.value.single { it.id == id }.name)
         assertEquals(sample, r.entries.value.single { it.id == sample.id })
     }
+
+    @Test
+    fun checkBeforeFirstScanStillSeesSamples() {
+        val r = repo()
+        assertEquals(emptyList(), r.check(minimal("Mine", ""","extends":"Equalizer"""")).problems)
+    }
+
+    @Test
+    fun checkAcceptsSampleNameExtendingThatSample() {
+        val r = repo().apply { start() }
+        assertEquals(emptyList(), r.check(minimal("Equalizer", ""","extends":"Equalizer"""")).problems)
+    }
+
+    @Test
+    fun checkReportsUnknownColorNames() {
+        val r = repo().apply { start() }
+        val problems = r.check(
+            minimal("Typo", ""","colors":{"neon":"#FF71CE"},"components":{"button":{"text":"${'$'}primay","shadow":{"color":"${'$'}neon/50"},"states":{"hover":{"fill":{"gradient":["${'$'}neon","${'$'}glow"]}}}}}"""),
+        ).problems
+        assertTrue(problems.any { "\$primay" in it && "components.button.text" in it }, "$problems")
+        assertTrue(problems.any { "\$glow" in it && "components.button.states.hover.fill" in it }, "$problems")
+        assertTrue(problems.none { "\$neon" in it }, "$problems")
+    }
 }

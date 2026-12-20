@@ -15,14 +15,18 @@ Decide the look first, then write it down:
 
 1. **Colors.** Pick 3 to 5 key colors that say the mood, then fill the roles in section 3 with them. Write both a
    light set (`colors`) and a dark set (`dark.colors`) unless the look only makes sense one way (a green-on-black
-   terminal); then leave `dark` out and the look stays the same in both modes.
+   terminal). Without a `dark` block, a skin that sets `background` or `surface` looks the same in both modes; one
+   that doesn't gets Material's dark colors under its own. With a `dark` block, any role you leave out of
+   `dark.colors` keeps its light value, so when you use bevel or soft borders set the `bevel*` and `soft*` tones in
+   `dark.colors` too.
 2. **Readable text.** Every text color must stand out from what it sits on. The app rejects a skin when body text on
    panes, text field text or selected row text is under 4.5:1, or filled button text or title bar text is under 3:1,
    in light or dark. The rejection names the part and the ratio, so you can fix it. Text on a gradient counts against
    its first color, and text on a pattern counts against the pattern's color.
-3. **Type.** `type.font` for body text, `type.display` for titles, and `type.titleWeight` (100 to 900). Pick fonts
-   most computers have: Arial, Verdana, Tahoma, Trebuchet MS, Georgia, Times New Roman, Courier New, Impact. A font
-   that isn't installed is rejected; pick another one and try again.
+3. **Type.** `type.font` for body text, `type.display` for titles, and `type.titleWeight` (100 to 900). `type` is
+   optional; leave a font out to keep the app's. A font that isn't installed is rejected, so pick installed ones: on
+   macOS and Windows, Arial, Verdana, Tahoma, Trebuchet MS, Georgia, Times New Roman, Courier New and Impact are; on
+   Linux, list the installed families with `fc-list : family` and pick from those.
 4. **Shape.** One `shape.corner` in dp for every part (0 for boxy, 999 for pills). A part can set its own.
 5. **Parts.** Give recipes at least to `titleBar`, `button`, `card`, `panel` and `field`, and to `listRow` and
    `railItem` with their `selected` state. Use gradients, patterns (scanlines, dither...), bevels, glows (shadows with
@@ -30,7 +34,8 @@ Decide the look first, then write it down:
 6. **Name.** Name the skin after the mood ("Vaporwave") and set `author` to your tool's name.
 
 To start from a sample and change only some of it, set `"extends"` to its name. The samples are {{SAMPLES}}.
-`"extends": "Material"` starts from the plain look.
+`"extends": "Material"` starts from the plain look. The samples use fonts many computers don't have ({{SAMPLE_FONTS}}); when you extend one, set `type.font` and `type.display` to installed fonts, or the skin is
+rejected.
 
 ## 2. The file
 
@@ -42,7 +47,7 @@ To start from a sample and change only some of it, set `"extends"` to its name. 
   "extends": "Material",             optional: a sample's or another skin's name
   "colors": { "<role>": "<hex>" },   light colors (and every color when there is no "dark")
   "dark": { "colors": { ... } },     optional: colors for dark mode, laid over "colors"
-  "type": { "font": "...", "display": "...", "titleWeight": 400, "scale": 1 },
+  "type": { "font": "...", "display": "...", "titleWeight": 400, "scale": 1 },   scale: 0.9 to 1.15
   "shape": { "corner": 8 },
   "components": { "<part>": { recipe } }
 }
@@ -59,9 +64,10 @@ Values:
 
 A recipe has these keys, all optional:
 - `fill`: a color; `{ "gradient": [c1, c2, ...], "angle": 180 }` (degrees, 180 runs top to bottom, 90 left to
-  right); or `{ "pattern": "<pattern>", "color": c, "on": c, "size": 2 }` (`on` is the color under the pattern).
+  right); or `{ "pattern": "<pattern>", "color": c, "on": c, "size": 2 }` (`color` is required; `on` is the color
+  under the pattern).
 - `text`: a color.
-- `border`: `{ "kind": "<kind>", "width": 1, "style": "solid", "color": c }`. `width`, `style` and `color` only apply
+- `border`: `{ "kind": "<kind>", "width": 1, "style": "solid", "color": c }`. `kind` is required. `width`, `style` and `color` only apply
   to `outline`; bevels and soft borders use the `bevel*` and `soft*` colors. Line styles: solid, dashed, dotted,
   double.
 - `corner`: dp, or 999 for a pill.
@@ -89,7 +95,9 @@ What they color:
 - `outline`: borders and dividers.
 - `bevelHi`, `bevelLight`, `bevelShadow`, `bevelDark`: bevel tones. `softLight`, `softDark`: soft border shadows.
 
-Any other Material role name (`secondary`, `tertiary`, `surfaceContainerLowest`, `errorContainer`...) also works.
+Other Material role names (`secondary`, `tertiary`, `surfaceContainerLowest`, `errorContainer`...) can be set in
+`colors` too. In recipes, use `$name` only for the roles above or names you set in `colors`; any other `$name` is
+rejected, because it would draw nothing.
 
 ## 4. Parts and their states
 
@@ -166,14 +174,17 @@ Each part, then the states it can have (none means it has no states):
 
 Never write into the skins folder. The app owns it.
 
-1. To change an existing skin, read it from the skins folder, change what the user asked for, and keep its `name`
+1. You can only add or change skins. To switch to a skin that already exists, ask the user to pick it in Scrcpy Vwr
+   (Settings › Appearance › Style › Custom); don't write it again.
+2. To change an existing skin, read it from the skins folder, change what the user asked for, and keep its `name`
    exactly. A skin you send with the name of one of the user's skins replaces that skin. A skin named like a sample
-   is added as a new skin with a number ("Equalizer 2"); samples never change.
-2. For a new skin, use a name that isn't in the skins folder, unless the user asked you to replace that skin.
-3. Write the JSON to `<slug>.json.tmp` in the skins inbox, then rename it to `<slug>.json`. The app reads only
+   is added as a new skin with a number ("Equalizer 2"); samples never change. Samples aren't in the skins folder:
+   to change one, write a skin that `extends` it.
+3. For a new skin, use a name that isn't in the skins folder, unless the user asked you to replace that skin.
+4. Write the JSON to `<slug>.json.tmp` in the skins inbox, then rename it to `<slug>.json`. The app reads only
    `*.json`, so the rename keeps it from reading a half-written file. Quote the folder path; it may contain spaces:
    `cd "{{SKIN_INBOX_DIR}}"; mv <slug>.json.tmp <slug>.json`
-4. Wait about 5 seconds, then check:
+5. Wait about 5 seconds, then check:
    - The file is gone: the app added the skin and switched to it. The user sees "✦ <author> made the skin <name>".
    - The file is in the `rejected` folder in the inbox: read `rejected/<slug>.json.error.txt`. It lists every
      problem, one per line; lines starting `Dark: ` are about dark mode only. Fix them all and write the file again.
@@ -193,4 +204,4 @@ To go back to a built-in look, the user picks another style there.
 - Fonts are common ones.
 - You wrote only to the skins inbox, and the file was accepted, or you fixed everything in its `.error.txt`.
 - Tell the user what the look is (colors, fonts, the parts you styled) and that they can fine-tune it in
-  Settings › Appearance › Edit.
+  Settings › Appearance with **Edit skin**.

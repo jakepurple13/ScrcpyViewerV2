@@ -1,6 +1,6 @@
 ---
 name: scrcpy-vwr-actions
-description: Create or edit Scrcpy Vwr custom quick actions (toggles and run-once adb shell commands) and add them to the running app. Use when the user asks to make, add, write, change, or edit a Scrcpy Vwr action, quick action, toggle, or shell shortcut for the mirror window, such as "make a Scrcpy Vwr toggle for Bluetooth", "add a quick action", or "edit my Scrcpy Vwr action". Also use it to debug an Android app's network requests (HTTP, websockets, MQTT, DNS) captured by Scrcpy Vwr through its `scrcpy-vwr` MCP server, such as "why does the login request fail?" or "watch the MQTT topic". Also use it to change how Scrcpy Vwr looks: make, edit or pick a custom skin (theme) from a mood or style, such as "make Scrcpy Vwr look vaporwave" or "give it a Game Boy look".
+description: Create or edit Scrcpy Vwr custom quick actions (toggles and run-once adb shell commands) and add them to the running app. Use when the user asks to make, add, write, change, or edit a Scrcpy Vwr action, quick action, toggle, or shell shortcut for the mirror window, such as "make a Scrcpy Vwr toggle for Bluetooth", "add a quick action", or "edit my Scrcpy Vwr action". Also use it to debug an Android app's network requests (HTTP, websockets, MQTT, DNS) captured by Scrcpy Vwr through its `scrcpy-vwr` MCP server, such as "why does the login request fail?" or "watch the MQTT topic". Also use it to change how Scrcpy Vwr looks, to make or edit a custom skin (theme) from a mood or style, such as "make Scrcpy Vwr look vaporwave" or "give it a Game Boy look".
 metadata:
   scrcpy-vwr-skill-version: {{SKILL_VERSION}}
 ---
@@ -170,6 +170,8 @@ a mood into colors, fonts and parts, an example, and the steps. In short:
    `rejected/`: read `rejected/<slug>.json.error.txt`, fix every line, and write it again.
 
 Never write into the app's skins folder. To change an existing skin, keep its `name`.
+You can't switch to a skin that already exists without writing it again: to use one as it is, ask the user to pick
+it in Scrcpy Vwr (Settings › Appearance › Style › Custom).
 
 ## Debug network requests
 

@@ -152,11 +152,12 @@ fun main() {
     thread(name = "share-cache-sweep", isDaemon = true) { ShareFiles.clearStale() }
     val koin = startAppKoin()
     koin.get<ActionInbox>().start(koin.get<AppScope>())
-    koin.get<SkinInbox>().start(koin.get<AppScope>())
     // The AI agent server: listens while Settings › AI has it on (off by default), restarts when its settings change.
     koin.get<AgentServer>().followSettings(koin.get<AppScope>())
     val appSettings = koin.get<AppSettings>()
     val skins = koin.get<SkinRepository>().also { it.start() }
+    // After the skins scan, so a skin waiting in the inbox sees the samples it extends.
+    koin.get<SkinInbox>().start(koin.get<AppScope>())
     val mirrorController = koin.get<MirrorController>()
     val adbClient = koin.get<AdbClient>()
     val updateManager = koin.get<UpdateManager>()
