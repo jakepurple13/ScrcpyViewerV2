@@ -1,6 +1,13 @@
 package com.programmersbox.scrcpyviewer.ui.settings
 
 import com.programmersbox.scrcpyviewer.skins.BuiltinSkins
+import com.programmersbox.scrcpyviewer.skins.ClashChoice
+import com.programmersbox.scrcpyviewer.skins.ImportResult
+import com.programmersbox.scrcpyviewer.skins.SkinEntry
+import com.programmersbox.scrcpyviewer.skins.SkinError
+import com.programmersbox.scrcpyviewer.skins.SkinId
+import com.programmersbox.scrcpyviewer.skins.SkinRepository
+import com.programmersbox.scrcpyviewer.skins.skinSwatches
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.programmersbox.scrcpyviewer.actions.AiSkillInstaller
@@ -98,7 +105,27 @@ data class SettingsUiState(
     val agent: AgentUiState = AgentUiState(),
     /** The downloaded tools Settings › Tools manages. */
     val tools: ToolsUiState = ToolsUiState(),
+    /** Samples first, then the user's skins, for Settings › Appearance. */
+    val skins: List<SkinRow> = emptyList(),
+    /** The skin dialog being shown, if any. */
+    val skinDialog: SkinDialog? = null,
 )
+
+/** One row of the skin list. [swatches] is empty for a skin with an error; [extends] is its parent's name. */
+data class SkinRow(val entry: SkinEntry, val swatches: List<Long>, val extends: String?)
+
+sealed interface SkinDialog {
+    /** Importing [source] would replace the user skin named [name]. */
+    data class Clash(val source: Path, val name: String) : SkinDialog
+
+    /** The import was refused: [error] says why, or [message] when it was only a failed copy. */
+    data class Refused(val fileName: String, val error: SkinError?, val message: String?) : SkinDialog
+
+    data class ConfirmDelete(val id: SkinId, val name: String, val fileName: String) : SkinDialog
+
+    /** A skin action ([what], e.g. "Export") failed after the user asked for it; [message] says why. */
+    data class Failed(val what: String, val message: String) : SkinDialog
+}
 
 /**
  * The Perfetto trace processor as Settings › Tools shows it. [scanned] is false until the first look at the disk is
@@ -206,6 +233,8 @@ class SettingsViewModel(
     private val telemetry: Telemetry,
     private val agent: AgentAccess,
     private val traceTool: TraceTool,
+    private val skins: SkinRepository,
+    private val files: SettingsFileDialogs,
     scope: CoroutineScope = defaultViewModelScope(),
 ) : ViewModel(scope) {
     private val agentTools = MutableStateFlow(AiTool.entries.map { AgentToolRow(it, AgentConfigStatus.NotAdded) })
@@ -228,6 +257,13 @@ class SettingsViewModel(
     private val aiRows = MutableStateFlow<List<AiSkillRow>>(emptyList())
     private val aiResult = MutableStateFlow<List<Pair<String, String?>>?>(null)
     private val installId = MutableStateFlow("")
+    private val skinDialog = MutableStateFlow<SkinDialog?>(null)
+    private val skinRows: Flow<List<SkinRow>> = skins.entries.map { list ->
+        list.map { e ->
+            val swatches = if (e.error == null) skins.resolve(e.id, false)?.let(::skinSwatches).orEmpty() else emptyList()
+            SkinRow(e, swatches, e.file?.extends)
+        }
+    }
 
     val state: StateFlow<SettingsUiState> = combine(
         appSettings.settings, presets.presets, presets.defaultPresetId, bundledVersion, customVersion,
@@ -240,6 +276,8 @@ class SettingsViewModel(
         .combine(telemetry.recent) { s, r -> s.copy(telemetryEnabled = telemetry.enabled, recent = r) }
         .combine(installId) { s, id -> s.copy(installId = id) }
         .combine(agentState) { s, a -> s.copy(agent = a) }
+        .combine(skinRows) { s, rows -> s.copy(skins = rows) }
+        .combine(skinDialog) { s, d -> s.copy(skinDialog = d) }
         .combine(combine(traceTool.state, traceTool.scanned) { t, scanned -> ToolsUiState(t, scanned, traceTool.build) }) { s, t -> s.copy(tools = t) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, SettingsUiState(telemetryEnabled = telemetry.enabled))
 
@@ -452,6 +490,87 @@ class SettingsViewModel(
     fun setStyle(style: ThemeStyle) = themeChange {
         val skin = if (style == ThemeStyle.Custom && it.customSkin == null) BuiltinSkins.first.value else it.customSkin
         it.copy(themeStyle = style.name, customSkin = skin)
+    }
+
+    /** Picks skin [id] for the Custom style. */
+    fun pickSkin(id: SkinId) = themeChange { it.copy(customSkin = id.value) }
+
+    /** Writes a new skin that extends [startFrom] and picks it. */
+    fun newSkin(name: String, startFrom: String) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { skins.create(name, startFrom) }
+                .onSuccess(::pickSkin)
+                .onFailure { skinDialog.value = SkinDialog.Failed("Create", it.message ?: "Could not write the skin") }
+        }
+    }
+
+    /** Copies [source] into the skins folder and picks the copy; a name clash or a refusal opens a dialog. */
+    fun importSkin(source: Path) = importWith(source, null)
+
+    /** The clash dialog's answer; null (Cancel) closes it and changes nothing. */
+    fun resolveClash(choice: ClashChoice?) {
+        val clash = skinDialog.value as? SkinDialog.Clash ?: return
+        skinDialog.value = null
+        if (choice != null) importWith(clash.source, choice)
+    }
+
+    private fun importWith(source: Path, onClash: ClashChoice?) {
+        viewModelScope.launch {
+            when (val result = withContext(Dispatchers.IO) { skins.import(source, onClash) }) {
+                is ImportResult.Imported -> { skinDialog.value = null; pickSkin(result.id) }
+                is ImportResult.Clash -> skinDialog.value = SkinDialog.Clash(source, result.existing)
+                is ImportResult.Invalid -> skinDialog.value =
+                    SkinDialog.Refused(source.fileName.toString(), result.error, null)
+                is ImportResult.Failed -> skinDialog.value =
+                    SkinDialog.Refused(source.fileName.toString(), null, result.message)
+            }
+        }
+    }
+
+    /** Asks for a skin file, then imports it. Cancelling changes nothing. */
+    fun importSkinFromDialog() {
+        viewModelScope.launch { files.chooseSkinFile()?.let { importWith(it, null) } }
+    }
+
+    /** Asks where to save skin [id], then writes it. Cancelling changes nothing. */
+    fun exportSkin(id: SkinId) {
+        val entry = skins.entries.value.firstOrNull { it.id == id } ?: return
+        viewModelScope.launch {
+            val target = files.chooseSkinExport("${skins.slug(entry.name)}.json") ?: return@launch
+            withContext(Dispatchers.IO) { skins.export(id, target) }
+                .onFailure { skinDialog.value = SkinDialog.Failed("Export", it.message ?: "Could not write the file") }
+        }
+    }
+
+    /** Copies skin [id] and picks the copy, so Duplicate to edit lands on it. */
+    fun duplicateSkin(id: SkinId) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { skins.duplicate(id) }
+                .onSuccess(::pickSkin)
+                .onFailure { skinDialog.value = SkinDialog.Failed("Duplicate", it.message ?: "Could not write the skin") }
+        }
+    }
+
+    /** Opens the delete dialog for a user skin; samples can't be deleted. */
+    fun askDeleteSkin(id: SkinId) {
+        if (id.isBuiltin) return
+        val entry = skins.entries.value.firstOrNull { it.id == id } ?: return
+        skinDialog.value = SkinDialog.ConfirmDelete(id, entry.name, entry.fileName ?: id.value)
+    }
+
+    /** Deletes the skin the dialog names. If it was the picked one, the first sample takes its place. */
+    fun confirmDeleteSkin() {
+        val ask = skinDialog.value as? SkinDialog.ConfirmDelete ?: return
+        skinDialog.value = null
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { skins.delete(ask.id) }
+                .onSuccess { if (appSettings.settings.value.customSkin == ask.id.value) pickSkin(BuiltinSkins.first) }
+                .onFailure { skinDialog.value = SkinDialog.Failed("Delete", it.message ?: "Could not delete the file") }
+        }
+    }
+
+    fun dismissSkinDialog() {
+        skinDialog.value = null
     }
 
     fun setRetroPalette(value: Boolean) = appSettings.update { it.copy(retroPalette = value) }

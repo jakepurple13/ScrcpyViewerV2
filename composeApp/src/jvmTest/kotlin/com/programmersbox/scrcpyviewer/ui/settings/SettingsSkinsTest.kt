@@ -1,0 +1,180 @@
+package com.programmersbox.scrcpyviewer.ui.settings
+
+import com.programmersbox.scrcpyviewer.actions.AiSkillInstaller
+import com.programmersbox.scrcpyviewer.agent.AgentAccess
+import com.programmersbox.scrcpyviewer.presets.PresetStore
+import com.programmersbox.scrcpyviewer.skins.BuiltinSkins
+import com.programmersbox.scrcpyviewer.skins.ClashChoice
+import com.programmersbox.scrcpyviewer.skins.SkinId
+import com.programmersbox.scrcpyviewer.state.AppSettings
+import com.programmersbox.scrcpyviewer.telemetry.Telemetry
+import com.programmersbox.scrcpyviewer.ui.bugreport.FakeTraceTool
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.io.path.exists
+import kotlin.io.path.name
+import kotlin.io.path.writeText
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class SettingsSkinsTest {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    private val dir = Files.createTempDirectory("settings-skins-vm")
+    private val skinsDir = dir.resolve("skins")
+    private val settings = AppSettings(dir.resolve("settings.json"))
+    private val repo = testSkins(scope, skinsDir)
+    private var importChoice: Path? = null
+    private var exportChoice: Path? = null
+    private val dialogs = object : SettingsFileDialogs by NoSettingsDialogs {
+        override suspend fun chooseSkinFile() = importChoice
+        override suspend fun chooseSkinExport(suggestedName: String) = exportChoice
+    }
+
+    private fun vm() = SettingsViewModel(
+        settings, PresetStore(dir.resolve("presets.json"), scope),
+        object : SettingsAdb {
+            override fun bundledAdb(): Path = dir.resolve("adb")
+            override suspend fun version(path: Path): String? = null
+            override fun restartTracker() = Unit
+        },
+        AiSkillInstaller(dir.resolve("home"), dir.resolve("inbox"), dir.resolve("actions.json")),
+        Telemetry.Noop, AgentAccess.None, FakeTraceTool(), repo, dialogs, scope,
+    ).also {
+        repo.rescan()
+        // The view model loads some state on IO threads at start; wait for it so later reads are stable.
+        waitFor { it.state.value.skins.isNotEmpty() && it.state.value.aiSkill.isNotEmpty() }
+    }
+
+    private fun waitFor(what: () -> Boolean) = runBlocking {
+        withTimeout(10_000) { while (!what()) delay(10) }
+    }
+
+    private fun skinFile(name: String, text: String = """{"format":1,"name":"$name"}"""): Path =
+        Files.createDirectories(dir.resolve("in")).resolve("$name.json").also { it.writeText(text) }
+
+    private fun userEntries() = repo.entries.value.filter { !it.id.isBuiltin }
+
+    @Test
+    fun pickSkinSetsCustomSkin() {
+        val vm = vm()
+        vm.pickSkin(BuiltinSkins.ids[1])
+        assertEquals(BuiltinSkins.ids[1].value, settings.settings.value.customSkin)
+    }
+
+    @Test
+    fun newSkinCreatesFileAndPicksIt() {
+        val vm = vm()
+        vm.newSkin("Pixel Noir", "Equalizer")
+        waitFor { settings.settings.value.customSkin == "pixel-noir.json" }
+        val text = skinsDir.resolve("pixel-noir.json").toFile().readText()
+        assertTrue(Regex(""""extends"\s*:\s*"Equalizer"""").containsMatchIn(text), text)
+    }
+
+    @Test
+    fun importWithSampleNameAddsSuffix() {
+        val vm = vm()
+        vm.importSkin(skinFile("Equalizer"))
+        waitFor { userEntries().isNotEmpty() }
+        assertEquals(listOf("Equalizer 2"), userEntries().map { it.name })
+        assertNull(vm.state.value.skinDialog)
+    }
+
+    @Test
+    fun importClashAsksThenKeepBoth() {
+        val vm = vm()
+        repo.create("Dusk", "Material").getOrThrow()
+        val source = skinFile("Dusk")
+        vm.importSkin(source)
+        waitFor { vm.state.value.skinDialog is SkinDialog.Clash }
+        assertEquals(1, userEntries().size)
+        vm.resolveClash(ClashChoice.KeepBoth)
+        waitFor { userEntries().size == 2 }
+        val added = userEntries().first { it.name == "Dusk 2" }
+        waitFor { settings.settings.value.customSkin == added.id.value }
+        assertNull(vm.state.value.skinDialog)
+    }
+
+    @Test
+    fun importInvalidIsRefused() {
+        val vm = vm()
+        val before = userEntries()
+        vm.importSkin(skinFile("broken", "{"))
+        waitFor { vm.state.value.skinDialog is SkinDialog.Refused }
+        val refused = vm.state.value.skinDialog as SkinDialog.Refused
+        assertEquals("broken.json", refused.fileName)
+        assertTrue(refused.error != null)
+        assertEquals(before, userEntries())
+        assertTrue(!skinsDir.exists() || Files.list(skinsDir).use { it.count() } == 0L)
+    }
+
+    @Test
+    fun cancelledImportChangesNothing() {
+        val vm = vm()
+        val before = settings.settings.value
+        vm.importSkinFromDialog()
+        assertEquals(emptyList(), userEntries())
+        assertEquals(before, settings.settings.value)
+        assertNull(vm.state.value.skinDialog)
+    }
+
+    @Test
+    fun cancelledExportChangesNothing() {
+        val vm = vm()
+        val before = settings.settings.value
+        vm.exportSkin(BuiltinSkins.first)
+        assertEquals(before, settings.settings.value)
+        assertNull(vm.state.value.skinDialog)
+        assertTrue(Files.list(dir).use { s -> s.noneMatch { it.name.endsWith(".json") && it.name != "settings.json" } })
+    }
+
+    @Test
+    fun exportWritesTheChosenFile() {
+        val vm = vm()
+        exportChoice = dir.resolve("out.json")
+        vm.exportSkin(BuiltinSkins.first)
+        waitFor { exportChoice!!.exists() }
+    }
+
+    @Test
+    fun deletingPickedSkinPicksFirstSample() {
+        val vm = vm()
+        val id = repo.create("Gone", "Material").getOrThrow()
+        vm.setStyle(com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle.Custom)
+        vm.pickSkin(id)
+        waitFor { vm.state.value.skins.any { it.entry.id == id } }
+        vm.askDeleteSkin(id)
+        val ask = vm.state.value.skinDialog as SkinDialog.ConfirmDelete
+        assertEquals("gone.json", ask.fileName)
+        vm.confirmDeleteSkin()
+        waitFor { settings.settings.value.customSkin == BuiltinSkins.first.value }
+        assertTrue(!skinsDir.resolve("gone.json").exists())
+        assertEquals("Custom", settings.settings.value.themeStyle)
+        assertNull(vm.state.value.skinDialog)
+    }
+
+    @Test
+    fun samplesCantBeDeleted() {
+        val vm = vm()
+        vm.askDeleteSkin(BuiltinSkins.first)
+        assertNull(vm.state.value.skinDialog)
+    }
+
+    @Test
+    fun rowsCarrySwatchesAndParent() {
+        val vm = vm()
+        repo.create("Child", "Equalizer").getOrThrow()
+        waitFor { vm.state.value.skins.any { it.entry.name == "Child" } }
+        val rows = vm.state.value.skins
+        assertEquals(5, rows.first { it.entry.id == BuiltinSkins.first }.swatches.size)
+        assertEquals("Equalizer", rows.first { it.entry.name == "Child" }.extends)
+        assertEquals(SkinId("child.json"), rows.last().entry.id)
+    }
+}

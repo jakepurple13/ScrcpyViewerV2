@@ -103,7 +103,7 @@ class ToolsSettingsTest {
                 override fun restartTracker() = Unit
             },
             AiSkillInstaller(dir.resolve("home"), dir.resolve("inbox"), dir.resolve("actions.json")),
-            Telemetry.Noop, AgentAccess.None, tool, scope,
+            Telemetry.Noop, AgentAccess.None, tool, com.programmersbox.scrcpyviewer.ui.settings.testSkins(scope), com.programmersbox.scrcpyviewer.ui.settings.NoSettingsDialogs, scope,
         )
         val shown = runBlocking { withTimeout(5_000) { vm.state.first { it.tools.trace == ready } } }
         assertEquals(build, shown.tools.build)

@@ -77,6 +77,9 @@ class SkinRepository(
     private val scope: CoroutineScope,
     installedFonts: () -> Set<String> = ::systemFontFamilies,
 ) {
+    /** The user's skins folder, for Open skins folder. It may not exist until the first skin is written. */
+    val skinsDir: Path get() = dir
+
     private val fonts by lazy { installedFonts().mapTo(mutableSetOf()) { it.lowercase() } }
     private val _entries = MutableStateFlow(emptyList<SkinEntry>())
     private val lastGood = ConcurrentHashMap<Pair<SkinId, Boolean>, ResolvedSkinSpec>()
