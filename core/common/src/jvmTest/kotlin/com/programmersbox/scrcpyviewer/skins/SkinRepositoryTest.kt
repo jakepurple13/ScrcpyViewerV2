@@ -128,4 +128,44 @@ class SkinRepositoryTest {
         assertTrue(r.entry("w.json").warnings.any { it is SkinWarning.Note && "wobble" in it.text })
         assertTrue(r.entries.value.take(4).all { it.warnings.isEmpty() }, r.entries.value.take(4).toString())
     }
+
+    @Test
+    fun `createFrom writes the canonical file`() {
+        val r = repo()
+        val file = SkinFile(name = "Mine", author = "You")
+        val id = r.createFrom(file).getOrThrow()
+        assertEquals("mine.json", id.value)
+        assertEquals(SkinJson.encode(file), Files.readString(dir.resolve("mine.json")))
+        assertEquals("Mine", r.entry("mine.json").name)
+    }
+
+    @Test
+    fun `saving twice keeps both`() {
+        val r = repo()
+        val a = r.createFrom(SkinFile(name = "Mine")).getOrThrow()
+        val b = r.createFrom(SkinFile(name = "Mine")).getOrThrow()
+        assertTrue(a != b)
+        assertEquals("Mine", r.entry(a.value).name)
+        assertEquals("Mine 2", r.entry(b.value).name)
+    }
+
+    @Test
+    fun `createFrom gives a sample's name a number`() {
+        val r = repo()
+        val id = r.createFrom(SkinFile(name = "Equalizer")).getOrThrow()
+        assertEquals("Equalizer 2", r.entry(id.value).name)
+    }
+
+    @Test
+    fun `createFrom failure leaves the folder alone`() {
+        val r = repo()
+        val blocker = dir.resolve("mine.json.tmp")
+        Files.createDirectories(blocker)
+        Files.writeString(blocker.resolve("keep"), "x")
+        val before = Files.list(dir).use { l -> l.map { it.fileName.toString() }.sorted().toList() }
+        assertTrue(r.createFrom(SkinFile(name = "Mine")).isFailure)
+        val after = Files.list(dir).use { l -> l.map { it.fileName.toString() }.sorted().toList() }
+        assertEquals(before, after)
+        assertTrue(Files.exists(blocker.resolve("keep")))
+    }
 }

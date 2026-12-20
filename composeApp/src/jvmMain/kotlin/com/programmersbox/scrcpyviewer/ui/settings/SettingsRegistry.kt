@@ -62,6 +62,8 @@ class SettingsActions(
     val onDuplicateSkin: (com.programmersbox.scrcpyviewer.skins.SkinId) -> Unit = {},
     /** Duplicate to edit: copies the skin and opens the copy's editor. */
     val onDuplicateSkinToEdit: (com.programmersbox.scrcpyviewer.skins.SkinId) -> Unit = {},
+    /** Save this look as a skin: writes the current built-in style as a skin, picks it and opens its editor. */
+    val onSaveLook: (beforeChange: () -> Unit) -> Unit = {},
     val onAskDeleteSkin: (com.programmersbox.scrcpyviewer.skins.SkinId) -> Unit = {},
     val onConfirmDeleteSkin: () -> Unit = {},
     val onResolveSkinClash: (com.programmersbox.scrcpyviewer.skins.ClashChoice?) -> Unit = {},

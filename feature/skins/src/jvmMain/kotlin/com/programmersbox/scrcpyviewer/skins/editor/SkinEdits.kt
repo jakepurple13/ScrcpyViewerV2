@@ -1,7 +1,5 @@
 package com.programmersbox.scrcpyviewer.skins.editor
 
-import androidx.compose.material3.ColorScheme
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import com.programmersbox.scrcpyviewer.skins.MaterialBase
 import com.programmersbox.scrcpyviewer.skins.Recipe
@@ -15,6 +13,7 @@ import com.programmersbox.scrcpyviewer.skins.SkinType
 import com.programmersbox.scrcpyviewer.skins.overlay
 import com.programmersbox.scrcpyviewer.ui.theme.PaletteSeed
 import com.programmersbox.scrcpyviewer.ui.theme.generateScheme
+import com.programmersbox.scrcpyviewer.ui.theme.role
 
 /** The fields of a [Recipe] the inspector can reset on their own. */
 enum class RecipeField { Fill, Text, Border, Corner, Shadow, Offset, Brightness, Font }
@@ -76,25 +75,6 @@ fun paletteFromHue(hue: Float, dark: Boolean): Map<String, SkinColor> {
         val color = scheme.role(role)
         SkinColor.Hex(color?.toArgb()?.toLong()?.and(0xFFFFFFFFL) ?: base)
     }
-}
-
-private fun ColorScheme.role(name: String): Color? = when (name) {
-    "primary" -> primary
-    "onPrimary" -> onPrimary
-    "primaryContainer" -> primaryContainer
-    "onPrimaryContainer" -> onPrimaryContainer
-    "secondaryContainer" -> secondaryContainer
-    "onSecondaryContainer" -> onSecondaryContainer
-    "background" -> background
-    "surface" -> surface
-    "surfaceContainer" -> surfaceContainer
-    "surfaceContainerHigh" -> surfaceContainerHigh
-    "onSurface" -> onSurface
-    "onSurfaceVariant" -> onSurfaceVariant
-    "outline" -> outline
-    "outlineVariant" -> outlineVariant
-    "error" -> error
-    else -> null
 }
 
 /**

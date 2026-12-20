@@ -17,6 +17,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -60,6 +61,7 @@ import com.programmersbox.scrcpyviewer.state.appTheme
 import com.programmersbox.scrcpyviewer.ui.theme.LocalStyleTokens
 import com.programmersbox.scrcpyviewer.ui.theme.LocalThemeRevealOrigin
 import com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme
+import com.programmersbox.scrcpyviewer.ui.theme.Button
 import com.programmersbox.scrcpyviewer.ui.theme.Switch
 import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
 import com.programmersbox.scrcpyviewer.ui.theme.skinFillOr
@@ -103,6 +105,9 @@ internal fun StyleControl(b: SettingsBindings) {
         }
         AnimatedVisibility(theme.style == ThemeStyle.Custom, enter = expandVertically(layoutSpring()) + fadeIn(), exit = shrinkVertically(layoutSpring()) + fadeOut()) {
             SkinSection(b)
+        }
+        AnimatedVisibility(theme.style != ThemeStyle.Custom, enter = expandVertically(layoutSpring()) + fadeIn(), exit = shrinkVertically(layoutSpring()) + fadeOut()) {
+            SaveLookRow(theme.style, b.actions.onSaveLook)
         }
         AnimatedVisibility(theme.style == ThemeStyle.Retro, enter = expandVertically(layoutSpring()) + fadeIn(), exit = shrinkVertically(layoutSpring()) + fadeOut()) {
             // The segments go under the label when the label would get less than 160 dp.
@@ -149,6 +154,41 @@ internal fun StyleControl(b: SettingsBindings) {
             }
         }
     }
+}
+
+/** Writes the current built-in look as a skin you can edit; the theme reveal grows from the button. */
+@Composable
+private fun SaveLookRow(style: ThemeStyle, onSave: (beforeChange: () -> Unit) -> Unit) {
+    val origin = LocalThemeRevealOrigin.current
+    val source = rememberRevealSource()
+    AdaptiveRow(
+        text = {
+            Column {
+                Text(
+                    "Writes a skin file you can edit.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                // Glass only: its blur can't be held by a skin. The sentence grows in and out instead of snapping.
+                AnimatedVisibility(
+                    style == ThemeStyle.Glass,
+                    enter = expandVertically(layoutSpring()) + fadeIn(),
+                    exit = shrinkVertically(layoutSpring()) + fadeOut(),
+                ) {
+                    Text(
+                        "Glass blur isn't saved.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        },
+        control = {
+            Button(
+                // The reveal grows from the button only once the save has worked.
+                onClick = { onSave { source.mark(origin) } },
+                modifier = source.modifier,
+            ) { Text("Save this look as a skin…", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        },
+    )
 }
 
 @Composable

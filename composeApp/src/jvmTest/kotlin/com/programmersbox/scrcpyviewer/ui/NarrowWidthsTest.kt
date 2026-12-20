@@ -687,6 +687,40 @@ class NarrowWidthsTest {
         }
     }
 
+    // Settings › Appearance with a built-in style picked: the Save this look as a skin… button at every width.
+
+    @Test
+    fun `Settings - Save this look at every window width`() {
+        val settings = Settings().copy(themeStyle = ThemeStyle.Glass.name)
+        for (window in windows) onEdt {
+            val content = window - RAIL
+            val info = object : WindowInfo {
+                override val isWindowFocused = true
+                override val containerSize get() = IntSize(window, 2000)
+            }
+            val d = SceneDriver(ImageComposeScene(1280, 2000, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                        Surface {
+                            Box(Modifier.width(content.dp).height(2000.dp)) {
+                                SettingsContent(
+                                    SettingsUiState(settings = settings), UpdateUiState(),
+                                    SettingsNav(selected = SettingsCategoryId.Appearance), SettingsActions(),
+                                )
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                check(d, "Save this look as a skin…", content, "Settings Save this look at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
     // Settings › Appearance with the Custom style picked: the skin list's New skin… button at every width.
 
     @Test

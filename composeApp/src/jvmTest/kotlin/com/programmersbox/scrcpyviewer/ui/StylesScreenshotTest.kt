@@ -173,6 +173,21 @@ class StylesScreenshotTest {
         assertTrue(Files.size(out) > 10_000, "$name should not be blank")
     }
 
+    /** Settings › Appearance with Glass picked at 1000×700: the Save this look row and its note under the tiles. */
+    @Test fun `save look glass`() {
+        val out = outDir.resolve("styles-save-look-glass.png")
+        val s = settings(ThemeStyle.Glass, ThemeMode.Light, retroPalette = false)
+        renderToPng(1000, 700, out, settleMillis = 1_000) {
+            shell(s) {
+                SettingsContent(
+                    SettingsUiState(settings = s, skins = skinRows(skins.entries.value, s.customSkin, skins::resolve)), UpdateUiState(state = UpdateState.Idle, currentVersion = "1.12.0", lastChecked = Instant.EPOCH),
+                    SettingsNav(selected = SettingsCategoryId.Appearance), SettingsActions(),
+                )
+            }
+        }
+        assertTrue(Files.size(out) > 10_000, "styles-save-look-glass.png should not be blank")
+    }
+
     /** The styled chips: Logcat's toggles, the Apps filter with counts, and a row of assist chips. */
     private fun chips(style: ThemeStyle, mode: ThemeMode) {
         val name = "styles-chips-${style.name.lowercase()}-${mode.name.lowercase()}.png"

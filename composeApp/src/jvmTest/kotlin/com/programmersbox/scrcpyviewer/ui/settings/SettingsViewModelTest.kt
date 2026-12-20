@@ -15,6 +15,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -228,5 +229,108 @@ class SettingsViewModelTest {
         vm.setEmulatorHostAccess(true)
         assertEquals(false, settings.settings.value.blockQuic)
         assertEquals(true, settings.settings.value.emulatorHostAccess)
+    }
+
+    private class SaveRig(val vm: SettingsViewModel, val skins: com.programmersbox.scrcpyviewer.skins.SkinRepository, val editors: com.programmersbox.scrcpyviewer.skins.editor.SkinEditorWindows)
+
+    private fun saveRig(): SaveRig {
+        val skins = testSkins(scope)
+        val editors = com.programmersbox.scrcpyviewer.skins.editor.SkinEditorWindows()
+        val vm = SettingsViewModel(settings, presets, adb { "1.0.41 (35.0.2)" }, installer(), Telemetry.Noop, AgentAccess.None, FakeTraceTool(), skins, NoSettingsDialogs, editors, scope)
+        runBlocking { withTimeout(10_000) { vm.state.first { it.aiSkill.isNotEmpty() } } }
+        return SaveRig(vm, skins, editors)
+    }
+
+    /** Waits until the save's IO write and the settings change after it are done. */
+    private fun SettingsViewModel.afterSave(until: (SettingsUiState) -> Boolean) = settled(until)
+
+    @Test
+    fun saveLookPicksAndOpens() {
+        settings.update { it.copy(themeStyle = "Retro") }
+        val rig = saveRig()
+        val seen = mutableListOf<com.programmersbox.scrcpyviewer.state.Settings>()
+        val job = scope.launch { settings.settings.collect { seen += it } }
+        val before = seen.size
+        rig.vm.saveLookAsSkin()
+        val state = rig.vm.afterSave { it.settings.themeStyle == "Custom" }
+        // The editor opens right after the settings change, on the save's own thread.
+        runBlocking { withTimeoutOrNull(5_000) { rig.editors.open.first { it.isNotEmpty() } } }
+        job.cancel()
+        assertEquals("Custom", state.settings.themeStyle)
+        val id = assertNotNull(state.settings.customSkin)
+        assertEquals("my-retro-95-look.json", id)
+        assertEquals(listOf(com.programmersbox.scrcpyviewer.skins.SkinId(id)), rig.editors.open.value.map { it.id })
+        assertEquals("My Retro 95 look", rig.skins.entries.value.first { it.id.value == id }.name)
+        // One settings change: the window restyles once, never Custom-with-the-old-skin or a second pass.
+        assertEquals(1, seen.size - before)
+        assertNull(state.skinDialog)
+    }
+
+    @Test
+    fun failedSaveChangesNothing() {
+        settings.update { it.copy(themeStyle = "Retro", customSkin = "keep.json") }
+        val rig = saveRig()
+        // writeAtomic writes "<file>.tmp" first: a folder there that isn't empty makes the write fail.
+        val blocker = rig.skins.skinsDir.resolve("${rig.skins.slug("My Retro 95 look")}.json.tmp")
+        Files.createDirectories(blocker)
+        Files.writeString(blocker.resolve("x"), "x")
+        val seen = mutableListOf<com.programmersbox.scrcpyviewer.state.Settings>()
+        val job = scope.launch { settings.settings.collect { seen += it } }
+        val before = seen.size
+        rig.vm.saveLookAsSkin()
+        val state = rig.vm.afterSave { it.skinDialog != null }
+        job.cancel()
+        val dialog = state.skinDialog as SkinDialog.Failed
+        assertEquals("Save look", dialog.what)
+        assertEquals("Retro", settings.settings.value.themeStyle)
+        assertEquals("keep.json", settings.settings.value.customSkin)
+        assertEquals(before, seen.size)
+        assertEquals(emptyList(), rig.editors.open.value)
+    }
+
+    @Test
+    fun saveLookDoesNothingUnderCustom() {
+        settings.update { it.copy(themeStyle = "Custom", customSkin = "builtin:equalizer") }
+        val rig = saveRig()
+        rig.vm.saveLookAsSkin()
+        assertEquals(emptyList(), rig.editors.open.value)
+        assertEquals("builtin:equalizer", settings.settings.value.customSkin)
+    }
+
+    @Test
+    fun saveLookRunsBeforeChangeJustBeforeTheSettingsChange() {
+        settings.update { it.copy(themeStyle = "Retro") }
+        val rig = saveRig()
+        val styleWhenCalled = mutableListOf<String>()
+        rig.vm.saveLookAsSkin { styleWhenCalled += settings.settings.value.themeStyle }
+        rig.vm.afterSave { it.settings.themeStyle == "Custom" }
+        assertEquals(listOf("Retro"), styleWhenCalled)
+    }
+
+    @Test
+    fun failedSaveDoesNotCallBeforeChange() {
+        settings.update { it.copy(themeStyle = "Retro", customSkin = "keep.json") }
+        val rig = saveRig()
+        val blocker = rig.skins.skinsDir.resolve("${rig.skins.slug("My Retro 95 look")}.json.tmp")
+        Files.createDirectories(blocker)
+        Files.writeString(blocker.resolve("x"), "x")
+        var calls = 0
+        rig.vm.saveLookAsSkin { calls++ }
+        rig.vm.afterSave { it.skinDialog != null }
+        assertEquals(0, calls)
+    }
+
+    @Test
+    fun secondSaveWhileOneRunsIsIgnored() {
+        settings.update { it.copy(themeStyle = "Retro") }
+        val rig = saveRig()
+        var calls = 0
+        rig.vm.saveLookAsSkin { calls++ }
+        rig.vm.saveLookAsSkin { calls++ }
+        rig.vm.afterSave { it.settings.themeStyle == "Custom" }
+        runBlocking { withTimeoutOrNull(5_000) { rig.editors.open.first { it.isNotEmpty() } } }
+        assertEquals(1, calls)
+        assertEquals(1, rig.editors.open.value.size)
+        assertEquals(1, Files.list(rig.skins.skinsDir).use { files -> files.filter { it.toString().endsWith(".json") }.count() })
     }
 }
