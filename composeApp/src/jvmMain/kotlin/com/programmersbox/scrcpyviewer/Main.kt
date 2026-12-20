@@ -60,6 +60,7 @@ import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
 import com.programmersbox.scrcpyviewer.ui.App
 import com.programmersbox.scrcpyviewer.ui.actions.ActionsNavigation
 import com.programmersbox.scrcpyviewer.actions.ActionInbox
+import com.programmersbox.scrcpyviewer.skins.SkinInbox
 import com.programmersbox.scrcpyviewer.di.AppScope
 import com.programmersbox.scrcpyviewer.di.startAppKoin
 import com.programmersbox.scrcpyviewer.update.NucleusTaskbarSink
@@ -151,6 +152,7 @@ fun main() {
     thread(name = "share-cache-sweep", isDaemon = true) { ShareFiles.clearStale() }
     val koin = startAppKoin()
     koin.get<ActionInbox>().start(koin.get<AppScope>())
+    koin.get<SkinInbox>().start(koin.get<AppScope>())
     // The AI agent server: listens while Settings › AI has it on (off by default), restarts when its settings change.
     koin.get<AgentServer>().followSettings(koin.get<AppScope>())
     val appSettings = koin.get<AppSettings>()
