@@ -3,6 +3,7 @@ package com.programmersbox.scrcpyviewer.skins.editor
 import com.programmersbox.scrcpyviewer.skins.SkinId
 import com.programmersbox.scrcpyviewer.skins.SkinRepository
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -228,5 +229,71 @@ class SkinEditorViewModelTest {
         assertEquals("Other", r.state().name)
         assertFalse(r.state().canUndo)
         assertFalse(r.state().dirty)
+    }
+    @Test
+    fun secondSaveWhileOneRunsIsRefused() = runTest {
+        val r = rig()
+        val edited = """{"format":1,"name":"Mine","corner":4}"""
+        r.vm.edit(edited)
+        val first = async { r.vm.save() }
+        runCurrent()
+        assertTrue(r.state().saving)
+        assertFalse(r.vm.save(), "a second save while one runs")
+        assertTrue(first.await())
+        assertFalse(r.state().saving)
+        assertEquals(edited, Files.readString(file))
+    }
+
+    @Test
+    fun failedSaveNamesTheOperationAndStaysDirty() = runTest {
+        val r = rig()
+        r.vm.edit("""{"format":1,"name":"Mine","corner":4}""")
+        val folder = dir.toFile()
+        assertTrue(folder.setWritable(false))
+        try {
+            assertFalse(r.vm.save())
+        } finally {
+            folder.setWritable(true)
+        }
+        assertTrue(r.state().dirty)
+        assertFalse(r.state().saving)
+        assertTrue(r.state().failure.orEmpty().startsWith("Couldn't save: "), r.state().failure)
+    }
+
+    @Test
+    fun failedExportNamesTheOperation() = runTest {
+        val r = rig()
+        // A path under a regular file can't be written.
+        r.vm.export(file.resolve("out.json"))
+        assertTrue(r.state().failure.orEmpty().startsWith("Couldn't export: "), r.state().failure)
+        r.vm.clearFailure()
+        assertNull(r.state().failure)
+    }
+
+    @Test
+    fun previewStartsInTheUsersModeOnce() = runTest {
+        val r = rig()
+        assertFalse(r.state().previewDark)
+        r.vm.startPreviewIn(true)
+        assertTrue(r.state().previewDark)
+        r.vm.togglePreviewDark()
+        // A later start (the content composing again) doesn't undo the toggle.
+        r.vm.startPreviewIn(true)
+        assertFalse(r.state().previewDark)
+    }
+
+    @Test
+    fun missingSkinTitlesWithItsId() = runTest {
+        val r = rig("gone.json")
+        assertEquals("gone.json", r.state().name)
+        assertEquals(DiskNotice.Deleted, r.state().disk)
+    }
+
+    @Test
+    fun showCodeOpensTheCodeView() = runTest {
+        val r = rig()
+        assertFalse(r.state().showCode)
+        r.vm.showCode()
+        assertTrue(r.state().showCode)
     }
 }

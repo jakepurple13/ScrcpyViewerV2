@@ -38,8 +38,8 @@ sealed interface SkinPart {
 }
 
 /**
- * [looks] is the last draft that parsed and resolved; [error] says why the newest text didn't. [failure] is the
- * reason the last save, duplicate or export failed, until [SkinEditorViewModel.clearFailure].
+ * [looks] is the last draft that parsed and resolved; [error] says why the newest text didn't. [failure] says which of
+ * save, duplicate or export failed last and why ("Couldn't save: <reason>"), until [SkinEditorViewModel.clearFailure].
  */
 data class SkinEditorState(
     val id: SkinId? = null,
@@ -90,6 +90,9 @@ class SkinEditorViewModel(
 
     private var collector: Job? = null
 
+    /** Whether [startPreviewIn] already set the preview's mode. */
+    private var previewSeeded = false
+
     /**
      * Opens skin [id]. Called again with another id (Duplicate to edit moves a sample's window to its copy), it
      * starts over on that skin: text, history, notices and any pending re-parse are reset. The preview's mode and the
@@ -107,7 +110,7 @@ class SkinEditorViewModel(
         val text = entry?.text.orEmpty()
         diskText = text
         _state.value = SkinEditorState(
-            id = id, name = entry?.name.orEmpty(), fileName = entry?.fileName, readOnly = id.isBuiltin,
+            id = id, name = displayName(entry, id), fileName = entry?.fileName, readOnly = id.isBuiltin,
             text = text, savedText = text, disk = if (entry == null) DiskNotice.Deleted else null,
             previewDark = before.previewDark, showCode = before.showCode,
         )
@@ -170,8 +173,12 @@ class SkinEditorViewModel(
         reparse()
     }
 
-    /** Writes the draft. False when the draft has an error, the skin is a sample, or the write failed ([failure] says why). */
+    /**
+     * Writes the draft. False when a save is already running, the draft has an error, the skin is a sample, or the
+     * write failed ([failure] says why).
+     */
     suspend fun save(): Boolean {
+        if (_state.value.saving) return false
         endBurst()
         reparse()
         val s = _state.value
@@ -185,12 +192,22 @@ class SkinEditorViewModel(
             _state.update { it.copy(saving = false, disk = null) }
             true
         } else {
-            _state.update { it.copy(saving = false, savedText = previous, failure = result.exceptionOrNull()?.message ?: "Unknown error") }
+            _state.update { it.copy(saving = false, savedText = previous, failure = failed("save", result.exceptionOrNull())) }
             false
         }
     }
 
     fun togglePreviewDark() = _state.update { it.copy(previewDark = !it.previewDark) }
+
+    /** The preview's first mode (the user's own, light or dark): only the first call counts, so a toggle sticks. */
+    fun startPreviewIn(dark: Boolean) {
+        if (previewSeeded) return
+        previewSeeded = true
+        _state.update { it.copy(previewDark = dark) }
+    }
+
+    /** Shows the code view (a refused save opens it, so its error shows). */
+    fun showCode() = _state.update { it.copy(showCode = true) }
 
     fun toggleCode() = _state.update { it.copy(showCode = !it.showCode) }
 
@@ -202,7 +219,7 @@ class SkinEditorViewModel(
     suspend fun duplicate(): SkinId? {
         val id = _state.value.id ?: return null
         val result = withContext(Dispatchers.IO) { skins.duplicate(id) }
-        result.exceptionOrNull()?.let { e -> _state.update { it.copy(failure = e.message ?: "Unknown error") } }
+        result.exceptionOrNull()?.let { e -> _state.update { it.copy(failure = failed("duplicate", e)) } }
         return result.getOrNull()
     }
 
@@ -213,8 +230,14 @@ class SkinEditorViewModel(
     suspend fun export(to: Path) {
         val id = _state.value.id ?: return
         val result = withContext(Dispatchers.IO) { skins.export(id, to) }
-        result.exceptionOrNull()?.let { e -> _state.update { it.copy(failure = e.message ?: "Unknown error") } }
+        result.exceptionOrNull()?.let { e -> _state.update { it.copy(failure = failed("export", e)) } }
     }
+
+    private fun failed(what: String, e: Throwable?) = "Couldn't $what: ${e?.message ?: "Unknown error"}"
+
+    /** The skin's name; with none (the file is missing or unnamed), its file name, else its id. */
+    private fun displayName(entry: SkinEntry?, id: SkinId) =
+        entry?.name?.takeIf { it.isNotBlank() } ?: entry?.fileName ?: id.value
 
     private fun onEntries(entries: List<SkinEntry>) {
         val s = _state.value

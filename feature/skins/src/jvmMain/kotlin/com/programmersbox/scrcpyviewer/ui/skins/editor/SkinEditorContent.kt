@@ -11,6 +11,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,6 +34,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -68,6 +70,8 @@ import com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme
 import com.programmersbox.scrcpyviewer.ui.theme.SnackbarHost
 import com.programmersbox.scrcpyviewer.ui.theme.TextButton
 import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
+import com.programmersbox.scrcpyviewer.ui.theme.isDark
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.nio.file.Path
 
@@ -130,12 +134,15 @@ class SkinEditorCloseRequest {
  * The skin editor's inside, without its window (scene tests render this). It is always drawn in the Material style
  * with no skin, whatever the user's own theme is, so the editor's own chrome never changes with the skin being
  * edited. [onCloseConfirmed] runs once a close request is accepted: nothing unsaved, Don't save, or a save that worked.
+ * [onCloseCancelled] runs when the close prompt is cancelled. A close while a save runs waits for it: a save that
+ * worked closes, a failed one asks.
  */
 @Composable
 fun SkinEditorContent(
     vm: SkinEditorViewModel,
     onCloseConfirmed: () -> Unit,
     modifier: Modifier = Modifier,
+    onCloseCancelled: () -> Unit = {},
     closeRequest: SkinEditorCloseRequest = remember { SkinEditorCloseRequest() },
     skins: List<SkinEntry> = emptyList(),
     skinsDir: Path? = null,
@@ -147,7 +154,7 @@ fun SkinEditorContent(
     val chrome = user.copy(style = ThemeStyle.Material, skin = null)
     ScrcpyViewerTheme(chrome) {
         Surface(modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-            EditorBody(vm, user, onCloseConfirmed, closeRequest, skins, skinsDir, onOpenSkin, onDuplicated, dialogs)
+            EditorBody(vm, user, onCloseConfirmed, onCloseCancelled, closeRequest, skins, skinsDir, onOpenSkin, onDuplicated, dialogs)
         }
     }
 }
@@ -157,6 +164,7 @@ private fun EditorBody(
     vm: SkinEditorViewModel,
     user: AppTheme,
     onCloseConfirmed: () -> Unit,
+    onCloseCancelled: () -> Unit,
     closeRequest: SkinEditorCloseRequest,
     skins: List<SkinEntry>,
     skinsDir: Path?,
@@ -167,10 +175,19 @@ private fun EditorBody(
     val state by vm.state.collectAsState()
     val scope = rememberCoroutineScope()
     val confirmed by rememberUpdatedState(onCloseConfirmed)
+    val cancelled by rememberUpdatedState(onCloseCancelled)
+    // The preview starts in the user's own mode; a toggle after that sticks.
+    val userDark = user.mode.isDark()
+    remember(vm) { vm.startPreviewIn(userDark) }
     var asking by remember { mutableStateOf(false) }
     var askError by remember { mutableStateOf<DraftError?>(null) }
     val snackbar = remember { SnackbarHostState() }
     val focus = remember { FocusRequester() }
+    // Tab skips the preview: on to the code field (or round to the start), Shift+Tab back to the part picker or list.
+    val codeFocus = remember { FocusRequester() }
+    val sideFocus = remember { FocusRequester() }
+    // Counts saves refused for a broken draft: each opens the code view and moves focus to it, so its error shows.
+    var revealError by remember { mutableIntStateOf(0) }
     // Read inside the actions, which are remembered once.
     val openSkin by rememberUpdatedState(onOpenSkin)
     val duplicated by rememberUpdatedState(onDuplicated)
@@ -183,7 +200,14 @@ private fun EditorBody(
             onRedo = vm::redo,
             onToggleMode = vm::togglePreviewDark,
             onToggleCode = vm::toggleCode,
-            onSave = { scope.launch { vm.save() } },
+            onSave = {
+                scope.launch {
+                    if (!vm.save() && vm.state.value.error != null) {
+                        vm.showCode()
+                        revealError++
+                    }
+                }
+            },
             onDuplicateToEdit = {
                 val old = vm.state.value.id
                 scope.launch {
@@ -209,9 +233,11 @@ private fun EditorBody(
         )
     }
 
-    // A close request: straight out when nothing is unsaved, else the prompt.
+    // A close request: straight out when nothing is unsaved, else the prompt. A save still running counts as unsaved
+    // until it ends; a failed write leaves the edits unsaved, so the prompt asks (and the snackbar says why).
     LaunchedEffect(closeRequest.count) {
         if (closeRequest.count == 0) return@LaunchedEffect
+        if (vm.state.value.saving) vm.state.first { !it.saving }
         if (vm.state.value.dirty) {
             askError = null
             asking = true
@@ -219,14 +245,20 @@ private fun EditorBody(
             confirmed()
         }
     }
-    // A failed save, duplicate or export: shown once, then cleared.
+    // A failed save, duplicate or export: shown once, then cleared. It names the operation ("Couldn't export: …").
     LaunchedEffect(state.failure) {
-        val reason = state.failure ?: return@LaunchedEffect
+        val message = state.failure ?: return@LaunchedEffect
         vm.clearFailure()
-        snackbar.showSnackbar("Couldn't save: $reason")
+        snackbar.showSnackbar(message)
     }
 
     LaunchedEffect(Unit) { focus.requestFocus() }
+    LaunchedEffect(revealError) {
+        if (revealError == 0) return@LaunchedEffect
+        // The code view joins the layout on the next frame.
+        repeat(2) { withFrameNanos { } }
+        codeFocus.requestFocus()
+    }
     // Undo, redo and save are the editor's, handled before a text field sees the key.
     val shortcuts = Modifier.onPreviewKeyEvent { event ->
         val command = if (Os.isMac) event.isMetaPressed else event.isCtrlPressed
@@ -253,13 +285,19 @@ private fun EditorBody(
                 EditorLayout(
                     width = maxWidth,
                     showCode = state.showCode,
-                    partsList = { PartsList(state.picked, swatches, vm::pick, Modifier.fillMaxSize()) },
-                    partPicker = { PartDropdown(state.picked, swatches, vm::pick) },
-                    preview = { SkinPreview(state.looks, state.previewDark, user, Modifier.fillMaxSize()) },
+                    partsList = { PartsList(state.picked, swatches, vm::pick, Modifier.fillMaxSize().focusRequester(sideFocus).focusGroup()) },
+                    partPicker = { PartDropdown(state.picked, swatches, vm::pick, Modifier.focusRequester(sideFocus).focusGroup()) },
+                    preview = {
+                        SkinPreview(
+                            state.looks, state.previewDark, user, Modifier.fillMaxSize(),
+                            next = if (state.showCode) codeFocus else focus, previous = sideFocus,
+                        )
+                    },
                     code = {
                         SkinCodeView(
                             text = state.text, readOnly = state.readOnly, error = state.error, highlight = highlight,
                             onEdit = vm::edit, modifier = Modifier.fillMaxSize(), revealKey = state.picked,
+                            focusRequester = codeFocus,
                         )
                     },
                 )
@@ -270,7 +308,10 @@ private fun EditorBody(
 
     if (asking) {
         AlertDialog(
-            onDismissRequest = { asking = false },
+            onDismissRequest = {
+                asking = false
+                cancelled()
+            },
             title = { Text("Save changes to ${state.name}?") },
             text = {
                 Column {
@@ -280,7 +321,12 @@ private fun EditorBody(
                     }
                 }
             },
-            dismissButton = { TextButton(onClick = { asking = false }) { Text("Cancel") } },
+            dismissButton = {
+                TextButton(onClick = {
+                    asking = false
+                    cancelled()
+                }) { Text("Cancel") }
+            },
             confirmButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton(onClick = {
@@ -288,6 +334,8 @@ private fun EditorBody(
                         confirmed()
                     }) { Text("Don't save") }
                     Button(onClick = {
+                        // A second click while the first save runs does nothing.
+                        if (vm.state.value.saving) return@Button
                         scope.launch {
                             if (vm.save()) {
                                 asking = false

@@ -3,7 +3,11 @@ package com.programmersbox.scrcpyviewer.ui.skins.editor
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.semantics.SemanticsActions
@@ -12,6 +16,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
+import com.programmersbox.scrcpyviewer.Os
 import com.programmersbox.scrcpyviewer.skins.SkinId
 import com.programmersbox.scrcpyviewer.skins.SkinLooks
 import com.programmersbox.scrcpyviewer.skins.SkinParse
@@ -35,11 +40,12 @@ import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
-@OptIn(ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalComposeUiApi::class, InternalComposeUiApi::class)
 class SkinEditorWindowTest {
     private val dir = Files.createTempDirectory("skin-editor-window")
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
@@ -72,6 +78,22 @@ class SkinEditorWindowTest {
 
         fun has(text: String) = nodes().any { text in it.texts() }
 
+        fun SemanticsNode.holds(label: String): Boolean = label in texts() || children.any { it.holds(label) }
+
+        fun focused(): SemanticsNode? = nodes().lastOrNull { it.config.getOrNull(SemanticsProperties.Focused) == true }
+
+        fun codeField(): SemanticsNode? = nodes().firstOrNull { SemanticsProperties.EditableText in it.config }
+
+        fun key(key: Key, shift: Boolean = false, command: Boolean = false) {
+            val mac = Os.isMac
+            for (type in listOf(KeyEventType.KeyDown, KeyEventType.KeyUp)) {
+                driver.scene.sendKeyEvent(
+                    KeyEvent(key, type, isShiftPressed = shift, isMetaPressed = command && mac, isCtrlPressed = command && !mac),
+                )
+                driver.frames(2)
+            }
+        }
+
         /** Frames until [cond] holds (real time: the view model saves on the IO dispatcher). */
         fun waitFor(what: String, cond: () -> Boolean) {
             repeat(250) {
@@ -90,14 +112,19 @@ class SkinEditorWindowTest {
         }
     }
 
-    private fun scene(vm: SkinEditorViewModel, user: AppTheme = AppTheme(mode = ThemeMode.Light), block: Ctx.() -> Unit) = onEdt {
+    private fun scene(
+        vm: SkinEditorViewModel,
+        user: AppTheme = AppTheme(mode = ThemeMode.Light),
+        w: Int = width,
+        block: Ctx.() -> Unit,
+    ) = onEdt {
         val info = object : WindowInfo {
             override val isWindowFocused = true
-            override val containerSize get() = IntSize(width, height)
+            override val containerSize get() = IntSize(w, height)
         }
         var closes = 0
         val request = SkinEditorCloseRequest()
-        val d = SceneDriver(ImageComposeScene(width, height, Density(1f)) {
+        val d = SceneDriver(ImageComposeScene(w, height, Density(1f)) {
             ScrcpyViewerTheme(user) {
                 CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
                     SkinEditorContent(vm, onCloseConfirmed = { closes++ }, closeRequest = request)
@@ -216,6 +243,73 @@ class SkinEditorWindowTest {
             val map = driver.snapshot()
             for (y in 0 until 64) for (x in 0 until width) {
                 assertNotEquals(Color(0xFFFF00FF), map[x, y], "toolbar pixel ($x, $y)")
+            }
+        }
+    }
+    @Test
+    fun refusedSaveOpensTheCodeViewWithItsError() {
+        val vm = vm().also { it.edit("""{"format":1,""") }
+        assertFalse(vm.state.value.showCode)
+        scene(vm) {
+            key(Key.S, command = true)
+            waitFor("the code view") { vm.state.value.showCode }
+            waitFor("the error") { nodes().any { n -> n.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text.startsWith("Line ") } } }
+            assertTrue(has("The preview shows the last version that worked."))
+            waitFor("focus in the code field") { focused()?.let { SemanticsProperties.EditableText in it.config } == true }
+            assertEquals(saved, Files.readString(dir.resolve("mine.json")))
+        }
+    }
+
+    @Test
+    fun previewStartsInTheUsersDarkMode() {
+        val vm = vm()
+        scene(vm, user = AppTheme(mode = ThemeMode.Dark)) {
+            assertTrue(vm.state.value.previewDark)
+        }
+    }
+
+    @Test
+    fun tabSkipsThePreviewBothWays() {
+        // Wide (parts list beside) and medium/narrow (the Part dropdown above).
+        for (w in listOf(700, 1100)) {
+            val vm = vm().also {
+                it.edit("""{"format":1,"name":"Mine","corner":4}""")
+                it.showCode()
+            }
+            scene(vm, w = w) {
+                driver.frames(10)
+                val code = assertNotNull(codeField(), "no code field at $w")
+                val codeTop = code.positionInRoot.y
+                val undo = assertNotNull(nodes().firstOrNull { SemanticsActions.OnClick in it.config && it.holds("Undo") }, "no Undo")
+                undo.config[SemanticsActions.RequestFocus].action?.invoke()
+                driver.frames(4)
+                assertTrue(focused()?.holds("Undo") == true, "Undo focused at $w")
+                // The preview: under the Part dropdown (medium and narrow), or right of the 240 dp parts list (wide),
+                // and above the code.
+                val wide = w >= 1100
+                val above = if (wide) undo else assertNotNull(
+                    nodes().firstOrNull { SemanticsActions.OnClick in it.config && it.holds(ColorsAndTypeLabel) }, "no Part dropdown",
+                )
+                val previewTop = above.positionInRoot.y + above.size.height
+                val previewLeft = if (wide) 240f else 0f
+                fun inPreview(n: SemanticsNode): Boolean {
+                    val p = n.positionInRoot
+                    return p.x >= previewLeft && p.y >= previewTop && p.y < codeTop
+                }
+                var reached = false
+                repeat(80) {
+                    if (reached) return@repeat
+                    key(Key.Tab)
+                    val f = focused()
+                    if (f != null && SemanticsProperties.EditableText in f.config) reached = true
+                    else if (f != null) assertFalse(inPreview(f), "Tab focused a preview control at $w: ${f.config}")
+                }
+                assertTrue(reached, "Tab never reached the code field at $w")
+                key(Key.Tab, shift = true)
+                val back = assertNotNull(focused(), "nothing focused after Shift+Tab at $w")
+                assertFalse(inPreview(back), "Shift+Tab focused a preview control at $w: ${back.config}")
+                assertTrue(SemanticsProperties.EditableText !in back.config, "Shift+Tab stayed in the code field at $w")
+                assertTrue(back.positionInRoot.y < codeTop, "Shift+Tab went past the chrome before the preview at $w")
             }
         }
     }

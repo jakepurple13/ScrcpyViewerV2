@@ -10,6 +10,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -23,12 +25,21 @@ import com.programmersbox.scrcpyviewer.ui.theme.styleBackdrop
 
 /**
  * The draft skin drawn on [AllPartsSheet], in light or [dark]. [looks] null draws Material. The sheet's wrapper
- * consumes every pointer event but the wheel, so nothing in the preview acts on a click and the sheet still scrolls. Its open menu is drawn inside the
- * preview's own box, not in a popup, so it stays clear of the editor around it.
+ * consumes every pointer event but the wheel, so nothing in the preview acts on a click and the sheet still scrolls.
+ * Its open menu is drawn inside the preview's own box, not in a popup, so it stays clear of the editor around it.
+ *
+ * The keyboard skips the preview: Tab moving into it goes on to [next], Shift+Tab back to [previous]. Without one (or
+ * when it can't take focus), focus stays where it was.
  */
 @Composable
-fun SkinPreview(looks: SkinLooks?, dark: Boolean, userTheme: AppTheme, modifier: Modifier = Modifier) =
-    SkinPreview(looks, dark, userTheme, modifier, onUnconsumedPointer = {})
+fun SkinPreview(
+    looks: SkinLooks?,
+    dark: Boolean,
+    userTheme: AppTheme,
+    modifier: Modifier = Modifier,
+    next: FocusRequester? = null,
+    previous: FocusRequester? = null,
+) = SkinPreview(looks, dark, userTheme, modifier, next, previous, onUnconsumedPointer = {})
 
 /** [onUnconsumedPointer] is a test hook: it runs for a press the preview's layer didn't consume. */
 @Composable
@@ -37,6 +48,8 @@ internal fun SkinPreview(
     dark: Boolean,
     userTheme: AppTheme,
     modifier: Modifier = Modifier,
+    next: FocusRequester? = null,
+    previous: FocusRequester? = null,
     onUnconsumedPointer: () -> Unit,
 ) {
     val theme = userTheme.copy(
@@ -60,10 +73,20 @@ internal fun SkinPreview(
         ) {
             // The sheet's ancestor eats presses and releases before the sheet sees them (it sees them consumed, so
             // no click acts); wheel scrolling is left alone and still moves the sheet. Hover moves are consumed too,
-            // but hover looks may still show on the controls. The wrapper is a focus group that cancels any
-            // move of focus into it, so Tab never lands on a control and Space and Enter have none to act on.
+            // but hover looks may still show on the controls. The wrapper is a focus group that sends any move of
+            // focus into it on past it (or cancels it), so Tab never lands on a control and Space and Enter have none
+            // to act on.
             Box(
-                Modifier.fillMaxSize().focusProperties { onEnter = { cancelFocusChange() } }.focusGroup().pointerInput(Unit) {
+                Modifier.fillMaxSize().focusProperties {
+                    onEnter = {
+                        val target = when (requestedFocusDirection) {
+                            FocusDirection.Next -> next
+                            FocusDirection.Previous -> previous
+                            else -> null
+                        }
+                        if (target?.requestFocus() != true) cancelFocusChange()
+                    }
+                }.focusGroup().pointerInput(Unit) {
                     awaitPointerEventScope {
                         while (true) {
                             val event = awaitPointerEvent(PointerEventPass.Initial)

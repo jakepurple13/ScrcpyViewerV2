@@ -21,6 +21,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -179,7 +181,7 @@ internal fun partRange(text: String, part: SkinPart): IntRange? = when (part) {
  * picked slot's block) tints its lines. The view scrolls them into view each time [revealKey] changes; by default
  * that is whenever [highlight] changes. A caller whose highlight moves as the user types passes a steadier key (the
  * picked part), so typing doesn't scroll. [readOnly] refuses typing and shows the sample note. A draft [error] is
- * shown above the text.
+ * shown above the text. [focusRequester] goes on the text field.
  */
 @Composable
 fun SkinCodeView(
@@ -190,6 +192,7 @@ fun SkinCodeView(
     onEdit: (String) -> Unit,
     modifier: Modifier = Modifier,
     revealKey: Any? = highlight,
+    focusRequester: FocusRequester? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val colors = JsonColors(scheme.primary, scheme.tertiary, scheme.secondary, scheme.secondary, scheme.onSurfaceVariant)
@@ -226,7 +229,8 @@ fun SkinCodeView(
                     value = text,
                     onValueChange = onEdit,
                     readOnly = readOnly,
-                    modifier = Modifier.fillMaxWidth().bringIntoViewRequester(requester),
+                    modifier = Modifier.fillMaxWidth().bringIntoViewRequester(requester)
+                        .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier),
                     textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 18.sp, color = scheme.onSurface),
                     cursorBrush = SolidColor(scheme.primary),
                     visualTransformation = transformation,
