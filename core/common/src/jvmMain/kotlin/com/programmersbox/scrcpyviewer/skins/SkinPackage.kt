@@ -89,32 +89,36 @@ object SkinPackage {
      * The `top/` prefix to strip when the package has no `skin.json` at its root and every file sits under that one
      * folder (what Finder's Compress makes). `__MACOSX/` and `.DS_Store` don't count. Reads names, and drains each entry to find the next, so it stops at the package's size limit.
      */
-    private fun topFolder(zip: Path): String? {
+    internal fun topFolder(zip: Path, onDrained: (Long) -> Unit = {}): String? {
         var folder: String? = null
         var count = 0
         var drained = 0L
         val buffer = ByteArray(16 * 1024)
-        ZipInputStream(Files.newInputStream(zip)).use { stream ->
-            while (true) {
-                val entry = stream.nextEntry ?: break
-                // The real pass reports the limit; stop counting here.
-                if (++count > MAX_ENTRIES) return null
-                // Moving to the next entry inflates this one, so count it here and give up past the budget.
+        try {
+            ZipInputStream(Files.newInputStream(zip)).use { stream ->
                 while (true) {
-                    val n = stream.read(buffer)
-                    if (n < 0) break
-                    drained += n
-                    if (drained > MAX_TOTAL) return null
+                    val entry = stream.nextEntry ?: break
+                    // The real pass reports the limit; stop counting here.
+                    if (++count > MAX_ENTRIES) return null
+                    // Moving to the next entry inflates this one, so count it here and give up past the budget.
+                    while (true) {
+                        val n = stream.read(buffer)
+                        if (n < 0) break
+                        drained += n
+                        if (drained > MAX_TOTAL) return null
+                    }
+                    val name = entry.name.replace('\\', '/')
+                    if (entry.isDirectory || name.endsWith("/")) continue
+                    if (name == SKIN_JSON) return null
+                    if (name.startsWith("__MACOSX/") || name.substringAfterLast('/') == ".DS_Store") continue
+                    val first = name.substringBefore('/', "")
+                    if (first.isEmpty()) return null
+                    if (folder != null && folder != first) return null
+                    folder = first
                 }
-                val name = entry.name.replace('\\', '/')
-                if (entry.isDirectory || name.endsWith("/")) continue
-                if (name == SKIN_JSON) return null
-                if (name.startsWith("__MACOSX/") || name.substringAfterLast('/') == ".DS_Store") continue
-                val first = name.substringBefore('/', "")
-                if (first.isEmpty()) return null
-                if (folder != null && folder != first) return null
-                folder = first
             }
+        } finally {
+            onDrained(drained)
         }
         // A lone `images/` is a package missing its skin.json, not a wrapper: not unwrapping keeps the limit errors in their order.
         return folder?.takeIf { it != "images" }?.let { "$it/" }

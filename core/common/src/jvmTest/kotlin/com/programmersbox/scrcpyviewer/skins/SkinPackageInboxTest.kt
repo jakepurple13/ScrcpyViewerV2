@@ -146,26 +146,26 @@ class SkinPackageInboxTest {
     }
 
     @Test
-    fun hugeSkippedEntryUnderOneFolderStopsFast() {
+    fun hugeSkippedEntryUnderOneFolderStopsDraining() {
         val p = work.resolve("zeros.vwrskin")
         ZipOutputStream(Files.newOutputStream(p)).use { z ->
             z.putNextEntry(ZipEntry("oak/big.bin"))
             val chunk = ByteArray(1024 * 1024)
-            repeat(3000) { z.write(chunk) }
+            repeat(100) { z.write(chunk) }
             z.closeEntry()
         }
-        val started = System.nanoTime()
+        var drained = -1L
+        assertEquals(null, SkinPackage.topFolder(p) { drained = it })
+        assertTrue(drained in 1..SkinPackage.MAX_TOTAL + 16 * 1024, "drained $drained")
         val check = repo().checkPackage(p)
-        val seconds = (System.nanoTime() - started) / 1e9
         assertTrue(check.problems.single().contains("larger than 32 MB"), "${check.problems}")
-        assertTrue(seconds < 1.0, "took $seconds s")
     }
 
     @Test
     fun strippedNameStillCannotEscape() {
         val doubled = zip("d.zip", listOf("oak//images/x.png" to png(), "oak/skin.json" to skin("Oak").toByteArray()))
         val out = Files.createTempDirectory(work, "into")
-        SkinPackage.unpack(doubled, out)
+        assertTrue(SkinPackage.unpack(doubled, out).isFailure)
         assertEquals(emptyList(), tree(work).filter { it.startsWith("images") }, "nothing written beside the target")
         assertFalse(Files.exists(Path.of("/images/x.png")))
         val dots = zip("e.zip", listOf("oak/../skin.json" to skin("Oak").toByteArray(), "oak/x.txt" to byteArrayOf(1)))
