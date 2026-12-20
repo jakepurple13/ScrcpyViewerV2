@@ -687,6 +687,49 @@ class NarrowWidthsTest {
         }
     }
 
+    // Settings › Appearance with the Custom style picked: the skin list's New skin… button at every width.
+
+    @Test
+    fun `Settings - Custom skins' New skin at every window width`() {
+        val names = listOf("Equalizer", "Brutal", "Candy", "Mainframe")
+        val builtins = com.programmersbox.scrcpyviewer.skins.BuiltinSkins.ids.zip(names).map { (id, name) ->
+            com.programmersbox.scrcpyviewer.ui.settings.SkinRow(
+                com.programmersbox.scrcpyviewer.skins.SkinEntry(
+                    id, name, null, "", com.programmersbox.scrcpyviewer.skins.SkinFile(name = name), null, emptyList(),
+                ),
+                listOf(0xFF111111, 0xFF222222, 0xFF3366FF, 0xFFCCDDFF, 0xFFFFFFFF), null,
+            )
+        }
+        val settings = Settings().copy(themeStyle = ThemeStyle.Custom.name, customSkin = com.programmersbox.scrcpyviewer.skins.BuiltinSkins.first.value)
+        for (window in windows) onEdt {
+            val content = window - RAIL
+            val info = object : WindowInfo {
+                override val isWindowFocused = true
+                override val containerSize get() = IntSize(window, 2000)
+            }
+            val d = SceneDriver(ImageComposeScene(1280, 2000, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                        Surface {
+                            Box(Modifier.width(content.dp).height(2000.dp)) {
+                                SettingsContent(
+                                    SettingsUiState(settings = settings, skins = builtins), UpdateUiState(),
+                                    SettingsNav(selected = SettingsCategoryId.Appearance), SettingsActions(),
+                                )
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                check(d, "New skin…", content, "Settings Custom skins at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
     // Reports: a single list screen beside the rail; Open file… at every width, with a running job, open and recent rows.
 
     @Test

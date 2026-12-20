@@ -38,6 +38,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.skins.BuiltinSkins
 import com.programmersbox.scrcpyviewer.skins.SkinError
@@ -83,6 +84,7 @@ internal fun SkinSection(b: SettingsBindings) {
         picked?.entry?.let { entry -> SkinBanner(entry.fileName ?: entry.name, entry.error)?.let { Banner(it) } }
         BoxWithConstraints {
             val tagsInline = maxWidth >= TagsInlineMinWidth
+            val bar = swatchWidth(maxWidth)
             val highlight = rememberRowHighlight()
             val material = materialRows
             Column(
@@ -90,7 +92,7 @@ internal fun SkinSection(b: SettingsBindings) {
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 skins.forEach { row ->
-                    SkinListRow(row, selected = row.entry.id.value == pickedId, tagsInline, material, highlight, b.actions)
+                    SkinListRow(row, selected = row.entry.id.value == pickedId, tagsInline, bar, material, highlight, b.actions)
                 }
             }
         }
@@ -140,6 +142,7 @@ private fun SkinListRow(
     row: SkinRow,
     selected: Boolean,
     tagsInline: Boolean,
+    swatchWidth: Dp,
     material: Boolean,
     highlight: com.programmersbox.scrcpyviewer.ui.common.RowHighlight,
     actions: SettingsActions,
@@ -166,7 +169,7 @@ private fun SkinListRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Swatches(row.swatches)
+            Swatches(row.swatches, swatchWidth)
             TagsMorph(
                 stacked = !tagsInline && tags.isNotEmpty(),
                 modifier = Modifier.weight(1f),
@@ -266,13 +269,19 @@ private fun Tags(tags: List<String>, error: Boolean) {
     }
 }
 
-/** window, panel, primary, secondaryContainer, onSurface: five 10 × 28 dp bars; grey bars while the skin has an error. */
+/**
+ * The swatch bars thin from 10 dp to 4 dp as the list narrows (a 360 dp window leaves about 150 dp), so the name keeps
+ * room. It follows the width directly, so a window drag doesn't lag.
+ */
+private fun swatchWidth(listWidth: Dp): Dp = ((listWidth - 150.dp) / 5).coerceIn(4.dp, 10.dp)
+
+/** window, panel, primary, secondaryContainer, onSurface: five bars, 28 dp tall; grey bars while the skin has an error. */
 @Composable
-private fun Swatches(colors: List<Long>) {
+private fun Swatches(colors: List<Long>, barWidth: Dp) {
     Row(Modifier.clip(RoundedCornerShape(6.dp))) {
         repeat(5) { i ->
             val color = colors.getOrNull(i)?.let { Color(it) } ?: MaterialTheme.colorScheme.outlineVariant
-            Box(Modifier.size(width = 10.dp, height = 28.dp).background(color))
+            Box(Modifier.size(width = barWidth, height = 28.dp).background(color))
         }
     }
 }
