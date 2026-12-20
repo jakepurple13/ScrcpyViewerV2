@@ -556,9 +556,10 @@ class SkinRepository(
      * what to do; a sample's name gets a number without asking. A file that doesn't parse or whose parent isn't here
      * is refused and nothing is copied.
      */
-    fun import(source: Path, onClash: ClashChoice? = null, progress: (Float) -> Unit = {}): ImportResult = synchronized(scanLock) {
-        try {
-            if (isWinamp(source)) importWinamp(source, onClash, progress) else importLocked(source, onClash)
+    fun import(source: Path, onClash: ClashChoice? = null, progress: (Float) -> Unit = {}): ImportResult {
+        return try {
+            // A Winamp skin converts without the lock; only its install takes it.
+            if (isWinamp(source)) importWinamp(source, onClash, progress) else synchronized(scanLock) { importLocked(source, onClash) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -586,14 +587,16 @@ class SkinRepository(
             val files = WinampZip.read(source).getOrElse {
                 return ImportResult.Invalid(SkinError.Parse(it.message ?: "Could not read the skin.", null))
             }
-            val conversion = WinampConverter.convert(files, source.nameWithoutExtension, fonts, temp, progress).getOrElse {
+            val skinName = source.nameWithoutExtension.trim().ifEmpty { "Winamp skin" }
+            // The converter fills the first 90%; the last tenth is the install.
+            val conversion = WinampConverter.convert(files, skinName, fonts, temp) { progress(it * 0.9f) }.getOrElse {
                 return ImportResult.Invalid(SkinError.Parse(it.message ?: "Could not convert the skin.", null))
             }
             val (resolved, _) = draftImages(conversion.file, temp)
             val contrast = checkParsed(SkinParse.Ok(resolved, emptyList())).problems
                 .map { WinampRow(WinampRow.Kind.Warning, "Contrast", it) }
             val withRows = conversion.copy(rows = conversion.rows + contrast)
-            val result = installPrepared(temp, conversion.file, emptyList(), onClash) {}
+            val result = synchronized(scanLock) { installPrepared(temp, conversion.file, emptyList(), onClash) {} }
             progress(1f)
             return if (result is ImportResult.Imported) result.copy(winamp = withRows) else result
         } finally {
@@ -675,45 +678,43 @@ class SkinRepository(
      * folder. [temp] is the caller's to clean up.
      */
     private fun installPrepared(temp: Path, file: SkinFile, notes: List<String>, onClash: ClashChoice?, onReplace: () -> Unit): ImportResult {
-        run {
-            val skinJson = temp.resolve(SKIN_JSON)
-            rescan()
-            val current = entries.value
-            val sample = current.firstOrNull { it.id.isBuiltin && it.name.equals(file.name, ignoreCase = true) }
-            val existing = current.firstOrNull { !it.id.isBuiltin && it.name.equals(file.name, ignoreCase = true) }
-            var name = file.name
-            var replaced: SkinEntry? = null
-            when {
-                sample != null -> name = uniqueName(file.name)
-                existing != null -> when (onClash) {
-                    null -> return ImportResult.Clash(existing.name)
-                    ClashChoice.KeepBoth -> name = uniqueName(file.name)
-                    ClashChoice.Replace -> {
-                        replaced = existing
-                        onReplace()
-                    }
+        val skinJson = temp.resolve(SKIN_JSON)
+        rescan()
+        val current = entries.value
+        val sample = current.firstOrNull { it.id.isBuiltin && it.name.equals(file.name, ignoreCase = true) }
+        val existing = current.firstOrNull { !it.id.isBuiltin && it.name.equals(file.name, ignoreCase = true) }
+        var name = file.name
+        var replaced: SkinEntry? = null
+        when {
+            sample != null -> name = uniqueName(file.name)
+            existing != null -> when (onClash) {
+                null -> return ImportResult.Clash(existing.name)
+                ClashChoice.KeepBoth -> name = uniqueName(file.name)
+                ClashChoice.Replace -> {
+                    replaced = existing
+                    onReplace()
                 }
             }
-            val renamed = file.copy(name = name)
-            SkinResolver.resolve(renamed, false, lookupIn(current)).toError()?.let { return ImportResult.Invalid(it) }
-            if (name != file.name) writeAtomic(skinJson, SkinJson.encode(renamed))
-            // The old skin is set aside, not deleted, until the new one is in place.
-            // Its name keeps the original's, so a crash before the new skin is in place can put the old one back (start()).
-            val aside = replaced?.let {
-                val old = pathToRemove(it.id)
-                dir.resolve(".replaced-${UUID.randomUUID()}-${old.name}").also { a -> Files.move(old, a) }
-            }
-            val folder = uniqueFolder(slug(name))
-            try {
-                install(temp, folder)
-            } catch (e: Exception) {
-                if (aside != null) Files.move(aside, pathToRemove(replaced.id))
-                throw e
-            }
-            aside?.let(::deleteTree)
-            rescan()
-            return ImportResult.Imported(SkinId(folder.name + "/"), notes)
         }
+        val renamed = file.copy(name = name)
+        SkinResolver.resolve(renamed, false, lookupIn(current)).toError()?.let { return ImportResult.Invalid(it) }
+        if (name != file.name) writeAtomic(skinJson, SkinJson.encode(renamed))
+        // The old skin is set aside, not deleted, until the new one is in place.
+        // Its name keeps the original's, so a crash before the new skin is in place can put the old one back (start()).
+        val aside = replaced?.let {
+            val old = pathToRemove(it.id)
+            dir.resolve(".replaced-${UUID.randomUUID()}-${old.name}").also { a -> Files.move(old, a) }
+        }
+        val folder = uniqueFolder(slug(name))
+        try {
+            install(temp, folder)
+        } catch (e: Exception) {
+            if (aside != null) Files.move(aside, pathToRemove(replaced.id))
+            throw e
+        }
+        aside?.let(::deleteTree)
+        rescan()
+        return ImportResult.Imported(SkinId(folder.name + "/"), notes)
     }
 
     /** What [readPackage] found: the parsed skin and the skipped-file notes, or the error. */

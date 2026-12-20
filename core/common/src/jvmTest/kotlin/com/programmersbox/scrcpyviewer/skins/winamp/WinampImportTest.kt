@@ -121,6 +121,32 @@ class WinampImportTest {
     fun progressCallback() {
         val seen = mutableListOf<Float>()
         assertIs<ImportResult.Imported>(repo.import(wsz()) { seen += it })
-        assertEquals(1f, seen.max())
+        assertEquals(1f, seen.last())
+        assertTrue(seen.dropLast(1).all { it < 1f } && seen.size > 1, seen.toString())
+    }
+
+    @Test
+    fun blankNameBecomesWinampSkin() {
+        val r = assertIs<ImportResult.Imported>(repo.import(write(".wsz", TestWinampSkin.skinZip())))
+        assertEquals("Winamp skin", repo.entries.value.first { it.id == r.id }.name)
+    }
+
+    @Test
+    fun conversionDoesNotHoldTheScanLock() {
+        val inConversion = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val file = wsz()
+        val importer = Thread { repo.import(file) { if (it > 0f) { inConversion.countDown(); release.await() } } }
+        importer.start()
+        try {
+            assertTrue(inConversion.await(30, java.util.concurrent.TimeUnit.SECONDS))
+            val other = Thread { repo.rescan() }
+            other.start()
+            other.join(30_000)
+            assertTrue(!other.isAlive, "rescan blocked while converting")
+        } finally {
+            release.countDown()
+            importer.join(30_000)
+        }
     }
 }
