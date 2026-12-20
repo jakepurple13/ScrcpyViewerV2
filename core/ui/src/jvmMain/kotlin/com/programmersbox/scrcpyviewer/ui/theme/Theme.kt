@@ -75,9 +75,10 @@ private fun SkinTheme(theme: AppTheme, looks: SkinLooks, dark: Boolean, content:
     val skinDark = dark && !looks.dark.oneLook
     val skin = remember(looks, skinDark) { ResolvedSkin(if (skinDark) looks.dark else looks.light) }
     val scheme = remember(skin, skinDark) { colorSchemeFor(AppTheme(), skinDark).fromSkin(skin.spec) }
-    val tokens = remember(skin, scheme, dark) { skinTokens(skin, scheme, dark) }
+    val forced = LocalForcedSkinState.current
+    val tokens = remember(skin, scheme, dark, forced) { skinTokens(skin, scheme, dark, forced) }
     val baseBar = LocalScrollbarStyle.current
-    val bar = remember(skin, baseBar) { skinScrollbarStyle(skin, baseBar) }
+    val bar = remember(skin, baseBar, forced) { skinScrollbarStyle(skin, baseBar, forced) }
     CompositionLocalProvider(
         LocalAppTheme provides theme, LocalNeonGlow provides null, LocalStyleTokens provides tokens,
         LocalSkin provides skin,

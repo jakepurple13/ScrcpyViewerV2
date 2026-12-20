@@ -20,6 +20,9 @@ import androidx.compose.ui.unit.Density
 import com.programmersbox.scrcpyviewer.skins.SkinLooks
 import com.programmersbox.scrcpyviewer.skins.SkinParse
 import com.programmersbox.scrcpyviewer.skins.SkinParser
+import com.programmersbox.scrcpyviewer.skins.SkinSlot
+import com.programmersbox.scrcpyviewer.skins.SkinState
+import com.programmersbox.scrcpyviewer.skins.editor.SkinPart
 import com.programmersbox.scrcpyviewer.skins.SkinResolve
 import com.programmersbox.scrcpyviewer.skins.SkinResolver
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
@@ -49,11 +52,17 @@ class SkinPreviewTest {
         looks: SkinLooks?,
         dark: Boolean = false,
         onUnconsumed: () -> Unit = {},
+        picked: SkinPart = SkinPart.ColorsAndType,
+        force: Boolean = true,
+        onPick: (SkinPart.Slot) -> Unit = {},
         block: (SceneDriver) -> Unit,
     ) = onEdt {
         val scene = ImageComposeScene(width, height, Density(1f)) {
             CompositionLocalProvider(LocalReduceMotion provides true) {
-                SkinPreview(looks, dark, AppTheme(mode = ThemeMode.Light), onUnconsumedPointer = onUnconsumed)
+                SkinPreview(
+                    looks, dark, AppTheme(mode = ThemeMode.Light), picked = picked, force = force, onPick = onPick,
+                    onUnconsumedPointer = onUnconsumed,
+                )
             }
         }
         try {
@@ -169,5 +178,68 @@ class SkinPreviewTest {
             val focused = nodes().filter { it.config.getOrNull(SemanticsProperties.Focused) == true }
             assertTrue(focused.isEmpty(), "focused in the preview: ${focused.map { it.config }}")
         }
+    }
+
+    private fun nodes(d: SceneDriver): List<SemanticsNode> {
+        val out = mutableListOf<SemanticsNode>()
+        fun walk(n: SemanticsNode) {
+            out += n
+            n.children.forEach(::walk)
+        }
+        d.scene.semanticsOwners.forEach { walk(it.rootSemanticsNode) }
+        return out
+    }
+
+    private fun SceneDriver.disabledButtonCenter(): Offset {
+        val node = assertNotNull(
+            nodes(this).firstOrNull {
+                it.config.getOrNull(SemanticsProperties.Role) == Role.Button &&
+                    it.config.getOrNull(SemanticsProperties.Text)?.joinToString { t -> t.text } == "Disabled"
+            },
+            "no disabled button",
+        )
+        return node.boundsInRoot.center
+    }
+
+    private fun SceneDriver.hasText(text: String) =
+        nodes(this).any { it.config.getOrNull(SemanticsProperties.Text)?.any { t -> t.text == text } == true }
+
+    @Test
+    fun hoverShowsLabel() {
+        preview(looks(loudButton)) { d ->
+            val at = d.disabledButtonCenter()
+            assertTrue(!d.hasText("button \u00b7 Disabled"))
+            d.scene.sendPointerEvent(PointerEventType.Move, at, type = PointerType.Mouse)
+            d.frames(3)
+            assertTrue(d.hasText("button \u00b7 Disabled"), "no hover label")
+            d.scene.sendPointerEvent(PointerEventType.Exit, Offset(-5f, -5f), type = PointerType.Mouse)
+            d.frames(3)
+            assertTrue(!d.hasText("button \u00b7 Disabled"), "label stayed after the pointer left")
+        }
+    }
+
+    @Test
+    fun clickPicksSlotAndState() {
+        val picks = mutableListOf<SkinPart.Slot>()
+        preview(looks(loudButton), onPick = { picks += it }) { d ->
+            val at = d.disabledButtonCenter()
+            d.scene.sendPointerEvent(PointerEventType.Move, at)
+            d.scene.sendPointerEvent(PointerEventType.Press, at, button = PointerButton.Primary)
+            d.frames(2)
+            d.scene.sendPointerEvent(PointerEventType.Release, at, button = PointerButton.Primary)
+            d.frames(2)
+        }
+        assertEquals(listOf(SkinPart.Slot(SkinSlot.Button, SkinState.Disabled)), picks)
+    }
+
+    private val hoverMagenta =
+        """{"format":1,"name":"H","components":{"button":{"fill":"#0000ff","states":{"hover":{"fill":"#ff00ff"}}}}}"""
+
+    @Test
+    fun pickedStateIsForcedInPreview() {
+        val skin = looks(hoverMagenta)
+        preview(skin, picked = SkinPart.Slot(SkinSlot.Button, SkinState.Hover), force = true) { assertTrue(it.countMagenta() > 50) }
+        preview(skin, picked = SkinPart.Slot(SkinSlot.Button, SkinState.Hover), force = false) { assertEquals(0, it.countMagenta()) }
+        preview(skin, picked = SkinPart.Slot(SkinSlot.Button), force = true) { assertEquals(0, it.countMagenta()) }
     }
 }

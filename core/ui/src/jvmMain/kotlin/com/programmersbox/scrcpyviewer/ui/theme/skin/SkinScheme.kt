@@ -12,6 +12,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.isSpecified
 import com.programmersbox.scrcpyviewer.skins.ResolvedSkinSpec
 import com.programmersbox.scrcpyviewer.skins.SkinSlot
+import com.programmersbox.scrcpyviewer.skins.SkinState
+import com.programmersbox.scrcpyviewer.ui.theme.forcedStates
 import com.programmersbox.scrcpyviewer.ui.theme.Bevel
 import com.programmersbox.scrcpyviewer.ui.theme.StyleTokens
 import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
@@ -129,9 +131,14 @@ internal fun skinShapes(corner: Dp): Shapes {
 }
 
 /** Style tokens for Custom: the skin's bevel and soft tones, and its title bar colors. */
-internal fun skinTokens(skin: ResolvedSkin, scheme: ColorScheme, dark: Boolean): StyleTokens {
+internal fun skinTokens(
+    skin: ResolvedSkin,
+    scheme: ColorScheme,
+    dark: Boolean,
+    forced: Pair<SkinSlot, SkinState>? = null,
+): StyleTokens {
     fun r(name: String, fallback: Color) = skin.role(name) ?: fallback
-    val bar = skin.look(SkinSlot.TitleBar, emptySet())
+    val bar = skin.look(SkinSlot.TitleBar, forcedStates(SkinSlot.TitleBar, emptySet(), forced))
     val (start, end) = when (val f = bar?.fill) {
         is PartFill.Solid -> f.color to f.color
         is PartFill.Gradient -> f.colors.first() to f.colors.last()

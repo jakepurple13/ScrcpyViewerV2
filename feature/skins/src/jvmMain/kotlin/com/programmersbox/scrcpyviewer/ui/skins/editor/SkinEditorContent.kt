@@ -291,6 +291,7 @@ private fun EditorBody(
                         SkinPreview(
                             state.looks, state.previewDark, user, Modifier.fillMaxSize(),
                             next = if (state.showCode) codeFocus else focus, previous = sideFocus,
+                            picked = state.picked, force = state.forcePreview, onPick = vm::pick, mode = state.previewMode,
                         )
                     },
                     code = {
