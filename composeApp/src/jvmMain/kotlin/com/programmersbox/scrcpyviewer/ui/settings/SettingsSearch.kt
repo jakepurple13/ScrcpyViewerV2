@@ -28,14 +28,15 @@ data class CategoryMatch(val category: SettingsCategory, val entries: List<Setti
 
 /**
  * The categories with at least one entry matching [query], each with its matching entries. A category whose title
- * matches keeps all its entries. Blank (after trim) query → every category with all entries.
+ * matches keeps all its entries. Blank (after trim) query → every category with all entries. With a query, entries
+ * for which [shown] is false are left out (the page folds them away), and a category left empty drops out.
  */
-fun searchSettings(categories: List<SettingsCategory>, query: String): List<CategoryMatch> {
+fun searchSettings(categories: List<SettingsCategory>, query: String, shown: (SettingEntry) -> Boolean = { true }): List<CategoryMatch> {
     val q = query.trim()
     if (q.isEmpty()) return categories.map { CategoryMatch(it, it.entries) }
     return categories.mapNotNull { category ->
-        val entries = if (category.title.contains(q, ignoreCase = true)) category.entries
-        else category.entries.filter { it.matches(q) }
+        val entries = (if (category.title.contains(q, ignoreCase = true)) category.entries
+        else category.entries.filter { it.matches(q) }).filter(shown)
         if (entries.isEmpty()) null else CategoryMatch(category, entries)
     }
 }

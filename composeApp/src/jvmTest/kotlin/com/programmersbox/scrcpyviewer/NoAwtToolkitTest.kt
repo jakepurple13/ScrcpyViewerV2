@@ -11,16 +11,26 @@ import kotlin.test.fail
  * start the toolkit are allowed.
  */
 class NoAwtToolkitTest {
-    private val sources = File("src/jvmMain/kotlin")
+    // The test runs in composeApp, so the repo root is one up. :companion and :capture-protocol are not desktop code,
+    // and :core:testing is test-only (its scene helpers use Swing on purpose and never ship).
+    private val repoRoot = File("..").canonicalFile
+    private val sourceRoots = listOf("composeApp").plus(subdirs("core").filter { it != "core/testing" }).plus(subdirs("feature"))
+        .map { File(repoRoot, "$it/src/jvmMain/kotlin") }
+        .filter { it.isDirectory }
+
+    private fun subdirs(parent: String): List<String> =
+        File(repoRoot, parent).listFiles { f -> f.isDirectory }.orEmpty().map { "$parent/${it.name}" }.sorted()
 
     @Test
     fun `app sources use no AWT toolkit, window or event loop`() {
-        assertTrue(sources.isDirectory, "run from the composeApp module: ${sources.absolutePath} missing")
-        val offenders = sources.walkTopDown()
+        // A path mistake must not pass silently with nothing scanned.
+        assertTrue(sourceRoots.size >= 15, "too few source roots under ${repoRoot.path}: ${sourceRoots.size}")
+        val offenders = sourceRoots.asSequence()
+            .flatMap { it.walkTopDown() }
             .filter { it.isFile && it.extension == "kt" }
             .flatMap { file ->
                 val code = stripComments(file.readText())
-                val path = file.relativeTo(sources).invariantSeparatorsPath
+                val path = file.relativeTo(repoRoot).invariantSeparatorsPath
                 val allowedHere = ALLOWED_IN_FILE[path].orEmpty()
                 code.lineSequence().withIndex().flatMap { (i, line) ->
                     bannedIn(line).filter { it !in allowedHere }.map { "$path:${i + 1}: $it" }
@@ -43,6 +53,7 @@ class NoAwtToolkitTest {
         assertTrue(bannedIn("val r = java.awt.Rectangle(0, 0, 1, 1)").isEmpty())
         assertTrue(bannedIn("import java.awt.dnd.DnDConstants").isEmpty())
         assertTrue(bannedIn("import androidx.compose.ui.window.Dialog").isEmpty())
+        assertTrue(bannedIn("GraphicsEnvironment.getLocalGraphicsEnvironment()").isNotEmpty())
     }
 
     private fun bannedIn(line: String): List<String> {
@@ -104,7 +115,7 @@ class NoAwtToolkitTest {
          * screenshot thumbnail's Copy; macOS and Linux use NSPasteboard and wl-copy / xclip).
          */
         val ALLOWED_IN_FILE = mapOf(
-            "com/programmersbox/scrcpyviewer/ui/common/ImageClipboard.kt" to
+            "core/ui/src/jvmMain/kotlin/com/programmersbox/scrcpyviewer/ui/common/ImageClipboard.kt" to
                 setOf("java.awt.Toolkit", "java.awt.image.BufferedImage", "javax.imageio.ImageIO"),
         )
 
@@ -116,7 +127,7 @@ class NoAwtToolkitTest {
 
         val BANNED_WORDS = listOf(
             "ComposeWindow", "ComposeDialog", "FrameWindowScope", "LocalAwtWindow", "awtWindow", "awtDialog",
-            "awtEventOrNull", "SkiaLayer",
+            "awtEventOrNull", "SkiaLayer", "GraphicsEnvironment",
         )
     }
 }

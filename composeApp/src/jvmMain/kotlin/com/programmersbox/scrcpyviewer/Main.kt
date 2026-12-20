@@ -112,6 +112,7 @@ import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicReference
 import com.programmersbox.scrcpyviewer.ui.tray.ScrcpyTray
 import com.programmersbox.scrcpyviewer.ui.tray.TrayCommands
+import com.programmersbox.scrcpyviewer.ui.tray.withMaterialLook
 import com.programmersbox.scrcpyviewer.ui.tray.trayIconFiles
 import com.programmersbox.scrcpyviewer.ui.tray.popup.TrayPopup
 import com.programmersbox.scrcpyviewer.ui.tray.popup.TrayPopupController
@@ -240,6 +241,7 @@ fun main() {
                     // Focus from the menu bar arranges around the mirror window focused last.
                     arrange = { layout -> arranger.apply(layout, focus = mirrorWindows.lastFocused.value) },
                     keepTiled = arranger::setKeepTiled,
+                    useMaterialLook = { appSettings.update { it.withMaterialLook() } },
                     takeBugReport = { serial ->
                         mirrorController.devices.value.firstOrNull { it.serial == serial }?.let(trayBugReports::start)
                     },
@@ -247,7 +249,8 @@ fun main() {
             }
             // Left-click opens the popup; the right-click menu is fixed.
             val popup = remember { TrayPopupController() }
-            ScrcpyTray(trayIcons, onAction = { trayCommands.dispatch(it, null) }, onIconClick = popup::iconClicked)
+            ScrcpyTray(trayIcons, onAction = { trayCommands.dispatch(it, null) }, onIconClick = popup::iconClicked,
+                customLook = ThemeStyle.fromName(settings.themeStyle) == ThemeStyle.Custom)
             TrayPopup(
                 popup, appTheme, settings.afterShot, mirrorController, mirrorWindows, arranger,
                 inputFollowing, trayCommands, bugReportJobs.jobs, trayBugReports.failures,

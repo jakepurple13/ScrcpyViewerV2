@@ -12,6 +12,9 @@ sealed interface TrayAction {
     data object Settings : TrayAction
     data object Quit : TrayAction
 
+    /** Switches the style from Custom to Material (a skin with unreadable text can't trap the user). */
+    data object UseMaterialLook : TrayAction
+
     /** Opens the menu bar popup (the tray handles it; Linux menu only). */
     data object ShowPopup : TrayAction
 
@@ -33,12 +36,13 @@ sealed interface TrayRow {
 
 /**
  * The tray icon's right-click menu. Fixed, so the native menu is only rebuilt when the icon or tooltip changes; devices
- * live in the popup. On Linux "Show devices…" comes first, since some desktops never deliver the icon's left-click.
+ * live in the popup. Under the Custom style ([customLook]) "Use Material look" is the way out of an unreadable skin. On Linux "Show devices…" comes first, since some desktops never deliver the icon's left-click.
  */
-fun fixedTrayMenu(linux: Boolean = Os.isLinux): List<TrayRow> = buildList {
+fun fixedTrayMenu(linux: Boolean = Os.isLinux, customLook: Boolean = false): List<TrayRow> = buildList {
     if (linux) add(TrayRow.Command("Show devices…", TrayAction.ShowPopup))
     add(TrayRow.Command("Open Scrcpy Vwr", TrayAction.OpenMain))
     add(TrayRow.Command("Settings…", TrayAction.Settings))
+    if (customLook) add(TrayRow.Command("Use Material look", TrayAction.UseMaterialLook))
     add(TrayRow.Divider)
     add(TrayRow.Command("Quit Scrcpy Vwr", TrayAction.Quit))
 }

@@ -46,6 +46,20 @@ sealed interface SkinError {
     data object Missing : SkinError
 }
 
+/** The error in words, for a row's tag and the import refusal. */
+fun SkinError.label(): String = when (this) {
+    is SkinError.Parse -> if (line != null) "Line $line: $message" else message
+    is SkinError.MissingParent -> "Extends missing $name"
+    is SkinError.Cycle -> "Extends loop: ${names.joinToString(" → ")}"
+    SkinError.TooDeep -> "Extends chain too deep"
+    is SkinError.NameTaken -> "Name already used by $by"
+    SkinError.Missing -> "File missing"
+}
+
+/** A file name stem for [name]: lower case, other characters to `-`, `skin` when nothing is left. */
+fun skinSlug(name: String): String =
+    name.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').ifEmpty { "skin" }
+
 /** What the skin's row and the editor warn about; the skin still works. */
 sealed interface SkinWarning {
     data class Contrast(val warning: ContrastWarning) : SkinWarning
@@ -77,6 +91,9 @@ class SkinRepository(
     private val scope: CoroutineScope,
     installedFonts: () -> Set<String> = ::systemFontFamilies,
 ) {
+    /** The user's skins folder, for Open skins folder. It may not exist until the first skin is written. */
+    val skinsDir: Path get() = dir
+
     private val fonts by lazy { installedFonts().mapTo(mutableSetOf()) { it.lowercase() } }
     private val _entries = MutableStateFlow(emptyList<SkinEntry>())
     private val lastGood = ConcurrentHashMap<Pair<SkinId, Boolean>, ResolvedSkinSpec>()
@@ -253,8 +270,7 @@ class SkinRepository(
     }
 
     /** A file name stem for [name]: lower case, other characters to `-`, `skin` when nothing is left. */
-    fun slug(name: String): String =
-        name.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').ifEmpty { "skin" }
+    fun slug(name: String): String = skinSlug(name)
 
     /**
      * Runs a write op under the scan lock, after a fresh scan, so two ops never pick the same name or file; anything it

@@ -6,7 +6,9 @@ import com.programmersbox.scrcpyviewer.bugreport.BugReportJob
 import com.programmersbox.scrcpyviewer.bugreport.JobState
 import com.programmersbox.scrcpyviewer.bugreport.ReportOrigin
 import com.programmersbox.scrcpyviewer.bugreport.StartResult
+import com.programmersbox.scrcpyviewer.state.Settings
 import com.programmersbox.scrcpyviewer.ui.mirror.MirrorRequests
+import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
 import com.programmersbox.scrcpyviewer.ui.mirror.arrange.ArrangeLayout
 import com.programmersbox.scrcpyviewer.ui.navigation.MainWindowRequest
 import com.programmersbox.scrcpyviewer.ui.navigation.MainWindowRequests
@@ -36,6 +38,7 @@ class TrayCommandsTest {
         arrange = { calls += "arrange $it" },
         keepTiled = { calls += "keep tiled $it" },
         takeBugReport = { calls += "bug report $it" },
+        useMaterialLook = { calls += "material look" },
     )
 
     /** The first value [flow] gets while [action] runs. */
@@ -57,6 +60,20 @@ class TrayCommandsTest {
         val request = firstOf(mainWindow.requests) { commands.dispatch(TrayAction.Mirror, "a") }
         assertEquals(MainWindowRequest(TopLevelRoute.Devices), request)
         assertEquals(listOf("select a"), calls)
+    }
+
+    @Test
+    fun `useMaterialLook runs the handler`() {
+        commands.dispatch(TrayAction.UseMaterialLook, null)
+        assertEquals(listOf("material look"), calls)
+    }
+
+    @Test
+    fun useMaterialLookKeepsCustomSkin() {
+        val before = Settings(themeStyle = ThemeStyle.Custom.name, customSkin = "vaporwave")
+        val after = before.withMaterialLook()
+        assertEquals(ThemeStyle.Material.name, after.themeStyle)
+        assertEquals("vaporwave", after.customSkin)
     }
 
     @Test

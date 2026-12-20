@@ -1,6 +1,7 @@
 package com.programmersbox.scrcpyviewer.ui.settings
 
 import com.programmersbox.scrcpyviewer.ui.common.revealInFolder
+import com.programmersbox.scrcpyviewer.ui.common.openExternally
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -75,6 +76,19 @@ fun SettingsScreen(
         onRetroPalette = viewModel::setRetroPalette,
         onDesktopBlur = viewModel::setDesktopBlur,
         onGlassOpacity = viewModel::setGlassOpacity,
+        onPickSkin = viewModel::pickSkin,
+        onNewSkin = viewModel::newSkin,
+        // The screen's own pickers, so a picker that can't open says so in the snackbar.
+        onImportSkin = { viewModel.importSkinFromDialog(files) },
+        onExportSkin = { viewModel.exportSkin(it, files) },
+        onDuplicateSkin = viewModel::duplicateSkin,
+        onAskDeleteSkin = viewModel::askDeleteSkin,
+        onConfirmDeleteSkin = viewModel::confirmDeleteSkin,
+        onResolveSkinClash = viewModel::resolveClash,
+        onDismissSkinDialog = viewModel::dismissSkinDialog,
+        onEditSkin = { openExternally(viewModel.skinsDir.resolve(it).toString()) },
+        onRevealSkin = { revealInFolder(viewModel.skinsDir.resolve(it)) },
+        onOpenSkinsFolder = { openExternally(viewModel.skinsDir.toString()) },
         onDefaultPreset = viewModel::setDefaultPreset,
         onAnimateMirrorWindows = viewModel::setAnimateMirrorWindows,
         onShowTrayIcon = viewModel::setShowTrayIcon,
@@ -137,6 +151,7 @@ fun SettingsScreen(
         onQuery = viewModel::setQuery,
     )
     SettingsContent(state, updates, nav, actions, modifier)
+    SkinDialogs(state.skinDialog, actions)
     if (showAiSkillDialog) {
         AddAiSkillDialog(
             rows = state.aiSkill, home = System.getProperty("user.home"),
@@ -179,7 +194,9 @@ fun SettingsContent(
     modifier: Modifier = Modifier,
     categories: List<SettingsCategory> = settingsCategories,
 ) {
-    val matches = searchSettings(categories, nav.query)
+    val bindings = SettingsBindings(state, updates, actions)
+    // A search never lists a row the page folds away (the color rows under Custom).
+    val matches = searchSettings(categories, nav.query) { it.shown(bindings) }
     val shown = nav.shown(matches.map { it.category.id })
     val match = matches.firstOrNull { it.category.id == shown }
     val reduceMotion = LocalReduceMotion.current
@@ -206,7 +223,6 @@ fun SettingsContent(
             )
             // Hairline so the divider reads in the light theme too.
             Box(Modifier.width(1.dp).fillMaxHeight().background(MaterialTheme.colorScheme.outlineVariant))
-            val bindings = SettingsBindings(state, updates, actions)
             // Keyed by category, so filtering rows while typing updates in place instead of re-animating.
             AnimatedContent(
                 targetState = match,
