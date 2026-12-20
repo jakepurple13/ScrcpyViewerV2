@@ -3,6 +3,11 @@ package com.programmersbox.scrcpyviewer.ui.settings
 import com.programmersbox.scrcpyviewer.ui.theme.skinFillOr
 import com.programmersbox.scrcpyviewer.ui.theme.stylePane
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.skins.SkinSlot
 import com.programmersbox.scrcpyviewer.ui.common.AdaptiveRow
 import com.programmersbox.scrcpyviewer.ui.common.ControlSize
+import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import com.programmersbox.scrcpyviewer.ui.common.staggerDelayMillis
 import com.programmersbox.scrcpyviewer.ui.common.staggeredEntrance
 
@@ -48,8 +54,17 @@ fun SettingsDetailPane(
                         // Keyed so a row keeps its own state when search hides the rows above it.
                         key(entry.id) {
                             Column(Modifier.staggeredEntrance(i, trigger = shownIds)) {
-                                if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                                SettingRow(entry, query, bindings, staggerDelayMillis(i), shownIds)
+                                // The color rows fold away while a skin sets every color.
+                                AnimatedVisibility(
+                                    entry.shown(bindings),
+                                    enter = expandVertically(layoutSpring()) + fadeIn(),
+                                    exit = shrinkVertically(layoutSpring()) + fadeOut(),
+                                ) {
+                                    Column {
+                                        if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                        SettingRow(entry, query, bindings, staggerDelayMillis(i), shownIds)
+                                    }
+                                }
                             }
                         }
                     }

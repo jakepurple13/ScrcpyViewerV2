@@ -20,6 +20,7 @@ import com.programmersbox.scrcpyviewer.APP_VERSION
 import com.programmersbox.scrcpyviewer.Os
 import com.programmersbox.scrcpyviewer.actions.AiTool
 import com.programmersbox.scrcpyviewer.actions.SkillTarget
+import com.programmersbox.scrcpyviewer.state.appTheme
 import com.programmersbox.scrcpyviewer.ui.theme.CustomNeon
 import com.programmersbox.scrcpyviewer.ui.theme.CustomPalette
 import com.programmersbox.scrcpyviewer.ui.theme.ThemeMode
@@ -140,6 +141,8 @@ class SettingEntry(
     val rowModifier: @Composable (SettingsBindings) -> Modifier = { Modifier },
     val content: @Composable (SettingsBindings, ControlSize) -> Unit = { _, _ -> },
     val below: @Composable (SettingsBindings) -> Unit = {},
+    /** False folds the row away (animated). Search still lists it, so a folded row shows nothing until it unfolds. */
+    val shown: (SettingsBindings) -> Boolean = { true },
 )
 
 /** A category of the list: its [icon] leads its row. [header] shows between the page title and the rows. */
@@ -167,7 +170,7 @@ val settingsCategories: List<SettingsCategory> = listOf(
             ),
             SettingEntry(
                 "style", "Style", "How panes, buttons and switches are drawn. Works with any palette.",
-                keywords = listOf("style", "glass", "glassmorphism", "frosted", "blur", "soft", "neumorphism", "retro", "windows 95", "win95", "classic"),
+                keywords = listOf("style", "glass", "glassmorphism", "frosted", "blur", "soft", "neumorphism", "retro", "windows 95", "win95", "classic", "skin", "skins", "theme file", "custom look", "import skin"),
                 layout = EntryLayout.Block,
                 content = { b, _ -> StyleControl(b) },
             ),
@@ -175,18 +178,21 @@ val settingsCategories: List<SettingsCategory> = listOf(
                 "pure-black", "Pure black", "Black backgrounds with the dark theme. Easier on OLED screens.",
                 keywords = listOf("amoled", "oled", "black"),
                 notes = { PureBlackNotes(it) },
+                shown = { it.state.settings.appTheme.style != ThemeStyle.Custom },
                 rowModifier = { pureBlackToggle(it) },
                 content = { b, _ -> PureBlackSwitch(b) },
             ),
             SettingEntry(
                 "neon", "Neon", "Vivid colors with a glow on buttons, switches and the mirror frame. Works with any palette.",
                 keywords = listOf("neon", "glow", "vivid", "synthwave", "cyberpunk"),
+                shown = { it.state.settings.appTheme.style != ThemeStyle.Custom },
                 rowModifier = { neonToggle(it) },
                 content = { b, _ -> NeonSwitch(b) },
             ),
             SettingEntry(
                 "palette", "Color palette", "Colors used across the app. Custom lets you pick your own.",
                 keywords = listOf("color", "colour", "accent", "palette", "custom", "hue"),
+                shown = { it.state.settings.appTheme.style != ThemeStyle.Custom },
                 layout = EntryLayout.Block,
                 content = { b, _ -> PaletteControl(b) },
             ),

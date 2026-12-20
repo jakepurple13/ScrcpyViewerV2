@@ -68,4 +68,12 @@ class SettingsSearchTest {
         assertEquals(emptyList(), matchRanges("x", " "))
         assertEquals(listOf(1..2), matchRanges("a.b", " .b "))
     }
+
+    @Test
+    fun `skinKeywordsFindStyle`() {
+        listOf("skin", "import skin", "custom look").forEach { q ->
+            val appearance = searchSettings(settingsCategories, q).first { it.category.id == SettingsCategoryId.Appearance }
+            assertTrue("style" in appearance.entries.map { it.id }, q)
+        }
+    }
 }

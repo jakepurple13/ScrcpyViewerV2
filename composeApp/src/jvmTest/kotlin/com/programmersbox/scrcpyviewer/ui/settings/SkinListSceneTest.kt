@@ -172,6 +172,24 @@ class SkinListSceneTest {
         }
     }
 
+    private val note = "Pure black, Neon and Color palette are hidden while Custom is on: the skin sets every color."
+
+    @Test
+    fun customHidesColorRows() = widths.forEach { w ->
+        scene(w) {
+            listOf("Pure black", "Neon", "Color palette").forEach { assertTrue(text(it).isEmpty(), "$w dp: $it hidden") }
+            assertTrue(text(note).isNotEmpty(), "$w dp: note shown")
+        }
+    }
+
+    @Test
+    fun materialShowsColorRows() = widths.forEach { w ->
+        scene(w, settings = settings(ThemeStyle.Material)) {
+            listOf("Pure black", "Neon", "Color palette").forEach { assertTrue(text(it).isNotEmpty(), "$w dp: $it shown") }
+            assertTrue(text(note).isEmpty(), "$w dp: no note")
+        }
+    }
+
     @Test
     fun hiddenUnderOtherStyles() = widths.forEach { w ->
         scene(w, settings = settings(ThemeStyle.Material)) {

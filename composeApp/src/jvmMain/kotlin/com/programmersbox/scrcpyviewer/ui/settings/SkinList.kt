@@ -76,6 +76,10 @@ internal fun SkinSection(b: SettingsBindings) {
     val picked = skins.firstOrNull { it.entry.id.value == pickedId }
     var newDialog by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(
+            "Pure black, Neon and Color palette are hidden while Custom is on: the skin sets every color.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         picked?.entry?.let { entry -> SkinBanner(entry.fileName ?: entry.name, entry.error)?.let { Banner(it) } }
         BoxWithConstraints {
             val tagsInline = maxWidth >= TagsInlineMinWidth
