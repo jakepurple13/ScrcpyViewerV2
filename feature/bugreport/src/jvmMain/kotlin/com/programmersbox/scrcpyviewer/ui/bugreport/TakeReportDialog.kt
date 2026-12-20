@@ -31,11 +31,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
-import com.programmersbox.scrcpyviewer.ui.theme.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import com.programmersbox.scrcpyviewer.ui.theme.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -73,7 +71,9 @@ import com.programmersbox.scrcpyviewer.ui.common.OvershootEasing
 import com.programmersbox.scrcpyviewer.ui.common.dialogWidth
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import com.programmersbox.scrcpyviewer.ui.theme.DialogSurface
+import com.programmersbox.scrcpyviewer.ui.theme.FilledTonalButton
 import com.programmersbox.scrcpyviewer.ui.theme.LinearProgressIndicator
+import com.programmersbox.scrcpyviewer.ui.theme.TextButton
 
 /** The dialog's body text. A Samsung A15 took about 10 minutes, so it promises no time. */
 internal const val TAKE_REPORT_BODY = "This can take several minutes. You can keep using the phone."

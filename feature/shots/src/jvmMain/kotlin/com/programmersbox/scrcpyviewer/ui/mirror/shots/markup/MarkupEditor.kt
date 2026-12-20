@@ -11,6 +11,9 @@ import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LookaheadScope
 import androidx.compose.ui.layout.layoutId
+import com.programmersbox.scrcpyviewer.ui.theme.Button
+import com.programmersbox.scrcpyviewer.ui.theme.IconButton
+import com.programmersbox.scrcpyviewer.ui.theme.TextButton
 import kotlinx.coroutines.CoroutineScope
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.EnterTransition
@@ -54,16 +57,13 @@ import androidx.compose.material.icons.filled.NorthEast
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.Circle
 import androidx.compose.material.icons.outlined.CropSquare
-import com.programmersbox.scrcpyviewer.ui.theme.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import com.programmersbox.scrcpyviewer.ui.theme.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import com.programmersbox.scrcpyviewer.ui.theme.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect

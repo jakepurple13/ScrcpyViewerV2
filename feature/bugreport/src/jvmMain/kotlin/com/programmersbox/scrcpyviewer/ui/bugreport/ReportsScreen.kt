@@ -32,8 +32,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.FileOpen
 import androidx.compose.material.icons.outlined.Share
-import com.programmersbox.scrcpyviewer.ui.theme.CircularProgressIndicator
-import com.programmersbox.scrcpyviewer.ui.theme.IconButton
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.rememberCoroutineScope
@@ -42,12 +40,15 @@ import com.programmersbox.scrcpyviewer.ui.common.LocalSnackbarHostState
 import com.programmersbox.scrcpyviewer.ui.common.ShareAnchorRef
 import com.programmersbox.scrcpyviewer.ui.common.rememberShareAnchor
 import com.programmersbox.scrcpyviewer.ui.common.rememberShareLauncher
-import kotlinx.coroutines.launch
+import com.programmersbox.scrcpyviewer.ui.theme.CircularProgressIndicator
 import com.programmersbox.scrcpyviewer.ui.theme.FilledTonalButton
+import com.programmersbox.scrcpyviewer.ui.theme.IconButton
+import com.programmersbox.scrcpyviewer.ui.theme.TextButton
+import com.programmersbox.scrcpyviewer.ui.theme.styledCorner
+import kotlinx.coroutines.launch
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import com.programmersbox.scrcpyviewer.ui.theme.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
@@ -76,7 +77,6 @@ import com.programmersbox.scrcpyviewer.ui.common.OPEN_MILLIS
 import com.programmersbox.scrcpyviewer.ui.common.OvershootEasing
 import com.programmersbox.scrcpyviewer.ui.common.expandFadeIn
 import com.programmersbox.scrcpyviewer.ui.common.shrinkFadeOut
-import com.programmersbox.scrcpyviewer.ui.theme.styledCorner
 import java.nio.file.Path
 
 /** The main window's toast when a report has been saved. */

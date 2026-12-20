@@ -25,13 +25,8 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import com.programmersbox.scrcpyviewer.ui.theme.OutlinedButton
 import com.programmersbox.scrcpyviewer.skins.SkinSlot
-import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenu
-import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenuItem
-import com.programmersbox.scrcpyviewer.ui.theme.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
-import com.programmersbox.scrcpyviewer.ui.theme.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -54,15 +49,20 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import kotlin.math.roundToInt
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenu
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenuItem
+import com.programmersbox.scrcpyviewer.ui.theme.OutlinedButton
+import com.programmersbox.scrcpyviewer.ui.theme.SegmentedButton
+import com.programmersbox.scrcpyviewer.ui.theme.SingleChoiceSegmentedButtonRow
 import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
 import com.programmersbox.scrcpyviewer.ui.theme.currentStyle
-import com.programmersbox.scrcpyviewer.ui.theme.skin.skinPart
-import com.programmersbox.scrcpyviewer.ui.theme.skin.skinShape
 import com.programmersbox.scrcpyviewer.ui.theme.skinHas
 import com.programmersbox.scrcpyviewer.ui.theme.skinLook
 import com.programmersbox.scrcpyviewer.ui.theme.styledCorner
 import com.programmersbox.scrcpyviewer.ui.theme.styledSegmentShape
+import kotlin.math.roundToInt
+import com.programmersbox.scrcpyviewer.ui.theme.skin.skinPart
+import com.programmersbox.scrcpyviewer.ui.theme.skin.skinShape
 
 /** One choice of an [AdaptiveSegmentedButtons]: its [value], visible [label] and optional [icon]. */
 data class SegmentOption<T>(val value: T, val label: String, val icon: ImageVector? = null)
