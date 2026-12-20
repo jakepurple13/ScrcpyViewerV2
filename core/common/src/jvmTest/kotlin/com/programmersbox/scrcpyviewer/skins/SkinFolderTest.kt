@@ -186,4 +186,34 @@ class SkinFolderTest {
         assertEquals(folder.toString(), fill.base)
         assertNotNull(fill.stamp)
     }
+
+    @Test
+    fun stampOfVanishedFilesDoesNotThrow() {
+        val real = oak().resolve("images/p.png")
+        val gone = dir.resolve("nope.png")
+        assertEquals(0L, SkinImageFiles.stamp(listOf(gone)))
+        assertEquals(Files.getLastModifiedTime(real).toMillis(), SkinImageFiles.stamp(listOf(gone, real)))
+    }
+
+    @Test
+    fun oddIdsHaveNoFolder() {
+        val r = repo()
+        for (odd in listOf("/", "../", "./", "../oak/", "a/b/", ".hidden/", "//", "./oak/")) {
+            assertNull(r.folderOf(SkinId(odd)), odd)
+        }
+        assertEquals(dir.resolve("oak"), r.folderOf(SkinId("oak/")))
+    }
+
+    @Test
+    fun oddIdsNeverReachTheSkinsFolder() {
+        oak()
+        Files.writeString(dir.resolve("plain.json"), minimal("Plain"))
+        val r = repo().apply { rescan() }
+        for (odd in listOf("/", "../", ".hidden/", "a/b/")) {
+            assertTrue(r.delete(SkinId(odd)).isFailure, odd)
+        }
+        assertTrue(Files.isRegularFile(dir.resolve("plain.json")))
+        assertTrue(Files.isRegularFile(dir.resolve("oak/images/p.png")))
+        assertEquals(listOf("oak/", "plain.json"), r.entries.value.filter { !it.id.isBuiltin }.map { it.id.value })
+    }
 }

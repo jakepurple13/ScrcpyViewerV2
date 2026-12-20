@@ -49,6 +49,11 @@ object SkinImageFiles {
         }
     }
 
+    /** The newest mtime in millis among [files] that can be read; 0 when none can (a file may vanish mid-scan). */
+    fun stamp(files: List<Path>): Long = files.mapNotNull { f ->
+        runCatching { Files.getLastModifiedTime(f, LinkOption.NOFOLLOW_LINKS).toMillis() }.getOrNull()
+    }.maxOrNull() ?: 0L
+
     private const val NOT_IMAGE = "not a PNG or JPEG image"
     private val FORMATS = setOf("png", "jpeg", "jpg")
 }

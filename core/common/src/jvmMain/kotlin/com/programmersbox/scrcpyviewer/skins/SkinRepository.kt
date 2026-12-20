@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.skins
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -129,9 +130,16 @@ class SkinRepository(
         scope.launch(Dispatchers.IO) {
             while (isActive) {
                 delay(POLL_MS)
-                if (fingerprint() == scanned) continue
-                delay(DEBOUNCE_MS)
-                rescan()
+                // A scan that fails (a file changing under it) must not end the watching; the next poll retries.
+                try {
+                    if (fingerprint() == scanned) continue
+                    delay(DEBOUNCE_MS)
+                    rescan()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    continue
+                }
             }
         }
     }
@@ -372,16 +380,27 @@ class SkinRepository(
     fun delete(id: SkinId): Result<Unit> = writing {
         require(!id.isBuiltin) { "Samples are read only." }
         val folder = folderOf(id)
-        if (folder != null) deleteTree(folder) else Files.deleteIfExists(dir.resolve(id.value))
+        if (folder != null) deleteTree(folder) else Files.deleteIfExists(pathOf(id))
         rescan()
     }
 
     /** The file that holds skin [id]'s JSON: `<dir>/<folder>/skin.json` for a folder skin, else `<dir>/<file>`. */
-    fun pathOf(id: SkinId): Path = folderOf(id)?.resolve(SKIN_JSON) ?: dir.resolve(id.value)
+    fun pathOf(id: SkinId): Path {
+        require(id.isBuiltin || "/" !in id.value || folderOf(id) != null) { "Not a skin id: ${id.value}" }
+        return folderOf(id)?.resolve(SKIN_JSON) ?: dir.resolve(id.value)
+    }
 
-    /** The folder of a folder skin; null for a loose file or a sample. */
-    fun folderOf(id: SkinId): Path? =
-        if (!id.isBuiltin && id.value.endsWith("/")) dir.resolve(id.value.removeSuffix("/")) else null
+    /**
+     * The folder of a folder skin; null for a loose file, a sample, or an id that isn't exactly `<one folder name>/`
+     * (so an id can never point at the skins folder itself or outside it).
+     */
+    fun folderOf(id: SkinId): Path? {
+        val v = id.value
+        if (id.isBuiltin || !v.endsWith("/")) return null
+        val name = v.removeSuffix("/")
+        if (name.isEmpty() || "/" in name || name.startsWith(".")) return null
+        return dir.resolve(name)
+    }
 
     /** A file name stem for [name]: lower case, other characters to `-`, `skin` when nothing is left. */
     fun slug(name: String): String = skinSlug(name)
@@ -545,8 +564,7 @@ class SkinRepository(
                 }
             }
             val files = listOfNotNull(light, dark?.let(folder::resolve)).flatMap { listOf(it, SkinImageFiles.hiDpi(it)) }
-            val stamp = files.filter { Files.isRegularFile(it) }.maxOf { Files.getLastModifiedTime(it).toMillis() }
-            fill.copy(dark = dark, base = folder.toString(), stamp = stamp)
+            fill.copy(dark = dark, base = folder.toString(), stamp = SkinImageFiles.stamp(files))
         }
         return checked to notes.distinct()
     }
