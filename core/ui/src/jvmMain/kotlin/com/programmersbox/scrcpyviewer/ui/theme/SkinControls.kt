@@ -89,6 +89,16 @@ internal fun dimmedContainer(look: PartLook): PartLook {
 }
 
 /**
+ * The layer alpha for a container that fades as a whole when [dimmed]. A picture fades like [dimmedContainer] fades
+ * one, to [DisabledContent]; a layer over it must be that one fade, not another on top.
+ */
+internal fun containerLayerAlpha(look: PartLook, dimmed: Boolean): Float = when {
+    !dimmed -> 1f
+    look.fill is PartFill.Image -> DisabledContent
+    else -> DisabledContainer / DisabledContent
+}
+
+/**
  * The slot and state the skin editor's preview forces on the parts it draws; null everywhere else, so nothing
  * outside the preview changes.
  */
@@ -182,7 +192,7 @@ internal fun SkinnedButton(
     ) {
         Box(
             Modifier.matchParentSize()
-                .graphicsLayer { alpha = if (dimmed) DisabledContainer / DisabledContent else 1f }
+                .graphicsLayer { alpha = containerLayerAlpha(look, dimmed) }
                 .skinPart(look.copy(offset = androidx.compose.ui.unit.DpOffset.Zero), partShape, fill),
         )
         CompositionLocalProvider(LocalTextStyle provides LocalTextStyle.current.let { s -> look.font?.let { s.copy(fontFamily = it) } ?: s }) {
@@ -244,7 +254,7 @@ internal fun SkinnedIconButton(
     ) {
         Box(
             Modifier.matchParentSize()
-                .graphicsLayer { alpha = if (dimmed) DisabledContainer / DisabledContent else 1f }
+                .graphicsLayer { alpha = containerLayerAlpha(look, dimmed) }
                 .skinPart(look.copy(offset = androidx.compose.ui.unit.DpOffset.Zero), partShape, defaultFill)
                 .skinFocusRing(SkinSlot.IconButton, focused, partShape),
         )
@@ -590,7 +600,7 @@ internal fun SkinnedTextField(
                     }
                     Box(
                         Modifier.fillMaxSize()
-                            .graphicsLayer { alpha = if (dimmed) DisabledContainer / DisabledContent else 1f }
+                            .graphicsLayer { alpha = containerLayerAlpha(look, dimmed) }
                             .skinPart(look, partShape, scheme.surface)
                             .then(ring),
                     )

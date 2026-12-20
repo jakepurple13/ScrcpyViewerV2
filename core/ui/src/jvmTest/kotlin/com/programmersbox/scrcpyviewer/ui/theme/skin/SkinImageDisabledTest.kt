@@ -103,6 +103,16 @@ class SkinImageDisabledTest {
     }
 
     @Test
+    fun `disabled image button is one 38 percent dim, not two stacked`() {
+        png("r.png", 0xFFFF0000.toInt())
+        buttonRecipe = Recipe(fill = image("r.png"))
+        val c = disabledButtonPixel()
+        // Red over white at 38%: green and blue stay at 0.62. A second fade on top would leave them near 0.88.
+        assertEquals(0.62f, c.green, 0.02f, "got $c")
+        assertEquals(1f, c.red, 0.02f)
+    }
+
+    @Test
     fun `disabled state image draws at full alpha`() {
         png("r.png", 0xFFFF0000.toInt())
         png("b.png", 0xFF0000FF.toInt())
