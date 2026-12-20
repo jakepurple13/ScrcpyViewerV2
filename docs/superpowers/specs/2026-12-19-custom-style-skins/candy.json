@@ -103,7 +103,7 @@
         ],
         "angle": 160
       },
-      "text": "$onPrimary",
+      "text": "#ffffff",
       "corner": 999,
       "border": {
         "kind": "soft"
@@ -335,7 +335,7 @@
       "text": "$primary",
       "corner": 999,
       "border": {
-        "kind": "soft"
+        "kind": "softIn"
       }
     }
   }

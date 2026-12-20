@@ -177,7 +177,8 @@
           "fill": "$surfaceContainerHigh"
         },
         "pressed": {
-          "fill": "#ffffff"
+          "fill": "#ffffff",
+          "text": "$background"
         }
       }
     },
@@ -226,7 +227,13 @@
     },
     "slider": {
       "fill": "$primary",
-      "corner": 0
+      "corner": 0,
+      "states": {
+        "disabled": {
+          "fill": "$surfaceContainerHigh",
+          "text": "$outline"
+        }
+      }
     },
     "progress": {
       "text": "$primary",
