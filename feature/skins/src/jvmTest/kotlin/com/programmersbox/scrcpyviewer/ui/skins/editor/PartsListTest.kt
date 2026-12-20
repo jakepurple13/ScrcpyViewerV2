@@ -94,6 +94,39 @@ class PartsListTest {
         assertNull(swatches[SkinSlot.Card])
     }
 
+    @Test
+    fun imagePartsSayImage() {
+        val s = spec(
+            """{"format":2,"name":"S","components":{
+              "button":{"fill":{"image":"images/wood.png"}},
+              "switchTrack":{"fill":"#336699"}
+            }}""",
+        )
+        val images = slotImages(s)
+        assertEquals(setOf(SkinSlot.Button), images)
+        var texts = emptyList<String>()
+        onEdt {
+            val scene = ImageComposeScene(360, 1600, Density(1f)) {
+                CompositionLocalProvider(LocalReduceMotion provides true) {
+                    ScrcpyViewerTheme(AppTheme(mode = ThemeMode.Light)) {
+                        PartsList(SkinPart.ColorsAndType, emptyMap(), {}, images = images)
+                    }
+                }
+            }
+            try {
+                SceneDriver(scene).frames(10)
+                val all = mutableListOf<SemanticsNode>()
+                fun walk(n: SemanticsNode) { all += n; n.children.forEach(::walk) }
+                scene.semanticsOwners.forEach { walk(it.unmergedRootSemanticsNode) }
+                texts = all.filter { it.layoutInfo.isPlaced }.flatMap { n -> n.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } }
+            } finally {
+                scene.close()
+            }
+        }
+        assertEquals(1, texts.count { it == "image" }, "one image label: $texts")
+        assertEquals(1, texts.count { it == "button" })
+    }
+
     private val failing = """{"format":1,"name":"S","components":{"button":{"fill":"#336699","text":"#336699"}}}"""
 
     private fun nodesOf(scene: ImageComposeScene): List<SemanticsNode> {

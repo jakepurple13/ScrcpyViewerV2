@@ -312,6 +312,9 @@ private fun EditorBody(
                 val swatches = remember(state.looks, state.previewDark) {
                     state.looks?.let { slotSwatches(if (state.previewDark) it.dark else it.light) }.orEmpty()
                 }
+                val images = remember(state.looks, state.previewDark) {
+                    state.looks?.let { slotImages(if (state.previewDark) it.dark else it.light) }.orEmpty()
+                }
                 val warnings = remember(state.looks, state.previewDark) {
                     state.looks?.let { contrastWarnings(if (state.previewDark) it.dark else it.light) }.orEmpty()
                 }
@@ -327,7 +330,7 @@ private fun EditorBody(
                     showCode = state.showCode,
                     inspectOrCode = state.inspectOrCode,
                     partsList = {
-                        PartsList(state.picked, swatches, vm::pick, Modifier.fillMaxSize().focusRequester(sideFocus).focusGroup(), warnings)
+                        PartsList(state.picked, swatches, vm::pick, Modifier.fillMaxSize().focusRequester(sideFocus).focusGroup(), warnings, images)
                     },
                     partPicker = { PartDropdown(state.picked, swatches, vm::pick, Modifier.focusRequester(sideFocus).focusGroup(), warnings) },
                     preview = {

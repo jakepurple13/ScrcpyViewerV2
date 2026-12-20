@@ -324,6 +324,7 @@ class StylesScreenshotTest {
         mode: ThemeMode,
         width: Int,
         height: Int,
+        skinId: String = "builtin:equalizer",
         name: String = "skin-editor-equalizer${if (width < 1280) "-$width" else ""}-${mode.name.lowercase()}.png".replace("-520-dark", "-dark-520"),
         setup: (com.programmersbox.scrcpyviewer.skins.editor.SkinEditorViewModel) -> Unit = {
             it.pick(com.programmersbox.scrcpyviewer.skins.editor.SkinPart.Slot(com.programmersbox.scrcpyviewer.skins.SkinSlot.Button))
@@ -332,7 +333,7 @@ class StylesScreenshotTest {
         val out = outDir.resolve(name)
         val scope = CoroutineScope(Dispatchers.Unconfined)
         val vm = com.programmersbox.scrcpyviewer.skins.editor.SkinEditorViewModel(skins, com.programmersbox.scrcpyviewer.state.AppSettings(java.nio.file.Files.createTempDirectory("skin-vm-settings").resolve("settings.json")), scope)
-            .also { it.open(com.programmersbox.scrcpyviewer.skins.SkinId("builtin:equalizer")); setup(it) }
+            .also { it.open(com.programmersbox.scrcpyviewer.skins.SkinId(skinId)); setup(it) }
         val info = object : androidx.compose.ui.platform.WindowInfo {
             override val isWindowFocused = true
             override val containerSize get() = androidx.compose.ui.unit.IntSize(width, height)
@@ -365,4 +366,9 @@ class StylesScreenshotTest {
     @Test fun `skin editor colors light`() = editor(
         ThemeMode.Light, 1280, 800, name = "skin-editor-colors-light.png",
     ) { it.pick(com.programmersbox.scrcpyviewer.skins.editor.SkinPart.ColorsAndType) }
+
+    /** The image skin `oak/` in the editor with Button picked: the parts list marks image parts. Images are prewarmed by [skins]. */
+    @Test fun `skin editor oak light 1000`() = editor(ThemeMode.Light, 1000, 800, skinId = "oak/", name = "skin-editor-oak-1000-light.png")
+    @Test fun `skin editor oak light 1280`() = editor(ThemeMode.Light, 1280, 800, skinId = "oak/", name = "skin-editor-oak-1280-light.png")
+    @Test fun `skin editor oak light 360`() = editor(ThemeMode.Light, 360, 760, skinId = "oak/", name = "skin-editor-oak-360-light.png")
 }
