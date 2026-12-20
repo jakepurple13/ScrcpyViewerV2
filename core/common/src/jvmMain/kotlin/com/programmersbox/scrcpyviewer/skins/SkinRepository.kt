@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.awt.GraphicsEnvironment
+import org.jetbrains.skia.FontMgr
 import java.io.IOException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
@@ -389,6 +389,12 @@ class SkinRepository(
     }
 }
 
-/** The font families installed on this computer. */
-fun systemFontFamilies(): Set<String> =
-    GraphicsEnvironment.getLocalGraphicsEnvironment().availableFontFamilyNames.toSet()
+/**
+ * The font families installed on this computer, as Skia (which draws Compose) sees them. Not AWT's
+ * `GraphicsEnvironment`: the repository first scans on the main thread before the Tao event loop starts, and starting
+ * AWT there on macOS takes the AppKit loop, so the app runs with no window and no tray icon.
+ */
+fun systemFontFamilies(): Set<String> {
+    val fonts = FontMgr.default
+    return (0 until fonts.familiesCount).mapNotNullTo(mutableSetOf()) { fonts.getFamilyName(it) }
+}
