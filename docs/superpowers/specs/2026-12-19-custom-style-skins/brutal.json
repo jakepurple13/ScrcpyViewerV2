@@ -288,6 +288,161 @@
           }
         }
       }
+    },
+    "iconButton": {
+      "corner": 0,
+      "border": {
+        "kind": "outline",
+        "color": "$outline",
+        "width": 2
+      },
+      "states": {
+        "hover": {
+          "offset": [
+            -1,
+            -1
+          ],
+          "shadow": {
+            "x": 3,
+            "y": 3,
+            "color": "$outline"
+          }
+        },
+        "pressed": {
+          "offset": [
+            2,
+            2
+          ],
+          "shadow": {
+            "x": 1,
+            "y": 1,
+            "color": "$outline"
+          }
+        }
+      }
+    },
+    "menu": {
+      "fill": "$surface",
+      "corner": 0,
+      "border": {
+        "kind": "outline",
+        "color": "$outline",
+        "width": 2
+      },
+      "shadow": {
+        "x": 4,
+        "y": 4,
+        "color": "$outline"
+      }
+    },
+    "menuItem": {
+      "corner": 0,
+      "states": {
+        "hover": {
+          "fill": "$secondaryContainer"
+        }
+      }
+    },
+    "tab": {
+      "corner": 0,
+      "border": {
+        "kind": "outline",
+        "color": "$outline",
+        "width": 2
+      },
+      "states": {
+        "selected": {
+          "fill": "$onSurface",
+          "text": "$surface",
+          "border": {
+            "kind": "outline",
+            "color": "$outline",
+            "width": 2
+          }
+        }
+      }
+    },
+    "segmented": {
+      "corner": 0,
+      "border": {
+        "kind": "outline",
+        "color": "$outline",
+        "width": 2
+      },
+      "states": {
+        "selected": {
+          "fill": "$onSurface",
+          "text": "$surface",
+          "border": {
+            "kind": "outline",
+            "color": "$outline",
+            "width": 2
+          }
+        }
+      }
+    },
+    "slider": {
+      "fill": "$primary",
+      "corner": 0,
+      "border": {
+        "kind": "outline",
+        "color": "$outline",
+        "width": 2
+      }
+    },
+    "progress": {
+      "fill": "$surface",
+      "text": "$primary",
+      "corner": 0,
+      "border": {
+        "kind": "outline",
+        "color": "$outline",
+        "width": 2
+      }
+    },
+    "scrollbar": {
+      "fill": "$onSurface",
+      "corner": 0
+    },
+    "tooltip": {
+      "fill": "$onSurface",
+      "text": "$surface",
+      "corner": 0,
+      "border": {
+        "kind": "outline",
+        "color": "$outline",
+        "width": 2
+      }
+    },
+    "snackbar": {
+      "fill": "$onSurface",
+      "text": "$surface",
+      "corner": 0,
+      "border": {
+        "kind": "outline",
+        "color": "$outline",
+        "width": 2
+      }
+    },
+    "badge": {
+      "fill": "$onSurface",
+      "text": "$surface",
+      "corner": 0,
+      "border": {
+        "kind": "outline",
+        "color": "$outline",
+        "width": 2
+      }
+    },
+    "radio": {
+      "fill": "$onSurface",
+      "text": "$surface",
+      "corner": 0,
+      "border": {
+        "kind": "outline",
+        "color": "$outline",
+        "width": 2
+      }
     }
   }
 }

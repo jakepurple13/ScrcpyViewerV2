@@ -217,6 +217,126 @@
           }
         }
       }
+    },
+    "iconButton": {
+      "fill": "$surface",
+      "corner": 999,
+      "border": {
+        "kind": "soft"
+      },
+      "states": {
+        "pressed": {
+          "border": {
+            "kind": "softIn"
+          }
+        }
+      }
+    },
+    "menu": {
+      "fill": "$surface",
+      "corner": 18,
+      "border": {
+        "kind": "soft"
+      }
+    },
+    "menuItem": {
+      "corner": 18,
+      "states": {
+        "hover": {
+          "text": "$primary",
+          "border": {
+            "kind": "softIn"
+          }
+        }
+      }
+    },
+    "tab": {
+      "fill": "$surface",
+      "corner": 999,
+      "border": {
+        "kind": "soft"
+      },
+      "states": {
+        "selected": {
+          "text": "$primary",
+          "border": {
+            "kind": "softIn"
+          }
+        }
+      }
+    },
+    "segmented": {
+      "fill": "$surface",
+      "corner": 999,
+      "border": {
+        "kind": "soft"
+      },
+      "states": {
+        "selected": {
+          "text": "$primary",
+          "border": {
+            "kind": "softIn"
+          }
+        }
+      }
+    },
+    "slider": {
+      "fill": {
+        "gradient": [
+          "#e8357a",
+          "#c81d63"
+        ],
+        "angle": 160
+      },
+      "corner": 999
+    },
+    "progress": {
+      "text": "$primary",
+      "corner": 999,
+      "border": {
+        "kind": "softIn"
+      }
+    },
+    "scrollbar": {
+      "fill": "$primary/60",
+      "corner": 999,
+      "states": {
+        "hover": {
+          "fill": "$primary"
+        }
+      }
+    },
+    "tooltip": {
+      "fill": "$surface",
+      "text": "$primary",
+      "corner": 999,
+      "border": {
+        "kind": "soft"
+      }
+    },
+    "snackbar": {
+      "fill": "$surface",
+      "text": "$primary",
+      "corner": 999,
+      "border": {
+        "kind": "soft"
+      }
+    },
+    "badge": {
+      "fill": "$surface",
+      "text": "$primary",
+      "corner": 999,
+      "border": {
+        "kind": "soft"
+      }
+    },
+    "radio": {
+      "fill": "$surface",
+      "text": "$primary",
+      "corner": 999,
+      "border": {
+        "kind": "soft"
+      }
     }
   }
 }

@@ -246,6 +246,139 @@
           }
         }
       }
+    },
+    "iconButton": {
+      "corner": 0,
+      "states": {
+        "hover": {
+          "fill": "$surfaceContainerHigh"
+        },
+        "pressed": {
+          "border": {
+            "kind": "bevelIn"
+          },
+          "offset": [
+            1,
+            1
+          ]
+        }
+      }
+    },
+    "menu": {
+      "fill": "$surface",
+      "corner": 0,
+      "border": {
+        "kind": "bevel"
+      }
+    },
+    "menuItem": {
+      "corner": 0,
+      "states": {
+        "hover": {
+          "fill": "$surfaceContainerHigh"
+        },
+        "selected": {
+          "fill": "$lcd",
+          "text": "$primary",
+          "border": {
+            "kind": "bevelIn"
+          }
+        }
+      }
+    },
+    "tab": {
+      "fill": "$surfaceContainer",
+      "corner": 0,
+      "border": {
+        "kind": "bevel"
+      },
+      "states": {
+        "selected": {
+          "fill": "$lcd",
+          "text": "$primary",
+          "border": {
+            "kind": "bevelIn"
+          }
+        }
+      }
+    },
+    "segmented": {
+      "fill": "$surfaceContainer",
+      "corner": 0,
+      "border": {
+        "kind": "bevel"
+      },
+      "states": {
+        "selected": {
+          "fill": "$lcd",
+          "text": "$primary",
+          "border": {
+            "kind": "bevelIn"
+          }
+        }
+      }
+    },
+    "slider": {
+      "fill": {
+        "gradient": [
+          "#626a7e",
+          "#3a3f4b"
+        ]
+      },
+      "text": "$primary",
+      "corner": 0,
+      "border": {
+        "kind": "bevel"
+      }
+    },
+    "progress": {
+      "fill": "$lcd",
+      "text": "$primary",
+      "corner": 0,
+      "border": {
+        "kind": "bevelIn"
+      }
+    },
+    "scrollbar": {
+      "fill": "$surfaceContainerHigh",
+      "corner": 0,
+      "states": {
+        "hover": {
+          "fill": "$primary"
+        }
+      }
+    },
+    "tooltip": {
+      "fill": "$lcd",
+      "text": "$primary",
+      "corner": 0,
+      "border": {
+        "kind": "bevelIn"
+      }
+    },
+    "snackbar": {
+      "fill": "$lcd",
+      "text": "$primary",
+      "corner": 0,
+      "border": {
+        "kind": "bevelIn"
+      }
+    },
+    "badge": {
+      "fill": "$lcd",
+      "text": "$primary",
+      "corner": 0,
+      "border": {
+        "kind": "bevelIn"
+      }
+    },
+    "radio": {
+      "fill": "$lcd",
+      "text": "$primary",
+      "corner": 0,
+      "border": {
+        "kind": "bevelIn"
+      }
     }
   }
 }

@@ -8,7 +8,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.Switch
+import com.programmersbox.scrcpyviewer.ui.theme.Switch
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.IntOffset
 import com.programmersbox.scrcpyviewer.ui.common.CLOSE_MILLIS
