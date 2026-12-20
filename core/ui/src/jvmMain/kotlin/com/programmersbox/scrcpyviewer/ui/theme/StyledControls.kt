@@ -1546,6 +1546,37 @@ fun DropdownMenu(
 }
 
 /**
+ * A menu drawn in place, not in a popup, for a preview that must keep it inside its own box. Same look as
+ * [DropdownMenu]: Custom with a `menu` recipe draws that recipe, any other style draws Material's menu surface.
+ */
+@Composable
+fun InlineMenu(modifier: Modifier = Modifier, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    val inner: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = content
+    if (currentStyle != ThemeStyle.Custom || !skinHas(SkinSlot.Menu)) {
+        androidx.compose.material3.Surface(
+            modifier,
+            shape = androidx.compose.material3.MenuDefaults.shape,
+            color = androidx.compose.material3.MenuDefaults.containerColor,
+            tonalElevation = androidx.compose.material3.MenuDefaults.TonalElevation,
+            shadowElevation = androidx.compose.material3.MenuDefaults.ShadowElevation,
+        ) {
+            androidx.compose.foundation.layout.Column(
+                Modifier.width(androidx.compose.foundation.layout.IntrinsicSize.Max).padding(vertical = 8.dp),
+                content = inner,
+            )
+        }
+        return
+    }
+    val (look, _) = skinLook(SkinSlot.Menu, emptySet())
+    val partShape = look.corner?.let(::skinShape) ?: MaterialTheme.shapes.extraSmall
+    androidx.compose.foundation.layout.Column(
+        modifier.skinPart(look, partShape, MaterialTheme.colorScheme.surfaceContainer)
+            .width(androidx.compose.foundation.layout.IntrinsicSize.Max).padding(vertical = 8.dp),
+        content = inner,
+    )
+}
+
+/**
  * Material's dropdown menu item. Same parameters as the classic [androidx.compose.material3.DropdownMenuItem]. Only
  * Custom with a `menuItem` recipe differs: the recipe's look for the item's state (hover, pressed, focus, disabled)
  * behind it, its text as the label and icon color.

@@ -3,6 +3,8 @@ package com.programmersbox.scrcpyviewer.ui
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineScope
 import com.programmersbox.scrcpyviewer.skins.withSkin
+import com.programmersbox.scrcpyviewer.ui.skins.editor.AllPartsSheet
+import com.programmersbox.scrcpyviewer.ui.skins.editor.SampleSnackbarData
 import com.programmersbox.scrcpyviewer.skins.SkinRepository
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
@@ -239,90 +241,11 @@ class StylesScreenshotTest {
     @Test fun `candy settings dark`() = appearance(ThemeStyle.Custom, ThemeMode.Dark, skin = "builtin:candy")
     @Test fun `mainframe settings`() = appearance(ThemeStyle.Custom, ThemeMode.Dark, skin = "builtin:mainframe")
 
-    private val snackData = object : SnackbarData {
-        override val visuals = object : SnackbarVisuals {
-            override val message = "Copied /sdcard/DCIM/shot.png"
-            override val actionLabel: String? = "Open"
-            override val withDismissAction = true
-            override val duration = SnackbarDuration.Indefinite
-        }
-        override fun performAction() {}
-        override fun dismiss() {}
-    }
-
-    @androidx.compose.runtime.Composable
-    private fun Label(text: String) = Text(text, style = MaterialTheme.typography.labelSmall)
-
-    /** One of every skinned part: normal, selected/checked and disabled, plus an open menu, a tooltip, a snackbar and progress. */
-    @androidx.compose.runtime.Composable
-    @OptIn(ExperimentalLayoutApi::class)
-    private fun allParts() {
-        val scroll = rememberScrollState()
-        Box(Modifier.fillMaxSize()) {
-        Column(Modifier.verticalScroll(scroll).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Label("Buttons: normal, disabled")
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button({}) { Text("Button") }
-                Button({}, enabled = false) { Text("Disabled") }
-                FilledTonalButton({}) { Text("Tonal") }
-                OutlinedButton({}) { Text("Outlined") }
-                TextButton({}) { Text("Text") }
-                IconButton({}) { Icon(Icons.Filled.Lock, "lock") }
-                IconButton({}, enabled = false) { Icon(Icons.Filled.Lock, "lock") }
-                IconButton({}) { Icon(Icons.Filled.Delete, "delete", tint = Color(0xFFD32F2F)) }
-            }
-            Label("Switch, checkbox, radio: off, on, disabled")
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Switch(false, {}); Switch(true, {}); Switch(true, {}, enabled = false)
-                Checkbox(false, {}); Checkbox(true, {}); Checkbox(true, {}, enabled = false)
-                RadioButton(false, {}); RadioButton(true, {}); RadioButton(true, {}, enabled = false)
-            }
-            Label("Tabs (second selected)")
-            PrimaryScrollableTabRow(selectedTabIndex = 1, edgePadding = 0.dp) {
-                Tab(false, {}, text = { Text("Logcat") })
-                Tab(true, {}, text = { Text("Files") })
-                Tab(false, {}, text = { Text("Network") })
-                Tab(false, {}, enabled = false, text = { Text("Off") })
-            }
-            Label("Segmented (middle selected, last disabled)")
-            SingleChoiceSegmentedButtonRow {
-                val labels = listOf("Light", "Dark", "System", "Off")
-                labels.forEachIndexed { i, l ->
-                    SegmentedButton(i == 1, {}, SegmentedButtonDefaults.itemShape(i, labels.size), enabled = i != 3) { Text(l) }
-                }
-            }
-            Label("Slider: 30%, disabled; progress: bar 60%, spinner")
-            Slider(0.3f, {}, Modifier.width(300.dp))
-            Slider(0.6f, {}, Modifier.width(300.dp), enabled = false)
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                LinearProgressIndicator({ 0.6f }, Modifier.width(220.dp))
-                CircularProgressIndicator({ 0.6f }, Modifier.size(28.dp))
-                Badge { Text("3") }
-                Badge()
-            }
-            Label("Tooltip")
-            LabelTooltip("Mirror this phone")
-            Label("Snackbar")
-            SkinnedSnackbar(snackData)
-            Spacer(Modifier.height(380.dp)) // taller than the window so the scrollbar thumb shows
-        }
-        // The menu is a popup anchored here, beside the tooltip and progress rows (wide) or lower down (narrow).
-        Box(Modifier.align(androidx.compose.ui.Alignment.TopEnd).padding(top = 330.dp, end = 60.dp)) {
-            DropdownMenu(expanded = true, onDismissRequest = {}) {
-                DropdownMenuItem({ Text("Mirror") }, {})
-                DropdownMenuItem({ Text("Selected item") }, {}, leadingIcon = { Icon(Icons.Filled.Check, null) })
-                DropdownMenuItem({ Text("Disabled") }, {}, enabled = false)
-            }
-        }
-        VerticalScrollbar(rememberScrollbarAdapter(scroll), Modifier.align(androidx.compose.ui.Alignment.CenterEnd).fillMaxHeight())
-        }
-    }
-
     private fun allParts(style: ThemeStyle, mode: ThemeMode, skin: String? = null, width: Int = 1000) {
         val name = "styles-allparts-${style.name.lowercase()}${skinPart(skin)}${if (width < 1000) "-$width" else ""}-${mode.name.lowercase()}.png"
         val out = outDir.resolve(name)
         renderToPng(width, 900, out, settleMillis = 1_000) {
-            shell(settings(style, mode, retroPalette = false, skin = skin)) { allParts() }
+            shell(settings(style, mode, retroPalette = false, skin = skin)) { AllPartsSheet(SampleSnackbarData) }
         }
         assertTrue(Files.size(out) > 10_000, "$name should not be blank")
     }

@@ -1,0 +1,70 @@
+package com.programmersbox.scrcpyviewer.ui.skins.editor
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import com.programmersbox.scrcpyviewer.skins.SkinLooks
+import com.programmersbox.scrcpyviewer.ui.theme.AppTheme
+import com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme
+import com.programmersbox.scrcpyviewer.ui.theme.ThemeMode
+import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
+import com.programmersbox.scrcpyviewer.ui.theme.styleBackdrop
+
+/**
+ * The draft skin drawn on [AllPartsSheet], in light or [dark]. [looks] null draws Material. A transparent layer over
+ * the sheet eats every pointer event, so nothing in the preview acts on a click. Its open menu is drawn inside the
+ * preview's own box, not in a popup, so it stays clear of the editor around it.
+ */
+@Composable
+fun SkinPreview(looks: SkinLooks?, dark: Boolean, userTheme: AppTheme, modifier: Modifier = Modifier) =
+    SkinPreview(looks, dark, userTheme, modifier, onUnconsumedPointer = {})
+
+/** [onUnconsumedPointer] is a test hook: it runs for a press the preview's layer didn't consume. */
+@Composable
+internal fun SkinPreview(
+    looks: SkinLooks?,
+    dark: Boolean,
+    userTheme: AppTheme,
+    modifier: Modifier = Modifier,
+    onUnconsumedPointer: () -> Unit,
+) {
+    val theme = userTheme.copy(
+        style = ThemeStyle.Custom,
+        skin = looks,
+        mode = if (dark) ThemeMode.Dark else ThemeMode.Light,
+    )
+    val unconsumed by rememberUpdatedState(onUnconsumedPointer)
+    ScrcpyViewerTheme(theme) {
+        Box(
+            modifier.clipToBounds().styleBackdrop()
+                // Sees the press after the layer below had its turn; a consumed press never reaches the count.
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Main)
+                            if (event.changes.any { it.pressed && !it.previousPressed && !it.isConsumed }) unconsumed()
+                        }
+                    }
+                },
+        ) {
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+                AllPartsSheet(SampleSnackbarData, popups = false)
+            }
+            Box(
+                Modifier.fillMaxSize().pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+                    }
+                },
+            )
+        }
+    }
+}
