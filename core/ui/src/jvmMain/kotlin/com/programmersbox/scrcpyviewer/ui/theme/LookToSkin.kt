@@ -12,9 +12,11 @@ import com.programmersbox.scrcpyviewer.skins.SkinBorder
 import com.programmersbox.scrcpyviewer.skins.SkinColor
 import com.programmersbox.scrcpyviewer.skins.SkinFile
 import com.programmersbox.scrcpyviewer.skins.SkinFill
+import com.programmersbox.scrcpyviewer.skins.SkinShadow
 import com.programmersbox.scrcpyviewer.skins.SkinSlot
 import com.programmersbox.scrcpyviewer.skins.SkinState
 import com.programmersbox.scrcpyviewer.skins.SkinType
+import com.programmersbox.scrcpyviewer.ui.theme.skin.roles
 
 /** The scheme's color for the skin color role [name], or null for a role the scheme has no property for. */
 fun ColorScheme.role(name: String): Color? = when (name) {
@@ -38,10 +40,12 @@ fun ColorScheme.role(name: String): Color? = when (name) {
 
 /**
  * A skin file that approximates [theme]'s current built-in look (Material, Glass, Soft or Retro 95) in both modes.
- * Glass's blur and wallpaper are not saved. Throws [IllegalArgumentException] for [ThemeStyle.Custom].
+ * Glass's blur is not saved; its wallpaper is, as the `window` recipe. Throws [IllegalArgumentException] for
+ * [ThemeStyle.Custom].
  *
- * Recipes can't change with the mode, so colors that differ by mode (Glass `edge`, Retro `titleStart`, `titleEnd`,
- * `onTitle`) are extra names in `colors` and `dark.colors`, and recipes refer to them as tokens.
+ * Recipes can't change with the mode, so colors that differ by mode (Glass `edge`, wallpaper stops and shadow, Retro
+ * `titleStart`, `titleEnd`, `onTitle` and `field`) are extra names in `colors` and `dark.colors`, and recipes refer
+ * to them as tokens.
  */
 fun skinFromLook(
     theme: AppTheme,
@@ -55,12 +59,14 @@ fun skinFromLook(
     val lightTokens = styleTokens(theme, light, dark = false)
     val darkTokens = styleTokens(theme, dark, dark = true)
     val corner = shapesFor(style).medium.topStart.toPx(Size(100f, 100f), Density(1f))
+    val retroFont = if (style == ThemeStyle.Retro && fontInstalled("Tahoma")) "Tahoma" else null
     return SkinFile(
         name = name,
         author = "You",
         colors = palette(light, lightTokens, MaterialBase.light),
         darkColors = palette(dark, darkTokens, MaterialBase.dark),
-        type = SkinType(font = if (style == ThemeStyle.Retro && fontInstalled("Tahoma")) "Tahoma" else null),
+        // Material's titles are weight 500; a skin's default would be 600.
+        type = SkinType(font = retroFont, display = retroFont, titleWeight = 500),
         corner = corner,
         components = components(style),
     )
@@ -68,8 +74,15 @@ fun skinFromLook(
 
 private fun palette(scheme: ColorScheme, tokens: StyleTokens, fallback: Map<String, Long>): Map<String, SkinColor> {
     val extras: Map<String, Color> = when (tokens.style) {
-        ThemeStyle.Glass -> mapOf("edge" to tokens.edge)
-        ThemeStyle.Retro -> mapOf("titleStart" to tokens.titleStart, "titleEnd" to tokens.titleEnd, "onTitle" to tokens.onTitle)
+        ThemeStyle.Glass -> buildMap {
+            put("edge", tokens.edge)
+            put("glassShadow", Color.Black.copy(alpha = if (tokens.dark) 0.35f else 0.12f))
+            tokens.wallpaper.forEachIndexed { i, c -> put(WallpaperNames[i], c) }
+        }
+        ThemeStyle.Retro -> mapOf(
+            "titleStart" to tokens.titleStart, "titleEnd" to tokens.titleEnd, "onTitle" to tokens.onTitle,
+            "field" to scheme.surfaceContainerLowest,
+        )
         else -> emptyMap()
     }
     val tones: Map<String, Color> = when (tokens.style) {
@@ -80,12 +93,16 @@ private fun palette(scheme: ColorScheme, tokens: StyleTokens, fallback: Map<Stri
         )
         else -> emptyMap()
     }
-    val roles = MaterialBase.light.keys.associateWith { role ->
-        val color = scheme.role(role) ?: tones[role]
-        SkinColor.Hex(color?.skinArgb() ?: fallback.getValue(role))
+    // Every role the scheme has, then the names the scheme has no role for (bevel and soft tones, `ok`).
+    val roles = scheme.roles().mapValues { (_, c) -> SkinColor.Hex(c.skinArgb()) }
+    val others = fallback.keys.filter { it !in roles }.associateWith { role ->
+        SkinColor.Hex(tones[role]?.skinArgb() ?: fallback.getValue(role))
     }
-    return roles + extras.mapValues { (_, c) -> SkinColor.Hex(c.skinArgb()) }
+    return roles + others + extras.mapValues { (_, c) -> SkinColor.Hex(c.skinArgb()) }
 }
+
+/** The Glass wallpaper's stops in [StyleTokens.wallpaper] order: the base tone, then the three blobs. */
+private val WallpaperNames = listOf("wallBase", "wallA", "wallB", "wallC")
 
 private fun Color.skinArgb(): Long = toArgb().toLong() and 0xFFFFFFFFL
 
@@ -97,16 +114,38 @@ private fun components(style: ThemeStyle): Map<SkinSlot, Recipe> = when (style) 
     ThemeStyle.Glass -> {
         val edge = token("edge")
         val outline = Recipe(border = SkinBorder(BorderKind.Outline, widthDp = 1f, color = edge))
-        listOf(SkinSlot.Panel, SkinSlot.Card, SkinSlot.Button, SkinSlot.Field, SkinSlot.Menu, SkinSlot.Dialog)
-            .associateWith { outline }
+        val lifted = outline.copy(shadow = listOf(SkinShadow(y = 6f, blur = 18f, color = token("glassShadow"))))
+        buildMap {
+            for (slot in listOf(SkinSlot.Panel, SkinSlot.Button, SkinSlot.Field, SkinSlot.Menu)) put(slot, outline)
+            put(SkinSlot.Card, lifted)
+            put(SkinSlot.Dialog, lifted)
+            // The wallpaper the built-in Glass paints behind its translucent panes; a skin's window isn't see-through.
+            put(
+                SkinSlot.Window,
+                Recipe(
+                    fill = SkinFill.Gradient(
+                        listOf(token("wallA"), token("wallB"), token("wallBase"), token("wallC")),
+                        angle = 160f,
+                    ),
+                ),
+            )
+        }
     }
     ThemeStyle.Soft -> buildMap {
-        for (slot in listOf(SkinSlot.Button, SkinSlot.TonalButton, SkinSlot.Card, SkinSlot.Chip, SkinSlot.SwitchTrack)) {
-            put(slot, border(BorderKind.Soft))
-        }
+        val raised = border(BorderKind.Soft)
+        val pressedIn = mapOf(SkinState.Pressed to border(BorderKind.SoftIn))
+        // A card has no pressed state in the format, so it stays raised.
+        for (slot in listOf(SkinSlot.OutlinedButton, SkinSlot.Chip, SkinSlot.Panel, SkinSlot.Card)) put(slot, raised)
+        for (slot in listOf(SkinSlot.Button, SkinSlot.TonalButton)) put(slot, raised.copy(states = pressedIn))
         put(SkinSlot.Field, border(BorderKind.SoftIn))
-        put(SkinSlot.SwitchTrack, border(BorderKind.Soft).copy(states = mapOf(SkinState.Checked to border(BorderKind.SoftIn))))
-        put(SkinSlot.Button, border(BorderKind.Soft).copy(states = mapOf(SkinState.Pressed to border(BorderKind.SoftIn))))
+        // Built-in Soft presses the selected row into the surface; without this it would fall back to Material's
+        // secondary-container highlight, whose text is under 4.5:1 in Soft's colors.
+        put(
+            SkinSlot.ListRow,
+            Recipe(states = mapOf(SkinState.Selected to border(BorderKind.SoftIn).copy(fill = SkinFill.Solid(token("surface")), text = token("onSurface")))),
+        )
+        // Built-in Soft's switch track is always sunken, checked or not.
+        put(SkinSlot.SwitchTrack, border(BorderKind.SoftIn))
     }
     ThemeStyle.Retro -> buildMap {
         val raised = border(BorderKind.Bevel).copy(states = mapOf(SkinState.Pressed to border(BorderKind.BevelIn)))
@@ -114,14 +153,20 @@ private fun components(style: ThemeStyle): Map<SkinSlot, Recipe> = when (style) 
             SkinSlot.Button, SkinSlot.TonalButton, SkinSlot.OutlinedButton, SkinSlot.IconButton,
             SkinSlot.Chip, SkinSlot.Tab, SkinSlot.Scrollbar,
         )) put(slot, raised)
-        put(SkinSlot.Field, border(BorderKind.BevelIn))
-        put(SkinSlot.Checkbox, border(BorderKind.BevelIn))
-        put(SkinSlot.ListRow, Recipe(states = mapOf(SkinState.Selected to border(BorderKind.BevelIn))))
-        // primaryContainer is the title's start color in every Retro mode; the end and text colors are extra names.
+        // These have no pressed state in the format.
+        for (slot in listOf(SkinSlot.Card, SkinSlot.Dialog, SkinSlot.Menu)) put(slot, border(BorderKind.Bevel))
+        // Fields, boxes and the selected row are white (surfaceContainerLowest) in built-in Retro.
+        val field = SkinFill.Solid(token("field"))
+        put(SkinSlot.Field, border(BorderKind.BevelIn).copy(fill = field))
+        put(SkinSlot.Checkbox, border(BorderKind.BevelIn).copy(fill = field, text = token("onSurface")))
+        put(
+            SkinSlot.ListRow,
+            Recipe(states = mapOf(SkinState.Selected to border(BorderKind.BevelIn).copy(fill = field, text = token("onSurface")))),
+        )
         put(
             SkinSlot.TitleBar,
             Recipe(
-                fill = SkinFill.Gradient(listOf(token("primaryContainer"), token("titleEnd")), angle = 90f),
+                fill = SkinFill.Gradient(listOf(token("titleStart"), token("titleEnd")), angle = 90f),
                 text = token("onTitle"),
             ),
         )

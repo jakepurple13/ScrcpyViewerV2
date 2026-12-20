@@ -2,7 +2,6 @@ package com.programmersbox.scrcpyviewer.ui.theme
 
 import androidx.compose.ui.graphics.toArgb
 import com.programmersbox.scrcpyviewer.skins.BorderKind
-import com.programmersbox.scrcpyviewer.skins.MaterialBase
 import com.programmersbox.scrcpyviewer.skins.SkinColor
 import com.programmersbox.scrcpyviewer.skins.SkinFill
 import com.programmersbox.scrcpyviewer.skins.SkinJson
@@ -12,6 +11,8 @@ import com.programmersbox.scrcpyviewer.skins.SkinResolve
 import com.programmersbox.scrcpyviewer.skins.SkinResolver
 import com.programmersbox.scrcpyviewer.skins.SkinSlot
 import com.programmersbox.scrcpyviewer.skins.SkinState
+import com.programmersbox.scrcpyviewer.ui.theme.skin.fromSkin
+import com.programmersbox.scrcpyviewer.ui.theme.skin.roles
 import com.programmersbox.scrcpyviewer.skins.argb
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -31,17 +32,53 @@ class LookToSkinTest {
     private fun resolved(theme: AppTheme, dark: Boolean) =
         (SkinResolver.resolve(roundTrip(theme).file, dark) { null } as SkinResolve.Ok).spec
 
+    private val builtIns = listOf(ThemeStyle.Material, ThemeStyle.Glass, ThemeStyle.Soft, ThemeStyle.Retro)
+
+    private fun argb(c: androidx.compose.ui.graphics.Color) = c.toArgb().toLong() and 0xFFFFFFFFL
+
     @Test
-    fun materialRoundTripsColors() {
-        for (palette in palettes) for (dark in listOf(false, true)) {
-            val theme = look(ThemeStyle.Material, palette)
-            val scheme = colorSchemeFor(theme, dark)
+    fun everyRoleRoundTrips() {
+        for (style in builtIns) for (palette in palettes) for (dark in listOf(false, true)) {
+            val theme = AppTheme(palette = palette, style = style, retroPalette = palette != ThemePalette.Teal)
             val spec = resolved(theme, dark)
-            for (role in MaterialBase.light.keys) {
-                val expected = scheme.role(role)?.toArgb()?.toLong()?.and(0xFFFFFFFFL) ?: continue
-                assertEquals(expected, spec.colors.getValue(role), "$palette dark=$dark $role")
+            val got = colorSchemeFor(AppTheme(), dark).fromSkin(spec).roles()
+            val want = colorSchemeFor(theme, dark).roles()
+            assertEquals(want.keys, got.keys)
+            for ((role, color) in want) assertEquals(argb(color), argb(got.getValue(role)), "$style $palette dark=$dark $role")
+        }
+    }
+
+    @Test
+    fun glassSavesWallpaper() {
+        for (palette in palettes) for (dark in listOf(false, true)) {
+            val theme = look(ThemeStyle.Glass, palette)
+            val wallpaper = styleTokens(theme, colorSchemeFor(theme, dark), dark).wallpaper
+            val spec = resolved(theme, dark)
+            val names = listOf("wallBase", "wallA", "wallB", "wallC")
+            assertEquals(wallpaper.map(::argb), names.map { spec.colors.getValue(it) }, "$palette dark=$dark")
+            val fill = spec.recipes.getValue(SkinSlot.Window).fill as SkinFill.Gradient
+            val used = fill.colors.map { (it as SkinColor.Token).name }
+            assertEquals(names.toSet(), used.toSet())
+            assertEquals(160f, fill.angle)
+        }
+    }
+
+    @Test
+    fun glassCardAndDialogDropShadowFollowsMode() {
+        for (dark in listOf(false, true)) {
+            val spec = resolved(look(ThemeStyle.Glass), dark)
+            for (slot in listOf(SkinSlot.Card, SkinSlot.Dialog)) {
+                val shadow = spec.recipes.getValue(slot).shadow!!.single()
+                assertEquals(6f, shadow.y)
+                assertEquals(18f, shadow.blur)
+                assertEquals(argb(androidx.compose.ui.graphics.Color.Black.copy(alpha = if (dark) 0.35f else 0.12f)), spec.argb(shadow.color), "$slot dark=$dark")
             }
         }
+    }
+
+    @Test
+    fun everyBuiltInSavesTitleWeight500() {
+        for (style in builtIns) assertEquals(500, skinFromLook(look(style), "x").type.titleWeight, "$style")
     }
 
     @Test
@@ -80,12 +117,17 @@ class LookToSkinTest {
     @Test
     fun softHasRaisedAndPressedBorders() {
         val r = resolved(look(ThemeStyle.Soft), false).recipes
-        for (slot in listOf(SkinSlot.Button, SkinSlot.TonalButton, SkinSlot.Card, SkinSlot.Chip, SkinSlot.SwitchTrack)) {
+        for (slot in listOf(SkinSlot.Button, SkinSlot.TonalButton, SkinSlot.Card, SkinSlot.Chip)) {
             assertEquals(BorderKind.Soft, r.getValue(slot).border?.kind, "$slot")
         }
         assertEquals(BorderKind.SoftIn, r.getValue(SkinSlot.Field).border?.kind)
-        assertEquals(BorderKind.SoftIn, r.getValue(SkinSlot.SwitchTrack).states.getValue(SkinState.Checked).border?.kind)
-        assertEquals(BorderKind.SoftIn, r.getValue(SkinSlot.Button).states.getValue(SkinState.Pressed).border?.kind)
+        assertEquals(BorderKind.SoftIn, r.getValue(SkinSlot.SwitchTrack).border?.kind)
+        assertEquals(BorderKind.SoftIn, r.getValue(SkinSlot.ListRow).states.getValue(SkinState.Selected).border?.kind)
+        assertEquals(BorderKind.Soft, r.getValue(SkinSlot.OutlinedButton).border?.kind)
+        assertEquals(BorderKind.Soft, r.getValue(SkinSlot.Panel).border?.kind)
+        for (slot in listOf(SkinSlot.Button, SkinSlot.TonalButton)) {
+            assertEquals(BorderKind.SoftIn, r.getValue(slot).states.getValue(SkinState.Pressed).border?.kind, "$slot")
+        }
     }
 
     @Test
@@ -112,6 +154,16 @@ class LookToSkinTest {
             assertEquals(BorderKind.BevelIn, r.getValue(SkinSlot.Field).border?.kind)
             assertEquals(BorderKind.BevelIn, r.getValue(SkinSlot.Checkbox).border?.kind)
             assertEquals(BorderKind.BevelIn, r.getValue(SkinSlot.ListRow).states.getValue(SkinState.Selected).border?.kind)
+            for (slot in listOf(SkinSlot.Card, SkinSlot.Dialog)) assertEquals(BorderKind.Bevel, r.getValue(slot).border?.kind, "$slot")
+            assertEquals(BorderKind.Bevel, r.getValue(SkinSlot.Menu).border?.kind)
+            val white = argb(colorSchemeFor(theme, dark).surfaceContainerLowest)
+            val spec0 = resolved(theme, dark)
+            assertEquals(white, spec0.colors.getValue("field"))
+            for (fill in listOf(
+                r.getValue(SkinSlot.Field).fill, r.getValue(SkinSlot.Checkbox).fill,
+                r.getValue(SkinSlot.ListRow).states.getValue(SkinState.Selected).fill,
+            )) assertEquals(white, spec0.argb((fill as SkinFill.Solid).color))
+            assertEquals(argb(colorSchemeFor(theme, dark).onSurface), spec0.argb(r.getValue(SkinSlot.Checkbox).text!!))
             val title = r.getValue(SkinSlot.TitleBar)
             val gradient = title.fill as SkinFill.Gradient
             assertEquals(90f, gradient.angle)
@@ -129,7 +181,9 @@ class LookToSkinTest {
     fun retroFontOnlyWhenInstalled() {
         val theme = look(ThemeStyle.Retro)
         assertEquals("Tahoma", skinFromLook(theme, "x") { true }.type.font)
+        assertEquals("Tahoma", skinFromLook(theme, "x") { true }.type.display)
         assertNull(skinFromLook(theme, "x") { false }.type.font)
+        assertNull(skinFromLook(theme, "x") { false }.type.display)
         assertNull(skinFromLook(look(ThemeStyle.Glass), "x") { true }.type.font)
     }
 
