@@ -25,7 +25,8 @@ import kotlin.io.path.name
 import kotlin.io.path.relativeTo
 
 sealed interface ImportResult {
-    data class Imported(val id: SkinId) : ImportResult
+    /** [notes] name what the import left out of a package, such as `Skipped readme.txt`. */
+    data class Imported(val id: SkinId, val notes: List<String> = emptyList()) : ImportResult
 
     /** A user skin named [existing] is already here: ask Replace or Keep both. */
     data class Clash(val existing: String) : ImportResult
@@ -133,12 +134,22 @@ class SkinRepository(
 
     fun start() {
         if (!started.compareAndSet(false, true)) return
+        sweepLeftovers()
         rescan()
         scope.launch(Dispatchers.IO) {
             while (isActive) {
                 delay(POLL_MS)
                 poll()
             }
+        }
+    }
+
+    /** Removes the `.import-*` and `.replaced-*` folders an import that was cut short left; links are removed, never followed. */
+    private fun sweepLeftovers() {
+        runCatching {
+            if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) return
+            val stale = Files.list(dir).use { s -> s.filter { it.name.startsWith(".import-") || it.name.startsWith(".replaced-") }.toList() }
+            stale.forEach { runCatching { deleteTree(it) } }
         }
     }
 
@@ -159,6 +170,9 @@ class SkinRepository(
 
     /** Test seam: moves an unpacked package folder (first) to its place (second). */
     internal var install: (Path, Path) -> Unit = { from, to -> Files.move(from, to) }
+
+    /** Test seam: removes the unpacked temp folder of a package import. */
+    internal var cleanup: (Path) -> Unit = { deleteTree(it) }
 
     /** Test seam: runs inside [rescan] after the folder is recorded, before it is read. */
     internal var duringScan: () -> Unit = {}
@@ -307,7 +321,10 @@ class SkinRepository(
     fun import(source: Path, onClash: ClashChoice? = null): ImportResult = synchronized(scanLock) {
         try {
             importLocked(source, onClash)
-        } catch (e: IOException) {
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Whatever went wrong is the user's to read, never an exception loose in the caller's scope.
             ImportResult.Failed("Could not copy the skin: ${e.message}")
         }
     }
@@ -370,7 +387,7 @@ class SkinRepository(
         val temp = dir.resolve(".import-${UUID.randomUUID()}")
         try {
             Files.createDirectory(temp)
-            SkinPackage.unpack(source, temp).onFailure {
+            val notes = SkinPackage.unpack(source, temp).getOrElse {
                 return ImportResult.Invalid(SkinError.Parse(it.message ?: "Could not read the package.", null))
             }
             val skinJson = temp.resolve(SKIN_JSON)
@@ -382,6 +399,8 @@ class SkinRepository(
                 is SkinParse.Ok -> p.file
                 is SkinParse.Failed -> return ImportResult.Invalid(SkinError.Parse(p.message, p.line))
             }
+            // A package comes from anyone: every picture in it must pass the limits a scan would apply, used or not.
+            packageImageProblem(temp, file)?.let { return ImportResult.Invalid(SkinError.Parse(it, null)) }
             rescan()
             val current = entries.value
             val sample = current.firstOrNull { it.id.isBuiltin && it.name.equals(file.name, ignoreCase = true) }
@@ -410,10 +429,30 @@ class SkinRepository(
             }
             aside?.let(::deleteTree)
             rescan()
-            return ImportResult.Imported(SkinId(folder.name + "/"))
+            return ImportResult.Imported(SkinId(folder.name + "/"), notes)
         } finally {
-            deleteTree(temp)
+            // Best effort: a stuck temp folder must not hide the real result (start() sweeps leftovers).
+            cleanUpQuietly(temp)
         }
+    }
+
+    private fun cleanUpQuietly(temp: Path) {
+        try {
+            cleanup(temp)
+        } catch (e: Exception) {
+            // Left for start() to sweep.
+        }
+    }
+
+    /** `<image path>: <reason>` for the first picture under [folder] that is over a limit, or null when all are fine. */
+    private fun packageImageProblem(folder: Path, file: SkinFile): String? {
+        val images = folder.resolve("images")
+        val found = if (!Files.isDirectory(images, LinkOption.NOFOLLOW_LINKS)) emptyList() else
+            Files.walk(images).use { w -> w.filter { Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) }.toList() }
+        for (f in found.sortedBy { it.toString() }) {
+            SkinImageFiles.check(f)?.let { return "${f.relativeTo(folder).joinToString("/")}: $it" }
+        }
+        return badImages(file, folder).entries.firstOrNull()?.let { (path, why) -> "$path: $why" }
     }
 
     /**
