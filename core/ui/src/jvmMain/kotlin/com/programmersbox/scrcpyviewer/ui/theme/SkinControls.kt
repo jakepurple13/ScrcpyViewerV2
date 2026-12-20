@@ -207,6 +207,7 @@ internal fun SkinnedIconButton(
     states: Set<SkinState> = emptySet(),
     checked: Boolean = false,
     onCheckedChange: ((Boolean) -> Unit)? = null,
+    callerFill: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val hovered by source.collectIsHoveredAsState()
@@ -214,7 +215,8 @@ internal fun SkinnedIconButton(
     val focused by source.collectIsFocusedAsState()
     val own = skinStates(enabled, hovered, pressed, focused)
     val (raw, dimmed) = skinLook(SkinSlot.IconButton, if (enabled) own + states else own)
-    val look = animatedLook(raw)!!
+    // A filled icon button keeps its container color; the recipe gives only border, shadow, corner and offset.
+    val look = animatedLook(raw)!!.let { if (callerFill) it.copy(fill = null) else it }
     val partShape = look.corner?.let(::skinShape) ?: shape
     val text = (callerContent ?: look.text ?: defaultText).let { if (dimmed) it.copy(alpha = DisabledContent) else it }
     Box(

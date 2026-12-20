@@ -79,6 +79,21 @@ class SkinIconButtonTest {
     }
 
     @Test
+    fun `filled icon button keeps its container and content colors under a recipe fill`() {
+        var ink = Color.Unspecified
+        var primary = Color.Unspecified
+        var onPrimary = Color.Unspecified
+        val p = shot(skin(""""iconButton":{"fill":"#ffffff","corner":0,"border":{"kind":"outline","width":2,"color":"#0000ff"}}""")) {
+            primary = androidx.compose.material3.MaterialTheme.colorScheme.primary
+            onPrimary = androidx.compose.material3.MaterialTheme.colorScheme.onPrimary
+            FilledIconButton(onClick = {}) { ink = LocalContentColor.current }
+        }
+        assertEquals(primary, p[30, 30], "container stays primary, not the recipe's white")
+        assertEquals(onPrimary, ink)
+        assertEquals(Color(0xFF0000FF), p[10, 30], "recipe border still drawn")
+    }
+
+    @Test
     fun `caller content color wins`() {
         var c = Color.Unspecified
         shot(skin(""""iconButton":{"fill":"#ff0000","text":"#00ff00"}""")) {

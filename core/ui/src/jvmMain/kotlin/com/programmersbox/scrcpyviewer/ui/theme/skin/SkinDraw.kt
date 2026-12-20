@@ -71,6 +71,8 @@ fun Modifier.skinPart(look: PartLook, shape: Shape, defaultFill: Color?): Modifi
             offset = Offset(s.offset.x.toPx(), s.offset.y.toPx())
         }
     }
+    // Soft's outer lift is a drop shadow: it must sit under the fill like the recipe's own outer shadows.
+    if (look.border?.kind == BorderKind.Soft) m = m.softLift(shape, tokens.softLight, tokens.softDark, 5f)
     if (under != null) m = m.background(under, shape)
     if (brush != null) m = m.background(brush, shape)
     for (s in look.shadows.filter { it.inset }) {
@@ -82,7 +84,7 @@ fun Modifier.skinPart(look: PartLook, shape: Shape, defaultFill: Color?): Modifi
     val border = look.border
     m = when (border?.kind) {
         null, BorderKind.None -> m
-        BorderKind.Soft -> m.softLift(shape, tokens.softLight, tokens.softDark, 5f)
+        BorderKind.Soft -> m
         BorderKind.SoftIn -> m.softInset(shape, tokens.softLight, tokens.softDark)
         BorderKind.Bevel, BorderKind.BevelIn -> m.drawWithContent {
             drawContent()
