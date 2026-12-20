@@ -69,13 +69,14 @@ class ColorFieldTest {
         value: SkinColor?,
         enabled: Boolean = true,
         inherited: Long? = 0xFF445566L,
+        showReset: Boolean = true,
         block: Ctx.() -> Unit,
     ) = onEdt {
         val sent = mutableListOf<SkinColor?>()
         val d = SceneDriver(ImageComposeScene(400, 300, Density(1f)) {
             ScrcpyViewerTheme(AppTheme(mode = ThemeMode.Light)) {
                 CompositionLocalProvider(LocalReduceMotion provides true) {
-                    ColorField(value, inherited, tokens, enabled, onChange = { sent += it })
+                    ColorField(value, inherited, tokens, enabled, onChange = { sent += it }, showReset = showReset)
                 }
             }
         })
@@ -144,5 +145,11 @@ class ColorFieldTest {
         assertTrue(SemanticsProperties.Disabled in menu.config)
         assertTrue(SemanticsProperties.Disabled in assertNotNull(button("Reset")).config)
         assertTrue(field() == null, "a disabled hex field takes no text")
+    }
+
+    @Test
+    fun showResetFalseHidesChips() {
+        scene(null, showReset = false) { assertTrue(!has("inherited")) }
+        scene(SkinColor.Token("lcd"), showReset = false) { assertTrue(button("Reset") == null) }
     }
 }

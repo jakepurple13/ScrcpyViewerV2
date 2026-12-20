@@ -83,7 +83,8 @@ private fun Swatch(argb: Long, modifier: Modifier = Modifier) {
 
 /**
  * A color control: swatch, token name or hex, `Opacity`, a ▾ menu of [tokens] then `Custom`. A null [value] shows
- * [inherited] dimmed and labeled `inherited`. `Reset` sends null. The opacity slider commits when the drag ends.
+ * [inherited] dimmed and labeled `inherited`. `Reset` sends null. With [showReset] false (inside an
+ * `InspectorRow`, which owns both) neither shows; the swatch stays dimmed. The opacity slider commits when the drag ends.
  */
 @Composable
 fun ColorField(
@@ -93,6 +94,7 @@ fun ColorField(
     enabled: Boolean,
     onChange: (SkinColor?) -> Unit,
     modifier: Modifier = Modifier,
+    showReset: Boolean = true,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     var custom by remember { mutableStateOf(false) }
@@ -104,7 +106,7 @@ fun ColorField(
         SkinColor.Transparent -> 0L
     }
     val label = when (value) {
-        null -> "inherited"
+        null -> if (showReset) "inherited" else inherited?.let(::hexLabel).orEmpty()
         is SkinColor.Token -> value.name
         is SkinColor.Hex -> hexLabel(value.argb)
         SkinColor.Transparent -> "transparent"
@@ -154,7 +156,7 @@ fun ColorField(
                     )
                 }
             }
-            if (value != null) TextButton(onClick = { onChange(null) }, enabled = enabled) { Text("Reset") }
+            if (showReset && value != null) TextButton(onClick = { onChange(null) }, enabled = enabled) { Text("Reset") }
         }
         if (isCustom) {
             HexInput(
