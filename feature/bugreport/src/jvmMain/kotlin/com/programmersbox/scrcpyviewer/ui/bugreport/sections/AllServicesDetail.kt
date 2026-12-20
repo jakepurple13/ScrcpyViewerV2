@@ -10,9 +10,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import com.programmersbox.scrcpyviewer.ui.theme.CircularProgressIndicator
 import com.programmersbox.scrcpyviewer.ui.theme.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface

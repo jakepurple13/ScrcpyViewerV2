@@ -6,6 +6,8 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
 import com.programmersbox.scrcpyviewer.skins.SkinSlot
 import com.programmersbox.scrcpyviewer.skins.SkinState
+import com.programmersbox.scrcpyviewer.ui.theme.Badge
+import com.programmersbox.scrcpyviewer.ui.theme.SnackbarHost
 import com.programmersbox.scrcpyviewer.ui.theme.skinSlotModifier
 import kotlin.math.roundToInt
 import androidx.compose.animation.AnimatedVisibility
@@ -63,13 +65,11 @@ import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text

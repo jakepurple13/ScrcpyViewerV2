@@ -1,6 +1,8 @@
 package com.programmersbox.scrcpyviewer.ui.theme
 
+import androidx.compose.foundation.ScrollbarStyle
 import com.programmersbox.scrcpyviewer.ui.theme.skin.PartFill
+import com.programmersbox.scrcpyviewer.ui.theme.skin.ResolvedSkin
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
@@ -627,4 +629,30 @@ fun SkinTooltipSurface(shape: Shape, color: Color, contentColor: Color, content:
     } else {
         androidx.compose.material3.Surface(shape = shape, color = color, contentColor = contentColor, content = content)
     }
+}
+
+/** The first color of a fill: a solid's color, a gradient's first stop, a pattern's color; null for no fill. */
+internal fun PartFill?.firstColor(): Color? = when (this) {
+    is PartFill.Solid -> color
+    is PartFill.Gradient -> colors.firstOrNull()
+    is PartFill.Pattern -> color
+    null -> null
+}
+
+/**
+ * [base] with the `scrollbar` recipe's thumb: its first fill color when idle, the `hover` state's when hovered (else
+ * the idle color at full alpha), its corner as the shape. Null when the skin has no `scrollbar` recipe. Thickness
+ * and durations stay [base]'s.
+ */
+internal fun skinScrollbarStyle(skin: ResolvedSkin, base: ScrollbarStyle): ScrollbarStyle? {
+    val normal = skin.look(SkinSlot.Scrollbar, emptySet()) ?: return null
+    val unhover = normal.fill.firstColor() ?: base.unhoverColor
+    val hasHover = skin.spec.recipes[SkinSlot.Scrollbar]?.states?.containsKey(SkinState.Hover) == true
+    val hover = skin.look(SkinSlot.Scrollbar, setOf(SkinState.Hover))?.fill.firstColor()
+        .takeIf { hasHover } ?: unhover.copy(alpha = 1f)
+    return base.copy(
+        unhoverColor = unhover,
+        hoverColor = hover,
+        shape = normal.corner?.let(::skinShape) ?: base.shape,
+    )
 }

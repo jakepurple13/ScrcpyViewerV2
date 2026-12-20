@@ -37,11 +37,11 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialogDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
+import com.programmersbox.scrcpyviewer.ui.theme.CircularProgressIndicator
 import com.programmersbox.scrcpyviewer.ui.theme.PrimaryScrollableTabRow
 import com.programmersbox.scrcpyviewer.ui.theme.PrimaryTabRow
 import com.programmersbox.scrcpyviewer.ui.theme.Tab

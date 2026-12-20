@@ -52,12 +52,11 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Link
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import com.programmersbox.scrcpyviewer.ui.theme.CircularProgressIndicator
 import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenu
 import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenuItem
 import com.programmersbox.scrcpyviewer.ui.theme.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -123,6 +122,7 @@ import com.programmersbox.scrcpyviewer.ui.common.layoutDp
 import com.programmersbox.scrcpyviewer.ui.common.layoutFraction
 import com.programmersbox.scrcpyviewer.ui.mirror.reportsSheetFocus
 import com.programmersbox.scrcpyviewer.ui.theme.Button
+import com.programmersbox.scrcpyviewer.ui.theme.LinearProgressIndicator
 import com.programmersbox.scrcpyviewer.ui.theme.TextButton
 import com.programmersbox.scrcpyviewer.ui.theme.styledCorner
 import com.programmersbox.scrcpyviewer.ui.theme.warnColor

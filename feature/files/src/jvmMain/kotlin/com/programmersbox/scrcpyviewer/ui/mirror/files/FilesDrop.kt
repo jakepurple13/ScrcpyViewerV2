@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
@@ -64,6 +63,7 @@ import com.programmersbox.scrcpyviewer.ui.mirror.copyDropAction
 import com.programmersbox.scrcpyviewer.ui.mirror.dropPaths
 import com.programmersbox.scrcpyviewer.ui.mirror.rootPosition
 import com.programmersbox.scrcpyviewer.ui.mirror.sourceActions
+import com.programmersbox.scrcpyviewer.ui.theme.LinearProgressIndicator
 import com.programmersbox.scrcpyviewer.ui.theme.styledCorner
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 

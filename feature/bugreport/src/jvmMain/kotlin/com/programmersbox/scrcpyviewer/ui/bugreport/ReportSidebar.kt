@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.bugreport
 
+import com.programmersbox.scrcpyviewer.ui.theme.CircularProgressIndicator
 import com.programmersbox.scrcpyviewer.ui.theme.materialRows
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -51,7 +52,6 @@ import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material.icons.outlined.CellTower
 import androidx.compose.material.icons.outlined.ManageAccounts
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme

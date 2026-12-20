@@ -5,6 +5,7 @@ import com.programmersbox.scrcpyviewer.skins.SkinBorder
 import com.programmersbox.scrcpyviewer.skins.SkinSlot
 import com.programmersbox.scrcpyviewer.skins.SkinState
 import com.programmersbox.scrcpyviewer.ui.theme.skin.LocalSkin
+import com.programmersbox.scrcpyviewer.ui.theme.skin.PartLook
 import androidx.compose.material3.SegmentedButton as MaterialSegmentedButton
 import androidx.compose.ui.graphics.graphicsLayer
 import com.programmersbox.scrcpyviewer.ui.theme.skin.skinPart
@@ -70,6 +71,7 @@ import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -109,6 +111,7 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
@@ -575,6 +578,164 @@ fun Slider(
             value, onValueChange, modifier, enabled, valueRange, steps, onValueChangeFinished, colors, interactionSource,
         )
     }
+}
+
+/** The `progress` recipe's look when Custom draws one; null: Material's indicator as it is. */
+@Composable
+private fun progressLook(): PartLook? =
+    if (currentStyle == ThemeStyle.Custom && skinHas(SkinSlot.Progress)) skinLook(SkinSlot.Progress, emptySet()).first else null
+
+/**
+ * Material's determinate linear progress bar. Same parameters as [androidx.compose.material3.LinearProgressIndicator].
+ * Custom with a `progress` recipe: the recipe's part is the track, the indicator is its text color (else [color]).
+ */
+@Composable
+fun LinearProgressIndicator(
+    progress: () -> Float,
+    modifier: Modifier = Modifier,
+    color: Color = androidx.compose.material3.ProgressIndicatorDefaults.linearColor,
+    trackColor: Color = androidx.compose.material3.ProgressIndicatorDefaults.linearTrackColor,
+    strokeCap: StrokeCap = androidx.compose.material3.ProgressIndicatorDefaults.LinearStrokeCap,
+    gapSize: Dp = androidx.compose.material3.ProgressIndicatorDefaults.LinearIndicatorTrackGapSize,
+    drawStopIndicator: DrawScope.() -> Unit = {
+        androidx.compose.material3.ProgressIndicatorDefaults.drawStopIndicator(
+            drawScope = this,
+            stopSize = androidx.compose.material3.ProgressIndicatorDefaults.LinearTrackStopIndicatorSize,
+            color = color,
+            strokeCap = strokeCap,
+        )
+    },
+) {
+    val look = progressLook()
+    if (look == null) {
+        androidx.compose.material3.LinearProgressIndicator(progress, modifier, color, trackColor, strokeCap, gapSize, drawStopIndicator)
+        return
+    }
+    val corner = look.corner ?: 999.dp
+    androidx.compose.material3.LinearProgressIndicator(
+        progress = progress,
+        modifier = modifier.skinPart(look, skinShape(corner), trackColor),
+        color = look.text ?: color,
+        trackColor = Color.Transparent,
+        strokeCap = strokeCap,
+        gapSize = 0.dp,
+        drawStopIndicator = {},
+    )
+}
+
+/** Material's indeterminate linear progress bar. Same parameters as [androidx.compose.material3.LinearProgressIndicator]. */
+@Composable
+fun LinearProgressIndicator(
+    modifier: Modifier = Modifier,
+    color: Color = androidx.compose.material3.ProgressIndicatorDefaults.linearColor,
+    trackColor: Color = androidx.compose.material3.ProgressIndicatorDefaults.linearTrackColor,
+    strokeCap: StrokeCap = androidx.compose.material3.ProgressIndicatorDefaults.LinearStrokeCap,
+) {
+    val look = progressLook()
+    if (look == null) {
+        androidx.compose.material3.LinearProgressIndicator(modifier, color, trackColor, strokeCap)
+        return
+    }
+    val corner = look.corner ?: 999.dp
+    androidx.compose.material3.LinearProgressIndicator(
+        modifier = modifier.skinPart(look, skinShape(corner), trackColor),
+        color = look.text ?: color,
+        trackColor = Color.Transparent,
+        strokeCap = strokeCap,
+    )
+}
+
+/**
+ * Material's determinate circular progress. Same parameters as [androidx.compose.material3.CircularProgressIndicator].
+ * Custom with a `progress` recipe: the ring is the recipe's text color, the track its first fill color.
+ */
+@Composable
+fun CircularProgressIndicator(
+    progress: () -> Float,
+    modifier: Modifier = Modifier,
+    color: Color = androidx.compose.material3.ProgressIndicatorDefaults.circularColor,
+    strokeWidth: Dp = androidx.compose.material3.ProgressIndicatorDefaults.CircularStrokeWidth,
+    trackColor: Color = androidx.compose.material3.ProgressIndicatorDefaults.circularDeterminateTrackColor,
+    strokeCap: StrokeCap = androidx.compose.material3.ProgressIndicatorDefaults.CircularDeterminateStrokeCap,
+) {
+    val look = progressLook()
+    androidx.compose.material3.CircularProgressIndicator(
+        progress, modifier, look?.text ?: color, strokeWidth, look?.fill.firstColor() ?: trackColor, strokeCap,
+    )
+}
+
+/** Material's indeterminate circular progress. Same parameters as [androidx.compose.material3.CircularProgressIndicator]. */
+@Composable
+fun CircularProgressIndicator(
+    modifier: Modifier = Modifier,
+    color: Color = androidx.compose.material3.ProgressIndicatorDefaults.circularColor,
+    strokeWidth: Dp = androidx.compose.material3.ProgressIndicatorDefaults.CircularStrokeWidth,
+    trackColor: Color = androidx.compose.material3.ProgressIndicatorDefaults.circularIndeterminateTrackColor,
+    strokeCap: StrokeCap = androidx.compose.material3.ProgressIndicatorDefaults.CircularIndeterminateStrokeCap,
+) {
+    val look = progressLook()
+    androidx.compose.material3.CircularProgressIndicator(
+        modifier, look?.text ?: color, strokeWidth, look?.fill.firstColor() ?: trackColor, strokeCap,
+    )
+}
+
+/**
+ * Material's badge. Same parameters as [androidx.compose.material3.Badge]. Custom with a `badge` recipe: the recipe's
+ * part is the body (a pill unless it sets a corner), its text color the label color.
+ */
+@Composable
+fun Badge(
+    modifier: Modifier = Modifier,
+    containerColor: Color = androidx.compose.material3.BadgeDefaults.containerColor,
+    contentColor: Color = androidx.compose.material3.contentColorFor(containerColor),
+    content: (@Composable RowScope.() -> Unit)? = null,
+) {
+    if (currentStyle != ThemeStyle.Custom || !skinHas(SkinSlot.Badge)) {
+        androidx.compose.material3.Badge(modifier, containerColor, contentColor, content)
+        return
+    }
+    val look = skinLook(SkinSlot.Badge, emptySet()).first
+    val scheme = MaterialTheme.colorScheme
+    androidx.compose.material3.Badge(
+        modifier = modifier.skinPart(look, skinShape(look.corner ?: 999.dp), scheme.error),
+        containerColor = Color.Transparent,
+        contentColor = look.text ?: scheme.onError,
+        content = content,
+    )
+}
+
+/**
+ * Material's snackbar host. Same parameters as [androidx.compose.material3.SnackbarHost]; the default snackbar is
+ * [SkinnedSnackbar].
+ */
+@Composable
+fun SnackbarHost(
+    hostState: androidx.compose.material3.SnackbarHostState,
+    modifier: Modifier = Modifier,
+    snackbar: @Composable (androidx.compose.material3.SnackbarData) -> Unit = { SkinnedSnackbar(it) },
+) {
+    androidx.compose.material3.SnackbarHost(hostState, modifier, snackbar)
+}
+
+/**
+ * Material's snackbar for [data]. Custom with a `snackbar` recipe: the recipe's part is the body on a transparent
+ * Material surface, its text color the message color.
+ */
+@Composable
+fun SkinnedSnackbar(data: androidx.compose.material3.SnackbarData) {
+    if (currentStyle != ThemeStyle.Custom || !skinHas(SkinSlot.Snackbar)) {
+        androidx.compose.material3.Snackbar(data)
+        return
+    }
+    val look = skinLook(SkinSlot.Snackbar, emptySet()).first
+    val shape = look.corner?.let(::skinShape) ?: androidx.compose.material3.SnackbarDefaults.shape
+    androidx.compose.material3.Snackbar(
+        snackbarData = data,
+        modifier = Modifier.skinPart(look, shape, MaterialTheme.colorScheme.inverseSurface),
+        shape = shape,
+        containerColor = Color.Transparent,
+        contentColor = look.text ?: androidx.compose.material3.SnackbarDefaults.contentColor,
+    )
 }
 
 /** A Windows 95 check box: a sunken white square with a black tick. */
