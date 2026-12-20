@@ -40,7 +40,8 @@ fun ColorScheme.role(name: String): Color? = when (name) {
  * A skin file that approximates [theme]'s current built-in look (Material, Glass, Soft or Retro 95) in both modes.
  * Glass's blur and wallpaper are not saved. Throws [IllegalArgumentException] for [ThemeStyle.Custom].
  *
- * Recipes can't change with the mode, so a few Glass and Retro title colors use the light mode's value.
+ * Recipes can't change with the mode, so colors that differ by mode (Glass `edge`, Retro `titleStart`, `titleEnd`,
+ * `onTitle`) are extra names in `colors` and `dark.colors`, and recipes refer to them as tokens.
  */
 fun skinFromLook(
     theme: AppTheme,
@@ -61,11 +62,16 @@ fun skinFromLook(
         darkColors = palette(dark, darkTokens, MaterialBase.dark),
         type = SkinType(font = if (style == ThemeStyle.Retro && fontInstalled("Tahoma")) "Tahoma" else null),
         corner = corner,
-        components = components(style, lightTokens),
+        components = components(style),
     )
 }
 
 private fun palette(scheme: ColorScheme, tokens: StyleTokens, fallback: Map<String, Long>): Map<String, SkinColor> {
+    val extras: Map<String, Color> = when (tokens.style) {
+        ThemeStyle.Glass -> mapOf("edge" to tokens.edge)
+        ThemeStyle.Retro -> mapOf("titleStart" to tokens.titleStart, "titleEnd" to tokens.titleEnd, "onTitle" to tokens.onTitle)
+        else -> emptyMap()
+    }
     val tones: Map<String, Color> = when (tokens.style) {
         ThemeStyle.Soft -> mapOf("softLight" to tokens.softLight, "softDark" to tokens.softDark)
         ThemeStyle.Retro -> mapOf(
@@ -74,10 +80,11 @@ private fun palette(scheme: ColorScheme, tokens: StyleTokens, fallback: Map<Stri
         )
         else -> emptyMap()
     }
-    return MaterialBase.light.keys.associateWith { role ->
+    val roles = MaterialBase.light.keys.associateWith { role ->
         val color = scheme.role(role) ?: tones[role]
         SkinColor.Hex(color?.skinArgb() ?: fallback.getValue(role))
     }
+    return roles + extras.mapValues { (_, c) -> SkinColor.Hex(c.skinArgb()) }
 }
 
 private fun Color.skinArgb(): Long = toArgb().toLong() and 0xFFFFFFFFL
@@ -86,9 +93,9 @@ private fun token(name: String) = SkinColor.Token(name)
 
 private fun border(kind: BorderKind) = Recipe(border = SkinBorder(kind))
 
-private fun components(style: ThemeStyle, tokens: StyleTokens): Map<SkinSlot, Recipe> = when (style) {
+private fun components(style: ThemeStyle): Map<SkinSlot, Recipe> = when (style) {
     ThemeStyle.Glass -> {
-        val edge = SkinColor.Hex(tokens.edge.skinArgb())
+        val edge = token("edge")
         val outline = Recipe(border = SkinBorder(BorderKind.Outline, widthDp = 1f, color = edge))
         listOf(SkinSlot.Panel, SkinSlot.Card, SkinSlot.Button, SkinSlot.Field, SkinSlot.Menu, SkinSlot.Dialog)
             .associateWith { outline }
@@ -110,12 +117,12 @@ private fun components(style: ThemeStyle, tokens: StyleTokens): Map<SkinSlot, Re
         put(SkinSlot.Field, border(BorderKind.BevelIn))
         put(SkinSlot.Checkbox, border(BorderKind.BevelIn))
         put(SkinSlot.ListRow, Recipe(states = mapOf(SkinState.Selected to border(BorderKind.BevelIn))))
-        // primaryContainer is the title's start color in every Retro mode; the end color can differ by mode.
+        // primaryContainer is the title's start color in every Retro mode; the end and text colors are extra names.
         put(
             SkinSlot.TitleBar,
             Recipe(
-                fill = SkinFill.Gradient(listOf(token("primaryContainer"), SkinColor.Hex(tokens.titleEnd.skinArgb())), angle = 90f),
-                text = SkinColor.Hex(tokens.onTitle.skinArgb()),
+                fill = SkinFill.Gradient(listOf(token("primaryContainer"), token("titleEnd")), angle = 90f),
+                text = token("onTitle"),
             ),
         )
     }

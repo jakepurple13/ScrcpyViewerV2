@@ -60,6 +60,24 @@ class LookToSkinTest {
     }
 
     @Test
+    fun glassDarkEdgeMatchesBuiltIn() {
+        val theme = look(ThemeStyle.Glass)
+        val expected = styleTokens(theme, colorSchemeFor(theme, true), true).edge.toArgb().toLong() and 0xFFFFFFFFL
+        val spec = resolved(theme, true)
+        assertEquals(expected, spec.colors.getValue("edge"))
+        assertEquals(expected, spec.argb(spec.recipes.getValue(SkinSlot.Panel).border!!.color!!))
+    }
+
+    @Test
+    fun retroClassicDarkTitleEndsPlum() {
+        val theme = look(ThemeStyle.Retro)
+        val spec = resolved(theme, true)
+        val gradient = spec.recipes.getValue(SkinSlot.TitleBar).fill as SkinFill.Gradient
+        assertEquals(0xFF800080L, spec.argb(gradient.colors[0]))
+        assertEquals(0xFF800080L, spec.argb(gradient.colors[1]))
+    }
+
+    @Test
     fun softHasRaisedAndPressedBorders() {
         val r = resolved(look(ThemeStyle.Soft), false).recipes
         for (slot in listOf(SkinSlot.Button, SkinSlot.TonalButton, SkinSlot.Card, SkinSlot.Chip, SkinSlot.SwitchTrack)) {
@@ -102,7 +120,8 @@ class LookToSkinTest {
             val spec = resolved(theme, dark)
             assertEquals(tokens.titleStart.toArgb().toLong() and 0xFFFFFFFFL, spec.argb(gradient.colors[0]))
             assertEquals(tokens.bevel.shadow.toArgb().toLong() and 0xFFFFFFFFL, spec.colors.getValue("bevelShadow"))
-            assertTrue(title.text is SkinColor.Hex)
+            assertEquals(tokens.onTitle.toArgb().toLong() and 0xFFFFFFFFL, spec.argb(title.text!!))
+            assertEquals(tokens.titleEnd.toArgb().toLong() and 0xFFFFFFFFL, spec.argb(gradient.colors[1]))
         }
     }
 
