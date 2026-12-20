@@ -11,6 +11,7 @@ kotlin {
             implementation(project(":core:common"))
             implementation(project(":core:ui"))
             implementation(libs.nucleus.application)
+            implementation(libs.jna)
             implementation(project.dependencies.platform(libs.koin.bom))
             implementation(libs.koin.compose)
             implementation(libs.lifecycle.viewmodel)

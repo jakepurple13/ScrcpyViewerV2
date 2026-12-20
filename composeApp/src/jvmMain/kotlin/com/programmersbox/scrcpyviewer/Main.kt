@@ -132,6 +132,8 @@ import com.programmersbox.scrcpyviewer.ui.bugreport.RawTextWindow
 import com.programmersbox.scrcpyviewer.ui.bugreport.ReportWindow
 import com.programmersbox.scrcpyviewer.ui.traces.TraceWindow
 import com.programmersbox.scrcpyviewer.traces.TraceWindows
+import com.programmersbox.scrcpyviewer.skins.editor.SkinEditorWindows
+import com.programmersbox.scrcpyviewer.ui.skins.editor.SkinEditorWindow
 import com.programmersbox.scrcpyviewer.traces.record.TraceLeftovers
 import com.programmersbox.scrcpyviewer.traces.record.TraceRecordJobs
 
@@ -167,6 +169,7 @@ fun main() {
     // Now, before any bug report job can finish: it opens finished reports, and those are not replayed.
     val bugReportWindows = koin.get<BugReportWindows>()
     val traceWindows = koin.get<TraceWindows>()
+    val skinEditorWindows = koin.get<SkinEditorWindows>()
     val bugReportCacheDir = koin.get<BugReportCacheDir>()
     val bugReportJobs = koin.get<BugReportJobs>().also { it.installShutdownHook() }
     // A trace recording stops with the app and its phone is cleaned, like a bug report.
@@ -203,6 +206,7 @@ fun main() {
         val rawWindows by bugReportWindows.raw.collectAsState()
         val loadedReports by bugReportWindows.loaded.collectAsState()
         val traceWindowsOpen by traceWindows.open.collectAsState()
+        val skinEditorsOpen by skinEditorWindows.open.collectAsState()
         // Launch: the settings saved by the last run pick the effect, once.
         // A fade launch stays hidden until its opacity is 0 (macOS), so it never shows one opaque frame first.
         val launch = remember { LaunchHandoff(launchEffectNow(settings, fullscreen = false), hideForFade = Os.isMac) }
@@ -446,6 +450,17 @@ fun main() {
                     // The window it was opened from (focused last), else the main window: it opens on that screen.
                     opener = { LastActiveWindow.bounds() ?: mainWindow?.screenRect() },
                 ) { traceWindows.closed(t) }
+            }
+        }
+        // One editor window per open skin, each with its own draft; they close with the app.
+        for (e in skinEditorsOpen) {
+            // By cascade too: a skin opened again while its window fades out gets a new window.
+            key(e.id, e.cascade) {
+                SkinEditorWindow(
+                    e, appTheme, windows = skinEditorWindows,
+                    // The window it was opened from (focused last), else the main window: it opens on that screen.
+                    opener = { LastActiveWindow.bounds() ?: mainWindow?.screenRect() },
+                ) { skinEditorWindows.closed(e) }
             }
         }
         // One raw text window per file per report; they close with their report.
