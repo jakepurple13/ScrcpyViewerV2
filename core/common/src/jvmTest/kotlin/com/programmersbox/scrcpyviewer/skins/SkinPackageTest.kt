@@ -58,7 +58,7 @@ class SkinPackageTest {
 
     private fun into(): Path = Files.createTempDirectory(work, "into")
 
-    private fun tree(root: Path): List<String> = Files.walk(root).use { w -> w.map { root.relativize(it).toString() }.toList().sorted() }
+    private fun tree(root: Path): List<String> = Files.walk(root).use { w -> w.map { root.relativize(it).joinToString("/") }.toList().sorted() }
 
     @Test
     fun roundTrip() {
