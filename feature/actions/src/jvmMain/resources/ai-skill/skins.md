@@ -41,7 +41,7 @@ rejected.
 
 ```
 {
-  "format": 1,                       required, always 1
+  "format": 1,                       required: 1, or 2 when the skin uses images (section 7)
   "name": "Vaporwave",               required, shown in Settings
   "author": "Claude",                optional
   "extends": "Material",             optional: a sample's or another skin's name
@@ -179,7 +179,8 @@ Never write into the skins folder. The app owns it.
 2. To change an existing skin, read it from the skins folder, change what the user asked for, and keep its `name`
    exactly. A skin you send with the name of one of the user's skins replaces that skin. A skin named like a sample
    is added as a new skin with a number ("Equalizer 2"); samples never change. Samples aren't in the skins folder:
-   to change one, write a skin that `extends` it.
+   to change one, write a skin that `extends` it. A skin that has a folder in the skins folder is an image skin;
+   section 7 says how to change it.
 3. For a new skin, use a name that isn't in the skins folder, unless the user asked you to replace that skin.
 4. Write the JSON to `<slug>.json.tmp` in the skins inbox, then rename it to `<slug>.json`. The app reads only
    `*.json`, so the rename keeps it from reading a half-written file. Quote the folder path; it may contain spaces:
@@ -196,12 +197,111 @@ The inbox is outside the project, so your tool may ask the user to approve writi
 You can't delete skins. To remove one, the user deletes it in Scrcpy Vwr (Settings › Appearance › Style › Custom).
 To go back to a built-in look, the user picks another style there.
 
-## 7. Check before you finish
+## 7. Image skins
 
-- `format` is 1, `name` is set, and there are no keys outside section 2.
+Use images only when the user gives you some (wood, metal, paper...) or asks for a textured look and supplies the
+texture. Never download images. Without an image from the user, make a drawn skin as in sections 1 to 5, and tell the
+user a textured look needs an image they provide.
+
+**The package.** An image skin is a folder with this layout, zipped as one `.vwrskin` file:
+
+```
+skin.json          "format": 2
+images/            PNG or JPEG files
+```
+
+- Copy the user's files into `images/` and rename them to `[a-z0-9_.-]`. Never point at them in place.
+- Build the package in a work folder of your own, outside the inbox and the skins folder.
+- An optional `@2x` file sits beside the 1× file (`wood.png` and `wood@2x.png`) at twice the size, and is used on
+  sharp screens. Never name it in the JSON. The `[a-z0-9_.-]` rule is for the base name.
+
+**Change an existing image skin.** An image skin is the folder `<slug>/` in the skins folder, with `skin.json` and
+`images/` inside. Read it; never write there.
+- To change only colors or recipes, send its `skin.json` (with the same `name`) as `<slug>.json` through section 6.
+  The images stay. Any image the JSON names must already be in the folder.
+- To add or swap images, build a new package. A package replaces the whole skin, so copy ALL of its images from
+  that folder into your work folder, add or swap the new ones, and send the package with the same `name`.
+
+**The image fill.** In a recipe, `fill` can be an image:
+
+`{ "image": "images/wood.png", "slice": [12, 12, 12, 12], "repeat": "tile", "pixelated": false, "dark": "images/wood-dark.png" }`
+
+- `image`: the path, always starting with `images/` in lowercase. It is required.
+- `slice`: `[top, right, bottom, left]` in image pixels.
+- `repeat`: `tile` (the default) or `stretch`.
+- `pixelated`: `true` keeps hard pixels when the image is scaled. Use it for pixel art.
+- `dark`: another image for dark mode. Leave it out to use `image` in both.
+- It works for any part and any state, and it replaces `fill`.
+- Set `border: { "kind": "none" }` on a part an image draws, since the image draws the frame.
+
+**Choose the slice edges.**
+- Measure the frame or bevel thickness in the image. The four corners stay fixed. The edges and the middle tile or
+  stretch.
+- Use `tile` for textures (wood, stone). Use `stretch` for gradients and glossy buttons.
+- Keep the middle even in tone. The app checks text contrast against the middle's average color, so pick text colors
+  that read on it.
+
+**Limits.** 4096 × 4096 px and 8 MB per image, 128 images and 32 MB per package, and 64 M pixels for all the
+images of one skin together (`@2x` files count). PNG or JPEG only. A `.json` that uses images, and has no folder
+skin of its name to take them from, is rejected: send a package.
+
+**Edit images.** You may crop, resize or tint the copies in `images/` with tools you have, such as `sips` on macOS or
+ImageMagick. Never change the user's originals.
+
+```json
+{
+  "format": 2,
+  "name": "Workshop",
+  "author": "Claude",
+  "colors": {
+    "background": "#E9DCC8",
+    "surface": "#E9DCC8",
+    "onSurface": "#000000",
+    "onSurfaceVariant": "#1A1A1A",
+    "primary": "#2B2B2B",
+    "onPrimary": "#FFFFFF",
+    "outline": "#5A4630"
+  },
+  "components": {
+    "panel": {
+      "fill": { "image": "images/wood.png", "slice": [12, 12, 12, 12], "repeat": "tile" },
+      "text": "$onSurface",
+      "border": { "kind": "none" }
+    },
+    "button": {
+      "fill": { "image": "images/chrome.png", "slice": [6, 6, 6, 6], "repeat": "stretch" },
+      "text": "#000000",
+      "border": { "kind": "none" },
+      "states": {
+        "pressed": {
+          "fill": { "image": "images/chrome-pressed.png", "slice": [6, 6, 6, 6], "repeat": "stretch" },
+          "offset": [0, 1]
+        }
+      }
+    }
+  }
+}
+```
+
+**Zip and send.**
+1. Zip from inside your work folder, so `skin.json` is at the top, and write to the inbox with a `.tmp` name:
+   - macOS and Linux: `cd "<folder>" && rm -f "{{SKIN_INBOX_DIR}}/<slug>.vwrskin.tmp" && zip -r "{{SKIN_INBOX_DIR}}/<slug>.vwrskin.tmp" skin.json images`
+   - Linux without `zip`: `cd "<folder>" && rm -f "{{SKIN_INBOX_DIR}}/<slug>.vwrskin.tmp" && python3 -m zipfile -c "{{SKIN_INBOX_DIR}}/<slug>.vwrskin.tmp" skin.json images/`
+   - Windows (PowerShell): `cd "<folder>"; tar --format zip -c -f "{{SKIN_INBOX_DIR}}\<slug>.vwrskin.tmp" skin.json images`.
+     It makes a zip like `tar -a -c -f x.zip`, which only picks zip for a `.zip` name.
+2. Rename it to `<slug>.vwrskin`. The app reads only `*.vwrskin`, so the rename keeps it from reading a half-written
+   file.
+   - macOS and Linux: `mv "{{SKIN_INBOX_DIR}}/<slug>.vwrskin.tmp" "{{SKIN_INBOX_DIR}}/<slug>.vwrskin"`
+   - Windows (PowerShell): `Remove-Item "{{SKIN_INBOX_DIR}}\<slug>.vwrskin" -ErrorAction SilentlyContinue; Rename-Item "{{SKIN_INBOX_DIR}}\<slug>.vwrskin.tmp" "<slug>.vwrskin"`
+3. The rest is as in section 6: the file disappears when the app adds the skin, or the reasons are in
+   `rejected/<slug>.vwrskin.error.txt`. Fix them all and send it again.
+
+## 8. Check before you finish
+
+- `format` is 1 (2 when the skin uses images), `name` is set, and there are no keys outside sections 2 and 7.
 - Every `$role` you use is a role in section 3 or a name you added in `colors`.
-- Text colors pass the contrast rules in section 1 in light and dark.
+- Text colors pass the contrast rules in section 1 in light and dark. Over an image, they read on its middle.
 - Fonts are common ones.
-- You wrote only to the skins inbox, and the file was accepted, or you fixed everything in its `.error.txt`.
+- You wrote only to the skins inbox and your work folder, and the file was accepted, or you fixed everything in its `.error.txt`.
 - Tell the user what the look is (colors, fonts, the parts you styled) and that they can fine-tune it in
   Settings › Appearance with **Edit skin**.

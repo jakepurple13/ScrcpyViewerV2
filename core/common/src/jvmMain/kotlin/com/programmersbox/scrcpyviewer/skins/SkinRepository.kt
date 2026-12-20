@@ -149,9 +149,26 @@ class SkinRepository(
         runCatching {
             if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) return
             val stale = Files.list(dir).use { s -> s.filter { it.name.startsWith(".import-") || it.name.startsWith(".replaced-") || it.name.startsWith(EDIT_PREFIX) }.toList() }
-            stale.forEach { runCatching { deleteTree(it) } }
+            stale.forEach { leftover ->
+                runCatching {
+                    // A skin set aside by a replace that never finished is the only copy: put it back when nothing took its place.
+                    val origin = asideOrigin(leftover.name)
+                    if (origin != null && !Files.exists(dir.resolve(origin), LinkOption.NOFOLLOW_LINKS)) {
+                        Files.move(leftover, dir.resolve(origin))
+                    } else {
+                        deleteTree(leftover)
+                    }
+                }
+            }
             recoverImageSwaps()
         }
+    }
+
+    /** The skin's own file or folder name inside a `.replaced-<uuid>-<name>` aside, or null for any other name. */
+    private fun asideOrigin(asideName: String): String? {
+        val rest = asideName.removePrefix(".replaced-")
+        if (rest == asideName || rest.length <= UUID_LENGTH + 1 || rest[UUID_LENGTH] != '-') return null
+        return rest.substring(UUID_LENGTH + 1).takeIf { !it.startsWith(".") && '/' !in it && '\\' !in it }
     }
 
     /**
@@ -281,7 +298,10 @@ class SkinRepository(
     fun check(text: String): SkinCheck {
         val parsed = SkinParser.parse(text)
         if (parsed is SkinParse.Failed) return SkinCheck(null, listOf(SkinError.Parse(parsed.message, parsed.line).label()))
-        val ok = parsed as SkinParse.Ok
+        return checkParsed(parsed as SkinParse.Ok)
+    }
+
+    private fun checkParsed(ok: SkinParse.Ok): SkinCheck {
         // The samples come with the first scan; a check that runs before it would miss every `extends`.
         if (_entries.value.isEmpty()) rescan()
         val lookup = lookup()
@@ -590,25 +610,15 @@ class SkinRepository(
      * Imports a `.vwrskin`: unpacked into `.import-<uuid>` beside the skins, read, run through the same clash rules as
      * a `.json`, then moved to its folder. The temp folder never outlasts the call.
      */
-    private fun importPackage(source: Path, onClash: ClashChoice?): ImportResult {
+    private fun importPackage(source: Path, onClash: ClashChoice?, onReplace: () -> Unit = {}): ImportResult {
         Files.createDirectories(dir)
         val temp = dir.resolve(".import-${UUID.randomUUID()}")
         try {
             Files.createDirectory(temp)
-            val notes = SkinPackage.unpack(source, temp).getOrElse {
-                return ImportResult.Invalid(SkinError.Parse(it.message ?: "Could not read the package.", null))
-            }
+            val read = readPackage(source, temp)
+            val file = read.file ?: return ImportResult.Invalid(read.error!!)
+            val notes = read.notes
             val skinJson = temp.resolve(SKIN_JSON)
-            if (!Files.isRegularFile(skinJson, LinkOption.NOFOLLOW_LINKS)) {
-                return ImportResult.Invalid(SkinError.Parse("The package has no skin.json.", null))
-            }
-            val text = Files.readString(skinJson)
-            val file = when (val p = SkinParser.parse(text)) {
-                is SkinParse.Ok -> p.file
-                is SkinParse.Failed -> return ImportResult.Invalid(SkinError.Parse(p.message, p.line))
-            }
-            // A package comes from anyone: every picture in it must pass the limits a scan would apply, used or not.
-            packageImageProblem(temp, file)?.let { return ImportResult.Invalid(SkinError.Parse(it, null)) }
             rescan()
             val current = entries.value
             val sample = current.firstOrNull { it.id.isBuiltin && it.name.equals(file.name, ignoreCase = true) }
@@ -620,14 +630,21 @@ class SkinRepository(
                 existing != null -> when (onClash) {
                     null -> return ImportResult.Clash(existing.name)
                     ClashChoice.KeepBoth -> name = uniqueName(file.name)
-                    ClashChoice.Replace -> replaced = existing
+                    ClashChoice.Replace -> {
+                        replaced = existing
+                        onReplace()
+                    }
                 }
             }
             val renamed = file.copy(name = name)
             SkinResolver.resolve(renamed, false, lookupIn(current)).toError()?.let { return ImportResult.Invalid(it) }
             if (name != file.name) writeAtomic(skinJson, SkinJson.encode(renamed))
             // The old skin is set aside, not deleted, until the new one is in place.
-            val aside = replaced?.let { dir.resolve(".replaced-${UUID.randomUUID()}").also { a -> Files.move(pathToRemove(it.id), a) } }
+            // Its name keeps the original's, so a crash before the new skin is in place can put the old one back (start()).
+            val aside = replaced?.let {
+                val old = pathToRemove(it.id)
+                dir.resolve(".replaced-${UUID.randomUUID()}-${old.name}").also { a -> Files.move(old, a) }
+            }
             val folder = uniqueFolder(slug(name))
             try {
                 install(temp, folder)
@@ -641,6 +658,77 @@ class SkinRepository(
         } finally {
             // Best effort: a stuck temp folder must not hide the real result (start() sweeps leftovers).
             cleanUpQuietly(temp)
+        }
+    }
+
+    /** What [readPackage] found: the parsed skin and the skipped-file notes, or the error. */
+    private class PackageRead(val parsed: SkinParse.Ok?, val notes: List<String>, val error: SkinError?) {
+        val file: SkinFile? get() = parsed?.file
+    }
+
+    /** Unpacks [source] into the existing [temp], reads its `skin.json` and checks every picture. */
+    private fun readPackage(source: Path, temp: Path): PackageRead {
+        fun fail(e: SkinError) = PackageRead(null, emptyList(), e)
+        val notes = SkinPackage.unpack(source, temp).getOrElse {
+            return fail(SkinError.Parse(it.message ?: "Could not read the package.", null))
+        }
+        val skinJson = temp.resolve(SKIN_JSON)
+        if (!Files.isRegularFile(skinJson, LinkOption.NOFOLLOW_LINKS)) {
+            return fail(SkinError.Parse("The package has no skin.json.", null))
+        }
+        val parsed = when (val p = SkinParser.parse(Files.readString(skinJson))) {
+            is SkinParse.Ok -> p
+            is SkinParse.Failed -> return fail(SkinError.Parse(p.message, p.line))
+        }
+        // A package comes from anyone: every picture in it must pass the limits a scan would apply, used or not.
+        packageImageProblem(temp, parsed.file)?.let { return fail(SkinError.Parse(it, null)) }
+        return PackageRead(parsed, notes, null)
+    }
+
+    /**
+     * Problems with the pictures an inbox `.json` [file] names, which has no package to carry them: one line each, in
+     * `images/x.png: reason` form. Pictures can only come from the user skin of the same name that already has a
+     * folder, so a skin without one gets the one line that says to send a package. No pictures in use: no lines.
+     */
+    fun inboxImageProblems(file: SkinFile): List<String> {
+        if (file.imageFills().isEmpty()) return emptyList()
+        if (_entries.value.isEmpty()) rescan()
+        val mine = _entries.value.firstOrNull { !it.id.isBuiltin && it.name.equals(file.name, ignoreCase = true) }
+        val folder = mine?.let { folderOf(it.id) } ?: return listOf("Images need a .vwrskin package (see Image skins).")
+        return badImages(file, folder).map { (path, why) -> "$path: $why" }
+    }
+
+    /**
+     * What [check] says about the package [source]'s `skin.json` with its pictures, so contrast is judged over them.
+     * A package that can't be read gives its reason as the only line. Nothing is installed and the temp folder is
+     * removed. Skipped files are not lines.
+     */
+    fun checkPackage(source: Path): SkinCheck = synchronized(scanLock) {
+        val temp = dir.resolve(".import-${UUID.randomUUID()}")
+        try {
+            Files.createDirectories(dir)
+            Files.createDirectory(temp)
+            val read = readPackage(source, temp)
+            val parsed = read.parsed ?: return SkinCheck(null, listOf(read.error!!.label()))
+            val (resolved, _) = draftImages(parsed.file, temp)
+            checkParsed(parsed.copy(file = resolved))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            SkinCheck(null, listOf("Could not read the package: ${e.message}"))
+        } finally {
+            cleanUpQuietly(temp)
+        }
+    }
+
+    /** Installs the `.vwrskin` [source] from the inbox: a user skin of the same name is replaced, a sample's name gets a number. */
+    fun putPackageFromInbox(source: Path): Result<Pair<SkinId, Boolean>> = writing {
+        var replaced = false
+        when (val r = importPackage(source, ClashChoice.Replace) { replaced = true }) {
+            is ImportResult.Imported -> r.id to replaced
+            is ImportResult.Invalid -> error(r.error.label())
+            is ImportResult.Failed -> error(r.message)
+            is ImportResult.Clash -> error("A skin named ${r.existing} exists.")
         }
     }
 
@@ -1062,6 +1150,7 @@ class SkinRepository(
         /** Cached for an image that could not be read (real colors are never negative). */
         const val UNREADABLE = -1L
         val UNSCANNED = listOf(Triple("", -2L, -2L))
+        const val UUID_LENGTH = 36
         const val POLL_MS = 1_000L
         const val DEBOUNCE_MS = 300L
         const val SKIN_JSON = "skin.json"

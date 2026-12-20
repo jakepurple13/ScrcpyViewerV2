@@ -51,13 +51,20 @@ object SkinPackage {
         var images = 0
         var entries = 0
         var total = 0L
+        val wrapper = topFolder(zip)
         ZipInputStream(Files.newInputStream(zip)).use { stream ->
             while (true) {
                 val entry = stream.nextEntry ?: break
                 if (++entries > MAX_ENTRIES) throw PackageError("The package has more than $MAX_ENTRIES files.")
-                val name = entry.name.replace('\\', '/')
-                if (isOutside(name, root)) throw PackageError("The package has a file outside the skin: ${entry.name}")
-                if (entry.isDirectory || name.endsWith("/")) continue
+                val original = entry.name.replace('\\', '/')
+                if (isOutside(original, root)) throw PackageError("The package has a file outside the skin: ${entry.name}")
+                if (entry.isDirectory || original.endsWith("/")) {
+                    // A directory entry can still carry data; inflating it counts like any other entry.
+                    total += copyLimited(stream, OutputStream.nullOutputStream(), Long.MAX_VALUE, "", MAX_TOTAL - total)
+                    continue
+                }
+                val name = if (wrapper != null && original.startsWith(wrapper)) original.removePrefix(wrapper) else original
+                if (name != original && isOutside(name, root)) throw PackageError("The package has a file outside the skin: ${entry.name}")
                 val limit = when {
                     name == SKIN_JSON -> SkinParser.MAX_BYTES.toLong() to "1 MB"
                     isImage(name) -> {
@@ -80,6 +87,45 @@ object SkinPackage {
             }
         }
         return notes
+    }
+
+    /**
+     * The `top/` prefix to strip when the package has no `skin.json` at its root and every file sits under that one
+     * folder (what Finder's Compress makes). `__MACOSX/` and `.DS_Store` don't count. Reads names, and drains each entry to find the next, so it stops at the package's size limit.
+     */
+    internal fun topFolder(zip: Path, onDrained: (Long) -> Unit = {}): String? {
+        var folder: String? = null
+        var count = 0
+        var drained = 0L
+        val buffer = ByteArray(16 * 1024)
+        try {
+            ZipInputStream(Files.newInputStream(zip)).use { stream ->
+                while (true) {
+                    val entry = stream.nextEntry ?: break
+                    // The real pass reports the limit; stop counting here.
+                    if (++count > MAX_ENTRIES) return null
+                    // Moving to the next entry inflates this one, so count it here and give up past the budget.
+                    while (true) {
+                        val n = stream.read(buffer)
+                        if (n < 0) break
+                        drained += n
+                        if (drained > MAX_TOTAL) return null
+                    }
+                    val name = entry.name.replace('\\', '/')
+                    if (entry.isDirectory || name.endsWith("/")) continue
+                    if (name == SKIN_JSON) return null
+                    if (name.startsWith("__MACOSX/") || name.substringAfterLast('/') == ".DS_Store") continue
+                    val first = name.substringBefore('/', "")
+                    if (first.isEmpty()) return null
+                    if (folder != null && folder != first) return null
+                    folder = first
+                }
+            }
+        } finally {
+            onDrained(drained)
+        }
+        // A lone `images/` is a package missing its skin.json, not a wrapper: not unwrapping keeps the limit errors in their order.
+        return folder?.takeIf { it != "images" }?.let { "$it/" }
     }
 
     /** Copies at most [max] bytes (and [totalLeft] of the package's budget); more is a failure, however big the header said the entry was. */
