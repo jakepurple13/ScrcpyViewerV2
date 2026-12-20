@@ -23,7 +23,13 @@ class SkinPackageInboxTest {
     private val dir: Path = Files.createTempDirectory("skininbox")
     private val work: Path = Files.createTempDirectory("skininboxwork")
     private val scope = CoroutineScope(Job())
-    private fun repo() = SkinRepository(dir, scope, imageColor = { _, _ -> 0xFFFFFFFFL }) { setOf("Archivo") }
+    private fun repo() = SkinRepository(dir, scope, imageColor = ::firstPixel) { setOf("Archivo") }
+
+    /** The image's first pixel, read from the file the repository asks about, so a test only passes when the package's picture was resolved. */
+    private fun firstPixel(file: Path, slice: List<Int>): Long? {
+        assertTrue(file.startsWith(dir), "image asked for outside the skins folder: $file")
+        return ImageIO.read(file.toFile())?.getRGB(0, 0)?.toLong()?.and(0xFFFFFFFFL)
+    }
 
     @AfterTest
     fun tearDown() {
@@ -137,5 +143,46 @@ class SkinPackageInboxTest {
         val (id, replaced) = r.putPackageFromInbox(pkg("s", skin(sample))).getOrThrow()
         assertFalse(replaced)
         assertEquals("$sample 2", r.entries.value.single { it.id == id }.name)
+    }
+
+    @Test
+    fun hugeSkippedEntryUnderOneFolderStopsFast() {
+        val p = work.resolve("zeros.vwrskin")
+        ZipOutputStream(Files.newOutputStream(p)).use { z ->
+            z.putNextEntry(ZipEntry("oak/big.bin"))
+            val chunk = ByteArray(1024 * 1024)
+            repeat(3000) { z.write(chunk) }
+            z.closeEntry()
+        }
+        val started = System.nanoTime()
+        val check = repo().checkPackage(p)
+        val seconds = (System.nanoTime() - started) / 1e9
+        assertTrue(check.problems.single().contains("larger than 32 MB"), "${check.problems}")
+        assertTrue(seconds < 1.0, "took $seconds s")
+    }
+
+    @Test
+    fun strippedNameStillCannotEscape() {
+        val doubled = zip("d.zip", listOf("oak//images/x.png" to png(), "oak/skin.json" to skin("Oak").toByteArray()))
+        val out = Files.createTempDirectory(work, "into")
+        SkinPackage.unpack(doubled, out)
+        assertEquals(emptyList(), tree(work).filter { it.startsWith("images") }, "nothing written beside the target")
+        assertFalse(Files.exists(Path.of("/images/x.png")))
+        val dots = zip("e.zip", listOf("oak/../skin.json" to skin("Oak").toByteArray(), "oak/x.txt" to byteArrayOf(1)))
+        assertTrue(SkinPackage.unpack(dots, Files.createTempDirectory(work, "into")).isFailure)
+    }
+
+    @Test
+    fun putPackageFromInboxFailureKeepsOldSkin() {
+        val folder = dir.resolve("oak")
+        Files.createDirectories(folder.resolve("images"))
+        Files.writeString(folder.resolve("skin.json"), skin("Oak"))
+        Files.write(folder.resolve("images/p.png"), png())
+        val before = tree(dir).associateWith { p -> dir.resolve(p).takeIf { Files.isRegularFile(it) }?.let(Files::readAllBytes)?.toList() }
+        val r = repo().apply { rescan() }
+        val bad = zip("bad.vwrskin", listOf("skin.json" to skin("Oak").toByteArray(), "images/p.png" to png(), "images/big.png" to png(4097, 1)))
+        assertTrue(r.putPackageFromInbox(bad).isFailure)
+        val after = tree(dir).associateWith { p -> dir.resolve(p).takeIf { Files.isRegularFile(it) }?.let(Files::readAllBytes)?.toList() }
+        assertEquals(before, after)
     }
 }
