@@ -43,8 +43,8 @@ import androidx.compose.ui.unit.dp
  * Which items to fold into the overflow menu so the bar fits [available] px. Returns indices in fold order.
  *
  * Priority 0 never folds. The highest priority folds first (ties: the later index first) until the visible widths,
- * the gaps between them and, once anything is folded, the overflow button plus its gap fit. [spacers] are the
- * indices that take no gap; by default every zero-width entry.
+ * the gaps between them and, once anything is folded (or always, with [alwaysOverflow]), the overflow button plus its
+ * gap fit. [spacers] are the indices that take no gap; by default every zero-width entry.
  */
 fun foldBar(
     available: Int,
@@ -53,12 +53,13 @@ fun foldBar(
     gap: Int,
     overflowWidth: Int,
     spacers: Set<Int> = widths.indices.filter { widths[it] == 0 }.toSet(),
+    alwaysOverflow: Boolean = false,
 ): Set<Int> {
     val folded = linkedSetOf<Int>()
     fun used(): Int {
         val visible = widths.indices.filter { it !in folded && it !in spacers }
         val gaps = (visible.size - 1).coerceAtLeast(0) * gap
-        val more = if (folded.isEmpty()) 0 else overflowWidth + gap
+        val more = if (folded.isEmpty() && !alwaysOverflow) 0 else overflowWidth + gap
         return visible.sumOf { widths[it] } + gaps + more
     }
     while (used() > available) {
@@ -160,7 +161,11 @@ fun PriorityBar(
             forcedFolded != null ->
                 items.indices.filter { bars[it]?.key in forcedFolded && bars[it]!!.priority > 0 }.toSet()
             bounded ->
-                foldBar(constraints.maxWidth, widths, bars.map { it?.priority ?: 0 }, gapPx, overflowWidth, spacers)
+                // With menuExtras the overflow button always shows, so it always takes its room.
+                foldBar(
+                    constraints.maxWidth, widths, bars.map { it?.priority ?: 0 }, gapPx, overflowWidth, spacers,
+                    alwaysOverflow = menuExtras != null,
+                )
             else -> emptySet()
         }
 

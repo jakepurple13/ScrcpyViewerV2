@@ -63,6 +63,13 @@ class FoldBarTest {
     fun `ties fold the later index first`() {
         assertEquals(setOf(2), foldBar(300, listOf(100, 100, 100), listOf(1, 1, 1), 8, 36))
     }
+
+    @Test
+    fun `an always shown overflow button takes its room`() {
+        // 100 + 8 + 100 = 208 fits 230 alone, but not with the overflow button (36 + 8) beside it.
+        assertEquals(emptySet(), foldBar(230, listOf(100, 100), listOf(1, 1), 8, 36))
+        assertEquals(setOf(1), foldBar(230, listOf(100, 100), listOf(1, 1), 8, 36, alwaysOverflow = true))
+    }
 }
 
 @OptIn(ExperimentalComposeUiApi::class)

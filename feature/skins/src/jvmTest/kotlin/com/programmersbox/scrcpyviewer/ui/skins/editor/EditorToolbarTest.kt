@@ -51,6 +51,9 @@ class EditorToolbarTest {
     private val edited = """{"format":1,"name":"Mine","corner":4}"""
     private val height = 600
 
+    /** 40 characters: wider than the picker's 180 dp cap. */
+    private val longName = "A skin with a very long name for testing"
+
     @AfterTest
     fun tearDown() = scope.cancel()
 
@@ -59,6 +62,7 @@ class EditorToolbarTest {
     private fun rig(id: String = "mine.json"): Rig {
         Files.writeString(dir.resolve("mine.json"), saved)
         Files.writeString(dir.resolve("other.json"), """{"format":1,"name":"Other"}""")
+        Files.writeString(dir.resolve("long.json"), """{"format":1,"name":"$longName"}""")
         val skins = SkinRepository(dir, scope, installedFonts = { emptySet() })
         skins.rescan()
         return Rig(skins, SkinEditorViewModel(skins, scope).also { it.open(SkinId(id)) })
@@ -99,6 +103,13 @@ class EditorToolbarTest {
         }
 
         fun click(label: String) = click(assertNotNull(button(label), "no \"$label\" to click"))
+
+        /** The node's whole box, not clipped by the bar (boundsInRoot is), lies inside the window. */
+        fun assertUnclipped(node: SemanticsNode, what: String) {
+            val p = node.positionInRoot
+            val right = p.x + node.size.width
+            assertTrue(p.x >= 0f && right <= width, "$what at $width spans ${p.x}..$right")
+        }
 
         fun enabled(node: SemanticsNode) = SemanticsProperties.Disabled !in node.config
 
@@ -161,6 +172,30 @@ class EditorToolbarTest {
                 val save = assertNotNull(button("Save"), "no Save at $w")
                 val b = save.boundsInRoot
                 assertTrue(b.left >= 0f && b.right <= w, "Save at $w is $b")
+            }
+        }
+    }
+
+    @Test
+    fun sampleDuplicateToEditAndMoreFitAt360() {
+        val r = rig("builtin:equalizer")
+        scene(r, 360) {
+            assertUnclipped(assertNotNull(button("Duplicate to edit"), "no Duplicate to edit"), "Duplicate to edit")
+            val more = assertNotNull(describedButton("More"), "no overflow button")
+            assertUnclipped(more, "More")
+            click(more)
+            assertTrue(has("Code"), "Code is in the overflow menu")
+        }
+    }
+
+    @Test
+    fun longNameKeepsSaveAndMoreInside() {
+        assertEquals(40, longName.length)
+        for (w in listOf(360, 520)) {
+            val r = rig("long.json").also { it.vm.edit("""{"format":1,"name":"$longName","corner":4}""") }
+            scene(r, w) {
+                assertUnclipped(assertNotNull(button("Save"), "no Save at $w"), "Save")
+                assertUnclipped(assertNotNull(describedButton("More"), "no overflow button at $w"), "More")
             }
         }
     }
