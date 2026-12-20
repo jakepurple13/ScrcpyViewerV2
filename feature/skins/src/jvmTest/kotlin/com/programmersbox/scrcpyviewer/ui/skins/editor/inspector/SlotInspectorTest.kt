@@ -273,8 +273,12 @@ class SlotInspectorTest {
         assertEquals(9f, file.recipeAt(SkinSlot.Button, null).corner)
     }
 
-    /** At 500 dp (the inspector under the preview at a 520 window) and wider, a row's label stays readable beside its control. */
-    private fun labelsReadableAt(width: Int) = scene(
+    /**
+     * A row's label stays readable at any width: beside its control (at least the row's `textMin` of room) once the
+     * pane is wide enough for both, stacked above the control below that. [inline] says which is expected, or null
+     * when the width is near a row's switch point (the Text row, with its Reset button, stacks first) and either is fine.
+     */
+    private fun labelsReadableAt(width: Int, inline: Boolean?) = scene(
         stateOf(
             """{"format":1,"name":"S","components":{"button":{"fill":{"gradient":["#626A7E","#3A3F4B"]},"text":"#EEF1F6"}}}""",
             SkinSlot.Button,
@@ -284,20 +288,32 @@ class SlotInspectorTest {
         for (label in listOf("From", "To", "Angle", "Text")) {
             val node = assertNotNull(text(label), "$label shown at $width")
             val box = node.boundsInRoot
-            // A short word like "Text" is ~29 px wide; squeezed letter by letter it would be ~10 px wide and several lines tall.
+            // Not 40 px: a short word like "Text" is only ~29 px wide. Squeezed letter by letter a label is ~10 px wide
+            // and several lines tall, so a 24 px floor with a one-line height still catches the squeeze.
             assertTrue(box.width >= 24f && box.height <= 28f, "$label is ${box.width} x ${box.height} px at $width")
-            // Beside its control: the row's control starts to the right of the label and overlaps it vertically.
-            val control = nodes().filter { it !== node && it.boundsInRoot.left >= box.right && it.boundsInRoot.top < box.bottom && it.boundsInRoot.bottom > box.top }
-            assertTrue(control.isNotEmpty(), "$label has a control beside it at $width")
+            val beside = nodes().filter { it !== node && it.boundsInRoot.left >= box.right && it.boundsInRoot.top < box.bottom && it.boundsInRoot.bottom > box.top }
+            val below = nodes().filter { it !== node && it.boundsInRoot.top >= box.bottom - 1f && it.boundsInRoot.left <= box.right }
+            if (inline == true || (inline == null && beside.isNotEmpty())) {
+                assertTrue(beside.isNotEmpty(), "$label has a control beside it at $width")
+                // The label's slot (up to the control) is at least the row's textMin, 84 dp for the sub rows and 96 for the others.
+                val first = beside.minOf { it.boundsInRoot.left }
+                assertTrue(first - box.left >= 84f, "$label slot is ${first - box.left} px at $width")
+            } else {
+                assertTrue(beside.isEmpty(), "$label is stacked, nothing beside it at $width")
+                assertTrue(below.isNotEmpty(), "$label has its control under it at $width")
+            }
         }
     }
 
     @Test
-    fun wideColumnRowsKeepLabelsReadable() = labelsReadableAt(500)
+    fun narrowColumnRowsStackLabelsAbove() = labelsReadableAt(400, inline = false)
 
     @Test
-    fun wideColumnRowsKeepLabelsReadableAt700() = labelsReadableAt(700)
+    fun wideColumnRowsKeepLabelsReadable() = labelsReadableAt(500, inline = null)
 
     @Test
-    fun wideColumnRowsKeepLabelsReadableAt1000() = labelsReadableAt(1000)
+    fun wideColumnRowsKeepLabelsReadableAt700() = labelsReadableAt(700, inline = true)
+
+    @Test
+    fun wideColumnRowsKeepLabelsReadableAt1000() = labelsReadableAt(1000, inline = true)
 }
