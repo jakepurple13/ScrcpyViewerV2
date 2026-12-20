@@ -60,6 +60,7 @@ import com.programmersbox.scrcpyviewer.state.appTheme
 import com.programmersbox.scrcpyviewer.ui.theme.LocalStyleTokens
 import com.programmersbox.scrcpyviewer.ui.theme.LocalThemeRevealOrigin
 import com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme
+import com.programmersbox.scrcpyviewer.ui.theme.Button
 import com.programmersbox.scrcpyviewer.ui.theme.Switch
 import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
 import com.programmersbox.scrcpyviewer.ui.theme.skinFillOr
@@ -103,6 +104,9 @@ internal fun StyleControl(b: SettingsBindings) {
         }
         AnimatedVisibility(theme.style == ThemeStyle.Custom, enter = expandVertically(layoutSpring()) + fadeIn(), exit = shrinkVertically(layoutSpring()) + fadeOut()) {
             SkinSection(b)
+        }
+        AnimatedVisibility(theme.style != ThemeStyle.Custom, enter = expandVertically(layoutSpring()) + fadeIn(), exit = shrinkVertically(layoutSpring()) + fadeOut()) {
+            SaveLookRow(theme.style, b.actions.onSaveLook)
         }
         AnimatedVisibility(theme.style == ThemeStyle.Retro, enter = expandVertically(layoutSpring()) + fadeIn(), exit = shrinkVertically(layoutSpring()) + fadeOut()) {
             // The segments go under the label when the label would get less than 160 dp.
@@ -149,6 +153,34 @@ internal fun StyleControl(b: SettingsBindings) {
             }
         }
     }
+}
+
+/** The note under Save this look: the second sentence is only true for Glass, whose blur a skin can't hold. */
+internal fun saveLookNote(style: ThemeStyle) =
+    if (style == ThemeStyle.Glass) "Writes a skin file you can edit. Glass blur isn't saved." else "Writes a skin file you can edit."
+
+/** Writes the current built-in look as a skin you can edit; the theme reveal grows from the button. */
+@Composable
+private fun SaveLookRow(style: ThemeStyle, onSave: () -> Unit) {
+    val origin = LocalThemeRevealOrigin.current
+    val source = rememberRevealSource()
+    AdaptiveRow(
+        text = {
+            Text(
+                saveLookNote(style),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+        control = {
+            Button(
+                onClick = {
+                    source.mark(origin)
+                    onSave()
+                },
+                modifier = source.modifier,
+            ) { Text("Save this look as a skin…", maxLines = 1) }
+        },
+    )
 }
 
 @Composable

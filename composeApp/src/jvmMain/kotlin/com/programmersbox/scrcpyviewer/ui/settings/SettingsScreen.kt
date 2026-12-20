@@ -84,6 +84,7 @@ fun SettingsScreen(
         onExportSkin = { viewModel.exportSkin(it, files) },
         onDuplicateSkin = { viewModel.duplicateSkin(it) },
         onDuplicateSkinToEdit = { viewModel.duplicateSkin(it, edit = true) },
+        onSaveLook = viewModel::saveLookAsSkin,
         onAskDeleteSkin = viewModel::askDeleteSkin,
         onConfirmDeleteSkin = viewModel::confirmDeleteSkin,
         onResolveSkinClash = viewModel::resolveClash,

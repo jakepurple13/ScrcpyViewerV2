@@ -54,6 +54,8 @@ import com.programmersbox.scrcpyviewer.ui.theme.CustomPalette
 import com.programmersbox.scrcpyviewer.ui.theme.ThemeMode
 import com.programmersbox.scrcpyviewer.ui.theme.ThemePalette
 import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
+import com.programmersbox.scrcpyviewer.ui.theme.skinFromLook
+import com.programmersbox.scrcpyviewer.state.appTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -538,6 +540,23 @@ class SettingsViewModel(
             withContext(Dispatchers.IO) { skins.create(name, startFrom) }
                 .onSuccess { pickSkin(it); editors.open(it) }
                 .onFailure { skinDialog.value = SkinDialog.Failed("Create", it.message ?: "Could not write the skin") }
+        }
+    }
+
+    /**
+     * Writes the current built-in look as a new skin, then switches to Custom on it (one settings change, so the
+     * window restyles once) and opens its editor. A failed write opens the failure dialog and changes nothing else.
+     */
+    fun saveLookAsSkin() {
+        val theme = appSettings.settings.value.appTheme
+        if (theme.style == ThemeStyle.Custom) return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { skins.createFrom(skinFromLook(theme, "My ${theme.style.label} look")) }
+                .onSuccess { id ->
+                    themeChange { it.copy(themeStyle = ThemeStyle.Custom.name, customSkin = id.value) }
+                    editors.open(id)
+                }
+                .onFailure { skinDialog.value = SkinDialog.Failed("Save look", it.message ?: "Could not write the skin") }
         }
     }
 
