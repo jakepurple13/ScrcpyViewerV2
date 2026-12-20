@@ -23,6 +23,7 @@ import com.programmersbox.scrcpyviewer.skins.SkinParser
 import com.programmersbox.scrcpyviewer.skins.SkinRepository
 import com.programmersbox.scrcpyviewer.skins.SkinResolve
 import com.programmersbox.scrcpyviewer.skins.SkinResolver
+import com.programmersbox.scrcpyviewer.skins.editor.PreviewMode
 import com.programmersbox.scrcpyviewer.skins.editor.SkinEditorViewModel
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
@@ -324,6 +325,36 @@ class EditorToolbarTest {
             assertTrue(r.vm.state.value.previewDark)
             click("Code")
             assertTrue(r.vm.state.value.showCode)
+        }
+    }
+
+    @Test
+    fun modeSwitchShowsDevices() {
+        val r = rig()
+        scene(r, 1000) {
+            assertEquals(PreviewMode.AllParts, r.vm.state.value.previewMode)
+            click(assertNotNull(toolbarButton("Devices screen")))
+            assertEquals(PreviewMode.DevicesScreen, r.vm.state.value.previewMode)
+            assertTrue(has("Pixel 8 · USB"), "the Devices sample is shown")
+            click(assertNotNull(toolbarButton("All parts")))
+            assertEquals(PreviewMode.AllParts, r.vm.state.value.previewMode)
+        }
+    }
+
+    @Test
+    fun modeFoldsUnder700() {
+        val r = rig()
+        scene(r, 520) {
+            assertEquals(null, button("Devices screen"), "the switch stays out of the bar")
+            click(assertNotNull(describedButton("More"), "no overflow button"))
+            assertTrue(has("All parts"))
+            assertTrue(has("Devices screen"))
+            click("Devices screen")
+            assertEquals(PreviewMode.DevicesScreen, r.vm.state.value.previewMode)
+        }
+        scene(r, 1000) {
+            assertNotNull(button("Devices screen"))
+            assertNotNull(button("All parts"))
         }
     }
 }

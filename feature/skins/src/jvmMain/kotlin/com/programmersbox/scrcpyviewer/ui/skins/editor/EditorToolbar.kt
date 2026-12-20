@@ -21,9 +21,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.skins.SkinEntry
+import com.programmersbox.scrcpyviewer.skins.editor.PreviewMode
 import com.programmersbox.scrcpyviewer.skins.editor.SkinEditorState
 import com.programmersbox.scrcpyviewer.ui.common.BarItem
 import com.programmersbox.scrcpyviewer.ui.common.BarSpacer
+import com.programmersbox.scrcpyviewer.ui.common.AdaptiveSegmentedButtons
+import com.programmersbox.scrcpyviewer.ui.common.ControlSize
+import com.programmersbox.scrcpyviewer.ui.common.SegmentOption
 import com.programmersbox.scrcpyviewer.ui.common.OpenPlatform
 import com.programmersbox.scrcpyviewer.ui.common.PriorityBar
 import com.programmersbox.scrcpyviewer.ui.common.revealLabel
@@ -35,12 +39,17 @@ import com.programmersbox.scrcpyviewer.ui.theme.TextButton
 /** Under this width Code and Light / Dark always sit in the overflow menu. */
 private val FoldModeAndCodeBelow = 700.dp
 
+private val PreviewOptions = PreviewMode.entries.map { SegmentOption(it, previewLabel(it)) }
+
+private fun previewLabel(mode: PreviewMode) = if (mode == PreviewMode.AllParts) "All parts" else "Devices screen"
+
 /** One lambda per toolbar button and menu item. */
 data class EditorActions(
     val onPickSkin: (SkinEntry) -> Unit,
     val onUndo: () -> Unit,
     val onRedo: () -> Unit,
     val onToggleMode: () -> Unit,
+    val setPreviewMode: (PreviewMode) -> Unit,
     val onToggleCode: () -> Unit,
     val onSave: () -> Unit,
     val onDuplicateToEdit: () -> Unit,
@@ -53,7 +62,7 @@ data class EditorActions(
 /**
  * The editor's toolbar: the skin picker, Undo, Redo, Light / Dark, Code and Save (a sample has Duplicate to edit
  * instead), with ⋮ (the bar's overflow menu, always shown) holding Duplicate, Export…, Show in folder and Revert to
- * saved. It is a [PriorityBar]; the picker's menu and ⋮ sit outside it. Under 700 dp Light / Dark and Code are always
+ * saved. It is a [PriorityBar]; the picker's menu and ⋮ sit outside it. Under 700 dp the All parts / Devices screen switch, Light / Dark and Code are always
  * in ⋮, and the rest still folds as the bar narrows: Light / Dark first, then Code, the picker, Redo and Undo. Save (or
  * Duplicate to edit) never folds. While the draft has unsaved edits Duplicate and Export… are disabled ("Save first"):
  * both use the saved file.
@@ -70,6 +79,8 @@ fun EditorToolbar(
     BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
         val narrow = maxWidth < FoldModeAndCodeBelow
         val modeLabel = if (state.previewDark) "Dark" else "Light"
+        val otherPreview = if (state.previewMode == PreviewMode.AllParts) PreviewMode.DevicesScreen else PreviewMode.AllParts
+        val otherPreviewLabel = previewLabel(otherPreview)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) {
                 // The larger the priority, the sooner it folds; 0 never folds.
@@ -95,6 +106,17 @@ fun EditorToolbar(
                     add(BarSpacer)
                     // Under 700 dp these two are ⋮ entries (menuExtras), so the rest of the bar still measures.
                     if (!narrow) {
+                        add(
+                            BarItem("preview", 55, otherPreviewLabel, { actions.setPreviewMode(otherPreview) }) {
+                                AdaptiveSegmentedButtons(
+                                    options = PreviewOptions,
+                                    selected = state.previewMode,
+                                    onSelect = actions.setPreviewMode,
+                                    size = ControlSize.Full,
+                                    wholeLabels = true,
+                                )
+                            },
+                        )
                         add(
                             BarItem("mode", 50, modeLabel, actions.onToggleMode) {
                                 TextButton(onClick = actions.onToggleMode) { Text(modeLabel) }
@@ -127,6 +149,9 @@ fun EditorToolbar(
                     menuExtras = { close ->
                         if (narrow) {
                             MenuRow(modeLabel, true, null, close, actions.onToggleMode)
+                            PreviewOptions.forEach { option ->
+                                MenuRow(option.label, option.value != state.previewMode, null, close) { actions.setPreviewMode(option.value) }
+                            }
                             MenuRow("Code", true, null, close, actions.onToggleCode)
                             HorizontalDivider()
                         }

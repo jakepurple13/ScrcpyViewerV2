@@ -199,6 +199,7 @@ private fun EditorBody(
             onUndo = vm::undo,
             onRedo = vm::redo,
             onToggleMode = vm::togglePreviewDark,
+            setPreviewMode = vm::setPreviewMode,
             onToggleCode = vm::toggleCode,
             onSave = {
                 scope.launch {

@@ -141,8 +141,10 @@ internal fun SkinPreview(
                 },
             ) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-                    // The Devices sample comes with its own task; until then both modes show the sheet.
-                    AllPartsSheet(SampleSnackbarData, popups = false)
+                    when (mode) {
+                        PreviewMode.AllParts -> AllPartsSheet(SampleSnackbarData, popups = false)
+                        PreviewMode.DevicesScreen -> DevicesSample(Modifier.fillMaxSize())
+                    }
                 }
             }
             // Editor chrome, not the draft skin: the user's own theme, above the sheet, drawing only.
