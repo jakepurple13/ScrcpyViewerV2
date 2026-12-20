@@ -95,7 +95,7 @@ private val StateLabels = mapOf(
  * controls show.
  */
 @Composable
-fun SlotInspector(
+internal fun SlotInspector(
     state: SkinEditorState,
     lookup: (String) -> SkinFile?,
     fonts: Set<String>,

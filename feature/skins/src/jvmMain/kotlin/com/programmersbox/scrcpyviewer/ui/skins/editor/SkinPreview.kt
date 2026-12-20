@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -19,7 +18,8 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.skins.editor.PreviewMode
 import com.programmersbox.scrcpyviewer.skins.editor.SkinPart
@@ -53,7 +53,7 @@ import com.programmersbox.scrcpyviewer.ui.theme.styleBackdrop
  * when it can't take focus), focus stays where it was.
  */
 @Composable
-fun SkinPreview(
+internal fun SkinPreview(
     looks: SkinLooks?,
     dark: Boolean,
     userTheme: AppTheme,
@@ -173,8 +173,14 @@ private fun TagOverlay(tags: PartTags, hoveredOwner: Any?, picked: SkinPart) {
             val label = hovered.slot.json + (hovered.state?.let { " · ${it.name}" } ?: "")
             val chipHeight = with(density) { 22.dp.roundToPx() }
             Surface(
-                Modifier.offset {
-                    IntOffset(hovered.bounds.left.roundToInt().coerceAtLeast(0), (hovered.bounds.top.roundToInt() - chipHeight).coerceAtLeast(0))
+                // Placed above the part, then kept inside the overlay: a part at the right edge pulls its chip left.
+                Modifier.layout { measurable, constraints ->
+                    val chip = measurable.measure(Constraints(maxWidth = constraints.maxWidth))
+                    layout(constraints.maxWidth, constraints.maxHeight) {
+                        val x = hovered.bounds.left.roundToInt().coerceIn(0, (constraints.maxWidth - chip.width).coerceAtLeast(0))
+                        val y = (hovered.bounds.top.roundToInt() - chipHeight).coerceIn(0, (constraints.maxHeight - chip.height).coerceAtLeast(0))
+                        chip.place(x, y)
+                    }
                 },
                 shape = MaterialTheme.shapes.extraSmall,
                 color = primary,

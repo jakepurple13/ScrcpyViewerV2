@@ -48,7 +48,7 @@ private val PreviewOptions = PreviewMode.entries.map { SegmentOption(it, preview
 private fun previewLabel(mode: PreviewMode) = if (mode == PreviewMode.AllParts) "All parts" else "Devices screen"
 
 /** One lambda per toolbar button and menu item. */
-data class EditorActions(
+internal data class EditorActions(
     val onPickSkin: (SkinEntry) -> Unit,
     val onUndo: () -> Unit,
     val onRedo: () -> Unit,
@@ -73,7 +73,7 @@ data class EditorActions(
  * both use the saved file.
  */
 @Composable
-fun EditorToolbar(
+internal fun EditorToolbar(
     state: SkinEditorState,
     skins: List<SkinEntry>,
     actions: EditorActions,
@@ -173,7 +173,7 @@ fun EditorToolbar(
                         if (narrow) {
                             MenuRow(modeLabel, true, null, close, actions.onToggleMode)
                             PreviewOptions.forEach { option ->
-                                MenuRow(option.label, option.value != state.previewMode, null, close) { actions.setPreviewMode(option.value) }
+                                MenuCheckRow(option.label, option.value == state.previewMode, close) { actions.setPreviewMode(option.value) }
                             }
                             if (stacked) {
                                 InspectOrCode.entries.forEach { option ->

@@ -409,4 +409,31 @@ class SkinEditorViewModelTest {
         assertEquals(canonical, r.state().text)
         assertFalse(r.state().canUndo)
     }
+
+    @Test
+    fun narrowCodeAndWideCodeAreSeparateStates() = runTest {
+        val r = rig()
+        assertEquals(InspectOrCode.Inspect, r.state().inspectOrCode)
+        assertFalse(r.state().showCode)
+        // Choosing Code also shows the code view; choosing Inspect leaves it shown.
+        r.vm.setInspectOrCode(InspectOrCode.Code)
+        assertTrue(r.state().showCode)
+        r.vm.setInspectOrCode(InspectOrCode.Inspect)
+        assertTrue(r.state().showCode)
+        assertEquals(InspectOrCode.Inspect, r.state().inspectOrCode)
+        // Hiding the wide code view leaves the narrow choice alone.
+        r.vm.toggleCode()
+        assertFalse(r.state().showCode)
+        r.vm.setInspectOrCode(InspectOrCode.Code)
+        r.vm.toggleCode()
+        assertEquals(InspectOrCode.Code, r.state().inspectOrCode)
+        // Opening another skin keeps both.
+        r.vm.toggleCode()
+        Files.writeString(dir.resolve("other.json"), """{"format":1,"name":"Other"}""")
+        r.skins.rescan()
+        r.vm.open(SkinId("other.json"))
+        advanceTimeBy(400)
+        assertEquals(InspectOrCode.Code, r.state().inspectOrCode)
+        assertTrue(r.state().showCode)
+    }
 }

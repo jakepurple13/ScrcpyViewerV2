@@ -4,6 +4,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -189,6 +192,26 @@ class ColorsAndTypePageTest {
         scene(stateOf("""{"format":1,"name":"S","colors":{"lcd":"#112233"}}""")) {
             assertEquals(1, nodes().count { SemanticsActions.OnClick in it.config && it.holds("✕") })
         }
+    }
+
+    @Test
+    fun addColorWaitsForTheDragToEnd() = scene(stateOf(empty)) {
+        type(nodes().first { SemanticsProperties.EditableText in it.config }, "lcd2")
+        val slider = sliders()[MaterialBase.light.size]
+        val b = slider.boundsInRoot
+        val y = b.center.y
+        val start = Offset(b.right - 12f, y)
+        driver.scene.sendPointerEvent(PointerEventType.Enter, start)
+        driver.scene.sendPointerEvent(PointerEventType.Press, start, button = PointerButton.Primary)
+        driver.frames(3)
+        for (i in 1..8) {
+            driver.scene.sendPointerEvent(PointerEventType.Move, Offset(b.right - 12f - i * 12f, y))
+            driver.frames(2)
+        }
+        assertTrue(edits.none { "lcd2" in it.first.colors }, "the color was added mid-drag")
+        driver.scene.sendPointerEvent(PointerEventType.Release, Offset(b.right - 108f, y), button = PointerButton.Primary)
+        driver.frames(5)
+        assertNotNull(edits.lastOrNull()?.first?.colors?.get("lcd2"), "the color was not added when the drag ended")
     }
 
     @Test

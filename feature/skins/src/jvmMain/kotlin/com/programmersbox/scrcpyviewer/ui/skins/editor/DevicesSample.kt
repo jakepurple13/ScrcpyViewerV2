@@ -71,7 +71,7 @@ private val SampleDevices = listOf(
  */
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
-fun DevicesSample(modifier: Modifier = Modifier) {
+internal fun DevicesSample(modifier: Modifier = Modifier) {
     // Held here, not in Content, so the search text and the scroll survive the rail flipping between column and row.
     var query by remember { mutableStateOf("") }
     val scroll = rememberScrollState()

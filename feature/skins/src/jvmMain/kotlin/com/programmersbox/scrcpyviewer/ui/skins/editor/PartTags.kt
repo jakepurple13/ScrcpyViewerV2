@@ -16,10 +16,10 @@ import com.programmersbox.scrcpyviewer.skins.SkinSlot
 import com.programmersbox.scrcpyviewer.skins.SkinState
 
 /** One sample part in the preview: its [slot], the [state] it shows (null for its normal look) and where it is. */
-data class PartTag(val slot: SkinSlot, val state: SkinState?, val bounds: Rect)
+internal data class PartTag(val slot: SkinSlot, val state: SkinState?, val bounds: Rect)
 
 /** The parts the preview's sheet has drawn, in the preview's own coordinates. */
-class PartTags {
+internal class PartTags {
     private val entries = mutableStateListOf<Pair<Any, PartTag>>()
 
     /** The preview's own box; bounds are measured from it. Parents report their position before their children. */
@@ -53,13 +53,13 @@ class PartTags {
         all.filter { it.bounds.contains(point) }.minByOrNull { it.bounds.width * it.bounds.height }
 }
 
-val LocalPartTags = staticCompositionLocalOf<PartTags?> { null }
+internal val LocalPartTags = staticCompositionLocalOf<PartTags?> { null }
 
 /**
  * Reports this part's [slot] and [state] to the preview's [LocalPartTags], with bounds relative to the preview's root.
  * Without a registry it does nothing, so the sheet draws the same outside the editor.
  */
-fun Modifier.skinTag(slot: SkinSlot, state: SkinState? = null): Modifier = composed {
+internal fun Modifier.skinTag(slot: SkinSlot, state: SkinState? = null): Modifier = composed {
     val tags = LocalPartTags.current ?: return@composed Modifier
     val owner = remember { Any() }
     DisposableEffect(owner, tags) { onDispose { tags.remove(owner) } }

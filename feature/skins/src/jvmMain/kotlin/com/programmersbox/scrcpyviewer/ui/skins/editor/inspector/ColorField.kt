@@ -42,7 +42,7 @@ import kotlin.math.roundToInt
  * [color] at [percent] opacity: a token keeps its name and takes `alphaPercent`, a hex color takes the alpha byte.
  * At 100 the alpha is dropped (a token with no percent, a hex at `FF`). Transparent stays transparent.
  */
-fun colorWithOpacity(color: SkinColor, percent: Int): SkinColor {
+internal fun colorWithOpacity(color: SkinColor, percent: Int): SkinColor {
     val p = percent.coerceIn(0, 100)
     return when (color) {
         is SkinColor.Token -> color.copy(alphaPercent = if (p == 100) null else p)
@@ -94,7 +94,7 @@ private fun Swatch(argb: Long, modifier: Modifier = Modifier) {
  * send [onDone] right after their change.
  */
 @Composable
-fun ColorField(
+internal fun ColorField(
     value: SkinColor?,
     inherited: Long?,
     tokens: Map<String, Long>,

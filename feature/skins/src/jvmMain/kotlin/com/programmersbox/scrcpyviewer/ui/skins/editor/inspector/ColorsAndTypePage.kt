@@ -54,7 +54,7 @@ private fun SkinFile.colorsFor(dark: Boolean): Map<String, SkinColor>? = if (dar
  * Sliders send a `<field>` gesture and [onDone] when a drag ends; every other change is its own undo step.
  */
 @Composable
-fun ColorsAndTypePage(
+internal fun ColorsAndTypePage(
     state: SkinEditorState,
     fonts: Set<String>,
     onEdit: (SkinFile, Any?) -> Unit,
@@ -142,14 +142,21 @@ private fun AddColor(existing: Set<String>, enabled: Boolean, onAdd: (String, Sk
             }
         }
     }
+    // The color is held until the gesture ends: dragging Opacity must not add it on the first frame.
+    var pending by remember { mutableStateOf<SkinColor?>(null) }
     SubRow("Color") {
         ColorField(
-            value = null, inherited = 0xFF808080L, tokens = emptyMap(), enabled = enabled && valid,
-            onChange = { c ->
-                if (c != null && valid) {
-                    onAdd(name, c)
-                    name = ""
+            value = pending, inherited = 0xFF808080L, tokens = emptyMap(), enabled = enabled && valid,
+            onChange = { pending = it },
+            showReset = false,
+            onDone = {
+                pending?.let { c ->
+                    if (valid) {
+                        onAdd(name, c)
+                        name = ""
+                    }
                 }
+                pending = null
             },
         )
     }

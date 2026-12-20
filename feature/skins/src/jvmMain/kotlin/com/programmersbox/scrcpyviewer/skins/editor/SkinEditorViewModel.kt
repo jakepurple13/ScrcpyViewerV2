@@ -115,7 +115,7 @@ class SkinEditorViewModel(
     /**
      * Opens skin [id]. Called again with another id (Duplicate to edit moves a sample's window to its copy), it
      * starts over on that skin: text, history, notices and any pending re-parse are reset. The preview's mode and the
-     * code view stay. The same id again does nothing.
+     * code view (and the narrow Inspect / Code choice) stay. The same id again does nothing.
      */
     fun open(id: SkinId) {
         val before = _state.value
@@ -131,7 +131,7 @@ class SkinEditorViewModel(
         _state.value = SkinEditorState(
             id = id, name = displayName(entry, id), fileName = entry?.fileName, readOnly = id.isBuiltin,
             text = text, savedText = text, disk = if (entry == null) DiskNotice.Deleted else null,
-            previewDark = before.previewDark, showCode = before.showCode,
+            previewDark = before.previewDark, showCode = before.showCode, inspectOrCode = before.inspectOrCode,
             forcePreview = before.forcePreview, previewMode = before.previewMode,
         )
         reparse()
@@ -196,7 +196,10 @@ class SkinEditorViewModel(
 
     fun setPreviewMode(mode: PreviewMode) = _state.update { it.copy(previewMode = mode) }
 
-    fun setInspectOrCode(value: InspectOrCode) = _state.update { it.copy(inspectOrCode = value) }
+    fun setInspectOrCode(value: InspectOrCode) = _state.update {
+        // Choosing Code also shows the wide code view; choosing Inspect leaves it as it was (the two are separate states).
+        it.copy(inspectOrCode = value, showCode = it.showCode || value == InspectOrCode.Code)
+    }
 
     /** The skins the inspector reads inherited values from (`extends`). */
     fun lookup(): (String) -> SkinFile? = skins.lookup()

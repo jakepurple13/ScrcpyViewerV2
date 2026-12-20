@@ -35,11 +35,11 @@ import kotlin.math.roundToInt
 internal val ControlMax = 320.dp
 
 /**
- * Sizes a row's control to [ControlMax] (or [least], if larger) and reports that same width as its intrinsic width, so
+ * Sizes a row's control to [ControlMax] and reports that same width as its intrinsic width, so
  * [AdaptiveRow] goes inline only when the control, at the size it will really take, leaves the label its minimum.
  * Narrower rooms shrink it; a stacked row that asks for more (full width) gets it.
  */
-internal fun Modifier.inspectorControlWidth(least: Dp = ControlMax): Modifier = this then ControlWidthElement(maxOf(least, ControlMax))
+internal fun Modifier.inspectorControlWidth(): Modifier = this then ControlWidthElement(ControlMax)
 
 private data class ControlWidthElement(val wanted: Dp) : ModifierNodeElement<ControlWidthNode>() {
     override fun create() = ControlWidthNode(wanted)
@@ -65,15 +65,14 @@ private class ControlWidthNode(var wanted: Dp) : Modifier.Node(), LayoutModifier
 
 /**
  * A labeled inspector row: the label (with `inherited` under it while the value isn't set) beside [content], which
- * is followed by `Reset` once [set]. [controlMin] is the least width [content] asks for. Stacks the label above on narrow panes.
+ * is followed by `Reset` once [set]. Stacks the label above on narrow panes.
  */
 @Composable
-fun InspectorRow(
+internal fun InspectorRow(
     label: String,
     set: Boolean,
     onReset: () -> Unit,
     enabled: Boolean = true,
-    controlMin: Dp = 200.dp,
     content: @Composable () -> Unit,
 ) {
     AdaptiveRow(
@@ -92,7 +91,7 @@ fun InspectorRow(
         control = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 // A slider or color field reports a tiny intrinsic width: the control reports [ControlMax] so the row does not go inline too early.
-                Box(Modifier.weight(1f, fill = false).inspectorControlWidth(controlMin)) { content() }
+                Box(Modifier.weight(1f, fill = false).inspectorControlWidth()) { content() }
                 if (set) TextButton(onClick = onReset, enabled = enabled) { Text("Reset") }
             }
         },
@@ -106,7 +105,7 @@ fun InspectorRow(
  * editor records one undo step per gesture. [format] writes the number beside the slider.
  */
 @Composable
-fun DpSlider(
+internal fun DpSlider(
     value: Float?,
     inherited: Float,
     range: ClosedFloatingPointRange<Float>,

@@ -350,6 +350,11 @@ class EditorToolbarTest {
             click(assertNotNull(describedButton("More"), "no overflow button"))
             assertTrue(has("All parts"))
             assertTrue(has("Devices screen"))
+            // The current mode is a checked row, not a disabled one.
+            val current = assertNotNull(button("All parts"), "no All parts row")
+            assertTrue(enabled(current), "the current mode row is disabled")
+            val checks = nodes().count { n -> n.config.getOrNull(SemanticsProperties.Text)?.any { it.text == "✓" } == true }
+            assertEquals(2, checks, "a check on the current mode and one on Inspect/Code")
             click("Devices screen")
             assertEquals(PreviewMode.DevicesScreen, r.vm.state.value.previewMode)
         }
@@ -370,7 +375,7 @@ class EditorToolbarTest {
             assertEquals(InspectOrCode.Inspect, r.vm.state.value.inspectOrCode)
             click(code)
             assertEquals(InspectOrCode.Code, r.vm.state.value.inspectOrCode)
-            assertFalse(r.vm.state.value.showCode, "the switch is not the Code button")
+            assertTrue(r.vm.state.value.showCode, "Code under 840 is the same Code the wide view shows")
             click(assertNotNull(toolbarButton("Inspect")))
             assertEquals(InspectOrCode.Inspect, r.vm.state.value.inspectOrCode)
         }
