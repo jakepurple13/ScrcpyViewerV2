@@ -33,6 +33,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -87,14 +88,28 @@ internal fun dimmedContainer(look: PartLook): PartLook {
 }
 
 /**
+ * The slot and state the skin editor's preview forces on the parts it draws; null everywhere else, so nothing
+ * outside the preview changes.
+ */
+val LocalForcedSkinState = staticCompositionLocalOf<Pair<SkinSlot, SkinState>?> { null }
+
+/** [states] with the [forced] state joined when [forced] is for [slot]; Disabled replaces the set, as [skinStates] does. */
+internal fun forcedStates(slot: SkinSlot, states: Set<SkinState>, forced: Pair<SkinSlot, SkinState>?): Set<SkinState> = when {
+    forced == null || forced.first != slot -> states
+    forced.second == SkinState.Disabled -> setOf(SkinState.Disabled)
+    else -> states + forced.second
+}
+
+/**
  * [slot]'s look in [states]. A disabled part whose recipe has no `disabled` state is its normal look, dimmed:
  * [dimmed] says so, for the caller to apply Material's disabled alpha.
  */
 @Composable
 internal fun skinLook(slot: SkinSlot, states: Set<SkinState>): Pair<PartLook, Boolean> {
     val skin = LocalSkin.current!!
-    val dimmed = SkinState.Disabled in states && skin.spec.recipes[slot]?.states?.containsKey(SkinState.Disabled) != true
-    return skin.look(slot, states)!! to dimmed
+    val all = forcedStates(slot, states, LocalForcedSkinState.current)
+    val dimmed = SkinState.Disabled in all && skin.spec.recipes[slot]?.states?.containsKey(SkinState.Disabled) != true
+    return skin.look(slot, all)!! to dimmed
 }
 
 /** Whether the skin's [slot] recipe has its own [state]; when it doesn't, focus falls back to a primary ring. */
@@ -280,9 +295,13 @@ internal fun SkinnedSwitch(
     val focused by source.collectIsFocusedAsState()
     val states = skinStates(enabled, hovered, pressed = false, focused, checked = checked)
     val skin = LocalSkin.current!!
-    val track = animatedLook(skin.look(SkinSlot.SwitchTrack, states))
-    val thumb = animatedLook(skin.look(SkinSlot.SwitchThumb, states))
-    val dimmed = !enabled
+    val forced = LocalForcedSkinState.current
+    val trackStates = forcedStates(SkinSlot.SwitchTrack, states, forced)
+    val thumbStates = forcedStates(SkinSlot.SwitchThumb, states, forced)
+    val track = animatedLook(skin.look(SkinSlot.SwitchTrack, trackStates))
+    val thumb = animatedLook(skin.look(SkinSlot.SwitchThumb, thumbStates))
+    // A forced Disabled dims like a real disabled switch, whether or not the recipe has its own disabled look.
+    val dimmed = !enabled || SkinState.Disabled in trackStates
     val reduce = LocalReduceMotion.current
     val x by animateDpAsState(if (checked) 20.dp else 0.dp, if (reduce) snap() else spring())
     val toggle = if (onCheckedChange != null) {
@@ -646,8 +665,12 @@ internal fun PartFill?.firstColor(): Color? = when (this) {
  * the idle color at full alpha), its corner as the shape. Null when the skin has no `scrollbar` recipe. Thickness
  * and durations stay [base]'s.
  */
-internal fun skinScrollbarStyle(skin: ResolvedSkin, base: ScrollbarStyle): ScrollbarStyle? {
-    val normal = skin.look(SkinSlot.Scrollbar, emptySet()) ?: return null
+internal fun skinScrollbarStyle(
+    skin: ResolvedSkin,
+    base: ScrollbarStyle,
+    forced: Pair<SkinSlot, SkinState>? = null,
+): ScrollbarStyle? {
+    val normal = skin.look(SkinSlot.Scrollbar, forcedStates(SkinSlot.Scrollbar, emptySet(), forced)) ?: return null
     val unhover = normal.fill.firstColor() ?: base.unhoverColor
     val hasHover = skin.spec.recipes[SkinSlot.Scrollbar]?.states?.containsKey(SkinState.Hover) == true
     val hover = skin.look(SkinSlot.Scrollbar, setOf(SkinState.Hover))?.fill.firstColor()

@@ -52,7 +52,15 @@ import com.programmersbox.scrcpyviewer.Os
 import com.programmersbox.scrcpyviewer.skins.SkinEntry
 import com.programmersbox.scrcpyviewer.skins.SkinId
 import com.programmersbox.scrcpyviewer.skins.editor.DiskNotice
+import com.programmersbox.scrcpyviewer.skins.contrastWarnings
 import com.programmersbox.scrcpyviewer.skins.editor.DraftError
+import com.programmersbox.scrcpyviewer.skins.editor.InspectOrCode
+import com.programmersbox.scrcpyviewer.skins.editor.SkinPart
+import com.programmersbox.scrcpyviewer.skins.systemFontFamilies
+import com.programmersbox.scrcpyviewer.ui.skins.editor.inspector.ColorsAndTypePage
+import com.programmersbox.scrcpyviewer.ui.skins.editor.inspector.SlotInspector
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.programmersbox.scrcpyviewer.skins.editor.SkinEditorViewModel
 import com.programmersbox.scrcpyviewer.skins.skinSlug
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
@@ -179,6 +187,11 @@ private fun EditorBody(
     // The preview starts in the user's own mode; a toggle after that sticks.
     val userDark = user.mode.isDark()
     remember(vm) { vm.startPreviewIn(userDark) }
+    // Installed font families, read once off the main thread; the inspector's font pickers list them.
+    var fonts by remember { mutableStateOf<Set<String>>(emptySet()) }
+    LaunchedEffect(Unit) { fonts = withContext(Dispatchers.IO) { systemFontFamilies() } }
+    // Stable, so the slot inspector can key its inherited-value cache on it.
+    val lookup = remember(vm, skins) { vm.lookup() }
     var asking by remember { mutableStateOf(false) }
     var askError by remember { mutableStateOf<DraftError?>(null) }
     val snackbar = remember { SnackbarHostState() }
@@ -186,6 +199,7 @@ private fun EditorBody(
     // Tab skips the preview: on to the code field (or round to the start), Shift+Tab back to the part picker or list.
     val codeFocus = remember { FocusRequester() }
     val sideFocus = remember { FocusRequester() }
+    val inspectorFocus = remember { FocusRequester() }
     // Counts saves refused for a broken draft: each opens the code view and moves focus to it, so its error shows.
     var revealError by remember { mutableIntStateOf(0) }
     // Read inside the actions, which are remembered once.
@@ -199,11 +213,14 @@ private fun EditorBody(
             onUndo = vm::undo,
             onRedo = vm::redo,
             onToggleMode = vm::togglePreviewDark,
+            setPreviewMode = vm::setPreviewMode,
             onToggleCode = vm::toggleCode,
+            setInspectOrCode = vm::setInspectOrCode,
             onSave = {
                 scope.launch {
                     if (!vm.save() && vm.state.value.error != null) {
                         vm.showCode()
+                        vm.setInspectOrCode(InspectOrCode.Code)
                         revealError++
                     }
                 }
@@ -274,24 +291,49 @@ private fun EditorBody(
 
     Box(Modifier.fillMaxSize().then(shortcuts).focusRequester(focus).focusable()) {
         Column(Modifier.fillMaxSize()) {
-            EditorToolbar(state, skins, actions)
+            BoxWithConstraints(Modifier.fillMaxWidth()) { EditorToolbar(state, skins, actions, editorShape(maxWidth)) }
             DiskBanner(state.disk, state.fileName ?: state.id?.value.orEmpty(), vm::reloadFromDisk, vm::keepMine)
             BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
                 val swatches = remember(state.looks, state.previewDark) {
                     state.looks?.let { slotSwatches(if (state.previewDark) it.dark else it.light) }.orEmpty()
                 }
+                val warnings = remember(state.looks, state.previewDark) {
+                    state.looks?.let { contrastWarnings(if (state.previewDark) it.dark else it.light) }.orEmpty()
+                }
+                // Under 840 dp the Inspect / Code switch decides what shows under the preview; from there the Code button does.
+                val codeShown = if (editorShape(maxWidth) == EditorShape.Narrow) state.inspectOrCode == InspectOrCode.Code else state.showCode
+                // Tab goes on to the inspector when it has controls to land on (not with a code error, nor for a read-only sample).
+                val inspectorShown = (editorShape(maxWidth) != EditorShape.Narrow || state.inspectOrCode == InspectOrCode.Inspect) &&
+                    state.error == null && !state.readOnly
                 // The code view scrolls to the picked part when the pick changes, not as the text under it is edited.
                 val highlight = remember(state.text, state.picked) { partRange(state.text, state.picked) }
                 EditorLayout(
                     width = maxWidth,
                     showCode = state.showCode,
-                    partsList = { PartsList(state.picked, swatches, vm::pick, Modifier.fillMaxSize().focusRequester(sideFocus).focusGroup()) },
-                    partPicker = { PartDropdown(state.picked, swatches, vm::pick, Modifier.focusRequester(sideFocus).focusGroup()) },
+                    inspectOrCode = state.inspectOrCode,
+                    partsList = {
+                        PartsList(state.picked, swatches, vm::pick, Modifier.fillMaxSize().focusRequester(sideFocus).focusGroup(), warnings)
+                    },
+                    partPicker = { PartDropdown(state.picked, swatches, vm::pick, Modifier.focusRequester(sideFocus).focusGroup(), warnings) },
                     preview = {
                         SkinPreview(
                             state.looks, state.previewDark, user, Modifier.fillMaxSize(),
-                            next = if (state.showCode) codeFocus else focus, previous = sideFocus,
+                            next = if (inspectorShown) inspectorFocus else if (codeShown) codeFocus else focus, previous = sideFocus,
+                            picked = state.picked, force = state.forcePreview, onPick = vm::pick, mode = state.previewMode,
                         )
+                    },
+                    inspector = {
+                        val picked = state.picked
+                        if (picked is SkinPart.Slot) {
+                            SlotInspector(
+                                state, lookup, fonts, vm::editFile, vm::endGesture,
+                                onPickState = { vm.pick(SkinPart.Slot(picked.slot, it)) },
+                                onToggleForce = vm::toggleForcePreview,
+                                modifier = Modifier.fillMaxSize().focusRequester(inspectorFocus).focusGroup(),
+                            )
+                        } else {
+                            ColorsAndTypePage(state, fonts, vm::editFile, vm::endGesture, Modifier.fillMaxSize().focusRequester(inspectorFocus).focusGroup())
+                        }
                     },
                     code = {
                         SkinCodeView(

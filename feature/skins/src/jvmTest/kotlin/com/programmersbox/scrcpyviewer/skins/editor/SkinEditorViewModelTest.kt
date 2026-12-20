@@ -1,6 +1,8 @@
 package com.programmersbox.scrcpyviewer.skins.editor
 
+import com.programmersbox.scrcpyviewer.skins.SkinFile
 import com.programmersbox.scrcpyviewer.skins.SkinId
+import com.programmersbox.scrcpyviewer.skins.SkinJson
 import com.programmersbox.scrcpyviewer.skins.SkinRepository
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -292,6 +294,146 @@ class SkinEditorViewModelTest {
         val r = rig()
         assertFalse(r.state().showCode)
         r.vm.showCode()
+        assertTrue(r.state().showCode)
+    }
+
+    private fun f(name: String) = SkinFile(name = name)
+
+    @Test
+    fun dragIsOneUndoStep() = runTest {
+        val r = rig()
+        val before = r.state().text
+        r.vm.editFile(f("A"), "corner")
+        r.vm.editFile(f("B"), "corner")
+        r.vm.editFile(f("C"), "corner")
+        r.vm.endGesture()
+        r.vm.undo()
+        assertEquals(before, r.state().text)
+        assertFalse(r.state().canUndo)
+    }
+
+    @Test
+    fun nullGestureEachStep() = runTest {
+        val r = rig()
+        r.vm.editFile(f("A"))
+        r.vm.editFile(f("B"))
+        r.vm.undo()
+        assertEquals(SkinJson.encode(f("A")), r.state().text)
+        r.vm.undo()
+        assertEquals(original, r.state().text)
+    }
+
+    @Test
+    fun editFileRefusedWhileError() = runTest {
+        val r = rig()
+        r.vm.edit("{")
+        advanceTimeBy(301)
+        r.vm.editFile(f("A"))
+        assertEquals("{", r.state().text)
+    }
+
+    @Test
+    fun editFileRefusedReadOnly() = runTest {
+        val r = rig(id = "builtin:equalizer")
+        assertTrue(r.state().readOnly)
+        val before = r.state().text
+        r.vm.editFile(f("A"))
+        assertEquals(before, r.state().text)
+    }
+
+    @Test
+    fun saveWritesCanonicalWhenNoNotes() = runTest {
+        val r = rig()
+        r.vm.edit("""{"format":1,"name":"Mine"   }""")
+        assertTrue(r.vm.save())
+        assertEquals(SkinJson.encode(r.state().file!!), Files.readString(file))
+        assertEquals(r.state().text, Files.readString(file))
+        assertFalse(r.state().dirty)
+    }
+
+    @Test
+    fun saveKeepsTextWhenNotes() = runTest {
+        val r = rig()
+        val text = """{"format":1,"name":"Mine","zzz":1}"""
+        r.vm.edit(text)
+        assertTrue(r.vm.save())
+        assertTrue(r.state().notes.isNotEmpty())
+        assertEquals(text, Files.readString(file))
+    }
+
+    @Test
+    fun editFileUpdatesLooksImmediately() = runTest {
+        val r = rig()
+        r.vm.editFile(f("Renamed"))
+        assertEquals("Renamed", r.state().name)
+        assertEquals("Renamed", r.state().file?.name)
+        assertNotNull(r.state().looks)
+    }
+
+    @Test
+    fun editFileDuringTypingPauseKeepsTypedText() = runTest {
+        val r = rig()
+        val typed = """{"format":1,"name":"Typed"}"""
+        r.vm.edit(typed)
+        r.vm.editFile(f("Stale"))
+        assertEquals(typed, r.state().text)
+        assertEquals("Typed", r.state().file?.name)
+        assertNull(r.state().error)
+        val broken = "{"
+        r.vm.edit(broken)
+        r.vm.editFile(f("Stale"))
+        assertEquals(broken, r.state().text)
+        assertNotNull(r.state().error)
+    }
+
+    @Test
+    fun failedSaveKeepsDraftDirtyAndConsistent() = runTest {
+        val r = rig()
+        r.vm.edit("""{"format":1,   "name":"Mine"}""")
+        Files.delete(file)
+        Files.createDirectory(file)
+        Files.writeString(file.resolve("x"), "x")
+        assertFalse(r.vm.save())
+        assertNotNull(r.state().failure)
+        assertTrue(r.state().dirty)
+        assertEquals(original, r.state().savedText)
+        assertEquals(SkinJson.encode(r.state().file!!), r.state().text)
+        assertFalse(r.state().saving)
+    }
+
+    @Test
+    fun canonicalEqualSaveAddsNoUndoStep() = runTest {
+        val canonical = SkinJson.encode(f("Mine"))
+        val r = rig(text = canonical)
+        assertTrue(r.vm.save())
+        assertEquals(canonical, r.state().text)
+        assertFalse(r.state().canUndo)
+    }
+
+    @Test
+    fun narrowCodeAndWideCodeAreSeparateStates() = runTest {
+        val r = rig()
+        assertEquals(InspectOrCode.Inspect, r.state().inspectOrCode)
+        assertFalse(r.state().showCode)
+        // Choosing Code also shows the code view; choosing Inspect leaves it shown.
+        r.vm.setInspectOrCode(InspectOrCode.Code)
+        assertTrue(r.state().showCode)
+        r.vm.setInspectOrCode(InspectOrCode.Inspect)
+        assertTrue(r.state().showCode)
+        assertEquals(InspectOrCode.Inspect, r.state().inspectOrCode)
+        // Hiding the wide code view leaves the narrow choice alone.
+        r.vm.toggleCode()
+        assertFalse(r.state().showCode)
+        r.vm.setInspectOrCode(InspectOrCode.Code)
+        r.vm.toggleCode()
+        assertEquals(InspectOrCode.Code, r.state().inspectOrCode)
+        // Opening another skin keeps both.
+        r.vm.toggleCode()
+        Files.writeString(dir.resolve("other.json"), """{"format":1,"name":"Other"}""")
+        r.skins.rescan()
+        r.vm.open(SkinId("other.json"))
+        advanceTimeBy(400)
+        assertEquals(InspectOrCode.Code, r.state().inspectOrCode)
         assertTrue(r.state().showCode)
     }
 }

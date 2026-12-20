@@ -269,12 +269,19 @@ class StylesScreenshotTest {
 
     /** The skin editor on the Equalizer sample, its own chrome in Material while the user style is Material. */
     @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
-    private fun editor(mode: ThemeMode, width: Int, height: Int) {
-        val name = "skin-editor-equalizer${if (width < 1280) "-$width" else ""}-${mode.name.lowercase()}.png".replace("-520-dark", "-dark-520")
+    private fun editor(
+        mode: ThemeMode,
+        width: Int,
+        height: Int,
+        name: String = "skin-editor-equalizer${if (width < 1280) "-$width" else ""}-${mode.name.lowercase()}.png".replace("-520-dark", "-dark-520"),
+        setup: (com.programmersbox.scrcpyviewer.skins.editor.SkinEditorViewModel) -> Unit = {
+            it.pick(com.programmersbox.scrcpyviewer.skins.editor.SkinPart.Slot(com.programmersbox.scrcpyviewer.skins.SkinSlot.Button))
+        },
+    ) {
         val out = outDir.resolve(name)
         val scope = CoroutineScope(Dispatchers.Unconfined)
         val vm = com.programmersbox.scrcpyviewer.skins.editor.SkinEditorViewModel(skins, scope)
-            .also { it.open(com.programmersbox.scrcpyviewer.skins.SkinId("builtin:equalizer")) }
+            .also { it.open(com.programmersbox.scrcpyviewer.skins.SkinId("builtin:equalizer")); setup(it) }
         val info = object : androidx.compose.ui.platform.WindowInfo {
             override val isWindowFocused = true
             override val containerSize get() = androidx.compose.ui.unit.IntSize(width, height)
@@ -296,4 +303,15 @@ class StylesScreenshotTest {
     @Test fun `skin editor equalizer light`() = editor(ThemeMode.Light, 1280, 800)
     @Test fun `skin editor equalizer dark`() = editor(ThemeMode.Dark, 1280, 800)
     @Test fun `skin editor equalizer dark 520`() = editor(ThemeMode.Dark, 520, 760)
+
+    @Test fun `skin editor equalizer devices dark`() = editor(
+        ThemeMode.Dark, 1280, 800, name = "skin-editor-equalizer-devices-dark.png",
+    ) {
+        it.pick(com.programmersbox.scrcpyviewer.skins.editor.SkinPart.Slot(com.programmersbox.scrcpyviewer.skins.SkinSlot.Button))
+        it.setPreviewMode(com.programmersbox.scrcpyviewer.skins.editor.PreviewMode.DevicesScreen)
+    }
+
+    @Test fun `skin editor colors light`() = editor(
+        ThemeMode.Light, 1280, 800, name = "skin-editor-colors-light.png",
+    ) { it.pick(com.programmersbox.scrcpyviewer.skins.editor.SkinPart.ColorsAndType) }
 }

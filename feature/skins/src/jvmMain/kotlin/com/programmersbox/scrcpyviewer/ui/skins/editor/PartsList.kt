@@ -1,5 +1,7 @@
 package com.programmersbox.scrcpyviewer.ui.skins.editor
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.TooltipArea
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -12,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -23,15 +26,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.programmersbox.scrcpyviewer.skins.ContrastWarning
 import com.programmersbox.scrcpyviewer.skins.ResolvedSkinSpec
 import com.programmersbox.scrcpyviewer.skins.SkinColor
 import com.programmersbox.scrcpyviewer.skins.SkinFill
 import com.programmersbox.scrcpyviewer.skins.SkinSlot
 import com.programmersbox.scrcpyviewer.skins.argb
 import com.programmersbox.scrcpyviewer.skins.editor.SkinPart
+import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
 import com.programmersbox.scrcpyviewer.ui.common.RowOrigin
 import com.programmersbox.scrcpyviewer.ui.common.highlightContainer
 import com.programmersbox.scrcpyviewer.ui.common.highlightPart
@@ -41,6 +48,7 @@ import com.programmersbox.scrcpyviewer.ui.common.selectionHighlightTarget
 import com.programmersbox.scrcpyviewer.ui.theme.listRow
 import com.programmersbox.scrcpyviewer.ui.theme.materialRows
 import com.programmersbox.scrcpyviewer.ui.theme.styledCorner
+import kotlin.math.floor
 
 /** The parts list's groups, each with its slots in display order. */
 internal val PartGroups: List<Pair<String, List<SkinSlot>>> = listOf(
@@ -63,7 +71,7 @@ internal const val ColorsAndTypeLabel = "Colors & type"
  * One swatch color per slot of [spec]: a solid fill's color, a gradient's first color or a pattern's `color`. A slot
  * with no fill, or whose color doesn't resolve, gets none.
  */
-fun slotSwatches(spec: ResolvedSkinSpec): Map<SkinSlot, Color> = buildMap {
+internal fun slotSwatches(spec: ResolvedSkinSpec): Map<SkinSlot, Color> = buildMap {
     for ((slot, recipe) in spec.recipes) {
         val color: SkinColor = when (val fill = recipe.fill) {
             is SkinFill.Solid -> fill.color
@@ -75,13 +83,25 @@ fun slotSwatches(spec: ResolvedSkinSpec): Map<SkinSlot, Color> = buildMap {
     }
 }
 
-/** Colors & type, then every slot by group, each with its JSON name and a swatch. [picked] is highlighted. */
+/** `<check label>: <ratio>:1, needs <needed>:1`, the ratio cut (not rounded) to one decimal so a failing check never reads as passing. */
+internal fun contrastTooltip(warning: ContrastWarning): String {
+    val needed = warning.check.needed
+    val shown = if (needed == floor(needed)) needed.toInt().toString() else needed.toString()
+    return "${warning.check.label}: ${floor(warning.ratio * 10) / 10}:1, needs $shown:1"
+}
+
+/**
+ * Colors & type, then every slot by group, each with its JSON name and a swatch. [picked] is highlighted. A slot a
+ * failing contrast check names gets an `error`-colored dot, and so does Colors & type when any check fails; the dot's
+ * tooltip says which check and by how much.
+ */
 @Composable
-fun PartsList(
+internal fun PartsList(
     picked: SkinPart,
     swatches: Map<SkinSlot, Color>,
     onPick: (SkinPart) -> Unit,
     modifier: Modifier = Modifier,
+    warnings: List<ContrastWarning> = emptyList(),
 ) {
     val highlight = rememberRowHighlight()
     val material = materialRows
@@ -90,7 +110,7 @@ fun PartsList(
             .then(if (material) Modifier.highlightContainer(highlight) else Modifier),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        PartRow(ColorsAndTypeLabel, null, picked == SkinPart.ColorsAndType, material, highlight) { onPick(SkinPart.ColorsAndType) }
+        PartRow(ColorsAndTypeLabel, null, warnings, picked == SkinPart.ColorsAndType, material, highlight) { onPick(SkinPart.ColorsAndType) }
         for ((group, slots) in PartGroups) {
             Text(
                 group,
@@ -99,7 +119,7 @@ fun PartsList(
                 fontWeight = FontWeight.SemiBold,
             )
             for (slot in slots) {
-                PartRow(slot.json, swatches[slot], picked == SkinPart.Slot(slot), material, highlight) { onPick(SkinPart.Slot(slot)) }
+                PartRow(slot.json, swatches[slot], warnings.filter { it.check.slot == slot }, (picked as? SkinPart.Slot)?.slot == slot, material, highlight) { onPick(SkinPart.Slot(slot)) }
             }
         }
     }
@@ -109,6 +129,7 @@ fun PartsList(
 private fun PartRow(
     label: String,
     swatch: Color?,
+    warnings: List<ContrastWarning>,
     selected: Boolean,
     material: Boolean,
     highlight: com.programmersbox.scrcpyviewer.ui.common.RowHighlight,
@@ -130,11 +151,25 @@ private fun PartRow(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(label, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+        if (warnings.isNotEmpty()) ContrastDot(warnings)
         if (swatch != null) {
             Box(
                 Modifier.size(18.dp).clip(RoundedCornerShape(4.dp)).background(swatch)
                     .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(4.dp)),
             )
         }
+    }
+}
+
+/** The small error-colored dot on a row; hovering it lists each failing check. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun ContrastDot(warnings: List<ContrastWarning>, modifier: Modifier = Modifier) {
+    val text = warnings.joinToString("\n") { contrastTooltip(it) }
+    TooltipArea(tooltip = { LabelTooltip(text) }) {
+        Box(
+            modifier.size(8.dp).clip(CircleShape).background(MaterialTheme.colorScheme.error)
+                .semantics { contentDescription = text },
+        )
     }
 }

@@ -23,6 +23,8 @@ import com.programmersbox.scrcpyviewer.skins.SkinParser
 import com.programmersbox.scrcpyviewer.skins.SkinRepository
 import com.programmersbox.scrcpyviewer.skins.SkinResolve
 import com.programmersbox.scrcpyviewer.skins.SkinResolver
+import com.programmersbox.scrcpyviewer.skins.editor.InspectOrCode
+import com.programmersbox.scrcpyviewer.skins.editor.PreviewMode
 import com.programmersbox.scrcpyviewer.skins.editor.SkinEditorViewModel
 import com.programmersbox.scrcpyviewer.ui.SceneDriver
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
@@ -307,7 +309,8 @@ class EditorToolbarTest {
             key(Key.Z, shift = true)
             assertEquals(edited, r.vm.state.value.text)
             key(Key.S)
-            waitFor("save") { !r.vm.state.value.dirty }
+            // Save marks the draft saved before it writes, so wait for the write itself to finish.
+            waitFor("save") { r.vm.state.value.let { !it.dirty && !it.saving } }
             assertEquals(edited, Files.readString(dir.resolve("mine.json")))
         }
     }
@@ -324,6 +327,75 @@ class EditorToolbarTest {
             assertTrue(r.vm.state.value.previewDark)
             click("Code")
             assertTrue(r.vm.state.value.showCode)
+        }
+    }
+
+    @Test
+    fun modeSwitchShowsDevices() {
+        val r = rig()
+        scene(r, 1000) {
+            assertEquals(PreviewMode.AllParts, r.vm.state.value.previewMode)
+            click(assertNotNull(toolbarButton("Devices screen")))
+            assertEquals(PreviewMode.DevicesScreen, r.vm.state.value.previewMode)
+            assertTrue(has("Pixel 8 · USB"), "the Devices sample is shown")
+            click(assertNotNull(toolbarButton("All parts")))
+            assertEquals(PreviewMode.AllParts, r.vm.state.value.previewMode)
+        }
+    }
+
+    @Test
+    fun modeFoldsUnder700() {
+        val r = rig()
+        scene(r, 520) {
+            assertEquals(null, button("Devices screen"), "the switch stays out of the bar")
+            click(assertNotNull(describedButton("More"), "no overflow button"))
+            assertTrue(has("All parts"))
+            assertTrue(has("Devices screen"))
+            // The current mode is a checked row, not a disabled one.
+            val current = assertNotNull(button("All parts"), "no All parts row")
+            assertTrue(enabled(current), "the current mode row is disabled")
+            val checks = nodes().count { n -> n.config.getOrNull(SemanticsProperties.Text)?.any { it.text == "✓" } == true }
+            assertEquals(2, checks, "a check on the current mode and one on Inspect/Code")
+            click("Devices screen")
+            assertEquals(PreviewMode.DevicesScreen, r.vm.state.value.previewMode)
+        }
+        scene(r, 1000) {
+            assertNotNull(button("Devices screen"))
+            assertNotNull(button("All parts"))
+        }
+    }
+
+    @Test
+    fun inspectCodeSwitchReplacesCodeUnder840() {
+        val r = rig()
+        scene(r, 760) {
+            val inspect = assertNotNull(toolbarButton("Inspect"), "no Inspect segment at 760")
+            val code = assertNotNull(toolbarButton("Code"), "no Code segment at 760")
+            assertUnclipped(inspect, "Inspect")
+            assertUnclipped(code, "Code")
+            assertEquals(InspectOrCode.Inspect, r.vm.state.value.inspectOrCode)
+            click(code)
+            assertEquals(InspectOrCode.Code, r.vm.state.value.inspectOrCode)
+            assertTrue(r.vm.state.value.showCode, "Code under 840 is the same Code the wide view shows")
+            click(assertNotNull(toolbarButton("Inspect")))
+            assertEquals(InspectOrCode.Inspect, r.vm.state.value.inspectOrCode)
+        }
+        scene(r, 1000) {
+            assertNotNull(button("Code"))
+            assertEquals(null, button("Inspect"), "no Inspect switch at 1000")
+        }
+    }
+
+    @Test
+    fun switchFoldsUnder700() {
+        val r = rig()
+        scene(r, 520) {
+            assertEquals(null, button("Inspect"), "the switch stays out of the bar")
+            click(assertNotNull(describedButton("More"), "no overflow button"))
+            assertTrue(has("Inspect") && has("Code"))
+            assertTrue(has("✓"), "the current one is checked")
+            click("Code")
+            assertEquals(InspectOrCode.Code, r.vm.state.value.inspectOrCode)
         }
     }
 }
