@@ -59,6 +59,7 @@ import com.programmersbox.scrcpyviewer.skins.editor.SkinPart
 import com.programmersbox.scrcpyviewer.skins.systemFontFamilies
 import com.programmersbox.scrcpyviewer.ui.skins.editor.inspector.ColorsAndTypePage
 import com.programmersbox.scrcpyviewer.ui.skins.editor.inspector.SlotInspector
+import com.programmersbox.scrcpyviewer.ui.skins.editor.inspector.imageActions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.programmersbox.scrcpyviewer.skins.editor.SkinEditorViewModel
@@ -167,6 +168,10 @@ fun SkinEditorContent(
     }
 }
 
+/** Asks for one PNG or JPEG on the picker thread; null when cancelled. */
+internal suspend fun pickImageFile(dialogs: NativeFileDialogs): Path? =
+    onPickerThread { dialogs.open("Choose an image", listOf("png", "jpg", "jpeg"), multiple = false) }.firstOrNull()
+
 @Composable
 private fun EditorBody(
     vm: SkinEditorViewModel,
@@ -207,6 +212,15 @@ private fun EditorBody(
     val duplicated by rememberUpdatedState(onDuplicated)
     val dialogsOf by rememberUpdatedState(dialogs)
     val dir by rememberUpdatedState(skinsDir)
+    // A save that made the skin a folder skin changed its id: the window follows it (history stays).
+    val saveFollowing: suspend () -> Boolean = {
+        val old = vm.state.value.id
+        val saved = vm.save()
+        val new = vm.state.value.id
+        if (saved && old != null && new != null && old != new) duplicated(old, new)
+        saved
+    }
+    val saveFollowingNow by rememberUpdatedState(saveFollowing)
     val actions = remember(vm, scope) {
         EditorActions(
             onPickSkin = { openSkin(it.id) },
@@ -218,7 +232,7 @@ private fun EditorBody(
             setInspectOrCode = vm::setInspectOrCode,
             onSave = {
                 scope.launch {
-                    if (!vm.save() && vm.state.value.error != null) {
+                    if (!saveFollowingNow() && vm.state.value.error != null) {
                         vm.showCode()
                         vm.setInspectOrCode(InspectOrCode.Code)
                         revealError++
@@ -298,6 +312,9 @@ private fun EditorBody(
                 val swatches = remember(state.looks, state.previewDark) {
                     state.looks?.let { slotSwatches(if (state.previewDark) it.dark else it.light) }.orEmpty()
                 }
+                val images = remember(state.looks, state.previewDark) {
+                    state.looks?.let { slotImages(if (state.previewDark) it.dark else it.light) }.orEmpty()
+                }
                 val warnings = remember(state.looks, state.previewDark) {
                     state.looks?.let { contrastWarnings(if (state.previewDark) it.dark else it.light) }.orEmpty()
                 }
@@ -313,9 +330,9 @@ private fun EditorBody(
                     showCode = state.showCode,
                     inspectOrCode = state.inspectOrCode,
                     partsList = {
-                        PartsList(state.picked, swatches, vm::pick, Modifier.fillMaxSize().focusRequester(sideFocus).focusGroup(), warnings)
+                        PartsList(state.picked, swatches, vm::pick, Modifier.fillMaxSize().focusRequester(sideFocus).focusGroup(), warnings, images)
                     },
-                    partPicker = { PartDropdown(state.picked, swatches, vm::pick, Modifier.focusRequester(sideFocus).focusGroup(), warnings) },
+                    partPicker = { PartDropdown(state.picked, swatches, vm::pick, Modifier.focusRequester(sideFocus).focusGroup(), warnings, images) },
                     preview = {
                         SkinPreview(
                             state.looks, state.previewDark, user, Modifier.fillMaxSize(),
@@ -331,6 +348,8 @@ private fun EditorBody(
                                 onPickState = { vm.pick(SkinPart.Slot(picked.slot, it)) },
                                 onToggleForce = vm::toggleForcePreview,
                                 modifier = Modifier.fillMaxSize().focusRequester(inspectorFocus).focusGroup(),
+                                images = imageActions(vm, picked.slot, picked.state, scope) { pickImageFile(dialogsOf()) },
+                                imageFile = vm::imageFile,
                             )
                         } else {
                             ColorsAndTypePage(state, fonts, vm::editFile, vm::endGesture, Modifier.fillMaxSize().focusRequester(inspectorFocus).focusGroup())
@@ -380,7 +399,7 @@ private fun EditorBody(
                         // A second click while the first save runs does nothing.
                         if (vm.state.value.saving) return@Button
                         scope.launch {
-                            if (vm.save()) {
+                            if (saveFollowingNow()) {
                                 asking = false
                                 confirmed()
                             } else {

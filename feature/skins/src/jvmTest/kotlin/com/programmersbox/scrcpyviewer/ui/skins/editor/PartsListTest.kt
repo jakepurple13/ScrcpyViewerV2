@@ -94,6 +94,39 @@ class PartsListTest {
         assertNull(swatches[SkinSlot.Card])
     }
 
+    @Test
+    fun imagePartsSayImage() {
+        val s = spec(
+            """{"format":2,"name":"S","components":{
+              "button":{"fill":{"image":"images/wood.png"}},
+              "switchTrack":{"fill":"#336699"}
+            }}""",
+        )
+        val images = slotImages(s)
+        assertEquals(setOf(SkinSlot.Button), images)
+        var texts = emptyList<String>()
+        onEdt {
+            val scene = ImageComposeScene(360, 1600, Density(1f)) {
+                CompositionLocalProvider(LocalReduceMotion provides true) {
+                    ScrcpyViewerTheme(AppTheme(mode = ThemeMode.Light)) {
+                        PartsList(SkinPart.ColorsAndType, emptyMap(), {}, images = images)
+                    }
+                }
+            }
+            try {
+                SceneDriver(scene).frames(10)
+                val all = mutableListOf<SemanticsNode>()
+                fun walk(n: SemanticsNode) { all += n; n.children.forEach(::walk) }
+                scene.semanticsOwners.forEach { walk(it.unmergedRootSemanticsNode) }
+                texts = all.filter { it.layoutInfo.isPlaced }.flatMap { n -> n.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } }
+            } finally {
+                scene.close()
+            }
+        }
+        assertEquals(1, texts.count { it == "image" }, "one image label: $texts")
+        assertEquals(1, texts.count { it == "button" })
+    }
+
     private val failing = """{"format":1,"name":"S","components":{"button":{"fill":"#336699","text":"#336699"}}}"""
 
     private fun nodesOf(scene: ImageComposeScene): List<SemanticsNode> {
@@ -172,13 +205,13 @@ class PartsListTest {
         assertEquals(listOf("button"), selected)
     }
 
-    private fun dropdown(picked: SkinPart, json: String, width: Int = 900, block: (ImageComposeScene, SceneDriver) -> Unit) {
+    private fun dropdown(picked: SkinPart, json: String, width: Int = 900, images: Set<SkinSlot> = emptySet(), block: (ImageComposeScene, SceneDriver) -> Unit) {
         val warnings = contrastWarnings(spec(json))
         onEdt {
             val scene = ImageComposeScene(width, 1600, Density(1f)) {
                 CompositionLocalProvider(LocalReduceMotion provides true) {
                     ScrcpyViewerTheme(AppTheme(mode = ThemeMode.Light)) {
-                        PartDropdown(picked, emptyMap(), {}, warnings = warnings)
+                        PartDropdown(picked, emptyMap(), {}, warnings = warnings, images = images)
                     }
                 }
             }
@@ -194,6 +227,23 @@ class PartsListTest {
 
     private fun descriptions(scene: ImageComposeScene) =
         nodesOf(scene).mapNotNull { it.config.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull() }
+
+    @Test
+    fun dropdownMarksImageParts() {
+        val json = """{"format":2,"name":"S","components":{"button":{"fill":{"image":"images/wood.png"}}}}"""
+        val images = slotImages(spec(json))
+        fun texts(scene: ImageComposeScene) = nodesOf(scene).flatMap { n -> n.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } }
+        // The picked part uses an image: the closed button says so; the menu adds one label for the button part only.
+        dropdown(SkinPart.Slot(SkinSlot.Button), json, width = 520, images = images) { scene, d ->
+            assertEquals(1, texts(scene).count { it == "image" }, "closed button: ${texts(scene)}")
+            nodesOf(scene).first { SemanticsActions.OnClick in it.config && it.firstText() == "button" }.config[SemanticsActions.OnClick].action?.invoke()
+            d.frames(10)
+            assertEquals(2, texts(scene).count { it == "image" }, "button + menu item: ${texts(scene)}")
+        }
+        dropdown(SkinPart.Slot(SkinSlot.Panel), json, width = 520, images = images) { scene, _ ->
+            assertEquals(0, texts(scene).count { it == "image" }, "picked part has none")
+        }
+    }
 
     @Test
     fun dropdownMenuHasContrastDots() {

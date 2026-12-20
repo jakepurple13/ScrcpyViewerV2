@@ -213,19 +213,23 @@ internal fun PartDropdown(
     onPick: (SkinPart) -> Unit,
     modifier: Modifier = Modifier,
     warnings: List<ContrastWarning> = emptyList(),
+    images: Set<SkinSlot> = emptySet(),
 ) {
     var open by remember { mutableStateOf(false) }
     Row(modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Part", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
         Box {
             OutlinedButton(onClick = { open = true }) {
-                Text(
-                    when (picked) {
-                        SkinPart.ColorsAndType -> ColorsAndTypeLabel
-                        is SkinPart.Slot -> picked.slot.json
-                    },
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(end = 4.dp),
-                )
+                Column(Modifier.padding(end = 4.dp)) {
+                    Text(
+                        when (picked) {
+                            SkinPart.ColorsAndType -> ColorsAndTypeLabel
+                            is SkinPart.Slot -> picked.slot.json
+                        },
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    if ((picked as? SkinPart.Slot)?.slot in images) ImageTag()
+                }
                 val pickedWarnings = when (picked) {
                     SkinPart.ColorsAndType -> warnings
                     is SkinPart.Slot -> warnings.filter { it.check.slot == picked.slot }
@@ -258,7 +262,10 @@ internal fun PartDropdown(
                         DropdownMenuItem(
                             text = {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Text(slot.json, fontWeight = if ((picked as? SkinPart.Slot)?.slot == slot) FontWeight.Bold else null)
+                                    Column {
+                                        Text(slot.json, fontWeight = if ((picked as? SkinPart.Slot)?.slot == slot) FontWeight.Bold else null)
+                                        if (slot in images) ImageTag()
+                                    }
                                     val slotWarnings = warnings.filter { it.check.slot == slot }
                                     if (slotWarnings.isNotEmpty()) ContrastDot(slotWarnings)
                                     swatches[slot]?.let {
@@ -280,3 +287,7 @@ internal fun PartDropdown(
         }
     }
 }
+
+/** The small "image" label under a part that is drawn with a picture. */
+@Composable
+private fun ImageTag() = Text("image", maxLines = 1, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

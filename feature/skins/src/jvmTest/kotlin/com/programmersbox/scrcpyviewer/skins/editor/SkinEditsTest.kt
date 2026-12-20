@@ -125,4 +125,24 @@ class SkinEditsTest {
         }
         assertEquals(SkinColor.Hex(MaterialBase.light.getValue("bevelHi")), paletteFromHue(200f, false)["bevelHi"])
     }
+
+    @Test
+    fun withImageOnAStateWritesTheStateFill() {
+        val image = SkinFill.Image("images/a.png")
+        val f = SkinFile(name = "C", components = mapOf(SkinSlot.Button to Recipe(corner = 4f)))
+            .withImage(SkinSlot.Button, SkinState.Hover, image)
+        assertEquals(image, f.imageAt(SkinSlot.Button, SkinState.Hover))
+        assertNull(f.imageAt(SkinSlot.Button, null))
+        assertEquals(4f, f.recipeAt(SkinSlot.Button, null).corner)
+    }
+
+    @Test
+    fun withImageNullRemovesOnlyTheFill() {
+        val f = SkinFile(
+            name = "C",
+            components = mapOf(SkinSlot.Button to Recipe(fill = SkinFill.Image("images/a.png"), corner = 4f)),
+        ).withImage(SkinSlot.Button, null, null)
+        assertNull(f.recipeAt(SkinSlot.Button, null).fill)
+        assertEquals(4f, f.recipeAt(SkinSlot.Button, null).corner)
+    }
 }

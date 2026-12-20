@@ -84,6 +84,10 @@ internal fun slotSwatches(spec: ResolvedSkinSpec): Map<SkinSlot, Color> = buildM
     }
 }
 
+/** The slots whose fill, own or inherited (the spec is resolved), is an image. */
+internal fun slotImages(spec: ResolvedSkinSpec): Set<SkinSlot> =
+    spec.recipes.filterValues { it.fill is SkinFill.Image }.keys
+
 /** `<check label>: <ratio>:1, needs <needed>:1`, the ratio cut (not rounded) to one decimal so a failing check never reads as passing. */
 internal fun contrastTooltip(warning: ContrastWarning): String {
     val needed = warning.check.needed
@@ -103,6 +107,7 @@ internal fun PartsList(
     onPick: (SkinPart) -> Unit,
     modifier: Modifier = Modifier,
     warnings: List<ContrastWarning> = emptyList(),
+    images: Set<SkinSlot> = emptySet(),
 ) {
     val highlight = rememberRowHighlight()
     val material = materialRows
@@ -111,7 +116,7 @@ internal fun PartsList(
             .then(if (material) Modifier.highlightContainer(highlight) else Modifier),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        PartRow(ColorsAndTypeLabel, null, warnings, picked == SkinPart.ColorsAndType, material, highlight) { onPick(SkinPart.ColorsAndType) }
+        PartRow(ColorsAndTypeLabel, null, false, warnings, picked == SkinPart.ColorsAndType, material, highlight) { onPick(SkinPart.ColorsAndType) }
         for ((group, slots) in PartGroups) {
             Text(
                 group,
@@ -120,7 +125,7 @@ internal fun PartsList(
                 fontWeight = FontWeight.SemiBold,
             )
             for (slot in slots) {
-                PartRow(slot.json, swatches[slot], warnings.filter { it.check.slot == slot }, (picked as? SkinPart.Slot)?.slot == slot, material, highlight) { onPick(SkinPart.Slot(slot)) }
+                PartRow(slot.json, swatches[slot], slot in images, warnings.filter { it.check.slot == slot }, (picked as? SkinPart.Slot)?.slot == slot, material, highlight) { onPick(SkinPart.Slot(slot)) }
             }
         }
     }
@@ -130,6 +135,7 @@ internal fun PartsList(
 private fun PartRow(
     label: String,
     swatch: Color?,
+    image: Boolean,
     warnings: List<ContrastWarning>,
     selected: Boolean,
     material: Boolean,
@@ -151,7 +157,15 @@ private fun PartRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(label, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+        Column(Modifier.weight(1f)) {
+            Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+            if (image) {
+                Text(
+                    "image", maxLines = 1, style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
         if (warnings.isNotEmpty()) ContrastDot(warnings)
         if (swatch != null) {
             Box(
