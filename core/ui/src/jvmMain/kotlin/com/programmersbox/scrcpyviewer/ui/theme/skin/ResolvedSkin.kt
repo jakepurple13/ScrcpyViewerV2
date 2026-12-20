@@ -19,9 +19,12 @@ import com.programmersbox.scrcpyviewer.skins.SkinColor
 import com.programmersbox.scrcpyviewer.skins.SkinFill
 import com.programmersbox.scrcpyviewer.skins.SkinSlot
 import com.programmersbox.scrcpyviewer.skins.SkinState
+import com.programmersbox.scrcpyviewer.skins.SliceRepeat
 import com.programmersbox.scrcpyviewer.skins.argb
 import com.programmersbox.scrcpyviewer.skins.forStates
 import com.programmersbox.scrcpyviewer.ui.theme.fontAvailable
+import java.nio.file.InvalidPathException
+import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 
 /** The skin the nearest Custom [com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme] draws; null otherwise. */
@@ -39,6 +42,15 @@ sealed interface PartFill {
     data class Solid(val color: Color) : PartFill
     data class Gradient(val colors: List<Color>, val angle: Float) : PartFill
     data class Pattern(val kind: PatternKind, val color: Color, val on: Color?, val size: Dp) : PartFill
+
+    /** An image file drawn as a 9-slice; [stamp] is the file's version for the cache. */
+    data class Image(
+        val file: Path,
+        val stamp: Long,
+        val slice: List<Int>,
+        val repeat: SliceRepeat,
+        val pixelated: Boolean,
+    ) : PartFill
 }
 
 @Immutable
@@ -82,13 +94,21 @@ class ResolvedSkin(val spec: ResolvedSkinSpec, private val hasFont: (String) -> 
         return looks.getOrPut(slot to active) { build(recipe.forStates(active)) } as PartLook
     }
 
+    /** The image to draw: the dark one in a dark skin when set. No `base` folder, no image. */
+    private fun imageFill(f: SkinFill.Image): PartFill.Image? {
+        val base = f.base ?: return null
+        val path = if (spec.dark) f.dark ?: f.path else f.path
+        val file = try { Path.of(base).resolve(path) } catch (e: InvalidPathException) { return null }
+        return PartFill.Image(file, f.stamp, f.slice, f.repeat, f.pixelated)
+    }
+
     private fun build(r: com.programmersbox.scrcpyviewer.skins.Recipe) = PartLook(
         fill = when (val f = r.fill) {
             null -> null
             is SkinFill.Solid -> color(f.color)?.let { PartFill.Solid(it) }
             is SkinFill.Gradient -> PartFill.Gradient(f.colors.map { color(it) ?: Color.Transparent }, f.angle)
             is SkinFill.Pattern -> color(f.color)?.let { PartFill.Pattern(f.kind, it, f.on?.let(::color), f.sizeDp.dp) }
-            is SkinFill.Image -> null
+            is SkinFill.Image -> imageFill(f)
         },
         text = r.text?.let(::color),
         border = r.border,

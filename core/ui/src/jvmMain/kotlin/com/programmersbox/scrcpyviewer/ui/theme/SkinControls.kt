@@ -80,6 +80,8 @@ internal fun dimmedContainer(look: PartLook): PartLook {
             is PartFill.Solid -> PartFill.Solid(f.color.dim())
             is PartFill.Gradient -> f.copy(colors = f.colors.map { it.dim() })
             is PartFill.Pattern -> f.copy(color = f.color.dim(), on = f.on?.dim())
+            // An image has no color to dim; it draws as is.
+            is PartFill.Image -> f
             null -> null
         },
         borderColor = if (look.border != null) (look.borderColor ?: outline).dim() else look.borderColor,
@@ -657,6 +659,7 @@ internal fun PartFill?.firstColor(): Color? = when (this) {
     is PartFill.Solid -> color
     is PartFill.Gradient -> colors.firstOrNull()
     is PartFill.Pattern -> color
+    is PartFill.Image -> null
     null -> null
 }
 
