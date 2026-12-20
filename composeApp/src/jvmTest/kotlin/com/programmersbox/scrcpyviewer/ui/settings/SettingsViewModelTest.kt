@@ -296,4 +296,41 @@ class SettingsViewModelTest {
         assertEquals(emptyList(), rig.editors.open.value)
         assertEquals("builtin:equalizer", settings.settings.value.customSkin)
     }
+
+    @Test
+    fun saveLookRunsBeforeChangeJustBeforeTheSettingsChange() {
+        settings.update { it.copy(themeStyle = "Retro") }
+        val rig = saveRig()
+        val styleWhenCalled = mutableListOf<String>()
+        rig.vm.saveLookAsSkin { styleWhenCalled += settings.settings.value.themeStyle }
+        rig.vm.afterSave { it.settings.themeStyle == "Custom" }
+        assertEquals(listOf("Retro"), styleWhenCalled)
+    }
+
+    @Test
+    fun failedSaveDoesNotCallBeforeChange() {
+        settings.update { it.copy(themeStyle = "Retro", customSkin = "keep.json") }
+        val rig = saveRig()
+        val blocker = rig.skins.skinsDir.resolve("${rig.skins.slug("My Retro 95 look")}.json.tmp")
+        Files.createDirectories(blocker)
+        Files.writeString(blocker.resolve("x"), "x")
+        var calls = 0
+        rig.vm.saveLookAsSkin { calls++ }
+        rig.vm.afterSave { it.skinDialog != null }
+        assertEquals(0, calls)
+    }
+
+    @Test
+    fun secondSaveWhileOneRunsIsIgnored() {
+        settings.update { it.copy(themeStyle = "Retro") }
+        val rig = saveRig()
+        var calls = 0
+        rig.vm.saveLookAsSkin { calls++ }
+        rig.vm.saveLookAsSkin { calls++ }
+        rig.vm.afterSave { it.settings.themeStyle == "Custom" }
+        runBlocking { withTimeoutOrNull(5_000) { rig.editors.open.first { it.isNotEmpty() } } }
+        assertEquals(1, calls)
+        assertEquals(1, rig.editors.open.value.size)
+        assertEquals(1, Files.list(rig.skins.skinsDir).use { files -> files.filter { it.toString().endsWith(".json") }.count() })
+    }
 }

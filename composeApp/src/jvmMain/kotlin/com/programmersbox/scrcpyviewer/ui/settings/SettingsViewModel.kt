@@ -543,16 +543,28 @@ class SettingsViewModel(
         }
     }
 
+    /** True while a Save this look write runs, so a second click can't write a second skin. */
+    private var saving = false
+
     /**
      * Writes the current built-in look as a new skin, then switches to Custom on it (one settings change, so the
      * window restyles once) and opens its editor. A failed write opens the failure dialog and changes nothing else.
+     * [beforeChange] runs just before the settings change, on success only. Calls while a save runs are ignored.
      */
-    fun saveLookAsSkin() {
+    fun saveLookAsSkin(beforeChange: () -> Unit = {}) {
         val theme = appSettings.settings.value.appTheme
-        if (theme.style == ThemeStyle.Custom) return
+        if (theme.style == ThemeStyle.Custom || saving) return
+        saving = true
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { skins.createFrom(skinFromLook(theme, "My ${theme.style.label} look")) }
+            val result = try {
+                withContext(Dispatchers.IO) { skins.createFrom(skinFromLook(theme, "My ${theme.style.label} look")) }
+            } finally {
+                saving = false
+            }
+            result
                 .onSuccess { id ->
+                    // Only now does the theme reveal start, so a failed save leaves no stale origin behind.
+                    beforeChange()
                     themeChange { it.copy(themeStyle = ThemeStyle.Custom.name, customSkin = id.value) }
                     editors.open(id)
                 }
