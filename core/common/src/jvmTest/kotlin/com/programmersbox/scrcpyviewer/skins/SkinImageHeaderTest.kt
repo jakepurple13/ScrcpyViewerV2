@@ -53,6 +53,18 @@ class SkinImageHeaderTest {
     }
 
     @Test
+    fun jpegWithHugeMetadataBeforeSofStillReportsItsSize() {
+        val b = jpeg(5000, 8, false)
+        // 200 KB of EXIF and ICC in four segments, as a camera writes it: the SOF is far past the first 64 KB.
+        val seg = byteArrayOf(0xFF.toByte(), 0xE1.toByte(), 0xFF.toByte(), 0xFF.toByte()) + ByteArray(0xFFFF - 2)
+        val big = b.copyOfRange(0, 2) + seg + seg + seg + b.copyOfRange(2, b.size)
+        assertEquals("larger than 4096 × 4096 px", SkinImageFiles.check(file("exif.jpg", big)))
+        val small = b.copyOfRange(0, 2) + seg + seg + seg + jpeg(40, 30, false).let { it.copyOfRange(2, it.size) }
+        assertNull(SkinImageFiles.check(file("exif-ok.jpg", small)))
+        assertEquals(40L to 30L, SkinImageFiles.size(dir.resolve("exif-ok.jpg")))
+    }
+
+    @Test
     fun badFilesAreNotImages() {
         val p = png(4, 4)
         assertEquals("not a PNG or JPEG image", SkinImageFiles.check(file("t.png", p.copyOf(20))))
