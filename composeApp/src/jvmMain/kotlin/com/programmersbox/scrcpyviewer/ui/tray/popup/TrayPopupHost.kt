@@ -47,6 +47,8 @@ internal fun nextScreenshotNote(previous: ScreenshotNote?, text: String): Screen
 /** Actions that bring a window forward close the popup; toggles keep it open. */
 internal fun closesPopup(action: TrayAction): Boolean = when (action) {
     TrayAction.Focus, TrayAction.Mirror, TrayAction.OpenMain, TrayAction.Settings, TrayAction.Quit -> true
+    // Only the right-click menu has it, but a closed popup is the safe answer.
+    TrayAction.UseMaterialLook -> true
     // A bug report keeps it open: its ring shows on the bug button.
     TrayAction.ShowPopup, is TrayAction.Arrange, is TrayAction.KeepTiled, is TrayAction.TakeBugReport -> false
 }
