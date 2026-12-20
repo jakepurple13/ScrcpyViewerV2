@@ -162,6 +162,21 @@ class SkinPackageInboxTest {
     }
 
     @Test
+    fun directoryEntryDataCountsTowardTheTotal() {
+        val p = work.resolve("dirbomb.vwrskin")
+        ZipOutputStream(Files.newOutputStream(p)).use { z ->
+            z.putNextEntry(ZipEntry("foo/"))
+            val chunk = ByteArray(1024 * 1024)
+            repeat(100) { z.write(chunk) }
+            z.closeEntry()
+            z.putNextEntry(ZipEntry("skin.json")); z.write(skin("Oak").toByteArray()); z.closeEntry()
+        }
+        val r = SkinPackage.unpack(p, Files.createTempDirectory(work, "into"))
+        assertTrue(r.isFailure)
+        assertTrue(r.exceptionOrNull()!!.message!!.contains("larger than 32 MB"), "${r.exceptionOrNull()}")
+    }
+
+    @Test
     fun strippedNameStillCannotEscape() {
         val doubled = zip("d.zip", listOf("oak//images/x.png" to png(), "oak/skin.json" to skin("Oak").toByteArray()))
         val out = Files.createTempDirectory(work, "into")
@@ -184,5 +199,30 @@ class SkinPackageInboxTest {
         assertTrue(r.putPackageFromInbox(bad).isFailure)
         val after = tree(dir).associateWith { p -> dir.resolve(p).takeIf { Files.isRegularFile(it) }?.let(Files::readAllBytes)?.toList() }
         assertEquals(before, after)
+    }
+
+    @Test
+    fun startPutsBackSkinLeftOnlyInReplaced() {
+        val aside = dir.resolve(".replaced-123e4567-e89b-12d3-a456-426614174000-oak")
+        Files.createDirectories(aside.resolve("images"))
+        Files.writeString(aside.resolve("skin.json"), skin("Oak"))
+        Files.write(aside.resolve("images/p.png"), png())
+        repo().start()
+        assertTrue(Files.isRegularFile(dir.resolve("oak/skin.json")))
+        assertTrue(Files.isRegularFile(dir.resolve("oak/images/p.png")))
+        assertEquals(emptyList(), leftovers(".replaced-"))
+    }
+
+    @Test
+    fun startDropsReplacedWhenSkinIsBack() {
+        val folder = dir.resolve("oak")
+        Files.createDirectories(folder)
+        Files.writeString(folder.resolve("skin.json"), skin("Oak"))
+        val aside = dir.resolve(".replaced-123e4567-e89b-12d3-a456-426614174000-oak")
+        Files.createDirectories(aside)
+        Files.writeString(aside.resolve("skin.json"), skin("Old"))
+        repo().start()
+        assertTrue(Files.readString(folder.resolve("skin.json")).contains("\"Oak\""))
+        assertEquals(emptyList(), leftovers(".replaced-"))
     }
 }

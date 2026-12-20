@@ -150,4 +150,51 @@ class SkinInboxPackageTest {
         assertEquals(2, messages.size)
         assertTrue(messages.last().contains("Beta"))
     }
+
+    private fun jsonSkin(name: String, image: String = "images/p.png", text: String = "#000000") =
+        """{"format":2,"name":"$name","author":"Claude","colors":{"onSurface":"#000000"},"dark":{"colors":{"onSurface":"#000000"}},"components":{"panel":{"fill":{"image":"$image"},"text":"$text"}}}"""
+
+    private fun dropJson(file: String, text: String): Path = inboxDir.resolve(file).also {
+        Files.writeString(it, text)
+        Files.setLastModifiedTime(it, FileTime.fromMillis(0))
+    }
+
+    @Test
+    fun jsonWithImagesAndNoFolderSkinIsRejected() {
+        now = 10_000
+        dropJson("wood.json", jsonSkin("Wood"))
+        inbox.processOnce()
+        assertTrue(Files.exists(inboxDir.resolve("rejected/wood.json")))
+        val err = Files.readString(inboxDir.resolve("rejected/wood.json.error.txt"))
+        assertEquals("Images need a .vwrskin package (see Image skins).", err.trim())
+        assertTrue(messages.isEmpty())
+        assertTrue(skins.entries.value.none { it.name == "Wood" })
+    }
+
+    @Test
+    fun jsonNamingMissingImageForFolderSkinIsRejected() {
+        drop("wood.vwrskin")
+        inbox.processOnce()
+        now = 10_000
+        dropJson("wood.json", jsonSkin("Wood", image = "images/nope.png"))
+        inbox.processOnce()
+        assertTrue(Files.exists(inboxDir.resolve("rejected/wood.json")))
+        val err = Files.readString(inboxDir.resolve("rejected/wood.json.error.txt"))
+        assertEquals("images/nope.png: missing", err.trim())
+    }
+
+    @Test
+    fun jsonWithColorChangesOnlyKeepsFolderSkinImages() {
+        drop("wood.vwrskin")
+        inbox.processOnce()
+        messages.clear()
+        val colors = """{"format":2,"name":"Wood","author":"Claude","colors":{"onSurface":"#000000","primary":"#112233"},"dark":{"colors":{"onSurface":"#000000"}},"components":{"panel":{"fill":{"image":"images/p.png"},"text":"#000000"}}}"""
+        dropJson("wood.json", colors)
+        inbox.processOnce()
+        assertFalse(Files.exists(inboxDir.resolve("wood.json")))
+        assertEquals(listOf("✦ Claude updated the skin Wood"), messages)
+        val folder = skins.folderOf(idOf("Wood"))!!
+        assertTrue(Files.isRegularFile(folder.resolve("images/p.png")))
+        assertTrue(Files.readString(folder.resolve("skin.json")).contains("#112233"))
+    }
 }

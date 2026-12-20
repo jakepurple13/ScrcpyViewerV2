@@ -58,7 +58,11 @@ object SkinPackage {
                 if (++entries > MAX_ENTRIES) throw PackageError("The package has more than $MAX_ENTRIES files.")
                 val original = entry.name.replace('\\', '/')
                 if (isOutside(original, root)) throw PackageError("The package has a file outside the skin: ${entry.name}")
-                if (entry.isDirectory || original.endsWith("/")) continue
+                if (entry.isDirectory || original.endsWith("/")) {
+                    // A directory entry can still carry data; inflating it counts like any other entry.
+                    total += copyLimited(stream, OutputStream.nullOutputStream(), Long.MAX_VALUE, "", MAX_TOTAL - total)
+                    continue
+                }
                 val name = if (wrapper != null && original.startsWith(wrapper)) original.removePrefix(wrapper) else original
                 if (name != original && isOutside(name, root)) throw PackageError("The package has a file outside the skin: ${entry.name}")
                 val limit = when {

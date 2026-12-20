@@ -90,6 +90,8 @@ class SkinInbox(
             return reject(file, check.problems)
         }
         if (check.problems.isNotEmpty()) return reject(file, check.problems)
+        // A loose file carries no pictures: it may only point at those of the folder skin it replaces.
+        skins.inboxImageProblems(skin).takeIf { it.isNotEmpty() }?.let { return reject(file, it) }
         val (id, replaced) = skins.putFromInbox(skin).getOrElse {
             return reject(file, listOf("Could not save the skin: ${it.message}"))
         }

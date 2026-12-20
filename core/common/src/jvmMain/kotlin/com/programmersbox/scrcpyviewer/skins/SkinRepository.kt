@@ -149,9 +149,26 @@ class SkinRepository(
         runCatching {
             if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) return
             val stale = Files.list(dir).use { s -> s.filter { it.name.startsWith(".import-") || it.name.startsWith(".replaced-") || it.name.startsWith(EDIT_PREFIX) }.toList() }
-            stale.forEach { runCatching { deleteTree(it) } }
+            stale.forEach { leftover ->
+                runCatching {
+                    // A skin set aside by a replace that never finished is the only copy: put it back when nothing took its place.
+                    val origin = asideOrigin(leftover.name)
+                    if (origin != null && !Files.exists(dir.resolve(origin), LinkOption.NOFOLLOW_LINKS)) {
+                        Files.move(leftover, dir.resolve(origin))
+                    } else {
+                        deleteTree(leftover)
+                    }
+                }
+            }
             recoverImageSwaps()
         }
+    }
+
+    /** The skin's own file or folder name inside a `.replaced-<uuid>-<name>` aside, or null for any other name. */
+    private fun asideOrigin(asideName: String): String? {
+        val rest = asideName.removePrefix(".replaced-")
+        if (rest == asideName || rest.length <= UUID_LENGTH + 1 || rest[UUID_LENGTH] != '-') return null
+        return rest.substring(UUID_LENGTH + 1).takeIf { !it.startsWith(".") && '/' !in it && '\\' !in it }
     }
 
     /**
@@ -623,7 +640,11 @@ class SkinRepository(
             SkinResolver.resolve(renamed, false, lookupIn(current)).toError()?.let { return ImportResult.Invalid(it) }
             if (name != file.name) writeAtomic(skinJson, SkinJson.encode(renamed))
             // The old skin is set aside, not deleted, until the new one is in place.
-            val aside = replaced?.let { dir.resolve(".replaced-${UUID.randomUUID()}").also { a -> Files.move(pathToRemove(it.id), a) } }
+            // Its name keeps the original's, so a crash before the new skin is in place can put the old one back (start()).
+            val aside = replaced?.let {
+                val old = pathToRemove(it.id)
+                dir.resolve(".replaced-${UUID.randomUUID()}-${old.name}").also { a -> Files.move(old, a) }
+            }
             val folder = uniqueFolder(slug(name))
             try {
                 install(temp, folder)
@@ -662,6 +683,19 @@ class SkinRepository(
         // A package comes from anyone: every picture in it must pass the limits a scan would apply, used or not.
         packageImageProblem(temp, parsed.file)?.let { return fail(SkinError.Parse(it, null)) }
         return PackageRead(parsed, notes, null)
+    }
+
+    /**
+     * Problems with the pictures an inbox `.json` [file] names, which has no package to carry them: one line each, in
+     * `images/x.png: reason` form. Pictures can only come from the user skin of the same name that already has a
+     * folder, so a skin without one gets the one line that says to send a package. No pictures in use: no lines.
+     */
+    fun inboxImageProblems(file: SkinFile): List<String> {
+        if (file.imageFills().isEmpty()) return emptyList()
+        if (_entries.value.isEmpty()) rescan()
+        val mine = _entries.value.firstOrNull { !it.id.isBuiltin && it.name.equals(file.name, ignoreCase = true) }
+        val folder = mine?.let { folderOf(it.id) } ?: return listOf("Images need a .vwrskin package (see Image skins).")
+        return badImages(file, folder).map { (path, why) -> "$path: $why" }
     }
 
     /**
@@ -1116,6 +1150,7 @@ class SkinRepository(
         /** Cached for an image that could not be read (real colors are never negative). */
         const val UNREADABLE = -1L
         val UNSCANNED = listOf(Triple("", -2L, -2L))
+        const val UUID_LENGTH = 36
         const val POLL_MS = 1_000L
         const val DEBOUNCE_MS = 300L
         const val SKIN_JSON = "skin.json"
