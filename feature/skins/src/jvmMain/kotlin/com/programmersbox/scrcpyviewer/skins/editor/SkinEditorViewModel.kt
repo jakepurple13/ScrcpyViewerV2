@@ -1,0 +1,264 @@
+package com.programmersbox.scrcpyviewer.skins.editor
+
+import androidx.lifecycle.ViewModel
+import com.programmersbox.scrcpyviewer.skins.SkinEntry
+import com.programmersbox.scrcpyviewer.skins.SkinError
+import com.programmersbox.scrcpyviewer.skins.SkinId
+import com.programmersbox.scrcpyviewer.skins.SkinLooks
+import com.programmersbox.scrcpyviewer.skins.SkinParse
+import com.programmersbox.scrcpyviewer.skins.SkinParser
+import com.programmersbox.scrcpyviewer.skins.SkinRepository
+import com.programmersbox.scrcpyviewer.skins.SkinResolve
+import com.programmersbox.scrcpyviewer.skins.SkinResolver
+import com.programmersbox.scrcpyviewer.skins.SkinSlot
+import com.programmersbox.scrcpyviewer.skins.label
+import com.programmersbox.scrcpyviewer.ui.common.defaultViewModelScope
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.koin.core.annotation.KoinViewModel
+import java.nio.file.Path
+
+/** Why the draft can't be used. [line] is null for an error that isn't in one place (a missing parent). */
+data class DraftError(val message: String, val line: Int?)
+
+/** The file changed under the editor (or went away). */
+enum class DiskNotice { Changed, Deleted }
+
+/** What the editor's parts list has picked. */
+sealed interface SkinPart {
+    data object ColorsAndType : SkinPart
+    data class Slot(val slot: SkinSlot) : SkinPart
+}
+
+/**
+ * [looks] is the last draft that parsed and resolved; [error] says why the newest text didn't. [failure] is the
+ * reason the last save, duplicate or export failed, until [SkinEditorViewModel.clearFailure].
+ */
+data class SkinEditorState(
+    val id: SkinId? = null,
+    val name: String = "",
+    val fileName: String? = null,
+    val readOnly: Boolean = false,
+    val text: String = "",
+    val savedText: String = "",
+    val looks: SkinLooks? = null,
+    val error: DraftError? = null,
+    val canUndo: Boolean = false,
+    val canRedo: Boolean = false,
+    val previewDark: Boolean = false,
+    val showCode: Boolean = false,
+    val picked: SkinPart = SkinPart.ColorsAndType,
+    val disk: DiskNotice? = null,
+    val saving: Boolean = false,
+    val failure: String? = null,
+) {
+    val dirty: Boolean get() = text != savedText
+}
+
+/**
+ * The draft of one skin: its text, a preview that follows it after a short pause, undo and redo, save, and the file
+ * changing on disk. Call [open] once.
+ */
+@KoinViewModel
+class SkinEditorViewModel(
+    private val skins: SkinRepository,
+    scope: CoroutineScope = defaultViewModelScope(),
+) : ViewModel(scope) {
+    private val scope = scope
+    private val _state = MutableStateFlow(SkinEditorState())
+    val state: StateFlow<SkinEditorState> get() = _state
+
+    private val undoStack = ArrayDeque<String>()
+    private val redoStack = ArrayDeque<String>()
+    private var pause: Job? = null
+
+    /** True from a burst's first keystroke until its re-parse; the burst's undo step is pushed at the start. */
+    private var burst = false
+
+    /** The text the repository last had for this skin: tells our own save from a change by someone else. */
+    private var diskText = ""
+
+    fun open(id: SkinId) {
+        check(_state.value.id == null) { "open() was already called" }
+        val entry = skins.entries.value.firstOrNull { it.id == id }
+        val text = entry?.text.orEmpty()
+        diskText = text
+        _state.value = SkinEditorState(
+            id = id, name = entry?.name.orEmpty(), fileName = entry?.fileName, readOnly = id.isBuiltin,
+            text = text, savedText = text, disk = if (entry == null) DiskNotice.Deleted else null,
+        )
+        reparse()
+        scope.launch { skins.entries.collect(::onEntries) }
+    }
+
+    /** Sets the text now; the preview follows after 300 ms of quiet. One undo step per burst of typing. */
+    fun edit(text: String) {
+        val s = _state.value
+        if (s.readOnly || text == s.text) return
+        if (!burst) {
+            burst = true
+            push(undoStack, s.text)
+            redoStack.clear()
+        }
+        _state.update { it.copy(text = text) }
+        syncHistory()
+        pause?.cancel()
+        pause = scope.launch {
+            delay(PAUSE_MS)
+            burst = false
+            reparse()
+        }
+    }
+
+    fun undo() = move(undoStack, redoStack)
+
+    fun redo() = move(redoStack, undoStack)
+
+    private fun move(from: ArrayDeque<String>, to: ArrayDeque<String>) {
+        val next = from.removeLastOrNull() ?: return
+        endBurst()
+        push(to, _state.value.text)
+        _state.update { it.copy(text = next) }
+        syncHistory()
+        reparse()
+    }
+
+    /** Back to the saved text, as one undo step. */
+    fun revert() = replace(_state.value.savedText, savedToo = false)
+
+    /** Takes the file's text as both the draft and the saved text (undoable). */
+    fun reloadFromDisk() = replace(diskText, savedToo = true)
+
+    /** Keeps the draft; the file's text becomes the saved text, so Revert goes there. */
+    fun keepMine() {
+        _state.update { it.copy(disk = null, savedText = if (_state.value.disk == DiskNotice.Changed) diskText else it.savedText) }
+    }
+
+    private fun replace(text: String, savedToo: Boolean) {
+        endBurst()
+        val old = _state.value.text
+        if (old != text) {
+            push(undoStack, old)
+            redoStack.clear()
+        }
+        _state.update { it.copy(text = text, savedText = if (savedToo) text else it.savedText, disk = if (savedToo) null else it.disk) }
+        syncHistory()
+        reparse()
+    }
+
+    /** Writes the draft. False when the draft has an error, the skin is a sample, or the write failed ([failure] says why). */
+    suspend fun save(): Boolean {
+        endBurst()
+        reparse()
+        val s = _state.value
+        val id = s.id
+        if (id == null || s.readOnly || s.error != null) return false
+        val previous = s.savedText
+        // Marked saved before the write, so the rescan it triggers reads as our own change.
+        _state.update { it.copy(saving = true, savedText = s.text, failure = null) }
+        val result = withContext(Dispatchers.IO) { skins.save(id, s.text) }
+        return if (result.isSuccess) {
+            _state.update { it.copy(saving = false, disk = null) }
+            true
+        } else {
+            _state.update { it.copy(saving = false, savedText = previous, failure = result.exceptionOrNull()?.message ?: "Unknown error") }
+            false
+        }
+    }
+
+    fun togglePreviewDark() = _state.update { it.copy(previewDark = !it.previewDark) }
+
+    fun toggleCode() = _state.update { it.copy(showCode = !it.showCode) }
+
+    fun pick(part: SkinPart) = _state.update { it.copy(picked = part) }
+
+    fun clearFailure() = _state.update { it.copy(failure = null) }
+
+    /** Copies the SAVED skin (not unsaved edits) as "<name> copy"; its id, or null with [SkinEditorState.failure] set. */
+    suspend fun duplicate(): SkinId? {
+        val id = _state.value.id ?: return null
+        val result = withContext(Dispatchers.IO) { skins.duplicate(id) }
+        result.exceptionOrNull()?.let { e -> _state.update { it.copy(failure = e.message ?: "Unknown error") } }
+        return result.getOrNull()
+    }
+
+    /**
+     * Writes the SAVED skin to [to], with user parents folded in by the repository. Unsaved edits are not exported;
+     * a failure lands in [SkinEditorState.failure].
+     */
+    suspend fun export(to: Path) {
+        val id = _state.value.id ?: return
+        val result = withContext(Dispatchers.IO) { skins.export(id, to) }
+        result.exceptionOrNull()?.let { e -> _state.update { it.copy(failure = e.message ?: "Unknown error") } }
+    }
+
+    private fun onEntries(entries: List<SkinEntry>) {
+        val s = _state.value
+        val id = s.id ?: return
+        val entry = entries.firstOrNull { it.id == id }
+        if (entry == null) {
+            if (s.disk != DiskNotice.Deleted) _state.update { it.copy(disk = DiskNotice.Deleted) }
+            return
+        }
+        val wasDeleted = s.disk == DiskNotice.Deleted
+        if (entry.text == diskText && !wasDeleted) return
+        diskText = entry.text
+        when {
+            entry.text == s.savedText -> if (wasDeleted) _state.update { it.copy(disk = null) }
+            !s.dirty -> replace(entry.text, savedToo = true)
+            else -> _state.update { it.copy(disk = DiskNotice.Changed) }
+        }
+    }
+
+    private fun endBurst() {
+        pause?.cancel()
+        pause = null
+        burst = false
+    }
+
+    private fun push(stack: ArrayDeque<String>, text: String) {
+        stack.addLast(text)
+        if (stack.size > MAX_HISTORY) stack.removeFirst()
+    }
+
+    private fun syncHistory() = _state.update { it.copy(canUndo = undoStack.isNotEmpty(), canRedo = redoStack.isNotEmpty()) }
+
+    /** Parses and resolves the draft now; keeps the last good looks when it fails. */
+    private fun reparse() {
+        val text = _state.value.text
+        when (val parsed = SkinParser.parse(text)) {
+            is SkinParse.Failed -> _state.update { it.copy(error = DraftError(parsed.message, parsed.line)) }
+            is SkinParse.Ok -> {
+                val lookup = skins.lookup()
+                val light = SkinResolver.resolve(parsed.file, false, lookup)
+                val dark = SkinResolver.resolve(parsed.file, true, lookup)
+                val failed = listOf(light, dark).firstOrNull { it !is SkinResolve.Ok }
+                if (failed != null) {
+                    _state.update { it.copy(name = parsed.file.name, error = DraftError(failed.toError().label(), null)) }
+                } else {
+                    val looks = SkinLooks((light as SkinResolve.Ok).spec, (dark as SkinResolve.Ok).spec)
+                    _state.update { it.copy(name = parsed.file.name, looks = looks, error = null) }
+                }
+            }
+        }
+    }
+
+    private fun SkinResolve.toError(): SkinError = when (this) {
+        is SkinResolve.MissingParent -> SkinError.MissingParent(name)
+        is SkinResolve.Cycle -> SkinError.Cycle(names)
+        SkinResolve.TooDeep -> SkinError.TooDeep
+        is SkinResolve.Ok -> error("not an error")
+    }
+
+    private companion object {
+        const val PAUSE_MS = 300L
+        const val MAX_HISTORY = 200
+    }
+}
