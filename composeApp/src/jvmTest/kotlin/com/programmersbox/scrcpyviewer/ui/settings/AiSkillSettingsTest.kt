@@ -40,7 +40,7 @@ class AiSkillSettingsTest {
             override suspend fun version(path: Path): String? = null
             override fun restartTracker() = Unit
         },
-        installer, Telemetry.Noop, AgentAccess.None, FakeTraceTool(), scope,
+        installer, Telemetry.Noop, AgentAccess.None, FakeTraceTool(), com.programmersbox.scrcpyviewer.ui.settings.testSkins(scope), com.programmersbox.scrcpyviewer.ui.settings.NoSettingsDialogs, com.programmersbox.scrcpyviewer.skins.editor.SkinEditorWindows(), scope,
     )
 
     private fun SettingsViewModel.awaitResult(): List<Pair<String, String?>> = runBlocking {

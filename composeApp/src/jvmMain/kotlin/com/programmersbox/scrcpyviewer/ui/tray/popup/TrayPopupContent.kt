@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.tray.popup
 
+import com.programmersbox.scrcpyviewer.ui.theme.materialRows
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -24,6 +25,7 @@ import androidx.compose.foundation.TooltipArea
 import androidx.compose.material.icons.outlined.BugReport
 import com.programmersbox.scrcpyviewer.bugreport.BUG_REPORT_SDK_REASON
 import com.programmersbox.scrcpyviewer.bugreport.bugReportSdkTooOld
+import com.programmersbox.scrcpyviewer.skins.SkinSlot
 import com.programmersbox.scrcpyviewer.ui.bugreport.JobRing
 import com.programmersbox.scrcpyviewer.ui.common.CLOSE_MILLIS
 import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
@@ -62,7 +64,7 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.programmersbox.scrcpyviewer.ui.theme.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -101,6 +103,7 @@ import com.programmersbox.scrcpyviewer.ui.mirror.follow.FollowRole
 import com.programmersbox.scrcpyviewer.ui.mirror.follow.FollowState
 import com.programmersbox.scrcpyviewer.ui.theme.TextButton
 import com.programmersbox.scrcpyviewer.ui.theme.listRow
+import com.programmersbox.scrcpyviewer.ui.theme.skinFillOr
 import com.programmersbox.scrcpyviewer.ui.theme.stylePane
 import com.programmersbox.scrcpyviewer.ui.theme.warnColor
 import com.programmersbox.scrcpyviewer.ui.tray.TrayAction
@@ -222,7 +225,7 @@ private fun Stage(state: TrayPopupUiState, sendOpen: Boolean, flash: () -> Float
     ) { device ->
         Box(
             Modifier.fillMaxWidth().stylePane(STAGE_SHAPE).clip(STAGE_SHAPE)
-                .background(MaterialTheme.colorScheme.surfaceContainer).padding(12.dp),
+                .background(skinFillOr(SkinSlot.Panel, MaterialTheme.colorScheme.surfaceContainer)).padding(12.dp),
         ) {
             // A status change under the same serial (a mirror stopping) crossfades; the outer animateContentSize does the height.
             // Keyed on the status branch only, so title or rawState changes do not crossfade to a copy; each branch keeps its last device.
@@ -483,7 +486,7 @@ private fun attentionText(device: PopupDevice): String = when (device.status) {
 private fun Strip(state: TrayPopupUiState, onEvent: (PopupEvent) -> Unit) {
     val reduce = LocalReduceMotion.current
     val shape = RoundedCornerShape(12.dp)
-    val material = currentStyle == ThemeStyle.Material
+    val material = materialRows
     val highlight = rememberSelectionHighlight()
     // Devices already listed when the strip appears do not grow in; later arrivals do.
     val initial = remember { state.devices.mapTo(HashSet()) { it.serial } }

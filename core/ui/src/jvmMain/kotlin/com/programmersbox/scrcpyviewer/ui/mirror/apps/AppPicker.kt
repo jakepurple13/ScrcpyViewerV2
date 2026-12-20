@@ -32,9 +32,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -75,6 +72,10 @@ import com.programmersbox.scrcpyviewer.capture.COMPANION_PACKAGE
 import com.programmersbox.scrcpyviewer.capture.InstalledPackage
 import com.programmersbox.scrcpyviewer.ui.common.SearchField
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
+import com.programmersbox.scrcpyviewer.ui.theme.CircularProgressIndicator
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenu
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenuItem
+import com.programmersbox.scrcpyviewer.ui.theme.SkinTooltipSurface
 
 /** The app pickers' groups, in the order they show them. */
 enum class PickerGroup(val title: String) {
@@ -269,10 +270,10 @@ fun AppPicker(
                                 } else {
                                     TooltipArea(
                                         tooltip = {
-                                            Surface(shape = RoundedCornerShape(8.dp), color = colors.inverseSurface) {
+                                            SkinTooltipSurface(RoundedCornerShape(8.dp), colors.inverseSurface, colors.inverseOnSurface) {
                                                 Text(
                                                     reason, Modifier.widthIn(max = 250.dp).padding(horizontal = 10.dp, vertical = 8.dp),
-                                                    style = MaterialTheme.typography.bodySmall, color = colors.inverseOnSurface,
+                                                    style = MaterialTheme.typography.bodySmall,
                                                 )
                                             }
                                         },

@@ -1,5 +1,12 @@
 package com.programmersbox.scrcpyviewer.ui.devices
 
+import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
+import com.programmersbox.scrcpyviewer.ui.theme.CircularProgressIndicator
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenu
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenuItem
+import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
+import com.programmersbox.scrcpyviewer.ui.theme.currentStyle
+import com.programmersbox.scrcpyviewer.ui.theme.materialRows
 import com.programmersbox.scrcpyviewer.ui.mirror.mirrorOrigin
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.animateBounds
@@ -48,7 +55,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.foundation.TooltipArea
 import com.programmersbox.scrcpyviewer.ui.theme.AlertDialog
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.IconButton
+import com.programmersbox.scrcpyviewer.ui.theme.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.delay
@@ -60,9 +67,6 @@ import com.programmersbox.scrcpyviewer.ui.theme.AssistChip
 import com.programmersbox.scrcpyviewer.ui.theme.FilterChip
 import com.programmersbox.scrcpyviewer.ui.theme.OutlinedButton
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import com.programmersbox.scrcpyviewer.ui.theme.FilledTonalButton
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
@@ -146,8 +150,6 @@ import com.programmersbox.scrcpyviewer.ui.common.rememberComposedViewModelStoreO
 import com.programmersbox.scrcpyviewer.ui.common.rememberListDetailPanes
 import org.koin.compose.viewmodel.koinViewModel
 import com.programmersbox.scrcpyviewer.ui.common.OptionRow
-import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
-import com.programmersbox.scrcpyviewer.ui.theme.currentStyle
 import com.programmersbox.scrcpyviewer.ui.theme.selectedRow
 import com.programmersbox.scrcpyviewer.ui.theme.warnColor
 import com.programmersbox.scrcpyviewer.ui.devices.info.DetailTab
@@ -537,7 +539,7 @@ private fun DeviceColumn(
         // scrolls with them (see RowHighlight). The other styles mark the selected row themselves (selectedRow).
         Column(
             Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).then(
-                if (currentStyle == ThemeStyle.Material) Modifier.highlightContainer(highlight) else Modifier,
+                if (materialRows) Modifier.highlightContainer(highlight) else Modifier,
             ),
         ) {
             when {
@@ -754,7 +756,7 @@ private fun DeviceRow(
     val shape = styledCorner(12.dp)
     val emulator = isEmulatorSerial(device.serial)
     val dot = statusDotColor(device.state)
-    val material = currentStyle == ThemeStyle.Material
+    val material = materialRows
     val hint = deviceHint(device)
     val origin = remember { RowOrigin() }
     Box(
@@ -1300,14 +1302,7 @@ internal fun RestartAdbButton(restarting: Boolean, onClick: () -> Unit, succeede
     }
     TooltipArea(
         tooltip = {
-            Surface(shape = styledCorner(4.dp), color = MaterialTheme.colorScheme.inverseSurface) {
-                Text(
-                    label,
-                    Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.inverseOnSurface,
-                )
-            }
+            LabelTooltip(label)
         },
     ) {
         Box {

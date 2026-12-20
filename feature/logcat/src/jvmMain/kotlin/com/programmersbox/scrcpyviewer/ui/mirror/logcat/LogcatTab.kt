@@ -406,12 +406,7 @@ private fun PopOutButton(controller: LogcatController, inWindow: Boolean, motion
     val label = if (inWindow) "Move back to the sheet" else "Open in new window"
     TooltipArea(
         tooltip = {
-            Surface(shape = RoundedCornerShape(4.dp), color = scheme.inverseSurface) {
-                Text(
-                    label, Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    style = MaterialTheme.typography.bodySmall, color = scheme.inverseOnSurface,
-                )
-            }
+            LabelTooltip(label, shape = RoundedCornerShape(4.dp))
         },
     ) {
         Box(

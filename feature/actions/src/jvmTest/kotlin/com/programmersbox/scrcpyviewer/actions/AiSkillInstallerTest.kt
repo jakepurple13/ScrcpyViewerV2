@@ -94,4 +94,23 @@ class AiSkillInstallerTest {
             dir.toFile().setWritable(true)
         }
     }
+
+    @Test
+    fun installWritesBothFiles() {
+        val target = SkillTarget.Tool(AiTool.Claude, home)
+        installer.install(target).getOrThrow()
+        assertTrue(Files.readString(target.skillDir.resolve("SKILL.md")).contains("skins.md"))
+        val skins = Files.readString(target.skillDir.resolve("skins.md"))
+        assertTrue(home.resolve("data/skins-inbox").toString() in skins)
+        assertTrue(home.resolve("data/skins").toString() in skins)
+    }
+
+    @Test
+    fun version6InstallShowsUpdate() {
+        val target = SkillTarget.Tool(AiTool.Claude, home)
+        installer.install(target).getOrThrow()
+        val file = target.skillDir.resolve("SKILL.md")
+        Files.writeString(file, Files.readString(file).replace(Regex("scrcpy-vwr-skill-version: \\d+"), "scrcpy-vwr-skill-version: 6"))
+        assertEquals(SkillStatus.UpdateAvailable, installer.status(target))
+    }
 }

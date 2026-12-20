@@ -1,0 +1,872 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Custom style skins</title>
+<meta name="claude:search" content="An interactive mockup of a Custom style for a desktop Android mirroring app: pick a skin file, build one in a point-and-click skin editor or edit its JSON, and watch a sample app window restyle live. Shows color tokens, fonts, corners and per-control recipes with hover, pressed and selected states, plus contrast warnings. Similar to Winamp skins or a theme editor.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;900&family=Chakra+Petch:wght@400;600&family=Geist:wght@400;500;600&family=IBM+Plex+Mono:wght@400;600&family=Nunito:wght@500;800&family=VT323&display=swap">
+<style>
+:root{color-scheme:light dark;
+ --bg:light-dark(#f4fbfa,#0e1515);--ink:light-dark(#161d1d,#dde4e3);--sub:light-dark(#3f4948,#bec9c8);
+ --card:light-dark(#e9efee,#1a2121);--card2:light-dark(#dde4e3,#252b2b);--line:light-dark(#bec9c8,#3f4948);
+ --pri:light-dark(#006a6a,#4cdada);--onpri:light-dark(#fff,#003737);--sel:light-dark(#cce8e7,#324b4b);--onsel:light-dark(#051f1f,#cce8e7);
+ --warn:light-dark(#8c4a00,#ffb870);--warnbg:light-dark(#ffdcc0,#4a2800)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Geist,system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(24px,3.5vw,52px);padding-inline:max(4vw,16px)}
+.in{max-width:1280px;margin:0 auto}
+h1{font-size:clamp(32px,4.4vw,48px);line-height:1.05;margin:0 0 10px;font-weight:600;letter-spacing:-.01em}
+h2{font-size:26px;line-height:1.15;margin:0 0 14px;font-weight:600}
+h3{font-size:17px;margin:0 0 6px;font-weight:600}
+p{margin:0 0 12px;max-width:68ch}
+.lede{font-size:18px;color:var(--sub)}
+.note{font-size:13px;color:var(--sub)}
+button{font:inherit;color:inherit;cursor:pointer}
+:focus-visible{outline:3px solid var(--pri);outline-offset:2px}
+
+/* main grid */
+.main{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);gap:20px;align-items:start}
+@media(max-width:1020px){.main{grid-template-columns:minmax(0,1fr)}}
+
+/* stage */
+.stage{background:light-dark(#d5dcdb,#070b0b);border-radius:20px;padding:16px;display:flex;flex-direction:column;gap:12px}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+.seg{display:inline-flex;background:var(--card);border-radius:999px;padding:3px;gap:2px}
+.seg button{border:0;background:none;border-radius:999px;padding:8px 14px;min-height:40px;font-size:14px;color:var(--sub);transition:background .2s,color .2s}
+.seg button[aria-pressed=true]{background:var(--sel);color:var(--onsel);font-weight:600}
+.frame{display:flex;justify-content:center;overflow:hidden}
+
+/* ===== the fake app window: every look below comes from the skin ===== */
+.win{container:w/inline-size;width:100%;max-width:var(--ww,1000px);height:460px;display:flex;flex-direction:column;overflow:hidden;
+ border-radius:10px;box-shadow:0 18px 50px #0005,0 0 0 1px #0002;font-family:var(--f-body);font-size:calc(14px*var(--scale,1));
+ transition:max-width .5s cubic-bezier(.34,1.3,.64,1);view-transition-name:win;position:relative}
+.win *,.win{transition-property:background-color,color,border-color,box-shadow,border-radius,filter,transform,max-width;transition-duration:.25s,.25s,.25s,.25s,.45s,.15s,.1s,.5s;transition-timing-function:ease,ease,ease,ease,cubic-bezier(.34,1.4,.64,1),ease,ease,cubic-bezier(.34,1.3,.64,1)}
+.win.snap *,.win.snap{transition:none!important}
+.win [class*=k-]{border:0 solid transparent;box-shadow:none;background:none;color:inherit}
+.win button{font:inherit;color:inherit}
+.disp{font-family:var(--f-display);font-weight:var(--tw,600)}
+.k-titleBar{display:flex;align-items:center;gap:10px;padding:0 12px;height:38px;flex:none;font-weight:600;font-size:13px}
+.dots{display:flex;gap:7px}.dots i{width:12px;height:12px;border-radius:50%;display:block}
+.dots i:nth-child(1){background:#ff5f57}.dots i:nth-child(2){background:#febc2e}.dots i:nth-child(3){background:#28c840}
+.k-titleBar .grow{flex:1;text-align:center;margin-right:52px}
+.body{flex:1;display:flex;gap:8px;padding:8px;min-height:0}
+.k-rail{width:76px;flex:none;display:flex;flex-direction:column;gap:4px;padding:8px 6px}
+.k-railItem{border:0;display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 2px;font-size:11px}
+.k-railItem svg{width:20px;height:20px}
+.list{width:300px;flex:none;display:flex;flex-direction:column;gap:6px;padding:12px;overflow:hidden}
+.detail{flex:1;display:flex;flex-direction:column;gap:12px;padding:16px;overflow:auto}
+.hd{display:flex;align-items:center;gap:8px;justify-content:space-between}
+.hd .disp{font-size:1.45em;line-height:1.1}
+.k-field{display:flex;align-items:center;gap:8px;min-height:38px;padding:0 12px;width:100%;font:inherit}
+.k-field input{all:unset;flex:1;min-width:0;color:inherit;font:inherit}
+.k-listRow{display:flex;align-items:center;gap:10px;padding:9px 10px;text-align:left;width:100%}
+.k-listRow .t{flex:1;min-width:0}.k-listRow b{display:block;font-weight:600}.k-listRow small{opacity:.75;font-size:.86em}
+.dot{width:9px;height:9px;border-radius:50%;flex:none}
+.k-card{padding:12px 14px;display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px}
+.k-card div{display:flex;flex-direction:column}.k-card small{opacity:.75;font-size:.82em}.k-card b{font-size:1.25em;font-family:var(--f-display);font-weight:var(--tw,600)}
+.chips,.btns{display:flex;flex-wrap:wrap;gap:8px}
+.k-chip{min-height:32px;padding:0 12px;font-size:.92em;display:inline-flex;align-items:center;gap:6px}
+.k-button,.k-outlinedButton,.k-tonalButton{min-height:38px;padding:0 18px;font-weight:600;display:inline-flex;align-items:center;gap:8px}
+.k-button:disabled,.k-outlinedButton:disabled{cursor:default}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.k-switchTrack{width:48px;height:28px;padding:0;position:relative;flex:none}
+.k-switchThumb{position:absolute;top:50%;left:6px;width:16px;height:16px;transform:translateY(-50%);transition:left .3s cubic-bezier(.34,1.5,.64,1),width .2s,height .2s,background-color .25s}
+.k-switchTrack.on .k-switchThumb{left:24px;width:20px;height:20px}
+.back{display:none;border:0;background:none;align-items:center;gap:4px;padding:4px 0;font-size:.92em}
+.k-panel{border-radius:0}
+@container w (max-width:560px){.k-railItem span{display:none}.k-rail{width:52px}}
+@container w (max-width:660px){.list{width:auto;flex:1}.detail{display:none}
+ .win.pushed .list{display:none}.win.pushed .detail{display:flex;animation:push .38s cubic-bezier(.2,.9,.3,1.1)}.back{display:inline-flex}}
+@keyframes push{from{transform:translateX(40px);opacity:0}}
+.badge{position:absolute;inset:auto 12px 12px auto;background:#000c;color:#fff;font:13px Geist,sans-serif;padding:6px 10px;border-radius:8px;opacity:0;transition:opacity .25s;pointer-events:none}
+.badge.show{opacity:1}
+::view-transition-old(win),::view-transition-new(win){animation:none;mix-blend-mode:normal}
+::view-transition-old(root),::view-transition-new(root){animation:none}
+
+/* settings panel */
+.set{background:var(--card);border-radius:20px;padding:18px;display:flex;flex-direction:column;gap:14px}
+.crumb{font-size:13px;color:var(--sub)}
+.tiles{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+.tile{border:2px solid transparent;background:var(--bg);border-radius:14px;padding:6px 6px 8px;display:flex;flex-direction:column;gap:6px;align-items:stretch;font-size:13px;text-align:center;transition:border-color .2s,background .2s;position:relative}
+.tile[aria-pressed=true]{border-color:var(--pri);background:var(--sel);color:var(--onsel);font-weight:600}
+.th{height:42px;border-radius:8px;position:relative;overflow:hidden}
+.new{position:absolute;top:-7px;right:-4px;background:var(--pri);color:var(--onpri);font-size:11px;font-weight:600;border-radius:999px;padding:1px 7px}
+.custom{display:grid;grid-template-rows:1fr;transition:grid-template-rows .45s cubic-bezier(.34,1.2,.64,1),opacity .3s}
+.custom.closed{grid-template-rows:0fr;opacity:0}
+.custom>div{overflow:hidden;display:flex;flex-direction:column;gap:12px}
+.skins{display:flex;flex-direction:column;gap:4px}
+.sk{display:flex;gap:12px;align-items:center;border:0;background:none;border-radius:12px;padding:8px 10px;text-align:left;min-height:52px;transition:background .2s}
+.sk:hover{background:var(--card2)}
+.sk[aria-checked=true]{background:var(--sel);color:var(--onsel)}
+.sw{display:flex;border-radius:6px;overflow:hidden;flex:none;box-shadow:0 0 0 1px #0002}.sw i{width:10px;height:28px;display:block}
+.sk .t{flex:1;min-width:0}.sk b{display:block;font-weight:600;font-size:15px}.sk small{color:inherit;opacity:.75;font-size:13px}
+.wtag{background:var(--warnbg);color:var(--warn);border-radius:999px;font-size:12px;padding:2px 8px;font-weight:600;white-space:nowrap}
+.acts{display:flex;flex-wrap:wrap;gap:8px}
+.pb{border:1px solid var(--line);background:none;border-radius:999px;padding:8px 14px;min-height:40px;font-size:14px;color:var(--pri);font-weight:500}
+.pb:hover{background:var(--card2)}
+.pb.fill{background:var(--pri);color:var(--onpri);border-color:var(--pri)}
+.warns{background:var(--warnbg);color:var(--warn);border-radius:12px;padding:10px 12px;font-size:14px}
+.warns ul{margin:4px 0 0;padding-left:18px}
+.watch{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--sub)}
+.pulse{width:8px;height:8px;border-radius:50%;background:var(--pri)}
+.pulse.go{animation:pl .8s}
+@keyframes pl{0%{box-shadow:0 0 0 0 var(--pri)}100%{box-shadow:0 0 0 12px transparent}}
+
+/* editor */
+.ed{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:20px;align-items:start}
+@media(max-width:900px){.ed{grid-template-columns:minmax(0,1fr)}}
+.edbox{background:#0f1616;border-radius:16px;overflow:hidden;color:#dde4e3}
+.edbar{display:flex;gap:8px;align-items:center;padding:8px 10px 8px 14px;background:#1a2121;font-size:13px;flex-wrap:wrap}
+.edbar .f{flex:1;color:#bec9c8;font-family:"IBM Plex Mono",monospace}
+.edbar button{border:1px solid #3f4948;background:none;color:#9cf1f0;border-radius:999px;padding:6px 12px;min-height:36px;font-size:13px}
+.code{position:relative;height:560px}
+.code pre,.code textarea{position:absolute;inset:0;margin:0;padding:14px;border:0;font:13.5px/20px "IBM Plex Mono",monospace;white-space:pre;overflow:auto;tab-size:2;letter-spacing:0}
+.code textarea{width:100%;height:100%;resize:none;background:none;color:transparent;caret-color:#fff}
+.code textarea::selection{background:#4cdada55;color:transparent}
+.code pre{color:#dde4e3;pointer-events:none;scrollbar-width:none}
+.code textarea:focus-visible{outline:none}
+.j-k{color:#9cf1f0}.j-s{color:#ffd8a8}.j-n{color:#c9b8ff}.j-b{color:#ff9fb2}
+.code mark{background:#ff4f0026;color:inherit;border-radius:3px;box-shadow:0 0 0 2px #ff4f0040}
+
+/* skin editor */
+.view{display:flex;flex-direction:column;gap:14px}
+.view.enter{animation:vin .4s cubic-bezier(.2,.9,.3,1.05)}
+.view.back{animation:vback .4s cubic-bezier(.2,.9,.3,1.05)}
+@keyframes vin{from{transform:translateX(36px);opacity:0}}
+@keyframes vback{from{transform:translateX(-36px);opacity:0}}
+.edhead{display:flex;align-items:center;gap:6px}
+.edhead .grow{flex:1}
+.pb.ghost{border-color:transparent;padding-inline:8px}
+.ib{border:0;background:none;width:40px;height:40px;border-radius:50%;font-size:20px;color:var(--sub)}
+.ib:hover:not(:disabled){background:var(--card2)}.ib:disabled{opacity:.35;cursor:default}
+.seg.full{display:flex}.seg.full button{flex:1}
+.seg.sm button{padding:6px 10px;min-height:34px;font-size:13px}
+.seg.wrap{flex-wrap:wrap;border-radius:14px}
+.irow{display:flex;flex-direction:column;gap:6px;padding:10px 0;border-top:1px solid var(--line)}
+.il{display:flex;align-items:center;justify-content:space-between;gap:8px;font-weight:600;font-size:14px}
+.il small{font-weight:400;color:var(--sub);font-size:12px}
+.rst{border:0;background:none;color:var(--pri);font-size:12px;padding:2px 6px;border-radius:6px}
+.ic{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:13px}
+.cc{display:inline-flex;align-items:center;gap:6px;background:var(--bg);border-radius:10px;padding:4px 8px;flex-wrap:wrap}
+.cc select,.ic select,.fl select,.fl input,.crow input.hex,.addc input{font:inherit;font-size:14px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:6px 8px;min-height:34px}
+.cc select{border:0;padding-left:0;background:none}
+.ccw{width:20px;height:20px;border-radius:6px;box-shadow:0 0 0 1px #0003;flex:none}
+input[type=color]{width:32px;height:28px;border:0;padding:0;background:none;cursor:pointer}
+input[type=range]{accent-color:var(--pri);width:110px}
+.num{font:12px "IBM Plex Mono",monospace;color:var(--sub);min-width:3.2em}
+.lbl{display:inline-flex;align-items:center;gap:6px}
+.pick{font-size:13px;color:var(--sub);margin:0}
+.crows{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px;max-height:280px;overflow:auto;padding-right:4px}
+.crow{display:flex;align-items:center;gap:6px;background:var(--bg);border-radius:10px;padding:4px 6px;font-size:12px}
+.crow code{flex:1;font:12px "IBM Plex Mono",monospace;overflow:hidden;text-overflow:ellipsis}
+.crow.own code{font-weight:600;color:var(--pri)}
+.crow input.hex{width:76px;font:12px "IBM Plex Mono",monospace;min-height:28px;padding:3px 5px}
+.addc{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.hue{height:14px;border-radius:7px;display:flex;overflow:hidden}.hue i{flex:1}
+.fl{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:600}
+.newf{display:grid;grid-template-rows:1fr;transition:grid-template-rows .4s cubic-bezier(.34,1.2,.64,1),opacity .3s}
+.newf.closed{grid-template-rows:0fr;opacity:0}
+.newf>div{overflow:hidden;display:flex;flex-direction:column;gap:10px;background:var(--bg);border-radius:14px;padding:0 12px}
+.newf:not(.closed)>div{padding:12px}
+.warns li button{border:0;background:none;color:inherit;text-decoration:underline;padding:0;font:inherit;text-align:left}
+.win.picking .ph{outline:2px dashed #ff4f00;outline-offset:-2px}
+.win.picking .pk{outline:2px solid #ff4f00;outline-offset:-2px}
+.win.picking.pk{outline:3px solid #ff4f00;outline-offset:-3px}
+.tag{position:absolute;z-index:5;background:#ff4f00;color:#fff;font:600 11px Geist,sans-serif;padding:2px 6px;border-radius:5px;pointer-events:none;white-space:nowrap}
+.saved{color:var(--pri);font-size:13px}
+.view[hidden]{display:none}
+.st{padding:8px 14px;font-size:13px;border-top:1px solid #253030;color:#9cf1f0;min-height:36px}
+.st.err{color:#ffb4ab}
+.slots{display:grid;gap:6px}
+.slot{display:grid;grid-template-columns:9.5em minmax(0,1fr);gap:10px;padding:8px 0;border-bottom:1px solid var(--line);font-size:15px}
+.slot code{font:600 14px "IBM Plex Mono",monospace;color:var(--pri)}
+.kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:16px}
+.kv>div{background:var(--card);border-radius:16px;padding:16px}
+.kv code,.slot span code,p code{font-family:"IBM Plex Mono",monospace;font-size:.88em;background:var(--card2);padding:1px 5px;border-radius:5px}
+.rules{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px;margin-top:8px}
+.rules div{border-top:3px solid var(--pri);padding-top:10px}
+.rules div.no{border-color:var(--warn)}
+@media(prefers-reduced-motion:reduce){*,.win *{transition:none!important;animation:none!important}}
+</style>
+<style id="skincss"></style>
+</head>
+<body>
+
+<header class="band" style="padding-bottom:12px"><div class="in">
+ <h1>Custom style: the look lives in a file</h1>
+ <p class="lede">A fifth style beside Material, Glass, Soft and Retro 95. Pick a skin, or edit its file below, and the window restyles. Colors, fonts, corners, borders and shadows all come from the file; layout and motion stay the app's. <a href="editor.html" style="color:var(--pri)">See the skin editor window →</a> · <a href="flow.html" style="color:var(--pri)">Flows in Settings →</a></p>
+</div></header>
+
+<section class="band" style="padding-top:8px"><div class="in main">
+ <div class="stage">
+  <div class="bar">
+   <div class="seg" id="widths" role="group" aria-label="Window width"></div>
+   <div class="seg" id="modes" role="group" aria-label="Mode"></div>
+  </div>
+  <div class="frame">
+   <div class="win k-window" id="win">
+    <div class="k-titleBar"><span class="dots"><i></i><i></i><i></i></span><span class="grow">Scrcpy Vwr</span></div>
+    <div class="body">
+     <nav class="k-rail" id="rail"></nav>
+     <section class="k-panel list">
+      <div class="hd"><span class="disp">Devices</span></div>
+      <label class="k-field"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="q" placeholder="Search devices" aria-label="Search devices"></label>
+      <div id="rows" style="display:flex;flex-direction:column;gap:4px"></div>
+     </section>
+     <section class="k-panel detail">
+      <button class="back" id="back">← Back to list</button>
+      <div class="hd"><span class="disp" id="dname">Pixel 9</span></div>
+      <div class="chips" id="chips"></div>
+      <div class="k-card" id="card"></div>
+      <div class="btns">
+       <button class="k-button">▶ Mirror</button>
+       <button class="k-outlinedButton">Screenshot</button>
+       <button class="k-tonalButton">Install APK</button>
+       <button class="k-outlinedButton" disabled>Record</button>
+      </div>
+      <div class="row"><span>Turn the phone's screen off while mirroring</span><button class="k-switchTrack on" id="sw1" role="switch" aria-checked="true" aria-label="Turn screen off"><span class="k-switchThumb"></span></button></div>
+      <div class="row"><span>Stay awake</span><button class="k-switchTrack" id="sw2" role="switch" aria-checked="false" aria-label="Stay awake"><span class="k-switchThumb"></span></button></div>
+      <label class="k-field" style="max-width:260px"><span style="opacity:.75">Max size</span><input id="maxsize" value="1920" aria-label="Max size"></label>
+     </section>
+    </div>
+    <div class="badge" id="badge"></div>
+    <div class="tag" id="tag" hidden></div>
+   </div>
+  </div>
+  <p class="note" style="margin:0">Sample devices. Hover, press and click the controls: every state comes from the skin. Narrow the window to see that layouts don't change.</p>
+ </div>
+
+ <aside class="set" aria-label="Settings mockup">
+  <div id="edView" class="view" hidden>
+   <div class="edhead">
+    <button class="pb ghost" id="edBack">← Settings</button>
+    <span class="grow"></span>
+    <button class="ib" id="undoBtn" aria-label="Undo" title="Undo (⌘Z)">↶</button>
+    <button class="ib" id="redoBtn" aria-label="Redo" title="Redo (⇧⌘Z)">↷</button>
+    <button class="pb fill" id="saveBtn">Save</button>
+   </div>
+   <div><h3 style="margin:0">Skin editor</h3><span class="note" id="edFile"></span> <a class="note" href="editor.html" style="color:var(--pri)">See it as an app window →</a></div>
+   <div class="seg full" id="edTabs" role="tablist"></div>
+   <div id="insp"></div>
+   <div class="warns" id="edWarns" hidden></div>
+  </div>
+  <div id="setView" class="view">
+  <span class="crumb">Settings › Appearance</span>
+  <h3 style="margin:0">Style</h3>
+  <div class="tiles" id="tiles"></div>
+  <div class="custom" id="customBox"><div>
+   <div class="watch"><span class="pulse" id="pulse"></span><span id="watchTxt">Watching the skins folder. Saving a file applies it.</span></div>
+   <div class="skins" id="skins" role="radiogroup" aria-label="Skin"></div>
+   <div class="warns" id="warns" hidden></div>
+   <div class="acts">
+    <button class="pb fill" id="editBtn">Edit skin</button>
+    <button class="pb" id="newBtn">New skin…</button>
+    <button class="pb" id="importBtn">Import…</button>
+    <button class="pb" id="exportBtn">Export current look</button>
+    <button class="pb" id="folderBtn">Open skins folder</button>
+   </div>
+   <div class="newf closed" id="newForm"><div>
+    <label class="fl">Name<input id="newName" value="My skin" autocomplete="off"></label>
+    <label class="fl">Start from<select id="newBase"></select></label>
+    <p class="note" style="margin:0">The new file only says <code>"extends"</code>; every change you make in the editor is added on top.</p>
+    <div class="acts"><button class="pb fill" id="createBtn">Create and edit</button><button class="pb" id="cancelNew">Cancel</button></div>
+   </div></div>
+   <p class="note" id="actNote" style="margin:0">Import takes a <code>.json</code> skin or a dropped file. Export writes the look you have now (any style) as a skin to start from.</p>
+  </div></div>
+  </div>
+ </aside>
+</div></section>
+
+<section class="band" style="background:var(--card)"><div class="in ed">
+ <div>
+  <h2>The skin's file</h2>
+  <p class="note" style="font-size:15px">Edit it here or in the editor; both stay in step. The highlighted block is the part picked in the editor: <b id="partName">button</b>.</p>
+  <div class="edbox">
+   <div class="edbar"><span class="f" id="fname">skins/equalizer.json</span><button id="copyBtn">Copy</button><button id="resetBtn">Reset</button></div>
+   <div class="code"><pre id="hl" aria-hidden="true"></pre><textarea id="src" spellcheck="false" wrap="off" aria-label="Skin file"></textarea></div>
+   <div class="st" id="status">Applied.</div>
+  </div>
+ </div>
+ <div>
+  <h2>What a skin can set</h2>
+  <div class="kv" style="margin-bottom:16px">
+   <div><h3>Tokens (level 1)</h3><p class="note" style="font-size:14px;margin:0"><code>colors</code>: the full Material scheme plus bevel and soft-shadow tones, and your own names like <code>lcd</code>. <code>dark</code>: the colors for dark mode. <code>type</code>: body and display fonts, title weight, a size scale from 0.9 to 1.15. <code>shape.corner</code>: the default radius.</p></div>
+   <div><h3>Recipes (level 2)</h3><p class="note" style="font-size:14px;margin:0">One per control: <code>fill</code>, <code>text</code>, <code>border</code>, <code>corner</code>, <code>shadow</code>, <code>offset</code>, <code>brightness</code>, <code>font</code>, and <code>states</code> that override them.</p></div>
+  </div>
+  <div class="slots" id="slots"></div>
+ </div>
+</div></section>
+
+<section class="band"><div class="in">
+ <h2>How the app treats a skin file</h2>
+ <div class="rules">
+  <div><h3>Missing keys fall back</h3><p class="note">Anything a skin leaves out comes from Material, so a three-line file works. <code>"extends": "Equalizer"</code> starts from another skin instead.</p></div>
+  <div><h3>Values are flexible</h3><p class="note">A color is hex, a token like <code>$primary</code>, a token with alpha like <code>$primary/12</code>, or a gradient. Borders are <code>none</code>, <code>outline</code>, <code>bevel</code>, <code>bevelIn</code>, <code>soft</code> or <code>softIn</code>.</p></div>
+  <div><h3>Bad contrast warns, never blocks</h3><p class="note">The app checks text against its fill when it loads a skin and lists what reads poorly. Try the Fog skin.</p></div>
+  <div><h3>Live reload</h3><p class="note">The app watches the skins folder. Save the file in any editor and every open window restyles.</p></div>
+  <div class="no"><h3>Layout stays the app's</h3><p class="note">No positions, sizes or spacing. Every screen keeps working from 360 dp to full screen whatever the skin.</p></div>
+  <div class="no"><h3>Motion and code stay the app's</h3><p class="note">Springs and reduce motion are untouched. A skin is JSON only, never code, so a shared skin can't run anything.</p></div>
+ </div>
+</div></section>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+const BASE={
+ colors:{primary:"#006a6a",onPrimary:"#ffffff",primaryContainer:"#9cf1f0",onPrimaryContainer:"#002020",secondaryContainer:"#cce8e7",onSecondaryContainer:"#051f1f",
+  background:"#f4fbfa",surface:"#f4fbfa",surfaceContainer:"#e9efee",surfaceContainerHigh:"#e3e9e8",onSurface:"#161d1d",onSurfaceVariant:"#3f4948",
+  outline:"#6f7979",outlineVariant:"#bec9c8",error:"#ba1a1a",bevelHi:"#ffffff",bevelLight:"#dfdfdf",bevelShadow:"#808080",bevelDark:"#0a0a0a",softLight:"#ffffff",softDark:"#c9cfce",ok:"#1e8e3e"},
+ type:{font:"Geist",display:"Geist",titleWeight:600,scale:1},
+ shape:{corner:12},
+ components:{
+  window:{fill:"$background",text:"$onSurface"},
+  titleBar:{fill:"$surfaceContainer",text:"$onSurface"},
+  rail:{fill:"$background"},
+  railItem:{fill:"transparent",text:"$onSurfaceVariant",corner:16,states:{hover:{fill:"$onSurface/8"},selected:{fill:"$secondaryContainer",text:"$onSecondaryContainer"}}},
+  panel:{fill:"$surface",corner:16},
+  card:{fill:"$surfaceContainer",corner:12},
+  listRow:{fill:"transparent",corner:12,states:{hover:{fill:"$onSurface/8"},selected:{fill:"$secondaryContainer",text:"$onSecondaryContainer"}}},
+  button:{fill:"$primary",text:"$onPrimary",corner:20,states:{hover:{shadow:{y:1,blur:3,color:"#0004"}},pressed:{brightness:.9},disabled:{fill:"$onSurface/12",text:"$onSurface/38"}}},
+  outlinedButton:{fill:"transparent",text:"$primary",corner:20,border:{kind:"outline",color:"$outline"},states:{hover:{fill:"$primary/8"},pressed:{fill:"$primary/14"},disabled:{text:"$onSurface/38",border:{kind:"outline",color:"$onSurface/12"}}}},
+  tonalButton:{fill:"$secondaryContainer",text:"$onSecondaryContainer",corner:20,states:{pressed:{brightness:.94}}},
+  chip:{fill:"transparent",text:"$onSurfaceVariant",corner:8,border:{kind:"outline",color:"$outline"},states:{hover:{fill:"$onSurface/8"},selected:{fill:"$secondaryContainer",text:"$onSecondaryContainer",border:{kind:"outline",color:"$secondaryContainer"}}}},
+  switchTrack:{fill:"$surfaceContainerHigh",corner:999,border:{kind:"outline",color:"$outline",width:2},states:{checked:{fill:"$primary",border:{kind:"outline",color:"$primary",width:2}}}},
+  switchThumb:{fill:"$outline",corner:999,states:{checked:{fill:"$onPrimary"}}},
+  field:{fill:"transparent",text:"$onSurface",corner:4,border:{kind:"outline",color:"$outline"},states:{focus:{border:{kind:"outline",color:"$primary",width:2}}}}
+ }
+};
+const BASE_DARK={primary:"#4cdada",onPrimary:"#003737",primaryContainer:"#004f4f",onPrimaryContainer:"#9cf1f0",secondaryContainer:"#324b4b",onSecondaryContainer:"#cce8e7",
+ background:"#0e1515",surface:"#0e1515",surfaceContainer:"#1a2121",surfaceContainerHigh:"#252b2b",onSurface:"#dde4e3",onSurfaceVariant:"#bec9c8",outline:"#889392",outlineVariant:"#3f4948",
+ bevelHi:"#6f7979",bevelLight:"#3f4948",bevelShadow:"#0a0f0f",bevelDark:"#000000",softLight:"#253030",softDark:"#060a0a"};
+
+const SLOTS=[["window","The window behind everything"],["titleBar","The title bar"],["rail","The navigation rail"],["railItem","Rail entries: hover, selected"],["panel","List and detail panes"],["card","Info cards"],["listRow","List rows: hover, selected"],["button","Filled buttons: hover, pressed, disabled"],["outlinedButton","Outlined buttons"],["tonalButton","Tonal buttons"],["chip","Chips: hover, selected"],["switchTrack","Switch track: checked"],["switchThumb","Switch thumb: checked"],["field","Text fields: focus"]];
+const MORE="In the app also: dialog, menu, tab, checkbox, slider, scrollbar, tooltip.";
+
+const SAMPLES=[
+ {id:"material",file:"Built in",skin:{format:1,name:"Material",author:"Scrcpy Vwr"}},
+ {id:"equalizer",file:"skins/equalizer.json",skin:{format:1,name:"Equalizer",author:"Sample",
+  colors:{background:"#1b1c22",surface:"#23252d",surfaceContainer:"#2c2f38",surfaceContainerHigh:"#363a45",onSurface:"#d7dbe2",onSurfaceVariant:"#9aa1ad",
+   primary:"#5dff86",onPrimary:"#07120a",secondaryContainer:"#0a120c",onSecondaryContainer:"#5dff86",outline:"#545a68",lcd:"#0a120c",
+   bevelHi:"#7a8193",bevelLight:"#4a4f5c",bevelShadow:"#15161b",bevelDark:"#000000"},
+  type:{font:"Chakra Petch",display:"VT323",titleWeight:400,scale:1},
+  shape:{corner:0},
+  components:{
+   titleBar:{fill:{gradient:["#545b6c","#2a2d36"]},text:"#e9ecf2",border:{kind:"bevel"}},
+   rail:{fill:"$surface",border:{kind:"bevel"}},
+   railItem:{corner:0,states:{hover:{fill:"$surfaceContainerHigh"},selected:{fill:"$lcd",text:"$primary",border:{kind:"bevelIn"}}}},
+   panel:{corner:0,border:{kind:"bevel"}},
+   card:{fill:"$lcd",text:"$primary",corner:0,border:{kind:"bevelIn"},shadow:{blur:14,color:"$primary/18",inset:true}},
+   listRow:{corner:0,states:{hover:{fill:"$surfaceContainerHigh"},selected:{fill:"$lcd",text:"$primary",border:{kind:"bevelIn"}}}},
+   button:{fill:{gradient:["#626a7e","#3a3f4b"]},text:"#eef1f6",corner:0,border:{kind:"bevel"},states:{hover:{brightness:1.15},pressed:{fill:{gradient:["#3a3f4b","#626a7e"]},border:{kind:"bevelIn"},offset:[1,1]},disabled:{text:"#6b7182",brightness:.8}}},
+   outlinedButton:{fill:"$surfaceContainer",text:"$onSurface",corner:0,border:{kind:"bevel"},states:{pressed:{border:{kind:"bevelIn"},offset:[1,1]},disabled:{text:"#5b6172"}}},
+   tonalButton:{fill:"$lcd",text:"$primary",corner:0,border:{kind:"bevel"},states:{pressed:{border:{kind:"bevelIn"}}}},
+   chip:{fill:"$surfaceContainer",corner:0,border:{kind:"bevel"},states:{selected:{fill:"$lcd",text:"$primary",border:{kind:"bevelIn"}}}},
+   switchTrack:{fill:"$lcd",corner:0,border:{kind:"bevelIn"},states:{checked:{fill:"$lcd",border:{kind:"bevelIn"}}}},
+   switchThumb:{fill:{gradient:["#7a8193","#3a3f4b"]},corner:0,border:{kind:"bevel"},states:{checked:{fill:{gradient:["#8dffa8","#1f9a3c"]},shadow:{blur:10,color:"$primary/60"}}}},
+   field:{fill:"$lcd",text:"$primary",corner:0,border:{kind:"bevelIn"},states:{focus:{border:{kind:"bevelIn"},shadow:{blur:8,color:"$primary/50"}}}}
+  }}},
+ {id:"brutal",file:"skins/brutal.json",skin:{format:1,name:"Brutal",author:"Sample",
+  colors:{background:"#f1efe8",surface:"#ffffff",surfaceContainer:"#ffffff",surfaceContainerHigh:"#ececec",onSurface:"#111111",onSurfaceVariant:"#333333",
+   primary:"#2b44ff",onPrimary:"#ffffff",secondaryContainer:"#ffe14d",onSecondaryContainer:"#111111",outline:"#111111"},
+  dark:{colors:{background:"#161616",surface:"#222222",surfaceContainer:"#222222",surfaceContainerHigh:"#2e2e2e",onSurface:"#f4f4f4",onSurfaceVariant:"#d0d0d0",
+   primary:"#8c9bff",onPrimary:"#111111",secondaryContainer:"#ffe14d",onSecondaryContainer:"#111111",outline:"#f4f4f4"}},
+  type:{font:"Archivo",display:"Archivo",titleWeight:900,scale:1.02},
+  shape:{corner:0},
+  components:{
+   titleBar:{fill:"$secondaryContainer",text:"#111111",border:{kind:"outline",color:"$outline",width:2}},
+   rail:{fill:"$surface",border:{kind:"outline",color:"$outline",width:2}},
+   railItem:{corner:0,states:{selected:{fill:"$secondaryContainer",text:"$onSecondaryContainer",border:{kind:"outline",color:"$outline",width:2}}}},
+   panel:{corner:0,border:{kind:"outline",color:"$outline",width:2},shadow:{x:5,y:5,color:"$outline"}},
+   card:{fill:"$background",corner:0,border:{kind:"outline",color:"$outline",width:2}},
+   listRow:{corner:0,states:{selected:{fill:"$secondaryContainer",text:"$onSecondaryContainer",border:{kind:"outline",color:"$outline",width:2},shadow:{x:3,y:3,color:"$outline"}}}},
+   button:{fill:"$primary",text:"$onPrimary",corner:0,border:{kind:"outline",color:"$outline",width:2},shadow:{x:4,y:4,color:"$outline"},states:{hover:{offset:[-1,-1],shadow:{x:5,y:5,color:"$outline"}},pressed:{offset:[3,3],shadow:{x:1,y:1,color:"$outline"}},disabled:{fill:"$surfaceContainerHigh",text:"#777777",shadow:{color:"transparent"}}}},
+   outlinedButton:{fill:"$surface",text:"$onSurface",corner:0,border:{kind:"outline",color:"$outline",width:2},shadow:{x:4,y:4,color:"$outline"},states:{pressed:{offset:[3,3],shadow:{x:1,y:1,color:"$outline"}},disabled:{text:"#888888",shadow:{color:"transparent"}}}},
+   tonalButton:{fill:"$secondaryContainer",text:"$onSecondaryContainer",corner:0,border:{kind:"outline",color:"$outline",width:2},shadow:{x:4,y:4,color:"$outline"},states:{pressed:{offset:[3,3],shadow:{x:1,y:1,color:"$outline"}}}},
+   chip:{corner:0,border:{kind:"outline",color:"$outline",width:2},states:{selected:{fill:"$onSurface",text:"$surface",border:{kind:"outline",color:"$outline",width:2}}}},
+   switchTrack:{corner:0,border:{kind:"outline",color:"$outline",width:2},states:{checked:{fill:"$primary",border:{kind:"outline",color:"$outline",width:2}}}},
+   switchThumb:{fill:"$onSurface",corner:0,states:{checked:{fill:"$secondaryContainer",border:{kind:"outline",color:"$outline",width:2}}}},
+   field:{fill:"$surface",corner:0,border:{kind:"outline",color:"$outline",width:2},states:{focus:{shadow:{x:3,y:3,color:"$primary"}}}}
+  }}},
+ {id:"candy",file:"skins/candy.json",skin:{format:1,name:"Candy",author:"Sample",
+  colors:{background:"#ffe9f1",surface:"#ffe9f1",surfaceContainer:"#ffe9f1",surfaceContainerHigh:"#ffdbe8",onSurface:"#4a2236",onSurfaceVariant:"#80506a",
+   primary:"#e8357a",onPrimary:"#ffffff",secondaryContainer:"#c9f5e3",onSecondaryContainer:"#0f5a40",outline:"#e8a9c1",softLight:"#fffafc",softDark:"#e6b3c6"},
+  dark:{colors:{background:"#3a2230",surface:"#3a2230",surfaceContainer:"#3a2230",surfaceContainerHigh:"#452a39",onSurface:"#ffd9e7",onSurfaceVariant:"#e2adc2",
+   primary:"#ff8ab8",onPrimary:"#3a0019",secondaryContainer:"#1d4a3a",onSecondaryContainer:"#c9f5e3",outline:"#a8708a",softLight:"#4d2e40",softDark:"#251520"}},
+  type:{font:"Nunito",display:"Nunito",titleWeight:800,scale:1.04},
+  shape:{corner:22},
+  components:{
+   titleBar:{fill:"$surface",text:"$onSurfaceVariant"},
+   rail:{fill:"$surface",corner:24,border:{kind:"soft"}},
+   railItem:{corner:18,states:{hover:{fill:"$surfaceContainerHigh"},selected:{fill:"$surface",text:"$primary",border:{kind:"softIn"}}}},
+   panel:{corner:26,border:{kind:"soft"}},
+   card:{fill:"$surface",corner:20,border:{kind:"softIn"}},
+   listRow:{corner:18,states:{selected:{fill:"$surface",text:"$primary",border:{kind:"softIn"}}}},
+   button:{fill:{gradient:["#ff7fb0","#e8357a"],angle:160},text:"$onPrimary",corner:999,border:{kind:"soft"},states:{hover:{brightness:1.06},pressed:{border:{kind:"softIn"},brightness:.95},disabled:{fill:"$surface",text:"$outline"}}},
+   outlinedButton:{fill:"$surface",text:"$primary",corner:999,border:{kind:"soft"},states:{pressed:{border:{kind:"softIn"}},disabled:{text:"$outline",border:{kind:"none"}}}},
+   tonalButton:{fill:"$secondaryContainer",text:"$onSecondaryContainer",corner:999,border:{kind:"soft"},states:{pressed:{border:{kind:"softIn"}}}},
+   chip:{fill:"$surface",corner:999,border:{kind:"soft"},states:{selected:{text:"$primary",border:{kind:"softIn"}}}},
+   switchTrack:{fill:"$surface",corner:999,border:{kind:"softIn"},states:{checked:{fill:"$secondaryContainer",border:{kind:"softIn"}}}},
+   switchThumb:{fill:"$outline",corner:999,states:{checked:{fill:"$primary"}}},
+   field:{fill:"$surface",corner:999,border:{kind:"softIn"},states:{focus:{border:{kind:"softIn"},shadow:{blur:0,spread:2,color:"$primary/50"}}}}
+  }}},
+ {id:"mainframe",file:"skins/mainframe.json",skin:{format:1,name:"Mainframe",author:"Sample",
+  colors:{background:"#0a1f8f",surface:"#0a1f8f",surfaceContainer:"#0a1f8f",surfaceContainerHigh:"#1530b0",onSurface:"#ffffff",onSurfaceVariant:"#aab8ff",
+   primary:"#ffff55",onPrimary:"#0a1f8f",secondaryContainer:"#00aaaa",onSecondaryContainer:"#000000",outline:"#aab8ff"},
+  type:{font:"IBM Plex Mono",display:"IBM Plex Mono",titleWeight:600,scale:.95},
+  shape:{corner:0},
+  components:{
+   titleBar:{fill:"#00aaaa",text:"#000000"},
+   rail:{border:{kind:"outline",color:"$outline",width:3,style:"double"}},
+   railItem:{corner:0,states:{selected:{fill:"$primary",text:"$onPrimary"}}},
+   panel:{corner:0,border:{kind:"outline",color:"$outline",width:3,style:"double"}},
+   card:{fill:"#000000",text:"#55ff55",corner:0},
+   listRow:{corner:0,states:{hover:{fill:"$surfaceContainerHigh"},selected:{fill:"$secondaryContainer",text:"$onSecondaryContainer"}}},
+   button:{fill:"$primary",text:"$onPrimary",corner:0,states:{pressed:{fill:"#ffffff"},disabled:{fill:"$surfaceContainerHigh",text:"$outline"}}},
+   outlinedButton:{text:"$primary",corner:0,border:{kind:"outline",color:"$primary",style:"dashed"},states:{hover:{fill:"$surfaceContainerHigh"},disabled:{text:"$outline",border:{kind:"outline",color:"$outline",style:"dashed"}}}},
+   tonalButton:{fill:"$secondaryContainer",text:"$onSecondaryContainer",corner:0},
+   chip:{corner:0,border:{kind:"outline",color:"$outline"},states:{selected:{fill:"$onSurface",text:"$surface"}}},
+   switchTrack:{fill:"#000000",corner:0,border:{kind:"outline",color:"$outline"},states:{checked:{fill:"#000000",border:{kind:"outline",color:"$primary"}}}},
+   switchThumb:{fill:"$outline",corner:0,states:{checked:{fill:"$primary"}}},
+   field:{fill:"#000000",text:"$primary",corner:0,border:{kind:"outline",color:"$outline"},states:{focus:{border:{kind:"outline",color:"$primary",width:2}}}}
+  }}},
+ {id:"fog",file:"skins/fog.json",skin:{format:1,name:"Fog",author:"Sample",extends:"Material",
+  colors:{onSurface:"#9aa4a3",onSurfaceVariant:"#aab3b2",primary:"#9fd6d6",onPrimary:"#ffffff",onSecondaryContainer:"#7fa3a2"},
+  shape:{corner:6}}}
+];
+
+const st={skin:"equalizer",style:"Custom",mode:"Light",width:"Full",device:0,edits:{},sel:"button",state:"normal",tab:"parts",editing:false,created:[],hue:200};
+const WIDTHS={"360":360,"520":520,"700":700,"Full":1000};
+const STYLES=["Material","Glass","Soft","Retro 95","Custom"];
+const DEVICES=[
+ {name:"Pixel 9",sub:"USB · Android 15",dot:"$ok",specs:[["Screen","1080 × 2424"],["Battery","82%"],["Refresh","120 Hz"],["API","35"]],chips:["USB","Wi-Fi"]},
+ {name:"Galaxy A15",sub:"Wi-Fi · Android 14",dot:"$ok",specs:[["Screen","1080 × 2340"],["Battery","41%"],["Refresh","90 Hz"],["API","34"]],chips:["Wi-Fi"]},
+ {name:"Emulator API 36",sub:"Not running",dot:"$outline",specs:[["Screen","1344 × 2992"],["Battery","100%"],["Refresh","60 Hz"],["API","36"]],chips:["Emulator"]},
+ {name:"Lab tablet",sub:"Remote · not reachable",dot:"$error",specs:[["Screen","1600 × 2560"],["Battery","n/a"],["Refresh","60 Hz"],["API","33"]],chips:["Remote"]}];
+const RAIL=[["Devices",'<rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/>'],["Presets",'<path d="M4 6h16M4 12h10M4 18h6"/>'],["Actions",'<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>'],["Many",'<rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="16" rx="1.5"/>'],["Settings",'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/>']];
+let railSel=0,chipSel=new Set(["USB"]);
+
+const isObj=o=>o&&typeof o==="object"&&!Array.isArray(o);
+function merge(a,b){const r={...a};for(const k in b){if(b[k]===undefined)continue;r[k]=isObj(a?.[k])&&isObj(b[k])?merge(a[k],b[k]):b[k]}return r}
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const textOf=e=>st.edits[e.id]??JSON.stringify(e.skin,null,2);
+
+function parse(e){try{return [JSON.parse(textOf(e)),null]}catch(x){return [null,x.message]}}
+function chain(s,depth=0){
+ if(!s||depth>3)return [];
+ const p=s.extends&&SAMPLES.find(e=>e.skin.name.toLowerCase()===String(s.extends).toLowerCase());
+ return [...(p?chain(parse(p)[0],depth+1):[]),s];
+}
+function resolve(s,mode){
+ const ch=chain(s);let m=BASE;for(const c of ch)m=merge(m,{type:c.type,shape:c.shape,components:c.components,colors:c.colors});
+ // Dark mode: a skin's own "dark" block wins; a skin that only tweaks Material (no palette of its own) rides
+ // Material's dark colors; a skin with its own palette and no dark block keeps one look in both modes.
+ const darkCh=ch.filter(c=>c.dark?.colors);
+ const ownPalette=ch.some(c=>c.colors&&!c.extends);
+ let colors=m.colors,oneLook=false;
+ if(mode==="Dark"){
+  if(darkCh.length)colors=darkCh.reduce((a,c)=>({...a,...c.dark.colors}),colors);
+  else if(!ownPalette)colors=ch.reduce((a,c)=>({...a,...(c.colors||{})}),{...BASE.colors,...BASE_DARK});
+  else oneLook=true;
+ }
+ return {m,colors,oneLook};
+}
+
+/* ---- CSS from recipes ---- */
+function col(c){if(c==null)return null;c=String(c);if(c[0]!=="$")return c;const [n,a]=c.slice(1).split("/");return a?`color-mix(in srgb, var(--c-${n}) ${a}%, transparent)`:`var(--c-${n})`}
+function fill(f){if(f==null)return null;if(isObj(f)&&f.gradient)return `linear-gradient(${f.angle??180}deg,${f.gradient.map(col).join(",")})`;return col(f)}
+function edge(b){
+ if(!b)return ["0 solid transparent",[]];
+ const w=b.width??1;
+ switch(b.kind){
+  case "outline":return [`${w}px ${b.style||"solid"} ${col(b.color||"$outline")}`,[]];
+  case "bevel":return ["0 solid transparent",["inset 1px 1px 0 var(--c-bevelHi)","inset -1px -1px 0 var(--c-bevelDark)","inset 2px 2px 0 var(--c-bevelLight)","inset -2px -2px 0 var(--c-bevelShadow)"]];
+  case "bevelIn":return ["0 solid transparent",["inset 1px 1px 0 var(--c-bevelShadow)","inset -1px -1px 0 var(--c-bevelHi)","inset 2px 2px 0 var(--c-bevelDark)","inset -2px -2px 0 var(--c-bevelLight)"]];
+  case "soft":return ["0 solid transparent",["-5px -5px 12px var(--c-softLight)","5px 5px 12px var(--c-softDark)"]];
+  case "softIn":return ["0 solid transparent",["inset 4px 4px 8px var(--c-softDark)","inset -4px -4px 8px var(--c-softLight)"]];
+  default:return ["0 solid transparent",[]];
+ }
+}
+function shadows(s){return (Array.isArray(s)?s:s?[s]:[]).map(x=>`${x.inset?"inset ":""}${x.x||0}px ${x.y||0}px ${x.blur||0}px ${x.spread||0}px ${col(x.color||"#0004")}`)}
+function decls(r,corner){
+ const d=[];const f=fill(r.fill);
+ if(f)d.push(f.includes("gradient")?`background:${f}`:`background:${f}`);
+ if(r.text)d.push(`color:${col(r.text)}`);
+ const [b,sh]=edge(r.border);d.push(`border:${b}`);
+ const all=[...sh,...shadows(r.shadow)];d.push(`box-shadow:${all.length?all.join(","):"none"}`);
+ d.push(`border-radius:${Math.max(0,r.corner??corner)}px`);
+ if(r.font)d.push(`font-family:${r.font==="display"?"var(--f-display)":fam(r.font)}`);
+ d.push(`filter:${r.brightness?`brightness(${r.brightness})`:"none"}`);
+ if(r.offset)d.push(`transform:translate(${r.offset[0]}px,${r.offset[1]}px)`);
+ return d.join(";");
+}
+const STATE_SEL={hover:":hover:not(:disabled)",selected:".sel",pressed:":active:not(:disabled)",focus:":focus-within",checked:".on",disabled:":disabled"};
+const ORDER=["hover","selected","checked","focus","pressed","disabled"];
+const STATES={railItem:["hover","selected"],listRow:["hover","selected"],chip:["hover","selected"],button:["hover","pressed","disabled"],outlinedButton:["hover","pressed","disabled"],tonalButton:["hover","pressed","disabled"],switchTrack:["checked"],switchThumb:["checked"],field:["focus"]};
+const FONTS=["Geist","Chakra Petch","VT323","Archivo","Nunito","IBM Plex Mono"];
+function fam(n){return `"${n}",${/Mono/.test(n)?"ui-monospace,monospace":"system-ui,sans-serif"}`}
+function css(m){
+ const out=[];const corner=m.shape?.corner??12;
+ for(const [k,r0] of Object.entries(m.components||{})){
+  if(!SLOTS.some(s=>s[0]===k))continue;
+  const {states,...r}=r0;const sel=k==="window"?".win#win":`.win .k-${k}`;
+  out.push(`${sel}{${decls(r,corner)}}`);
+  for(const s of ORDER){if(!states?.[s])continue;
+   // .f-<state> lets the editor show a state without hovering or pressing.
+   const ss=k==="switchThumb"&&s==="checked"?".win .k-switchTrack.on .k-switchThumb,.win .k-switchThumb.f-checked":`${sel}${STATE_SEL[s]},${sel}.f-${s}`;
+   out.push(`${ss}{${decls(merge(r,states[s]),corner)}}`)}
+ }
+ return out.join("\n");
+}
+
+/* ---- contrast ---- */
+function hex(c,colors){if(c==null)return null;c=String(c);if(c.includes("/"))return null;if(c[0]==="$")c=colors[c.slice(1)];if(!c||!/^#[0-9a-f]{3,8}$/i.test(c))return null;
+ if(c.length<6)c="#"+[...c.slice(1,4)].map(x=>x+x).join("");return c.slice(0,7)}
+function lum(h){const v=[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)/255).map(x=>x<=.03928?x/12.92:((x+.055)/1.055)**2.4);return .2126*v[0]+.7152*v[1]+.0722*v[2]}
+function ratio(a,b){const [x,y]=[lum(a),lum(b)].sort((p,q)=>q-p);return (x+.05)/(y+.05)}
+function checks(m,colors){
+ const C=m.components,f=r=>{const x=r?.fill;return isObj(x)&&x.gradient?x.gradient[0]:x};
+ const win=hex(f(C.window),colors);
+ const bg=r=>{const h=hex(f(r),colors);return f(r)==="transparent"||!f(r)?hex(f(C.panel),colors)||win:h};
+ const selRow=merge(C.listRow,C.listRow.states?.selected||{});
+ const list=[["Body text on panes","panel","normal",C.panel.text||C.window.text,bg(C.panel),4.5],["Filled button text","button","normal",C.button.text,bg(C.button),3],
+  ["Selected row text","listRow","selected",selRow.text||C.window.text,bg(selRow),4.5],["Text field text","field","normal",C.field.text||C.window.text,bg(C.field),4.5],
+  ["Title bar text","titleBar","normal",C.titleBar.text||C.window.text,bg(C.titleBar),3]];
+ const out=[];for(const [n,slot,state,t,b,min] of list){const a=hex(t,colors);if(!a||!b)continue;const r=ratio(a,b);if(r<min)out.push({msg:`${n}: ${r.toFixed(1)}:1 (needs ${min}:1)`,slot,state})}
+ return out;
+}
+const warnHtml=(w,jump)=>`<b>${w.length} contrast ${w.length>1?"warnings":"warning"}</b><ul>${w.map(x=>`<li>${jump?`<button data-jump="${x.slot}:${x.state}">${esc(x.msg)}</button>`:esc(x.msg)}</li>`).join("")}</ul>`;
+
+/* ---- oklch, for "colors from one hue" ---- */
+function ok(L,C,h){const a=C*Math.cos(h*Math.PI/180),b=C*Math.sin(h*Math.PI/180);
+ const l=(L+.3963377774*a+.2158037573*b)**3,m=(L-.1055613458*a-.0638541728*b)**3,s=(L-.0894841775*a-1.291485548*b)**3;
+ const f=x=>{x=x<=.0031308?12.92*x:1.055*x**(1/2.4)-.055;return Math.round(Math.min(1,Math.max(0,x))*255).toString(16).padStart(2,"0")};
+ return "#"+f(4.0767416621*l-3.3077115913*m+.2309699292*s)+f(-1.2684380046*l+2.6097574011*m-.3413193965*s)+f(-.0041960863*l-.7034186147*m+1.707614701*s)}
+function fromHue(h,dark){return dark?{primary:ok(.78,.13,h),onPrimary:ok(.25,.06,h),secondaryContainer:ok(.35,.05,h),onSecondaryContainer:ok(.9,.04,h),background:ok(.18,.015,h),surface:ok(.2,.015,h),surfaceContainer:ok(.24,.02,h),surfaceContainerHigh:ok(.29,.02,h),onSurface:ok(.93,.01,h),onSurfaceVariant:ok(.8,.02,h),outline:ok(.6,.03,h)}
+ :{primary:ok(.5,.14,h),onPrimary:"#ffffff",secondaryContainer:ok(.9,.05,h),onSecondaryContainer:ok(.25,.05,h),background:ok(.98,.008,h),surface:ok(.98,.008,h),surfaceContainer:ok(.94,.015,h),surfaceContainerHigh:ok(.91,.02,h),onSurface:ok(.22,.02,h),onSurfaceVariant:ok(.42,.03,h),outline:ok(.6,.03,h)}}
+
+/* ---- render ---- */
+function swatch(e){const [s]=parse(e);if(!s)return "";const {colors,m}=resolve(s,st.mode);const g=x=>{const v=isObj(x)&&x.gradient?x.gradient[0]:x;return hex(v,colors)||"#888"};
+ return [g(m.components.window.fill),g(m.components.panel.fill),colors.primary,colors.secondaryContainer,colors.onSurface].map(c=>`<i style="background:${esc(c)}"></i>`).join("")}
+function warnsFor(e){const [s]=parse(e);if(!s)return [{msg:"File has a JSON error"}];const {m,colors}=resolve(s,st.mode);return checks(m,colors)}
+const cur=()=>SAMPLES.find(x=>x.id===st.skin)||SAMPLES[1];
+
+function applySkin(){
+ const win=$("win");
+ const e=st.style==="Custom"?cur():SAMPLES[0];
+ const [s,err]=parse(e);
+ $("status").className="st"+(err?" err":"");
+ if(err){$("status").textContent="Not applied, the last good version stays: "+err;return}
+ const {m,colors,oneLook}=resolve(s,st.mode);
+ for(const [k,v] of Object.entries(colors))if(typeof v==="string")win.style.setProperty("--c-"+k,v);
+ const t=m.type||{};win.style.setProperty("--f-body",fam(t.font||"Geist"));win.style.setProperty("--f-display",fam(t.display||t.font||"Geist"));
+ win.style.setProperty("--tw",t.titleWeight||600);win.style.setProperty("--scale",Math.min(1.15,Math.max(.9,+t.scale||1)));
+ $("skincss").textContent=css(m);
+ const known=["format","name","author","extends","colors","dark","type","shape","components"];
+ const unk=Object.keys(s).filter(k=>!known.includes(k)).concat(Object.keys(s.components||{}).filter(k=>!SLOTS.some(x=>x[0]===k)).map(k=>"components."+k));
+ $("status").textContent="Applied."+(oneLook&&st.mode==="Dark"?" This skin has one look, so dark mode uses the same colors.":"")+(unk.length?` Ignored unknown keys: ${unk.join(", ")}.`:"");
+ const w=st.style==="Custom"?checks(m,colors):[];
+ $("warns").hidden=!w.length;$("warns").innerHTML=w.length?warnHtml(w,false):"";
+ $("edWarns").hidden=!w.length;$("edWarns").innerHTML=w.length?warnHtml(w,true):"";
+ const b=$("badge");
+ if(st.style!=="Custom"&&st.style!=="Material"){b.textContent=`${st.style} stays as it is today (shown here as Material)`;b.classList.add("show")}else b.classList.remove("show");
+}
+
+function renderApp(){
+ $("rail").innerHTML=RAIL.map(([n,p],i)=>`<button class="k-railItem${i===railSel?" sel":""}" data-r="${i}" aria-label="${n}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${p}</svg><span>${n}</span></button>`).join("");
+ const q=$("q").value.toLowerCase();
+ $("rows").innerHTML=DEVICES.map((d,i)=>[d,i]).filter(([d])=>d.name.toLowerCase().includes(q)).map(([d,i])=>`<button class="k-listRow${i===st.device?" sel":""}" data-d="${i}"><span class="dot" style="background:${col(d.dot)}"></span><span class="t"><b>${esc(d.name)}</b><small>${esc(d.sub)}</small></span></button>`).join("");
+ const d=DEVICES[st.device];
+ $("dname").textContent=d.name;
+ $("chips").innerHTML=["USB","Wi-Fi","Remote","Emulator"].map(c=>`<button class="k-chip${chipSel.has(c)?" sel":""}" data-c="${c}">${chipSel.has(c)?"✓ ":""}${c}</button>`).join("");
+ $("card").innerHTML=d.specs.map(([k,v])=>`<div><small>${k}</small><b>${esc(v)}</b></div>`).join("");
+ marks();
+}
+
+function renderSettings(){
+ const thumbs={Material:"background:linear-gradient(#e9efee 0 30%,#f4fbfa 0);box-shadow:inset 0 0 0 1px #bec9c8",Glass:"background:linear-gradient(135deg,#8fd3f4,#c3a6ff)",Soft:"background:#e6ebea;box-shadow:inset 3px 3px 6px #c3c9c8,inset -3px -3px 6px #fff",
+  "Retro 95":"background:linear-gradient(#000080 0 28%,#c0c0c0 0);box-shadow:inset 1px 1px #fff,inset -1px -1px #000",Custom:"background:conic-gradient(from 45deg,#5dff86,#2b44ff,#e8357a,#ffe14d,#5dff86)"};
+ $("tiles").innerHTML=STYLES.map(s=>`<button class="tile" aria-pressed="${s===st.style}" data-s="${s}"><span class="th" style="${thumbs[s]}"></span>${s}${s==="Custom"?'<span class="new">New</span>':""}</button>`).join("");
+ $("customBox").classList.toggle("closed",st.style!=="Custom");
+ $("skins").innerHTML=SAMPLES.map(e=>{const [s]=parse(e);const w=warnsFor(e);return `<button class="sk" role="radio" aria-checked="${e.id===st.skin}" data-k="${e.id}"><span class="sw">${swatch(e)}</span><span class="t"><b>${esc(s?.name||e.skin.name)}${st.edits[e.id]!=null?" · edited":""}</b><small>${esc(e.file)}${s?.extends?" · extends "+esc(s.extends):""}</small></span>${w.length?`<span class="wtag">${w.length} warning${w.length>1?"s":""}</span>`:""}</button>`}).join("");
+ $("editBtn").textContent=st.skin==="material"?"Duplicate to edit":"Edit skin";
+ $("newBase").innerHTML=SAMPLES.map(e=>`<option ${e.id===st.skin?"selected":""}>${esc(parse(e)[0]?.name||e.skin.name)}</option>`).join("");
+ $("widths").innerHTML=Object.keys(WIDTHS).map(k=>`<button aria-pressed="${k===st.width}" data-w="${k}">${k==="Full"?"Full":k+" dp"}</button>`).join("");
+ $("modes").innerHTML=["Light","Dark"].map(k=>`<button aria-pressed="${k===st.mode}" data-m="${k}">${k}</button>`).join("");
+}
+function renderSlots(){$("slots").innerHTML=SLOTS.map(([k,d])=>`<div class="slot"><code>${k}</code><span>${d}</span></div>`).join("")+`<p class="note" style="margin-top:8px">${MORE}</p>`}
+
+/* ---- the code view: JSON with the picked part highlighted ---- */
+const JRE=/("(?:\\.|[^"\\])*")(\s*:)?|(-?\d+(?:\.\d+)?(?:e[+-]?\d+)?)|\b(true|false|null)\b/g;
+function hlJSON(s){let o="",last=0;s.replace(JRE,(m0,str,colon,num,kw,i)=>{o+=esc(s.slice(last,i));
+ o+=str?`<span class="${colon?"j-k":"j-s"}">${esc(str)}</span>${colon?esc(colon):""}`:num?`<span class="j-n">${num}</span>`:`<span class="j-b">${kw}</span>`;last=i+m0.length;return m0});return o+esc(s.slice(last))}
+function blockOf(text,slot){
+ const c=text.indexOf('"components"');if(c<0)return null;
+ const m=new RegExp(`"${slot}"\\s*:\\s*\\{`).exec(text.slice(c));if(!m)return null;
+ const start=c+m.index;let i=start+m[0].length-1,depth=0,inStr=false;
+ for(;i<text.length;i++){const ch=text[i];if(inStr){if(ch==="\\")i++;else if(ch==='"')inStr=false;continue}
+  if(ch==='"')inStr=true;else if(ch==="{")depth++;else if(ch==="}"&&--depth===0)return [start,i+1]}
+ return null;
+}
+let scrolledTo="";
+function renderCode(fromTyping){
+ const e=cur(),text=textOf(e),ta=$("src");
+ $("fname").textContent=e.file==="Built in"?"Material (built in, read only: duplicate it to edit)":e.file;
+ if(!fromTyping)ta.value=text;ta.readOnly=e.id==="material";
+ const b=blockOf(text,st.sel);
+ $("hl").innerHTML=(b?hlJSON(text.slice(0,b[0]))+"<mark>"+hlJSON(text.slice(b[0],b[1]))+"</mark>"+hlJSON(text.slice(b[1])):hlJSON(text))+"\n";
+ $("partName").textContent=st.sel+(b?"":" (not in this file: it uses the inherited recipe)");
+ const key=e.id+st.sel;
+ if(b&&scrolledTo!==key&&!fromTyping){scrolledTo=key;ta.scrollTop=Math.max(0,(text.slice(0,b[0]).split("\n").length-1)*20-60)}
+ $("hl").scrollTop=ta.scrollTop;$("hl").scrollLeft=ta.scrollLeft;
+}
+$("src").addEventListener("scroll",()=>{$("hl").scrollTop=$("src").scrollTop;$("hl").scrollLeft=$("src").scrollLeft});
+
+/* ---- the skin editor ---- */
+let undo=[],redo=[],pending=false;
+const getPath=(o,p)=>p.reduce((a,k)=>a?.[k],o);
+function setPath(o,p,v){
+ const trail=[o];let a=o;for(const k of p.slice(0,-1)){if(!isObj(a[k]))a[k]={};a=a[k];trail.push(a)}
+ if(v==null)delete a[p.at(-1)];else a[p.at(-1)]=v;
+ for(let i=trail.length-1;i>0;i--)if(!Object.keys(trail[i]).length)delete trail[i-1][p[i-1]];
+}
+function mutate(fn,commit){
+ const e=cur();if(e.id==="material")return;const [o]=parse(e);if(!o)return;
+ if(!pending){undo.push(textOf(e));redo=[];pending=true}
+ fn(o);st.edits[e.id]=JSON.stringify(o,null,2);
+ applySkin();renderCode();
+ if(commit){pending=false;renderSettings();renderEd()}
+ updUndo();snap();
+}
+function updUndo(){$("undoBtn").disabled=!undo.length;$("redoBtn").disabled=!redo.length}
+const fp=f=>st.state==="normal"?["components",st.sel,f]:["components",st.sel,"states",st.state,f];
+function effective(){
+ const [o]=parse(cur());const {m,colors}=resolve(o||{},st.mode);const base=m.components[st.sel]||{};
+ const eff=st.state==="normal"?base:merge(base,base.states?.[st.state]||{});
+ return {o,m,colors,eff};
+}
+function cc(key,val,colors){
+ val=val==null?"$onSurface":String(val);
+ const tok=val[0]==="$";const [tn,ta]=tok?val.slice(1).split("/"):[];
+ const h=tok?null:(val.match(/^#[0-9a-f]{6}/i)||["#888888"])[0];
+ const alpha=tok?(ta?+ta:100):val.length===9?Math.round(parseInt(val.slice(7),16)/2.55):val==="transparent"?0:100;
+ const sw=tok?(hex("$"+tn,colors)||"#888"):h;
+ return `<span class="cc" data-cc="${key}"><i class="ccw" style="background:${esc(sw)};opacity:${alpha/100}"></i><select class="ccs" aria-label="${key} color">${Object.keys(colors).map(k=>`<option value="$${k}" ${tok&&tn===k?"selected":""}>${k}</option>`).join("")}<option value="custom" ${tok?"":"selected"}>Custom color</option></select>${tok?"":`<input type="color" class="ccc" value="${h}" aria-label="${key} custom color">`}<span class="lbl"><input type="range" class="cca" min="0" max="100" value="${alpha}" aria-label="${key} opacity"><span class="num">${alpha}%</span></span></span>`;
+}
+function readCC(sp){
+ if(!sp)return null;const sel=sp.querySelector(".ccs").value,al=+sp.querySelector(".cca").value;
+ if(sel==="custom"){const c=sp.querySelector(".ccc")?.value||"#888888";return al<100?c+Math.round(al*2.55).toString(16).padStart(2,"0"):c}
+ return al<100?`${sel}/${al}`:sel;
+}
+const seg=(field,opts,cur)=>`<div class="seg sm wrap">${opts.map(([v,l])=>`<button aria-pressed="${v===cur}" data-seg="${field}:${v}">${l}</button>`).join("")}</div>`;
+const rng=(n,min,max,v,unit="")=>`<span class="lbl">${n}<input type="range" data-n="${n}" min="${min}" max="${max}" value="${v}" aria-label="${n}"><span class="num">${v}${unit}</span></span>`;
+function irow(field,label,inner,o){const own=getPath(o,fp(field))!==undefined;
+ return `<div class="irow" data-field="${field}"><div class="il"><span>${label}</span>${own?`<button class="rst" data-reset="${field}">Reset</button>`:"<small>inherited</small>"}</div><div class="ic">${inner}</div></div>`}
+
+function renderEd(){
+ if(!st.editing)return;
+ const e=cur();$("edFile").textContent=`${parse(e)[0]?.name||""} · ${e.file}`;
+ $("edTabs").innerHTML=[["parts","Parts"],["colors","Colors & type"]].map(([k,l])=>`<button role="tab" aria-pressed="${st.tab===k}" data-tab="${k}">${l}</button>`).join("");
+ const {o,m,colors,eff}=effective();if(!o){$("insp").innerHTML=`<p class="warns">The file has a JSON error. Fix it in the code view below.</p>`;return}
+ if(st.tab==="parts"){
+  const states=STATES[st.sel]||[];
+  const fk=eff.fill==null||eff.fill==="transparent"?"none":isObj(eff.fill)?"gradient":"color";
+  const bk=eff.border?.kind||"none";
+  const sh=Array.isArray(eff.shadow)?eff.shadow[0]:eff.shadow;
+  const corner=eff.corner??m.shape?.corner??12;
+  let h=`<label class="fl">Part<select id="slotSel">${SLOTS.map(([k,d])=>`<option value="${k}" ${k===st.sel?"selected":""}>${k}: ${d}</option>`).join("")}</select></label>
+   <p class="pick">Or click anything in the window to pick it.</p>`;
+  if(states.length)h+=`<div class="seg sm wrap">${["normal",...states].map(s=>`<button aria-pressed="${s===st.state}" data-st="${s}">${s[0].toUpperCase()+s.slice(1)}</button>`).join("")}</div>${st.state!=="normal"?`<p class="pick">The window shows this state while you edit it. Values left alone come from Normal.</p>`:""}`;
+  h+=irow("fill","Fill",seg("fill",[["none","None"],["color","Color"],["gradient","Gradient"]],fk)+
+   (fk==="color"?cc("fill",eff.fill,colors):fk==="gradient"?cc("g0",eff.fill.gradient[0],colors)+cc("g1",eff.fill.gradient[1],colors)+rng("angle",0,360,eff.fill.angle??180,"°"):""),o);
+  h+=irow("text","Text",cc("text",eff.text??"$onSurface",colors),o);
+  h+=irow("border","Border",seg("border",[["none","None"],["outline","Outline"],["bevel","Bevel"],["bevelIn","Bevel in"],["soft","Soft"],["softIn","Soft in"]],bk)+
+   (bk==="outline"?rng("width",1,4,eff.border.width??1,"px")+`<select data-n="style" aria-label="Line style">${["solid","dashed","dotted","double"].map(s=>`<option ${s===(eff.border.style||"solid")?"selected":""}>${s}</option>`).join("")}</select>`+cc("bcolor",eff.border.color||"$outline",colors):""),o);
+  h+=irow("corner","Corner",rng("radius",0,40,Math.min(40,corner),"px")+`<label class="lbl"><input type="checkbox" data-n="pill" ${corner>=999?"checked":""}> Pill</label>`,o);
+  const shOn=sh&&sh.color!=="transparent";
+  h+=irow("shadow","Shadow",seg("shadow",[["none","None"],["on","Shadow"]],shOn?"on":"none")+
+   (shOn?rng("x",-10,10,sh.x||0,"px")+rng("y",-10,10,sh.y||0,"px")+rng("blur",0,30,sh.blur||0,"px")+`<label class="lbl"><input type="checkbox" data-n="inset" ${sh.inset?"checked":""}> Inside</label>`+cc("scolor",sh.color||"#00000055",colors):""),o);
+  h+=irow("offset","Nudge",rng("dx",-4,4,eff.offset?.[0]||0,"px")+rng("dy",-4,4,eff.offset?.[1]||0,"px"),o);
+  h+=irow("brightness","Brightness",rng("bright",60,140,Math.round((eff.brightness||1)*100),"%"),o);
+  $("insp").innerHTML=h;
+ }else{
+  const dark=st.mode==="Dark",hasDark=!!o.dark?.colors,own=dark&&hasDark?o.dark.colors:o.colors||{};
+  const oneLook=dark&&!hasDark&&o.colors&&!o.extends;
+  let h=`<p class="pick">${dark?(hasDark?"Editing the dark colors. Switch the window to Light to edit the light ones.":oneLook?"This skin has one look in both modes.":"No dark colors yet: dark mode uses Material's."):"Editing the light colors."+(hasDark?" Switch the window to Dark to edit the dark ones.":"")}</p>`;
+  if(dark&&!hasDark)h+=`<div class="acts"><button class="pb" id="addDark">Add dark colors</button></div>`;
+  h+=`<div class="crows">${Object.entries(colors).map(([k,v])=>{const hx=hex(v,colors)||"#888888";return `<div class="crow${own[k]!=null?" own":""}" data-color="${k}"><input type="color" value="${hx}" aria-label="${k}"><code title="${k}">${k}</code><input class="hex" value="${esc(v)}" aria-label="${k} hex"></div>`}).join("")}</div>
+   <div class="addc"><input id="newColor" placeholder="New color name, like lcd" aria-label="New color name"><button class="pb" id="addColor">Add color</button></div>
+   <div class="irow"><div class="il"><span>Colors from one hue</span></div><div class="hue" id="huePrev"></div><div class="ic">${rng("hue",0,359,st.hue??200,"°")}<button class="pb" id="applyHue">Fill ${dark&&hasDark?"dark":"light"} colors</button></div></div>
+   <div class="irow"><div class="il"><span>Type</span></div><div class="ic" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;width:100%">
+    <label class="fl">Body font<select data-type="font">${FONTS.map(f=>`<option ${f===m.type.font?"selected":""}>${f}</option>`).join("")}</select></label>
+    <label class="fl">Display font<select data-type="display">${FONTS.map(f=>`<option ${f===(m.type.display||m.type.font)?"selected":""}>${f}</option>`).join("")}</select></label>
+    <label class="fl">Title weight<select data-type="titleWeight">${[400,500,600,800,900].map(w=>`<option ${w===+m.type.titleWeight?"selected":""}>${w}</option>`).join("")}</select></label>
+    <label class="fl">Text size<span class="lbl"><input type="range" data-type="scale" min="90" max="115" value="${Math.round((m.type.scale||1)*100)}"><span class="num">${Math.round((m.type.scale||1)*100)}%</span></span></label>
+   </div><p class="pick">The app can list every font installed on the computer; these are the ones this page loads.</p></div>
+   <div class="irow"><div class="il"><span>Default corner</span></div><div class="ic"><span class="lbl"><input type="range" data-shape min="0" max="30" value="${m.shape?.corner??12}"><span class="num">${m.shape?.corner??12}px</span></span></div><p class="pick">Used by every part that doesn't set its own corner.</p></div>`;
+  $("insp").innerHTML=h;hueStrip();
+ }
+}
+function hueStrip(){const el=$("huePrev");if(!el)return;const v=+(document.querySelector('[data-n="hue"]')?.value??200);const p=fromHue(v,st.mode==="Dark");
+ el.innerHTML=["background","surfaceContainer","secondaryContainer","primary","onSurface"].map(k=>`<i style="background:${p[k]}"></i>`).join("")}
+
+/* read a row's controls into a recipe value */
+function readRow(row){
+ const f=row.dataset.field,q=s=>row.querySelector(s),n=k=>+(q(`[data-n="${k}"]`)?.value??0),on=k=>!!q(`[data-n="${k}"]`)?.checked;
+ const sp=k=>q(`[data-cc="${k}"]`);
+ switch(f){
+  case "fill":return sp("fill")?readCC(sp("fill")):sp("g0")?{gradient:[readCC(sp("g0")),readCC(sp("g1"))],angle:n("angle")}:"transparent";
+  case "text":return readCC(sp("text"));
+  case "border":{const k=row.querySelector("[data-seg][aria-pressed=true]")?.dataset.seg.split(":")[1]||"none";
+   return k==="outline"?{kind:k,width:n("width"),style:q('[data-n="style"]').value,color:readCC(sp("bcolor"))}:{kind:k}}
+  case "corner":return on("pill")?999:n("radius");
+  case "shadow":return sp("scolor")?{x:n("x"),y:n("y"),blur:n("blur"),inset:on("inset")||undefined,color:readCC(sp("scolor"))}:[];
+  case "offset":return n("dx")||n("dy")?[n("dx"),n("dy")]:null;
+  case "brightness":return n("bright")===100?null:n("bright")/100;
+ }
+}
+function segDefault(field,v,eff){
+ const solid=typeof eff.fill==="string"&&eff.fill!=="transparent"?eff.fill:eff.fill?.gradient?.[0]||"$primary";
+ if(field==="fill")return v==="none"?"transparent":v==="color"?solid:{gradient:[solid,"$surface"],angle:180};
+ if(field==="border")return v==="outline"?{kind:"outline",width:1,color:"$outline"}:{kind:v};
+ if(field==="shadow")return v==="none"?[]:{x:0,y:2,blur:8,color:"$onSurface/30"};
+}
+
+/* picking parts in the window */
+const slotOf=el=>{const c=[...(el?.classList||[])].find(x=>x.startsWith("k-"));return c&&c.slice(2)};
+function marks(){
+ const win=$("win");win.classList.toggle("picking",!!st.editing);
+ win.querySelectorAll(".pk,[class*=' f-'],[class^='f-']").forEach(x=>{x.classList.remove("pk");[...x.classList].filter(c=>c.startsWith("f-")).forEach(c=>x.classList.remove(c))});
+ win.classList.remove("pk");
+ if(!st.editing)return;
+ const els=st.sel==="window"?[win]:[...win.querySelectorAll(".k-"+st.sel)];
+ els.forEach(x=>x.classList.add("pk"));
+ if(st.state!=="normal"&&st.state!=="selected"&&st.state!=="checked")els.forEach(x=>x.classList.add("f-"+st.state));
+ if(st.state==="checked"&&st.sel==="switchThumb")els.forEach(x=>x.classList.add("f-checked"));
+ if(st.state==="checked"&&st.sel==="switchTrack")els.forEach(x=>x.classList.add("on"));
+}
+$("win").addEventListener("mouseover",ev=>{
+ if(!st.editing)return;const win=$("win");
+ win.querySelectorAll(".ph").forEach(x=>x.classList.remove("ph"));
+ const el=ev.target.closest("[class*='k-']");const s=slotOf(el);const tag=$("tag");
+ if(!s){tag.hidden=true;return}
+ if(el!==win)el.classList.add("ph");
+ const r=el.getBoundingClientRect(),w=win.getBoundingClientRect();
+ tag.textContent=s;tag.hidden=false;tag.style.left=Math.max(4,Math.min(w.width-90,r.left-w.left))+"px";tag.style.top=Math.max(2,r.top-w.top-18)+"px";
+});
+$("win").addEventListener("mouseleave",()=>{$("tag").hidden=true;$("win").querySelectorAll(".ph").forEach(x=>x.classList.remove("ph"))});
+$("win").addEventListener("click",ev=>{
+ if(!st.editing)return;const el=ev.target.closest("[class*='k-']");const s=slotOf(el);
+ if(s&&s!==st.sel){st.sel=s;st.state="normal";st.tab="parts";renderEd();renderCode();marks();snap()}
+},true);
+
+function openEditor(open){
+ st.editing=open;if(open)st.style="Custom";const a=$(open?"edView":"setView"),b=$(open?"setView":"edView");
+ b.hidden=true;a.hidden=false;a.classList.remove("enter","back");void a.offsetWidth;if(!reduce)a.classList.add(open?"enter":"back");
+ if(!open)st.state="normal";
+ renderEd();marks();applySkin();updUndo();snap();
+}
+function newSkin(name,baseName){
+ const slug=(name.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"")||"my-skin");let id=slug,i=2;
+ while(SAMPLES.some(e=>e.id===id))id=`${slug}-${i++}`;
+ const entry={id,file:`skins/${id}.json`,skin:{format:1,name,author:"You",extends:baseName}};
+ SAMPLES.push(entry);(st.created||(st.created=[])).push(entry);return entry;
+}
+
+function snap(){window.claude?.hot?.snapshot?.(()=>st)}
+function all(){applySkin();renderApp();renderSettings();renderCode();renderEd();snap()}
+
+/* skin switch with a circular reveal, like the app's ThemeReveal */
+function reveal(fn){
+ const win=$("win");
+ if(reduce||!document.startViewTransition){fn();return}
+ win.classList.add("snap");
+ const t=document.startViewTransition(fn);
+ t.ready.then(()=>{const r=win.getBoundingClientRect(),R=Math.hypot(r.width,r.height);
+  document.documentElement.animate({clipPath:[`circle(0px at 40px 20px)`,`circle(${R}px at 40px 20px)`]},{duration:560,easing:"cubic-bezier(.2,.8,.2,1)",pseudoElement:"::view-transition-new(win)"})}).catch(()=>{});
+ t.finished.finally(()=>win.classList.remove("snap"));
+}
+
+/* events */
+document.addEventListener("click",ev=>{
+ const t=ev.target.closest("button");if(!t)return;
+ if(t.dataset.k){if(st.skin===t.dataset.k)return;reveal(()=>{st.skin=t.dataset.k;undo=[];redo=[];all()});return}
+ if(t.dataset.s){reveal(()=>{st.style=t.dataset.s;all()});return}
+ if(t.dataset.w){st.width=t.dataset.w;$("win").style.setProperty("--ww",WIDTHS[st.width]+"px");renderSettings();snap();return}
+ if(t.dataset.m){reveal(()=>{st.mode=t.dataset.m;all()});return}
+ if(t.dataset.r&&!st.editing){railSel=+t.dataset.r;renderApp();return}
+ if(t.dataset.d){st.device=+t.dataset.d;$("win").classList.add("pushed");renderApp();snap();return}
+ if(t.dataset.c&&!st.editing){chipSel.has(t.dataset.c)?chipSel.delete(t.dataset.c):chipSel.add(t.dataset.c);renderApp();return}
+ if(t.id==="back"){$("win").classList.remove("pushed");return}
+ if(t.getAttribute("role")==="switch"&&!st.editing){const on=!t.classList.contains("on");t.classList.toggle("on",on);t.setAttribute("aria-checked",on);return}
+ if(t.dataset.tab){st.tab=t.dataset.tab;renderEd();snap();return}
+ if(t.dataset.st){st.state=t.dataset.st;renderEd();marks();snap();return}
+ if(t.dataset.jump){const [s,stt]=t.dataset.jump.split(":");st.sel=s;st.state=stt;st.tab="parts";if(!st.editing)openEditor(true);else{renderEd();marks()}renderCode();return}
+ if(t.dataset.seg){const [f,v]=t.dataset.seg.split(":");const {eff}=effective();mutate(o=>setPath(o,fp(f),segDefault(f,v,eff)),true);return}
+ if(t.dataset.reset){mutate(o=>setPath(o,fp(t.dataset.reset),null),true);return}
+ if(t.id==="editBtn"){if(st.skin==="material"){const e=newSkin("My Material","Material");st.skin=e.id;all()}openEditor(true);return}
+ if(t.id==="edBack"){openEditor(false);return}
+ if(t.id==="newBtn"){$("newForm").classList.toggle("closed");return}
+ if(t.id==="cancelNew"){$("newForm").classList.add("closed");return}
+ if(t.id==="createBtn"){const e=newSkin($("newName").value.trim()||"My skin",$("newBase").value);$("newForm").classList.add("closed");
+  reveal(()=>{st.skin=e.id;st.style="Custom";undo=[];redo=[];all()});openEditor(true);return}
+ if(t.id==="undoBtn"&&undo.length){redo.push(textOf(cur()));st.edits[cur().id]=undo.pop();pending=false;all();updUndo();return}
+ if(t.id==="redoBtn"&&redo.length){undo.push(textOf(cur()));st.edits[cur().id]=redo.pop();pending=false;all();updUndo();return}
+ if(t.id==="saveBtn"){t.textContent="Saved";const p=$("pulse");p.classList.remove("go");void p.offsetWidth;p.classList.add("go");setTimeout(()=>t.textContent="Save",1400);return}
+ if(t.id==="addDark"){mutate(o=>{o.dark={colors:{...(o.colors||{}),...fromHue(st.hue??200,true)}}},true);return}
+ if(t.id==="addColor"){const n=$("newColor").value.trim().replace(/[^A-Za-z0-9]/g,"");if(!n)return;
+  mutate(o=>setPath(o,st.mode==="Dark"&&o.dark?.colors?["dark","colors",n]:["colors",n],"#888888"),true);return}
+ if(t.id==="applyHue"){const v=+document.querySelector('[data-n="hue"]').value;st.hue=v;
+  mutate(o=>{const d=st.mode==="Dark"&&o.dark?.colors;const p=fromHue(v,st.mode==="Dark");if(d)Object.assign(o.dark.colors,p);else o.colors={...(o.colors||{}),...fromHue(v,false)}},true);return}
+ if(t.id==="copyBtn"){navigator.clipboard?.writeText($("src").value).then(()=>{t.textContent="Copied"},()=>{t.textContent="Copy failed"}).finally(()=>setTimeout(()=>t.textContent="Copy",1400));return}
+ if(t.id==="resetBtn"){undo.push(textOf(cur()));delete st.edits[st.skin];all();updUndo();return}
+ if(t.id==="exportBtn"){$("actNote").textContent="Mockup: the app would save the current look as skins/my-look.json and open it.";return}
+ if(t.id==="importBtn"){$("actNote").textContent="Mockup: the app would open a file picker, copy the file into the skins folder and select it.";return}
+ if(t.id==="folderBtn"){$("actNote").textContent="Mockup: the app would open the skins folder in Finder or Explorer.";return}
+});
+
+/* inspector inputs: live while dragging, one undo step per drag */
+function onInsp(ev,commit){
+ const t=ev.target;
+ const numOut=t.type==="range"&&t.nextElementSibling?.classList.contains("num");
+ if(numOut)t.nextElementSibling.textContent=t.value+(t.dataset.n==="angle"||t.dataset.n==="hue"?"°":/bright|scale/.test(t.dataset.n||t.dataset.type||"")?"%":"px");
+ if(t.id==="slotSel"){st.sel=t.value;st.state="normal";renderEd();renderCode();marks();snap();return}
+ if(t.dataset.n==="hue"){hueStrip();return}
+ if(t.id==="newColor")return;
+ const row=t.closest(".irow[data-field]");
+ if(row){if(t.classList.contains("ccs")&&!commit)return;mutate(o=>setPath(o,fp(row.dataset.field),readRow(row)),commit||t.classList.contains("ccs"));return}
+ const cr=t.closest(".crow");
+ if(cr){let v=t.value;if(t.classList.contains("hex")&&!/^(#[0-9a-f]{6}([0-9a-f]{2})?|\$[A-Za-z0-9]+(\/\d+)?)$/i.test(v))return;
+  mutate(o=>setPath(o,st.mode==="Dark"&&o.dark?.colors?["dark","colors",cr.dataset.color]:["colors",cr.dataset.color],v),commit);return}
+ if(t.dataset.type){const k=t.dataset.type;const v=k==="scale"?+t.value/100:k==="titleWeight"?+t.value:t.value;mutate(o=>setPath(o,["type",k],v),commit);return}
+ if(t.hasAttribute("data-shape")){mutate(o=>setPath(o,["shape","corner"],+t.value),commit);return}
+}
+$("insp").addEventListener("input",ev=>onInsp(ev,false));
+$("insp").addEventListener("change",ev=>onInsp(ev,true));
+document.addEventListener("keydown",ev=>{if(!st.editing||!(ev.metaKey||ev.ctrlKey)||ev.key.toLowerCase()!=="z"||ev.target.id==="src")return;ev.preventDefault();$(ev.shiftKey?"redoBtn":"undoBtn").click()});
+
+let tm;
+$("src").addEventListener("input",()=>{renderCodeLite();clearTimeout(tm);tm=setTimeout(()=>{
+ const e=cur();st.edits[e.id]=$("src").value;applySkin();renderApp();renderSettings();renderEd();renderCode(true);snap();
+ const p=$("pulse");p.classList.remove("go");void p.offsetWidth;p.classList.add("go");
+ $("watchTxt").textContent=`Saw ${e.file} change. Applied.`;
+},250)});
+function renderCodeLite(){$("hl").innerHTML=hlJSON($("src").value)+"\n";$("hl").scrollTop=$("src").scrollTop}
+$("q").addEventListener("input",renderApp);
+
+function start(d){
+ Object.assign(st,d&&d.skin?d:{});
+ for(const e of st.created||[])if(!SAMPLES.some(x=>x.id===e.id))SAMPLES.push(e);
+ $("win").style.setProperty("--ww",WIDTHS[st.width]+"px");renderSlots();all();
+ if(st.editing){st.editing=false;openEditor(true)}else updUndo();
+}
+window.claude?.hot?.ready?window.claude.hot.ready(d=>start(d||{})):start(window.claude?.hot?.data??{});
+}
+</script>
+</body>
+</html>

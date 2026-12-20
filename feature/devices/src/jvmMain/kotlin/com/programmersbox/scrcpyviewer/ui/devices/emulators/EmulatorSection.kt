@@ -1,5 +1,12 @@
 package com.programmersbox.scrcpyviewer.ui.devices.emulators
 
+import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
+import com.programmersbox.scrcpyviewer.ui.theme.CircularProgressIndicator
+import com.programmersbox.scrcpyviewer.ui.theme.DialogSurface
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenu
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenuItem
+import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
+import com.programmersbox.scrcpyviewer.ui.theme.currentStyle
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -59,13 +66,9 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.TabletAndroid
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.Watch
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.programmersbox.scrcpyviewer.ui.theme.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -102,7 +105,6 @@ import com.programmersbox.scrcpyviewer.emulator.AvdState
 import com.programmersbox.scrcpyviewer.emulator.BootStage
 import com.programmersbox.scrcpyviewer.emulator.SdkLookup
 import com.programmersbox.scrcpyviewer.emulator.formatSize
-import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
 import com.programmersbox.scrcpyviewer.ui.common.OpenPlatform
 import com.programmersbox.scrcpyviewer.ui.common.animateHeight
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
@@ -115,9 +117,6 @@ import com.programmersbox.scrcpyviewer.ui.theme.Button
 import com.programmersbox.scrcpyviewer.ui.theme.Checkbox
 import com.programmersbox.scrcpyviewer.ui.theme.FilledTonalButton
 import com.programmersbox.scrcpyviewer.ui.theme.TextButton
-import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
-import com.programmersbox.scrcpyviewer.ui.theme.currentStyle
-import com.programmersbox.scrcpyviewer.ui.theme.styleRaised
 import com.programmersbox.scrcpyviewer.ui.theme.styledCorner
 import com.programmersbox.scrcpyviewer.ui.theme.warnColor
 import java.io.File
@@ -810,13 +809,10 @@ private fun WipeCard(name: String, onConfirm: () -> Unit, onDismiss: () -> Unit,
     val shape = if (style == ThemeStyle.Retro) RectangleShape else MaterialTheme.shapes.extraLarge
     val cancelFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { cancelFocus.requestFocus() } }
-    Surface(
+    DialogSurface(
         // Taps on the card stay off the scrim, which closes the dialog.
-        modifier.widthIn(max = 400.dp).pointerInput(Unit) { detectTapGestures { } }
-            .then(if (style == ThemeStyle.Material) Modifier else Modifier.styleRaised(shape)),
+        modifier.widthIn(max = 400.dp).pointerInput(Unit) { detectTapGestures { } },
         shape = shape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = if (style == ThemeStyle.Material) 6.dp else 0.dp,
     ) {
         Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Wipe $name?", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface)

@@ -30,15 +30,14 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.IconToggleButton
+import com.programmersbox.scrcpyviewer.ui.theme.CircularProgressIndicator
+import com.programmersbox.scrcpyviewer.ui.theme.IconToggleButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -150,6 +149,7 @@ import com.programmersbox.scrcpyviewer.ui.navigation.SHARED_AXIS_ENTER_DELAY_MIL
 import com.programmersbox.scrcpyviewer.ui.navigation.SHARED_AXIS_ENTER_MILLIS
 import com.programmersbox.scrcpyviewer.ui.navigation.SHARED_AXIS_EXIT_MILLIS
 import com.programmersbox.scrcpyviewer.ui.theme.AppTheme
+import com.programmersbox.scrcpyviewer.ui.theme.SnackbarHost
 import com.programmersbox.scrcpyviewer.ui.window.AppWindow
 import com.programmersbox.scrcpyviewer.ui.window.ScreenGeometry
 import com.programmersbox.scrcpyviewer.ui.window.bringToFront

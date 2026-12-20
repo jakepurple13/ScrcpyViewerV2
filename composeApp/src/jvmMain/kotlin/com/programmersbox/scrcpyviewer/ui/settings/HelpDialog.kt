@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -39,9 +38,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedAccelerate
 import com.programmersbox.scrcpyviewer.ui.common.EmphasizedDecelerate
+import com.programmersbox.scrcpyviewer.ui.theme.DialogSurface
 import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
 import com.programmersbox.scrcpyviewer.ui.theme.currentStyle
-import com.programmersbox.scrcpyviewer.ui.theme.styleRaised
 
 /** The scrim fades in over this long. */
 internal const val HELP_SCRIM_MILLIS = 300
@@ -140,7 +139,7 @@ internal fun HelpDialog(
         ) {
             val style = currentStyle
             val shape = if (style == ThemeStyle.Retro) RectangleShape else MaterialTheme.shapes.extraLarge
-            Surface(
+            DialogSurface(
                 cardModifier
                     .graphicsLayer {
                         val from = if (opening) HELP_CARD_FROM_SCALE else HELP_CARD_CLOSE_SCALE
@@ -151,11 +150,8 @@ internal fun HelpDialog(
                         alpha = fade
                     }
                     // Taps on the card stay off the scrim, which closes the dialog.
-                    .pointerInput(Unit) { detectTapGestures { } }
-                    .then(if (style == ThemeStyle.Material) Modifier else Modifier.styleRaised(shape)),
+                    .pointerInput(Unit) { detectTapGestures { } },
                 shape = shape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                tonalElevation = if (style == ThemeStyle.Material) 6.dp else 0.dp,
                 content = content,
             )
         }

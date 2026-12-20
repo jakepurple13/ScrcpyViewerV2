@@ -1,5 +1,9 @@
 package com.programmersbox.scrcpyviewer.di
 
+import com.programmersbox.scrcpyviewer.skins.SkinInbox
+import com.programmersbox.scrcpyviewer.skins.SkinRepository
+import com.programmersbox.scrcpyviewer.ui.settings.NativeSettingsFileDialogs
+import com.programmersbox.scrcpyviewer.ui.settings.SettingsFileDialogs
 import com.programmersbox.scrcpyviewer.APP_VERSION
 import com.programmersbox.scrcpyviewer.AppDataDir
 import com.programmersbox.scrcpyviewer.Os
@@ -125,6 +129,7 @@ import com.programmersbox.scrcpyviewer.ui.devices.DevicesModule
 import com.programmersbox.scrcpyviewer.runmany.PhoneJobs
 import com.programmersbox.scrcpyviewer.runmany.RunManyEngine
 import com.programmersbox.scrcpyviewer.runmany.RunManyModule
+import com.programmersbox.scrcpyviewer.skins.editor.SkinsModule
 import java.nio.file.Path
 import java.nio.file.Paths
 
@@ -141,7 +146,7 @@ fun interface AdbClientFactory {
 @Module(
     includes = [
         StorageModule::class, AdbModule::class, MirrorModule::class, UpdateModule::class, AgentModule::class,
-        ActionsModule::class, DevicesModule::class, RunManyModule::class,
+        ActionsModule::class, DevicesModule::class, RunManyModule::class, SkinsModule::class,
     ],
 )
 @Configuration
@@ -156,6 +161,15 @@ class StorageModule {
 
     @Singleton
     fun appSettings(@Provided dataDir: DataDir): AppSettings = AppSettings(dataDir.path.resolve("settings.json"))
+
+    /** The user's skins folder and the sample skins; Main starts its watcher. */
+    @Singleton
+    fun skinRepository(@Provided dataDir: DataDir, scope: AppScope): SkinRepository =
+        SkinRepository(dataDir.path.resolve("skins"), scope)
+
+    /** The pickers the Settings view model opens (skin import and export). */
+    @Singleton
+    fun settingsFileDialogs(): SettingsFileDialogs = NativeSettingsFileDialogs()
 
     /** One wrap switch for the whole app, so every window's logcat views share and save it. */
     @Singleton
@@ -176,11 +190,18 @@ class StorageModule {
     fun actionInbox(@Provided dataDir: DataDir, store: ActionStore): ActionInbox =
         ActionInbox(dataDir.path.resolve("actions-inbox"), store)
 
+    /** Watches `skins-inbox` for skins AI tools drop in, adds clean ones and picks them; `main()` starts it. */
+    @Singleton
+    fun skinInbox(@Provided dataDir: DataDir, skins: SkinRepository, settings: AppSettings): SkinInbox =
+        SkinInbox(dataDir.path.resolve("skins-inbox"), skins, settings)
+
     @Singleton
     fun aiSkillInstaller(@Provided dataDir: DataDir): AiSkillInstaller = AiSkillInstaller(
         Path.of(System.getProperty("user.home")),
         dataDir.path.resolve("actions-inbox"),
         dataDir.path.resolve("actions.json"),
+        dataDir.path.resolve("skins-inbox"),
+        dataDir.path.resolve("skins"),
     )
 
     @Singleton

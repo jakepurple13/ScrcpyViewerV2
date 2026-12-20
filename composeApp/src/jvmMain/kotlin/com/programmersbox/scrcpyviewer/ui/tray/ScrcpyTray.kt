@@ -4,12 +4,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import com.programmersbox.scrcpyviewer.state.Settings
 import com.programmersbox.scrcpyviewer.ui.mirror.MirrorRequests
 import com.programmersbox.scrcpyviewer.ui.mirror.arrange.ArrangeLayout
 import com.programmersbox.scrcpyviewer.ui.navigation.MainWindowRequests
 import com.programmersbox.scrcpyviewer.ui.navigation.TopLevelRoute
+import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
 import com.programmersbox.scrcpyviewer.ui.window.PointerPoint
 import com.programmersbox.scrcpyviewer.ui.window.pointerLocation
+
+/** These settings with the Material style; `customSkin` stays so picking Custom again finds the skin. */
+fun Settings.withMaterialLook(): Settings = copy(themeStyle = ThemeStyle.Material.name)
 
 /**
  * What each tray menu item does. Every call only posts a request (a flow emission or a state change), so the native
@@ -30,6 +35,8 @@ class TrayCommands(
     private val keepTiled: (Boolean) -> Unit,
     /** Takes a bug report on a serial ([TrayBugReports.start]); only the popup sends it. */
     private val takeBugReport: (serial: String) -> Unit = {},
+    /** Sets the style to Material; the stored skin stays, so Custom comes back with it ([useMaterialLook]). */
+    private val useMaterialLook: () -> Unit = {},
 ) {
     fun dispatch(action: TrayAction, serial: String?) {
         when (action) {
@@ -38,6 +45,7 @@ class TrayCommands(
             TrayAction.OpenMain -> mainWindow.show()
             TrayAction.Settings -> mainWindow.show(TopLevelRoute.Settings)
             TrayAction.Quit -> quit()
+            TrayAction.UseMaterialLook -> useMaterialLook()
             is TrayAction.Arrange -> arrange(action.layout)
             is TrayAction.KeepTiled -> keepTiled(action.on)
             is TrayAction.TakeBugReport -> takeBugReport(action.serial)
@@ -60,18 +68,19 @@ class TrayCommands(
 /**
  * The menu bar (macOS) / system tray (Windows, Linux) icon. Left-click calls [onIconClick] on the tray thread (it must
  * only post state); right-click opens the fixed menu ([fixedTrayMenu]). The menu's "Show devices…" (Linux) also calls
- * [onIconClick], with no pointer location.
+ * [onIconClick], with no pointer location. [customLook] adds "Use Material look" and rebuilds the menu when it flips.
  */
 @Composable
 fun ScrcpyTray(
     icons: TrayIcons,
     onAction: (TrayAction) -> Unit,
     onIconClick: (pointer: PointerPoint?) -> Unit,
+    customLook: Boolean = false,
 ) {
     // Items keep the lambdas of the last native rebuild, so they read the handlers through these states.
     val currentOnAction by rememberUpdatedState(onAction)
     val currentOnIconClick by rememberUpdatedState(onIconClick)
-    val rows = remember { fixedTrayMenu() }
+    val rows = remember(customLook) { fixedTrayMenu(customLook = customLook) }
     OffMainTray(
         iconPath = icons.png.toString(),
         windowsIconPath = icons.ico.toString(),

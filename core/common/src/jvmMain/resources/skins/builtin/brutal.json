@@ -1,0 +1,448 @@
+{
+  "format": 1,
+  "name": "Brutal",
+  "author": "Scrcpy Vwr",
+  "colors": {
+    "background": "#f1efe8",
+    "surface": "#ffffff",
+    "surfaceContainer": "#ffffff",
+    "surfaceContainerHigh": "#ececec",
+    "onSurface": "#111111",
+    "onSurfaceVariant": "#333333",
+    "primary": "#2b44ff",
+    "onPrimary": "#ffffff",
+    "secondaryContainer": "#ffe14d",
+    "onSecondaryContainer": "#111111",
+    "outline": "#111111"
+  },
+  "dark": {
+    "colors": {
+      "background": "#161616",
+      "surface": "#222222",
+      "surfaceContainer": "#222222",
+      "surfaceContainerHigh": "#2e2e2e",
+      "onSurface": "#f4f4f4",
+      "onSurfaceVariant": "#d0d0d0",
+      "primary": "#8c9bff",
+      "onPrimary": "#111111",
+      "secondaryContainer": "#ffe14d",
+      "onSecondaryContainer": "#111111",
+      "outline": "#f4f4f4"
+    }
+  },
+  "type": {
+    "font": "Archivo",
+    "display": "Archivo",
+    "titleWeight": 900,
+    "scale": 1.02
+  },
+  "shape": {
+    "corner": 0
+  },
+  "components": {
+    "titleBar": {
+      "fill": "$secondaryContainer",
+      "text": "#111111",
+      "border": {
+        "kind": "outline",
+        "color": "$outline",
+        "width": 2
+      }
+    },
+    "rail": {
+      "fill": "$surface",
+      "border": {
+        "kind": "outline",
+        "color": "$outline",
+        "width": 2
+      }
+    },
+    "railItem": {
+      "corner": 0,
+      "states": {
+        "selected": {
+          "fill": "$secondaryContainer",
+          "text": "$onSecondaryContainer",
+          "border": {
+            "kind": "outline",
+            "color": "$outline",
+            "width": 2
+          }
+        }
+      }
+    },
+    "panel": {
+      "corner": 0,
+      "border": {
+        "kind": "outline",
+        "color": "$outline",
+        "width": 2
+      },
+      "shadow": {
+        "x": 5,
+        "y": 5,
+        "color": "$outline"
+      }
+    },
+    "card": {
+      "fill": "$background",
+      "corner": 0,
+      "border": {
+        "kind": "outline",
+        "color": "$outline",
+        "width": 2
+      }
+    },
+    "listRow": {
+      "corner": 0,
+      "states": {
+        "selected": {
+          "fill": "$secondaryContainer",
+          "text": "$onSecondaryContainer",
+          "border": {
+            "kind": "outline",
+            "color": "$outline",
+            "width": 2
+          },
+          "shadow": {
+            "x": 3,
+            "y": 3,
+            "color": "$outline"
+          }
+        }
+      }
+    },
+    "button": {
+      "fill": "$primary",
+      "text": "$onPrimary",
+      "corner": 0,
+      "border": {
+        "kind": "outline",
+        "color": "$outline",
+        "width": 2
+      },
+      "shadow": {
+        "x": 4,
+        "y": 4,
+        "color": "$outline"
+      },
+      "states": {
+        "hover": {
+          "offset": [
+            -1,
+            -1
+          ],
+          "shadow": {
+            "x": 5,
+            "y": 5,
+            "color": "$outline"
+          }
+        },
+        "pressed": {
+          "offset": [
+            3,
+            3
+          ],
+          "shadow": {
+            "x": 1,
+            "y": 1,
+            "color": "$outline"
+          }
+        },
+        "disabled": {
+          "fill": "$surfaceContainerHigh",
+          "text": "#777777",
+          "shadow": {
+            "color": "transparent"
+          }
+        }
+      }
+    },
+    "outlinedButton": {
+      "fill": "$surface",
+      "text": "$onSurface",
+      "corner": 0,
+      "border": {
+        "kind": "outline",
+        "color": "$outline",
+        "width": 2
+      },
+      "shadow": {
+        "x": 4,
+        "y": 4,
+        "color": "$outline"
+      },
+      "states": {
+        "pressed": {
+          "offset": [
+            3,
+            3
+          ],
+          "shadow": {
+            "x": 1,
+            "y": 1,
+            "color": "$outline"
+          }
+        },
+        "disabled": {
+          "text": "#888888",
+          "shadow": {
+            "color": "transparent"
+          }
+        }
+      }
+    },
+    "tonalButton": {
+      "fill": "$secondaryContainer",
+      "text": "$onSecondaryContainer",
+      "corner": 0,
+      "border": {
+        "kind": "outline",
+        "color": "$outline",
+        "width": 2
+      },
+      "shadow": {
+        "x": 4,
+        "y": 4,
+        "color": "$outline"
+      },
+      "states": {
+        "pressed": {
+          "offset": [
+            3,
+            3
+          ],
+          "shadow": {
+            "x": 1,
+            "y": 1,
+            "color": "$outline"
+          }
+        }
+      }
+    },
+    "chip": {
+      "corner": 0,
+      "border": {
+        "kind": "outline",
+        "color": "$outline",
+        "width": 2
+      },
+      "states": {
+        "selected": {
+          "fill": "$onSurface",
+          "text": "$surface",
+          "border": {
+            "kind": "outline",
+            "color": "$outline",
+            "width": 2
+          }
+        }
+      }
+    },
+    "switchTrack": {
+      "corner": 0,
+      "border": {
+        "kind": "outline",
+        "color": "$outline",
+        "width": 2
+      },
+      "states": {
+        "checked": {
+          "fill": "$primary",
+          "border": {
+            "kind": "outline",
+            "color": "$outline",
+            "width": 2
+          }
+        }
+      }
+    },
+    "switchThumb": {
+      "fill": "$onSurface",
+      "corner": 0,
+      "states": {
+        "checked": {
+          "fill": "$secondaryContainer",
+          "border": {
+            "kind": "outline",
+            "color": "$outline",
+            "width": 2
+          }
+        }
+      }
+    },
+    "field": {
+      "fill": "$surface",
+      "corner": 0,
+      "border": {
+        "kind": "outline",
+        "color": "$outline",
+        "width": 2
+      },
+      "states": {
+        "focus": {
+          "shadow": {
+            "x": 3,
+            "y": 3,
+            "color": "$primary"
+          }
+        }
+      }
+    },
+    "iconButton": {
+      "corner": 0,
+      "border": {
+        "kind": "outline",
+        "color": "$outline",
+        "width": 2
+      },
+      "states": {
+        "hover": {
+          "offset": [
+            -1,
+            -1
+          ],
+          "shadow": {
+            "x": 3,
+            "y": 3,
+            "color": "$outline"
+          }
+        },
+        "pressed": {
+          "offset": [
+            2,
+            2
+          ],
+          "shadow": {
+            "x": 1,
+            "y": 1,
+            "color": "$outline"
+          }
+        }
+      }
+    },
+    "menu": {
+      "fill": "$surface",
+      "corner": 0,
+      "border": {
+        "kind": "outline",
+        "color": "$outline",
+        "width": 2
+      },
+      "shadow": {
+        "x": 4,
+        "y": 4,
+        "color": "$outline"
+      }
+    },
+    "menuItem": {
+      "corner": 0,
+      "states": {
+        "hover": {
+          "fill": "$secondaryContainer"
+        }
+      }
+    },
+    "tab": {
+      "corner": 0,
+      "border": {
+        "kind": "outline",
+        "color": "$outline",
+        "width": 2
+      },
+      "states": {
+        "selected": {
+          "fill": "$onSurface",
+          "text": "$surface",
+          "border": {
+            "kind": "outline",
+            "color": "$outline",
+            "width": 2
+          }
+        }
+      }
+    },
+    "segmented": {
+      "corner": 0,
+      "border": {
+        "kind": "outline",
+        "color": "$outline",
+        "width": 2
+      },
+      "states": {
+        "selected": {
+          "fill": "$onSurface",
+          "text": "$surface",
+          "border": {
+            "kind": "outline",
+            "color": "$outline",
+            "width": 2
+          }
+        }
+      }
+    },
+    "slider": {
+      "fill": "$primary",
+      "corner": 0,
+      "border": {
+        "kind": "outline",
+        "color": "$outline",
+        "width": 2
+      }
+    },
+    "progress": {
+      "fill": "$surface",
+      "text": "$primary",
+      "corner": 0,
+      "border": {
+        "kind": "outline",
+        "color": "$outline",
+        "width": 2
+      }
+    },
+    "scrollbar": {
+      "fill": "$onSurface",
+      "corner": 0
+    },
+    "tooltip": {
+      "fill": "$onSurface",
+      "text": "$surface",
+      "corner": 0,
+      "border": {
+        "kind": "outline",
+        "color": "$outline",
+        "width": 2
+      }
+    },
+    "snackbar": {
+      "fill": "$onSurface",
+      "text": "$surface",
+      "corner": 0,
+      "border": {
+        "kind": "outline",
+        "color": "$outline",
+        "width": 2
+      }
+    },
+    "badge": {
+      "fill": "$onSurface",
+      "text": "$surface",
+      "corner": 0,
+      "border": {
+        "kind": "outline",
+        "color": "$outline",
+        "width": 2
+      }
+    },
+    "radio": {
+      "fill": "$onSurface",
+      "text": "$surface",
+      "corner": 0,
+      "border": {
+        "kind": "outline",
+        "color": "$outline",
+        "width": 2
+      }
+    }
+  }
+}

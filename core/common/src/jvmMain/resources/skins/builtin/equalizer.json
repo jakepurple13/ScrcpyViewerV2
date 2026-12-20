@@ -1,0 +1,384 @@
+{
+  "format": 1,
+  "name": "Equalizer",
+  "author": "Scrcpy Vwr",
+  "colors": {
+    "background": "#1b1c22",
+    "surface": "#23252d",
+    "surfaceContainer": "#2c2f38",
+    "surfaceContainerHigh": "#363a45",
+    "onSurface": "#d7dbe2",
+    "onSurfaceVariant": "#9aa1ad",
+    "primary": "#5dff86",
+    "onPrimary": "#07120a",
+    "secondaryContainer": "#0a120c",
+    "onSecondaryContainer": "#5dff86",
+    "outline": "#545a68",
+    "lcd": "#0a120c",
+    "bevelHi": "#7a8193",
+    "bevelLight": "#4a4f5c",
+    "bevelShadow": "#15161b",
+    "bevelDark": "#000000"
+  },
+  "type": {
+    "font": "Chakra Petch",
+    "display": "VT323",
+    "titleWeight": 400,
+    "scale": 1
+  },
+  "shape": {
+    "corner": 0
+  },
+  "components": {
+    "titleBar": {
+      "fill": {
+        "gradient": [
+          "#545b6c",
+          "#2a2d36"
+        ]
+      },
+      "text": "#e9ecf2",
+      "border": {
+        "kind": "bevel"
+      }
+    },
+    "rail": {
+      "fill": "$surface",
+      "border": {
+        "kind": "bevel"
+      }
+    },
+    "railItem": {
+      "corner": 0,
+      "states": {
+        "hover": {
+          "fill": "$surfaceContainerHigh"
+        },
+        "selected": {
+          "fill": "$lcd",
+          "text": "$primary",
+          "border": {
+            "kind": "bevelIn"
+          }
+        }
+      }
+    },
+    "panel": {
+      "corner": 0,
+      "border": {
+        "kind": "bevel"
+      }
+    },
+    "card": {
+      "fill": "$lcd",
+      "text": "$primary",
+      "corner": 0,
+      "border": {
+        "kind": "bevelIn"
+      },
+      "shadow": {
+        "blur": 14,
+        "color": "$primary/18",
+        "inset": true
+      }
+    },
+    "listRow": {
+      "corner": 0,
+      "states": {
+        "hover": {
+          "fill": "$surfaceContainerHigh"
+        },
+        "selected": {
+          "fill": "$lcd",
+          "text": "$primary",
+          "border": {
+            "kind": "bevelIn"
+          }
+        }
+      }
+    },
+    "button": {
+      "fill": {
+        "gradient": [
+          "#626a7e",
+          "#3a3f4b"
+        ]
+      },
+      "text": "#eef1f6",
+      "corner": 0,
+      "border": {
+        "kind": "bevel"
+      },
+      "states": {
+        "hover": {
+          "brightness": 1.15
+        },
+        "pressed": {
+          "fill": {
+            "gradient": [
+              "#3a3f4b",
+              "#626a7e"
+            ]
+          },
+          "border": {
+            "kind": "bevelIn"
+          },
+          "offset": [
+            1,
+            1
+          ]
+        },
+        "disabled": {
+          "text": "#6b7182",
+          "brightness": 0.8
+        }
+      }
+    },
+    "outlinedButton": {
+      "fill": "$surfaceContainer",
+      "text": "$onSurface",
+      "corner": 0,
+      "border": {
+        "kind": "bevel"
+      },
+      "states": {
+        "pressed": {
+          "border": {
+            "kind": "bevelIn"
+          },
+          "offset": [
+            1,
+            1
+          ]
+        },
+        "disabled": {
+          "text": "#5b6172"
+        }
+      }
+    },
+    "tonalButton": {
+      "fill": "$lcd",
+      "text": "$primary",
+      "corner": 0,
+      "border": {
+        "kind": "bevel"
+      },
+      "states": {
+        "pressed": {
+          "border": {
+            "kind": "bevelIn"
+          }
+        }
+      }
+    },
+    "chip": {
+      "fill": "$surfaceContainer",
+      "corner": 0,
+      "border": {
+        "kind": "bevel"
+      },
+      "states": {
+        "selected": {
+          "fill": "$lcd",
+          "text": "$primary",
+          "border": {
+            "kind": "bevelIn"
+          }
+        }
+      }
+    },
+    "switchTrack": {
+      "fill": "$lcd",
+      "corner": 0,
+      "border": {
+        "kind": "bevelIn"
+      },
+      "states": {
+        "checked": {
+          "fill": "$lcd",
+          "border": {
+            "kind": "bevelIn"
+          }
+        }
+      }
+    },
+    "switchThumb": {
+      "fill": {
+        "gradient": [
+          "#7a8193",
+          "#3a3f4b"
+        ]
+      },
+      "corner": 0,
+      "border": {
+        "kind": "bevel"
+      },
+      "states": {
+        "checked": {
+          "fill": {
+            "gradient": [
+              "#8dffa8",
+              "#1f9a3c"
+            ]
+          },
+          "shadow": {
+            "blur": 10,
+            "color": "$primary/60"
+          }
+        }
+      }
+    },
+    "field": {
+      "fill": "$lcd",
+      "text": "$primary",
+      "corner": 0,
+      "border": {
+        "kind": "bevelIn"
+      },
+      "states": {
+        "focus": {
+          "border": {
+            "kind": "bevelIn"
+          },
+          "shadow": {
+            "blur": 8,
+            "color": "$primary/50"
+          }
+        }
+      }
+    },
+    "iconButton": {
+      "corner": 0,
+      "states": {
+        "hover": {
+          "fill": "$surfaceContainerHigh"
+        },
+        "pressed": {
+          "border": {
+            "kind": "bevelIn"
+          },
+          "offset": [
+            1,
+            1
+          ]
+        }
+      }
+    },
+    "menu": {
+      "fill": "$surface",
+      "corner": 0,
+      "border": {
+        "kind": "bevel"
+      }
+    },
+    "menuItem": {
+      "corner": 0,
+      "states": {
+        "hover": {
+          "fill": "$surfaceContainerHigh"
+        },
+        "selected": {
+          "fill": "$lcd",
+          "text": "$primary",
+          "border": {
+            "kind": "bevelIn"
+          }
+        }
+      }
+    },
+    "tab": {
+      "fill": "$surfaceContainer",
+      "corner": 0,
+      "border": {
+        "kind": "bevel"
+      },
+      "states": {
+        "selected": {
+          "fill": "$lcd",
+          "text": "$primary",
+          "border": {
+            "kind": "bevelIn"
+          }
+        }
+      }
+    },
+    "segmented": {
+      "fill": "$surfaceContainer",
+      "corner": 0,
+      "border": {
+        "kind": "bevel"
+      },
+      "states": {
+        "selected": {
+          "fill": "$lcd",
+          "text": "$primary",
+          "border": {
+            "kind": "bevelIn"
+          }
+        }
+      }
+    },
+    "slider": {
+      "fill": {
+        "gradient": [
+          "#626a7e",
+          "#3a3f4b"
+        ]
+      },
+      "text": "$primary",
+      "corner": 0,
+      "border": {
+        "kind": "bevel"
+      }
+    },
+    "progress": {
+      "fill": "$lcd",
+      "text": "$primary",
+      "corner": 0,
+      "border": {
+        "kind": "bevelIn"
+      }
+    },
+    "scrollbar": {
+      "fill": "$surfaceContainerHigh",
+      "corner": 0,
+      "states": {
+        "hover": {
+          "fill": "$primary"
+        }
+      }
+    },
+    "tooltip": {
+      "fill": "$lcd",
+      "text": "$primary",
+      "corner": 0,
+      "border": {
+        "kind": "bevelIn"
+      }
+    },
+    "snackbar": {
+      "fill": "$lcd",
+      "text": "$primary",
+      "corner": 0,
+      "border": {
+        "kind": "bevelIn"
+      }
+    },
+    "badge": {
+      "fill": "$lcd",
+      "text": "$primary",
+      "corner": 0,
+      "border": {
+        "kind": "bevelIn"
+      }
+    },
+    "radio": {
+      "fill": "$lcd",
+      "text": "$primary",
+      "corner": 0,
+      "border": {
+        "kind": "bevelIn"
+      }
+    }
+  }
+}

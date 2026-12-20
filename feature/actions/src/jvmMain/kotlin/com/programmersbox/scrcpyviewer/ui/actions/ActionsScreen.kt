@@ -1,5 +1,11 @@
 package com.programmersbox.scrcpyviewer.ui.actions
 
+import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenu
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenuItem
+import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
+import com.programmersbox.scrcpyviewer.ui.theme.currentStyle
+import com.programmersbox.scrcpyviewer.ui.theme.materialRows
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateBounds
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -36,10 +42,8 @@ import com.programmersbox.scrcpyviewer.ui.theme.AlertDialog
 import com.programmersbox.scrcpyviewer.ui.theme.Button
 import com.programmersbox.scrcpyviewer.ui.theme.AssistChip
 import com.programmersbox.scrcpyviewer.ui.theme.Checkbox
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.programmersbox.scrcpyviewer.ui.theme.IconButton
 import androidx.compose.material3.MaterialTheme
 import com.programmersbox.scrcpyviewer.ui.theme.OutlinedButton
 import androidx.compose.material3.Surface
@@ -101,8 +105,6 @@ import com.programmersbox.scrcpyviewer.ui.common.rememberRowHighlight
 import com.programmersbox.scrcpyviewer.ui.common.rowOrigin
 import com.programmersbox.scrcpyviewer.ui.common.selectionHighlightTarget
 import com.programmersbox.scrcpyviewer.ui.common.switchDirection
-import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
-import com.programmersbox.scrcpyviewer.ui.theme.currentStyle
 import com.programmersbox.scrcpyviewer.ui.common.rememberListDetailPanes
 import com.programmersbox.scrcpyviewer.ui.common.rememberPickerGuard
 import com.programmersbox.scrcpyviewer.ui.presets.ErrorBanner
@@ -505,16 +507,7 @@ private fun ListHeader(total: Int, selection: Set<String>?, onEvent: (ActionsEve
         if (selection == null) {
             Text("Actions", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
             TooltipArea(
-                tooltip = {
-                    Surface(shape = styledCorner(4.dp), color = MaterialTheme.colorScheme.inverseSurface) {
-                        Text(
-                            "How actions work",
-                            Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.inverseOnSurface,
-                        )
-                    }
-                },
+                tooltip = { LabelTooltip("How actions work") },
             ) {
                 IconButton({ onEvent(ActionsEvent.ShowIntro) }, Modifier.size(32.dp)) {
                     Icon(Icons.AutoMirrored.Filled.HelpOutline, contentDescription = "How actions work", modifier = Modifier.size(20.dp))
@@ -548,7 +541,7 @@ private fun ReorderableActions(
     val highlight = rememberRowHighlight()
     Column(
         Modifier.verticalScroll(rememberScrollState()).then(
-            if (currentStyle == ThemeStyle.Material) Modifier.highlightContainer(highlight) else Modifier,
+            if (materialRows) Modifier.highlightContainer(highlight) else Modifier,
         ),
         verticalArrangement = Arrangement.spacedBy(RowSpacing),
     ) {
@@ -675,7 +668,7 @@ private fun ActionRow(
 ) {
     val colors = MaterialTheme.colorScheme
     val shape = styledCorner(12.dp)
-    val sliding = highlight != null && currentStyle == ThemeStyle.Material
+    val sliding = highlight != null && materialRows
     val origin = remember { RowOrigin() }
     Row(
         modifier

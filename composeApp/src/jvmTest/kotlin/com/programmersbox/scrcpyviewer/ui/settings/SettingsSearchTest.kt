@@ -68,4 +68,25 @@ class SettingsSearchTest {
         assertEquals(emptyList(), matchRanges("x", " "))
         assertEquals(listOf(1..2), matchRanges("a.b", " .b "))
     }
+
+    @Test
+    fun `skinKeywordsFindStyle`() {
+        listOf("skin", "import skin", "custom look").forEach { q ->
+            val appearance = searchSettings(settingsCategories, q).first { it.category.id == SettingsCategoryId.Appearance }
+            assertTrue("style" in appearance.entries.map { it.id }, q)
+        }
+    }
+
+    @Test
+    fun `entries the page folds away are not matches`() {
+        val folded = SettingEntry("neon", "Neon", "Glow.", shown = { false })
+        val cat = SettingsCategory(SettingsCategoryId.Appearance, "Appearance", Icons.Outlined.Palette, listOf(theme, folded))
+        val shown = { e: SettingEntry -> e.shown(SettingsBindings(SettingsUiState(), com.programmersbox.scrcpyviewer.ui.update.UpdateUiState(), SettingsActions())) }
+        assertTrue(searchSettings(listOf(cat), "neon", shown).isEmpty())
+        // A category title match keeps only the entries still shown.
+        assertEquals(listOf("theme"), searchSettings(listOf(cat), "appearance", shown).single().entries.map { it.id })
+        // Blank query is untouched; without the predicate the entry still matches.
+        assertEquals(listOf("theme", "neon"), searchSettings(listOf(cat), "", shown).single().entries.map { it.id })
+        assertEquals(listOf("neon"), searchSettings(listOf(cat), "neon").single().entries.map { it.id })
+    }
 }

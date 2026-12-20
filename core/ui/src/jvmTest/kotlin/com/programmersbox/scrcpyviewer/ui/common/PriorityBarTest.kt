@@ -15,6 +15,7 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -62,6 +63,13 @@ class FoldBarTest {
     fun `ties fold the later index first`() {
         assertEquals(setOf(2), foldBar(300, listOf(100, 100, 100), listOf(1, 1, 1), 8, 36))
     }
+
+    @Test
+    fun `an always shown overflow button takes its room`() {
+        // 100 + 8 + 100 = 208 fits 230 alone, but not with the overflow button (36 + 8) beside it.
+        assertEquals(emptySet(), foldBar(230, listOf(100, 100), listOf(1, 1), 8, 36))
+        assertEquals(setOf(1), foldBar(230, listOf(100, 100), listOf(1, 1), 8, 36, alwaysOverflow = true))
+    }
 }
 
 @OptIn(ExperimentalComposeUiApi::class)
@@ -84,11 +92,12 @@ class PriorityBarTest {
         reduceMotion: Boolean = false,
         forced: Set<String>? = null,
         fixedWidth: Boolean = true,
+        extras: (@Composable androidx.compose.foundation.layout.ColumnScope.(() -> Unit) -> Unit)? = null,
     ): SceneDriver {
         barWidth = width
         return SceneDriver(ImageComposeScene(600, 200, Density(1f)) {
             CompositionLocalProvider(LocalReduceMotion provides reduceMotion) {
-                PriorityBar(items, if (fixedWidth) Modifier.width(barWidth.dp) else Modifier, forcedFolded = forced)
+                PriorityBar(items, if (fixedWidth) Modifier.width(barWidth.dp) else Modifier, forcedFolded = forced, menuExtras = extras)
             }
         })
     }
@@ -131,6 +140,22 @@ class PriorityBarTest {
             driver.block()
         } finally {
             driver.scene.close()
+        }
+    }
+
+    @Test
+    fun `menu extras show More even when nothing folds`() {
+        run({ scene(600, extras = { Text("Extra entry") }) }) {
+            frames(60)
+            assertTrue("More" in scene.labels(), "More always shows with extras")
+            assertFalse("Extra entry" in scene.labels())
+            val more = scene.nodes().first { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("More") == true }
+            click(more.boundsInRoot.center)
+            assertTrue("Extra entry" in scene.labels(), "menu lists the extras")
+        }
+        run({ scene(600) }) {
+            frames(60)
+            assertFalse("More" in scene.labels(), "no extras, nothing folded: no More")
         }
     }
 

@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.rememberWindowState
 import com.programmersbox.scrcpyviewer.Os
+import com.programmersbox.scrcpyviewer.skins.SkinSlot
 import com.programmersbox.scrcpyviewer.telemetry.ReportWindowCrashes
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
@@ -56,6 +57,7 @@ import com.programmersbox.scrcpyviewer.ui.theme.AppTheme
 import com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme
 import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
 import com.programmersbox.scrcpyviewer.ui.theme.currentStyle
+import com.programmersbox.scrcpyviewer.ui.theme.skinFillOr
 import com.programmersbox.scrcpyviewer.ui.theme.styleBackdrop
 import com.programmersbox.scrcpyviewer.ui.theme.stylePane
 import com.programmersbox.scrcpyviewer.ui.window.NativeScreenGeometry
@@ -378,7 +380,7 @@ private fun NucleusApplicationScope.PopupWindow(
                                 // Glass: no wallpaper and no blur here, its translucent container (the menus' tone,
                                 // so text over a busy desktop still reads). Other styles: their opaque surface.
                                 .styleBackdrop(transparent = true)
-                                .background(paneColor(currentStyle, MaterialTheme.colorScheme))
+                                .background(skinFillOr(SkinSlot.Panel, paneColor(currentStyle, MaterialTheme.colorScheme)))
                                 .stylePane(PANE_SHAPE),
                         ) {
                             // The pane is drawn with a background, not a Surface, so text needs its color set here.

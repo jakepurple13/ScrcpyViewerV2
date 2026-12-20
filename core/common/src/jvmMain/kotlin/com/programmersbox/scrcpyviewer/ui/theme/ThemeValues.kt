@@ -1,5 +1,7 @@
 package com.programmersbox.scrcpyviewer.ui.theme
 
+import com.programmersbox.scrcpyviewer.skins.SkinLooks
+
 import kotlinx.serialization.Serializable
 
 /** What a generated palette is built from: main [hue] and [chroma], and the tertiary (accent) hue. */
@@ -87,6 +89,8 @@ data class AppTheme(
     val desktopBlur: Boolean = true,
     /** Glass only: how solid the panes are, 0 (nearly clear) to 1 (nearly solid). */
     val glassOpacity: Float = DEFAULT_GLASS_OPACITY,
+    /** Custom only: the picked skin, resolved light and dark; null draws Material (see `withSkin`). */
+    val skin: SkinLooks? = null,
 ) {
     /** Neon colors and glow: the Neon switch, for any palette. Picking a neon palette turns it on (see settings). */
     val isNeon: Boolean get() = neon
@@ -131,7 +135,8 @@ enum class ThemeStyle(val label: String, val description: String) {
     Material("Material", "Flat Material 3 surfaces."),
     Glass("Glass", "Frosted, see-through panes with light edges."),
     Soft("Soft", "One surface color; controls raised from it or pressed into it."),
-    Retro("Retro 95", "Beveled gray chrome, sharp corners and checkboxes.");
+    Retro("Retro 95", "Beveled gray chrome, sharp corners and checkboxes."),
+    Custom("Custom", "Your own look, from a skin file.");
 
     companion object {
         /** The style saved as [name], or [Material] for a missing or unknown name. */

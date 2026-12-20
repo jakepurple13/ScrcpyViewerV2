@@ -1,5 +1,12 @@
 package com.programmersbox.scrcpyviewer.ui.settings
 
+import androidx.compose.runtime.collectAsState
+import org.koin.mp.KoinPlatform
+import com.programmersbox.scrcpyviewer.ui.theme.AppTheme
+import com.programmersbox.scrcpyviewer.skins.SkinSlot
+import com.programmersbox.scrcpyviewer.skins.withSkin
+import com.programmersbox.scrcpyviewer.skins.SkinRepository
+import com.programmersbox.scrcpyviewer.skins.BuiltinSkins
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -10,6 +17,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -24,12 +32,12 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SegmentedButton
+import com.programmersbox.scrcpyviewer.ui.theme.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import com.programmersbox.scrcpyviewer.ui.theme.styledSegmentShape
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import com.programmersbox.scrcpyviewer.ui.theme.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
-import androidx.compose.material3.Slider
+import com.programmersbox.scrcpyviewer.ui.theme.Slider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -53,8 +61,10 @@ import com.programmersbox.scrcpyviewer.state.appTheme
 import com.programmersbox.scrcpyviewer.ui.theme.LocalStyleTokens
 import com.programmersbox.scrcpyviewer.ui.theme.LocalThemeRevealOrigin
 import com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme
+import com.programmersbox.scrcpyviewer.ui.theme.Button
 import com.programmersbox.scrcpyviewer.ui.theme.Switch
 import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
+import com.programmersbox.scrcpyviewer.ui.theme.skinFillOr
 import com.programmersbox.scrcpyviewer.ui.theme.styleBackdrop
 import com.programmersbox.scrcpyviewer.ui.theme.stylePane
 import com.programmersbox.scrcpyviewer.ui.theme.styleRaised
@@ -87,11 +97,17 @@ internal fun StyleControl(b: SettingsBindings) {
                             source.mark(origin)
                             b.actions.onStyle(style)
                         },
-                        preview = { ScrcpyViewerTheme(theme.copy(style = style)) { StylePreview() } },
+                        preview = { ScrcpyViewerTheme(previewTheme(theme, style, b.state.settings.customSkin)) { StylePreview() } },
                         modifier = Modifier.glideOnWrap(this@LookaheadScope).then(source.modifier),
                     )
                 }
             }
+        }
+        AnimatedVisibility(theme.style == ThemeStyle.Custom, enter = expandVertically(layoutSpring()) + fadeIn(), exit = shrinkVertically(layoutSpring()) + fadeOut()) {
+            SkinSection(b)
+        }
+        AnimatedVisibility(theme.style != ThemeStyle.Custom, enter = expandVertically(layoutSpring()) + fadeIn(), exit = shrinkVertically(layoutSpring()) + fadeOut()) {
+            SaveLookRow(theme.style, b.actions.onSaveLook)
         }
         AnimatedVisibility(theme.style == ThemeStyle.Retro, enter = expandVertically(layoutSpring()) + fadeIn(), exit = shrinkVertically(layoutSpring()) + fadeOut()) {
             // The segments go under the label when the label would get less than 160 dp.
@@ -140,6 +156,41 @@ internal fun StyleControl(b: SettingsBindings) {
     }
 }
 
+/** Writes the current built-in look as a skin you can edit; the theme reveal grows from the button. */
+@Composable
+private fun SaveLookRow(style: ThemeStyle, onSave: (beforeChange: () -> Unit) -> Unit) {
+    val origin = LocalThemeRevealOrigin.current
+    val source = rememberRevealSource()
+    AdaptiveRow(
+        text = {
+            Column {
+                Text(
+                    "Writes a skin file you can edit.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                // Glass only: its blur can't be held by a skin. The sentence grows in and out instead of snapping.
+                AnimatedVisibility(
+                    style == ThemeStyle.Glass,
+                    enter = expandVertically(layoutSpring()) + fadeIn(),
+                    exit = shrinkVertically(layoutSpring()) + fadeOut(),
+                ) {
+                    Text(
+                        "Glass blur isn't saved.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        },
+        control = {
+            Button(
+                // The reveal grows from the button only once the save has worked.
+                onClick = { onSave { source.mark(origin) } },
+                modifier = source.modifier,
+            ) { Text("Save this look as a skin…", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        },
+    )
+}
+
 @Composable
 private fun StyleTile(
     style: ThemeStyle,
@@ -171,6 +222,20 @@ private fun StyleTile(
     }
 }
 
+/**
+ * [theme] in [style] for its tile. Custom shows the picked skin, or the first sample before one is picked; without the
+ * app's skins (scene tests with no Koin) it shows Material.
+ */
+@Composable
+private fun previewTheme(theme: AppTheme, style: ThemeStyle, customSkin: String?): AppTheme {
+    if (style != ThemeStyle.Custom) return theme.copy(style = style, skin = null)
+    val skins = remember { KoinPlatform.getKoinOrNull()?.getOrNull<SkinRepository>() } ?: return theme.copy(style = style)
+    val entries by skins.entries.collectAsState()
+    return remember(theme, customSkin, entries) {
+        theme.copy(style = ThemeStyle.Custom).withSkin(skins, customSkin ?: BuiltinSkins.first.value)
+    }
+}
+
 /** A card with a pressed-in field and a raised button, drawn with the enclosing theme's style. */
 @Composable
 private fun StylePreview() {
@@ -186,7 +251,7 @@ private fun StylePreview() {
         Column(
             Modifier.padding(10.dp).fillMaxSize()
                 .stylePane(card)
-                .clip(card).background(scheme.surfaceContainerLow)
+                .clip(card).background(skinFillOr(SkinSlot.Panel, scheme.surfaceContainerLow))
                 .padding(8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -207,7 +272,7 @@ private fun StylePreview() {
                         .clip(pill)
                         .background(
                             when (tokens.style) {
-                                ThemeStyle.Material, ThemeStyle.Glass -> scheme.primary
+                                ThemeStyle.Material, ThemeStyle.Glass, ThemeStyle.Custom -> scheme.primary
                                 ThemeStyle.Soft, ThemeStyle.Retro -> scheme.surface
                             },
                         ),

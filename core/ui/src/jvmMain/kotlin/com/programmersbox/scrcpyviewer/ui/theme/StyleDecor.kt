@@ -1,5 +1,13 @@
 package com.programmersbox.scrcpyviewer.ui.theme
 
+import androidx.compose.ui.graphics.RectangleShape
+import com.programmersbox.scrcpyviewer.skins.SkinSlot
+import com.programmersbox.scrcpyviewer.skins.SkinState
+import com.programmersbox.scrcpyviewer.ui.theme.skin.PartFill
+import com.programmersbox.scrcpyviewer.ui.theme.skin.skinPart
+import com.programmersbox.scrcpyviewer.ui.theme.skin.skinShape
+import com.programmersbox.scrcpyviewer.ui.theme.skin.skinStates
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.runtime.Composable
@@ -26,6 +34,7 @@ import androidx.compose.ui.unit.dp
 fun Modifier.styleRaised(shape: Shape, pressed: Boolean = false): Modifier {
     val t = LocalStyleTokens.current
     return when (t.style) {
+        ThemeStyle.Custom -> skinDecor(SkinSlot.Card, if (pressed) setOf(SkinState.Pressed) else emptySet(), shape)
         ThemeStyle.Material -> this
         ThemeStyle.Glass -> this
             .dropShadow(shape) {
@@ -33,7 +42,7 @@ fun Modifier.styleRaised(shape: Shape, pressed: Boolean = false): Modifier {
                 color = Color.Black.copy(alpha = if (t.dark) 0.35f else 0.12f)
             }
             .border(1.dp, t.edge, shape)
-        ThemeStyle.Soft -> if (pressed) softInset(shape, t) else softLift(shape, t, 5f)
+        ThemeStyle.Soft -> if (pressed) softInset(shape, t.softLight, t.softDark) else softLift(shape, t.softLight, t.softDark, 5f)
         ThemeStyle.Retro -> drawWithContent {
             drawContent()
             drawBevel(t.bevel, raised = !pressed)
@@ -49,9 +58,10 @@ fun Modifier.styleRaised(shape: Shape, pressed: Boolean = false): Modifier {
 fun Modifier.styleSunken(shape: Shape): Modifier {
     val t = LocalStyleTokens.current
     return when (t.style) {
+        ThemeStyle.Custom -> skinDecor(SkinSlot.Field, emptySet(), shape, withFill = false)
         ThemeStyle.Material -> this
         ThemeStyle.Glass -> border(1.dp, t.edge, shape)
-        ThemeStyle.Soft -> softInset(shape, t)
+        ThemeStyle.Soft -> softInset(shape, t.softLight, t.softDark)
         ThemeStyle.Retro -> drawWithContent {
             drawContent()
             drawBevel(t.bevel, raised = false)
@@ -67,9 +77,10 @@ fun Modifier.styleSunken(shape: Shape): Modifier {
 fun Modifier.stylePane(shape: Shape): Modifier {
     val t = LocalStyleTokens.current
     return when (t.style) {
+        ThemeStyle.Custom -> skinDecor(SkinSlot.Panel, emptySet(), shape)
         ThemeStyle.Material -> this
         ThemeStyle.Glass -> border(1.dp, t.edge, shape)
-        ThemeStyle.Soft -> softLift(shape, t, 7f)
+        ThemeStyle.Soft -> softLift(shape, t.softLight, t.softDark, 7f)
         ThemeStyle.Retro -> drawBehind { drawEtch(t.bevel) }
     }
 }
@@ -83,7 +94,9 @@ fun Modifier.selectedRow(shape: Shape): Modifier {
     val t = LocalStyleTokens.current
     val scheme = androidx.compose.material3.MaterialTheme.colorScheme
     return when (t.style) {
-        ThemeStyle.Material -> border(2.dp, scheme.primary, shape)
+        ThemeStyle.Custom if skinHas(SkinSlot.ListRow) ->
+            skinDecor(SkinSlot.ListRow, setOf(SkinState.Selected), shape, defaultFill = scheme.secondaryContainer)
+        ThemeStyle.Material, ThemeStyle.Custom -> border(2.dp, scheme.primary, shape)
         ThemeStyle.Glass -> styleRaised(shape).background(scheme.surfaceContainerHighest, shape)
         ThemeStyle.Soft -> styleSunken(shape)
         ThemeStyle.Retro -> background(scheme.surfaceContainerLowest).styleSunken(shape)
@@ -95,9 +108,14 @@ fun Modifier.selectedRow(shape: Shape): Modifier {
  * [selectedRow] look in the other styles.
  */
 @Composable
-fun Modifier.listRow(selected: Boolean, shape: Shape): Modifier {
+fun Modifier.listRow(selected: Boolean, shape: Shape, hovered: Boolean = false): Modifier {
     val scheme = androidx.compose.material3.MaterialTheme.colorScheme
-    if (currentStyle == ThemeStyle.Material) {
+    if (currentStyle == ThemeStyle.Custom && skinHas(SkinSlot.ListRow)) {
+        val states = skinStates(enabled = true, hovered, pressed = false, focused = false, selected = selected)
+        return skinDecor(SkinSlot.ListRow, states, shape, defaultFill = if (selected) scheme.secondaryContainer else scheme.surface)
+            .clip(shape)
+    }
+    if (currentStyle == ThemeStyle.Material || currentStyle == ThemeStyle.Custom) {
         return clip(shape).background(if (selected) scheme.secondaryContainer else scheme.surface)
     }
     return (if (selected) selectedRow(shape) else this).clip(shape)
@@ -110,6 +128,13 @@ fun Modifier.listRow(selected: Boolean, shape: Shape): Modifier {
 @Composable
 fun Modifier.styleBackdrop(transparent: Boolean = false): Modifier {
     val t = LocalStyleTokens.current
+    if (t.style == ThemeStyle.Custom && skinHas(SkinSlot.Window)) {
+        // A see-through window fill would show the desktop: the skin's background stands in for it.
+        val background = androidx.compose.material3.MaterialTheme.colorScheme.background
+        val (look, _) = skinLook(SkinSlot.Window, emptySet())
+        val fill = look.fill.takeUnless { it is PartFill.Solid && it.color.alpha < 1f }
+        return background(background).skinPart(look.copy(fill = fill), RectangleShape, background)
+    }
     if (t.style != ThemeStyle.Glass || transparent || t.wallpaper.size < 4) return this
     val (base, a, b, c) = t.wallpaper
     return background(base).drawBehind {
@@ -123,17 +148,17 @@ fun Modifier.styleBackdrop(transparent: Boolean = false): Modifier {
     }
 }
 
-private fun Modifier.softLift(shape: Shape, t: StyleTokens, distance: Float): Modifier = this
+internal fun Modifier.softLift(shape: Shape, light: Color, dark: Color, distance: Float): Modifier = this
     .dropShadow(shape) {
-        radius = (distance * 2).dp.toPx(); offset = Offset(distance.dp.toPx(), distance.dp.toPx()); color = t.softDark
+        radius = (distance * 2).dp.toPx(); offset = Offset(distance.dp.toPx(), distance.dp.toPx()); color = dark
     }
     .dropShadow(shape) {
-        radius = (distance * 2).dp.toPx(); offset = Offset(-distance.dp.toPx(), -distance.dp.toPx()); color = t.softLight
+        radius = (distance * 2).dp.toPx(); offset = Offset(-distance.dp.toPx(), -distance.dp.toPx()); color = light
     }
 
-private fun Modifier.softInset(shape: Shape, t: StyleTokens): Modifier = this
-    .innerShadow(shape) { radius = 6.dp.toPx(); offset = Offset(3.dp.toPx(), 3.dp.toPx()); color = t.softDark }
-    .innerShadow(shape) { radius = 6.dp.toPx(); offset = Offset(-3.dp.toPx(), -3.dp.toPx()); color = t.softLight }
+internal fun Modifier.softInset(shape: Shape, light: Color, dark: Color): Modifier = this
+    .innerShadow(shape) { radius = 6.dp.toPx(); offset = Offset(3.dp.toPx(), 3.dp.toPx()); color = dark }
+    .innerShadow(shape) { radius = 6.dp.toPx(); offset = Offset(-3.dp.toPx(), -3.dp.toPx()); color = light }
 
 /** Two 1px rings like Windows 95: raised is light top-left and dark bottom-right; sunken is the reverse. */
 fun DrawScope.drawBevel(bevel: Bevel, raised: Boolean, topLeft: Offset = Offset.Zero, area: Size = size) {
@@ -197,4 +222,22 @@ private fun DrawScope.ring(origin: Offset, area: Size, inset: Float, px: Float, 
     drawRect(bottomRight, Offset(x + w - px, y), Size(px, h))
     drawRect(topLeft, Offset(x, y), Size(w - px, px))
     drawRect(topLeft, Offset(x, y), Size(px, h - px))
+}
+
+/**
+ * [slot]'s recipe in [states] on this element, or nothing when the skin has none (as Material). [withFill] false
+ * draws only the border and shadows.
+ */
+@Composable
+private fun Modifier.skinDecor(
+    slot: SkinSlot,
+    states: Set<SkinState>,
+    shape: Shape,
+    withFill: Boolean = true,
+    defaultFill: Color? = null,
+): Modifier {
+    if (!skinHas(slot)) return this
+    val (look, _) = skinLook(slot, states)
+    val partShape = look.corner?.let(::skinShape) ?: shape
+    return skinPart(if (withFill) look else look.copy(fill = null), partShape, if (withFill) defaultFill else null)
 }

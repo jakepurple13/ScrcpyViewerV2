@@ -52,7 +52,7 @@ val currentStyle: ThemeStyle
 
 /** [theme]'s scheme reshaped for its style: see-through for Glass, one surface for Soft, Win95 grays for Retro. */
 internal fun ColorScheme.styled(theme: AppTheme, dark: Boolean): ColorScheme = when (theme.style) {
-    ThemeStyle.Material -> this
+    ThemeStyle.Material, ThemeStyle.Custom -> this
     ThemeStyle.Glass -> glass(theme.glassOpacity)
     ThemeStyle.Soft -> soft(theme.seed ?: DefaultSeed, dark)
     ThemeStyle.Retro -> if (theme.retroPalette) retroFromPalette(theme.seed ?: DefaultSeed, dark) else retroClassic(dark)
@@ -153,7 +153,7 @@ private fun ColorScheme.retro(
 internal fun styleTokens(theme: AppTheme, scheme: ColorScheme, dark: Boolean): StyleTokens {
     val seed = theme.seed ?: DefaultSeed
     return when (theme.style) {
-        ThemeStyle.Material -> StyleTokens(ThemeStyle.Material, dark)
+        ThemeStyle.Material, ThemeStyle.Custom -> StyleTokens(ThemeStyle.Material, dark)
         ThemeStyle.Glass -> StyleTokens(
             ThemeStyle.Glass, dark,
             edge = if (dark) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.7f),
@@ -217,7 +217,7 @@ private fun glassWallpaper(seed: PaletteSeed, dark: Boolean): List<Color> {
 
 /** Corner sizes per style. Retro is square everywhere. */
 internal fun shapesFor(style: ThemeStyle): Shapes = when (style) {
-    ThemeStyle.Material -> Shapes()
+    ThemeStyle.Material, ThemeStyle.Custom -> Shapes()
     ThemeStyle.Glass -> Shapes(
         extraSmall = RoundedCornerShape(8.dp), small = RoundedCornerShape(10.dp), medium = RoundedCornerShape(14.dp),
         large = RoundedCornerShape(18.dp), extraLarge = RoundedCornerShape(26.dp),

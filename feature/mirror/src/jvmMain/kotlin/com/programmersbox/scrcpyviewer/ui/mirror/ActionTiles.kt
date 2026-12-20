@@ -11,8 +11,11 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.TooltipArea
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Timeline
-import com.programmersbox.scrcpyviewer.ui.traces.record.RECORD_TRACE_LABEL
 import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
+import com.programmersbox.scrcpyviewer.ui.theme.CircularProgressIndicator
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenu
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenuItem
+import com.programmersbox.scrcpyviewer.ui.traces.record.RECORD_TRACE_LABEL
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.scaleIn
@@ -42,9 +45,6 @@ import androidx.compose.material.icons.filled.DeveloperMode
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RestartAlt
 import com.programmersbox.scrcpyviewer.ui.theme.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme

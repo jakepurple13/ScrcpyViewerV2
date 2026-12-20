@@ -131,6 +131,7 @@ import com.programmersbox.scrcpyviewer.ui.SceneDriver
 import com.programmersbox.scrcpyviewer.ui.theme.AppTheme
 import com.programmersbox.scrcpyviewer.ui.theme.ScrcpyViewerTheme
 import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
+import com.programmersbox.scrcpyviewer.skins.withSkin
 import com.programmersbox.scrcpyviewer.ui.tray.popup.PopupDevice
 import com.programmersbox.scrcpyviewer.ui.tray.popup.PopupStatus
 import com.programmersbox.scrcpyviewer.ui.tray.popup.TrayPopupContent
@@ -683,6 +684,164 @@ class NarrowWidthsTest {
             } finally {
                 d.scene.close()
             }
+        }
+    }
+
+    // Settings › Appearance with a built-in style picked: the Save this look as a skin… button at every width.
+
+    @Test
+    fun `Settings - Save this look at every window width`() {
+        val settings = Settings().copy(themeStyle = ThemeStyle.Glass.name)
+        for (window in windows) onEdt {
+            val content = window - RAIL
+            val info = object : WindowInfo {
+                override val isWindowFocused = true
+                override val containerSize get() = IntSize(window, 2000)
+            }
+            val d = SceneDriver(ImageComposeScene(1280, 2000, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                        Surface {
+                            Box(Modifier.width(content.dp).height(2000.dp)) {
+                                SettingsContent(
+                                    SettingsUiState(settings = settings), UpdateUiState(),
+                                    SettingsNav(selected = SettingsCategoryId.Appearance), SettingsActions(),
+                                )
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                check(d, "Save this look as a skin…", content, "Settings Save this look at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
+    // Settings › Appearance with the Custom style picked: the skin list's New skin… button at every width.
+
+    @Test
+    fun `Settings - Custom skins' New skin at every window width`() {
+        val names = listOf("Equalizer", "Brutal", "Candy", "Mainframe")
+        val builtins = com.programmersbox.scrcpyviewer.skins.BuiltinSkins.ids.zip(names).map { (id, name) ->
+            com.programmersbox.scrcpyviewer.ui.settings.SkinRow(
+                com.programmersbox.scrcpyviewer.skins.SkinEntry(
+                    id, name, null, "", com.programmersbox.scrcpyviewer.skins.SkinFile(name = name), null, emptyList(),
+                ),
+                listOf(0xFF111111, 0xFF222222, 0xFF3366FF, 0xFFCCDDFF, 0xFFFFFFFF), null,
+            )
+        }
+        val settings = Settings().copy(themeStyle = ThemeStyle.Custom.name, customSkin = com.programmersbox.scrcpyviewer.skins.BuiltinSkins.first.value)
+        for (window in windows) onEdt {
+            val content = window - RAIL
+            val info = object : WindowInfo {
+                override val isWindowFocused = true
+                override val containerSize get() = IntSize(window, 2000)
+            }
+            val d = SceneDriver(ImageComposeScene(1280, 2000, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                        Surface {
+                            Box(Modifier.width(content.dp).height(2000.dp)) {
+                                SettingsContent(
+                                    SettingsUiState(settings = settings, skins = builtins), UpdateUiState(),
+                                    SettingsNav(selected = SettingsCategoryId.Appearance), SettingsActions(),
+                                )
+                            }
+                        }
+                    }
+                }
+            })
+            try {
+                d.frames(150)
+                check(d, "New skin…", content, "Settings Custom skins at $window")
+            } finally {
+                d.scene.close()
+            }
+        }
+    }
+
+    @Test
+    fun `Skin editor - Save at every window width`() {
+        val dir = java.nio.file.Files.createTempDirectory("narrow-skin-editor")
+        java.nio.file.Files.writeString(dir.resolve("mine.json"), """{"format":1,"name":"Mine"}""")
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Unconfined)
+        try {
+            val skins = com.programmersbox.scrcpyviewer.skins.SkinRepository(dir, scope, installedFonts = { emptySet() })
+            skins.rescan()
+            for (window in windows) {
+                val vm = com.programmersbox.scrcpyviewer.skins.editor.SkinEditorViewModel(skins, scope)
+                    .also { it.open(com.programmersbox.scrcpyviewer.skins.SkinId("mine.json")) }
+                // An unsaved edit, so Save is enabled and the code view is open.
+                vm.edit("""{"format":1,"name":"Mine","corner":4}""")
+                vm.toggleCode()
+                onEdt {
+                    val info = object : WindowInfo {
+                        override val isWindowFocused = true
+                        override val containerSize get() = IntSize(window, 700)
+                    }
+                    val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                        ScrcpyViewerTheme(ThemeMode.Light) {
+                            CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                                com.programmersbox.scrcpyviewer.ui.skins.editor.SkinEditorContent(vm, onCloseConfirmed = {})
+                            }
+                        }
+                    })
+                    try {
+                        d.frames(150)
+                        check(d, "Save", window, "Skin editor at $window")
+                    } finally {
+                        d.scene.close()
+                    }
+                }
+            }
+        } finally {
+            scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+        }
+    }
+
+    // The skin editor with Inspect on: the inspector's first row is inside the window, for Colors & type and for a slot.
+    @Test
+    fun `Skin editor - inspector at every window width`() {
+        val dir = java.nio.file.Files.createTempDirectory("narrow-skin-inspector")
+        java.nio.file.Files.writeString(dir.resolve("mine.json"), """{"format":1,"name":"Mine"}""")
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Unconfined)
+        try {
+            val skins = com.programmersbox.scrcpyviewer.skins.SkinRepository(dir, scope, installedFonts = { emptySet() })
+            skins.rescan()
+            val firstRows = listOf(
+                com.programmersbox.scrcpyviewer.skins.editor.SkinPart.ColorsAndType to "Colors",
+                com.programmersbox.scrcpyviewer.skins.editor.SkinPart.Slot(com.programmersbox.scrcpyviewer.skins.SkinSlot.Button) to "Fill",
+            )
+            for (window in windows) for ((part, first) in firstRows) {
+                val vm = com.programmersbox.scrcpyviewer.skins.editor.SkinEditorViewModel(skins, scope)
+                    .also { it.open(com.programmersbox.scrcpyviewer.skins.SkinId("mine.json")) }
+                vm.pick(part)
+                onEdt {
+                    val info = object : WindowInfo {
+                        override val isWindowFocused = true
+                        override val containerSize get() = IntSize(window, 700)
+                    }
+                    val d = SceneDriver(ImageComposeScene(window, 700, Density(1f)) {
+                        ScrcpyViewerTheme(ThemeMode.Light) {
+                            CompositionLocalProvider(LocalReduceMotion provides true, LocalWindowInfo provides info) {
+                                com.programmersbox.scrcpyviewer.ui.skins.editor.SkinEditorContent(vm, onCloseConfirmed = {})
+                            }
+                        }
+                    })
+                    try {
+                        d.frames(150)
+                        check(d, first, window, "Skin editor inspector ($first) at $window")
+                    } finally {
+                        d.scene.close()
+                    }
+                }
+            }
+        } finally {
+            scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
         }
     }
 
@@ -2434,10 +2593,17 @@ class NarrowWidthsTest {
 
     @Test
     fun `each theme style renders the stage`() {
+        // Custom runs with the first sample skin (Equalizer), from a repository in a temp dir.
+        val dir = kotlin.io.path.createTempDirectory("skins")
+        val skins = com.programmersbox.scrcpyviewer.skins.SkinRepository(dir, kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined)) { emptySet() }
+        skins.rescan()
         for (style in ThemeStyle.entries) onEdt {
+            val theme = AppTheme(mode = ThemeMode.Light, style = style)
+                .withSkin(skins, com.programmersbox.scrcpyviewer.skins.BuiltinSkins.first.value)
+            if (style == ThemeStyle.Custom) kotlin.test.assertNotNull(theme.skin, "Equalizer resolves")
             val d = SceneDriver(ImageComposeScene(400, 900, Density(1f)) {
                 CompositionLocalProvider(LocalReduceMotion provides true) {
-                    ScrcpyViewerTheme(AppTheme(mode = ThemeMode.Light, style = style)) {
+                    ScrcpyViewerTheme(theme) {
                         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
                             TrayPopupContent(TrayPopupUiState(popupDevices, "PIX1"), sendOpen = false, onEvent = {}, modifier = Modifier.width(360.dp))
                         }

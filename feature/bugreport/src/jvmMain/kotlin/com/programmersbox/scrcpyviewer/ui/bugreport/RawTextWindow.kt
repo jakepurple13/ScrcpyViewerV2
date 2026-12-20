@@ -1,5 +1,14 @@
 package com.programmersbox.scrcpyviewer.ui.bugreport
 
+import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
+import com.programmersbox.scrcpyviewer.ui.theme.CircularProgressIndicator
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenu
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenuItem
+import com.programmersbox.scrcpyviewer.ui.theme.LinearProgressIndicator
+import com.programmersbox.scrcpyviewer.ui.theme.SnackbarHost
+import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
+import com.programmersbox.scrcpyviewer.ui.theme.currentStyle
+import com.programmersbox.scrcpyviewer.ui.theme.materialRows
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -50,16 +59,11 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
+import com.programmersbox.scrcpyviewer.ui.theme.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -127,7 +131,6 @@ import com.programmersbox.scrcpyviewer.bugreport.Section
 import com.programmersbox.scrcpyviewer.bugreport.TextLineIndex
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.highlighted
 import com.programmersbox.scrcpyviewer.ui.bugreport.sections.matchBackground
-import com.programmersbox.scrcpyviewer.ui.common.LabelTooltip
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.common.LocalSnackbarHostState
 import com.programmersbox.scrcpyviewer.ui.common.layoutDp
@@ -137,8 +140,6 @@ import com.programmersbox.scrcpyviewer.ui.common.openExternally
 import com.programmersbox.scrcpyviewer.ui.common.systemReducesMotion
 import com.programmersbox.scrcpyviewer.ui.mirror.logcat.LogcatFilterFocus
 import com.programmersbox.scrcpyviewer.ui.theme.AppTheme
-import com.programmersbox.scrcpyviewer.ui.theme.ThemeStyle
-import com.programmersbox.scrcpyviewer.ui.theme.currentStyle
 import com.programmersbox.scrcpyviewer.ui.theme.listRow
 import com.programmersbox.scrcpyviewer.ui.theme.styledCorner
 import com.programmersbox.scrcpyviewer.ui.window.AppWindow
@@ -840,7 +841,7 @@ private fun SectionsMenu(sections: List<RawSection>, current: Int, onPick: (RawS
 private fun JumpList(entries: List<RawSection>, current: Int, onPick: (RawSection) -> Unit, modifier: Modifier = Modifier) {
     val reduceMotion = LocalReduceMotion.current
     val scheme = MaterialTheme.colorScheme
-    val material = currentStyle == ThemeStyle.Material
+    val material = materialRows
     val shape = styledCorner(8.dp)
     val listState = rememberLazyListState()
     val density = LocalDensity.current

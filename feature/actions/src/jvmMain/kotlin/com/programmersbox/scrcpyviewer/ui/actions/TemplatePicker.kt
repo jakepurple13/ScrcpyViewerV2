@@ -31,9 +31,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.programmersbox.scrcpyviewer.ui.theme.IconButton
 import androidx.compose.material3.MaterialTheme
 import com.programmersbox.scrcpyviewer.ui.theme.OutlinedTextField
+import com.programmersbox.scrcpyviewer.ui.theme.DialogSurface
 import com.programmersbox.scrcpyviewer.ui.theme.FilterChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -108,11 +109,10 @@ fun TemplatePickerContent(
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
 
-    Surface(
+    DialogSurface(
         modifier.widthIn(max = 780.dp).fillMaxWidth().padding(24.dp),
         shape = MaterialTheme.shapes.extraLarge,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = 6.dp,
+        materialLook = true,
     ) {
         Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
