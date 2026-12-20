@@ -130,8 +130,19 @@ class SkinFeedbackTest {
             LaunchedEffect(Unit) { host.showSnackbar("hello") }
             Box(Modifier.fillMaxSize()) { SnackbarHost(host, Modifier.width(300.dp)) }
         }
+        var minX = Int.MAX_VALUE
+        var minY = Int.MAX_VALUE
         var magenta = 0
-        for (x in 0 until 300) for (y in 0 until 100) if (snack[x, y] == Color(0xFFFF00FF)) magenta++
+        for (x in 0 until 300) for (y in 0 until 100) if (snack[x, y] == Color(0xFFFF00FF)) {
+            magenta++
+            if (x < minX) minX = x
+            if (y < minY) minY = y
+        }
         assertTrue(magenta > 1000, "snackbar magenta pixels: $magenta")
+        // corner: 0 means the rect's corner pixel is filled; no Material shadow 2 px outside it.
+        assertEquals(Color(0xFFFF00FF), snack[minX, minY])
+        assertEquals(Color.White, snack[minX - 2, minY - 2])
+        assertEquals(Color.White, snack[minX - 2, minY + 10])
+        assertEquals(Color.White, snack[minX + 10, minY - 2])
     }
 }

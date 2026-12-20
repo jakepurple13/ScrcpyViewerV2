@@ -48,14 +48,17 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.alpha
@@ -718,8 +721,9 @@ fun SnackbarHost(
 }
 
 /**
- * Material's snackbar for [data]. Custom with a `snackbar` recipe: the recipe's part is the body on a transparent
- * Material surface, its text color the message color.
+ * Material's snackbar for [data]. Custom with a `snackbar` recipe: the body is the recipe's part (fill, border, its
+ * own shadow, corner) holding the message, action and dismiss laid out like Material's. Material's own snackbar
+ * can't drop its fixed 6 dp shadow, so none of its surface is used.
  */
 @Composable
 fun SkinnedSnackbar(data: androidx.compose.material3.SnackbarData) {
@@ -728,14 +732,35 @@ fun SkinnedSnackbar(data: androidx.compose.material3.SnackbarData) {
         return
     }
     val look = skinLook(SkinSlot.Snackbar, emptySet()).first
+    val scheme = MaterialTheme.colorScheme
     val shape = look.corner?.let(::skinShape) ?: androidx.compose.material3.SnackbarDefaults.shape
-    androidx.compose.material3.Snackbar(
-        snackbarData = data,
-        modifier = Modifier.skinPart(look, shape, MaterialTheme.colorScheme.inverseSurface),
-        shape = shape,
-        containerColor = Color.Transparent,
-        contentColor = look.text ?: androidx.compose.material3.SnackbarDefaults.contentColor,
-    )
+    val ink = look.text ?: scheme.inverseOnSurface
+    val visuals = data.visuals
+    Box(Modifier.padding(12.dp).widthIn(max = 600.dp).skinPart(look, shape, scheme.inverseSurface)) {
+        CompositionLocalProvider(
+            LocalContentColor provides ink,
+            LocalTextStyle provides MaterialTheme.typography.bodyMedium.let { t -> look.font?.let { t.copy(fontFamily = it) } ?: t },
+        ) {
+            Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    visuals.message,
+                    Modifier.weight(1f, fill = false).padding(start = 16.dp, top = 14.dp, bottom = 14.dp, end = 16.dp),
+                )
+                visuals.actionLabel?.let { label ->
+                    androidx.compose.material3.TextButton(
+                        onClick = { data.performAction() },
+                        colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = look.text ?: scheme.inversePrimary),
+                        modifier = Modifier.padding(end = if (visuals.withDismissAction) 0.dp else 8.dp),
+                    ) { Text(label) }
+                }
+                if (visuals.withDismissAction) {
+                    androidx.compose.material3.IconButton(onClick = { data.dismiss() }, Modifier.padding(end = 4.dp)) {
+                        Icon(Icons.Filled.Close, contentDescription = "Dismiss")
+                    }
+                }
+            }
+        }
+    }
 }
 
 /** A Windows 95 check box: a sunken white square with a black tick. */

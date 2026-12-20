@@ -1,8 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.theme
 
-import androidx.compose.foundation.ScrollbarStyle
 import com.programmersbox.scrcpyviewer.ui.theme.skin.PartFill
-import com.programmersbox.scrcpyviewer.ui.theme.skin.ResolvedSkin
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,6 +11,7 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ScrollbarStyle
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.selection.selectable
@@ -54,6 +53,7 @@ import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import com.programmersbox.scrcpyviewer.ui.theme.skin.LocalSkin
 import com.programmersbox.scrcpyviewer.ui.theme.skin.PartLook
+import com.programmersbox.scrcpyviewer.ui.theme.skin.ResolvedSkin
 import com.programmersbox.scrcpyviewer.ui.theme.skin.skinPart
 import com.programmersbox.scrcpyviewer.ui.theme.skin.skinShape
 import com.programmersbox.scrcpyviewer.ui.theme.skin.skinStates
