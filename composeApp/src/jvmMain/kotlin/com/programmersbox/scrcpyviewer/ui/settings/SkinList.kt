@@ -1,6 +1,11 @@
 package com.programmersbox.scrcpyviewer.ui.settings
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -60,6 +65,7 @@ import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenu
 import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenuItem
 import com.programmersbox.scrcpyviewer.ui.theme.IconButton
 import com.programmersbox.scrcpyviewer.ui.theme.OutlinedButton
+import com.programmersbox.scrcpyviewer.ui.theme.isDark
 import com.programmersbox.scrcpyviewer.ui.theme.listRow
 import com.programmersbox.scrcpyviewer.ui.theme.materialRows
 import com.programmersbox.scrcpyviewer.ui.theme.styledCorner
@@ -76,13 +82,31 @@ internal fun SkinSection(b: SettingsBindings) {
     val pickedId = b.state.settings.customSkin ?: BuiltinSkins.first.value
     val picked = skins.firstOrNull { it.entry.id.value == pickedId }
     var newDialog by remember { mutableStateOf(false) }
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val reduceMotion = LocalReduceMotion.current
+    val enter = if (reduceMotion) fadeIn() else expandVertically(layoutSpring()) + fadeIn()
+    val exit = if (reduceMotion) fadeOut() else shrinkVertically(layoutSpring()) + fadeOut()
+    val dark = b.state.settings.themeMode.isDark()
+    // Each block carries its own gap below it: a folded block then leaves no gap behind.
+    Column {
         Text(
             "Pure black, Neon and Color palette are hidden while Custom is on: the skin sets every color.",
+            Modifier.padding(bottom = 12.dp),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        picked?.entry?.let { entry -> SkinBanner(entry.fileName ?: entry.name, entry.error)?.let { Banner(it) } }
-        BoxWithConstraints {
+        val bannerText = picked?.let { SkinBanner(it.entry.fileName ?: it.entry.name, it.entry.error, it.hasLastGood) }
+        // Kept while the banner folds away, so it keeps its words as it goes.
+        val lastBanner = remember { arrayOf<String?>(null) }
+        if (bannerText != null) lastBanner[0] = bannerText
+        AnimatedVisibility(bannerText != null, enter = enter, exit = exit) {
+            Box(Modifier.padding(bottom = 12.dp)) { Banner(bannerText ?: lastBanner[0].orEmpty()) }
+        }
+        Text("Skin", style = MaterialTheme.typography.bodyLarge)
+        Text(
+            "Files in the skins folder. Pick one, or make your own.",
+            Modifier.padding(top = 2.dp, bottom = 12.dp),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        BoxWithConstraints(Modifier.padding(bottom = 12.dp)) {
             val tagsInline = maxWidth >= TagsInlineMinWidth
             val bar = swatchWidth(maxWidth)
             val highlight = rememberRowHighlight()
@@ -91,8 +115,9 @@ internal fun SkinSection(b: SettingsBindings) {
                 Modifier.fillMaxWidth().selectableGroup().then(if (material) Modifier.highlightContainer(highlight) else Modifier),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                skins.forEach { row ->
-                    SkinListRow(row, selected = row.entry.id.value == pickedId, tagsInline, bar, material, highlight, b.actions)
+                // Keyed by skin, so an insert above keeps each row's open ⋮ and highlight origin on its own skin.
+                AnimatedEach(skins, keyOf = { it.entry.id }, enter = enter, exit = exit) { row ->
+                    SkinListRow(row, selected = row.entry.id.value == pickedId, tagsInline, bar, material, highlight, dark, b.actions)
                 }
             }
         }
@@ -119,13 +144,18 @@ internal fun SkinSection(b: SettingsBindings) {
 }
 
 /** What to tell about the picked skin, or null when it is fine. */
-private fun SkinBanner(file: String, error: SkinError?): String? = when (error) {
-    null -> null
-    SkinError.Missing -> "$file is gone. Using its last look until Scrcpy Vwr restarts, then Material."
-    is SkinError.Parse ->
-        if (error.line != null) "$file has an error on line ${error.line}. Showing its last good version."
-        else "$file has an error: ${error.message}. Showing its last good version."
-    else -> "$file has an error: ${error.label()}. Showing its last good version."
+private fun SkinBanner(file: String, error: SkinError?, hasLastGood: Boolean): String? {
+    val showing = if (hasLastGood) "Showing its last good version." else "Showing Material."
+    return when (error) {
+        null -> null
+        SkinError.Missing ->
+            if (hasLastGood) "$file is gone. Using its last look until Scrcpy Vwr restarts, then Material."
+            else "$file is gone. Showing Material."
+        is SkinError.Parse ->
+            if (error.line != null) "$file has an error on line ${error.line}. $showing"
+            else "$file has an error: ${error.message}. $showing"
+        else -> "$file has an error: ${error.label()}. $showing"
+    }
 }
 
 @Composable
@@ -145,6 +175,7 @@ private fun SkinListRow(
     swatchWidth: Dp,
     material: Boolean,
     highlight: com.programmersbox.scrcpyviewer.ui.common.RowHighlight,
+    dark: Boolean,
     actions: SettingsActions,
 ) {
     val entry = row.entry
@@ -169,7 +200,7 @@ private fun SkinListRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Swatches(row.swatches, swatchWidth)
+            Swatches(if (dark) row.darkSwatches else row.swatches, swatchWidth)
             TagsMorph(
                 stacked = !tagsInline && tags.isNotEmpty(),
                 modifier = Modifier.weight(1f),

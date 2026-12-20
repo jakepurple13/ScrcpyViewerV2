@@ -67,6 +67,9 @@ class SkinListSceneTest {
 
     private var shown by androidx.compose.runtime.mutableIntStateOf(1000)
 
+    /** The rows the scene shows; a test changes it to insert or remove one. */
+    private var liveRows by androidx.compose.runtime.mutableStateOf<List<SkinRow>>(emptyList())
+
     private fun scene(
         width: Int,
         rows: List<SkinRow> = samples,
@@ -75,17 +78,17 @@ class SkinListSceneTest {
         block: SceneDriver.() -> Unit,
     ) = onEdt {
         shown = width
+        liveRows = rows
         val info = object : WindowInfo {
             override val isWindowFocused = true
             override val containerSize get() = IntSize(shown, 3000)
         }
-        val state = SettingsUiState(settings = settings, skins = rows)
-        val driver = SceneDriver(ImageComposeScene(1280, 3000, Density(1f)) {
+                val driver = SceneDriver(ImageComposeScene(1280, 3000, Density(1f)) {
             ScrcpyViewerTheme(ThemeMode.Light) {
                 CompositionLocalProvider(LocalReduceMotion provides reduceMotion, LocalWindowInfo provides info) {
                     Surface {
                         Box(Modifier.width(shown.dp).height(3000.dp)) {
-                            SettingsContent(state, UpdateUiState(), SettingsNav(selected = SettingsCategoryId.Appearance), SettingsActions())
+                            SettingsContent(SettingsUiState(settings = settings, skins = liveRows), UpdateUiState(), SettingsNav(selected = SettingsCategoryId.Appearance), SettingsActions())
                         }
                     }
                 }
@@ -232,6 +235,127 @@ class SkinListSceneTest {
             val stacked = offset()
             assertTrue(stacked > inline, "stacked tags sit lower: $inline -> $stacked")
             assertTrue(mid > inline && mid < stacked, "mid-glide is strictly between: $inline < $mid < $stacked")
+        }
+    }
+
+    @Test
+    fun brokenAtLaunchBannerSaysMaterial() = widths.forEach { w ->
+        val parse = user("bad.json", "Bad", error = SkinError.Parse("oops", 3)).copy(hasLastGood = false)
+        scene(w, samples + parse, settings(skin = "bad.json")) {
+            assertTrue(nodes().any { n -> "bad.json has an error on line 3. Showing Material." in n.texts() }, "$w dp: banner")
+        }
+        val gone = SkinRow(
+            SkinEntry(SkinId("gone.json"), "gone", "gone.json", "", null, SkinError.Missing, emptyList()), emptyList(), null,
+            hasLastGood = false,
+        )
+        scene(w, samples + gone, settings(skin = "gone.json")) {
+            assertTrue(nodes().any { n -> "gone.json is gone. Showing Material." in n.texts() }, "$w dp: banner")
+        }
+    }
+
+    @Test
+    fun parseBannerWithLastGoodKeepsOldCopy() = widths.forEach { w ->
+        val parse = user("bad.json", "Bad", error = SkinError.Parse("oops", 3))
+        scene(w, samples + parse, settings(skin = "bad.json")) {
+            assertTrue(nodes().any { n -> "bad.json has an error on line 3. Showing its last good version." in n.texts() }, "$w dp: banner")
+        }
+    }
+
+    @Test
+    fun listHasLabelAndSubtitle() = widths.forEach { w ->
+        scene(w) {
+            assertTrue(text("Skin").isNotEmpty(), "$w dp: title")
+            assertTrue(text("Files in the skins folder. Pick one, or make your own.").isNotEmpty(), "$w dp: subtitle")
+        }
+    }
+
+    @Test
+    fun darkModeShowsDarkSwatches() {
+        val light = SkinRow(sample(BuiltinSkins.ids[0], "Equalizer"), listOf(1L), null, darkSwatches = listOf(2L))
+        // Only checks that the row renders with both sets; the colors are read in SettingsSkinsTest.
+        scene(1000, listOf(light)) { assertTrue(text("Equalizer").isNotEmpty()) }
+    }
+
+    /** y of the Open skins folder button, which sits under the list. */
+    private fun SceneDriver.buttonY() = nodes().first { it.holds("Open skins folder") && SemanticsActions.OnClick in it.config }.positionInRoot.y
+
+    @Test
+    fun insertedRowGrowsThenSettles() {
+        val mine = user("mine.json", "Mine")
+        scene(1000, samples + mine, reduceMotion = false) {
+            val before = buttonY()
+            liveRows = samples + user("aardvark.json", "Aardvark") + mine
+            frames(3)
+            val mid = buttonY()
+            frames(250)
+            val after = buttonY()
+            assertTrue(after > before + 20f, "the list grew: $before -> $after")
+            assertTrue(mid > before && mid < after, "mid-growth is strictly between: $before < $mid < $after")
+            assertTrue(text("Aardvark").isNotEmpty())
+        }
+    }
+
+    @Test
+    fun insertedRowUnderReduceMotionDoesNotSlide() {
+        val mine = user("mine.json", "Mine")
+        scene(1000, samples + mine, reduceMotion = true) {
+            val before = buttonY()
+            liveRows = samples + user("aardvark.json", "Aardvark") + mine
+            frames(250)
+            val after = buttonY()
+            assertTrue(after > before + 20f, "the list grew: $before -> $after")
+        }
+    }
+
+    @Test
+    fun removedRowFoldsAway() {
+        val mine = user("mine.json", "Mine")
+        scene(1000, samples + mine, reduceMotion = false) {
+            val before = buttonY()
+            liveRows = samples
+            frames(10)
+            val mid = buttonY()
+            frames(250)
+            val after = buttonY()
+            assertTrue(text("Mine").isEmpty(), "the row is gone")
+            assertTrue(mid < before && mid > after, "mid-fold is strictly between: $after < $mid < $before")
+        }
+    }
+
+    @Test
+    fun openMenuStaysOnItsSkinAfterAnInsertAbove() {
+        val mine = user("mine.json", "Mine")
+        scene(1000, samples + mine, reduceMotion = true) {
+            val button = nodes().first { it.described("Actions for Mine") }
+            button.config[SemanticsActions.OnClick].action?.invoke()
+            frames(30)
+            liveRows = samples + user("aardvark.json", "Aardvark") + mine
+            frames(250)
+            val menuY = nodes().first { it.texts().contains("Delete") }.positionInRoot.y
+            val mineY = nodes().first { it.described("Actions for Mine") }.positionInRoot.y
+            val aardvarkY = nodes().first { it.described("Actions for Aardvark") }.positionInRoot.y
+            assertTrue(kotlin.math.abs(menuY - mineY) < kotlin.math.abs(menuY - aardvarkY), "menu at $menuY, Mine at $mineY, Aardvark at $aardvarkY")
+        }
+    }
+
+    @Test
+    fun searchUnderCustomFindsNoFoldedRows() {
+        val nav = SettingsNav(selected = SettingsCategoryId.Appearance, query = "neon")
+        for ((style, expectCard) in listOf(ThemeStyle.Custom to false, ThemeStyle.Material to true)) onEdt {
+            val driver = SceneDriver(ImageComposeScene(1280, 800, Density(1f)) {
+                ScrcpyViewerTheme(ThemeMode.Light) {
+                    CompositionLocalProvider(LocalReduceMotion provides true) {
+                        Surface { SettingsContent(SettingsUiState(settings = settings(style), skins = samples), UpdateUiState(), nav, SettingsActions()) }
+                    }
+                }
+            })
+            try {
+                driver.frames(150)
+                val appearance = driver.nodes().any { it.texts().contains("Appearance") }
+                assertEquals(expectCard, appearance, "$style: Appearance in the sidebar for 'neon'")
+            } finally {
+                driver.scene.close()
+            }
         }
     }
 }
