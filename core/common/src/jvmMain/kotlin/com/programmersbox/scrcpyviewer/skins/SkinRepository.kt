@@ -226,7 +226,7 @@ class SkinRepository(
                     color(f.color, "$path.fill")
                     color(f.on, "$path.fill")
                 }
-                null -> Unit
+                is SkinFill.Image, null -> Unit
             }
             color(r.text, "$path.text")
             color(r.border?.color, "$path.border")

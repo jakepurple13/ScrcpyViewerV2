@@ -13,7 +13,7 @@ import kotlinx.serialization.json.put
 
 /**
  * Writes skin files in their canonical form: 2-space indent, keys in the order `format`, `name`, `author`, `extends`,
- * `colors`, `dark`, `type`, `shape`, `components`, null fields and defaults left out, a trailing newline.
+ * `colors`, `dark`, `type`, `shape`, `components`, `format` 2 only when an image fill is used, null fields and defaults left out, a trailing newline.
  */
 object SkinJson {
     @OptIn(ExperimentalSerializationApi::class)
@@ -32,7 +32,7 @@ object SkinJson {
     }
 
     private fun toJson(f: SkinFile): JsonObject = buildJsonObject {
-        put("format", f.format)
+        put("format", if (f.usesImages()) 2 else 1)
         put("name", f.name)
         f.author?.let { put("author", it) }
         f.extends?.let { put("extends", it) }
@@ -80,6 +80,13 @@ object SkinJson {
         is SkinFill.Gradient -> buildJsonObject {
             put("gradient", JsonArray(f.colors.map { JsonPrimitive(formatColor(it)) }))
             if (f.angle != 180f) put("angle", number(f.angle))
+        }
+        is SkinFill.Image -> buildJsonObject {
+            put("image", f.path)
+            if (f.slice != listOf(0, 0, 0, 0)) put("slice", JsonArray(f.slice.map { JsonPrimitive(it) }))
+            if (f.repeat != SliceRepeat.Tile) put("repeat", f.repeat.json)
+            if (f.pixelated) put("pixelated", true)
+            f.dark?.let { put("dark", it) }
         }
         is SkinFill.Pattern -> buildJsonObject {
             put("pattern", f.kind.json)

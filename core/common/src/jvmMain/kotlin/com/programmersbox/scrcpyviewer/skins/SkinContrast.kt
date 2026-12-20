@@ -24,7 +24,7 @@ fun contrastRatio(a: Long, b: Long): Double {
 
 /**
  * The checks [spec] fails. A part without its own fill or text falls back to what the Material control draws; a
- * transparent fill shows the pane behind it. A gradient counts by its first stop, a pattern by its color. A check
+ * transparent fill shows the pane behind it. A gradient counts by its first stop, a pattern by its color, an image is skipped. A check
  * whose colors include a token at under 100% opacity, or a token the skin doesn't define, is skipped.
  */
 fun contrastWarnings(spec: ResolvedSkinSpec): List<ContrastWarning> {
@@ -57,6 +57,7 @@ private fun fillColor(spec: ResolvedSkinSpec, fill: SkinFill?, pane: Color?): Co
     is SkinFill.Solid -> color(spec, fill.color, pane)
     is SkinFill.Gradient -> color(spec, fill.colors.first(), pane)
     is SkinFill.Pattern -> color(spec, fill.color, pane)
+    is SkinFill.Image -> Color(0, skip = true)
 }
 
 private fun color(spec: ResolvedSkinSpec, color: SkinColor, pane: Color?): Color = when (color) {

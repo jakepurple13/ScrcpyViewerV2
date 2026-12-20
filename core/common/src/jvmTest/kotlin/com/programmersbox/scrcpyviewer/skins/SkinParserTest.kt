@@ -67,8 +67,8 @@ class SkinParserTest {
     @Test
     fun `newer format is refused`() {
         assertEquals(
-            SkinParse.Failed("Made for a newer version of Scrcpy Vwr (format 2).", null),
-            SkinParser.parse("""{"format":2,"name":"X"}"""),
+            SkinParse.Failed("Made for a newer version of Scrcpy Vwr (format 3).", null),
+            SkinParser.parse("""{"format":3,"name":"X"}"""),
         )
     }
 

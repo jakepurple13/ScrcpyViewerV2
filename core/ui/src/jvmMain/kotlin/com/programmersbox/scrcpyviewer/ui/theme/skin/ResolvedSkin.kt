@@ -88,6 +88,7 @@ class ResolvedSkin(val spec: ResolvedSkinSpec, private val hasFont: (String) -> 
             is SkinFill.Solid -> color(f.color)?.let { PartFill.Solid(it) }
             is SkinFill.Gradient -> PartFill.Gradient(f.colors.map { color(it) ?: Color.Transparent }, f.angle)
             is SkinFill.Pattern -> color(f.color)?.let { PartFill.Pattern(f.kind, it, f.on?.let(::color), f.sizeDp.dp) }
+            is SkinFill.Image -> null
         },
         text = r.text?.let(::color),
         border = r.border,

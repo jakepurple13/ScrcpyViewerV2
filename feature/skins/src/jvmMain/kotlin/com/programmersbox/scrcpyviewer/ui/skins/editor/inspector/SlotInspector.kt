@@ -268,6 +268,7 @@ private fun SkinFill?.kind(): FillKind? = when (this) {
     is SkinFill.Solid -> if (color == SkinColor.Transparent) FillKind.None else FillKind.Color
     is SkinFill.Gradient -> FillKind.Gradient
     is SkinFill.Pattern -> FillKind.Pattern
+    is SkinFill.Image -> null
 }
 
 private fun SkinFill?.firstColor(): SkinColor? = when (this) {
@@ -275,6 +276,7 @@ private fun SkinFill?.firstColor(): SkinColor? = when (this) {
     is SkinFill.Solid -> color.takeIf { it != SkinColor.Transparent }
     is SkinFill.Gradient -> colors.firstOrNull()
     is SkinFill.Pattern -> color
+    is SkinFill.Image -> null
 }
 
 private fun newFill(kind: FillKind, from: SkinFill?): SkinFill {
@@ -340,7 +342,7 @@ private fun FillRows(e: Editing) {
                 )
             }
         }
-        null -> Unit
+        is SkinFill.Image, null -> Unit
     }
 }
 

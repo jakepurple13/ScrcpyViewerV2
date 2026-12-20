@@ -77,6 +77,7 @@ internal fun slotSwatches(spec: ResolvedSkinSpec): Map<SkinSlot, Color> = buildM
             is SkinFill.Solid -> fill.color
             is SkinFill.Gradient -> fill.colors.firstOrNull()
             is SkinFill.Pattern -> fill.color
+            is SkinFill.Image -> null
             null -> null
         } ?: continue
         spec.argb(color)?.let { put(slot, Color(it.toInt())) }
