@@ -51,6 +51,17 @@ class SkinCodeViewTest {
     }
 
     @Test
+    fun slotRangeHandlesEscapedQuotes() {
+        val a = """{"components":{"panel":{"text":"x\"}{"},"card":{"fill":"#fff"}}}"""
+        assertEquals(""""panel":{"text":"x\"}{"}""", a.substring(assertNotNull(slotRange(a, SkinSlot.Panel))))
+        assertEquals(""""card":{"fill":"#fff"}""", a.substring(assertNotNull(slotRange(a, SkinSlot.Card))))
+        // A string that ends in an escaped backslash: the quote after it closes the string.
+        val b = """{"components":{"panel":{"text":"a\\"},"card":{"fill":"#fff"}}}"""
+        assertEquals(""""panel":{"text":"a\\"}""", b.substring(assertNotNull(slotRange(b, SkinSlot.Panel))))
+        assertEquals(""""card":{"fill":"#fff"}""", b.substring(assertNotNull(slotRange(b, SkinSlot.Card))))
+    }
+
+    @Test
     fun slotRangeNullWhenAbsent() {
         assertNull(slotRange("""{"components":{"panel":{}}}""", SkinSlot.Card))
         assertNull(slotRange("""{"name":"x"}""", SkinSlot.Card))

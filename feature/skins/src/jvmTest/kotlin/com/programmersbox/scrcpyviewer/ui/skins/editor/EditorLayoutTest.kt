@@ -244,7 +244,12 @@ class EditorLayoutTest {
             field.config[SemanticsActions.SetText].action?.invoke(AnnotatedString(edited))
             d.frames(3)
             assertEquals(edited, vm.state.value.text)
-            Thread.sleep(400)
+            // The step boundary: the 300 ms pause ends and the draft re-parses (the preview shows the new corner).
+            val deadline = System.nanoTime() + 10_000_000_000L
+            while (vm.state.value.looks?.light?.corner != 4f && System.nanoTime() < deadline) {
+                Thread.sleep(20)
+                d.frames(1)
+            }
             d.frames(3)
             val mac = Os.isMac
             for (type in listOf(KeyEventType.KeyDown, KeyEventType.KeyUp)) {

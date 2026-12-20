@@ -41,6 +41,8 @@ import com.programmersbox.scrcpyviewer.skins.editor.SkinPart
 /** The colors of the code view's JSON: [key]s, [string]s, [number]s, `true` / `false` / `null`, and braces, commas, colons. */
 internal data class JsonColors(val key: Color, val string: Color, val number: Color, val literal: Color, val punctuation: Color)
 
+private val JsonLiterals = setOf("true", "false", "null")
+
 /** The sample note shown under a read-only code view. */
 internal const val SampleNote = "Samples are read only. Duplicate to edit a copy."
 
@@ -71,7 +73,7 @@ internal fun jsonHighlight(text: String, colors: JsonColors, highlight: IntRange
                 c.isLetter() -> {
                     var end = i + 1
                     while (end < text.length && text[end].isLetter()) end++
-                    if (text.substring(i, end) in setOf("true", "false", "null")) addStyle(SpanStyle(color = colors.literal), i, end)
+                    if (text.substring(i, end) in JsonLiterals) addStyle(SpanStyle(color = colors.literal), i, end)
                     i = end
                 }
                 c in "{}[],:" -> {
@@ -174,9 +176,10 @@ internal fun partRange(text: String, part: SkinPart): IntRange? = when (part) {
 
 /**
  * The skin's JSON as an editable monospace field with syntax colors. [highlight] (a character range, such as the
- * picked slot's block) tints its lines and scrolls them into view when [revealKey] changes (the highlight itself
- * when null: never on its own edits when a caller passes the picked part). [readOnly] refuses typing and shows the
- * sample note. A draft [error] is shown above the text.
+ * picked slot's block) tints its lines. The view scrolls them into view each time [revealKey] changes; by default
+ * that is whenever [highlight] changes. A caller whose highlight moves as the user types passes a steadier key (the
+ * picked part), so typing doesn't scroll. [readOnly] refuses typing and shows the sample note. A draft [error] is
+ * shown above the text.
  */
 @Composable
 fun SkinCodeView(

@@ -7,6 +7,9 @@ import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.semantics.Role
@@ -137,6 +140,34 @@ class SkinPreviewTest {
             d.scene.sendPointerEvent(PointerEventType.Scroll, at, scrollDelta = Offset(0f, 3f), type = PointerType.Mouse)
             d.frames(5)
             assertTrue(offset() > 0f, "the wheel did not scroll the sheet")
+        }
+    }
+
+    @Test
+    fun keyboardNeverReachesPreviewControls() {
+        var unconsumed = 0
+        preview(looks(loudButton), onUnconsumed = { unconsumed++ }) { d ->
+            fun nodes(): List<SemanticsNode> {
+                val out = mutableListOf<SemanticsNode>()
+                fun walk(n: SemanticsNode) {
+                    out += n
+                    n.children.forEach(::walk)
+                }
+                d.scene.semanticsOwners.forEach { walk(it.unmergedRootSemanticsNode) }
+                return out
+            }
+            fun key(k: Key) {
+                for (type in listOf(KeyEventType.KeyDown, KeyEventType.KeyUp)) {
+                    d.scene.sendKeyEvent(KeyEvent(k, type))
+                    d.frame()
+                }
+            }
+            repeat(6) { key(Key.Tab) }
+            key(Key.Spacebar)
+            key(Key.Enter)
+            d.frames(3)
+            val focused = nodes().filter { it.config.getOrNull(SemanticsProperties.Focused) == true }
+            assertTrue(focused.isEmpty(), "focused in the preview: ${focused.map { it.config }}")
         }
     }
 }

@@ -9,6 +9,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -56,10 +58,12 @@ internal fun SkinPreview(
                     }
                 },
         ) {
-            // The sheet's ancestor eats presses, releases and hover moves before the sheet sees them (it sees them
-            // consumed, so nothing acts); wheel scrolling is left alone and still moves the sheet.
+            // The sheet's ancestor eats presses and releases before the sheet sees them (it sees them consumed, so
+            // no click acts); wheel scrolling is left alone and still moves the sheet. Hover moves are consumed too,
+            // but hover looks may still show on the controls. The wrapper is a focus group that cancels any
+            // move of focus into it, so Tab never lands on a control and Space and Enter have none to act on.
             Box(
-                Modifier.fillMaxSize().pointerInput(Unit) {
+                Modifier.fillMaxSize().focusProperties { onEnter = { cancelFocusChange() } }.focusGroup().pointerInput(Unit) {
                     awaitPointerEventScope {
                         while (true) {
                             val event = awaitPointerEvent(PointerEventPass.Initial)
