@@ -237,7 +237,8 @@ private fun EditorBody(
             onExport = {
                 val name = vm.state.value.name
                 scope.launch {
-                    val target = onPickerThread { dialogsOf().save("Export skin", "${skinSlug(name)}.json", "json") }
+                    val extension = vm.exportExtension()
+                    val target = onPickerThread { dialogsOf().save("Export skin", "${skinSlug(name)}.$extension", extension) }
                     if (target != null) vm.export(target)
                 }
             },

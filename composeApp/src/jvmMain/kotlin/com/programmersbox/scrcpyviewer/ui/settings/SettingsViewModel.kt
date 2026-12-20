@@ -604,7 +604,8 @@ class SettingsViewModel(
     fun exportSkin(id: SkinId, dialogs: SettingsFileDialogs = files) {
         val entry = skins.entries.value.firstOrNull { it.id == id } ?: return
         viewModelScope.launch {
-            val target = dialogs.chooseSkinExport("${skins.slug(entry.name)}.json") ?: return@launch
+            val extension = skins.exportExtension(id)
+            val target = dialogs.chooseSkinExport("${skins.slug(entry.name)}.$extension", extension) ?: return@launch
             withContext(Dispatchers.IO) { skins.export(id, target) }
                 .onFailure { skinDialog.value = SkinDialog.Failed("Export", it.message ?: "Could not write the file") }
         }

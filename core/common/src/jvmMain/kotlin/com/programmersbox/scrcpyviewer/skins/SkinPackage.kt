@@ -1,0 +1,128 @@
+package com.programmersbox.scrcpyviewer.skins
+
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
+
+/**
+ * `.vwrskin`: a zip with `skin.json` at its root and pictures under `images/`. A package comes from anyone, so
+ * [unpack] trusts nothing in it: names are checked, sizes are counted while reading (never taken from the header),
+ * and only regular files are ever written, each one inside the folder it was given.
+ */
+object SkinPackage {
+    const val EXTENSION = "vwrskin"
+    const val MAX_IMAGES = 128
+    const val MAX_TOTAL = 32L * 1024 * 1024
+
+    private const val SKIN_JSON = "skin.json"
+    private val IMAGE_EXTENSIONS = setOf("png", "jpg", "jpeg")
+    private val DRIVE = Regex("^[A-Za-z]:")
+
+    /**
+     * Unpacks `skin.json` and the pictures under `images/` of [zip] into the existing folder [into]. Anything else is
+     * skipped and named in the returned notes. A failure carries its reason as the message and may leave files in
+     * [into]: the caller deletes the folder.
+     */
+    fun unpack(zip: Path, into: Path): Result<List<String>> = try {
+        Result.success(unpackChecked(zip, into))
+    } catch (e: PackageError) {
+        Result.failure(e)
+    } catch (e: IOException) {
+        Result.failure(PackageError("Could not read the package: ${e.message}"))
+    } catch (e: RuntimeException) {
+        Result.failure(PackageError("Could not read the package: ${e.message}"))
+    }
+
+    private class PackageError(message: String) : Exception(message)
+
+    private fun unpackChecked(zip: Path, into: Path): List<String> {
+        val root = into.toAbsolutePath().normalize()
+        val notes = mutableListOf<String>()
+        val seen = mutableSetOf<String>()
+        var images = 0
+        var total = 0L
+        ZipInputStream(Files.newInputStream(zip)).use { stream ->
+            while (true) {
+                val entry = stream.nextEntry ?: break
+                val name = entry.name.replace('\\', '/')
+                if (isOutside(name, root)) throw PackageError("The package has a file outside the skin: ${entry.name}")
+                if (entry.isDirectory || name.endsWith("/")) continue
+                val limit = when {
+                    name == SKIN_JSON -> SkinParser.MAX_BYTES.toLong() to "1 MB"
+                    isImage(name) -> {
+                        if (++images > MAX_IMAGES) throw PackageError("The package has more than $MAX_IMAGES images.")
+                        SkinImageFiles.MAX_BYTES to "8 MB"
+                    }
+                    else -> {
+                        notes += "Skipped $name"
+                        continue
+                    }
+                }
+                if (!seen.add(name.lowercase())) throw PackageError("The package lists $name twice.")
+                val target = root.resolve(name).normalize()
+                Files.createDirectories(target.parent)
+                Files.newOutputStream(target, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use { out ->
+                    total += copyLimited(stream, out, limit.first, "${name.substringAfterLast('/')} is larger than ${limit.second}.", MAX_TOTAL - total)
+                }
+            }
+        }
+        return notes
+    }
+
+    /** Copies at most [max] bytes (and [totalLeft] of the package's budget); more is a failure, however big the header said the entry was. */
+    private fun copyLimited(input: InputStream, out: OutputStream, max: Long, tooBig: String, totalLeft: Long): Long {
+        val buffer = ByteArray(16 * 1024)
+        var count = 0L
+        while (true) {
+            val n = input.read(buffer)
+            if (n < 0) return count
+            count += n
+            if (count > max) throw PackageError(tooBig)
+            if (count > totalLeft) throw PackageError("The package is larger than 32 MB.")
+            out.write(buffer, 0, n)
+        }
+    }
+
+    private fun isImage(name: String): Boolean =
+        name.startsWith("images/") && name.substringAfterLast('.', "").lowercase() in IMAGE_EXTENSIONS
+
+    /** True for a name that is absolute, has a drive, a `..` part, or would land outside [root]. */
+    private fun isOutside(name: String, root: Path): Boolean {
+        if (name.isEmpty() || name.startsWith("/") || DRIVE.containsMatchIn(name) || '\u0000' in name) return true
+        if (name.split('/').any { it == ".." }) return true
+        return !root.resolve(name).normalize().startsWith(root)
+    }
+
+    /**
+     * Writes a package at [target]: [skinJson] as `skin.json` and each of [images] (entry name under `images/` to the
+     * file) beside it. The zip is built beside [target] and moved over it, so a failure leaves no half package.
+     */
+    fun pack(skinJson: String, images: Map<String, Path>, target: Path): Result<Unit> = runCatching {
+        val tmp = target.resolveSibling(target.fileName.toString() + ".tmp")
+        try {
+            ZipOutputStream(Files.newOutputStream(tmp)).use { zip ->
+                zip.putNextEntry(ZipEntry(SKIN_JSON))
+                zip.write(skinJson.toByteArray())
+                zip.closeEntry()
+                for ((name, file) in images) {
+                    require(isImage(name) && !isOutside(name, Path.of("/skin"))) { "Bad image name $name" }
+                    require(Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) { "Image $name is missing." }
+                    zip.putNextEntry(ZipEntry(name))
+                    Files.copy(file, zip)
+                    zip.closeEntry()
+                }
+            }
+            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            Files.deleteIfExists(tmp)
+        }
+    }
+}

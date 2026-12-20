@@ -15,5 +15,5 @@ object NoSettingsDialogs : SettingsFileDialogs {
     override suspend fun chooseFolder(initial: Path?): Path? = null
     override suspend fun chooseFolder(title: String): Path? = null
     override suspend fun chooseSkinFile(): Path? = null
-    override suspend fun chooseSkinExport(suggestedName: String): Path? = null
+    override suspend fun chooseSkinExport(suggestedName: String, extension: String): Path? = null
 }

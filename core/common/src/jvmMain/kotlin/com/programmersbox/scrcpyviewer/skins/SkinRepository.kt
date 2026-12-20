@@ -16,6 +16,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.io.path.extension
@@ -130,23 +131,33 @@ class SkinRepository(
         scope.launch(Dispatchers.IO) {
             while (isActive) {
                 delay(POLL_MS)
-                // A scan that fails (a file changing under it) must not end the watching; the next poll retries.
-                try {
-                    if (fingerprint() == scanned) continue
-                    delay(DEBOUNCE_MS)
-                    rescan()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    continue
-                }
+                poll()
             }
         }
     }
 
+    /** One look at the folder: a change is rescanned after a short wait. */
+    internal suspend fun poll() {
+        // A scan that fails (a file changing under it) must not end the watching, and the next poll must retry it:
+        // rescan() records the folder before reading it, so a failed scan is made to look unseen.
+        try {
+            if (fingerprint() == scanned) return
+            delay(DEBOUNCE_MS)
+            rescan()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            scanned = UNSCANNED
+        }
+    }
+
+    /** Test seam: runs inside [rescan] after the folder is recorded, before it is read. */
+    internal var duringScan: () -> Unit = {}
+
     fun rescan() = synchronized(scanLock) {
         // Taken before reading, so a change made during the scan is seen by the next poll.
         scanned = fingerprint()
+        duringScan()
         val builtins = BuiltinSkins.files.map { (id, pair) ->
             val (text, file) = pair
             Loaded(id, file.name, null, text, file, emptyList(), null)
@@ -290,6 +301,7 @@ class SkinRepository(
     }
 
     private fun importLocked(source: Path, onClash: ClashChoice?): ImportResult {
+        if (source.extension.equals(SkinPackage.EXTENSION, ignoreCase = true)) return importPackage(source, onClash)
         val text = try {
             if (Files.size(source) > SkinParser.MAX_BYTES) {
                 return ImportResult.Invalid(SkinError.Parse("The file is larger than 1 MB.", null))
@@ -309,34 +321,87 @@ class SkinRepository(
         val existing = current.firstOrNull { !it.id.isBuiltin && it.name.equals(file.name, ignoreCase = true) }
         var name = file.name
         var target: Path? = null
+        var replaced: SkinEntry? = null
         when {
             sample != null -> name = uniqueName(file.name)
             existing != null -> when (onClash) {
                 null -> return ImportResult.Clash(existing.name)
                 ClashChoice.KeepBoth -> name = uniqueName(file.name)
-                ClashChoice.Replace -> target = pathOf(existing.id)
+                ClashChoice.Replace -> if (folderOf(existing.id) == null) target = pathOf(existing.id) else replaced = existing
             }
         }
         val renamed = file.copy(name = name)
         SkinResolver.resolve(renamed, false, lookupIn(current)).toError()?.let { return ImportResult.Invalid(it) }
+        // A folder skin replaced by a loose file goes entirely first; the new file takes a fresh id.
+        replaced?.let { remove(it.id) }
         val path = target ?: uniqueFile(slug(name))
         writeAtomic(path, if (name == file.name) text else SkinJson.encode(renamed))
         rescan()
         return ImportResult.Imported(SkinId(path.name))
     }
 
+    /** Removes user skin [id]'s file, or its whole folder (links inside are removed, never followed). */
+    private fun remove(id: SkinId) {
+        val folder = folderOf(id)
+        if (folder != null) deleteTree(folder) else Files.deleteIfExists(pathOf(id))
+    }
+
     /**
-     * Writes skin [id] to [target]. Parents that are user skins are folded in, so the file works on a computer that
-     * doesn't have them; a sample or Material parent stays an `extends`.
+     * Imports a `.vwrskin`: unpacked into `.import-<uuid>` beside the skins, read, run through the same clash rules as
+     * a `.json`, then moved to its folder. The temp folder never outlasts the call.
      */
-    fun export(id: SkinId, target: Path): Result<Unit> = writing {
+    private fun importPackage(source: Path, onClash: ClashChoice?): ImportResult {
+        Files.createDirectories(dir)
+        val temp = dir.resolve(".import-${UUID.randomUUID()}")
+        try {
+            Files.createDirectory(temp)
+            SkinPackage.unpack(source, temp).onFailure {
+                return ImportResult.Invalid(SkinError.Parse(it.message ?: "Could not read the package.", null))
+            }
+            val skinJson = temp.resolve(SKIN_JSON)
+            if (!Files.isRegularFile(skinJson, LinkOption.NOFOLLOW_LINKS)) {
+                return ImportResult.Invalid(SkinError.Parse("The package has no skin.json.", null))
+            }
+            val text = Files.readString(skinJson)
+            val file = when (val p = SkinParser.parse(text)) {
+                is SkinParse.Ok -> p.file
+                is SkinParse.Failed -> return ImportResult.Invalid(SkinError.Parse(p.message, p.line))
+            }
+            rescan()
+            val current = entries.value
+            val sample = current.firstOrNull { it.id.isBuiltin && it.name.equals(file.name, ignoreCase = true) }
+            val existing = current.firstOrNull { !it.id.isBuiltin && it.name.equals(file.name, ignoreCase = true) }
+            var name = file.name
+            var replaced: SkinEntry? = null
+            when {
+                sample != null -> name = uniqueName(file.name)
+                existing != null -> when (onClash) {
+                    null -> return ImportResult.Clash(existing.name)
+                    ClashChoice.KeepBoth -> name = uniqueName(file.name)
+                    ClashChoice.Replace -> replaced = existing
+                }
+            }
+            val renamed = file.copy(name = name)
+            SkinResolver.resolve(renamed, false, lookupIn(current)).toError()?.let { return ImportResult.Invalid(it) }
+            if (name != file.name) writeAtomic(skinJson, SkinJson.encode(renamed))
+            replaced?.let { remove(it.id) }
+            val folder = uniqueFolder(slug(name))
+            Files.move(temp, folder)
+            rescan()
+            return ImportResult.Imported(SkinId(folder.name + "/"))
+        } finally {
+            deleteTree(temp)
+        }
+    }
+
+    /**
+     * Skin [id] with the user parents folded in (a sample or Material parent stays an `extends`), and whether any
+     * were folded. Throws when the skin can't be exported.
+     */
+    private fun flattened(id: SkinId): Pair<SkinFile, Boolean> {
         val current = entries.value
         val entry = current.firstOrNull { it.id == id } ?: error("No skin $id")
-        val self = entry.file
-        if (self == null || entry.id.isBuiltin) {
-            writeAtomic(target, entry.text)
-            return@writing
-        }
+        val self = entry.file ?: error("Skin $id can't be read")
         check(entry.error == null) { "Fix the skin's error first." }
         val chain = mutableListOf(self)
         var extends = self.extends
@@ -349,11 +414,61 @@ class SkinRepository(
             check(chain.size <= SkinResolver.MAX_LEVELS) { "Too many levels" }
             extends = parent.file.extends
         }
-        if (chain.size == 1) {
+        if (chain.size == 1) return self to false
+        return flatten(chain.asReversed()).copy(name = self.name, author = self.author, extends = extends) to true
+    }
+
+    /** `"vwrskin"` when skin [id], parents folded in, uses images (it exports as a package); else `"json"`. */
+    fun exportExtension(id: SkinId): String {
+        if (id.isBuiltin) return "json"
+        val uses = runCatching { flattened(id).first.usesImages() }.getOrDefault(false)
+        return if (uses) SkinPackage.EXTENSION else "json"
+    }
+
+    /**
+     * Writes skin [id] to [target]. Parents that are user skins are folded in, so the file works on a computer that
+     * doesn't have them; a sample or Material parent stays an `extends`.
+     */
+    fun export(id: SkinId, target: Path): Result<Unit> = writing {
+        val entry = entries.value.firstOrNull { it.id == id } ?: error("No skin $id")
+        if (entry.file == null || entry.id.isBuiltin) {
             writeAtomic(target, entry.text)
             return@writing
         }
-        writeAtomic(target, SkinJson.encode(flatten(chain.asReversed()).copy(name = self.name, author = self.author, extends = extends)))
+        val (flat, folded) = flattened(id)
+        // A skin with pictures only ever leaves as a package, whatever the target is called.
+        if (flat.usesImages()) return@writing exportPackage(entry, flat, folded, target)
+        writeAtomic(target, if (folded) SkinJson.encode(flat) else entry.text)
+    }
+
+    /** Packs [flat]: each picture (and its `@2x`) is copied from its fill's folder, renamed when two share a name. */
+    private fun exportPackage(entry: SkinEntry, flat: SkinFile, folded: Boolean, target: Path) {
+        val images = linkedMapOf<String, Path>()
+        val nameOf = mutableMapOf<Path, String>()
+        fun add(base: String?, path: String): String {
+            val root = Path.of(base ?: error("Image $path has no folder")).toAbsolutePath().normalize()
+            val source = root.resolve(path).normalize()
+            require(source.startsWith(root) && source.startsWith(dir.toAbsolutePath().normalize())) { "Image $path is outside its skin." }
+            nameOf[source]?.let { return it }
+            fun free(n: String) = images.keys.none { it.equals(n, ignoreCase = true) } &&
+                images.keys.none { it.equals(SkinImageFiles.hiDpi(Path.of(n)).toString().replace('\\', '/'), ignoreCase = true) }
+            val stem = path.substringBeforeLast('.')
+            val ext = path.substringAfterLast('.')
+            val name = generateSequence(1) { it + 1 }
+                .map { if (it == 1) path else "$stem-$it.$ext" }
+                .first(::free)
+            images[name] = source
+            nameOf[source] = name
+            val hi = SkinImageFiles.hiDpi(source)
+            if (Files.isRegularFile(hi, LinkOption.NOFOLLOW_LINKS)) {
+                images[SkinImageFiles.hiDpi(Path.of(name)).toString().replace('\\', '/')] = hi
+            }
+            return name
+        }
+        val renamed = flat.mapImageFills { f ->
+            f.copy(path = add(f.base, f.path), dark = f.dark?.let { add(f.base, it) }, base = null, stamp = 0L)
+        }
+        SkinPackage.pack(if (folded) SkinJson.encode(renamed) else entry.text, images, target).getOrThrow()
     }
 
     /** Copies skin [id] as "<name> copy" (numbered when taken) and returns the copy's id. */
@@ -386,8 +501,21 @@ class SkinRepository(
 
     /** The file that holds skin [id]'s JSON: `<dir>/<folder>/skin.json` for a folder skin, else `<dir>/<file>`. */
     fun pathOf(id: SkinId): Path {
-        require(id.isBuiltin || "/" !in id.value || folderOf(id) != null) { "Not a skin id: ${id.value}" }
-        return folderOf(id)?.resolve(SKIN_JSON) ?: dir.resolve(id.value)
+        val v = id.value
+        require(!id.isBuiltin) { "A sample has no file." }
+        folderOf(id)?.let { return inside(it.resolve(SKIN_JSON)) }
+        require(v.endsWith(".json") && v != ".json" && !v.startsWith(".") && '/' !in v && '\\' !in v) {
+            "Not a skin id: $v"
+        }
+        return inside(dir.resolve(v))
+    }
+
+    /** [path] when it is inside [dir] (and not [dir] itself); anything else is refused. */
+    private fun inside(path: Path): Path {
+        val root = dir.toAbsolutePath().normalize()
+        val n = path.toAbsolutePath().normalize()
+        require(n != root && n.startsWith(root)) { "Outside the skins folder: $path" }
+        return path
     }
 
     /**
@@ -398,8 +526,12 @@ class SkinRepository(
         val v = id.value
         if (id.isBuiltin || !v.endsWith("/")) return null
         val name = v.removeSuffix("/")
-        if (name.isEmpty() || "/" in name || name.startsWith(".")) return null
-        return dir.resolve(name)
+        if (name.isEmpty() || "/" in name || '\\' in name || name.startsWith(".")) return null
+        return try {
+            inside(dir.resolve(name))
+        } catch (e: IllegalArgumentException) {
+            null
+        }
     }
 
     /** A file name stem for [name]: lower case, other characters to `-`, `skin` when nothing is left. */
@@ -425,8 +557,12 @@ class SkinRepository(
     private fun uniqueFolder(slug: String): Path {
         Files.createDirectories(dir)
         return generateSequence(1) { it + 1 }
-            .map { dir.resolve(if (it == 1) slug else "$slug-$it") }
-            .first { !Files.exists(it, LinkOption.NOFOLLOW_LINKS) && !Files.exists(dir.resolve("$it.json")) }
+            .map { if (it == 1) slug else "$slug-$it" }
+            .first {
+                !Files.exists(dir.resolve(it), LinkOption.NOFOLLOW_LINKS) &&
+                    !Files.exists(dir.resolve("$it.json"), LinkOption.NOFOLLOW_LINKS)
+            }
+            .let { inside(dir.resolve(it)) }
     }
 
     /** Copies [from] into a new [to], files and folders only: links are skipped, never followed. */
@@ -434,6 +570,7 @@ class SkinRepository(
         Files.walk(from).use { walk ->
             walk.filter { !Files.isSymbolicLink(it) }.forEach { p ->
                 val target = to.resolve(p.relativeTo(from).toString())
+                require(target.normalize().startsWith(to.normalize())) { "Outside the copy: $p" }
                 if (Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)) Files.createDirectories(target)
                 else Files.copy(p, target, StandardCopyOption.REPLACE_EXISTING)
             }
@@ -617,6 +754,7 @@ class SkinRepository(
     }
 
     private companion object {
+        val UNSCANNED = listOf(Triple("", -2L, -2L))
         const val POLL_MS = 1_000L
         const val DEBOUNCE_MS = 300L
         const val SKIN_JSON = "skin.json"

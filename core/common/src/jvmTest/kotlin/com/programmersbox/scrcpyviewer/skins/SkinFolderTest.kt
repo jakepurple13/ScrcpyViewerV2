@@ -3,6 +3,7 @@ package com.programmersbox.scrcpyviewer.skins
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import java.awt.image.BufferedImage
 import java.nio.file.Files
 import java.nio.file.Path
@@ -11,6 +12,7 @@ import javax.imageio.ImageIO
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
@@ -215,5 +217,28 @@ class SkinFolderTest {
         assertTrue(Files.isRegularFile(dir.resolve("plain.json")))
         assertTrue(Files.isRegularFile(dir.resolve("oak/images/p.png")))
         assertEquals(listOf("oak/", "plain.json"), r.entries.value.filter { !it.id.isBuiltin }.map { it.id.value })
+    }
+
+    @Test
+    fun idsOfLooseFilesAreChecked() {
+        val r = repo()
+        for (odd in listOf("a/b.json", "..\\x.json", ".hidden.json", "a.txt", "a", "a\\b.json", ".json", "builtin:../x")) {
+            assertFailsWith<IllegalArgumentException>(odd) { r.pathOf(SkinId(odd)) }
+        }
+        assertNull(r.folderOf(SkinId("a\\b/")))
+        assertEquals(dir.resolve("a.json"), r.pathOf(SkinId("a.json")))
+    }
+
+    @Test
+    fun failedScanIsRetriedOnTheNextPoll() = runBlocking {
+        Files.writeString(dir.resolve("a.json"), minimal("Alpha"))
+        val r = repo().apply { rescan() }
+        Files.writeString(dir.resolve("b.json"), minimal("Beta"))
+        r.duringScan = { error("boom") }
+        r.poll()
+        assertTrue(r.entries.value.none { it.name == "Beta" })
+        r.duringScan = {}
+        r.poll()
+        assertTrue(r.entries.value.any { it.name == "Beta" })
     }
 }

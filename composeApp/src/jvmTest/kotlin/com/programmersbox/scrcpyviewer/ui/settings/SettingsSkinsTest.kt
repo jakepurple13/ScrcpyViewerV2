@@ -39,7 +39,7 @@ class SettingsSkinsTest {
     private var exportChoice: Path? = null
     private val dialogs = object : SettingsFileDialogs by NoSettingsDialogs {
         override suspend fun chooseSkinFile() = importChoice
-        override suspend fun chooseSkinExport(suggestedName: String) = exportChoice
+        override suspend fun chooseSkinExport(suggestedName: String, extension: String) = exportChoice
     }
 
     private fun vm() = SettingsViewModel(
