@@ -272,4 +272,32 @@ class SlotInspectorTest {
         assertEquals(5f, file.recipeAt(SkinSlot.Button, SkinState.Pressed).corner)
         assertEquals(9f, file.recipeAt(SkinSlot.Button, null).corner)
     }
+
+    /** At 500 dp (the inspector under the preview at a 520 window) and wider, a row's label stays readable beside its control. */
+    private fun labelsReadableAt(width: Int) = scene(
+        stateOf(
+            """{"format":1,"name":"S","components":{"button":{"fill":{"gradient":["#626A7E","#3A3F4B"]},"text":"#EEF1F6"}}}""",
+            SkinSlot.Button,
+        ),
+        width = width,
+    ) {
+        for (label in listOf("From", "To", "Angle", "Text")) {
+            val node = assertNotNull(text(label), "$label shown at $width")
+            val box = node.boundsInRoot
+            // A short word like "Text" is ~29 px wide; squeezed letter by letter it would be ~10 px wide and several lines tall.
+            assertTrue(box.width >= 24f && box.height <= 28f, "$label is ${box.width} x ${box.height} px at $width")
+            // Beside its control: the row's control starts to the right of the label and overlaps it vertically.
+            val control = nodes().filter { it !== node && it.boundsInRoot.left >= box.right && it.boundsInRoot.top < box.bottom && it.boundsInRoot.bottom > box.top }
+            assertTrue(control.isNotEmpty(), "$label has a control beside it at $width")
+        }
+    }
+
+    @Test
+    fun wideColumnRowsKeepLabelsReadable() = labelsReadableAt(500)
+
+    @Test
+    fun wideColumnRowsKeepLabelsReadableAt700() = labelsReadableAt(700)
+
+    @Test
+    fun wideColumnRowsKeepLabelsReadableAt1000() = labelsReadableAt(1000)
 }
