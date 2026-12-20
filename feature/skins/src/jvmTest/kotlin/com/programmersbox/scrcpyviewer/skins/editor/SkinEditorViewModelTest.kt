@@ -248,13 +248,11 @@ class SkinEditorViewModelTest {
     fun failedSaveNamesTheOperationAndStaysDirty() = runTest {
         val r = rig()
         r.vm.edit("""{"format":1,"name":"Mine","corner":4}""")
-        val folder = dir.toFile()
-        assertTrue(folder.setWritable(false))
-        try {
-            assertFalse(r.vm.save())
-        } finally {
-            folder.setWritable(true)
-        }
+        // A non-empty folder where the skin file was makes the move fail on every OS (read-only flags don't on Windows).
+        Files.delete(file)
+        Files.createDirectory(file)
+        Files.writeString(file.resolve("keep"), "x")
+        assertFalse(r.vm.save())
         assertTrue(r.state().dirty)
         assertFalse(r.state().saving)
         assertTrue(r.state().failure.orEmpty().startsWith("Couldn't save: "), r.state().failure)

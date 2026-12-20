@@ -320,14 +320,13 @@ class SkinEditorWindowTest {
         scene(vm) {
             request.request()
             driver.frames(20)
-            val folder = dir.toFile()
-            assertTrue(folder.setWritable(false))
-            try {
-                click("Save")
-                waitFor("the failed write") { cancels() == 1 }
-            } finally {
-                folder.setWritable(true)
-            }
+            // A non-empty folder where the skin file was makes the move fail on every OS (read-only flags don't on Windows).
+            val target = dir.resolve("mine.json")
+            Files.delete(target)
+            Files.createDirectory(target)
+            Files.writeString(target.resolve("keep"), "x")
+            click("Save")
+            waitFor("the failed write") { cancels() == 1 }
             driver.frames(10)
             assertEquals(0, closes())
             assertTrue(!has("Save changes to Mine?"))
