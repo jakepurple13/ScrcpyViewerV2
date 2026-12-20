@@ -73,4 +73,25 @@ class SkinContrastImageTest {
         write(panelSkin("#ffffff"))
         assertTrue(panelWarnings(repo(white).apply { rescan() }).isNotEmpty())
     }
+
+    @Test
+    fun sameImageDifferentSlicesAreAveragedSeparately() {
+        // A slice that leaves a middle sees the white middle; slice [0,0,0,0] sees the whole image, mostly black.
+        val averager = { _: java.nio.file.Path, slice: List<Int> -> if (slice == listOf(5, 5, 5, 5)) white else black }
+        val folder = dir.resolve("two")
+        Files.createDirectories(folder.resolve("images"))
+        Files.writeString(
+            folder.resolve("skin.json"),
+            """{"format":2,"name":"Two","colors":{"onSurface":"#000000","primary":"#ffffff","onPrimary":"#ffffff"},"components":{
+                "panel":{"fill":{"image":"images/p.png","slice":[5,5,5,5]}},
+                "button":{"fill":{"image":"images/p.png","slice":[0,0,0,0]},"text":"#000000"}}}""",
+        )
+        ImageIO.write(BufferedImage(20, 20, BufferedImage.TYPE_INT_ARGB), "png", folder.resolve("images/p.png").toFile())
+        val r = SkinRepository(dir, scope, imageColor = averager) { setOf("Archivo") }.apply { rescan() }
+        val checks = r.entries.value.single { it.id.value == "two/" }.warnings
+            .filterIsInstance<SkinWarning.Contrast>().map { it.warning.check }
+        // Pane (white middle) with black text passes; button (black whole image) with black text fails.
+        assertTrue(ContrastCheck.PaneText !in checks, "$checks")
+        assertTrue(ContrastCheck.ButtonText in checks, "$checks")
+    }
 }

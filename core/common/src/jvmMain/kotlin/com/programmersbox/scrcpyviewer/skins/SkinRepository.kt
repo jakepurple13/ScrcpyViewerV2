@@ -120,7 +120,7 @@ class SkinRepository(
     private val lastGood = ConcurrentHashMap<Pair<SkinId, Boolean>, ResolvedSkinSpec>()
     private val started = AtomicBoolean(false)
     private val scanLock = Any()
-    private val imageColors = ConcurrentHashMap<Pair<Path, Long>, Long>()
+    private val imageColors = ConcurrentHashMap<Triple<Path, Long, List<Int>>, Long>()
 
     /** The folder as the last scan saw it. */
     @Volatile private var scanned = emptyList<Triple<String, Long, Long>>()
@@ -163,6 +163,7 @@ class SkinRepository(
     fun rescan() = synchronized(scanLock) {
         // Taken before reading, so a change made during the scan is seen by the next poll.
         scanned = fingerprint()
+        imageColors.clear()
         duringScan()
         val builtins = BuiltinSkins.files.map { (id, pair) ->
             val (text, file) = pair
@@ -732,11 +733,11 @@ class SkinRepository(
         return contrastWarnings(spec, ::averageOf).map { SkinWarning.Contrast(it) } + missing + notes.map { SkinWarning.Note(it) }
     }
 
-    /** The middle color of [fill]'s picture (already the dark one in a dark spec), cached by file and stamp. */
+    /** The middle color of [fill]'s picture (already the dark one in a dark spec), cached by file, stamp and slice. */
     private fun averageOf(fill: SkinFill.Image): Long? {
         val base = fill.base ?: return null
         val file = Path.of(base).resolve(fill.path)
-        val key = file to fill.stamp
+        val key = Triple(file, fill.stamp, fill.slice)
         val cached = imageColors.getOrPut(key) { imageColor(file, fill.slice) ?: UNREADABLE }
         return cached.takeIf { it != UNREADABLE }
     }
