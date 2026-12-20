@@ -78,8 +78,9 @@ fun SettingsScreen(
         onGlassOpacity = viewModel::setGlassOpacity,
         onPickSkin = viewModel::pickSkin,
         onNewSkin = viewModel::newSkin,
-        onImportSkin = viewModel::importSkinFromDialog,
-        onExportSkin = viewModel::exportSkin,
+        // The screen's own pickers, so a picker that can't open says so in the snackbar.
+        onImportSkin = { viewModel.importSkinFromDialog(files) },
+        onExportSkin = { viewModel.exportSkin(it, files) },
         onDuplicateSkin = viewModel::duplicateSkin,
         onAskDeleteSkin = viewModel::askDeleteSkin,
         onConfirmDeleteSkin = viewModel::confirmDeleteSkin,
@@ -193,7 +194,9 @@ fun SettingsContent(
     modifier: Modifier = Modifier,
     categories: List<SettingsCategory> = settingsCategories,
 ) {
-    val matches = searchSettings(categories, nav.query)
+    val bindings = SettingsBindings(state, updates, actions)
+    // A search never lists a row the page folds away (the color rows under Custom).
+    val matches = searchSettings(categories, nav.query) { it.shown(bindings) }
     val shown = nav.shown(matches.map { it.category.id })
     val match = matches.firstOrNull { it.category.id == shown }
     val reduceMotion = LocalReduceMotion.current
@@ -220,7 +223,6 @@ fun SettingsContent(
             )
             // Hairline so the divider reads in the light theme too.
             Box(Modifier.width(1.dp).fillMaxHeight().background(MaterialTheme.colorScheme.outlineVariant))
-            val bindings = SettingsBindings(state, updates, actions)
             // Keyed by category, so filtering rows while typing updates in place instead of re-animating.
             AnimatedContent(
                 targetState = match,

@@ -259,4 +259,27 @@ class SettingsSkinsTest {
             skinsDir.toFile().setWritable(true)
         }
     }
+
+    @Test
+    fun rowsCarryLightAndDarkSwatchesAndLastGood() {
+        val vm = vm()
+        val row = vm.state.value.skins.first { it.entry.id == BuiltinSkins.first }
+        assertEquals(5, row.darkSwatches.size)
+        assertTrue(row.hasLastGood)
+        // A picked file nothing has ever loaded: a Missing row with no last good look.
+        val gone = skinRows(repo.entries.value, "never.json", repo::resolve).last()
+        assertEquals(com.programmersbox.scrcpyviewer.skins.SkinError.Missing, gone.entry.error)
+        assertEquals(false, gone.hasLastGood)
+    }
+
+    @Test
+    fun pickersPassedByTheScreenAreTheOnesUsed() {
+        val vm = vm()
+        val picked = skinFile("viaScreen")
+        val screenDialogs = object : SettingsFileDialogs by NoSettingsDialogs {
+            override suspend fun chooseSkinFile() = picked
+        }
+        vm.importSkinFromDialog(screenDialogs)
+        waitFor { userEntries().any { it.name == "viaScreen" } }
+    }
 }

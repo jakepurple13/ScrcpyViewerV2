@@ -34,6 +34,7 @@ import com.programmersbox.scrcpyviewer.state.appTheme
 import com.programmersbox.scrcpyviewer.ui.devices.DevicesContent
 import com.programmersbox.scrcpyviewer.ui.devices.DevicesUiState
 import com.programmersbox.scrcpyviewer.ui.settings.SettingsActions
+import com.programmersbox.scrcpyviewer.ui.settings.skinRows
 import com.programmersbox.scrcpyviewer.ui.settings.SettingsCategoryId
 import com.programmersbox.scrcpyviewer.ui.settings.SettingsContent
 import com.programmersbox.scrcpyviewer.ui.settings.SettingsNav
@@ -161,7 +162,7 @@ class StylesScreenshotTest {
         renderToPng(1280, 900, out, settleMillis = 1_000) {
             shell(s) {
                 SettingsContent(
-                    SettingsUiState(settings = s), UpdateUiState(state = UpdateState.Idle, currentVersion = "1.12.0", lastChecked = Instant.EPOCH),
+                    SettingsUiState(settings = s, skins = skinRows(skins.entries.value, s.customSkin, skins::resolve)), UpdateUiState(state = UpdateState.Idle, currentVersion = "1.12.0", lastChecked = Instant.EPOCH),
                     SettingsNav(selected = SettingsCategoryId.Appearance), SettingsActions(),
                 )
             }

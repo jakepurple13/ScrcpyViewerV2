@@ -5,6 +5,7 @@ import com.programmersbox.scrcpyviewer.skins.ClashChoice
 import com.programmersbox.scrcpyviewer.skins.ImportResult
 import com.programmersbox.scrcpyviewer.skins.SkinEntry
 import com.programmersbox.scrcpyviewer.skins.SkinError
+import com.programmersbox.scrcpyviewer.skins.ResolvedSkinSpec
 import com.programmersbox.scrcpyviewer.skins.SkinId
 import com.programmersbox.scrcpyviewer.skins.SkinRepository
 import com.programmersbox.scrcpyviewer.skins.skinSwatches
@@ -111,8 +112,41 @@ data class SettingsUiState(
     val skinDialog: SkinDialog? = null,
 )
 
-/** One row of the skin list. [swatches] is empty for a skin with an error; [extends] is its parent's name. */
-data class SkinRow(val entry: SkinEntry, val swatches: List<Long>, val extends: String?)
+/**
+ * One row of the skin list. [swatches] (light look) and [darkSwatches] are empty for a skin with an error; [extends] is
+ * its parent's name. [hasLastGood] is false when the app has no earlier good look of an errored skin to keep showing
+ * (it was broken or missing at launch), so Material shows instead.
+ */
+data class SkinRow(
+    val entry: SkinEntry,
+    val swatches: List<Long>,
+    val extends: String?,
+    val darkSwatches: List<Long> = swatches,
+    val hasLastGood: Boolean = true,
+)
+
+/**
+ * The skin list for Settings: [entries] as rows, plus a Missing row for the [picked] file when it is gone, so Settings
+ * says so and restoring the file brings it back. [resolve] is `SkinRepository.resolve`.
+ */
+internal fun skinRows(entries: List<SkinEntry>, picked: String?, resolve: (SkinId, Boolean) -> ResolvedSkinSpec?): List<SkinRow> {
+    val rows = entries.map { e ->
+        val ok = e.error == null
+        SkinRow(
+            e,
+            swatches = if (ok) resolve(e.id, false)?.let(::skinSwatches).orEmpty() else emptyList(),
+            extends = e.file?.extends,
+            darkSwatches = if (ok) resolve(e.id, true)?.let(::skinSwatches).orEmpty() else emptyList(),
+            hasLastGood = ok || resolve(e.id, false) != null,
+        )
+    }
+    if (picked == null || picked.startsWith(SkinId.BUILTIN_PREFIX) || entries.any { it.id.value == picked }) return rows
+    val id = SkinId(picked)
+    return rows + SkinRow(
+        SkinEntry(id, picked.removeSuffix(".json"), picked, "", null, SkinError.Missing, emptyList()),
+        emptyList(), null, emptyList(), hasLastGood = resolve(id, false) != null,
+    )
+}
 
 sealed interface SkinDialog {
     /** Importing [source] would replace the user skin named [name]. */
@@ -258,18 +292,10 @@ class SettingsViewModel(
     private val aiResult = MutableStateFlow<List<Pair<String, String?>>?>(null)
     private val installId = MutableStateFlow("")
     private val skinDialog = MutableStateFlow<SkinDialog?>(null)
-    private val skinRows: Flow<List<SkinRow>> = skins.entries.combine(appSettings.settings.map { it.customSkin }.distinctUntilChanged()) { list, picked ->
-        val rows = list.map { e ->
-            val swatches = if (e.error == null) skins.resolve(e.id, false)?.let(::skinSwatches).orEmpty() else emptyList()
-            SkinRow(e, swatches, e.file?.extends)
+    private val skinRows: Flow<List<SkinRow>> =
+        skins.entries.combine(appSettings.settings.map { it.customSkin }.distinctUntilChanged()) { list, picked ->
+            skinRows(list, picked, skins::resolve)
         }
-        // The picked skin's file is gone: list it as missing, so Settings says so and restoring the file brings it back.
-        if (picked == null || picked.startsWith(SkinId.BUILTIN_PREFIX) || list.any { it.id.value == picked }) rows
-        else rows + SkinRow(
-            SkinEntry(SkinId(picked), picked.removeSuffix(".json"), picked, "", null, SkinError.Missing, emptyList()),
-            emptyList(), null,
-        )
-    }
 
     val state: StateFlow<SettingsUiState> = combine(
         appSettings.settings, presets.presets, presets.defaultPresetId, bundledVersion, customVersion,
@@ -537,15 +563,15 @@ class SettingsViewModel(
     }
 
     /** Asks for a skin file, then imports it. Cancelling changes nothing. */
-    fun importSkinFromDialog() {
-        viewModelScope.launch { files.chooseSkinFile()?.let { importWith(it, null) } }
+    fun importSkinFromDialog(dialogs: SettingsFileDialogs = files) {
+        viewModelScope.launch { dialogs.chooseSkinFile()?.let { importWith(it, null) } }
     }
 
     /** Asks where to save skin [id], then writes it. Cancelling changes nothing. */
-    fun exportSkin(id: SkinId) {
+    fun exportSkin(id: SkinId, dialogs: SettingsFileDialogs = files) {
         val entry = skins.entries.value.firstOrNull { it.id == id } ?: return
         viewModelScope.launch {
-            val target = files.chooseSkinExport("${skins.slug(entry.name)}.json") ?: return@launch
+            val target = dialogs.chooseSkinExport("${skins.slug(entry.name)}.json") ?: return@launch
             withContext(Dispatchers.IO) { skins.export(id, target) }
                 .onFailure { skinDialog.value = SkinDialog.Failed("Export", it.message ?: "Could not write the file") }
         }
