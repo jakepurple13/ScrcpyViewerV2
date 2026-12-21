@@ -658,9 +658,10 @@ class SheetTabsTest {
     @Test
     fun `a wide Network segment keeps its label beside the window icon`() = onEdt {
         val state = QuickActionsUiState(
-            open = true, enabled = true, tab = SheetTab.Network, widths = SheetWidths(network = 900.dp), networkPopped = true,
+            open = true, enabled = true, tab = SheetTab.Network, widths = SheetWidths(network = 1100.dp), networkPopped = true,
         )
-        val driver = panel({ state }, mutableListOf(), sceneWidth = 1000)
+        // Wide enough for ten tabs with Linux's wider font, where 900 dp gave Network no room for its icon.
+        val driver = panel({ state }, mutableListOf(), sceneWidth = 1200)
         driver.frames(60)
         assertNotNull(driver.texts()["Network"], "the label stays")
         assertEquals(14f, checkNotNull(driver.described("In its own window")).boundsInRoot.width)
