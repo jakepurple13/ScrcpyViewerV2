@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
@@ -42,12 +43,15 @@ class WinampImportDialogSceneTest {
     }
     private val done = WinampDone(SkinId("neon.json"), "Neon", rows, null)
 
+    private val shown = mutableStateOf<SkinDialog.Winamp>(SkinDialog.Winamp("Neon.wsz", 1f, done))
+
     private fun scene(
         width: Int,
         dialog: SkinDialog.Winamp = SkinDialog.Winamp("Neon.wsz", 1f, done),
         reduceMotion: Boolean,
         block: SceneDriver.() -> Unit,
     ) = onEdt {
+        shown.value = dialog
         val info = object : WindowInfo {
             override val isWindowFocused = true
             override val containerSize get() = IntSize(width, height)
@@ -57,7 +61,7 @@ class WinampImportDialogSceneTest {
                 CompositionLocalProvider(LocalReduceMotion provides reduceMotion, LocalWindowInfo provides info) {
                     Surface {
                         Box(Modifier.width(width.dp).height(height.dp)) {
-                            WinampImportDialog(dialog, onUse = {}, onOpen = {}, onClose = {})
+                            WinampImportDialog(shown.value, onUse = {}, onOpen = {}, onClose = {})
                         }
                     }
                 }
@@ -137,5 +141,40 @@ class WinampImportDialogSceneTest {
     fun rowsSnapUnderReduceMotion() = scene(520, reduceMotion = true) {
         frames(1)
         (0 until 3).forEach { assertEquals(1f, rowAlpha(it), "row $it") }
+    }
+
+    private fun SceneDriver.bodyHeight(): Int =
+        nodes().first { it.config.getOrNull(SemanticsProperties.TestTag) == "winampBody" }.size.height
+
+    @Test
+    fun dialogGrowsWithASpringWhenRowsArrive() = scene(520, SkinDialog.Winamp("Neon.wsz", 0.5f, null), reduceMotion = false) {
+        frames(30)
+        val before = bodyHeight()
+        shown.value = SkinDialog.Winamp("Neon.wsz", 1f, done)
+        val seen = mutableListOf<Int>()
+        repeat(200) { frames(1); seen += bodyHeight() }
+        val after = seen.last()
+        assertTrue(after > before, "taller with rows: $before -> $after")
+        assertTrue(seen.any { it > before && it < after }, "height passed between $before and $after: ${seen.take(20)}")
+        assertEquals(listOf(after), seen.takeLast(5).distinct(), "settled")
+    }
+
+    @Test
+    fun dialogSnapsUnderReduceMotion() = scene(520, SkinDialog.Winamp("Neon.wsz", 0.5f, null), reduceMotion = true) {
+        frames(30)
+        val before = bodyHeight()
+        shown.value = SkinDialog.Winamp("Neon.wsz", 1f, done)
+        frames(2)
+        val first = bodyHeight()
+        frames(200)
+        assertTrue(first > before)
+        assertEquals(bodyHeight(), first, "no animation under reduce motion")
+    }
+
+    @Test
+    fun titleSaysImportedWhenDone() = scene(520, reduceMotion = true) {
+        frames(5)
+        assertTrue(nodes().any { it.texts().contains("Imported Neon.wsz") })
+        assertTrue(nodes().none { it.texts().contains("Importing Neon.wsz") })
     }
 }

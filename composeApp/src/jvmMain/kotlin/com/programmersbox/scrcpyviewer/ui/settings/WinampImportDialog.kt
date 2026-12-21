@@ -32,9 +32,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.skins.winamp.WinampRow
 import com.programmersbox.scrcpyviewer.ui.common.LocalReduceMotion
+import com.programmersbox.scrcpyviewer.ui.common.animateHeight
 import com.programmersbox.scrcpyviewer.ui.common.layoutSpring
 import com.programmersbox.scrcpyviewer.ui.theme.AlertDialog
 import com.programmersbox.scrcpyviewer.ui.theme.Button
@@ -54,7 +56,7 @@ internal fun WinampImportDialog(dialog: SkinDialog.Winamp, onUse: () -> Unit, on
     val done = dialog.result
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text("Importing ${dialog.fileName}", maxLines = 2) },
+        title = { Text((if (done != null) "Imported " else "Importing ") + dialog.fileName, maxLines = 2) },
         text = { WinampImportBody(dialog) },
         confirmButton = {
             if (done != null) {
@@ -72,7 +74,8 @@ private fun WinampImportBody(dialog: SkinDialog.Winamp) {
     val done = dialog.result
     val reduceMotion = LocalReduceMotion.current
     val progress by animateFloatAsState(dialog.progress, if (reduceMotion) snap() else tween(300))
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    // The tag sits outside animateHeight, so a test reads the animated height. The card grows with a spring when rows arrive.
+    Column(Modifier.fillMaxWidth().testTag("winampBody").animateHeight(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         LinearProgressIndicator(progress = { progress.coerceIn(0f, 1f) }, Modifier.fillMaxWidth())
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             val preview = remember(done?.preview) {
@@ -82,7 +85,7 @@ private fun WinampImportBody(dialog: SkinDialog.Winamp) {
                 Image(
                     preview, "Preview of the converted skin",
                     Modifier.sizeIn(maxWidth = 120.dp, maxHeight = 60.dp),
-                    filterQuality = FilterQuality.None,
+                    filterQuality = FilterQuality.Medium,
                 )
             }
             Text(

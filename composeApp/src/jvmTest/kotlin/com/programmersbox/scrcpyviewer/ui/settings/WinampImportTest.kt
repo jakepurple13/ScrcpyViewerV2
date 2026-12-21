@@ -136,22 +136,44 @@ class WinampImportTest {
             val lock = com.programmersbox.scrcpyviewer.skins.SkinRepository::class.java.getDeclaredField("scanLock")
                 .apply { isAccessible = true }.get(repo)
             synchronized(lock) { held.countDown(); release.await() }
-        }.apply { isDaemon = true; start(); held.await() }
+        }.apply { isDaemon = true; start() }
+
+        init {
+            holds += this
+            assertTrue(held.await(10, java.util.concurrent.TimeUnit.SECONDS), "the lock was taken")
+        }
+
         fun release() { release.countDown(); thread.join(10_000) }
     }
+
+    private val holds = mutableListOf<Hold>()
+
+    @kotlin.test.AfterTest
+    fun releaseHolds() = holds.forEach { it.release() }
+
+    /** The coroutines [block] starts in the view model's scope, so a test can wait for them to finish instead of sleeping. */
+    private fun launched(block: () -> Unit): List<kotlinx.coroutines.Job> {
+        val job = scope.coroutineContext[kotlinx.coroutines.Job]!!
+        val before = job.children.toSet()
+        block()
+        // A coroutine that already finished (it returned at a guard before suspending) is gone from the children.
+        return (job.children.toSet() - before).toList()
+    }
+
+    private fun await(jobs: List<kotlinx.coroutines.Job>) = runBlocking { withTimeout(10_000) { jobs.forEach { it.join() } } }
 
     @Test
     fun dismissWhileConvertingStaysClosed() {
         val vm = vm()
         val before = settings.settings.value.customSkin
         val hold = Hold()
-        vm.importSkin(wsz())
+        val jobs = launched { vm.importSkin(wsz()) }
+        assertTrue(jobs.isNotEmpty(), "the import is still running")
         waitFor { vm.dialog() is SkinDialog.Winamp }
         vm.dismissSkinDialog()
         hold.release()
-        waitFor { userEntries().size == 1 }
-        // Give the import's result a chance to land before checking nothing reopened.
-        runBlocking { repeat(20) { delay(10) } }
+        await(jobs)
+        assertEquals(1, userEntries().size)
         assertNull(vm.dialog())
         assertEquals(before, settings.settings.value.customSkin)
     }
@@ -176,10 +198,10 @@ class WinampImportTest {
         val hold = Hold()
         vm.importSkin(wsz("One"))
         waitFor { vm.dialog() is SkinDialog.Winamp }
-        vm.importSkin(wsz("Two"))
+        // The second request returns at the guard while the first is still held; had it not, this would time out.
+        await(launched { vm.importSkin(wsz("Two")) })
         hold.release()
         assertEquals("One.wsz", vm.summary().fileName)
-        runBlocking { repeat(20) { delay(10) } }
         assertEquals(1, userEntries().size)
     }
 }
