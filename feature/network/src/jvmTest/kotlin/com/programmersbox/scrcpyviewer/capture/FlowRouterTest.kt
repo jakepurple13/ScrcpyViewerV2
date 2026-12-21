@@ -65,13 +65,14 @@ class FlowRouterTest {
         return tmf.trustManagers.filterIsInstance<X509TrustManager>().first()
     }
 
-    private fun proxy(policy: UpstreamPolicy = UpstreamPolicy.AllowAll) = CaptureProxy(
+    private fun proxy(policy: UpstreamPolicy = UpstreamPolicy.AllowAll, shaper: Shaper = Shaper()) = CaptureProxy(
         ca = proxyCa,
         scope = scope,
         onExchange = { latest[it.id] = it },
         upstreamTrust = trustFor(originCa.caCert),
         timeouts = ProxyTimeouts(connectMs = 2_000, handshakeMs = 2_000, keepAliveIdleMs = 2_000),
         upstreamPolicy = policy,
+        shaper = shaper,
     )
 
     private fun router(
@@ -79,7 +80,8 @@ class FlowRouterTest {
         serial: String = "R5CX",
         emulatorHostAccess: Boolean = false,
         resolver: () -> InetAddress? = ::computerResolver,
-    ) = FlowRouter(proxy(policy), serial = serial, emulatorHostAccess = emulatorHostAccess, resolver = resolver)
+        shaper: Shaper = Shaper(),
+    ) = FlowRouter(proxy(policy, shaper), serial = serial, emulatorHostAccess = emulatorHostAccess, resolver = resolver)
 
     private fun header(
         dst: Destination,
@@ -751,5 +753,56 @@ class FlowRouterTest {
         assertEquals("over websocket", String(e.mqtt[3].payload!!.bytes))
         assertTrue(e.wsMessages.size >= 4, "the websocket messages are kept too: ${e.wsMessages.size}")
         app.close()
+    }
+
+    // ---- network conditions ----
+
+    @Test
+    fun latencyIsAddedToTcpAndRecorded() {
+        val (port, _) = server(::echo)
+        val shaper = Shaper().apply { condition = NetworkCondition(ConditionPreset.Custom, latencyMs = 300) }
+        val start = System.nanoTime()
+        val (app, ack) = open(router(shaper = shaper), header(dst(port)))
+        assertEquals(RelayAck.Ok, ack)
+        app.getOutputStream().write(ByteArray(10) { 1 })
+        readAll(app, 10)
+        assertTrue((System.nanoTime() - start) / 1_000_000 >= 300, "the connect waited the latency")
+        app.close()
+        val e = waitForExchange("shaped raw flow") { it.kind == Kind.Tcp && done(it) }
+        assertTrue((e.timing.addedMs ?: 0) >= 300, "addedMs ${e.timing.addedMs}")
+    }
+
+    @Test
+    fun normalLeavesAddedMsNull() {
+        val (port, _) = server(::echo)
+        val (app, _) = open(router(), header(dst(port)))
+        app.getOutputStream().write(ByteArray(10) { 1 })
+        readAll(app, 10)
+        app.close()
+        assertNull(waitForExchange("raw flow") { it.kind == Kind.Tcp && done(it) }.timing.addedMs)
+    }
+
+    @Test
+    fun offlineRefusesNewFlowsAsUnreachable() {
+        val (port, accepted) = server(::echo)
+        val shaper = Shaper().apply { condition = NetworkCondition.of(ConditionPreset.Offline) }
+        val r = router(shaper = shaper)
+        assertEquals(RelayAck.Unreachable, open(r, header(dst(port))).second)
+        assertEquals(0, accepted.get(), "nothing reached the server")
+        shaper.condition = NetworkCondition.Normal
+        assertEquals(RelayAck.Ok, open(r, header(dst(port))).second)
+    }
+
+    @Test
+    fun offlineClosesAnOpenFlow() {
+        val (port, _) = server(::echo)
+        val shaper = Shaper()
+        val (app, ack) = open(router(shaper = shaper), header(dst(port)))
+        assertEquals(RelayAck.Ok, ack)
+        app.getOutputStream().write(ByteArray(4) { 1 })
+        readAll(app, 4)
+        shaper.condition = NetworkCondition.of(ConditionPreset.Offline)
+        app.soTimeout = 2_000
+        assertEquals(-1, runCatching { app.getInputStream().read() }.getOrDefault(-1), "the app's connection ends")
     }
 }

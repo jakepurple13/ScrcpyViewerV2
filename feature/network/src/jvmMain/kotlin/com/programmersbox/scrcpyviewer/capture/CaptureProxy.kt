@@ -96,7 +96,18 @@ class CaptureProxy(
     /** Numbers [Exchange.id]; a session passes one counter to every run's proxy, so ids never repeat on a device. */
     private val ids: AtomicLong = AtomicLong(),
     private val upstreamPolicy: UpstreamPolicy = UpstreamPolicy.ThisComputer,
+    /** The phone's network condition; at Normal it adds nothing. */
+    internal val shaper: Shaper = Shaper(),
 ) {
+    /** Each open upstream TCP socket's shaping, from [openRaw] until its [Upstream] closes. */
+    private val shapes = java.util.concurrent.ConcurrentHashMap<Socket, Shaper.FlowShape>()
+
+    /** [raw]'s shaping (a fresh one for a socket [openRaw] didn't open). */
+    internal fun shapeOf(raw: Socket): Shaper.FlowShape = shapes[raw] ?: shaper.flow()
+
+    internal fun forgetShape(raw: Socket) {
+        shapes.remove(raw)?.close()
+    }
     internal val executor: ExecutorService = Executors.newVirtualThreadPerTaskExecutor()
     private val open = ConcurrentHashMap.newKeySet<Socket>()
 
@@ -329,6 +340,8 @@ class CaptureProxy(
      * refuses an address [upstreamPolicy] blocks (unless [Target.guardExempt]). The socket is tracked.
      */
     internal fun openRaw(target: Target): Socket {
+        // Offline: refused before anything leaves, as an unreachable network (RelayAck.Unreachable).
+        if (shaper.refuseNew()) throw java.net.ConnectException("Offline (network conditions)")
         val raw = Socket()
         track(raw)
         try {
@@ -336,6 +349,7 @@ class CaptureProxy(
             if (!target.guardExempt && addresses.any(upstreamPolicy::blocks)) throw UpstreamBlockedException()
             raw.connect(InetSocketAddress(addresses.first(), target.port), timeouts.connectMs)
             runCatching { raw.tcpNoDelay = true }
+            shapes[raw] = shaper.flow().also { it.track(raw); it.connect() }
             return raw
         } catch (e: IOException) {
             release(raw)
@@ -345,7 +359,7 @@ class CaptureProxy(
 
     /** The TLS half of [connectUpstream], on [raw] (released on failure); plain targets are returned as they are. */
     internal fun secure(raw: Socket, target: Target, connectMs: Long): Upstream {
-        if (!target.tls) return Upstream(this, raw, target, connectMs, null)
+        if (!target.tls) return Upstream(this, raw, target, connectMs, null, raw)
         try {
             val tlsStart = System.nanoTime()
             val name = target.sni ?: target.host
@@ -363,7 +377,7 @@ class CaptureProxy(
                 release(s)
                 throw e
             }
-            return Upstream(this, s, target, connectMs, (System.nanoTime() - tlsStart) / 1_000_000)
+            return Upstream(this, s, target, connectMs, (System.nanoTime() - tlsStart) / 1_000_000, raw)
         } catch (e: IOException) {
             release(raw)
             throw e
@@ -431,6 +445,7 @@ class CaptureProxy(
     }
 
     private fun layered(tls: Socket, tcp: Socket) {
+        shapes[tcp]?.let { shapes[tls] = it }
         under[tls] = tcp
         track(tls)
     }
@@ -443,6 +458,7 @@ class CaptureProxy(
 
     /** Closes [socket] (and the TCP socket under it, if layered) and stops tracking both. */
     internal fun release(socket: Socket) {
+        shapes.remove(socket)?.close()
         open -= socket
         under.remove(socket)?.let {
             open -= it
@@ -486,11 +502,60 @@ internal class Upstream(
     val target: Target,
     val connectMs: Long,
     val tlsMs: Long?,
+    /** The TCP socket under [socket] (itself when plain): its shaping is this upstream's. */
+    private val raw: Socket = socket,
 ) {
-    val input = CaptureInput(BufferedInputStream(socket.getInputStream()))
-    val output = CountingOutputStream(socket.getOutputStream())
+    /** This flow's shaping: data from the origin waits in [input], data to it in [output]. */
+    val shape: Shaper.FlowShape = proxy.shapeOf(raw)
+    val input = CaptureInput(BufferedInputStream(ShapedInput(socket.getInputStream(), shape, socket)))
+    val output = CountingOutputStream(ShapedOutput(socket.getOutputStream(), shape, socket))
 
-    fun close() = proxy.release(socket)
+    fun close() {
+        proxy.forgetShape(raw)
+        proxy.release(socket)
+    }
+}
+
+/** Reads from the origin, then waits as the condition says before the bytes go on to the app. */
+internal class ShapedInput(input: InputStream, private val shape: Shaper.FlowShape, private val socket: Socket) : FilterInputStream(input) {
+    override fun read(): Int {
+        val b = super.read()
+        if (b >= 0) pass(1)
+        return b
+    }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
+        val n = super.read(b, off, len)
+        if (n > 0) pass(n)
+        return n
+    }
+
+    private fun pass(n: Int) {
+        if (!shape.down(n)) {
+            runCatching { socket.close() }
+            throw java.net.SocketException("Connection reset (network conditions: loss)")
+        }
+    }
+}
+
+/** Waits as the condition says, then writes to the origin. */
+internal class ShapedOutput(output: OutputStream, private val shape: Shaper.FlowShape, private val socket: Socket) : FilterOutputStream(output) {
+    override fun write(b: Int) {
+        pass(1)
+        out.write(b)
+    }
+
+    override fun write(b: ByteArray, off: Int, len: Int) {
+        if (len > 0) pass(len)
+        out.write(b, off, len)
+    }
+
+    private fun pass(n: Int) {
+        if (!shape.up(n)) {
+            runCatching { socket.close() }
+            throw java.net.SocketException("Connection reset (network conditions: loss)")
+        }
+    }
 }
 
 /** An input stream that can record the raw bytes of an HTTP head while [readHead] parses it. */

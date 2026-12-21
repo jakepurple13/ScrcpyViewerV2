@@ -349,6 +349,13 @@ internal class UdpRelay(
             fun fromApp(data: ByteArray) {
                 lastActive = System.nanoTime()
                 channels.touch(this)
+                // The network condition: a lost datagram (or every one, Offline) never leaves; the rest wait.
+                val held = System.nanoTime()
+                if (!proxy.shaper.datagram(Direction.Up, data.size)) {
+                    synchronized(this) { dropped++ }
+                    return report(force = false)
+                }
+                val heldMs = (System.nanoTime() - held) / 1_000_000
                 if (answerHere) return answerDns(data)
                 val ch = channel
                 if (ch == null) {
@@ -356,7 +363,7 @@ internal class UdpRelay(
                     return report(force = false)
                 }
                 val query = if (dns) decodeDns(data)?.takeIf { !it.response && it.questions.isNotEmpty() } else null
-                if (query != null) dnsQuery(query, data.size) else upCount(data)
+                if (query != null) dnsQuery(query, data.size) else upCount(data).also { synchronized(this) { rec }?.addHeld(heldMs) }
                 try {
                     ch.write(ByteBuffer.wrap(data))
                 } catch (_: IOException) {
@@ -381,6 +388,12 @@ internal class UdpRelay(
             private fun fromUpstream(data: ByteArray) {
                 lastActive = System.nanoTime()
                 channels.touch(this)
+                val held = System.nanoTime()
+                if (!proxy.shaper.datagram(Direction.Down, data.size)) {
+                    synchronized(this) { dropped++ }
+                    return report(force = false)
+                }
+                val heldMs = (System.nanoTime() - held) / 1_000_000
                 val answer = if (dns) decodeDns(data)?.takeIf { it.response } else null
                 // Recorded before it is forwarded, like a relayed TCP chunk: an app that hangs up on the reply it just
                 // got ends the flow at once, and the recording must already count that reply.
@@ -388,6 +401,7 @@ internal class UdpRelay(
                 val dnsDone = answer != null && dnsAnswer(answer, data.size, delivered)
                 if (!dnsDone) {
                     udpRecorder()
+                    synchronized(this) { rec }?.addHeld(heldMs)
                     synchronized(this) {
                         if (delivered) {
                             packetsDown++
