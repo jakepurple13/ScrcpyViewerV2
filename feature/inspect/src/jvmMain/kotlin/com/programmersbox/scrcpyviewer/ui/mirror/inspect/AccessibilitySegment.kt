@@ -86,7 +86,8 @@ internal fun AccessibilitySegment(
     val expanded by a11y.expanded.collectAsState()
     val auto by a11y.autoCheck.collectAsState()
     val scope = rememberCoroutineScope()
-    val done = run as? A11yRun.Done
+    // While checking again, the last result stays.
+    val done = run.result
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         AdaptiveRow(
             text = {
@@ -100,10 +101,10 @@ internal fun AccessibilitySegment(
                 }
             },
             control = {
-                Button(onClick = a11y::check, enabled = run != A11yRun.Checking) {
+                Button(onClick = a11y::check, enabled = run !is A11yRun.Checking) {
                     Text(
                         when (run) {
-                            A11yRun.Checking -> "Checking…"
+                            is A11yRun.Checking -> "Checking…"
                             A11yRun.NotChecked -> "Check screen"
                             else -> "Check again"
                         },
@@ -146,6 +147,10 @@ internal fun AccessibilitySegment(
             done != null && done.issues.isEmpty() -> Note("No issues found")
             done != null -> IssueList(done, done.issues.filter { filter == null || it.kind == filter }, expanded, motion) { a11y.expanded.value = if (expanded == it) null else it }
         }
+        done?.let { d ->
+            if (d.stale) Note("Screen rotated. Check again.")
+            d.skipped.forEach { (kind, why) -> Note("${kind.chip} not checked: $why.") }
+        }
         Row(Modifier.clickable { a11y.autoCheck.value = !auto }, verticalAlignment = Alignment.CenterVertically) {
             Checkbox(checked = auto, onCheckedChange = { a11y.autoCheck.value = it })
             Text("Check again when the screen changes", style = MaterialTheme.typography.bodyMedium)
@@ -164,7 +169,9 @@ internal fun AccessibilitySegment(
                     val name = "a11y-${d.app}-${FILE_STAMP.format(Instant.ofEpochMilli(d.at).atZone(ZoneId.systemDefault()))}"
                     scope.launch {
                         val path = onSave(name) ?: return@launch
-                        withContext(Dispatchers.IO) { Files.writeString(path, text) }
+                        withContext(Dispatchers.IO) { runCatching { Files.writeString(path, text) } }
+                            .onSuccess { state.notify("Saved ${path.fileName}") }
+                            .onFailure { state.notify("Couldn't save: ${it.message ?: it}") }
                     }
                 }) { Text("Save…") }
             }

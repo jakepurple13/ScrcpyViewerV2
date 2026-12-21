@@ -30,8 +30,8 @@ private const val LARGE_SP = 18.0
 private const val NORMAL_RATIO = 4.5
 private const val LARGE_RATIO = 3.0
 
-/** A text line's height is about this many times its font size (the tree gives only bounds). */
-private const val LINE_HEIGHT_PER_SP = 1.4
+/** A line of text's ink, ascenders to descenders, is about this many times its font size. */
+private const val INK_PER_SP = 1.0
 
 /** Under this share of a region in its two main colours, it is an image or a gradient: no contrast verdict. */
 private const val TWO_COLOR_SHARE = 0.6
@@ -40,6 +40,9 @@ private val TRAILING_INDEX = Regex("_\\d+$")
 
 private val ScreenNode.shortClass get() = cls.substringAfterLast('.')
 private val ScreenNode.shortId get() = resourceId?.substringAfter(":id/")
+/** A list that scrolls sideways, so it can cut a child at its left or right. */
+private fun ScreenNode.sideways(): Boolean = cls.endsWith("HorizontalScrollView") || cls.contains("ViewPager")
+
 private fun ScreenNode.labeled(): Boolean = !text.isNullOrBlank() || !desc.isNullOrBlank() || children.any { it.labeled() }
 
 /** How a row names [this] node: `#id`, else `Button “Add”`, else the short class. */
@@ -95,7 +98,7 @@ fun targetIssues(tree: ScreenTree, densityDpi: Int): List<A11yIssue> {
         if (b.width < minPx && b.height < minPx) return false
         val vertical = { c: Bounds -> b.height < minPx && (b.top == c.top || b.bottom == c.bottom) }
         val horizontal = { c: Bounds -> b.width < minPx && (b.left == c.left || b.right == c.right) }
-        return vertical(screen) || edges.any { vertical(it.bounds) || horizontal(it.bounds) }
+        return vertical(screen) || edges.any { e -> vertical(e.bounds) || (e.sideways() && horizontal(e.bounds)) }
     }
     val screen = tree.size ?: Bounds(0, 0, 0, 0)
     fun walk(n: ScreenNode, clickableAncestors: List<ScreenNode>, edges: List<ScreenNode>) {
@@ -144,10 +147,12 @@ private fun ratio(r: Double) = String.format(Locale.ROOT, "%.1f", r)
 /**
  * Low contrast for [node]'s text, from [region] (its pixels): the two most common colours are the background and the
  * text. Null when it passes, has no text, is too small to sample, or is not two-coloured (an image or a gradient).
- * [heightPx] is the node's height on the screen, for its text size.
+ * [heightPx] is the node's height on the screen: it scales the text's rows in [region] to screen pixels.
  */
 fun contrastIssue(node: ScreenNode, region: Pixels, heightPx: Int, densityDpi: Int): A11yIssue? {
     val text = node.text?.takeIf { it.isNotBlank() } ?: return null
+    // WCAG exempts inactive controls.
+    if (!node.enabled) return null
     if (region.width < 4 || region.height < 4) return null
     // 4 bits a channel, so anti-aliasing and video noise fall in with their colour.
     val counts = HashMap<Int, IntArray>() // bucket -> count, r, g, b sums
@@ -164,12 +169,34 @@ fun contrastIssue(node: ScreenNode, region: Pixels, heightPx: Int, densityDpi: I
     fun mean(s: IntArray) = ((s[1] / s[0]) shl 16) or ((s[2] / s[0]) shl 8) or (s[3] / s[0])
     val bg = mean(top[0])
     val fg = mean(top[1])
-    val sp = heightPx * 160.0 / densityDpi / LINE_HEIGHT_PER_SP
+    // The text's size from its own rows (the tallest run of rows holding text colour), not the node's whole box: a
+    // 48 dp button's 14 sp label is 14 sp.
+    val fgKey = counts.entries.first { it.value === top[1] }.key
+    var band = 0
+    var run = 0
+    for (row in 0 until region.height) {
+        var has = false
+        for (col in 0 until region.width) {
+            val p = region.argb[row * region.width + col]
+            if (((p shr 4 and 0xF) or (p shr 8 and 0xF0) or (p shr 12 and 0xF00)) == fgKey) {
+                has = true
+                break
+            }
+        }
+        run = if (has) run + 1 else 0
+        band = maxOf(band, run)
+    }
+    val bandPx = band * heightPx.toDouble() / region.height
+    val sp = bandPx * 160.0 / densityDpi / INK_PER_SP
     val need = if (sp >= LARGE_SP) LARGE_RATIO else NORMAL_RATIO
     val have = wcagContrast(fg, bg)
     if (have >= need) return null
-    val lighten = luminance(fg) > luminance(bg)
-    val (suggested, reached) = suggest(fg, bg, need, lighten)
+    // Toward white when the text is the lighter one, unless only black gets there (and the other way round).
+    val lighterText = luminance(fg) > luminance(bg)
+    val first = suggest(fg, bg, need, lighterText)
+    val other = suggest(fg, bg, need, !lighterText)
+    val lighten = if (first.second >= need || other.second < need) lighterText else !lighterText
+    val (suggested, reached) = if (lighten == lighterText) first else other
     return A11yIssue(
         IssueKind.Contrast, Severity.Warning, node,
         "“$text”: ${hex(fg)} on ${hex(bg)} is ${ratio(have)}:1. Text this size needs ${ratio(need)}:1.",

@@ -112,8 +112,8 @@ class A11yChecksTest {
 
     @Test
     fun largeTextNeedsThree() {
-        // #8C8C8C on #FBFAF6 is 3.2:1; 40 dp / 1.4 is 28.6 sp.
-        assertNull(contrastIssue(shipping, pixels(0xFBFAF6, 0x8C8C8C, 0.3), heightPx = 40, densityDpi = 160))
+        // #8C8C8C on #FBFAF6 is 3.2:1; the text's rows are 30 of 100, so 30 sp on a 100 dp node.
+        assertNull(contrastIssue(shipping, pixels(0xFBFAF6, 0x8C8C8C, 0.3, h = 100), heightPx = 100, densityDpi = 160))
         assertNotNull(contrastIssue(shipping, pixels(0xFBFAF6, 0x8C8C8C, 0.3), heightPx = 16, densityDpi = 160))
     }
 
@@ -168,5 +168,45 @@ class A11yChecksTest {
         val small = node(id = "p:id/x", desc = "X", b = Bounds(0, 100, 40, 140))
         val bar = node("android.widget.LinearLayout", clickable = false, b = Bounds(0, 100, 1080, 140), children = listOf(small))
         assertEquals(1, targetIssues(tree(node("android.widget.FrameLayout", clickable = false, b = Bounds(0, 0, 1080, 2072), children = listOf(bar))), 440).size)
+    }
+
+    // Review 5: a 48 dp button with 14 sp text is held to 4.5:1, not the large-text 3:1.
+    @Test
+    fun textSizeComesFromTheGlyphsNotTheBox() {
+        // 48 rows tall, the text's 14 rows in the middle: #8C8C8C on #FBFAF6 is 3.2:1.
+        val w = 100
+        val p = Pixels(w, 48, IntArray(w * 48) { i ->
+            val row = i / w
+            val col = i % w
+            (if (row in 17 until 31 && col < 40) 0x8C8C8C else 0xFBFAF6) or 0xFF000000.toInt()
+        })
+        val i = assertNotNull(contrastIssue(shipping, p, heightPx = 48, densityDpi = 160))
+        assertTrue("needs 4.5:1" in i.detail, i.detail)
+    }
+
+    // Review 12: WCAG exempts inactive controls.
+    @Test
+    fun disabledTextIsSkipped() {
+        val off = shipping.copy(enabled = false)
+        assertNull(contrastIssue(off, pixels(0xFBFAF6, 0xB5B3AA, 0.3), heightPx = 16, densityDpi = 160))
+    }
+
+    // Review 13: mid-grey background: white can't reach 4.5:1, black can.
+    @Test
+    fun suggestsTheDirectionThatPasses() {
+        val i = assertNotNull(contrastIssue(shipping, pixels(0x808080, 0xA0A0A0, 0.3), heightPx = 16, densityDpi = 160))
+        assertTrue(i.fix.startsWith("Darken"), i.fix)
+        val reached = Regex("""\((\d+\.\d):1\)""").find(i.fix)!!.groupValues[1].toDouble()
+        assertTrue(reached >= 4.5, i.fix)
+    }
+
+    // Review 14: a vertical list can't cut a node at its sides.
+    @Test
+    fun verticalListDoesNotCutSideways() {
+        val box = node(desc = "Done", b = Bounds(0, 500, 110, 700))
+        val list = node("androidx.recyclerview.widget.RecyclerView", clickable = false, scrollable = true, b = Bounds(0, 400, 1080, 1800), children = listOf(box))
+        assertEquals(1, targetIssues(tree(node("android.widget.FrameLayout", clickable = false, b = Bounds(0, 0, 1080, 2072), children = listOf(list))), 440).size)
+        val pager = list.copy(cls = "androidx.viewpager.widget.ViewPager")
+        assertEquals(0, targetIssues(tree(node("android.widget.FrameLayout", clickable = false, b = Bounds(0, 0, 1080, 2072), children = listOf(pager))), 440).size)
     }
 }

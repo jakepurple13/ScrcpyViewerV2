@@ -6,6 +6,7 @@ import com.programmersbox.scrcpyviewer.inspect.ScreenTree
 import com.programmersbox.scrcpyviewer.inspect.TreeSource
 import com.programmersbox.scrcpyviewer.media.VideoFrame
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -54,10 +55,20 @@ class A11yStateTest {
         runCurrent()
     }
 
-    private fun TestScope.state(src: TreeSource = Source(tree)) =
+    private val workThread = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "a11y-work") }
+    private val shellThreads = mutableListOf<String>()
+
+    @kotlin.test.AfterTest
+    fun stopWork() = workThread.shutdown()
+
+    private fun TestScope.state(src: TreeSource = Source(tree), density: String? = "Physical density: 160\n", offThread: Boolean = false) =
         InspectState(
-            "s", src, backgroundScope, { shell(it) }, clock = { testScheduler.currentTime },
-            work = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler),
+            "s", src, backgroundScope, { cmd ->
+                // The coroutine debug agent adds " @coroutine#n".
+                shellThreads += Thread.currentThread().name.substringBefore(" @")
+                if (cmd == "wm density") shell(cmd).let { density ?: error("no density") } else shell(cmd)
+            }, clock = { testScheduler.currentTime },
+            work = if (offThread) workThread.asCoroutineDispatcher() else kotlinx.coroutines.test.StandardTestDispatcher(testScheduler),
         )
 
     /** A 540 × 1170 frame (half the screen): white, with rows 100 to 130 30 % grey text. */
@@ -99,7 +110,7 @@ class A11yStateTest {
         s.a11y.check()
         advanceTimeBy(100)
         runCurrent()
-        assertEquals(A11yRun.Checking, s.a11y.run.value)
+        assertEquals(A11yRun.Checking(null), s.a11y.run.value)
         s.setOn(InspectTool.Accessibility, false)
         settle()
         assertEquals(A11yRun.NotChecked, s.a11y.run.value)
@@ -186,5 +197,70 @@ class A11yStateTest {
         assertEquals(0xFFFBFAF6.toInt(), p.argb[5])
         val r = p.region(Bounds(500, 1160, 600, 1200))
         assertEquals(40 to 10, r.width to r.height)
+    }
+
+    // Review 1: Check again keeps the last list (and the open issue) on screen.
+    @Test
+    fun recheckKeepsTheLastResultAndTheOpenIssue() = runTest {
+        val s = state()
+        s.setOn(InspectTool.Accessibility, true)
+        s.a11y.check()
+        settle()
+        val first = assertIs<A11yRun.Done>(s.a11y.run.value)
+        s.a11y.expanded.value = first.issues[1]
+        s.a11y.check()
+        advanceTimeBy(100)
+        runCurrent()
+        assertEquals(A11yRun.Checking(first), s.a11y.run.value)
+        assertEquals(first.issues[1], s.a11y.expanded.value)
+        settle()
+        assertIs<A11yRun.Done>(s.a11y.run.value)
+        assertEquals(small, s.a11y.expanded.value?.node)
+    }
+
+    // Review 2: everything after the dump (density, rules, frame) runs on the work context.
+    @Test
+    fun workAfterTheDumpRunsOffTheCaller() = runTest {
+        val s = state(offThread = true)
+        s.setOn(InspectTool.Accessibility, true)
+        s.a11y.check()
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default.limitedParallelism(1)) {
+            kotlinx.coroutines.withTimeout(5_000) { while (s.a11y.run.value !is A11yRun.Done) kotlinx.coroutines.delay(10) }
+        }
+        assertEquals(listOf("a11y-work"), shellThreads.distinct())
+    }
+
+    // Review 3: a check that couldn't run says so.
+    @Test
+    fun skippedChecksAreNamed() = runTest {
+        val s = state(density = null)
+        s.setOn(InspectTool.Accessibility, true)
+        s.a11y.check()
+        settle()
+        val done = assertIs<A11yRun.Done>(s.a11y.run.value)
+        assertEquals(setOf(IssueKind.Contrast, IssueKind.Targets), done.skipped.keys)
+        assertEquals("no mirror frame", done.skipped[IssueKind.Contrast])
+        assertEquals("screen density unknown", done.skipped[IssueKind.Targets])
+    }
+
+    // Review 6: a rotation leaves the old pins pointing at the wrong things.
+    @Test
+    fun rotationMarksTheResultStale() = runTest {
+        val s = state()
+        s.setOn(InspectTool.Accessibility, true)
+        s.a11y.check()
+        settle()
+        s.onScreenChanged(sizeChanged = true)
+        assertTrue(assertIs<A11yRun.Done>(s.a11y.run.value).stale)
+    }
+
+    // Review 18: tools start off and aren't remembered.
+    @Test
+    fun offForgetsAutoCheck() = runTest {
+        val s = state()
+        s.setOn(InspectTool.Accessibility, true)
+        s.a11y.autoCheck.value = true
+        s.setOn(InspectTool.Accessibility, false)
+        assertEquals(false, s.a11y.autoCheck.value)
     }
 }

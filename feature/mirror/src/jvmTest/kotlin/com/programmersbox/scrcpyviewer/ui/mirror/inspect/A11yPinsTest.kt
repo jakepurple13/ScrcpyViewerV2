@@ -140,4 +140,31 @@ class A11yPinsTest {
         d.frames(2)
         assertEquals((state.a11y.run.value as A11yRun.Done).issues[1], state.a11y.expanded.value)
     }
+
+    @Test
+    fun staleResultHidesPins() {
+        checked()
+        state.onScreenChanged(sizeChanged = true)
+        val d = scene(motion = false)
+        d.frames(2)
+        assertNull(d.tagged("$A11Y_PIN_TAG-1"))
+    }
+
+    // Review 1: pins stay up while checking again, and unchanged ones don't pop in again.
+    @Test
+    fun recheckKeepsPinsUp() {
+        checked()
+        val d = scene(motion = true)
+        d.frames(90)
+        state.a11y.check()
+        repeat(30) {
+            d.frames(1)
+            assertEquals(1f, d.scale(1), 0.02f, "pin 1 stays up")
+        }
+        runBlocking { withTimeout(5_000) { while (state.a11y.run.value !is A11yRun.Done) delay(10) } }
+        repeat(5) {
+            d.frames(1)
+            assertEquals(1f, d.scale(1), 0.02f, "pin 1 doesn't pop again")
+        }
+    }
 }

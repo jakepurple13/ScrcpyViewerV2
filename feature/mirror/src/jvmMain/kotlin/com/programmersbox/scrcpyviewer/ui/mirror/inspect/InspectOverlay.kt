@@ -80,7 +80,8 @@ fun BoxScope.A11yPins(state: InspectState, rectOf: (Bounds) -> Rect?, motion: Bo
     val run by a11y.run.collectAsState()
     val filter by a11y.filter.collectAsState()
     val expanded by a11y.expanded.collectAsState()
-    val done = run as? A11yRun.Done ?: return
+    // The last result stays up while checking again; a rotation leaves it pointing at the wrong things.
+    val done = run.result?.takeIf { !it.stale } ?: return
     expanded?.let { NodeBox(it.node, rectOf, motion, PICKED, INSPECT_PICKED_TAG, tag = null) }
     BoxWithConstraints(Modifier.matchParentSize()) {
         val viewW = constraints.maxWidth.toFloat()
@@ -92,7 +93,8 @@ fun BoxScope.A11yPins(state: InspectState, rectOf: (Bounds) -> Rect?, motion: Bo
             val r = rectOf(issue.node.bounds) ?: return@forEachIndexed
             val x = (r.right - pinPx).coerceIn(0f, (viewW - pinPx).coerceAtLeast(0f))
             val y = r.top.coerceIn(0f, (viewH - pinPx).coerceAtLeast(0f))
-            key(done, i) {
+            // Keyed by what the issue is, so a check that finds it again doesn't pop its pin in again.
+            key(issue.kind, issue.node.bounds, issue.node.resourceId, issue.node.text) {
                 Pin(i + 1, issue, x, y, delayMs = k * PIN_STAGGER_MS, open = issue == expanded, motion = motion) {
                     a11y.expanded.value = if (a11y.expanded.value == issue) null else issue
                 }

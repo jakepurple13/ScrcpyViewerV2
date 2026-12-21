@@ -57,6 +57,8 @@ class InspectState(
     val deviceName: () -> String = { serial },
     wallClock: () -> Long = { System.currentTimeMillis() },
     work: kotlin.coroutines.CoroutineContext = kotlinx.coroutines.Dispatchers.Default,
+    /** Shows a short message in the window (Save's result). */
+    val notify: (String) -> Unit = {},
 ) {
     /** The mirror's current frame, for contrast; set by the mirror window. */
     var frameSource: () -> com.programmersbox.scrcpyviewer.media.VideoFrame? = { null }
@@ -130,7 +132,7 @@ class InspectState(
 
     /** The mirror's picture changed; [sizeChanged] (a rotation) makes the shown tree stale at once. */
     fun onScreenChanged(sizeChanged: Boolean) {
-        a11y.onScreenChanged()
+        a11y.onScreenChanged(sizeChanged)
         if (InspectTool.Layout !in _on.value || _frozen.value) return
         if (sizeChanged) {
             current = null

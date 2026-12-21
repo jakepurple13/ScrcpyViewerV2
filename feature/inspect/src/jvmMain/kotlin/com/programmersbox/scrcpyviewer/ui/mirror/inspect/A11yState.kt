@@ -19,10 +19,23 @@ import kotlinx.coroutines.withContext
 /** Where the Accessibility tool's check stands. */
 sealed interface A11yRun {
     data object NotChecked : A11yRun
-    data object Checking : A11yRun
+    /** A check running; [previous] stays on screen meanwhile. */
+    data class Checking(val previous: Done?) : A11yRun
 
-    /** The issues found on [app]'s screen at [at] (epoch ms), in check order: labels, targets, contrast. */
-    data class Done(val issues: List<A11yIssue>, val app: String, val at: Long) : A11yRun
+    /**
+     * The issues found on [app]'s screen at [at] (epoch ms), in check order: labels, targets, contrast. [skipped] names
+     * each check that couldn't run, with why ("no mirror frame"). [stale] once the screen rotated after the check.
+     */
+    data class Done(
+        val issues: List<A11yIssue>,
+        val app: String,
+        val at: Long,
+        val skipped: Map<IssueKind, String> = emptyMap(),
+        val stale: Boolean = false,
+    ) : A11yRun
+
+    /** What to show: the finished check, or the last one while checking again. */
+    val result: Done? get() = this as? Done ?: (this as? Checking)?.previous
 
     data class Failed(val reason: String) : A11yRun
 }
@@ -68,7 +81,7 @@ class A11yState internal constructor(
 
     /** The issues the filter lets through. */
     fun shown(): List<A11yIssue> {
-        val done = _run.value as? A11yRun.Done ?: return emptyList()
+        val done = _run.value.result ?: return emptyList()
         val f = filter.value ?: return done.issues
         return done.issues.filter { it.kind == f }
     }
@@ -93,7 +106,9 @@ class A11yState internal constructor(
         }
     }
 
-    internal fun onScreenChanged() {
+    internal fun onScreenChanged(sizeChanged: Boolean) {
+        // A rotation moves everything: the old pins would point at the wrong things.
+        if (sizeChanged) (_run.value as? A11yRun.Done)?.let { _run.value = it.copy(stale = true) }
         if (isOn() && autoCheck.value && !frozen()) wake.trySend(Unit)
     }
 
@@ -106,18 +121,17 @@ class A11yState internal constructor(
         _run.value = A11yRun.NotChecked
         expanded.value = null
         filter.value = null
+        autoCheck.value = false
     }
 
     private suspend fun runCheck() = oneAtATime.withLock {
-        _run.value = A11yRun.Checking
+        val previous = _run.value.result
+        _run.value = A11yRun.Checking(previous)
+        var tree: ScreenTree? = null
         val result = try {
-            val tree = source.read(serial)
-            val dpi = density()
-            val size = screenSize()
-            val pixels = withContext(work) { frame() }
-            val issues = labelIssues(tree) + (dpi?.let { targetIssues(tree, it) } ?: emptyList()) +
-                contrast(tree, pixels, size, dpi ?: 160)
-            A11yRun.Done(issues, app(tree), wallClock())
+            val read = source.read(serial).also { tree = it }
+            // Everything after the dump (shell reads, the frame, the rules) stays off the UI thread.
+            withContext(work) { analyze(read) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: TreeReadException) {
@@ -126,13 +140,35 @@ class A11yState internal constructor(
             A11yRun.Failed(e.message ?: "Couldn't reach the phone")
         }
         lastEnd = clock()
-        expanded.value = null
+        // The open issue stays open when the same element still has it.
+        val open = expanded.value
+        val read = tree
+        expanded.value = if (open != null && read != null && result is A11yRun.Done) {
+            val node = read.match(open.node)
+            result.issues.firstOrNull { it.kind == open.kind && it.node == node }
+        } else {
+            null
+        }
         _run.value = result
     }
 
-    private fun contrast(tree: ScreenTree, pixels: Pixels?, size: Pair<Int, Int>?, dpi: Int): List<A11yIssue> {
-        pixels ?: return emptyList()
-        val (sw, sh) = size ?: tree.size?.let { it.right to it.bottom } ?: return emptyList()
+    private suspend fun analyze(tree: ScreenTree): A11yRun.Done {
+        val skipped = LinkedHashMap<IssueKind, String>()
+        val dpi = runCatching { density() }.getOrNull()
+        val targets = if (dpi != null) targetIssues(tree, dpi) else emptyList<A11yIssue>().also { skipped[IssueKind.Targets] = "screen density unknown" }
+        val size = runCatching { screenSize() }.getOrNull() ?: tree.size?.let { it.right to it.bottom }
+        // A frame released between the read and the copy gives null: one more try.
+        val pixels = frame() ?: frame()
+        val contrast = when {
+            pixels == null -> emptyList<A11yIssue>().also { skipped[IssueKind.Contrast] = "no mirror frame" }
+            size == null -> emptyList<A11yIssue>().also { skipped[IssueKind.Contrast] = "screen size unknown" }
+            else -> contrast(tree, pixels, size, dpi ?: 160)
+        }
+        return A11yRun.Done(labelIssues(tree) + targets + contrast, app(tree), wallClock(), skipped)
+    }
+
+    private fun contrast(tree: ScreenTree, pixels: Pixels, size: Pair<Int, Int>, dpi: Int): List<A11yIssue> {
+        val (sw, sh) = size
         return tree.all().map { it.first }.filter { !it.text.isNullOrBlank() }.mapNotNull { node ->
             val region = pixels.region(treeToFrame(node.bounds, sw, sh, pixels.width, pixels.height))
             contrastIssue(node, region, node.bounds.height, dpi)

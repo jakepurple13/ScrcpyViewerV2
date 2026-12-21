@@ -53,9 +53,11 @@ class AccessibilitySegmentTest {
         }
     }
 
+    private val notices = java.util.concurrent.CopyOnWriteArrayList<String>()
+
     private fun state(source: TreeSource = Source(tree = tree)) = InspectState("s", source, scope, shell = { cmd ->
         if (cmd == "wm density") "Physical density: 480" else "Physical size: 1080x2340"
-    }, deviceName = { "Pixel 8" })
+    }, deviceName = { "Pixel 8" }, notify = { notices += it })
 
     private fun on(s: InspectState) {
         s.segment.value = InspectTool.Accessibility
@@ -229,5 +231,62 @@ class AccessibilitySegmentTest {
         src.fail = null
         d.click("Try again")
         waitFor(s) { it is A11yRun.Done }
+    }
+
+    // Review 1: the list stays while checking again.
+    @Test
+    fun checkAgainKeepsTheList() {
+        val s = state()
+        on(s)
+        s.a11y.check()
+        waitFor(s) { it is A11yRun.Done }
+        val d = scene(s)
+        d.frames(10)
+        d.click("Check again")
+        d.frames(2)
+        assertNotNull(d.node("Checking…"))
+        assertNotNull(d.node("ImageButton #fav_0 has no content description."))
+        assertNull(d.node("Not checked yet."))
+        waitFor(s) { it is A11yRun.Done }
+    }
+
+    // Review 3: a skipped check is said in the list.
+    @Test
+    fun skippedContrastIsSaid() {
+        val s = state()
+        on(s)
+        s.a11y.check()
+        waitFor(s) { it is A11yRun.Done }
+        val d = scene(s)
+        d.frames(10)
+        assertNotNull(d.node("Contrast not checked: no mirror frame."))
+    }
+
+    // Review 4: a write that fails says so and doesn't throw.
+    @Test
+    fun saveFailureNotifies() {
+        val s = state()
+        on(s)
+        s.a11y.check()
+        waitFor(s) { it is A11yRun.Done }
+        val d = scene(s, onSave = { Path.of("/nonexistent-dir-for-test/x.md") })
+        d.frames(10)
+        d.click("Save…")
+        runBlocking { withTimeout(5_000) { while (notices.isEmpty()) delay(10) } }
+        assertTrue(notices.single().startsWith("Couldn't save"), notices.toString())
+    }
+
+    @Test
+    fun saveSaysWhereItSaved() {
+        val s = state()
+        on(s)
+        s.a11y.check()
+        waitFor(s) { it is A11yRun.Done }
+        val file = Files.createTempFile("a11y", ".md")
+        val d = scene(s, onSave = { file })
+        d.frames(10)
+        d.click("Save…")
+        runBlocking { withTimeout(5_000) { while (notices.isEmpty()) delay(10) } }
+        assertEquals("Saved ${file.fileName}", notices.single())
     }
 }

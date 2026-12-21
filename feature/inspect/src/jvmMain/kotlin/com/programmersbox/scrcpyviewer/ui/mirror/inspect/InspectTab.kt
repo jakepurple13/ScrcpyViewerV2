@@ -113,7 +113,9 @@ fun InspectTab(
             return@Column
         }
         val toolOn = segment in on
-        ToolHeader(words.title, if (toolOn) words.statusOn else STATUS_OFF, toolOn) { state.setOn(segment, it) }
+        val autoCheck by state.a11y.autoCheck.collectAsState()
+        val statusOn = if (segment == InspectTool.Accessibility && autoCheck) "On. Checks again when the screen changes." else words.statusOn
+        ToolHeader(words.title, if (toolOn) statusOn else STATUS_OFF, toolOn) { state.setOn(segment, it) }
         when {
             !toolOn -> OffCard(segment, words) { state.setOn(segment, true) }
             segment == InspectTool.Layout -> LayoutSegment(state, sheetWidth, motion, onTap, copy)

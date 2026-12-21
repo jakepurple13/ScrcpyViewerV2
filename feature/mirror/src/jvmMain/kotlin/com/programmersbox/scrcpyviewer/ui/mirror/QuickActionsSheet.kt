@@ -492,7 +492,7 @@ private fun RowScope.SheetContent(
                 }
                 SheetTab.Network -> if (network != null) NetworkSheetTab(network, sheetWidth, motion) else AdbUnavailableState()
                 SheetTab.Inspect -> if (inspect != null) {
-                    val dialogs = remember { com.programmersbox.scrcpyviewer.ui.common.nativeFileDialogs() }
+                    val dialogs = remember(inspect) { com.programmersbox.scrcpyviewer.ui.common.nativeFileDialogs(inspect.notify) }
                     InspectTab(
                         inspect, sheetWidth, motion, onTap = onInspectTap,
                         onSave = { name ->

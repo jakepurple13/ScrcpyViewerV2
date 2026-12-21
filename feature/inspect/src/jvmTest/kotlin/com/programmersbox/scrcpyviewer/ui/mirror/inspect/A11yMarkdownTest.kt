@@ -42,4 +42,13 @@ class A11yMarkdownTest {
             a11yMarkdown(A11yRun.Done(emptyList(), "com.trailhead", at), "Pixel 8", ZoneOffset.UTC),
         )
     }
+
+    @Test
+    fun markdownSaysWhatWasNotChecked() {
+        val done = A11yRun.Done(emptyList(), "com.trailhead", at, skipped = mapOf(IssueKind.Contrast to "no mirror frame"))
+        assertEquals(
+            "# Accessibility check: com.trailhead\nPixel 8 · 2026-12-21 09:41\n\n_Contrast not checked: no mirror frame._\n\nNo issues found.\n",
+            a11yMarkdown(done, "Pixel 8", ZoneOffset.UTC),
+        )
+    }
 }

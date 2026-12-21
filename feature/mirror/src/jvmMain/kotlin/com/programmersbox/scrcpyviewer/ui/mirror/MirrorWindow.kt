@@ -543,12 +543,13 @@ fun MirrorWindow(
     val a11yOn = com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTool.Accessibility in inspectTools
     val a11yRun by (inspect?.a11y?.run ?: NO_A11Y_RUN).collectAsState()
     val a11yAuto by (inspect?.a11y?.autoCheck ?: NO_A11Y_AUTO).collectAsState()
-    val a11yPins = a11yOn && a11yRun is com.programmersbox.scrcpyviewer.ui.mirror.inspect.A11yRun.Done
+    val a11yPins = a11yOn && a11yRun.result?.stale == false
     val inspectFrameSize by session.frameSize.collectAsState()
     // Contrast reads the frame the mirror already decoded.
     LaunchedEffect(inspect, session) { inspect?.frameSource = { session.frames.value } }
-    LaunchedEffect(inspect, layoutOn, a11yOn && a11yAuto) {
-        if (inspect != null && (layoutOn || (a11yOn && a11yAuto))) {
+    // Accessibility watches too while its pins are up: a rotation must take them down.
+    LaunchedEffect(inspect, layoutOn, a11yOn && (a11yAuto || a11yPins)) {
+        if (inspect != null && (layoutOn || (a11yOn && (a11yAuto || a11yPins)))) {
             com.programmersbox.scrcpyviewer.ui.mirror.inspect.watchScreenChanges({ session.frames.value }, inspect)
         }
     }

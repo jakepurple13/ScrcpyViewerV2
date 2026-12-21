@@ -892,6 +892,7 @@ fun rememberQuickActions(
                 com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectState(
                     serial, com.programmersbox.scrcpyviewer.inspect.UiAutomatorSource(client::shell), scope, { cmd -> client.shell(serial, cmd) },
                     deviceName = { currentTitle },
+                    notify = { msg -> currentNotify(msg) },
                 )
             },
             database = if (adb != null && runner != null) {
