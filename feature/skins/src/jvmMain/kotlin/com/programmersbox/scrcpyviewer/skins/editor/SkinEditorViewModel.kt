@@ -116,6 +116,9 @@ class SkinEditorViewModel(
     /** Test seam: how the draft's images are checked (off the main thread). */
     internal var imageCheck: (SkinFile, Path) -> Pair<SkinFile, List<String>> = { f, staging -> skins.draftImages(f, staging) }
 
+    /** Test seam: runs on the IO thread just before [save] writes, so a test can hold a save running. */
+    internal var beforeWrite: () -> Unit = {}
+
     /** Test seam: makes the staging folder for a skin (off the main thread). */
     internal var stageSeam: (SkinId) -> Path = { skins.stageImages(it) }
 
@@ -378,6 +381,7 @@ class SkinEditorViewModel(
         val staging = s.staging
         val withImages = staging != null && (file?.usesImages() == true || skins.folderOf(id) != null)
         val result = withContext(Dispatchers.IO) {
+            beforeWrite()
             if (withImages) skins.saveWithImages(id, out, staging!!, added.toSet()) else skins.save(id, out).map { id }
         }
         return if (result.isSuccess) {
