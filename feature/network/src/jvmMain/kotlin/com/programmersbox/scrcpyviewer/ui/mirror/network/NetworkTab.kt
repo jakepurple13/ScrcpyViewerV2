@@ -52,6 +52,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -284,8 +285,18 @@ fun NetworkSetup(controller: NetworkController, motion: Boolean = !LocalReduceMo
     val busy = controller.companionBusy
     val starting = controller.starting || controller.session is SessionState.Starting
     val rooted = controller.root == RootState.Rooted || controller.root == RootState.AdbRoot || controller.root == RootState.Available
+    // The condition is the window's, so it can be set before capture runs: the strip then says it applies while capturing.
+    var conditionsOpen by remember { mutableStateOf(false) }
+    val condition by controller.conditionState.collectAsState()
+    Column(Modifier.fillMaxSize().background(colors.surfaceContainerLow)) {
+    ConditionStrip(
+        condition, controller.shaping, null, motion,
+        onChange = { conditionsOpen = true },
+        onTurnOff = { controller.setCondition(com.programmersbox.scrcpyviewer.capture.NetworkCondition.Normal) },
+    )
+    ConditionsPicker(controller, conditionsOpen, null, motion, onClose = { conditionsOpen = false })
     Column(
-        Modifier.fillMaxSize().background(colors.surfaceContainerLow).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 18.dp),
+        Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 18.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Column(Modifier.widthIn(max = 440.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -367,6 +378,17 @@ fun NetworkSetup(controller: NetworkController, motion: Boolean = !LocalReduceMo
                 }
                 Switch(controller.autoStart, { controller.autoStart = it }, enabled = installed)
             }
+            Row(
+                Modifier.fillMaxWidth().background(colors.surfaceContainerHigh, RoundedCornerShape(14.dp)).padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Network conditions", style = MaterialTheme.typography.bodySmall)
+                    Text("Slow the phone's traffic down or cut it off, to test the app.", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                }
+                ConditionsButton(condition, conditionsOpen, compact = false) { conditionsOpen = !conditionsOpen }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(Icons.Filled.Info, contentDescription = null, Modifier.padding(top = 1.dp).size(14.dp), tint = colors.onSurfaceVariant)
                 Text(
@@ -375,6 +397,7 @@ fun NetworkSetup(controller: NetworkController, motion: Boolean = !LocalReduceMo
                 )
             }
         }
+    }
     }
 }
 
@@ -592,7 +615,24 @@ fun NetworkPanel(
                 onReinstall = { controller.requestReinstall(view.id) },
             )
             PrivateDnsNote(controller.privateDnsStrict && controller.session is SessionState.Watching, motion)
-            CaptureBar(controller, view, width, motion, onSaveHar = saveHar)
+            var conditionsOpen by remember { mutableStateOf(false) }
+            val condition by controller.conditionState.collectAsState()
+            val estimate = remember(view.appRows, condition.condition) {
+                loadEstimate(view.appRows, view.app?.label ?: "The app", condition.condition)
+            }
+            val retried = remember(view.appRows, condition.condition) {
+                if (condition.condition.marksRetries()) retriedIds(view.appRows) else emptySet()
+            }
+            CaptureBar(
+                controller, view, width, motion, onSaveHar = saveHar,
+                conditionsOpen = conditionsOpen, onConditions = { conditionsOpen = !conditionsOpen },
+            )
+            ConditionsPicker(controller, conditionsOpen, estimate, motion, onClose = { conditionsOpen = false })
+            ConditionStrip(
+                condition, controller.shaping, estimate, motion,
+                onChange = { conditionsOpen = true },
+                onTurnOff = { controller.setCondition(com.programmersbox.scrcpyviewer.capture.NetworkCondition.Normal) },
+            )
             AgentChips(controller, width, motion, onRemove = { tool, pkg -> scope.launch { controller.removeAgentApp(tool, pkg) } })
             AnimatedVisibility(
                 allApps,
@@ -621,6 +661,7 @@ fun NetworkPanel(
                             appColumn = fit.appColumn,
                             appLabels = fit.appLabels,
                             appOf = appOf,
+                            retried = retried,
                             onPick = {
                                 view.selected = it.id
                                 panes.push()
@@ -645,6 +686,7 @@ fun NetworkPanel(
                             // The row's app in All apps mode, and the bucket of a flow of no known app in either mode.
                             app = if (allApps || unattributed(e)) appOf(e) else null,
                             owner = controller,
+                            conditionName = condition.condition.takeIf { !it.isNormal }?.preset?.title,
                         )
                     }
                 },

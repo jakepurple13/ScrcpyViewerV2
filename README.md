@@ -120,6 +120,16 @@ room, so the mirrored image keeps its size. Drag the sheet's edge to resize it. 
   - **Work with the list:** search and the filters fade and slide the rows into place. **Copy as cURL** repeats one
     request in a terminal. **Save all as HAR** exports the list for other tools. **Open in new window** gives each
     watched app its own window. **Clear** empties only the window you press it in.
+  - **Network conditions:** press **Conditions** in the bar to see how the app behaves on a bad network. Pick
+    **Slow 3G**, **Fast 3G**, **Lossy Wi-Fi**, **Offline**, or **Custom** (latency, download, upload and loss
+    sliders). The condition covers every app the window captures, and stays when you stop and restart capture. It
+    only shapes traffic while capture runs. Each row shows the time the condition added (**+544**), the
+    **Timing** tab shows the same time as a striped phase, and a lossy condition marks an app's retries. **Offline**
+    cuts only the captured apps by default. **Whole phone** also turns off Wi-Fi and mobile data. It needs a USB
+    connection, because turning off Wi-Fi would cut a Wi-Fi debugging connection. Turning the condition off brings
+    the radios back. So does closing the window or quitting the app, and the next launch repairs them after a crash.
+    While a condition is on, an amber strip (red for Offline) sits under the bar, and a chip names it in the mirror
+    window's title bar. Every mirror window starts at **Normal**.
   - **What the companion can reach:** only the apps you watch go through it, and it never connects to services on
     your computer (requests to `localhost` or the computer's own addresses are blocked and say so).
   - **Settings › Network capture:**
