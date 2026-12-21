@@ -151,15 +151,16 @@ class ConditionsPickerTest {
             }
             d.frames(60)
             val before = d.buttonWidth()
-            state.value = com.programmersbox.scrcpyviewer.capture.ConditionState(NetworkCondition.of(ConditionPreset.LossyWifi))
+            state.value = com.programmersbox.scrcpyviewer.capture.ConditionState(NetworkCondition.of(ConditionPreset.Offline))
             d.frames(4)
             val mid = d.buttonWidth()
             assertNotNull(d.node("Conditions"), "the old face is still leaving")
-            assertNotNull(d.node("Lossy Wi-Fi"), "the new face is arriving")
+            assertNotNull(d.node("Offline"), "the new face is arriving")
             d.frames(90)
             val after = d.buttonWidth()
-            assertTrue(after > before, "Lossy Wi-Fi is wider than Conditions: $before -> $after")
-            assertTrue(mid > before && mid < after, "mid-change width $mid is between $before and $after")
+            // Offline is far narrower than Conditions in every font (Lossy Wi-Fi came within 2 px on Linux's DejaVu).
+            assertTrue(after < before - 10, "Offline is narrower than Conditions: $before -> $after")
+            assertTrue(mid < before && mid > after, "mid-change width $mid is between $before and $after")
             assertNull(d.node("Conditions"), "the old face is gone once settled")
             d.scene.close()
         }
