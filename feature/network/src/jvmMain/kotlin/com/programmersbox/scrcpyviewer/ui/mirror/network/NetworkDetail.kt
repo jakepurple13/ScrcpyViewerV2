@@ -149,6 +149,8 @@ internal fun NetworkDetail(
     app: AppSeen? = null,
     /** Who [e] belongs to (its device's controller): exchange ids count per device. */
     owner: Any = Unit,
+    /** The phone's network condition now ("Slow 3G"), naming the time it added; null at Normal. */
+    conditionName: String? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     Column(modifier.fillMaxSize().background(colors.surfaceContainerLowest)) {
@@ -203,7 +205,7 @@ internal fun NetworkDetail(
                 DetailTab.Payload -> PayloadView(e, bodyDropped, motion)
                 DetailTab.Preview -> PreviewView(e, bodyDropped, motion)
                 DetailTab.Response -> ResponseView(e, bodyDropped, motion)
-                DetailTab.Timing -> Scrolling { TimingView(e, motion) }
+                DetailTab.Timing -> Scrolling { TimingView(e, motion, conditionName) }
                 DetailTab.Messages -> if (bodyDropped) Scrolling { MessagesDroppedNote() } else MessagesView(e.wsMessages, motion)
                 DetailTab.Overview -> Scrolling { OverviewView(e, app, motion) }
                 DetailTab.Mqtt -> MqttTimeline(e, bodyDropped, motion, actions, owner)
@@ -655,10 +657,22 @@ private fun ResponseView(e: Exchange, dropped: Boolean, motion: Boolean) {
 }
 
 /** One timing bar: its name, where it starts and how long it runs (ms), and its color. */
-private class Phase(val name: String, val start: Long, val ms: Long, val color: Color)
+private class Phase(val name: String, val start: Long, val ms: Long, val color: Color, val hatched: Boolean = false)
+
+/** Light diagonal stripes over the bar from [x], [w] wide: time a network condition added. */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.hatch(x: Float, w: Float) {
+    val step = size.height
+    clipRect(x, 0f, x + w, size.height) {
+        var at = x - size.height
+        while (at < x + w) {
+            drawLine(Color.White.copy(alpha = 0.45f), androidx.compose.ui.geometry.Offset(at, size.height), androidx.compose.ui.geometry.Offset(at + size.height, 0f), strokeWidth = 2f)
+            at += step
+        }
+    }
+}
 
 @Composable
-private fun TimingView(e: Exchange, motion: Boolean) {
+private fun TimingView(e: Exchange, motion: Boolean, conditionName: String? = null) {
     val colors = MaterialTheme.colorScheme
     val p = netPalette()
     val t = e.timing
@@ -682,9 +696,19 @@ private fun TimingView(e: Exchange, motion: Boolean) {
             add("Download", if (total != null && t.ttfbMs != null) (total - t.ttfbMs).coerceAtLeast(0) else null, colors.primary)
         }
     }
+    // The condition's time is spread over the phases above; its own row shows it as the hatched end of the span.
+    val added = t.addedMs?.takeIf { it > 0 && total != null }
+    val shown = if (added != null) {
+        phases + Phase("Added by ${conditionName ?: "conditions"}", (total!! - added).coerceAtLeast(0), added, p.string, hatched = true)
+    } else {
+        phases
+    }
     val span = (total ?: phases.sumOf { it.ms }).coerceAtLeast(1)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        phases.forEachIndexed { i, ph ->
+        addedHeadline(e, conditionName)?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = colors.onSurfaceVariant)
+        }
+        shown.forEachIndexed { i, ph ->
             val grow = remember(e.id, ph.name) { Animatable(if (motion) 0f else 1f) }
             LaunchedEffect(e.id, ph.name) {
                 if (motion) {
@@ -700,6 +724,7 @@ private fun TimingView(e: Exchange, motion: Boolean) {
                             val x = size.width * ph.start / span
                             val w = size.width * ph.ms / span * grow.value
                             drawRoundRect(ph.color, androidx.compose.ui.geometry.Offset(x, 0f), androidx.compose.ui.geometry.Size(w.coerceAtLeast(2f), size.height), CornerRadius(size.height / 2))
+                            if (ph.hatched) hatch(x, w.coerceAtLeast(2f))
                         },
                 )
                 Text("${ph.ms} ms", Modifier.width(60.dp), style = NetMono.copy(fontSize = 11.sp), color = colors.onSurfaceVariant, textAlign = TextAlign.End, maxLines = 1)

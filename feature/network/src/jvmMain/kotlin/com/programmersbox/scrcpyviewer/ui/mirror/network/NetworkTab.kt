@@ -620,6 +620,9 @@ fun NetworkPanel(
             val estimate = remember(view.appRows, condition.condition) {
                 loadEstimate(view.appRows, view.app?.label ?: "The app", condition.condition)
             }
+            val retried = remember(view.appRows, condition.condition) {
+                if (condition.condition.marksRetries()) retriedIds(view.appRows) else emptySet()
+            }
             CaptureBar(
                 controller, view, width, motion, onSaveHar = saveHar,
                 conditionsOpen = conditionsOpen, onConditions = { conditionsOpen = !conditionsOpen },
@@ -658,6 +661,7 @@ fun NetworkPanel(
                             appColumn = fit.appColumn,
                             appLabels = fit.appLabels,
                             appOf = appOf,
+                            retried = retried,
                             onPick = {
                                 view.selected = it.id
                                 panes.push()
@@ -682,6 +686,7 @@ fun NetworkPanel(
                             // The row's app in All apps mode, and the bucket of a flow of no known app in either mode.
                             app = if (allApps || unattributed(e)) appOf(e) else null,
                             owner = controller,
+                            conditionName = condition.condition.takeIf { !it.isNormal }?.preset?.title,
                         )
                     }
                 },
