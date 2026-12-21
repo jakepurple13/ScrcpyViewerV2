@@ -233,6 +233,9 @@ the running app.
     custom numbers on a phone while it captures. The strip in the Network tab names the agent that set it. The
     condition ends when the agent's session ends, unless you changed it since. **Offline for the whole phone**
     (Off by default) also lets it turn off the phone's Wi-Fi and mobile data, over USB only.
+  - **Send** (Settings › AI › Phone): **Post notifications** and **Start activities** (Allow by default) and **Send
+    broadcasts** (Ask by default, since the shell can reach system receivers). Agents can post notifications, send
+    broadcasts and start activities; their sends show under Recent in the Send tab with the agent's name.
 
   Letting go is always allowed, even with control Off or right after you pressed Don't allow: an agent can always
   stop, drop apps from its list or switch back to Picked apps, and **Take back** always works.
