@@ -132,6 +132,41 @@ class WinampImportTest {
     }
 
     @Test
+    fun aClashFoundOnlyAfterConvertingIsAnsweredWithoutConvertingAgain() {
+        val f = wsz()
+        var dropped = false
+        // A skin of the same name arrives while the import converts, so only the install sees the clash.
+        val first = repo.import(f, null) {
+            if (!dropped && it > 0f) {
+                dropped = true
+                Files.createDirectories(skinsDir)
+                Files.writeString(skinsDir.resolve("other.json"), """{"format":1,"name":"Bronze Age"}""")
+            }
+        }
+        assertEquals(ImportResult.Clash("Bronze Age"), first)
+        assertEquals(1, repo.winampConversions.get())
+        assertIs<ImportResult.Imported>(repo.import(f, ClashChoice.KeepBoth))
+        assertEquals(1, repo.winampConversions.get(), "the answer installs the kept conversion")
+        assertEquals(setOf("Bronze Age", "Bronze Age 2"), userEntries().map { it.name }.toSet())
+        Files.list(skinsDir).use { s -> assertTrue(s.noneMatch { it.fileName.toString().startsWith(".import-") }) }
+    }
+
+    @Test
+    fun aKeptConversionIsDroppedWhenAnotherImportComes() {
+        val f = wsz()
+        var dropped = false
+        repo.import(f, null) {
+            if (!dropped && it > 0f) {
+                dropped = true
+                Files.createDirectories(skinsDir)
+                Files.writeString(skinsDir.resolve("other.json"), """{"format":1,"name":"Bronze Age"}""")
+            }
+        }
+        assertIs<ImportResult.Imported>(repo.import(wsz("Iron Age.wsz")))
+        Files.list(skinsDir).use { s -> assertTrue(s.noneMatch { it.fileName.toString().startsWith(".import-") }) }
+    }
+
+    @Test
     fun aUserSkinWithASampleNameIsNotAskedAbout() {
         // Only a hand-written file can carry a sample's name; the install would number it anyway, so asking misleads.
         Files.createDirectories(skinsDir)

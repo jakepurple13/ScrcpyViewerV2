@@ -569,10 +569,18 @@ class SkinEditorViewModel(
         val sum = a.toLong() + b
         if (sum <= room) return a to b
         if (oldA != null && oldB != null) {
-            if (a != oldA && b == oldB) return (room - b).coerceAtLeast(0).toInt() to b
-            if (b != oldB && a == oldA) return a to (room - a).coerceAtLeast(0).toInt()
+            // The moved edge gives way; when the other alone is too wide (crossed in the file), the moved edge keeps its place.
+            if (a != oldA && b == oldB) return moved(a, b, room)
+            if (b != oldB && a == oldA) return moved(b, a, room).let { (mb, ma) -> ma to mb }
         }
         return (a * room / sum).toInt() to (b * room / sum).toInt()
+    }
+
+    /** [moved] and [other] fitted to [room]: the moved edge gives way, unless [other] alone overflows; then [other] gives way. */
+    private fun moved(moved: Int, other: Int, room: Long): Pair<Int, Int> {
+        if (other <= room) return (room - other).toInt() to other
+        val kept = moved.toLong().coerceAtMost(room)
+        return kept.toInt() to (room - kept).toInt()
     }
 
     private fun failed(what: String, e: Throwable?) = "Couldn't $what: ${e?.message ?: "Unknown error"}"

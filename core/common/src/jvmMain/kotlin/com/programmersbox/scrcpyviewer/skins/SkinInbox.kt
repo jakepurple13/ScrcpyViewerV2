@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.IOException
+import java.nio.charset.CharacterCodingException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -34,8 +35,8 @@ class SkinInbox(
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
-    /** Throws so far per file name and modified time: a file that keeps throwing is given up on, not retried forever. */
-    private val failures = HashMap<Pair<String, Long>, Int>()
+    /** Throws per file (name, modified time): how many, and when the first came. A file that keeps throwing is given up on. */
+    private val failures = HashMap<Pair<String, Long>, Pair<Int, Long>>()
 
     private val rejectedDir get() = dir.resolve("rejected")
 
@@ -81,20 +82,29 @@ class SkinInbox(
                 failures.remove(file.name to modified)
             } catch (e: Exception) {
                 val key = file.name to modified
-                val count = (failures[key] ?: 0) + 1
-                System.err.println("Skins inbox couldn't process ${file.name} (try $count of $MAX_THROWS): $e")
-                if (count < MAX_THROWS) {
-                    failures[key] = count
+                val (before, first) = failures[key] ?: (0 to clock())
+                val count = before + 1
+                System.err.println("Skins inbox couldn't process ${file.name} (try $count): $e")
+                // A file is given up on only after several throws over a while: a writer that paused (a lock on Windows)
+                // keeps the modified time, and must not get the file rejected within seconds.
+                if (count < MAX_THROWS || clock() - first < GIVE_UP_MS) {
+                    failures[key] = count to first
                 } else {
                     failures.remove(key)
                     try {
-                        reject(file, listOf("Couldn't read this skin: ${e.message ?: e}"))
+                        reject(file, listOf("Couldn't read this skin: ${reason(e)}"))
                     } catch (e2: Exception) {
                         System.err.println("Skins inbox couldn't reject ${file.name}: $e2")
                     }
                 }
             }
         }
+    }
+
+    /** Why [e] stopped the file, in words: text that isn't UTF-8 says so instead of the decoder's "Input length = 1". */
+    private fun reason(e: Exception): String = when (e) {
+        is CharacterCodingException -> "the file isn't UTF-8 text."
+        else -> e.message ?: e.toString()
     }
 
     private fun processFile(file: Path, modified: Long) {
@@ -151,5 +161,6 @@ class SkinInbox(
         const val POLL_MS = 1000L
         const val RETRY_WINDOW_MS = 2000L
         const val MAX_THROWS = 3
+        const val GIVE_UP_MS = 30_000L
     }
 }

@@ -142,20 +142,34 @@ class SkinInboxTest {
     }
 
     @Test
-    fun fileThatKeepsThrowingIsRejectedAfterThreeTries() {
+    fun fileThatKeepsThrowingIsRejectedAfterThreeTriesAndHalfAMinute() {
         // Bytes that aren't UTF-8 make reading the file throw.
         val bad = inboxDir.resolve("bad.json")
         Files.write(bad, byteArrayOf(0xC3.toByte(), 0x28))
         Files.setLastModifiedTime(bad, FileTime.fromMillis(0))
-        inbox.processOnce()
-        inbox.processOnce()
-        assertTrue(Files.exists(bad))
+        now = 10_000
+        repeat(5) { inbox.processOnce() }
+        // Many quick throws alone aren't enough: a writer that paused (a lock on Windows) keeps the modified time.
+        assertTrue(Files.exists(bad), "still waiting before half a minute passed")
         assertFalse(Files.exists(inboxDir.resolve("rejected/bad.json")))
+        now = 40_000
         inbox.processOnce()
         assertFalse(Files.exists(bad))
         assertTrue(Files.exists(inboxDir.resolve("rejected/bad.json")))
         val err = Files.readString(inboxDir.resolve("rejected/bad.json.error.txt"))
-        assertTrue(err.startsWith("Couldn't read this skin: "), err)
+        assertEquals("Couldn't read this skin: the file isn't UTF-8 text.\n", err)
+    }
+
+    @Test
+    fun aFileThrowingOnlyTwiceIsNotRejectedHoweverLong() {
+        val bad = inboxDir.resolve("bad.json")
+        Files.write(bad, byteArrayOf(0xC3.toByte(), 0x28))
+        Files.setLastModifiedTime(bad, FileTime.fromMillis(0))
+        now = 10_000
+        inbox.processOnce()
+        now = 100_000
+        inbox.processOnce()
+        assertTrue(Files.exists(bad))
     }
 
     @Test
