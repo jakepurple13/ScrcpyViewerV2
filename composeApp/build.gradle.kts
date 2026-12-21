@@ -80,6 +80,7 @@ kotlin {
             implementation(project(":feature:bugreport"))
             implementation(project(":feature:shots"))
             implementation(project(":feature:network"))
+            implementation(project(":feature:inspect"))
             implementation(project(":feature:send"))
             implementation(project(":feature:actions"))
             implementation(project(":feature:devices"))

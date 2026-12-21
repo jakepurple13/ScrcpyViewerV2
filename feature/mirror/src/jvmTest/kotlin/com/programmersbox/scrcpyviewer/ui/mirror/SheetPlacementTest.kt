@@ -40,9 +40,9 @@ class SheetPlacementTest {
     }
 
     @Test
-    fun `sheet tabs turn compact under 340 dp`() {
-        assertTrue(sheetTabsCompact(339.dp))
-        assertFalse(sheetTabsCompact(340.dp))
+    fun `sheet tabs turn compact under 380 dp`() {
+        assertTrue(sheetTabsCompact(379.dp))
+        assertFalse(sheetTabsCompact(380.dp))
     }
 
     @Test

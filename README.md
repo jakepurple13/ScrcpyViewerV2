@@ -180,6 +180,24 @@ room, so the mirrored image keeps its size. Drag the sheet's edge to resize it. 
   first for a cold start, and see the launch time. History is kept per device, and starred links are shared by all
   devices. **Save as quick action** turns a link into a custom action.
 - **Shell.** An `adb shell` console with live output, Stop and Ctrl+C, a filter, Pause, Copy and command history.
+- **Inspect.** Look at how the screen on the device is built. Every tool is off until you turn it on in this
+  window, and the tab says what each one costs the phone first.
+  - **Layout:** point at the mirrored screen to see each element's box, class, ID and size in dp; click to pick one.
+    Dragging, scrolling and keys still reach the phone. The tree list and the picked element's properties show beside
+    it, with **Copy selector** (a UI Automator `By` selector and a Compose test matcher) and **Tap it**. The tree reads
+    again when the screen changes, at most once a second; **Freeze screen** stops that. A "Layout on" chip shows in
+    the title bar, and minimizing the window turns Layout off.
+  - **Accessibility:** **Check screen** finds elements with no label, touch targets under 48 × 48 dp, and text whose
+    contrast with its background is too low (read from the frame the mirror already shows). Each issue is numbered,
+    with a pin on the mirror at the same number; click a row to see the fix and box the element. Filter by Labels,
+    Targets or Contrast, turn on **Check again when the screen changes**, and copy or save the list as Markdown for a
+    ticket. When an AI agent runs `check_accessibility` on the phone, its issues show under your list in a
+    **Checked by <agent>** card (no pins), until you press **Dismiss** or it checks again.
+  - **Performance:** frame rate, janky frames, CPU and memory (PSS) of the app in front, with a chart of its last 48
+    frame times against the display's frame interval. A small overlay (HUD) sits in a top corner of the mirror and
+    stays there whatever tab is open: **Compact** shows the numbers, **Graph** adds the frame bars, and a click on it
+    switches the two. Scrcpy Vwr draws it, so it never shows in screenshots or recordings. **Record trace (10 s)**
+    opens the trace recorder with the app filled in. It reads nothing until you turn it on.
 
 ### Custom actions
 - **Actions page** in the main window. Build a **Toggle** (with a command that reads its state) or a **Run once**
@@ -236,6 +254,10 @@ the running app.
   - **Send** (Settings › AI › Phone): **Post notifications** and **Start activities** (Allow by default) and **Send
     broadcasts** (Ask by default, since the shell can reach system receivers). Agents can post notifications, send
     broadcasts and start activities; their sends show under Recent in the Send tab with the agent's name.
+  - **Inspect** (Settings › AI › Phone): **Check accessibility** and **Read performance** (on by default; neither
+    changes the phone). `check_accessibility` returns the screen's accessibility issues as JSON, using the mirror's
+    frame for contrast, or one screenshot when no window is open. `performance_stats` measures the app in front for
+    1 to 30 seconds: fps, janky frames, the worst frame, CPU and memory.
 
   Letting go is always allowed, even with control Off or right after you pressed Don't allow: an agent can always
   stop, drop apps from its list or switch back to Picked apps, and **Take back** always works.

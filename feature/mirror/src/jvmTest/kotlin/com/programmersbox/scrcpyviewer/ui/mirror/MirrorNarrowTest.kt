@@ -201,10 +201,10 @@ class MirrorNarrowTest {
     }
 
     @Test
-    fun `at 440 dp every tab label shows`() = onEdt {
-        val c = Content(504, actionsOpen.copy(tab = SheetTab.Files, filesTransfersRunning = 2), reduceMotion = true)
+    fun `at 560 dp every tab label shows`() = onEdt {
+        val c = Content(624, actionsOpen.copy(tab = SheetTab.Logcat, filesTransfersRunning = 2), reduceMotion = true)
         val sheet = checkNotNull(c.sheet)
-        assertEquals(440f, sheet.width, 0.5f)
+        assertEquals(560f, sheet.width, 0.5f)
         for (tab in SheetTab.entries) assertShown(c.driver.text(tab.label()), sheet, "the ${tab.label()} label")
     }
 

@@ -2318,6 +2318,138 @@ class NarrowWidthsTest {
     }
 
     @Test
+    fun `Inspect - Layout off and on at every sheet width`() {
+        val add = com.programmersbox.scrcpyviewer.inspect.ScreenNode(
+            "android.widget.Button", "com.trailhead:id/add_to_cart_0", "Add", null,
+            com.programmersbox.scrcpyviewer.inspect.Bounds(0, 0, 1080, 120), "com.trailhead",
+            true, false, false, false, false, true, false, emptyList(),
+        )
+        val tree = com.programmersbox.scrcpyviewer.inspect.ScreenTree(listOf(add))
+        val source = object : com.programmersbox.scrcpyviewer.inspect.TreeSource {
+            override suspend fun read(serial: String) = tree
+        }
+        for (width in listOf(280, 340, 420, 600)) onEdt {
+            val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
+            try {
+                val state = com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectState("s", source, scope, shell = { "Physical density: 480" })
+                val off = sheet(width) { com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTab(state, width.dp, motion = false, onTap = {}) }
+                try {
+                    off.frames(5)
+                    check(off, "Turn on", width, "Inspect off at $width")
+                } finally {
+                    off.scene.close()
+                }
+                state.setOn(com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTool.Layout, true)
+                kotlinx.coroutines.runBlocking {
+                    kotlinx.coroutines.withTimeout(5_000) {
+                        while (state.layout.value !is com.programmersbox.scrcpyviewer.ui.mirror.inspect.LayoutRead.Ready) kotlinx.coroutines.delay(10)
+                    }
+                }
+                state.picked.value = add
+                val on = sheet(width) { com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTab(state, width.dp, motion = false, onTap = {}) }
+                try {
+                    on.frames(5)
+                    check(on, "Copy selector", width, "Inspect Layout at $width")
+                } finally {
+                    on.scene.close()
+                }
+            } finally {
+                scope.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun `Inspect - Performance at every sheet width`() {
+        val source = object : com.programmersbox.scrcpyviewer.inspect.TreeSource {
+            override suspend fun read(serial: String) = com.programmersbox.scrcpyviewer.inspect.ScreenTree(emptyList())
+        }
+        val frames = List(48) { com.programmersbox.scrcpyviewer.ui.mirror.inspect.Frame(it.toLong(), if (it % 7 == 0) 24.0 else 9.0, it % 7 == 0) }
+        for (width in listOf(280, 340, 420, 600)) onEdt {
+            val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
+            try {
+                // The phone never answers: the reading is set by hand.
+                val state = com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectState("s", source, scope, shell = { kotlinx.coroutines.awaitCancellation() })
+                state.segment.value = com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTool.Performance
+                val off = sheet(width) { com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTab(state, width.dp, motion = false, onTap = {}) }
+                try {
+                    off.frames(5)
+                    check(off, "Turn on", width, "Performance off at $width")
+                } finally {
+                    off.scene.close()
+                }
+                state.setOn(com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTool.Performance, true)
+                state.perf.setReadingForTest(
+                    com.programmersbox.scrcpyviewer.ui.mirror.inspect.PerfReading("com.android.settings", 58, 7.5, 18.4, 182, frames, 16.67, noFrameData = false),
+                )
+                val on = sheet(width) { com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTab(state, width.dp, motion = false, onTap = {}) }
+                try {
+                    on.frames(5)
+                    check(on, "Record trace (10 s)", width, "Performance on at $width")
+                } finally {
+                    on.scene.close()
+                }
+            } finally {
+                scope.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun `Inspect - Accessibility check at every sheet width`() {
+        fun node(cls: String, id: String?, text: String?, b: com.programmersbox.scrcpyviewer.inspect.Bounds, kids: List<com.programmersbox.scrcpyviewer.inspect.ScreenNode> = emptyList()) =
+            com.programmersbox.scrcpyviewer.inspect.ScreenNode(cls, id, text, null, b, "com.trailhead", id != null, false, false, false, false, true, false, kids)
+        val tree = com.programmersbox.scrcpyviewer.inspect.ScreenTree(listOf(node("android.widget.FrameLayout", null, null, com.programmersbox.scrcpyviewer.inspect.Bounds(0, 0, 1080, 2340), listOf(
+            node("android.widget.Button", "com.trailhead:id/add_to_cart_0", "Add", com.programmersbox.scrcpyviewer.inspect.Bounds(0, 0, 1080, 120)),
+            node("android.widget.ImageButton", "com.trailhead:id/fav_0", null, com.programmersbox.scrcpyviewer.inspect.Bounds(900, 200, 970, 270)),
+        ))))
+        val source = object : com.programmersbox.scrcpyviewer.inspect.TreeSource {
+            override suspend fun read(serial: String) = tree
+        }
+        for (width in listOf(280, 340, 420, 600)) onEdt {
+            val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
+            try {
+                val findings = com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectFindings()
+                val state = com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectState("s", source, scope, shell = { "Physical density: 480" }, findings = findings)
+                state.segment.value = com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTool.Accessibility
+                val off = sheet(width) { com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTab(state, width.dp, motion = false, onTap = {}) }
+                try {
+                    off.frames(5)
+                    check(off, "Turn on", width, "Accessibility off at $width")
+                } finally {
+                    off.scene.close()
+                }
+                state.setOn(com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTool.Accessibility, true)
+                state.a11y.check()
+                kotlinx.coroutines.runBlocking {
+                    kotlinx.coroutines.withTimeout(5_000) {
+                        while (state.a11y.run.value !is com.programmersbox.scrcpyviewer.ui.mirror.inspect.A11yRun.Done) kotlinx.coroutines.delay(10)
+                    }
+                }
+                val on = sheet(width) { com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTab(state, width.dp, motion = false, onTap = {}) }
+                try {
+                    on.frames(5)
+                    check(on, "Check again", width, "Accessibility check at $width")
+                } finally {
+                    on.scene.close()
+                }
+                // An agent's check shows under the user's list, with its Dismiss.
+                findings.put("s", "Claude Code", (state.a11y.run.value as com.programmersbox.scrcpyviewer.ui.mirror.inspect.A11yRun.Done))
+                // Taller than the others: the card sits under the user's whole list, where the real sheet scrolls.
+                val agent = sheet(width, height = 1400) { com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectTab(state, width.dp, motion = false, onTap = {}) }
+                try {
+                    agent.frames(5)
+                    check(agent, "Dismiss", width, "Checked by an agent at $width")
+                } finally {
+                    agent.scene.close()
+                }
+            } finally {
+                scope.cancel()
+            }
+        }
+    }
+
+    @Test
     fun `Network - Start watching, then Copy as cURL, at every sheet width`() {
         for (width in listOf(360, 520, QUICK_ACTIONS_NETWORK_WIDTH.value.toInt(), 700)) onEdt {
             val rig = com.programmersbox.scrcpyviewer.ui.mirror.network.NetRig()

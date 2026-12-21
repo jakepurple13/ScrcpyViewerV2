@@ -595,6 +595,9 @@ class AgentServer(
               recording_start records the phone's session (a window or background session; it never asks first),
               recording_stop saves the video. To record the phone while you test it, call recording_start before and
               recording_stop after. Recordings stop on their own after a time limit.
+            - Inspect: check_accessibility checks the screen for missing labels, small touch targets and low
+              contrast, and its issues also show in the user's Inspect tab; performance_stats measures the app in
+              front for a few seconds (fps, janky frames, worst frame, CPU, memory).
             - Apps: list_apps lists installed packages, app_info reads one app's version and permissions;
               list_databases lists an app's SQLite databases, db_query runs one read-only SELECT on a copy of one
               (a debuggable app, or any app once the user grants root in the mirror window's Data tab).

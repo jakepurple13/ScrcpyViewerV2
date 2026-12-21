@@ -8,6 +8,7 @@ import com.programmersbox.scrcpyviewer.agent.tools.PhoneDeps
 import com.programmersbox.scrcpyviewer.agent.tools.actionRunTools
 import com.programmersbox.scrcpyviewer.agent.tools.actionTools
 import com.programmersbox.scrcpyviewer.agent.tools.appControlTools
+import com.programmersbox.scrcpyviewer.agent.tools.inspectTools
 import com.programmersbox.scrcpyviewer.agent.tools.sendTools
 import com.programmersbox.scrcpyviewer.agent.tools.appTools
 import com.programmersbox.scrcpyviewer.agent.tools.bugReportTools
@@ -178,6 +179,7 @@ class AgentToolsImpl(
         appTools(reg)
         appControlTools(reg)
         sendTools(reg)
+        inspectTools(reg)
         databaseTools(reg)
         fileTools(reg)
         pushTools(reg)
@@ -833,6 +835,8 @@ class AgentToolsImpl(
             "bugreport_summary" to "read a bug report",
             "ui_tree" to "read the screen layout",
             "screenshot" to "took a screenshot",
+            "check_accessibility" to "checked accessibility",
+            "performance_stats" to "measured performance",
             "recording_start" to "started recording",
             "recording_stop" to "stopped recording",
             "list_apps" to "listed apps",
@@ -881,6 +885,7 @@ class AgentToolsImpl(
             "logcat_query", "logcat_wait_for",
             "bugreport_start", "bugreport_status", "bugreport_summary",
             "ui_tree", "screenshot", "recording_start", "recording_stop",
+            "check_accessibility", "performance_stats",
             "list_apps", "app_info", "list_databases", "db_query",
             "list_dir", "pull_file", "device_state", "list_actions",
             "tap", "swipe", "type_text", "press_key",

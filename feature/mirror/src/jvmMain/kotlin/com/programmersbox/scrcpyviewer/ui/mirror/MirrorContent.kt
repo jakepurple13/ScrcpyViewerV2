@@ -111,6 +111,10 @@ fun MirrorContent(
     /** The quick actions sheet's Data tab; null (no adb) says adb isn't available. */
     database: DatabaseController? = null,
     network: com.programmersbox.scrcpyviewer.ui.mirror.network.NetworkController? = null,
+    /** The quick actions sheet's Inspect tab; null (no adb) says adb isn't available. */
+    inspect: com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectState? = null,
+    /** Inspect's Tap it: a tap on the phone at the node's centre. */
+    onInspectTap: (com.programmersbox.scrcpyviewer.inspect.ScreenNode) -> Unit = {},
     /** The quick actions sheet's bounds in root pixels while it shows, null once it is gone. */
     onSheetBounds: (Rect?) -> Unit = {},
     /** Taps the leading window sent here: the same dot and click ring, at the spot they landed. */
@@ -219,7 +223,7 @@ fun MirrorContent(
             val panel = rememberQuickActionsPanel(
                 panelState, onPanelEvent, shellConsole, rowWidth.takeIf { pinnedStageWidth == null }, filesTab, logcat,
                 links, placement = placement.takeIf { resizing && pinnedStageWidth == null }, database = database,
-                network = network, send = send,
+                network = network, send = send, inspect = inspect, onInspectTap = onInspectTap,
             )
             // Where the sheet is, so the window's file drop leaves it to the sheet (the Files tab takes drops there).
             val currentSheetBounds by rememberUpdatedState(onSheetBounds)
