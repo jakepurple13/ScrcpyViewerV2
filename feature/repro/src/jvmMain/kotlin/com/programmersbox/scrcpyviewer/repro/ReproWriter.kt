@@ -27,7 +27,8 @@ object ReproWriter {
      */
     fun write(file: Path, parts: ReproParts, video: ReproVideoWriter): Path {
         val snap = parts.snapshot
-        val tmp = file.resolveSibling("${file.fileName}.tmp")
+        // Its own temporary file, beside the target so the move is atomic, never shared with another save.
+        val tmp = Files.createTempFile(file.toAbsolutePath().parent, "${file.fileName}.", ".tmp")
         val skipped = parts.skipped.mapKeys { it.key.name }.toMutableMap()
         val sources = mutableListOf<String>()
         val segments = mutableListOf<String>()

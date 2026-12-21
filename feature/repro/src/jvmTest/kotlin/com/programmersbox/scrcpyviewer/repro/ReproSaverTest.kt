@@ -4,6 +4,7 @@ import com.programmersbox.scrcpyviewer.scrcpy.ControlMessage
 import com.programmersbox.scrcpyviewer.scrcpy.MediaPacket
 import com.programmersbox.scrcpyviewer.scrcpy.VideoCodecMeta
 import com.programmersbox.scrcpyviewer.state.ReproSettings
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
 import java.nio.file.Path
@@ -42,6 +43,26 @@ class ReproSaverTest {
         saver.save("S", "Pixel 8", snap, setOf(ReproPart.Logcat), null, ReproSettings(), exchanges = null, screenshot = null)
         // The window starts at 1 000 500; the log reaches 5 minutes before it, on a phone clock with no offset.
         assertTrue(commands.any { it.startsWith("logcat") && it.contains("-T 700.500") }, commands.toString())
+    }
+
+    @Test
+    fun withNothingKeptNetworkStillReachesBack() = runBlocking {
+        // Keep the last is Off: nothing kept, so the window is the save moment; requests still come from before it.
+        val empty = ReproSnapshot("S", null, null, null, null, emptyList(), 1_001_000)
+        val ex = listOf(com.programmersbox.scrcpyviewer.ui.mirror.network.exchange(1, 1000).copy(startedAt = 1_000_000))
+        val off = ReproSettings(window = com.programmersbox.scrcpyviewer.state.KeepWindow.Off)
+        val file = saver.save("S", "Pixel 8", empty, setOf(ReproPart.Network), null, off, exchanges = ex, screenshot = null)
+        assertTrue("network.har" in names(file), names(file).toString())
+    }
+
+    @Test
+    fun twoSavesAtOnceGetTheirOwnFiles() = runBlocking {
+        val scope = this
+        val files = (1..2).map { scope.async(kotlinx.coroutines.Dispatchers.IO) {
+            saver.save("S", "Pixel 8", snap, setOf(ReproPart.Steps), "n$it", ReproSettings(), exchanges = null, screenshot = null)
+        } }.map { it.await() }
+        assertEquals(2, files.toSet().size, files.toString())
+        files.forEach { assertEquals(setOf("manifest.json", "steps.json"), names(it)) }
     }
 
     @Test

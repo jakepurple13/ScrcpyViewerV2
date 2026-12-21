@@ -44,6 +44,15 @@ class ReproVideoTest {
     }
 
     @Test
+    fun rawAudioStillGivesTheVideo() {
+        // MP4 cannot hold raw audio: the video is written without it rather than not at all.
+        val out = dir.resolve("raw.mp4")
+        val audio = KeptStream(null, listOf(KeptPacket(MediaPacket(0, false, true, ByteArray(64)), 0)), 0, 0)
+        assertTrue(writeReproVideo(kept(0), meta, audio, StreamProtocol.CODEC_RAW, out))
+        assertEquals(320, width(out))
+    }
+
+    @Test
     fun previousSegmentGetsItsOwnFile() {
         val snap = ReproSnapshot(
             "S", kept(10_000), null, meta, null, listOf(KeptMessage(ControlMessage.BackOrScreenOn(0), 10_200)), 11_000,

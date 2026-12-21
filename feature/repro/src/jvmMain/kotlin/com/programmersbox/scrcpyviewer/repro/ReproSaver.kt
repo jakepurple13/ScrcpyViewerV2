@@ -54,7 +54,9 @@ class ReproSaver(
         val logcat = if (ReproPart.Logcat in ticked && ReproPart.Logcat !in skipped) {
             reads.read(ReproPart.Logcat, skipped) { reads.logcat(serial, start - LOG_REACH_MS, end, offset ?: 0) }
         } else null
-        val har = if (ReproPart.Network in ticked) exchanges?.let { reads.har(it, start, end, appVersion) } else null
+        // With nothing kept the window is only the save moment: requests reach back as far as the log does.
+        val harFrom = if (start < end) start else end - LOG_REACH_MS
+        val har = if (ReproPart.Network in ticked) exchanges?.let { reads.har(it, harFrom, end, appVersion) } else null
         val png = if (ReproPart.Screenshot in ticked) reads.screenshotPng(screenshot) else null
         val device = if (ReproPart.Device in ticked) reads.read(ReproPart.Device, skipped) { reads.device(serial) } else null
         val layout = if (ReproPart.Layout in ticked) reads.read(ReproPart.Layout, skipped) { reads.layout(serial) } else null
@@ -62,7 +64,12 @@ class ReproSaver(
         val parts = ReproParts(
             kept, note, logcat, har, png, device, layout, offset, settings.hideTypedText, skipped, appVersion,
         )
-        ReproWriter.write(reproFile(dir, model, now()), parts, video)
+        val file = claimReproFile(dir, model, now())
+        try {
+            ReproWriter.write(file, parts, video)
+        } finally {
+            releaseReproFile(file)
+        }
     }
 
     /** Adds [report] to [file] as `bugreport.zip`, rewriting the zip through a temporary file. */

@@ -41,14 +41,14 @@ class ReproSaveSheetTest {
 
     private class Scene(val driver: SceneDriver, val width: Int)
 
-    private fun scene(width: Int, state: ReproSaveState, onTurnOn: () -> Unit = {}, block: Scene.() -> Unit) {
+    private fun scene(width: Int, state: ReproSaveState, onTurnOn: () -> Unit = {}, height: Int = 900, block: Scene.() -> Unit) {
         lateinit var s: Scene
         onEdt {
-            s = Scene(SceneDriver(ImageComposeScene(width, 900, Density(1f)) {
+            s = Scene(SceneDriver(ImageComposeScene(width, height, Density(1f)) {
                 ScrcpyViewerTheme(ThemeMode.Light) {
                     CompositionLocalProvider(LocalReduceMotion provides true) {
                         Surface {
-                            Box(Modifier.size(width.dp, 900.dp)) {
+                            Box(Modifier.size(width.dp, height.dp)) {
                                 ReproSaveCard(state, "Pixel 8", onSave = {}, onClose = {}, onTurnOn = onTurnOn)
                             }
                         }
@@ -98,6 +98,17 @@ class ReproSaveSheetTest {
                 if (label != "Save") assertTrue(n.rect().width >= 40f, "$label squeezed at $w: ${n.rect()}")
             }
             assertNotNull(text("What happened"), "the note at $w")
+        }
+    }
+
+    @Test
+    fun aShortWindowStillShowsSave() {
+        // A landscape phone's mirror window at its 360 dp minimum height: the list gives up room, Save stays inside.
+        scene(360, ReproSaveState(snap, ReproSettings(), networkCapturing = true), height = 360) {
+            for (label in listOf("What happened", "Save")) {
+                val n = assertNotNull(text(label), label).rect()
+                assertTrue(n.bottom <= 360f && n.top >= 0f, "$label inside the window: $n")
+            }
         }
     }
 

@@ -14,11 +14,17 @@ private const val WRITE_TIMEOUT_MS = 30_000L
  */
 fun writeReproVideo(video: KeptStream, meta: VideoCodecMeta?, audio: KeptStream?, audioCodec: Int?, out: Path): Boolean {
     if (meta == null || video.packets.isEmpty()) return false
-    val withAudio = audio?.takeIf { audioCodec != null && it.packets.isNotEmpty() }
-    val recorder = try {
-        Recorder(out, "mp4", meta, if (withAudio != null) audioCodec else null, orientation = 0)
+    val keptAudio = audio?.takeIf { audioCodec != null && it.packets.isNotEmpty() }
+    // MP4 can't hold every audio codec (raw PCM): then the video goes without its sound rather than not at all.
+    val (recorder, withAudio) = try {
+        Recorder(out, "mp4", meta, if (keptAudio != null) audioCodec else null, orientation = 0) to keptAudio
     } catch (_: IllegalArgumentException) {
-        return false
+        if (keptAudio == null) return false
+        try {
+            Recorder(out, "mp4", meta, null, orientation = 0) to null
+        } catch (_: IllegalArgumentException) {
+            return false
+        }
     }
     try {
         video.config?.let(recorder::onVideo)

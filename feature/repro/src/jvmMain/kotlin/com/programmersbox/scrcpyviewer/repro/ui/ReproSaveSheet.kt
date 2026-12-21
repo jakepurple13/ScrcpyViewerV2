@@ -79,7 +79,8 @@ private fun EditView(state: ReproSaveState, model: String, onSave: () -> Unit, o
             "What $model did in the kept minute, and what is read now.",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+        // In a short window the list gives up its room first, so the note and Save stay in view.
+        Column(Modifier.weight(1f, fill = false).heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
             state.rows.forEach { row -> SourceLine(row, enabled = !saving, onToggle = { state.toggle(row.part) }, onTurnOn = onTurnOn) }
         }
         OutlinedTextField(
