@@ -180,6 +180,9 @@ sealed interface QuickActionEvent {
     /** Something done on the Links tab. */
     data class Links(val event: LinksEvent) : QuickActionEvent
 
+    /** The Send tab's Save as quick action. */
+    data class SaveSend(val name: String, val command: String) : QuickActionEvent
+
     /** The root chip: run `su` now (the phone may prompt). */
     data object AskRoot : QuickActionEvent
 
@@ -228,6 +231,8 @@ class QuickActions internal constructor(
     val logcat: LogcatController? = null,
     /** The Links tab; null without adb. */
     val links: LinksState? = null,
+    /** The Send tab's Notification, Broadcast and Activity segments; null without adb. */
+    val send: com.programmersbox.scrcpyviewer.ui.mirror.send.SendState? = null,
     /** The Data tab; null without adb. It can also be in its own window. */
     val database: DatabaseController? = null,
     /** The Network tab; null without adb. Capture outlives the tab: it runs until stopped or the window closes. */
@@ -312,7 +317,7 @@ class QuickActions internal constructor(
             tab = memory.tab
             open = true
             refresh()
-            if (tab == SheetTab.Apps || tab == SheetTab.Links || tab == SheetTab.Database || tab == SheetTab.Network) apps?.ensureLoaded()
+            if (tab == SheetTab.Apps || tab == SheetTab.Send || tab == SheetTab.Database || tab == SheetTab.Network) apps?.ensureLoaded()
             if (tab == SheetTab.Logcat) nudgeIfStopped()
             database?.ensureRoot()
             syncNetworkVisible()
@@ -354,7 +359,7 @@ class QuickActions internal constructor(
         tab = to
         memory.tab = to
         // Links' "Open with" and the Data and Network tabs' app pickers list the same apps.
-        if (to == SheetTab.Apps || to == SheetTab.Links || to == SheetTab.Database || to == SheetTab.Network) apps?.ensureLoaded()
+        if (to == SheetTab.Apps || to == SheetTab.Send || to == SheetTab.Database || to == SheetTab.Network) apps?.ensureLoaded()
         if (to == SheetTab.Logcat && from != to) nudgeIfStopped()
         syncNetworkVisible()
     }
@@ -495,6 +500,7 @@ class QuickActions internal constructor(
                 LinksEvent.Save -> links?.saveTemplate()?.let(onNewAction)
                 else -> links?.onEvent(e)
             }
+            is QuickActionEvent.SaveSend -> onNewAction(sendTemplate(event.name, event.command))
             QuickActionEvent.AskRoot -> database?.askRoot()
             QuickActionEvent.ShowDebuggableApps -> showDebuggableApps()
             QuickActionEvent.TakeBugReport -> onTakeBugReport()
@@ -820,6 +826,7 @@ fun rememberQuickActions(
     tools: BundledTools = koinInject(),
     iconCacheDir: AppIconCacheDir = koinInject(),
     linkStore: LinkStore = koinInject(),
+    sendStore: com.programmersbox.scrcpyviewer.send.SendStore = koinInject(),
     telemetry: Telemetry = koinInject(),
     // Not the CA itself: building it (an RSA key, or reading ca.p12) waits until a capture starts, off the UI thread.
     koin: Koin = getKoin(),
@@ -876,7 +883,7 @@ fun rememberQuickActions(
                         SheetTab.Shell -> it.copy(shellWidth = dp)
                         SheetTab.Files -> it.copy(filesWidth = dp)
                         SheetTab.Database -> it.copy(databaseWidth = dp)
-                        SheetTab.Links -> it.copy(linksWidth = dp)
+                        SheetTab.Send -> it.copy(linksWidth = dp)
                         SheetTab.Logcat -> it.copy(logcatWidth = dp)
                         SheetTab.Network -> it.copy(networkWidth = dp)
                         SheetTab.Inspect -> it.copy(inspectWidth = dp)
@@ -888,6 +895,7 @@ fun rememberQuickActions(
             followers = { currentFollowers() },
             logcat = adb?.let { LogcatController(LogcatSource(it, serial), scope, { msg -> currentNotify(msg) }) },
             links = runner?.let { LinksState(serial, it, linkStore, { apps.listed }, scope) },
+            send = runner?.let { com.programmersbox.scrcpyviewer.ui.mirror.send.SendState(serial, com.programmersbox.scrcpyviewer.send.SendRunner(it), sendStore, scope, apps = { apps.listed }) },
             inspect = adb?.let { client ->
                 com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectState(
                     serial, com.programmersbox.scrcpyviewer.inspect.UiAutomatorSource(client::shell), scope, { cmd -> client.shell(serial, cmd) },

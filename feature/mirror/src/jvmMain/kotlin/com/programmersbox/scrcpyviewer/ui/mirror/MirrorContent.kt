@@ -106,6 +106,8 @@ fun MirrorContent(
     logcat: LogcatController? = null,
     /** The quick actions sheet's Links tab; null (no adb) says adb isn't available. */
     links: LinksState? = null,
+    /** The quick actions sheet's Send tab segments beyond Link; null (no adb) shows only Link. */
+    send: com.programmersbox.scrcpyviewer.ui.mirror.send.SendState? = null,
     /** The quick actions sheet's Data tab; null (no adb) says adb isn't available. */
     database: DatabaseController? = null,
     network: com.programmersbox.scrcpyviewer.ui.mirror.network.NetworkController? = null,
@@ -221,7 +223,7 @@ fun MirrorContent(
             val panel = rememberQuickActionsPanel(
                 panelState, onPanelEvent, shellConsole, rowWidth.takeIf { pinnedStageWidth == null }, filesTab, logcat,
                 links, placement = placement.takeIf { resizing && pinnedStageWidth == null }, database = database,
-                network = network, inspect = inspect, onInspectTap = onInspectTap,
+                network = network, send = send, inspect = inspect, onInspectTap = onInspectTap,
             )
             // Where the sheet is, so the window's file drop leaves it to the sheet (the Files tab takes drops there).
             val currentSheetBounds by rememberUpdatedState(onSheetBounds)

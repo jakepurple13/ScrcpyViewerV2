@@ -259,6 +259,13 @@ These tools change the phone, each behind its own switch in **Settings â€º AI â€
 | `set_device_setting` | Dark mode, font size, animations, stay awake, show taps. It returns `previous`: pass it back to undo. Locale is refused. |
 | `run_action` | Run one of the user's quick actions (see `list_actions`). Ones that confirm, and ones an agent made or changed, ask the user every time. |
 | `logcat_clear` | Empty the phone's log. |
+| `post_notification` | Post a test notification (`title`, `text`, `style`: `big_text`, `default` or `inbox`). It shows as "Shell"; Android 10 and newer. |
+| `send_broadcast` | `am broadcast` with an `action`, an optional receiver `component` (`package/.Receiver`) and `extras`. |
+| `start_activity` | Start an activity by `component`, or `package` for its launcher activity, with `action`, `data`, `flags` (`none`, `new_task`, `new_task_clear_top`) and `extras`. Answers the launch time. |
+
+Extras are a list of `{key, type, value}`, with `type` one of `string`, `int`, `long`, `float` or `bool`:
+`send_broadcast(action: "com.example.DEBUG_PUSH", component: "com.example/.DebugReceiver", extras: [{key: "count", type: "int", value: "3"}])`.
+What these send shows in the mirror window's Send tab under Recent, with your name.
 
 A tool set to **Off** is refused (tell the user; don't retry). At **Ask** the user gets a prompt on the first
 change, in the mirror window or on a notification for a background session; if they say no, don't retry for a
