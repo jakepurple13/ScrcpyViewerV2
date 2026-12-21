@@ -3,6 +3,7 @@ plugins {
     id("scrcpy.jvm")
     id("scrcpy.compose")
     id("scrcpy.koin")
+    alias(libs.plugins.kotlinSerialization)
 }
 
 kotlin {
@@ -12,6 +13,12 @@ kotlin {
             implementation(project(":core:device"))
             implementation(project(":core:ui"))
             implementation(project(":core:mirror-api"))
+            implementation(project(":feature:actions"))
+            implementation(project(":feature:macros"))
+            implementation(project(":feature:network"))
+            implementation(project(":feature:bugreport"))
+            implementation(project(":feature:traces"))
+            implementation(libs.kotlinx.serialization.json)
         }
         jvmTest.dependencies {
             implementation(project(":core:testing"))
