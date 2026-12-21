@@ -130,6 +130,12 @@ sealed interface NetConfirm {
         /** Asking for All apps ([WHOLE_PHONE_VERB]): the prompt names the whole phone and carries its warnings. */
         val wholePhone: Boolean get() = verb == WHOLE_PHONE_VERB
 
+        /**
+         * Offers "Always allow", which also sets the tool to Allow in Settings › AI. Not for the whole phone (its own
+         * switch, asked on purpose) or an [everyTime] question (the user asked to be asked).
+         */
+        val alwaysAllow: Boolean get() = !everyTime && !wholePhone
+
         override val title: String
             get() = when {
                 wholePhone -> "Let $tool watch the whole phone?"

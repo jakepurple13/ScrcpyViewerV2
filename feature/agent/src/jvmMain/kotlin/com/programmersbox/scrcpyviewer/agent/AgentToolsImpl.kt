@@ -278,8 +278,9 @@ class AgentToolsImpl(
             val phrase = changePhrase(switch)
             if (!settings().isOn(switch)) return Gated.Stop(Reply.Refused(switchOff(switch)))
             val phone = serial ?: phoneSerial()
-            return when (val g = gate.allowChange(tool, phone, action, null, phrase = phrase)) {
-                Gate.Allowed -> Gated.Go(phone)
+            return when (val g = gate.allowChange(tool, phone, action, null, switch = switch, phrase = phrase)) {
+                // The user may have turned the switch off while the prompt waited, then pressed Allow.
+                Gate.Allowed -> if (settings().isOn(switch)) Gated.Go(phone) else Gated.Stop(Reply.Refused(switchOff(switch)))
                 is Gate.Refused -> Gated.Stop(Reply.Refused(sessionRefusal(switch, phone, g.message)))
             }
         }
@@ -294,7 +295,8 @@ class AgentToolsImpl(
             if (!settings().isOn(switch)) return Gated.Stop(Reply.Refused(switchOff(switch)))
             val phone = serial ?: phoneSerial()
             return when (val g = gate.askEveryTime(tool, phone, action, phrase)) {
-                Gate.Allowed -> Gated.Go(phone)
+                // The user may have turned the switch off while the prompt waited, then pressed Allow.
+                Gate.Allowed -> if (settings().isOn(switch)) Gated.Go(phone) else Gated.Stop(Reply.Refused(switchOff(switch)))
                 is Gate.Refused -> Gated.Stop(Reply.Refused(sessionRefusal(switch, phone, g.message)))
             }
         }
@@ -308,7 +310,7 @@ class AgentToolsImpl(
 
         /** The refusal [change] would give for [switch] on [serial] in this tool's Don't allow minute, else null; never asks. */
         fun denied(switch: AgentSwitch, serial: String): Reply? =
-            gate.deniedChange(tool, serial, changePhrase(switch))?.let { Reply.Refused(it.message) }
+            gate.deniedChange(tool, serial, switch, changePhrase(switch))?.let { Reply.Refused(it.message) }
 
         /** This tool's Don't allow minute on [serial] outlives the session about to end ([PermissionGate.keepDenial]). */
         fun keepDenial(serial: String) = gate.keepDenial(tool, serial)
@@ -320,12 +322,12 @@ class AgentToolsImpl(
 
         /**
          * Why a change already under way on [serial] must stop, or null to go on: its session ended (its mirror window
-         * closed, or its background session ended), or (under Ask me) the user took back this tool's grant. Checked
-         * between the pieces of a long input.
+         * closed, or its background session ended), or (with [switch] at Ask) the user took back this tool's grant.
+         * Checked between the pieces of a long input.
          */
-        fun interrupted(serial: String): String? = when {
+        fun interrupted(serial: String, switch: AgentSwitch = AgentSwitch.Input): String? = when {
             !phone.mirror.isOpen(serial) || windows.window(serial) == null -> PermissionGate.closed(serial)
-            settings().changeMode == ChangeMode.Ask && !gate.granted(serial, tool) -> PermissionGate.takenBackChange(serial)
+            settings().level(switch) == ChangeLevel.Ask && !gate.granted(serial, tool) -> PermissionGate.takenBackChange(serial)
             else -> null
         }
 
@@ -846,8 +848,11 @@ class AgentToolsImpl(
         fun switchLine(s: AgentSwitch): String = "Switch: ${s.title} (Settings › AI › ${s.group.tab.title})."
 
         /** The refusal for a call whose switch [s] is off: names the switch and the tab to find it on. */
-        fun switchOff(s: AgentSwitch): String =
+        fun switchOff(s: AgentSwitch): String = if (s.kind == SwitchKind.Changes) {
+            "\"${s.title}\" is Off in Scrcpy Vwr Settings › AI › ${s.group.tab.title}. Ask the user to set it to Ask or Allow."
+        } else {
             "\"${s.title}\" is off in Scrcpy Vwr Settings › AI › ${s.group.tab.title}. Ask the user to turn it on."
+        }
 
         /** The tool names: the contract with agents and the AI skill. */
         val TOOL_NAMES = listOf(

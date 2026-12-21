@@ -78,7 +78,7 @@ internal class AgentHarness(
     val downloads: Path = Files.createTempDirectory("agent-har")
 
     @Volatile
-    var settings: AgentSettings = settings ?: AgentSettings(enabled = true, key = key)
+    var settings: AgentSettings = settings ?: AgentSettings(enabled = true, key = key).mode(ChangeMode.Ask)
 
     lateinit var controller: NetworkController
     lateinit var agentServer: AgentServer

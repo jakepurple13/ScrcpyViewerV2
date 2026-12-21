@@ -84,7 +84,7 @@ internal fun AgentToolsImpl.sessionTools(reg: AgentToolsImpl.Registrar) {
         "Starts a scrcpy session on a phone, which tap, swipe, type_text, press_key, recording_start and the other " +
             "changes need. list_devices gives the user's sessionMode. Under ask, ask the user first, in the chat: " +
             "\"background or a window?\", and pass window. Under window or background, don't ask and leave window out: " +
-            "the user's setting decides. A background session has no window (under Ask me the user answers a system " +
+            "the user's setting decides. A background session has no window (when the tool is at Ask the user answers a system " +
             "notification first); a window session opens the phone's mirror window. A phone with a mirror window open " +
             "already has a session: nothing changes.",
         schema(

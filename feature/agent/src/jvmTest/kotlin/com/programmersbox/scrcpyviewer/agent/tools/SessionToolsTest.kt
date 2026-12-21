@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.agent.tools
 
+import com.programmersbox.scrcpyviewer.agent.mode
 import androidx.compose.ui.unit.IntSize
 import com.programmersbox.scrcpyviewer.adb.Device
 import com.programmersbox.scrcpyviewer.adb.DeviceState
@@ -121,7 +122,7 @@ class SessionToolsTest {
             sessions = Counting(MirrorAgentSessions(lazyOf(mirrors), background) { "Galaxy A15" }),
             background = background,
         ).also { harness = it }
-        h.settings = configure(h.settings.copy(changeMode = mode))
+        h.settings = configure(h.settings.mode(mode))
         return h.connect(h.start(), name)
     }
 

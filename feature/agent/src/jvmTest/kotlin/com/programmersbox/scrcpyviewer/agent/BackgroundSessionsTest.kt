@@ -83,7 +83,7 @@ class BackgroundSessionsTest {
         kotlinx.coroutines.flow.flowOf(emptyList()), sessions.sessions,
         windowActivityFrom(registry.controllers) { it.agentActivity }, { "Galaxy A15" }, scope,
     )
-    private val gate = PermissionGate({ AgentSettings(enabled = true) }, registry + sessions, events = events + board)
+    private val gate = PermissionGate({ AgentSettings(enabled = true).mode(ChangeMode.Ask) }, registry + sessions, events = events + board)
 
     /** The user closes "s"'s mirror window: the controller's close path, then the window's network controller goes. */
     private fun closeWindow(window: NetworkController) {
@@ -263,7 +263,7 @@ class BackgroundSessionsTest {
             enabled = { true }, notifier = notifier, deviceName = { "Galaxy A15" },
             windowInFront = { sessions.allowedRecently(it) }, showWindow = {}, takeBack = { _, _ -> },
         )
-        val noticed = PermissionGate({ AgentSettings(enabled = true) }, registry + sessions, events = notices)
+        val noticed = PermissionGate({ AgentSettings(enabled = true).mode(ChangeMode.Ask) }, registry + sessions, events = notices)
         openInBackground()
         val gated = scope.async { noticed.allowChange("claude-code", "s", "tap", null, phrase = "tap and type") }
         eventually { notifier.notices.size == 1 }
@@ -279,7 +279,7 @@ class BackgroundSessionsTest {
 
     @Test
     fun aTimeoutAfterShowWindowIsNoAnswer() = runBlocking<Unit> {
-        val quick = PermissionGate({ AgentSettings(enabled = true) }, registry + sessions, answerTimeoutMs = 500)
+        val quick = PermissionGate({ AgentSettings(enabled = true).mode(ChangeMode.Ask) }, registry + sessions, answerTimeoutMs = 500)
         openInBackground()
         val gated = scope.async { quick.allowChange("claude-code", "s", "tap", null, phrase = "tap and type") }
         eventually { notifier.notices.size == 1 }
@@ -400,7 +400,7 @@ class BackgroundSessionsTest {
     @Test
     fun aWindowOpenedAsAWindowStillEndsControlWhenClosed() = runBlocking<Unit> {
         val allowing = PermissionGate(
-            { AgentSettings(enabled = true, changeMode = ChangeMode.Allow) }, registry + sessions, events = events,
+            { AgentSettings(enabled = true, changeMode = ChangeMode.Allow).normalized() }, registry + sessions, events = events,
         )
         mirrors.open("s")
         val window = openWindow()

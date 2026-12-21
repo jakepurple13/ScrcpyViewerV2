@@ -212,8 +212,8 @@ Rules:
 - Never install, update or uninstall the companion app (Scrcpy Vwr Capture) yourself, and never ask the user to
   install it from you: when a tool says it is missing or old, tell the user to press **Install** or **Update** in
   the mirror window's **Network** tab.
-- Control tools follow the user's choice in **Settings › AI**: a switch turned off refuses them (tell the user;
-  don't retry); **Ask me** shows the user a prompt in the mirror window and waits up to 60 s (if they say no, don't
+- Control tools follow the user's choice in **Settings › AI**, where each is **Off**, **Ask** or **Allow**: Off
+  refuses them (tell the user; don't retry); **Ask** shows the user a prompt in the mirror window and waits up to 60 s (if they say no, don't
   retry for a minute); **Allow** needs no prompt. Watching every app also needs **Watch every app**, and
   `clear_capture` and `save_har` need **Clear and save captures**.
 - Your apps go into your own watch list. The user's views never change, and `stop_capture` only lets go of yours.
@@ -240,7 +240,7 @@ Changing the phone and `recording_start` need a session on it: its mirror window
 window. `list_devices` shows each phone's `session` (`window`, `background`, or left out when it has none).
 
 Before one of those tools on a phone with no session, ask the user in the chat: "background or a window?". Then call
-`start_session` with `window: false` (background; under **Ask me** the user answers a system notification first) or
+`start_session` with `window: false` (background; when the tool is at **Ask** the user answers a system notification first) or
 `window: true` (opens the mirror window). A phone with a mirror window already has a session. `stop_session` ends a
 background session you started; it never closes a mirror window (the user does that). A tool that finds no session
 says so: ask the user, then call `start_session`.
@@ -259,9 +259,9 @@ These tools change the phone, each behind its own switch in **Settings › AI �
 | `run_action` | Run one of the user's quick actions (see `list_actions`). Ones that confirm, and ones an agent made or changed, ask the user every time. |
 | `logcat_clear` | Empty the phone's log. |
 
-A switch turned off refuses its tools (tell the user; don't retry). Under **Ask me** the user gets a prompt on the first
+A tool set to **Off** is refused (tell the user; don't retry). At **Ask** the user gets a prompt on the first
 change, in the mirror window or on a notification for a background session; if they say no, don't retry for a
-minute. Its yes, like **Allow** mode (no prompt), covers every change switched on until that window closes (or the
+minute. Their yes covers every change tool that isn't Off until that window closes (or the
 background session ends) or you stay disconnected for 30 s. The user may get a system
 notification when you take control of a phone and when it ends. Prefer the least destructive tool, and undo your
 `set_device_setting` changes when the test is done.

@@ -1,5 +1,7 @@
 package com.programmersbox.scrcpyviewer.di
 
+import com.programmersbox.scrcpyviewer.agent.ChangeLevel
+import com.programmersbox.scrcpyviewer.agent.withLevel
 import com.programmersbox.scrcpyviewer.skins.SkinInbox
 import com.programmersbox.scrcpyviewer.skins.SkinRepository
 import com.programmersbox.scrcpyviewer.ui.theme.skin.skinImageMiddleAverage
@@ -529,10 +531,16 @@ class AgentModule {
         sessionOf = { serial -> mirrors.value.sessionKind(serial)?.wire },
     )
 
-    /** Off / Ask me / Allow for agent control; the mirror window's banner takes grants back through it. */
+    /**
+     * Each change tool's Off / Ask / Allow for agent control; the mirror window's banner takes grants back through it,
+     * and a prompt's "Always allow" sets the tool to Allow here.
+     */
     @Singleton
     fun permissionGate(windows: DeviceWindows, settings: AppSettings, notices: ControlNotices, board: AgentBoard): PermissionGate =
-        PermissionGate({ settings.settings.value.agent }, windows, events = notices + board)
+        PermissionGate(
+            { settings.settings.value.agent }, windows, events = notices + board,
+            alwaysAllow = { s -> settings.update { it.copy(agent = it.agent.withLevel(s, ChangeLevel.Allow)) } },
+        )
 
     /** The gate as the mirror window sees it (its banner's Take back). */
     @Singleton

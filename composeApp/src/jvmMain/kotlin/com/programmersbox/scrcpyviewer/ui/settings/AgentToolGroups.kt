@@ -80,7 +80,14 @@ import androidx.compose.ui.util.lerp
 import com.programmersbox.scrcpyviewer.agent.AgentGroup
 import com.programmersbox.scrcpyviewer.agent.AgentSettings
 import com.programmersbox.scrcpyviewer.agent.AgentSwitch
-import com.programmersbox.scrcpyviewer.agent.ChangeMode
+import com.programmersbox.scrcpyviewer.agent.ChangeLevel
+import com.programmersbox.scrcpyviewer.agent.level
+import com.programmersbox.scrcpyviewer.ui.common.SegmentOption
+import com.programmersbox.scrcpyviewer.ui.common.AdaptiveSegmentedButtons
+import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
+import androidx.compose.ui.semantics.contentDescription
 import com.programmersbox.scrcpyviewer.agent.SwitchKind
 import com.programmersbox.scrcpyviewer.agent.isOn
 import com.programmersbox.scrcpyviewer.ui.common.AdaptiveRow
@@ -99,19 +106,36 @@ import kotlinx.coroutines.flow.first
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-/** A group's count: "All 4 on", "2 of 3 on", "All off". */
-fun groupCountText(on: Int, total: Int): String = when (on) {
-    total -> "All $total on"
-    0 -> "All off"
-    else -> "$on of $total on"
+/**
+ * A group's count from its change tools' [levels] and its other tools on and off: "3 allowed · 1 asks · 2 on · 1 off"
+ * (parts at 0 left out), "All off"; a group with no change tool says "All 4 on" or "2 of 3 on".
+ */
+fun groupCountText(levels: List<ChangeLevel>, readsOn: Int, readsOff: Int): String {
+    val off = levels.count { it == ChangeLevel.Off } + readsOff
+    val total = levels.size + readsOn + readsOff
+    if (off == total) return "All off"
+    if (levels.isEmpty()) return if (readsOff == 0) "All $total on" else "$readsOn of $total on"
+    return listOf(
+        levels.count { it == ChangeLevel.Allow } to "allowed",
+        levels.count { it == ChangeLevel.Ask } to "asks",
+        readsOn to "on",
+        off to "off",
+    ).filter { it.first > 0 }.joinToString(" · ") { (n, word) -> "$n $word" }
 }
 
-/** A tool's tag. A change asks first under Ask me, and goes through under Allow. */
-fun kindTag(kind: SwitchKind, mode: ChangeMode): String = when (kind) {
+/** A tool's tag: what kind of tool it is. */
+fun kindTag(kind: SwitchKind): String = when (kind) {
     SwitchKind.Reads -> "Reads"
     SwitchKind.PrivateData -> "Private data"
-    SwitchKind.Changes -> if (mode == ChangeMode.Ask) "Asks first" else "Changes the phone"
+    SwitchKind.Changes -> "Changes"
 }
+
+/** A change tool's three choices, in the order they show. */
+private val LevelOptions = listOf(
+    SegmentOption(ChangeLevel.Off, "Off", Icons.Outlined.Block),
+    SegmentOption(ChangeLevel.Ask, "Ask", Icons.AutoMirrored.Outlined.HelpOutline),
+    SegmentOption(ChangeLevel.Allow, "Allow", Icons.Outlined.Check),
+)
 
 /** What "Preview the prompt" shows: the real Ask me prompt, for a sample call. */
 internal fun agentPromptPreview(): NetConfirm.AgentControl =
@@ -163,9 +187,9 @@ private val IndentMinWidth = 420.dp
 internal fun ToolGroupCard(
     group: AgentGroup,
     settings: AgentSettings,
-    changeMode: ChangeMode,
     initiallyOpen: Boolean,
     onSwitch: (AgentSwitch, Boolean) -> Unit,
+    onLevel: (AgentSwitch, ChangeLevel) -> Unit,
     onGroup: (AgentGroup, Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -179,10 +203,9 @@ internal fun ToolGroupCard(
     // Animated here, outside the AdaptiveRow control (which is also composed in measuring probes), and only read there.
     val chevron = animateFloatAsState(if (open) 180f else 0f, if (reduceMotion) snap() else layoutSpring(), label = "groupChevron")
     val mixed = rememberMixedSwitchLook(state)
-    val tagAlpha = animateFloatAsState(if (changeMode == ChangeMode.Allow) 1f else 0f, tween(TOOL_FADE_MILLIS), label = "tagFade")
-    val tagWidth = animateFloatAsState(
-        if (changeMode == ChangeMode.Allow) 1f else 0f, if (reduceMotion) snap() else layoutSpring(), label = "tagWidth",
-    )
+    val changes = items.filter { it.kind == SwitchKind.Changes }
+    val reads = items - changes.toSet()
+    val countText = groupCountText(changes.map(settings::level), reads.count(settings::isOn), reads.count { !settings.isOn(it) })
     val tileColor by animateColorAsState(if (onCount == 0) scheme.surfaceContainerHigh else scheme.secondaryContainer, tween(TOOL_FADE_MILLIS))
     val tileInk by animateColorAsState(if (onCount == 0) scheme.onSurfaceVariant else scheme.onSecondaryContainer, tween(TOOL_FADE_MILLIS))
 
@@ -213,7 +236,7 @@ internal fun ToolGroupCard(
                             }
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(group.title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
-                                FadingText(groupCountText(onCount, items.size), reduceMotion)
+                                FadingText(countText, reduceMotion)
                             }
                         }
                     },
@@ -243,7 +266,7 @@ internal fun ToolGroupCard(
                         HorizontalDivider(color = scheme.outlineVariant)
                         items.forEachIndexed { i, s ->
                             if (i > 0) HorizontalDivider(Modifier.padding(start = indent.coerceAtLeast(0.dp)), color = scheme.outlineVariant.copy(alpha = 0.55f))
-                            ToolRow(s, settings.isOn(s), changeMode, tagAlpha, tagWidth, indent, onSwitch, reduceMotion)
+                            ToolRow(s, settings, indent, onSwitch, onLevel, reduceMotion)
                         }
                     }
                 }
@@ -252,18 +275,22 @@ internal fun ToolGroupCard(
     }
 }
 
-/** A tool: its title and one-line description (dimmed while off), its tag, and its own switch; the whole row toggles. */
+/**
+ * A tool: its title and one-line description (dimmed while off), its tag, and its control. A read or private-data tool
+ * has a switch and the whole row toggles; a change tool has Off / Ask / Allow, which drops its labels, then becomes one
+ * menu button as the row narrows.
+ */
 @Composable
 private fun ToolRow(
     s: AgentSwitch,
-    on: Boolean,
-    mode: ChangeMode,
-    tagAlpha: State<Float>,
-    tagWidth: State<Float>,
+    settings: AgentSettings,
     indent: androidx.compose.ui.unit.Dp,
     onSwitch: (AgentSwitch, Boolean) -> Unit,
+    onLevel: (AgentSwitch, ChangeLevel) -> Unit,
     reduceMotion: Boolean,
 ) {
+    val on = settings.isOn(s)
+    val change = s.kind == SwitchKind.Changes
     val dim = animateFloatAsState(if (on) 1f else OFF_ROW_ALPHA, tween(if (reduceMotion) 150 else 300), label = "rowDim")
     AdaptiveRow(
         text = {
@@ -273,103 +300,77 @@ private fun ToolRow(
             }
         },
         control = { size ->
-            // Too narrow for the tag beside the switch, even under the text: the tag goes above it.
+            val choice: @Composable () -> Unit = {
+                if (change) {
+                    AdaptiveSegmentedButtons(
+                        options = LevelOptions, selected = settings.level(s), onSelect = { onLevel(s, it) }, size = size,
+                        segmentModifier = { l -> Modifier.semantics { contentDescription = "${s.title}: ${l.name}" } },
+                    )
+                } else {
+                    Switch(checked = on, onCheckedChange = null)
+                }
+            }
+            // Too narrow for the tag beside the control, even under the text: the tag goes above it.
             if (size == ControlSize.Full) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    KindTag(s.kind, mode, tagAlpha, tagWidth)
-                    Switch(checked = on, onCheckedChange = null)
+                    KindTag(s.kind)
+                    choice()
                 }
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    KindTag(s.kind, mode, tagAlpha, tagWidth)
-                    Switch(checked = on, onCheckedChange = null)
+                    KindTag(s.kind)
+                    choice()
                 }
             }
         },
         modifier = Modifier.fillMaxWidth()
-            .toggleable(value = on, role = Role.Switch, onValueChange = { onSwitch(s, it) })
+            .then(if (change) Modifier else Modifier.toggleable(value = on, role = Role.Switch, onValueChange = { onSwitch(s, it) }))
             .padding(start = indent.coerceAtLeast(0.dp), end = 16.dp, top = 10.dp, bottom = 10.dp),
         textMin = 120.dp, gap = 12.dp,
     )
 }
 
-/**
- * A tool's tag. A Changes tag holds both of its texts ("Asks first", "Changes the phone"): [alpha] crossfades them and
- * [width] glides the pill between their widths (0 is Ask me, 1 is Allow). Only a text with some alpha is placed, so the
- * hidden one is neither seen nor read. Animated by the caller: this is also composed in AdaptiveRow's probes.
- */
+/** A tool's tag: a small pill naming its kind. */
 @Composable
-private fun KindTag(kind: SwitchKind, mode: ChangeMode, alpha: State<Float>, width: State<Float>) {
+private fun KindTag(kind: SwitchKind) {
     val scheme = MaterialTheme.colorScheme
     val (container, content) = when (kind) {
         SwitchKind.Reads -> scheme.surfaceContainerHigh to scheme.onSurfaceVariant
         SwitchKind.PrivateData -> scheme.tertiaryContainer to scheme.onTertiaryContainer
-        SwitchKind.Changes -> scheme.primaryContainer to scheme.onPrimaryContainer
+        SwitchKind.Changes -> scheme.surfaceContainerHigh to scheme.onSurface
     }
-    val style = MaterialTheme.typography.labelSmall
     Surface(shape = MaterialTheme.shapes.extraSmall, color = container) {
-        val pad = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-        if (kind != SwitchKind.Changes) {
-            Text(kindTag(kind, mode), pad, style = style, color = content, fontWeight = FontWeight.SemiBold, maxLines = 1)
-        } else {
-            Layout(
-                content = {
-                    Text(kindTag(kind, ChangeMode.Ask), Modifier.graphicsLayer { this.alpha = 1f - alpha.value }, style = style, color = content, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                    Text(kindTag(kind, ChangeMode.Allow), Modifier.graphicsLayer { this.alpha = alpha.value }, style = style, color = content, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                },
-                modifier = pad.clipToBounds(),
-            ) { measurables, constraints ->
-                val loose = constraints.copy(minWidth = 0, minHeight = 0, maxWidth = Constraints.Infinity)
-                val (ask, allow) = measurables.map { it.measure(loose) }
-                val w = lerp(ask.width.toFloat(), allow.width.toFloat(), width.value).roundToInt().coerceAtLeast(0)
-                val shown = w.coerceIn(constraints.minWidth, constraints.maxWidth)
-                layout(shown, max(ask.height, allow.height)) {
-                    if (alpha.value < 0.999f) ask.place(0, 0)
-                    if (alpha.value > 0.001f) allow.place(0, 0)
-                }
-            }
-        }
+        Text(
+            kindTag(kind), Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            style = MaterialTheme.typography.labelSmall, color = content, fontWeight = FontWeight.SemiBold, maxLines = 1,
+        )
     }
 }
 
-/** What a tag means, after the tag itself in the Phone tab's legend. A change goes ahead without asking under Allow. */
-fun kindLegendText(kind: SwitchKind, mode: ChangeMode): String = when (kind) {
+/** What a tag means, after the tag itself in the Phone tab's legend. */
+fun kindLegendText(kind: SwitchKind): String = when (kind) {
     SwitchKind.Reads -> "only looks."
     SwitchKind.PrivateData -> "can show private things."
-    SwitchKind.Changes -> if (mode == ChangeMode.Ask) "changes the phone, after you allow it." else "goes ahead without asking."
+    SwitchKind.Changes -> "changes the phone. Each one is Off, Ask or Allow."
 }
 
 /** Under this width a legend line puts its text under its tag. */
 private val LegendInlineMinWidth = 300.dp
 
 /**
- * The Phone tab's legend: each tag with one line on what it means. The Changes tag and its line follow [mode] as a
- * tool row's tag does (the texts crossfade and the pill's width glides with [layoutSpring]). In a narrow pane the
- * lines go under their tags, gliding there with [layoutSpring]; under reduce motion everything snaps and fades.
+ * The Phone tab's legend: each tag with one line on what it means. In a narrow pane the lines go under their tags,
+ * gliding there with [layoutSpring]; under reduce motion they snap.
  */
 @Composable
-internal fun KindLegend(mode: ChangeMode) {
+internal fun KindLegend() {
     val reduceMotion = LocalReduceMotion.current
-    val tagAlpha = animateFloatAsState(if (mode == ChangeMode.Allow) 1f else 0f, tween(TOOL_FADE_MILLIS), label = "legendTagFade")
-    val tagWidth = animateFloatAsState(
-        if (mode == ChangeMode.Allow) 1f else 0f, if (reduceMotion) snap() else layoutSpring(), label = "legendTagWidth",
-    )
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val stacked = layoutFraction(maxWidth < LegendInlineMinWidth, glide = !reduceMotion)
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             for (kind in SwitchKind.entries) {
                 LegendLine({ stacked.value }) {
-                    KindTag(kind, mode, tagAlpha, tagWidth)
-                    AnimatedContent(
-                        targetState = kindLegendText(kind, mode),
-                        transitionSpec = {
-                            (fadeIn(tween(TOOL_FADE_MILLIS)) togetherWith fadeOut(tween(TOOL_FADE_MILLIS / 2)))
-                                .using(SizeTransform(clip = false) { _, _ -> if (reduceMotion) snap() else layoutSpring() })
-                        },
-                        label = "legendLine",
-                    ) { t ->
-                        Text(t, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+                    KindTag(kind)
+                    Text(kindLegendText(kind), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
