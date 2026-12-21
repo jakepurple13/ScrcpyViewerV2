@@ -1,5 +1,6 @@
 package com.programmersbox.scrcpyviewer.agent.tools
 
+import com.programmersbox.scrcpyviewer.actions.ActionSource
 import com.programmersbox.scrcpyviewer.actions.CustomAction
 import com.programmersbox.scrcpyviewer.actions.StepsAction
 import com.programmersbox.scrcpyviewer.actions.macros.MacroStep
@@ -54,7 +55,8 @@ internal fun AgentToolsImpl.macroTools(reg: AgentToolsImpl.Registrar) {
         "play_macro",
         "Plays one of the user's macros (see list_macros) on the phone, by id or name, and answers each step's " +
             "result: done, failed (with the reason) or not run. A step whose text was left out needs text, e.g. " +
-            "{\"2\": \"hello\"}; that text is used for this play only.",
+            "{\"2\": \"hello\"}; that text is used for this play only, and a play missing it is refused before any step. " +
+            "A macro an agent made or changed asks the user every time.",
         schema(
             AgentToolsImpl.SERIAL to serialProp,
             "macro" to str("The macro's id or name from list_macros."),
@@ -72,7 +74,16 @@ internal fun AgentToolsImpl.macroTools(reg: AgentToolsImpl.Registrar) {
             k.toIntOrNull()?.takeIf { it in 1..macro.steps.size }
                 ?: throw BadArgs("text keys are step numbers from 1 to ${macro.steps.size}; got \"${k.take(CHIP_NAME)}\".")
         }
-        val serial = change(AgentSwitch.MacrosPlay, "play ${macro.name.take(CHIP_NAME)}").serialOr { return@tool it }
+        // Refused before the gate: a play missing text would run the steps before it, then stop half done.
+        val missing = leftOut(macro.steps).filter { texts[it].isNullOrEmpty() }
+        if (missing.isNotEmpty()) {
+            val which = if (missing.size == 1) "Step ${missing.single()} needs" else "Steps ${missing.joinToString()} need"
+            throw BadArgs("$which text: pass text, e.g. {\"${missing.first()}\": \"…\"} (see textLeftOut in list_macros).")
+        }
+        val verb = "play ${macro.name.take(CHIP_NAME)}"
+        // A macro an agent wrote or changed gets one prompt for this play alone, as run_action does.
+        val gated = if (macro.source == ActionSource.Ai) confirmEveryTime(AgentSwitch.MacrosPlay, verb) else change(AgentSwitch.MacrosPlay, verb)
+        val serial = gated.serialOr { return@tool it }
         val result = try {
             runner.play(serial, macro.steps, macro.timing, texts)
         } catch (e: CancellationException) {

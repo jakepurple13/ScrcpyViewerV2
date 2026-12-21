@@ -109,12 +109,13 @@ class MacroToolsTest {
 
     @Test
     fun playMacroFailureNamesTheStep(): Unit = runBlocking {
-        val c = client()
-        val r = c.call("play_macro", "macro" to "Log in").ok().obj
+        val waits = macro("wait", "Waits", Key(4), com.programmersbox.scrcpyviewer.actions.macros.WaitForText("Never shows", timeoutMs = 1_000), Key(3))
+        val c = client(listOf(wifi, keys, login, waits))
+        val r = c.call("play_macro", "macro" to "Waits").ok().obj
         assertEquals("failed", r["result"]!!.jsonPrimitive.content)
         val steps = r["steps"]!!.jsonArray.map { it.jsonObject }
         assertEquals(listOf("done", "failed", "not run"), steps.map { it["result"]!!.jsonPrimitive.content })
-        assertEquals("Step 2: the text was left out of this macro", steps[1]["reason"]!!.jsonPrimitive.content)
+        assertTrue(steps[1]["reason"]!!.jsonPrimitive.content.startsWith("Step 2:"), steps[1].toString())
         val done = c.call("play_macro", "macro" to "login", "text" to mapOf("2" to "pw")).ok().obj
         assertEquals("done", done["result"]!!.jsonPrimitive.content)
         assertTrue("type pw" in input.calls, "${input.calls}")
@@ -149,5 +150,24 @@ class MacroToolsTest {
     fun runActionPointsToPlayMacro(): Unit = runBlocking {
         val e = client().call("run_action", "id" to "keys").error()
         assertTrue("play_macro" in e, e)
+    }
+
+    @Test
+    fun agentWrittenMacrosAlwaysAsk(): Unit = runBlocking {
+        // A macro an agent wrote (or changed through the inbox) is asked about every time, even under Allow.
+        val ai = keys.copy(source = com.programmersbox.scrcpyviewer.actions.ActionSource.Ai)
+        val c = client(listOf(ai), mode = ChangeMode.Allow)
+        val call = h.bg().async { c.call("play_macro", "macro" to "keys") }
+        h.until { (h.controller.confirm as? NetConfirm.AgentControl)?.everyTime == true }
+        assertTrue(input.calls.isEmpty(), "nothing plays before the user answers")
+        h.onUi { h.controller.allowAgentControl(h.controller.confirm!!) }
+        withTimeout(10_000) { call.await() }.ok()
+    }
+
+    @Test
+    fun missingTextIsRefusedBeforeAnyStepPlays(): Unit = runBlocking {
+        val e = client().call("play_macro", "macro" to "login").error()
+        assertEquals("Step 2 needs text: pass text, e.g. {\"2\": \"…\"} (see textLeftOut in list_macros).", e)
+        assertTrue(input.calls.isEmpty(), "nothing played: ${input.calls}")
     }
 }
