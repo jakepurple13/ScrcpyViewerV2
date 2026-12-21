@@ -2,6 +2,23 @@ package com.programmersbox.scrcpyviewer.macros.ui
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.rememberCoroutineScope
+import com.programmersbox.scrcpyviewer.ui.actions.ActionImportDialog
+import com.programmersbox.scrcpyviewer.ui.presets.NativePresetFileDialogs
+import com.programmersbox.scrcpyviewer.ui.presets.PresetFileDialogs
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenu
+import com.programmersbox.scrcpyviewer.ui.theme.DropdownMenuItem
+import com.programmersbox.scrcpyviewer.ui.theme.IconButton
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.nio.file.Files
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.expandVertically
@@ -84,17 +101,72 @@ private val RECORD_SHORTCUT = if (System.getProperty("os.name").orEmpty().starts
 /** Where a screen sits, so moving deeper slides in from the right and back from the left. */
 private fun MacrosScreen.depth() = when (this) {
     MacrosScreen.FirstTime, MacrosScreen.Library -> 0
-    is MacrosScreen.Recording, is MacrosScreen.Playing -> 1
+    is MacrosScreen.Recording, is MacrosScreen.Playing, is MacrosScreen.AskText -> 1
     is MacrosScreen.Review -> 2
 }
 
 /**
  * The mirror window's Macros tab: the guided first screen, a recording, Review, the library and a play, each from
- * [state]. [width] is the sheet's width; [motion] false (reduce motion) swaps screens without sliding.
+ * [state]. [width] is the sheet's width; [motion] false (reduce motion) swaps screens without sliding. [files] picks
+ * the files Import… and Export… use; [onPlayOnMany] opens the Many screen on a macro (null hides Play on many…).
  */
 @Composable
-fun MacrosTab(state: MacrosState, width: Dp, motion: Boolean, deviceName: String, modifier: Modifier = Modifier) {
+fun MacrosTab(
+    state: MacrosState,
+    width: Dp,
+    motion: Boolean,
+    deviceName: String,
+    modifier: Modifier = Modifier,
+    files: PresetFileDialogs = remember { NativePresetFileDialogs(what = "macros") },
+    onPlayOnMany: ((String) -> Unit)? = null,
+) {
     val screen by state.screen.collectAsState()
+    val scope = rememberCoroutineScope()
+    var exporting by remember { mutableStateOf<Set<String>?>(null) }
+    var message by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(message) {
+        if (message != null) {
+            delay(4_000)
+            message = null
+        }
+    }
+    val library = LibraryFiles(
+        onImport = {
+            scope.launch {
+                val path = files.chooseImportFile() ?: return@launch
+                val text = withContext(Dispatchers.IO) { runCatching { Files.readString(path) } }
+                text.onSuccess(state::beginImport).onFailure { message = "Couldn't read ${path.fileName}" }
+            }
+        },
+        onExport = { ids -> exporting = ids },
+        onPlayOnMany = onPlayOnMany,
+        message = message,
+    )
+    exporting?.let { picked ->
+        val macros by state.macros.collectAsState()
+        ExportMacrosDialog(
+            macros, picked,
+            onExport = { ids, leaveOut ->
+                exporting = null
+                val json = state.exportJson(ids, leaveOut)
+                scope.launch {
+                    val path = files.chooseExportFile("macros.json") ?: return@launch
+                    withContext(Dispatchers.IO) { runCatching { Files.writeString(path, json) } }
+                        .onSuccess { message = if (ids.size == 1) "Exported 1 macro" else "Exported ${ids.size} macros" }
+                        .onFailure { message = "Couldn't write ${path.fileName}" }
+                }
+            },
+            onCancel = { exporting = null },
+        )
+    }
+    val import by state.import.collectAsState()
+    import?.let { i ->
+        ActionImportDialog(
+            i, state::setImportChoice, state::setImportInclude,
+            onConfirm = { message = state.confirmImport() },
+            onCancel = state::cancelImport,
+        )
+    }
     AnimatedContent(
         screen,
         modifier.fillMaxSize(),
@@ -115,7 +187,8 @@ fun MacrosTab(state: MacrosState, width: Dp, motion: Boolean, deviceName: String
             when (s) {
                 // The first screen scrolls: in a short window its cards push Record below the sheet.
                 MacrosScreen.FirstTime -> Column(Modifier.verticalScroll(rememberScrollState())) { FirstTime(state, width) }
-                MacrosScreen.Library -> Library(state, motion)
+                MacrosScreen.Library -> Library(state, motion, library)
+                is MacrosScreen.AskText -> AskText(state, s)
                 is MacrosScreen.Recording -> Recording(state, s, motion)
                 is MacrosScreen.Review -> Review(state, s.draft, width, motion)
                 is MacrosScreen.Playing -> Playing(state, s, deviceName, motion)
@@ -332,7 +405,7 @@ private fun ColumnScope.Review(state: MacrosState, draft: Draft, width: Dp, moti
 }
 
 @Composable
-private fun ColumnScope.Library(state: MacrosState, motion: Boolean) {
+private fun ColumnScope.Library(state: MacrosState, motion: Boolean, files: LibraryFiles) {
     val macros by state.macros.collectAsState()
     val result by state.lastResult.collectAsState()
     var query by remember { mutableStateOf("") }
@@ -342,6 +415,11 @@ private fun ColumnScope.Library(state: MacrosState, motion: Boolean) {
             Spacer(Modifier.size(6.dp))
             Text("Record")
         }
+    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = files.onImport) { Text("Import…") }
+        TextButton(onClick = { files.onExport(macros.mapTo(HashSet()) { it.id }) }, enabled = macros.isNotEmpty()) { Text("Export…") }
+        files.message?.let { Note(it) }
     }
     state.cantRecord?.let { Note(it) }
     val failed = result as? PlayResult.Failed
@@ -361,15 +439,30 @@ private fun ColumnScope.Library(state: MacrosState, motion: Boolean) {
     SearchField(query, { query = it }, "Search macros", Modifier.fillMaxWidth().padding(vertical = 8.dp))
     val shown = macros.filter { query.isBlank() || it.name.contains(query.trim(), ignoreCase = true) }
     LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(shown.size, key = { shown[it].id }) { i -> MacroCard(state, shown[i], Modifier.animateItem()) }
+        items(shown.size, key = { shown[it].id }) { i -> MacroCard(state, shown[i], files, Modifier.animateItem()) }
     }
 }
 
 @Composable
-private fun MacroCard(state: MacrosState, macro: StepsAction, modifier: Modifier = Modifier) {
+private fun MacroCard(state: MacrosState, macro: StepsAction, files: LibraryFiles, modifier: Modifier = Modifier) {
     Surface(modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
         Column(Modifier.padding(12.dp)) {
-            Text(macro.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    macro.name, Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
+                var menu by remember { mutableStateOf(false) }
+                Box {
+                    IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "${macro.name} options") }
+                    DropdownMenu(menu, onDismissRequest = { menu = false }) {
+                        files.onPlayOnMany?.let { many ->
+                            DropdownMenuItem(text = { Text("Play on many…") }, onClick = { menu = false; many(macro.id) })
+                        }
+                        DropdownMenuItem(text = { Text("Export…") }, onClick = { menu = false; files.onExport(setOf(macro.id)) })
+                    }
+                }
+            }
             FlowRow(Modifier.padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                 macro.steps.take(5).forEach { StepPill(it) }
                 if (macro.steps.size > 5) Text("+${macro.steps.size - 5}", style = MaterialTheme.typography.labelSmall)
@@ -386,6 +479,30 @@ private fun MacroCard(state: MacrosState, macro: StepsAction, modifier: Modifier
                 TextButton(onClick = { state.edit(macro.id) }) { Text("Edit") }
             }
         }
+    }
+}
+
+/** What the library's Import…, Export… and Play on many… do, and the last import or export's [message]. */
+private class LibraryFiles(
+    val onImport: () -> Unit,
+    val onExport: (Set<String>) -> Unit,
+    val onPlayOnMany: ((String) -> Unit)?,
+    val message: String?,
+)
+
+@Composable
+private fun ColumnScope.AskText(state: MacrosState, s: MacrosScreen.AskText) {
+    Title("Text for ${s.macro.name}")
+    Sub("This macro left out what it types. What you enter here plays once and isn't saved.")
+    val texts = remember(s) { mutableStateMapOf<Int, String>() }
+    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        s.steps.forEach { step ->
+            OutlinedTextField(texts[step].orEmpty(), { texts[step] = it }, Modifier.fillMaxWidth(), label = { Text("Step $step") }, singleLine = true)
+        }
+    }
+    FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = { state.playWithTexts(texts.toMap()) }, enabled = s.steps.all { !texts[it].isNullOrEmpty() }) { Text("Play") }
+        TextButton(onClick = state::cancelAskText) { Text("Cancel") }
     }
 }
 

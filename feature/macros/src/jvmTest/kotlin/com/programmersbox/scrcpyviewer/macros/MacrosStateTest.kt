@@ -27,6 +27,7 @@ import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -267,5 +268,55 @@ class MacrosStateTest {
         val d = assertIs<MacrosScreen.Review>(s.screen.value).draft
         assertEquals("Renamed", d.name)
         assertEquals(2, d.steps.size, "a rename keeps the delete")
+    }
+
+    @Test
+    fun textLeftOutAsksThenPlays() = runTest {
+        store.upsert(macro(Key(4), Type(null)))
+        val s = state(); runCurrent()
+        assertTrue(s.needsText("m1"))
+        s.play("m1"); runCurrent()
+        val ask = assertIs<MacrosScreen.AskText>(s.screen.value)
+        assertEquals(listOf(2), ask.steps)
+        assertTrue(input.calls.isEmpty(), "nothing played yet")
+        s.cancelAskText(); runCurrent()
+        assertEquals(MacrosScreen.Library, s.screen.value)
+        s.play("m1"); runCurrent()
+        s.playWithTexts(mapOf(2 to "pw")); runCurrent()
+        advanceTimeBy(30_000); runCurrent()
+        assertEquals(PlayResult.Done, s.lastResult.value)
+        assertTrue("type pw" in input.calls, "${input.calls}")
+    }
+
+    @Test
+    fun exportThenImportRoundTrip() = runTest {
+        store.upsert(macro(Type("hunter2"), Key(4)))
+        val s = state(); runCurrent()
+        val file = s.exportJson(listOf("m1"), leaveTypedTextOut = true)
+        assertTrue("hunter2" !in file, file)
+        s.beginImport(file)
+        val import = assertNotNull(s.import.value)
+        assertEquals(com.programmersbox.scrcpyviewer.presets.ConflictChoice.Replace, import.items.single().choice)
+        assertEquals("Imported 1 macro", s.confirmImport())
+        assertNull(s.import.value)
+        assertEquals(Type(null), assertIs<StepsAction>(store.actions.value.single()).steps[0])
+    }
+
+    @Test
+    fun importCountsMacrosAndQuickActions() = runTest {
+        val s = state(); runCurrent()
+        s.beginImport(com.programmersbox.scrcpyviewer.actions.ActionCodec.encode(listOf(
+            macro(Key(4), id = "a", name = "A"), macro(Key(3), id = "b", name = "B"), RunOnceAction("q", "Reboot", command = "reboot"),
+        )))
+        assertEquals("Imported 2 macros and 1 quick action", s.confirmImport())
+    }
+
+    @Test
+    fun setWaitTimeClampsAPause() = runTest {
+        store.upsert(macro(WaitFor(1_000)))
+        val s = state(); runCurrent()
+        s.edit("m1"); runCurrent()
+        s.setWaitTime(0, 900_000); runCurrent()
+        assertEquals(WaitFor(com.programmersbox.scrcpyviewer.actions.macros.MAX_WAIT_MS), assertIs<MacrosScreen.Review>(s.screen.value).draft.steps[0])
     }
 }

@@ -1,6 +1,11 @@
 package com.programmersbox.scrcpyviewer.macros
 
+import com.programmersbox.scrcpyviewer.actions.ActionCodec
+import com.programmersbox.scrcpyviewer.actions.ActionFileException
+import com.programmersbox.scrcpyviewer.actions.ActionImportPlan
 import com.programmersbox.scrcpyviewer.actions.ActionStore
+import com.programmersbox.scrcpyviewer.presets.ConflictChoice
+import com.programmersbox.scrcpyviewer.ui.actions.ActionImportUiState
 import com.programmersbox.scrcpyviewer.actions.StepsAction
 import com.programmersbox.scrcpyviewer.actions.macros.MacroRunner
 import com.programmersbox.scrcpyviewer.actions.macros.MacroStep
@@ -38,6 +43,9 @@ sealed interface MacrosScreen {
 
     /** [step] is 1-based. */
     data class Playing(val macro: StepsAction, val step: Int, val total: Int) : MacrosScreen
+
+    /** Play asks for the text [macro] left out: [steps] are 1-based. */
+    data class AskText(val macro: StepsAction, val steps: List<Int>) : MacrosScreen
 }
 
 /**
@@ -70,6 +78,7 @@ class MacrosState(
         data class Recording(val recording: MacroRecording, val watch: Job, val again: Pair<Draft, Int>? = null) : Mode
         data class Review(val draft: Draft) : Mode
         data class Playing(val macro: StepsAction, val step: Int) : Mode
+        data class AskText(val macro: StepsAction, val steps: List<Int>) : Mode
     }
 
     private val mode = MutableStateFlow<Mode>(Mode.Idle)
@@ -226,7 +235,7 @@ class MacrosState(
             steps = d.steps.mapIndexed { j, s ->
                 when {
                     j != index -> s
-                    s is WaitFor -> s.copy(ms = ms.coerceAtLeast(0))
+                    s is WaitFor -> s.copy(ms = ms.coerceIn(0, MAX_WAIT_MS))
                     s is WaitForText -> s.copy(timeoutMs = ms.coerceIn(MIN_TEXT_WAIT_MS, MAX_WAIT_MS))
                     else -> s
                 }
@@ -276,9 +285,20 @@ class MacrosState(
         if (mode.value is Mode.Review) mode.value = Mode.Idle
     }
 
+    /** True when [id] left text out and Play asks for it first. */
+    fun needsText(id: String): Boolean = macros.value.firstOrNull { it.id == id }?.let { leftOut(it).isNotEmpty() } ?: false
+
+    private fun leftOut(macro: StepsAction) = macro.steps.mapIndexedNotNull { i, s -> (i + 1).takeIf { s is Type && s.text == null } }
+
+    /** Plays [id]; a macro that left text out asks for it first ([MacrosScreen.AskText]) unless [texts] has it. */
     fun play(id: String, texts: Map<Int, String> = emptyMap()) {
         if (mode.value != Mode.Idle) return
         val macro = macros.value.firstOrNull { it.id == id } ?: return
+        val missing = leftOut(macro).filter { it !in texts }
+        if (missing.isNotEmpty()) {
+            mode.value = Mode.AskText(macro, missing)
+            return
+        }
         _lastResult.value = null
         lastPlayedId = id
         mode.value = Mode.Playing(macro, 1)
@@ -297,6 +317,65 @@ class MacrosState(
             }
         }
     }
+
+    /** Plays the macro Play asked text for, with [texts] (1-based step number to text). Not kept. */
+    fun playWithTexts(texts: Map<Int, String>) {
+        val ask = mode.value as? Mode.AskText ?: return
+        mode.value = Mode.Idle
+        play(ask.macro.id, texts)
+    }
+
+    fun cancelAskText() {
+        if (mode.value is Mode.AskText) mode.value = Mode.Idle
+    }
+
+    private val _import = MutableStateFlow<ActionImportUiState?>(null)
+
+    /** An import waiting for the user's choices, or null. */
+    val import: StateFlow<ActionImportUiState?> = _import.asStateFlow()
+
+    /** Reads an actions file (macros, quick actions or both) into the import dialog. */
+    fun beginImport(text: String) {
+        _import.value = try {
+            val file = ActionCodec.decodeAll(text)
+            ActionImportUiState(ActionImportPlan.plan(store.actions.value, file.actions), note = file.needsNewer)
+        } catch (e: ActionFileException) {
+            ActionImportUiState(error = e.message ?: "Not a Scrcpy Vwr actions file")
+        }
+    }
+
+    fun setImportChoice(i: Int, c: ConflictChoice) = updateImport(i) { it.copy(choice = c) }
+
+    fun setImportInclude(i: Int, b: Boolean) = updateImport(i) { it.copy(include = b) }
+
+    private fun updateImport(i: Int, change: (com.programmersbox.scrcpyviewer.actions.ActionImportItem) -> com.programmersbox.scrcpyviewer.actions.ActionImportItem) {
+        val s = _import.value ?: return
+        _import.value = s.copy(items = s.items.mapIndexed { j, it -> if (j == i) change(it) else it })
+    }
+
+    /** Applies the import; returns what it did ("Imported 2 macros and 1 quick action"), or null for none. */
+    fun confirmImport(): String? {
+        val s = _import.value ?: return null
+        _import.value = null
+        if (s.error != null) return null
+        val kept = s.items.filter { it.include && !(it.conflictsWith != null && it.choice == ConflictChoice.Skip) }
+        store.replaceAll(ActionImportPlan.apply(store.actions.value, s.items))
+        val macros = kept.count { it.action is StepsAction }
+        val others = kept.size - macros
+        val parts = listOfNotNull(
+            macros.takeIf { it > 0 }?.let { if (it == 1) "1 macro" else "$it macros" },
+            others.takeIf { it > 0 }?.let { if (it == 1) "1 quick action" else "$it quick actions" },
+        )
+        return if (parts.isEmpty()) null else "Imported " + parts.joinToString(" and ")
+    }
+
+    fun cancelImport() {
+        _import.value = null
+    }
+
+    /** The macros [ids] as an actions file; with [leaveTypedTextOut], Type steps hold no text. */
+    fun exportJson(ids: Collection<String>, leaveTypedTextOut: Boolean): String =
+        ActionCodec.encode(macros.value.filter { it.id in ids }, leaveTypedTextOut)
 
     /** Cancels a play, or stops a recording into Review. */
     fun stop() {
@@ -338,6 +417,7 @@ class MacrosState(
         is Mode.Recording -> MacrosScreen.Recording(m.recording, m.again?.second)
         is Mode.Review -> MacrosScreen.Review(m.draft)
         is Mode.Playing -> MacrosScreen.Playing(m.macro, m.step, m.macro.steps.size)
+        is Mode.AskText -> MacrosScreen.AskText(m.macro, m.steps)
     }
 
     private fun isTouch(step: MacroStep) =

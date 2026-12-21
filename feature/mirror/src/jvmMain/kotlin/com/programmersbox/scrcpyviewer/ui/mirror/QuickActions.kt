@@ -245,6 +245,8 @@ class QuickActions internal constructor(
     val inspect: com.programmersbox.scrcpyviewer.ui.mirror.inspect.InspectState? = null,
     /** The Macros tab; null without adb. A recording ends in Review when the window minimizes or the session ends. */
     val macros: MacrosState? = null,
+    /** Opens the Many screen: Play on many… in the Macros tab. Null where there is no Many screen. */
+    private val runMany: com.programmersbox.scrcpyviewer.ui.navigation.RunManyNavigation? = null,
     /** Gets `sheet_tab_opened` and `quick_action_run` (a built-in's name, or `custom`: never a custom action's own). */
     private val telemetry: Telemetry = Telemetry.Noop,
     /** The Bug report tile was tapped. */
@@ -361,6 +363,14 @@ class QuickActions internal constructor(
      * its own window: it keeps running there, and its Play is there.
      */
     /** Shows the Macros tab, opening the sheet when it can. */
+    /** True when the Macros tab can offer Play on many…. */
+    val canPlayOnMany: Boolean get() = runMany != null
+
+    /** Opens the Many screen on macro [id], with this window's phone picked. */
+    fun playOnMany(id: String) {
+        runMany?.open(listOf(serial), com.programmersbox.scrcpyviewer.ui.navigation.RunMode.Action, actionId = id)
+    }
+
     private fun showMacrosTab() {
         if (tab != SheetTab.Macros) select(SheetTab.Macros)
         if (!open && enabled) {
@@ -700,6 +710,8 @@ class QuickActions internal constructor(
             val m = macros ?: return
             if (m.screen.value == MacrosScreen.Library || m.screen.value == MacrosScreen.FirstTime) {
                 ran("custom")
+                // A macro that left text out asks for it in the tab.
+                if (m.needsText(id)) showMacrosTab()
                 m.play(id)
             }
             return
@@ -954,6 +966,7 @@ fun rememberQuickActions(
                     notify = { msg -> currentNotify(msg) },
                 )
             },
+            runMany = koin.getOrNull<com.programmersbox.scrcpyviewer.ui.navigation.RunManyNavigation>(),
             macros = adb?.let { client ->
                 val macroRunner = koin.get<MacroRunner>()
                 MacrosState(

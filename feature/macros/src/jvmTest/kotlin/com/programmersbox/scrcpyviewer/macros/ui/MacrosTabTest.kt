@@ -61,8 +61,28 @@ class MacrosTabTest {
         scope = scope,
     )
 
-    private fun scene(s: MacrosState, width: Int) =
-        helpScene(width, 900) { Column { MacrosTab(s, width.dp, motion = false, deviceName = "Pixel 8") } }.also { it.frames(3) }
+    /** Export writes to [exported]; import reads [importFrom]. */
+    private val exported = Files.createTempDirectory("macros-out").resolve("macros.json")
+    private var importFrom: java.nio.file.Path? = null
+    private var suggested: String? = null
+    private val files = object : com.programmersbox.scrcpyviewer.ui.presets.PresetFileDialogs {
+        override suspend fun chooseExportFile(suggestedName: String): java.nio.file.Path {
+            suggested = suggestedName
+            return exported
+        }
+        override suspend fun chooseImportFile() = importFrom
+    }
+    private var playedOnMany: String? = null
+
+    private fun scene(s: MacrosState, width: Int, onMany: Boolean = true) =
+        helpScene(width, 900) {
+            Column {
+                MacrosTab(
+                    s, width.dp, motion = false, deviceName = "Pixel 8", files = files,
+                    onPlayOnMany = if (onMany) ({ id: String -> playedOnMany = id }) else null,
+                )
+            }
+        }.also { it.frames(3) }
 
     private fun until(d: SceneDriver? = null, what: String, cond: () -> Boolean) = runBlocking {
         val end = System.currentTimeMillis() + 8_000
@@ -187,12 +207,12 @@ class MacrosTabTest {
 
     @Test
     fun failureBanner() {
-        store.upsert(macro("m", "Needs typing", Type(null)))
+        store.upsert(macro("m", "Needs typing", com.programmersbox.scrcpyviewer.actions.macros.WaitForText("Never shows", timeoutMs = 1_000)))
         val s = state()
         val d = scene(s, 520)
         until(d, "library") { s.screen.value == MacrosScreen.Library }
         d.click("Play")
-        runCatching { until(d, "failed") { d.node("Step 1: the text was left out of this macro") != null } }.onFailure {
+        runCatching { until(d, "failed") { d.nodeContaining("Step 1:") != null } }.onFailure {
             error("failed: ${s.lastResult.value} ${s.screen.value} ${d.nodes().mapNotNull { n -> n.config.getOrNull(SemanticsProperties.Text) }}")
         }
         assertNotNull(d.node("Edit macro"))
@@ -301,7 +321,7 @@ class MacrosTabTest {
 
     @Test
     fun aFailedPlayShowsOnTheChip() {
-        store.upsert(macro("m", "Needs typing", Type(null)))
+        store.upsert(macro("m", "Needs typing", com.programmersbox.scrcpyviewer.actions.macros.WaitForText("Never shows", timeoutMs = 1_000)))
         val s = state()
         val d = helpScene(400, 200) {
             if (rememberMacrosChipShown(s)) MacrosChip(s, reduceMotion = true, compact = false, onClick = {})
@@ -309,5 +329,65 @@ class MacrosTabTest {
         until(d, "library") { s.screen.value == MacrosScreen.Library }
         s.play("m")
         until(d, "failed chip") { d.nodes().any { n -> n.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Failed · step 1") == true } }
+    }
+
+    @Test
+    fun libraryImportExportAndMenuAtEveryWidth() {
+        store.upsert(macro("a", "Add a tent to cart", Key(4)))
+        for (w in widths) {
+            val s = state()
+            val d = scene(s, w)
+            until(d, "library") { d.node("Import…") != null }
+            d.inside("Import…", w)
+            d.inside("Export…", w)
+            d.click(assertNotNull(d.nodes().firstOrNull { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Add a tent to cart options") == true }, "$w: menu").boundsInRoot.center)
+            d.frames(10)
+            assertNotNull(d.node("Export…"), "$w: menu export")
+            d.click("Play on many…")
+            assertEquals("a", playedOnMany, "$w: play on many")
+            playedOnMany = null
+            d.notSqueezed(w)
+        }
+        val s = state()
+        val d = scene(s, 520, onMany = false)
+        until(d, "library") { d.node("Import…") != null }
+        d.click(assertNotNull(d.nodes().firstOrNull { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Add a tent to cart options") == true }).boundsInRoot.center)
+        d.frames(10)
+        assertNull(d.node("Play on many…"), "no Play on many without a Many screen")
+    }
+
+    @Test
+    fun exportDialogCountsTypedText() {
+        store.upsert(macro("a", "Log in", Type("me"), Type("hunter2"), Key(66)))
+        store.upsert(macro("b", "Search", Type("tent")))
+        val s = state()
+        val d = scene(s, 520)
+        until(d, "library") { d.node("Export…") != null }
+        d.click("Export…")
+        until(d, "dialog") { d.node("3 steps hold typed text.") != null }
+        d.click("Leave typed text out")
+        d.click("Export")
+        until(d, "written") { Files.exists(exported) && Files.size(exported) > 0 }
+        assertEquals("macros.json", suggested)
+        val text = Files.readString(exported)
+        assertTrue("hunter2" !in text && "tent" !in text.replace("\"Search\"", ""), text)
+        assertEquals(2, com.programmersbox.scrcpyviewer.actions.ActionCodec.decode(text).size)
+    }
+
+    @Test
+    fun askTextAtEveryWidth() {
+        store.upsert(macro("a", "Log in", Key(4), Type(null)))
+        for (w in widths) {
+            val s = state()
+            val d = scene(s, w)
+            until(d, "library") { s.screen.value == MacrosScreen.Library }
+            s.play("a")
+            until(d, "ask") { d.node("Text for Log in") != null }
+            d.inside("Play", w)
+            assertEquals(false, d.node("Play")!!.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Disabled) == null, "$w: Play disabled until filled")
+            assertNotNull(d.node("Step 2"), "$w: the step's field")
+            d.notSqueezed(w)
+            s.cancelAskText()
+        }
     }
 }
