@@ -126,6 +126,8 @@ data class Settings(
     val lastTraceRecord: TraceRecordOptions? = null,
     /** The AI agent (MCP server) settings; defaults when absent from older files. */
     val agent: AgentSettings = AgentSettings(),
+    /** Settings › Repro. */
+    val repro: ReproSettings = ReproSettings(),
     /** Soft wrap for log lines: shared by the live Logcat tab, a bug report's Logcat and its Kernel log. */
     val logcatWrap: Boolean = false,
     /** Run on many runs on one phone after another instead of all at once. */

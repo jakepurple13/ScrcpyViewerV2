@@ -82,6 +82,7 @@ kotlin {
             implementation(project(":feature:network"))
             implementation(project(":feature:inspect"))
             implementation(project(":feature:macros"))
+            implementation(project(":feature:repro"))
             implementation(project(":feature:actions"))
             implementation(project(":feature:devices"))
             implementation(project(":feature:mirror"))
