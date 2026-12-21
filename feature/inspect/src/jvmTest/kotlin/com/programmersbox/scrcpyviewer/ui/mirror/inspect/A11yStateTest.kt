@@ -1,0 +1,190 @@
+package com.programmersbox.scrcpyviewer.ui.mirror.inspect
+
+import com.programmersbox.scrcpyviewer.inspect.Bounds
+import com.programmersbox.scrcpyviewer.inspect.ScreenNode
+import com.programmersbox.scrcpyviewer.inspect.ScreenTree
+import com.programmersbox.scrcpyviewer.inspect.TreeSource
+import com.programmersbox.scrcpyviewer.media.VideoFrame
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.jetbrains.skia.Bitmap
+import org.jetbrains.skia.IRect
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class A11yStateTest {
+    private fun n(
+        cls: String, id: String? = null, text: String? = null, desc: String? = null, b: Bounds, clickable: Boolean = true,
+        pkg: String = "com.trailhead", children: List<ScreenNode> = emptyList(),
+    ) = ScreenNode(cls, id, text, desc, b, pkg, clickable, false, false, false, false, true, false, children)
+
+    private val unlabeled = n("android.widget.ImageButton", "p:id/search_btn", b = Bounds(0, 0, 200, 200))
+    private val small = n("android.widget.ImageButton", "p:id/fav_1", desc = "Save", b = Bounds(300, 0, 320, 20))
+    private val note = n("android.widget.TextView", text = "Free shipping", b = Bounds(0, 200, 1080, 260), clickable = false)
+    private val tree = ScreenTree(listOf(n("android.widget.FrameLayout", b = Bounds(0, 0, 1080, 2340), clickable = false, children = listOf(unlabeled, small, note))))
+
+    private class Source(val tree: ScreenTree, val readMs: Long = 500) : TreeSource {
+        var calls = 0
+        override suspend fun read(serial: String): ScreenTree {
+            calls++
+            delay(readMs)
+            return tree
+        }
+    }
+
+    private val shellCalls = mutableListOf<String>()
+    private fun shell(cmd: String): String {
+        shellCalls += cmd
+        return when (cmd) {
+            "wm density" -> "Physical density: 160\n"
+            "wm size" -> "Physical size: 1080x2340\n"
+            else -> ""
+        }
+    }
+
+    private fun TestScope.settle() {
+        advanceTimeBy(10_000)
+        runCurrent()
+    }
+
+    private fun TestScope.state(src: TreeSource = Source(tree)) =
+        InspectState(
+            "s", src, backgroundScope, { shell(it) }, clock = { testScheduler.currentTime },
+            work = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler),
+        )
+
+    /** A 540 × 1170 frame (half the screen): white, with rows 100 to 130 30 % grey text. */
+    private fun halfFrame(): VideoFrame = VideoFrame.of(
+        Bitmap().apply {
+            allocN32Pixels(540, 1170)
+            erase(0xFFFBFAF6.toInt())
+            erase(0xFFB5B3AA.toInt(), IRect.makeXYWH(0, 100, 162, 30))
+        },
+    )
+
+    @Test
+    fun checkReadsOnceAndListsIssuesInOrder() = runTest {
+        val src = Source(tree)
+        val s = state(src)
+        s.frameSource = { halfFrame() }
+        s.setOn(InspectTool.Accessibility, true)
+        s.a11y.check()
+        settle()
+        assertEquals(1, src.calls)
+        val done = assertIs<A11yRun.Done>(s.a11y.run.value)
+        assertEquals(listOf(IssueKind.Labels, IssueKind.Targets, IssueKind.Contrast), done.issues.map { it.kind })
+    }
+
+    @Test
+    fun checkNeedsAccessibilityOn() = runTest {
+        val src = Source(tree)
+        val s = state(src)
+        s.a11y.check()
+        settle()
+        assertEquals(0, src.calls)
+        assertEquals(A11yRun.NotChecked, s.a11y.run.value)
+    }
+
+    @Test
+    fun offDuringCheckDropsResult() = runTest {
+        val s = state()
+        s.setOn(InspectTool.Accessibility, true)
+        s.a11y.check()
+        advanceTimeBy(100)
+        runCurrent()
+        assertEquals(A11yRun.Checking, s.a11y.run.value)
+        s.setOn(InspectTool.Accessibility, false)
+        settle()
+        assertEquals(A11yRun.NotChecked, s.a11y.run.value)
+    }
+
+    @Test
+    fun densityIsReadWhenLayoutHasNot() = runTest {
+        val s = state()
+        s.setOn(InspectTool.Accessibility, true)
+        s.a11y.check()
+        settle()
+        s.a11y.check()
+        settle()
+        assertEquals(1, shellCalls.count { it == "wm density" })
+        assertEquals(160, s.densityDpi.value)
+    }
+
+    @Test
+    fun noFrameSkipsContrastOnly() = runTest {
+        val s = state()
+        s.setOn(InspectTool.Accessibility, true)
+        s.a11y.check()
+        settle()
+        val done = assertIs<A11yRun.Done>(s.a11y.run.value)
+        assertEquals(listOf(IssueKind.Labels, IssueKind.Targets), done.issues.map { it.kind })
+    }
+
+    @Test
+    fun contrastSamplesAScaledFrame() = runTest {
+        val s = state()
+        s.frameSource = { halfFrame() }
+        s.setOn(InspectTool.Accessibility, true)
+        s.a11y.check()
+        settle()
+        val contrast = assertIs<A11yRun.Done>(s.a11y.run.value).issues.single { it.kind == IssueKind.Contrast }
+        assertEquals(note, contrast.node)
+        assertTrue("#B5B3AA on #FBFAF6" in contrast.detail, contrast.detail)
+    }
+
+    @Test
+    fun autoCheckFollowsScreenChanges() = runTest {
+        val src = Source(tree)
+        val s = state(src)
+        s.setOn(InspectTool.Accessibility, true)
+        s.a11y.check()
+        settle()
+        s.onScreenChanged(false)
+        settle()
+        assertEquals(1, src.calls, "auto check is off")
+        s.a11y.autoCheck.value = true
+        s.onScreenChanged(false)
+        settle()
+        assertEquals(2, src.calls)
+        s.setFrozen(true)
+        s.onScreenChanged(false)
+        settle()
+        assertEquals(2, src.calls, "frozen")
+    }
+
+    @Test
+    fun appIsTheMostCommonPackage() = runTest {
+        val s = state()
+        s.setOn(InspectTool.Accessibility, true)
+        s.a11y.check()
+        settle()
+        assertEquals("com.trailhead", assertIs<A11yRun.Done>(s.a11y.run.value).app)
+    }
+
+    @Test
+    fun filterAndShown() = runTest {
+        val s = state()
+        s.setOn(InspectTool.Accessibility, true)
+        s.a11y.check()
+        settle()
+        s.a11y.filter.value = IssueKind.Targets
+        assertEquals(listOf(small), s.a11y.shown().map { it.node })
+    }
+
+    @Test
+    fun grabReadsArgb() {
+        val p = assertIs<Pixels>(halfFrame().grab())
+        assertEquals(540, p.width)
+        assertEquals(0xFFB5B3AA.toInt(), p.argb[100 * 540 + 5])
+        assertEquals(0xFFFBFAF6.toInt(), p.argb[5])
+        val r = p.region(Bounds(500, 1160, 600, 1200))
+        assertEquals(40 to 10, r.width to r.height)
+    }
+}

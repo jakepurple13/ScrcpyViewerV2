@@ -1,8 +1,6 @@
 package com.programmersbox.scrcpyviewer.ui.mirror.inspect
 
 import androidx.compose.ui.geometry.Offset
-import com.programmersbox.scrcpyviewer.inspect.Bounds
-import kotlin.math.roundToInt
 
 /** What a mirror pointer event is, as far as picking cares. */
 sealed interface PickInput {
@@ -83,22 +81,4 @@ class PickGate<E>(private val slopPx: Float = 8f) {
         }
         PickInput.Other -> PickDecision.Forward(listOf(event))
     }
-}
-
-/** [screenW] × [screenH] in the frame's orientation: a landscape frame of a portrait-natural screen swaps its sides. */
-private fun oriented(screenW: Int, screenH: Int, frameW: Int, frameH: Int): Pair<Int, Int> =
-    if ((frameW > frameH) != (screenW > screenH)) screenH to screenW else screenW to screenH
-
-/** Tree bounds (screen pixels) on a [frameW] × [frameH] mirror frame of a [screenW] × [screenH] screen (`wm size`). */
-fun treeToFrame(b: Bounds, screenW: Int, screenH: Int, frameW: Int, frameH: Int): Bounds {
-    val (w, h) = oriented(screenW, screenH, frameW, frameH)
-    val sx = frameW.toDouble() / w
-    val sy = frameH.toDouble() / h
-    return Bounds((b.left * sx).roundToInt(), (b.top * sy).roundToInt(), (b.right * sx).roundToInt(), (b.bottom * sy).roundToInt())
-}
-
-/** A frame pixel back to the screen pixel the tree measures in: [treeToFrame]'s inverse. */
-fun frameToTree(x: Int, y: Int, screenW: Int, screenH: Int, frameW: Int, frameH: Int): Pair<Int, Int> {
-    val (w, h) = oriented(screenW, screenH, frameW, frameH)
-    return (x.toDouble() * w / frameW).roundToInt() to (y.toDouble() * h / frameH).roundToInt()
 }

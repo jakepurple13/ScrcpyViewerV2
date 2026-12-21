@@ -53,7 +53,14 @@ class InspectState(
     private val scope: CoroutineScope,
     private val shell: suspend (String) -> String,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
+    /** The phone's name, for the accessibility export ("Pixel 8"). */
+    val deviceName: () -> String = { serial },
+    wallClock: () -> Long = { System.currentTimeMillis() },
+    work: kotlin.coroutines.CoroutineContext = kotlinx.coroutines.Dispatchers.Default,
 ) {
+    /** The mirror's current frame, for contrast; set by the mirror window. */
+    var frameSource: () -> com.programmersbox.scrcpyviewer.media.VideoFrame? = { null }
+
     private val _on = MutableStateFlow(emptySet<InspectTool>())
     val on: StateFlow<Set<InspectTool>> = _on.asStateFlow()
 
@@ -90,6 +97,17 @@ class InspectState(
     /** Some tool is on, read as Compose state (the tab's live dot). */
     val anyOn: Boolean get() = anyOnState.value
 
+    /** The Accessibility tool. */
+    val a11y: A11yState = A11yState(
+        serial, source, scope, clock, wallClock,
+        isOn = { InspectTool.Accessibility in _on.value },
+        frozen = { _frozen.value },
+        density = { _density.value ?: readOrNull("wm density")?.let(::parseWmDensity)?.also { _density.value = it } },
+        screenSize = { _screenSize.value ?: readOrNull("wm size")?.let(::parseWmSize)?.also { _screenSize.value = it } },
+        frame = { frameSource()?.grab() },
+        work = work,
+    )
+
     private var loop: Job? = null
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private var lastEnd = Long.MIN_VALUE / 2
@@ -101,6 +119,7 @@ class InspectState(
         _chip.value = names.takeIf { it.isNotEmpty() }?.joinToString(" · ", postfix = " on")
         anyOnState.value = _on.value.isNotEmpty()
         if (tool == InspectTool.Layout) if (on) startLayout() else stopLayout()
+        if (tool == InspectTool.Accessibility) if (on) a11y.start() else a11y.stop()
     }
 
     fun setFrozen(frozen: Boolean) {
@@ -111,6 +130,7 @@ class InspectState(
 
     /** The mirror's picture changed; [sizeChanged] (a rotation) makes the shown tree stale at once. */
     fun onScreenChanged(sizeChanged: Boolean) {
+        a11y.onScreenChanged()
         if (InspectTool.Layout !in _on.value || _frozen.value) return
         if (sizeChanged) {
             current = null
