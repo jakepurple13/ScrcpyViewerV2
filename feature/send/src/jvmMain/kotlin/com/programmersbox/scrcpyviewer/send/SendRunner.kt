@@ -3,6 +3,7 @@ package com.programmersbox.scrcpyviewer.send
 import com.programmersbox.scrcpyviewer.adb.ShellRunner
 import com.programmersbox.scrcpyviewer.adb.ShellTimeoutException
 import com.programmersbox.scrcpyviewer.links.parseAmStart
+import com.programmersbox.scrcpyviewer.links.shellArg
 import com.programmersbox.scrcpyviewer.links.summary
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
@@ -45,6 +46,15 @@ class SendRunner(private val runner: ShellRunner) {
             return SendOutcome(false, line ?: out.lineSequence().firstOrNull { it.isNotBlank() } ?: "Failed (exit ${result.exitCode})", out)
         }
         return SendOutcome(true, okHeadline(r, out), null)
+    }
+
+    /** [pkg]'s activities and receivers with intent filters; null when the phone can't be read. */
+    suspend fun components(pkg: String): Components? = try {
+        parseComponents(pkg, runner.run("dumpsys package ${shellArg(pkg)}").output)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
     }
 
     /** The phone's SDK level, read once; null when it can't be read. */
