@@ -4,7 +4,7 @@ import com.programmersbox.scrcpyviewer.apps.DeviceApps
 
 enum class Before { None, ForceStop, ClearTask }
 
-enum class ExtraType(val flag: String) { String("--es"), Int("--ei"), Bool("--ez") }
+enum class ExtraType(val flag: String) { String("--es"), Int("--ei"), Bool("--ez"), Long("--el"), Float("--ef") }
 
 data class Extra(val type: ExtraType, val key: String, val value: String)
 

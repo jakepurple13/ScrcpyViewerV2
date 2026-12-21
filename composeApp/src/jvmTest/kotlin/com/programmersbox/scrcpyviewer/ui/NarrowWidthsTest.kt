@@ -2580,6 +2580,42 @@ class NarrowWidthsTest {
     }
 
     @Test
+    fun `Send - Broadcast and Activity at every sheet width`() {
+        val scope = CoroutineScope(Dispatchers.Unconfined + Job())
+        val extra = listOf(Extra(ExtraType.Int, "count", "3"))
+        for (segment in listOf(com.programmersbox.scrcpyviewer.ui.mirror.send.SendSegment.Broadcast, com.programmersbox.scrcpyviewer.ui.mirror.send.SendSegment.Activity)) {
+            for (width in listOf(280, 340, 420, 600)) onEdt {
+                val send = com.programmersbox.scrcpyviewer.ui.mirror.send.SendState(
+                    "d1", com.programmersbox.scrcpyviewer.send.SendRunner(MatrixRunner()),
+                    com.programmersbox.scrcpyviewer.send.SendStore(Files.createTempDirectory("send-matrix").resolve("send.json")), scope, clock = { 1L },
+                ).also {
+                    it.pick(segment)
+                    it.edit(com.programmersbox.scrcpyviewer.ui.mirror.send.BroadcastForm("com.example.DEBUG_PUSH", "com.example/.PushReceiver", extra))
+                    it.edit(com.programmersbox.scrcpyviewer.ui.mirror.send.ActivityForm("com.example/.MainActivity", data = "https://example.com/item/42", extras = extra))
+                }
+                val d = SceneDriver(ImageComposeScene(700, 1600, Density(1f)) {
+                    ScrcpyViewerTheme(ThemeMode.Light) {
+                        Surface(Modifier.fillMaxHeight()) {
+                            CompositionLocalProvider(LocalReduceMotion provides true) {
+                                Box(Modifier.width(width.dp).fillMaxHeight()) {
+                                    com.programmersbox.scrcpyviewer.ui.mirror.send.SendTab(send, motion = false, onSave = { _, _ -> }) {}
+                                }
+                            }
+                        }
+                    }
+                }).also { it.frames(30) }
+                try {
+                    check(d, "Send", width, "Send $segment at $width")
+                    assertTrue(d.text("Key").isNotEmpty() || d.described("Remove extra count").isNotEmpty(), "Send $segment at $width: the extras row shows")
+                } finally {
+                    d.scene.close()
+                }
+            }
+        }
+        scope.cancel()
+    }
+
+    @Test
     fun `GIF export - Export is inside a 600 by 500 window with a landscape clip`() = onEdt {
         val tmp = Files.createTempDirectory("gif-matrix")
         val state = GifExportState(tmp.resolve("clip.mp4"), RecordingInfo(18_000, 2340, 1080))

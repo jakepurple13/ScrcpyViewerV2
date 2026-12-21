@@ -178,6 +178,9 @@ sealed interface QuickActionEvent {
     /** Something done on the Links tab. */
     data class Links(val event: LinksEvent) : QuickActionEvent
 
+    /** The Send tab's Save as quick action. */
+    data class SaveSend(val name: String, val command: String) : QuickActionEvent
+
     /** The root chip: run `su` now (the phone may prompt). */
     data object AskRoot : QuickActionEvent
 
@@ -492,6 +495,7 @@ class QuickActions internal constructor(
                 LinksEvent.Save -> links?.saveTemplate()?.let(onNewAction)
                 else -> links?.onEvent(e)
             }
+            is QuickActionEvent.SaveSend -> onNewAction(sendTemplate(event.name, event.command))
             QuickActionEvent.AskRoot -> database?.askRoot()
             QuickActionEvent.ShowDebuggableApps -> showDebuggableApps()
             QuickActionEvent.TakeBugReport -> onTakeBugReport()
@@ -885,7 +889,7 @@ fun rememberQuickActions(
             followers = { currentFollowers() },
             logcat = adb?.let { LogcatController(LogcatSource(it, serial), scope, { msg -> currentNotify(msg) }) },
             links = runner?.let { LinksState(serial, it, linkStore, { apps.listed }, scope) },
-            send = runner?.let { com.programmersbox.scrcpyviewer.ui.mirror.send.SendState(serial, com.programmersbox.scrcpyviewer.send.SendRunner(it), sendStore, scope) },
+            send = runner?.let { com.programmersbox.scrcpyviewer.ui.mirror.send.SendState(serial, com.programmersbox.scrcpyviewer.send.SendRunner(it), sendStore, scope, apps = { apps.listed }) },
             database = if (adb != null && runner != null) {
                 DatabaseController(
                     devices = DeviceDatabases(adb, runner, serial),

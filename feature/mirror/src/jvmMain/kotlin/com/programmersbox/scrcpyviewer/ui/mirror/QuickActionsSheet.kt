@@ -482,7 +482,7 @@ private fun RowScope.SheetContent(
                 SheetTab.Network -> if (network != null) NetworkSheetTab(network, sheetWidth, motion) else AdbUnavailableState()
                 // No Links state means no adb, said the same way.
                 SheetTab.Send -> if (links != null) {
-                    com.programmersbox.scrcpyviewer.ui.mirror.send.SendTab(send, motion) {
+                    com.programmersbox.scrcpyviewer.ui.mirror.send.SendTab(send, motion, onSave = { n, c -> onEvent(QuickActionEvent.SaveSend(n, c)) }) {
                         LinksTabContent(links, state.apps, state.enabled, { onEvent(QuickActionEvent.Links(it)) }, motion = motion)
                     }
                 } else {

@@ -77,11 +77,20 @@ class SendTabTest {
     }
 
     @Test
-    fun comingNextForBroadcastAndActivity() = onEdt {
-        val d = scene(state())
+    fun broadcastKeepsItsExtras() = onEdt {
+        val s = state()
+        val d = scene(s)
         d.click("Broadcast")
         d.frames(30)
-        assertNotNull(d.node("Coming next"))
+        val extras = listOf(com.programmersbox.scrcpyviewer.links.Extra(com.programmersbox.scrcpyviewer.links.ExtraType.Int, "n", "3"))
+        s.edit(BroadcastForm(action = "a.B", extras = extras))
+        d.frames(10)
+        d.click("Link")
+        d.frames(30)
+        d.click("Broadcast")
+        d.frames(30)
+        assertEquals(extras, s.broadcast.value.extras)
+        assertNotNull(d.node("Extras"))
         d.scene.close()
     }
 

@@ -8,28 +8,20 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.CellTower
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.programmersbox.scrcpyviewer.ui.common.AdaptiveSegmentedButtons
 import com.programmersbox.scrcpyviewer.ui.common.ControlSize
@@ -53,7 +45,13 @@ private val SendSegment.icon
  * in from the side it is on; reduce motion cross-fades. Without [state] (no adb) only [link] shows.
  */
 @Composable
-fun SendTab(state: SendState?, motion: Boolean, link: @Composable () -> Unit) {
+fun SendTab(
+    state: SendState?,
+    motion: Boolean,
+    /** Save as quick action (a name and the device command); null hides the button. */
+    onSave: ((name: String, command: String) -> Unit)? = null,
+    link: @Composable () -> Unit,
+) {
     if (state == null) {
         link()
         return
@@ -87,22 +85,10 @@ fun SendTab(state: SendState?, motion: Boolean, link: @Composable () -> Unit) {
         ) { s ->
             when (s) {
                 SendSegment.Link -> link()
-                SendSegment.Notification -> NotificationSegment(state, motion)
-                SendSegment.Broadcast -> ComingNext(s, "Send a broadcast to an app's receiver, with extras.")
-                SendSegment.Activity -> ComingNext(s, "Start one of an app's activities, with a data URI, flags and extras.")
+                SendSegment.Notification -> NotificationSegment(state, motion, onSave = onSave)
+                SendSegment.Broadcast -> BroadcastSegment(state, motion, onSave = onSave)
+                SendSegment.Activity -> ActivitySegment(state, motion, onSave = onSave)
             }
-        }
-    }
-}
-
-/** Broadcast and Activity until they arrive: what they'll do. */
-@Composable
-private fun ComingNext(s: SendSegment, what: String) {
-    Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(s.icon, null, Modifier.size(32.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text("Coming next", style = MaterialTheme.typography.titleMedium)
-            Text(what, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
         }
     }
 }
