@@ -452,7 +452,7 @@ internal fun ConditionStrip(
                     }
                 }
                 val note = listOfNotNull(
-                    (state.setBy as? SetBy.Agent)?.let { "set by ${it.session}" },
+                    (state.setBy as? SetBy.Agent)?.let { "set by ${com.programmersbox.scrcpyviewer.agent.AgentLabels.label(it.tool)}" },
                     if (!shaping) "Applies while capturing" else null,
                 ).joinToString(" · ")
                 if (note.isNotEmpty()) {

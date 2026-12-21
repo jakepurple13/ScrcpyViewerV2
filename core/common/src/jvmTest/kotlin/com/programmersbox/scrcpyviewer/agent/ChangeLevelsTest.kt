@@ -83,4 +83,16 @@ class ChangeLevelsTest {
         assertEquals(ChangeLevel.Ask, a.level(AgentSwitch.AllApps), "a default-Off tool comes on at Ask")
         assertEquals(ChangeLevel.Allow, a.level(AgentSwitch.CaptureControl))
     }
+
+    @Test
+    fun `network conditions follow the new tool level and whole phone starts off`() {
+        val fresh = AgentSettings().normalized()
+        assertEquals(ChangeLevel.Allow, fresh.level(AgentSwitch.NetworkConditions))
+        assertEquals(ChangeLevel.Off, fresh.level(AgentSwitch.WholePhoneOffline))
+        val asks = AgentSettings(changeMode = ChangeMode.Ask).normalized()
+        assertEquals(ChangeLevel.Ask, asks.level(AgentSwitch.NetworkConditions))
+        assertEquals(ChangeLevel.Off, asks.level(AgentSwitch.WholePhoneOffline))
+        assertEquals(AgentTab.Network, AgentSwitch.NetworkConditions.group.tab)
+        assertEquals("Network conditions", AgentSwitch.WholePhoneOffline.group.title)
+    }
 }

@@ -131,10 +131,11 @@ class AgentSettingsPersistenceTest {
     }
 
     @Test
-    fun `defaults have every switch on but Watch every app`() {
+    fun `defaults have every switch on but Watch every app and Offline for the whole phone`() {
         val a = AgentSettings()
-        assertFalse(a.isOn(AgentSwitch.AllApps))
-        AgentSwitch.entries.filter { it != AgentSwitch.AllApps }.forEach { assertTrue(a.isOn(it)) }
+        val off = setOf(AgentSwitch.AllApps, AgentSwitch.WholePhoneOffline)
+        off.forEach { assertFalse(a.isOn(it)) }
+        AgentSwitch.entries.filter { it !in off }.forEach { assertTrue(a.isOn(it)) }
     }
 
     @Test

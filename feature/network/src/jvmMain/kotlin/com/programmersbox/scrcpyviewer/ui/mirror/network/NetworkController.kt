@@ -1185,6 +1185,24 @@ class NetworkController(
     /** Capture is starting or running, so the condition is shaping traffic now. */
     val shaping: Boolean get() = session is SessionState.Starting || session is SessionState.Watching
 
+    /**
+     * An agent's [setCondition], on this controller's thread: answers the condition before it, or null when the
+     * window closed meanwhile, capture isn't running (when [needsCapture]) or Whole phone isn't possible (see
+     * [wholePhoneNote]).
+     */
+    suspend fun agentSetCondition(c: NetworkCondition, by: SetBy, needsCapture: Boolean = true): ConditionState? = withContext(home) {
+        if (closed || (needsCapture && !shaping)) return@withContext null
+        if (c.isOffline && c.scope == OfflineScope.WholePhone && !canWholePhone) return@withContext null
+        val before = _conditionState.value
+        setCondition(c, by)
+        before
+    }
+
+    /** Normal again when [owner] still owns the condition (its session ended); a user's condition stays. */
+    suspend fun endAgentCondition(owner: SetBy.Agent) = withContext(home) {
+        if (!closed && _conditionState.value.setBy == owner) setCondition(NetworkCondition.Normal)
+    }
+
     private val radioLock = Mutex()
 
     /** The radios this window turned off, until it turns them back on. */

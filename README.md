@@ -213,8 +213,8 @@ the running app.
     time a tool wants to change something, the mirror window (or a notification, for a background session) asks you;
     **Allow** lasts until you close the window or press Stop, **Always allow** also sets that tool to Allow, and
     **Don't allow** keeps it from asking again for a minute. **Allow**: no question.
-    New installs start with every change tool at Allow, except **Open, stop and reset apps** (Ask) and **Watch every
-    app** (Off). An install from before keeps its settings: tools that were on take its old Ask me or Allow.
+    New installs start with every change tool at Allow, except **Open, stop and reset apps** (Ask), **Watch every
+    app** (Off) and **Offline for the whole phone** (Off). An install from before keeps its settings: tools that were on take its old Ask me or Allow.
     **All ask** and **All allow** on the Overview tab set every tool that isn't Off at once, with Undo.
   - **Watch every app (All apps)** (Off by default): lets an agent switch the capture to the whole phone. At Ask
     you confirm it. An agent that has no control yet and asks for All apps gets one prompt, not two: allowing it
@@ -222,6 +222,10 @@ the running app.
     At Allow it switches without asking, for hands-off test runs.
   - **Clear and save captures** (on by default): lets an agent clear its list and save a HAR file to Downloads.
     Clearing only hides rows from that agent; your Network tab keeps them.
+  - **Set network conditions** (Allow by default): lets an agent put Slow 3G, Fast 3G, Lossy Wi-Fi, Offline or
+    custom numbers on a phone while it captures. The strip in the Network tab names the agent that set it. The
+    condition ends when the agent's session ends, unless you changed it since. **Offline for the whole phone**
+    (Off by default) also lets it turn off the phone's Wi-Fi and mobile data, over USB only.
 
   Letting go is always allowed, even with control Off or right after you pressed Don't allow: an agent can always
   stop, drop apps from its list or switch back to Picked apps, and **Take back** always works.
